@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -34,18 +36,19 @@ type PriorHistorySnapshot struct {
 	CoveredThroughOrd  int64
 	CoveredThroughID   string
 	SourceSeq          int64
+	TranscriptSeq      int64
 	BoundaryOrd        int64
 	BoundaryID         string
 	LastRetainedOrd    int64
 	RenderingAuthority string
 	ValidatedAt        time.Time
 	// RetainedDigests maps each retained canonical row's Ord (> CoveredThroughOrd
-	// and <= LastRetainedOrd) to its canonical (ID, content) digest.
+	// and <= LastRetainedOrd) to its canonical digest.
 	RetainedDigests map[int64][sha256.Size]byte
 }
 
 // HistoryContinuityDecision reports the validated continuity outcome and the
-// exact affected ordinal range / typed receipt when canonical reprojection is
+// exact affected ordinal range / typed receipts when canonical reprojection is
 // required.
 type HistoryContinuityDecision struct {
 	State              HistoryContinuityState
@@ -112,8 +115,12 @@ func SnapshotFromCanonical(
 		snap.CoveredThroughOrd = view.CoveredThroughOrd
 		snap.CoveredThroughID = view.CoveredThroughID
 		snap.SourceSeq = view.SourceSeq
+		snap.TranscriptSeq = view.SourceSeq
 	}
 	for _, m := range canonical {
+		if m.Seq > snap.TranscriptSeq {
+			snap.TranscriptSeq = m.Seq
+		}
 		if m.Ord <= 0 {
 			continue
 		}
@@ -144,16 +151,33 @@ func SnapshotFromCanonical(
 	return snap, nil
 }
 
-// ValidateHistoryContinuity evaluates Decision 002 at one consistent snapshot:
-//   - Propagates storage errors directly (never silently swallowing them).
-//   - Rejects missing baseline, backwards clock, or lag exceeding maxValidationLag
-//     without lengthening the store's validation horizon.
-//   - Verifies generation, rendering authority, covered watermark via
-//     CompactionViewCurrent, boundary survival, AND every retained suffix row
-//     above the watermark.
-//   - On pure append, returns the validated uncovered suffix (ord > LastRetainedOrd)
-//     exactly once; on any invalidation, selects canonical reconstruction with
-//     the exact affected ordinal range and typed receipt.
+// SnapshotFromHistorySnapshot builds a PriorHistorySnapshot from one consistent
+// store read-transaction snapshot. An invalidated view is never retained.
+func SnapshotFromHistorySnapshot(
+	hs store.HistorySnapshot,
+	renderingAuthority string,
+	now time.Time,
+) (PriorHistorySnapshot, error) {
+	var effectiveView *store.CompactionView
+	if hs.View != nil && hs.ViewCurrent {
+		effectiveView = hs.View
+	}
+	snap, err := SnapshotFromCanonical(effectiveView, hs.Canonical, renderingAuthority, now)
+	if err != nil {
+		return PriorHistorySnapshot{}, err
+	}
+	if hs.TranscriptSeq > 0 {
+		snap.TranscriptSeq = hs.TranscriptSeq
+	}
+	if snap.CoveredThroughOrd > 0 && snap.BoundaryOrd == 0 && hs.BoundaryRow != nil && hs.BoundaryRow.Ord == snap.CoveredThroughOrd {
+		snap.BoundaryOrd = hs.BoundaryRow.Ord
+		snap.BoundaryID = hs.BoundaryRow.ID
+	}
+	return snap, nil
+}
+
+// ValidateHistoryContinuity evaluates Decision 002 using an explicit compaction
+// repository check when coverage is present. Storage errors propagate directly.
 func ValidateHistoryContinuity(
 	ctx context.Context,
 	compactionStore store.CompactionRepository,
@@ -165,140 +189,251 @@ func ValidateHistoryContinuity(
 	now time.Time,
 	maxValidationLag time.Duration,
 ) (HistoryContinuityDecision, error) {
-	if prior == nil || prior.LastRetainedOrd <= 0 && prior.CoveredThroughOrd <= 0 {
-		return HistoryContinuityDecision{
-			State:              HistoryContinuityUnprovable,
-			ReprojectCanonical: true,
-			Receipts: []modelcall.PromptChangeReceipt{{
-				Kind:   modelcall.ReceiptStateRebuilt,
-				Tier:   modelcall.PromptSourceTierHistory,
-				Reason: "missing_prior_snapshot",
-			}},
-		}, nil
+	if dec, stop := checkContinuityBounds(prior, maxCanonicalSeq(currentView, canonical), now, maxValidationLag); stop {
+		return dec, nil
 	}
-	// Backwards clock or excessive validation lag -> unprovable; never lengthen horizon.
-	if !prior.ValidatedAt.IsZero() && !now.IsZero() {
-		if now.Before(prior.ValidatedAt) {
-			return HistoryContinuityDecision{
-				State:              HistoryContinuityUnprovable,
-				ReprojectCanonical: true,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:   modelcall.ReceiptStateRebuilt,
-					Tier:   modelcall.PromptSourceTierHistory,
-					Reason: "backwards_clock",
-				}},
-			}, nil
-		}
-		if maxValidationLag > 0 && now.Sub(prior.ValidatedAt) > maxValidationLag {
-			return HistoryContinuityDecision{
-				State:              HistoryContinuityUnprovable,
-				ReprojectCanonical: true,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:   modelcall.ReceiptStateRebuilt,
-					Tier:   modelcall.PromptSourceTierHistory,
-					Reason: "validation_lag_exceeded",
-				}},
-			}, nil
-		}
-	}
-
-	// 1. Check rendering authority (recall availability, vision, projection capabilities).
 	if prior.RenderingAuthority != renderingAuthority {
-		return HistoryContinuityDecision{
-			State:              HistoryContinuityRenderingAuthorityChanged,
-			ReprojectCanonical: true,
-			AffectedOrdFrom:    1,
-			AffectedOrdThrough: max(prior.LastRetainedOrd, prior.CoveredThroughOrd),
-			Receipts: []modelcall.PromptChangeReceipt{{
-				Kind:       modelcall.ReceiptRecoveryChanged,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    1,
-				OrdThrough: max(prior.LastRetainedOrd, prior.CoveredThroughOrd),
-				Reason:     "rendering_authority_changed",
-			}},
-		}, nil
+		return renderingAuthorityChangedDecision(prior), nil
 	}
-
-	// 2. Check compaction view generation continuity (scoped strictly to covered range).
-	curGen := 0
-	var curCovered int64
-	if currentView != nil {
-		curGen = currentView.Generation
-		curCovered = currentView.CoveredThroughOrd
-	}
-	if curGen != prior.Generation {
-		coveredEnd := max(prior.CoveredThroughOrd, curCovered)
-		return HistoryContinuityDecision{
-			State:              HistoryContinuityGenerationChanged,
-			ReprojectCanonical: true,
-			AffectedOrdFrom:    1,
-			AffectedOrdThrough: coveredEnd,
-			Receipts: []modelcall.PromptChangeReceipt{{
-				Kind:       modelcall.ReceiptSummaryPublished,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    1,
-				OrdThrough: coveredEnd,
-				Revision:   fmt.Sprintf("gen:%d", curGen),
-				Reason:     "generation_changed",
-			}},
-		}, nil
-	}
-
-	// 3. Check covered watermark via CompactionViewCurrent (fail closed on nil store;
-	// propagate storage errors directly).
+	viewCurrent := currentView != nil
 	if prior.CoveredThroughOrd > 0 {
 		if compactionStore == nil {
-			return HistoryContinuityDecision{
-				State:              HistoryContinuityUnprovable,
-				ReprojectCanonical: true,
-				AffectedOrdFrom:    1,
-				AffectedOrdThrough: prior.CoveredThroughOrd,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:       modelcall.ReceiptStateRebuilt,
-					Tier:       modelcall.PromptSourceTierHistory,
-					OrdFrom:    1,
-					OrdThrough: prior.CoveredThroughOrd,
-					Reason:     "compaction_store_unavailable",
-				}},
-			}, nil
+			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
 		}
-		current, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
+		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err != nil {
 			return HistoryContinuityDecision{}, err
 		}
-		if !current {
-			boundaryFound := false
-			for _, m := range canonical {
-				if m.Ord == prior.CoveredThroughOrd && m.ID == prior.CoveredThroughID {
-					boundaryFound = true
-					break
-				}
+		viewCurrent = cur
+	}
+	snap := store.HistorySnapshot{
+		TranscriptSeq: maxCanonicalSeq(currentView, canonical),
+		View:          currentView,
+		ViewCurrent:   viewCurrent,
+		Canonical:     canonical,
+	}
+	return validateContinuitySnapshotCore(prior, snap)
+}
+
+// ValidateHistoryContinuityFromSnapshot evaluates Decision 002 against one
+// consistent store read-transaction snapshot (no separate uncoordinated reads).
+func ValidateHistoryContinuityFromSnapshot(
+	prior *PriorHistorySnapshot,
+	snap store.HistorySnapshot,
+	renderingAuthority string,
+	now time.Time,
+	maxValidationLag time.Duration,
+) (HistoryContinuityDecision, error) {
+	if dec, stop := checkContinuityBounds(prior, snap.TranscriptSeq, now, maxValidationLag); stop {
+		return dec, nil
+	}
+	if prior.RenderingAuthority != renderingAuthority {
+		return renderingAuthorityChangedDecision(prior), nil
+	}
+	return validateContinuitySnapshotCore(prior, snap)
+}
+
+func checkContinuityBounds(
+	prior *PriorHistorySnapshot,
+	currentSeq int64,
+	now time.Time,
+	maxValidationLag time.Duration,
+) (HistoryContinuityDecision, bool) {
+	if prior == nil || (prior.LastRetainedOrd <= 0 && prior.CoveredThroughOrd <= 0) {
+		return unprovableDecision(0, 0, "missing_prior_snapshot"), true
+	}
+	if currentSeq > 0 {
+		if prior.TranscriptSeq > 0 {
+			if currentSeq < prior.TranscriptSeq {
+				return unprovableDecision(0, 0, "backwards_sequence_clock"), true
 			}
-			state := HistoryContinuityCoveredSourceChanged
-			reason := "covered_source_changed"
-			if !boundaryFound {
-				state = HistoryContinuityLostBoundary
-				reason = "lost_covered_boundary"
+			if currentSeq-prior.TranscriptSeq > messageview.MaxCompactionRevisionLag {
+				return unprovableDecision(0, 0, "sequence_lag_exceeded"), true
 			}
+		}
+		if prior.SourceSeq > 0 {
+			if currentSeq < prior.SourceSeq {
+				return unprovableDecision(0, 0, "backwards_sequence_clock"), true
+			}
+			if currentSeq-prior.SourceSeq > messageview.MaxCompactionRevisionLag {
+				return unprovableDecision(0, 0, "sequence_lag_exceeded"), true
+			}
+		}
+	}
+	if !prior.ValidatedAt.IsZero() && !now.IsZero() {
+		if now.Before(prior.ValidatedAt) {
+			return unprovableDecision(0, 0, "backwards_clock"), true
+		}
+		if maxValidationLag > 0 && now.Sub(prior.ValidatedAt) > maxValidationLag {
+			return unprovableDecision(0, 0, "validation_lag_exceeded"), true
+		}
+	}
+	return HistoryContinuityDecision{}, false
+}
+
+func validateContinuitySnapshotCore(
+	prior *PriorHistorySnapshot,
+	snap store.HistorySnapshot,
+) (HistoryContinuityDecision, error) {
+	if dec, stop := checkCoveredContinuity(prior, snap); stop {
+		return dec, nil
+	}
+	byOrd, dupDec := indexCanonicalOrdinals(snap.Canonical)
+	if dupDec != nil {
+		return *dupDec, nil
+	}
+	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow); lost {
+		return dec, nil
+	}
+	changedOrds, err := detectRetainedMutations(prior, byOrd)
+	if err != nil {
+		return HistoryContinuityDecision{}, err
+	}
+	if len(changedOrds) > 0 {
+		disjoint := buildDisjointOrdinalReceipts(changedOrds, "retained_suffix_mutated")
+		return HistoryContinuityDecision{
+			State:              HistoryContinuityRetainedSourceChanged,
+			ReprojectCanonical: true,
+			AffectedOrdFrom:    disjoint[0].OrdFrom,
+			AffectedOrdThrough: disjoint[len(disjoint)-1].OrdThrough,
+			Receipts:           disjoint,
+		}, nil
+	}
+	watermark := max(prior.LastRetainedOrd, prior.CoveredThroughOrd)
+	var appended []api.Message
+	for _, m := range snap.Canonical {
+		if m.Ord > watermark {
+			appended = append(appended, m)
+		}
+	}
+	return HistoryContinuityDecision{
+		State:              HistoryContinuityPureAppend,
+		ReprojectCanonical: false,
+		AppendedRows:       appended,
+	}, nil
+}
+
+func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnapshot) (HistoryContinuityDecision, bool) {
+	if prior.CoveredThroughOrd > 0 {
+		if snap.View == nil || !snap.ViewCurrent {
+			return coveredInvalidationDecision(prior, snap.Canonical, snap.BoundaryRow), true
+		}
+		if snap.View.Generation != prior.Generation {
+			coveredEnd := max(prior.CoveredThroughOrd, snap.View.CoveredThroughOrd)
+			return generationChangedDecision(snap.View.Generation, coveredEnd), true
+		}
+		if snap.View.CoveredThroughOrd != prior.CoveredThroughOrd ||
+			snap.View.CoveredThroughID != prior.CoveredThroughID ||
+			snap.View.SourceSeq != prior.SourceSeq {
+			coveredEnd := max(prior.CoveredThroughOrd, snap.View.CoveredThroughOrd)
 			return HistoryContinuityDecision{
-				State:              state,
+				State:              HistoryContinuityCoveredSourceChanged,
 				ReprojectCanonical: true,
 				AffectedOrdFrom:    1,
-				AffectedOrdThrough: prior.CoveredThroughOrd,
+				AffectedOrdThrough: coveredEnd,
 				Receipts: []modelcall.PromptChangeReceipt{{
 					Kind:       modelcall.ReceiptLineageChanged,
 					Tier:       modelcall.PromptSourceTierHistory,
 					OrdFrom:    1,
-					OrdThrough: prior.CoveredThroughOrd,
-					Reason:     reason,
+					OrdThrough: coveredEnd,
+					Reason:     "covered_watermark_changed",
 				}},
-			}, nil
+			}, true
+		}
+		return HistoryContinuityDecision{}, false
+	}
+	if snap.View != nil && snap.ViewCurrent && snap.View.Generation != prior.Generation {
+		return generationChangedDecision(snap.View.Generation, snap.View.CoveredThroughOrd), true
+	}
+	return HistoryContinuityDecision{}, false
+}
+
+func coveredInvalidationDecision(prior *PriorHistorySnapshot, canonical []api.Message, boundaryRow *api.Message) HistoryContinuityDecision {
+	boundaryFound := boundaryRow != nil && boundaryRow.Ord == prior.CoveredThroughOrd && boundaryRow.ID == prior.CoveredThroughID
+	if !boundaryFound {
+		for _, m := range canonical {
+			if m.Ord == prior.CoveredThroughOrd && m.ID == prior.CoveredThroughID {
+				boundaryFound = true
+				break
+			}
 		}
 	}
+	state := HistoryContinuityCoveredSourceChanged
+	reason := "covered_source_changed"
+	if !boundaryFound {
+		state = HistoryContinuityLostBoundary
+		reason = "lost_covered_boundary"
+	}
+	return HistoryContinuityDecision{
+		State:              state,
+		ReprojectCanonical: true,
+		AffectedOrdFrom:    1,
+		AffectedOrdThrough: prior.CoveredThroughOrd,
+		Receipts: []modelcall.PromptChangeReceipt{{
+			Kind:       modelcall.ReceiptLineageChanged,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    1,
+			OrdThrough: prior.CoveredThroughOrd,
+			Reason:     reason,
+		}},
+	}
+}
 
-	// 4. Index canonical rows by ordinal, rejecting duplicates and non-monotonic
-	// ordering, and verify boundary + EVERY retained suffix row + no unexplained
-	// insertions within the held range.
+func generationChangedDecision(gen int, coveredEnd int64) HistoryContinuityDecision {
+	var receipts []modelcall.PromptChangeReceipt
+	if coveredEnd > 0 {
+		receipts = []modelcall.PromptChangeReceipt{{
+			Kind:       modelcall.ReceiptSummaryPublished,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    1,
+			OrdThrough: coveredEnd,
+			Revision:   fmt.Sprintf("gen:%d", gen),
+			Reason:     "generation_changed",
+		}}
+	}
+	return HistoryContinuityDecision{
+		State:              HistoryContinuityGenerationChanged,
+		ReprojectCanonical: true,
+		AffectedOrdFrom:    1,
+		AffectedOrdThrough: coveredEnd,
+		Receipts:           receipts,
+	}
+}
+
+func renderingAuthorityChangedDecision(prior *PriorHistorySnapshot) HistoryContinuityDecision {
+	through := max(prior.LastRetainedOrd, prior.CoveredThroughOrd)
+	return HistoryContinuityDecision{
+		State:              HistoryContinuityRenderingAuthorityChanged,
+		ReprojectCanonical: true,
+		AffectedOrdFrom:    1,
+		AffectedOrdThrough: through,
+		Receipts: []modelcall.PromptChangeReceipt{{
+			Kind:       modelcall.ReceiptRecoveryChanged,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    1,
+			OrdThrough: through,
+			Reason:     "rendering_authority_changed",
+		}},
+	}
+}
+
+func unprovableDecision(from, through int64, reason string) HistoryContinuityDecision {
+	return HistoryContinuityDecision{
+		State:              HistoryContinuityUnprovable,
+		ReprojectCanonical: true,
+		AffectedOrdFrom:    from,
+		AffectedOrdThrough: through,
+		Receipts: []modelcall.PromptChangeReceipt{{
+			Kind:       modelcall.ReceiptStateRebuilt,
+			Tier:       modelcall.PromptSourceTierHistory,
+			OrdFrom:    from,
+			OrdThrough: through,
+			Reason:     reason,
+		}},
+	}
+}
+
+func indexCanonicalOrdinals(canonical []api.Message) (map[int64]api.Message, *HistoryContinuityDecision) {
 	byOrd := make(map[int64]api.Message, len(canonical))
 	var prevOrd int64
 	for _, m := range canonical {
@@ -310,26 +445,21 @@ func ValidateHistoryContinuity(
 			if m.Ord < prevOrd {
 				reason = "unordered_canonical_ordinal"
 			}
-			return HistoryContinuityDecision{
-				State:              HistoryContinuityUnprovable,
-				ReprojectCanonical: true,
-				AffectedOrdFrom:    m.Ord,
-				AffectedOrdThrough: m.Ord,
-				Receipts: []modelcall.PromptChangeReceipt{{
-					Kind:       modelcall.ReceiptStateRebuilt,
-					Tier:       modelcall.PromptSourceTierHistory,
-					OrdFrom:    m.Ord,
-					OrdThrough: m.Ord,
-					Reason:     reason,
-				}},
-			}, nil
+			dec := unprovableDecision(m.Ord, m.Ord, reason)
+			return nil, &dec
 		}
 		prevOrd = m.Ord
 		byOrd[m.Ord] = m
 	}
+	return byOrd, nil
+}
 
+func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, boundaryRow *api.Message) (HistoryContinuityDecision, bool) {
 	if prior.CoveredThroughOrd > 0 {
 		row, ok := byOrd[prior.CoveredThroughOrd]
+		if !ok && boundaryRow != nil && boundaryRow.Ord == prior.CoveredThroughOrd {
+			row, ok = *boundaryRow, true
+		}
 		if !ok || row.ID != prior.CoveredThroughID {
 			return HistoryContinuityDecision{
 				State:              HistoryContinuityLostBoundary,
@@ -343,9 +473,11 @@ func ValidateHistoryContinuity(
 					OrdThrough: prior.CoveredThroughOrd,
 					Reason:     "lost_covered_boundary",
 				}},
-			}, nil
+			}, true
 		}
-	} else if prior.BoundaryOrd > 0 {
+		return HistoryContinuityDecision{}, false
+	}
+	if prior.BoundaryOrd > 0 {
 		row, ok := byOrd[prior.BoundaryOrd]
 		if !ok || row.ID != prior.BoundaryID {
 			return HistoryContinuityDecision{
@@ -360,12 +492,13 @@ func ValidateHistoryContinuity(
 					OrdThrough: prior.BoundaryOrd,
 					Reason:     "lost_boundary_row",
 				}},
-			}, nil
+			}, true
 		}
 	}
+	return HistoryContinuityDecision{}, false
+}
 
-	// Verify EVERY retained suffix row AND reject unexplained insertions within
-	// the held range (prior.CoveredThroughOrd < ord <= prior.LastRetainedOrd).
+func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Message) ([]int64, error) {
 	var changedOrds []int64
 	for ord, wantDig := range prior.RetainedDigests {
 		row, ok := byOrd[ord]
@@ -375,7 +508,7 @@ func ValidateHistoryContinuity(
 		}
 		gotDig, err := CanonicalRowDigest(row)
 		if err != nil {
-			return HistoryContinuityDecision{}, err
+			return nil, err
 		}
 		if gotDig != wantDig {
 			changedOrds = append(changedOrds, ord)
@@ -388,49 +521,28 @@ func ValidateHistoryContinuity(
 			}
 		}
 	}
-	if len(changedOrds) > 0 {
-		// Emit minimal disjoint receipts for each contiguous changed interval so
-		// edits at ordinals 3 and 8 never create a blanket [3..8] waiver over 4..7.
-		disjoint := buildDisjointOrdinalReceipts(changedOrds, "retained_suffix_mutated")
-		return HistoryContinuityDecision{
-			State:              HistoryContinuityRetainedSourceChanged,
-			ReprojectCanonical: true,
-			AffectedOrdFrom:    disjoint[0].OrdFrom,
-			AffectedOrdThrough: disjoint[len(disjoint)-1].OrdThrough,
-			Receipts:           disjoint,
-		}, nil
-	}
+	return changedOrds, nil
+}
 
-	// 5. Collect the validated uncovered suffix strictly above the held watermark
-	// max(LastRetainedOrd, CoveredThroughOrd) so a fully covered transcript
-	// followed by one append returns ONLY that new row.
-	watermark := max(prior.LastRetainedOrd, prior.CoveredThroughOrd)
-	var appended []api.Message
+func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 {
+	var seq int64
+	if view != nil && view.SourceSeq > seq {
+		seq = view.SourceSeq
+	}
 	for _, m := range canonical {
-		if m.Ord > watermark {
-			appended = append(appended, m)
+		if m.Seq > seq {
+			seq = m.Seq
 		}
 	}
-	return HistoryContinuityDecision{
-		State:              HistoryContinuityPureAppend,
-		ReprojectCanonical: false,
-		AppendedRows:       appended,
-	}, nil
+	return seq
 }
 
 func buildDisjointOrdinalReceipts(ords []int64, reason string) []modelcall.PromptChangeReceipt {
-	// Sort ascending and deduplicate.
-	for i := 1; i < len(ords); i++ {
-		for j := i; j > 0 && ords[j] < ords[j-1]; j-- {
-			ords[j], ords[j-1] = ords[j-1], ords[j]
-		}
-	}
+	slices.Sort(ords)
+	ords = slices.Compact(ords)
 	var out []modelcall.PromptChangeReceipt
 	start, end := ords[0], ords[0]
 	for _, ord := range ords[1:] {
-		if ord == end {
-			continue
-		}
 		if ord == end+1 {
 			end = ord
 			continue

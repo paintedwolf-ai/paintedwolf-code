@@ -133,7 +133,7 @@ func TestPendingEnrichmentAdoptedOnInjectedNecessaryCut(t *testing.T) {
 	testutil.FailErr(t, "initial load", err)
 	view1, _, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get baseline", err)
-	_ = svc.claimDiscretionaryAdoption(sess.ID, "prior-episode")
+	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-episode")
 
 	// Stage valid enrichment behind the held prefix.
 	enriched := messageview.CloneContinuation(view1.Continuation)
@@ -297,7 +297,7 @@ func TestPendingEnrichmentFirstSerializedRequestAtCutAndRollback(t *testing.T) {
 	// Establish active prefix at gen 1 and spend discretionary budget.
 	loaded, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial load", err)
-	_ = svc.claimDiscretionaryAdoption(sess.ID, "prior-ep")
+	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
 
 	promotedSummary := "PROMOTED_EXTENDED_COVERAGE_SUMMARY"
 	promotedRecord := &messageview.Continuation{
@@ -387,7 +387,7 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 	// real synthesis runs stage into pending_compaction_enrichments.
 	_, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "initial load", err)
-	_ = svc.claimDiscretionaryAdoption(sess.ID, "prior-ep")
+	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
 
 	view1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
 	testutil.FailErr(t, "get baseline view", err)
@@ -541,7 +541,88 @@ func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *
 	// Verify nextEnrichmentRevision propagates lookup errors instead of swallowing them.
 	lookupErr := errors.New("pending lookup storage error")
 	restartedSvc.compactionStore = &failingGetPendingCompaction{Compaction: restartedStore.Compaction, getErr: lookupErr}
-	if _, err := restartedSvc.nextEnrichmentRevision(ctx, sess.ID); !errors.Is(err, lookupErr) {
+	if _, err := nextEnrichmentRevision(ctx, restartedSvc, sess.ID); !errors.Is(err, lookupErr) {
 		t.Fatalf("nextEnrichmentRevision error = %v, want %v", err, lookupErr)
+	}
+}
+
+// TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve
+// exercises PC05's real SQLite single-snapshot path (ReadHistorySnapshot ->
+// projectFromConsistentSnapshot) together with PC06's reserve-qualified cutoff
+// advancement and necessary-cut pending enrichment promotion.
+func TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+	svc, sqlStore, sess, canonical := seedEnrichmentFixture(t, cfg)
+
+	// Confirm the real SQLite store implements HistorySnapshotReader so we are
+	// exercising projectFromConsistentSnapshot directly.
+	if _, ok := sqlStore.Compaction.(store.HistorySnapshotReader); !ok {
+		t.Fatal("expected SQL compaction store to implement HistorySnapshotReader")
+	}
+
+	// Initial Load establishes both cutoff state and PC05 continuity state via
+	// the single-snapshot path.
+	_, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "initial consistent-snapshot load", err)
+	if _, hasPrior := svc.continuity.priorSnapshot(sess.ID); !hasPrior {
+		t.Fatal("expected continuity snapshot committed via projectFromConsistentSnapshot")
+	}
+
+	view1, ok, err := sqlStore.Compaction.GetCompactionView(ctx, sess.ID)
+	testutil.FailErr(t, "get baseline view", err)
+	if !ok {
+		t.Fatal("baseline view missing")
+	}
+
+	// Spend discretionary budget so a new enrichment waits durably in the stage.
+	_ = claimDiscretionaryAdoption(svc, sess.ID, "prior-ep")
+	deferredFact := "CONSISTENT_SNAPSHOT_PROMOTED_FACT"
+	enriched := messageview.CloneContinuation(view1.Continuation)
+	enriched.SummaryThroughOrd = canonical[len(canonical)-1].Ord
+	enriched.Summary.Facts = []string{deferredFact}
+	testutil.FailErr(t, "stage deferred enrichment", svc.publishSynthesis(ctx, compaction.SessionInfo{ID: sess.ID}, *view1, enriched))
+
+	// Pure append within working-set reserve must hold both cutoff and gen 1
+	// through projectFromConsistentSnapshot (no premature promotion).
+	testutil.FailErr(t, "append within reserve", sqlStore.Transcript.AppendMessages(ctx, sess.ID, turnExchange(8000, "x")...))
+	_, err = svc.Load(ctx, sess)
+	testutil.FailErr(t, "load within reserve", err)
+	if sess.CompactionGeneration != 1 {
+		t.Fatalf("generation advanced prematurely to %d on append within reserve", sess.CompactionGeneration)
+	}
+	if _, hasPending, pErr := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); pErr != nil || !hasPending {
+		t.Fatalf("pending stage cleared prematurely: ok=%v err=%v", hasPending, pErr)
+	}
+
+	// Append enough exchanges to force a necessary working-set cut through
+	// projectFromConsistentSnapshot: must atomically promote via CAS, re-read
+	// the consistent snapshot, and reflect gen 2 + promoted summary immediately.
+	for i := range ActiveTurnWorkingSetRows/2 + 4 {
+		testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(ctx, sess.ID, turnExchange(8100+i, "x")...))
+	}
+	loaded, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load across necessary cut via consistent snapshot", err)
+	if sess.CompactionGeneration != 2 {
+		t.Fatalf("generation after necessary cut = %d, want 2", sess.CompactionGeneration)
+	}
+	if _, hasPending, pErr := sqlStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); pErr != nil || hasPending {
+		t.Fatalf("pending stage still present after necessary-cut promotion: ok=%v err=%v", hasPending, pErr)
+	}
+	applied := svc.ApplyView(ctx, sess, loaded)
+	foundFact := false
+	for _, msg := range applied {
+		if strings.Contains(msg.Content, deferredFact) {
+			foundFact = true
+			break
+		}
+	}
+	if !foundFact {
+		t.Fatal("promoted summary fact absent from projection after consistent-snapshot necessary cut")
+	}
+	prior, hasPrior := svc.continuity.priorSnapshot(sess.ID)
+	if !hasPrior || prior.Generation != 2 {
+		t.Fatalf("continuity tracker not updated to promoted generation 2: ok=%v gen=%d", hasPrior, prior.Generation)
 	}
 }

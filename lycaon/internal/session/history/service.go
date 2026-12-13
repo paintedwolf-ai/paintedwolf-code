@@ -58,6 +58,7 @@ type Service struct {
 	enrichmentAdoption scopedstore.LRU[enrichmentAdoptionState]
 	enrichmentSeq      atomic.Int64
 	cutoffs            cutoffTracker
+	continuity         continuityTracker
 	recallAvailable    func(context.Context, *api.Session) bool
 }
 
@@ -76,6 +77,7 @@ func (m *Service) ForgetSessionState(sessionID string) {
 	m.synthesisAttempts.Delete(sessionID)
 	m.enrichmentAdoption.Delete(sessionID)
 	m.cutoffs.sessions.Delete(sessionID)
+	m.continuity.forget(sessionID)
 	if m.Runner != nil {
 		m.Runner.attempts.forget(sessionID)
 	}

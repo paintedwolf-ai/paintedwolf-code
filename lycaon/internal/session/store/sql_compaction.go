@@ -120,7 +120,11 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	row, err := s.core.queries.GetCompactionView(ctx, sessionID)
+	return readCompactionView(ctx, s.core.queries, sessionID)
+}
+
+func readCompactionView(ctx context.Context, queries *db.Queries, sessionID string) (*CompactionView, bool, error) {
+	row, err := queries.GetCompactionView(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -154,6 +158,96 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 		view.CreatedAt = t
 	}
 	return &view, true, nil
+}
+
+// ReadHistorySnapshot reads the transcript sequence clock, active compaction
+// view, covered-watermark validity, and a bounded canonical tail in one read
+// transaction so projection never splices two store revisions or scans an
+// unbounded transcript.
+func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string, maxRows int) (HistorySnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	if maxRows <= 0 {
+		maxRows = messageview.MaxCompactionRows
+	}
+	tx, err := s.core.db.BeginReadTx(ctx)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.core.queries.WithTx(tx)
+	seq, err := qtx.GetSessionTranscriptSeq(ctx, sessionID)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return HistorySnapshot{}, ErrSessionNotFound
+		}
+		return HistorySnapshot{}, err
+	}
+	view, ok, err := readCompactionView(ctx, qtx, sessionID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	var viewCurrent bool
+	if ok && view != nil {
+		vErr := validateCompactionSource(ctx, qtx, sessionID, *view)
+		if vErr != nil && !errors.Is(vErr, errCompactionSourceChanged) {
+			return HistorySnapshot{}, vErr
+		}
+		viewCurrent = vErr == nil
+	} else {
+		view = nil
+	}
+	tailRows, err := qtx.ListSessionMessagesTail(ctx, db.ListSessionMessagesTailParams{
+		SessionID: sessionID,
+		Limit:     int64(maxRows) + 1,
+	})
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	truncated := len(tailRows) > maxRows
+	if truncated {
+		tailRows = tailRows[:maxRows]
+	}
+	canonical := make([]api.Message, 0, len(tailRows))
+	for _, r := range tailRows {
+		msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
+		if mapErr != nil {
+			return HistorySnapshot{}, mapErr
+		}
+		canonical = append(canonical, msg)
+	}
+	reverseMessages(canonical)
+	var boundaryRow *api.Message
+	if view != nil && viewCurrent && view.CoveredThroughOrd > 0 &&
+		(len(canonical) == 0 || canonical[0].Ord > view.CoveredThroughOrd) {
+		bRows, bErr := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
+			SessionID: sessionID,
+			Ord:       view.CoveredThroughOrd - 1,
+			Limit:     1,
+		})
+		if bErr != nil {
+			return HistorySnapshot{}, bErr
+		}
+		if len(bRows) == 1 && bRows[0].Ord == view.CoveredThroughOrd {
+			bMsg, mapErr := messageFromRow(db.ListSessionMessagesRow(bRows[0]))
+			if mapErr != nil {
+				return HistorySnapshot{}, mapErr
+			}
+			boundaryRow = &bMsg
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	return HistorySnapshot{
+		TranscriptSeq: seq,
+		View:          view,
+		ViewCurrent:   viewCurrent,
+		Canonical:     canonical,
+		Truncated:     truncated,
+		BoundaryRow:   boundaryRow,
+	}, nil
 }
 
 // CompactionViewCurrent detects mutations at or below the view watermark.

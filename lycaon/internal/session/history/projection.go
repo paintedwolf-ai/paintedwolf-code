@@ -23,22 +23,52 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, err := m.project(ctx, sess, false)
+	rows, snap, eval, hasSnap, err := projectSnapshot(ctx, m, sess, false)
 	if err != nil {
 		return nil, err
+	}
+	if hasSnap {
+		out := applyViewWithSnapshot(ctx, m, sess, rows, snap.View, snap.ViewCurrent)
+		m.continuity.commit(sess.ID, eval)
+		return out, nil
 	}
 	return m.ApplyView(ctx, sess, rows), nil
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
+	rows, _, eval, hasSnap, err := projectSnapshot(ctx, m, sess, refresh)
+	if err != nil {
+		return nil, err
+	}
+	if hasSnap {
+		m.continuity.commit(sess.ID, eval)
+	}
+	return rows, nil
+}
+
+func projectSnapshot(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil, fmt.Errorf("session store and session are required")
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, fmt.Errorf("session store and session are required")
 	}
 	if refresh && !m.cutoffs.hasSession(sess.ID) {
-		if _, _, err := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryColdOpen); err != nil {
-			return nil, err
+		if _, _, err := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryColdOpen); err != nil {
+			return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 		}
 	}
+	cfg := m.compactionConfig(ctx, sess)
+	bounds := canonicalTailBounds(cfg)
+	snap, hasSnap, err := readHistorySnapshot(ctx, m, sess, bounds.maxRows)
+	if err != nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+	}
+	if hasSnap {
+		return projectFromConsistentSnapshot(ctx, m, sess, snap, cfg, refresh)
+	}
+	rows, err := projectFallbackRevalidated(ctx, m, sess, refresh)
+	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+}
+
+func projectFallbackRevalidated(ctx context.Context, m *Service, sess *api.Session, refresh bool) ([]api.Message, error) {
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, err
@@ -64,7 +94,23 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 	} else if ok {
 		return restored, nil
 	}
-	return m.loadViewHistory(ctx, sess, view, cfg, refresh)
+	rows, err := m.loadViewHistory(ctx, sess, view, cfg, refresh)
+	if err != nil {
+		return nil, err
+	}
+	// Bounded revalidation: if a concurrent edit invalidated the view while
+	// reading the tail, fall back immediately to canonical history.
+	stillCurrent, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	if err != nil {
+		return nil, err
+	}
+	if !stillCurrent {
+		if refresh {
+			m.Schedule(ctx, sess)
+		}
+		return m.loadBoundedCanonicalPromptHistory(ctx, sess, refresh)
+	}
+	return rows, nil
 }
 
 // loadViewHistory reads the canonical rows a valid view does not replace, plus
@@ -89,7 +135,7 @@ func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *
 	}
 	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
 	if refresh && (tailAdvanced || workAdvanced) {
-		promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+		promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
 		if adoptErr != nil {
 			return nil, adoptErr
 		}
@@ -141,7 +187,7 @@ func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *a
 	var tailAdvanced bool
 	history, _, tailAdvanced = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, limitDim, bounds)
 	if refresh && tailAdvanced {
-		promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+		promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
 		if adoptErr != nil {
 			return nil, adoptErr
 		}
@@ -204,6 +250,13 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	}
 	current, currentErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	if currentErr != nil || !current {
+		return history
+	}
+	return applyViewWithSnapshot(ctx, m, sess, history, view, true)
+}
+
+func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
+	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
 		return history
 	}
 	sess.CompactionGeneration = view.Generation

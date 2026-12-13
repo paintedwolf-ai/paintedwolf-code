@@ -40,7 +40,7 @@ func compactionEpisodeID(sourceGen int, coveredOrd int64, coveredID string, sour
 // session, advancing past any valid durably staged revision left from an
 // earlier run or process lifetime so unchanged-coverage enrichments remain
 // ordered. Lookup errors are propagated rather than treated as absence.
-func (m *Service) nextEnrichmentRevision(ctx context.Context, sessionID string) (int64, error) {
+func nextEnrichmentRevision(ctx context.Context, m *Service, sessionID string) (int64, error) {
 	rev := m.enrichmentSeq.Add(1)
 	if m == nil || m.compactionStore == nil || sessionID == "" {
 		return rev, nil
@@ -61,7 +61,7 @@ func (m *Service) nextEnrichmentRevision(ctx context.Context, sessionID string) 
 	return rev, nil
 }
 
-func (m *Service) resetDiscretionaryAdoption(sessionID string) {
+func resetDiscretionaryAdoption(m *Service, sessionID string) {
 	if m == nil || sessionID == "" {
 		return
 	}
@@ -70,7 +70,7 @@ func (m *Service) resetDiscretionaryAdoption(sessionID string) {
 	m.enrichmentAdoption.Delete(sessionID)
 }
 
-func (m *Service) claimDiscretionaryAdoption(sessionID, episodeID string) bool {
+func claimDiscretionaryAdoption(m *Service, sessionID, episodeID string) bool {
 	if m == nil || sessionID == "" {
 		return false
 	}
@@ -92,7 +92,7 @@ func (m *Service) claimDiscretionaryAdoption(sessionID, episodeID string) bool {
 // the single discretionary adoption permitted for one valid episode without an
 // intervening required break. Otherwise the staged candidate waits durably for
 // the next eligible boundary (necessary cut, cold open, or restart rebuild).
-func (m *Service) stageAndMaybeAdoptEnrichment(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) error {
+func stageAndMaybeAdoptEnrichment(ctx context.Context, m *Service, info compaction.SessionInfo, snapshot store.CompactionView, view *store.CompactionView, chunkRevision int64) error {
 	episodeID := compactionEpisodeID(snapshot.Generation, snapshot.CoveredThroughOrd, snapshot.CoveredThroughID, snapshot.SourceSeq)
 	candidate := store.PendingCompactionEnrichment{
 		SourceGeneration:  snapshot.Generation,
@@ -120,7 +120,7 @@ func (m *Service) stageAndMaybeAdoptEnrichment(ctx context.Context, info compact
 		_, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 		return err
 	}
-	if m.claimDiscretionaryAdoption(info.ID, episodeID) {
+	if claimDiscretionaryAdoption(m, info.ID, episodeID) {
 		_, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, info.ID, candidate)
 		return err
 	}
@@ -130,18 +130,18 @@ func (m *Service) stageAndMaybeAdoptEnrichment(ctx context.Context, info compact
 // adoptPendingEnrichment validates and atomically promotes any staged
 // enrichment when an eligible boundary is reached. Invalid or superseded
 // candidates are discarded transactionally inside the store.
-func (m *Service) adoptPendingEnrichment(ctx context.Context, sess *api.Session, boundary enrichmentBoundary) (*store.CompactionView, bool, error) {
+func adoptPendingEnrichment(ctx context.Context, m *Service, sess *api.Session, boundary enrichmentBoundary) (*store.CompactionView, bool, error) {
 	if m == nil || m.compactionStore == nil || sess == nil {
 		return nil, false, nil
 	}
 	if boundary == enrichmentBoundaryColdOpen || boundary == enrichmentBoundaryNecessaryCut {
-		m.resetDiscretionaryAdoption(sess.ID)
+		resetDiscretionaryAdoption(m, sess.ID)
 	}
 	pending, ok, err := m.compactionStore.GetPendingCompactionEnrichment(ctx, sess.ID)
 	if err != nil || !ok || pending == nil {
 		return nil, false, err
 	}
-	if boundary == enrichmentBoundaryDiscretionary && !m.claimDiscretionaryAdoption(sess.ID, pending.EpisodeID) {
+	if boundary == enrichmentBoundaryDiscretionary && !claimDiscretionaryAdoption(m, sess.ID, pending.EpisodeID) {
 		return nil, false, nil
 	}
 	promoted, err := m.compactionStore.PromotePendingCompactionEnrichment(ctx, sess.ID, *pending)

@@ -52,6 +52,7 @@ func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []a
 	if err == nil && m != nil && sess != nil {
 		view := m.requestView(ctx, sess)
 		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
+		receipts = mergeContinuityReceipts(receipts, m.continuity.takePendingReceipts(sess.ID), facts.Generation)
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
 	}
@@ -147,7 +148,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			return req, nil
 		}
 	}
-	promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+	promoted, ok, adoptErr := adoptPendingEnrichment(ctx, m, sess, enrichmentBoundaryNecessaryCut)
 	if adoptErr != nil {
 		return req, adoptErr
 	}

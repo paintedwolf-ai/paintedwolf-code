@@ -196,6 +196,37 @@ func buildCutoffReceipts(
 	return receipts
 }
 
+// mergeContinuityReceipts combines cutoff receipts with scoped continuity
+// receipts from ValidateHistoryContinuityFromSnapshot without letting a
+// generic state_rebuilt cutoff reset widen disjoint or covered-only receipts
+// into a full-history waiver.
+func mergeContinuityReceipts(
+	cutoffReceipts []modelcall.PromptChangeReceipt,
+	continuityReceipts []modelcall.PromptChangeReceipt,
+	generation int,
+) []modelcall.PromptChangeReceipt {
+	if len(continuityReceipts) == 0 {
+		return cutoffReceipts
+	}
+	rev := fmt.Sprintf("gen:%d", generation)
+	out := make([]modelcall.PromptChangeReceipt, 0, len(cutoffReceipts)+len(continuityReceipts))
+	for _, r := range cutoffReceipts {
+		if r.Kind == modelcall.ReceiptStateRebuilt && r.Reason == cutoffRebuilt {
+			continue
+		}
+		out = append(out, r)
+	}
+	for _, r := range continuityReceipts {
+		if r.Revision == "" {
+			r.Revision = rev
+		}
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func maxCanonicalOrd(rows []api.Message) int64 {
 	var out int64
 	for _, r := range rows {
