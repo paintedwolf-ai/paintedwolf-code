@@ -226,11 +226,5 @@ func sourceFocusScores(ctx context.Context, rr decide.Reranker, task, relPath st
 	if !lexicalHit {
 		scores = taskFieldScores(task, prose)
 	}
-	return rerank(ctx, rr, decide.SiteSummarizeWindows, task, scores, func() []string {
-		texts := make([]string, len(symbols))
-		for i, symbol := range symbols {
-			texts[i] = symbolText(relPath, "", boundRunes(symbol.Name, rerankExcerptRunes), symbol.Kind, symbol.Signature, symbol.Doc)
-		}
-		return texts
-	})
+	return scores
 }

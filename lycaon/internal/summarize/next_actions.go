@@ -128,13 +128,7 @@ func nextActionTaskScores(ctx context.Context, rr decide.Reranker, task string, 
 			{Text: a.Pattern, Weight: 1.25},
 		}
 	}
-	scores := rerank(ctx, rr, decide.SiteSummarizeNextActions, task, taskFieldScores(task, docs), func() []string {
-		texts := make([]string, len(actions))
-		for i, a := range actions {
-			texts[i] = nextActionText(a)
-		}
-		return texts
-	})
+	scores := taskFieldScores(task, docs)
 	out := make(map[string]float64, len(actions))
 	for i, a := range actions {
 		out[nextActionKey(a)] = scores[i]

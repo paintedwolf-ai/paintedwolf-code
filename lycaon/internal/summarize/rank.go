@@ -3,7 +3,6 @@ package summarize
 import (
 	"context"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -67,16 +66,6 @@ func pathClean(rel string) string {
 	return strings.TrimPrefix(strings.ReplaceAll(rel, "\\", "/"), "./")
 }
 
-// rerank blends engine relevance into lexical scores when the site is active.
-// texts is built only when the engine will read it.
-func rerank(ctx context.Context, rr decide.Reranker, site decide.Site, task string, lexical []float64, texts func() []string) []float64 {
-	if !rr.Active(site) {
-		return lexical
-	}
-	blended, _ := rr.Rerank(ctx, site, task, lexical, texts())
-	return blended
-}
-
 func boundRunes(text string, limit int) string {
 	runes := []rune(strings.TrimSpace(text))
 	if len(runes) <= limit {
@@ -132,13 +121,7 @@ func structureAffinityScores(ctx context.Context, rr decide.Reranker, task strin
 	for i, s := range files {
 		docs[i] = []textrank.Field{{Text: s.RelPath, Weight: 3}, {Text: structureRankBody(s), Weight: 1}}
 	}
-	return rerank(ctx, rr, decide.SiteSummarizeStructure, task, taskFieldScores(task, docs), func() []string {
-		texts := make([]string, len(files))
-		for i, s := range files {
-			texts[i] = structureCandidateText(s)
-		}
-		return texts
-	})
+	return taskFieldScores(task, docs)
 }
 
 // structureCandidateText is what the engine reads for one file: its path and
@@ -265,13 +248,7 @@ func definitionScores(ctx context.Context, rr decide.Reranker, task string, defs
 	for i, d := range defs {
 		lex[i] += definitionSalience(d)
 	}
-	return rerank(ctx, rr, decide.SiteSummarizeDefinitions, task, lex, func() []string {
-		texts := make([]string, len(defs))
-		for i, d := range defs {
-			texts[i] = DefinitionText(d)
-		}
-		return texts
-	})
+	return lex
 }
 
 // DefinitionText is what the engine reads for one definition: where it is,
@@ -335,13 +312,7 @@ func rankNeighborStubs(ctx context.Context, rr decide.Reranker, task string, nei
 	for i, n := range neighbors {
 		docs[i] = []textrank.Field{{Text: n.Path, Weight: 3}, {Text: n.Why, Weight: 1}}
 	}
-	scores := rerank(ctx, rr, decide.SiteSummarizeNeighbors, task, taskFieldScores(task, docs), func() []string {
-		texts := make([]string, len(neighbors))
-		for i, n := range neighbors {
-			texts[i] = "File: " + n.Path + "\n" + boundRunes(n.Why, rerankExcerptRunes)
-		}
-		return texts
-	})
+	scores := taskFieldScores(task, docs)
 	out := make([]PackNeighbor, len(neighbors))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = neighbors[idx]
@@ -358,13 +329,7 @@ func rankCallSites(ctx context.Context, rr decide.Reranker, task string, sites [
 	for i, cs := range sites {
 		docs[i] = []textrank.Field{{Text: cs.Path, Weight: 3}, {Text: cs.Excerpt, Weight: 2}}
 	}
-	scores := rerank(ctx, rr, decide.SiteSummarizeCallSites, task, taskFieldScores(task, docs), func() []string {
-		texts := make([]string, len(sites))
-		for i, cs := range sites {
-			texts[i] = "File: " + cs.Path + "\nLine " + strconv.Itoa(cs.Line) + ": " + boundRunes(cs.Excerpt, rerankExcerptRunes)
-		}
-		return texts
-	})
+	scores := taskFieldScores(task, docs)
 	out := make([]PackCallSite, len(sites))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = sites[idx]
@@ -388,13 +353,6 @@ func rankImportEdges(ctx context.Context, rr decide.Reranker, task string, edges
 			scores[i] += 1 // prefer known outbound when task has no overlap
 		}
 	}
-	scores = rerank(ctx, rr, decide.SiteSummarizeImports, task, scores, func() []string {
-		texts := make([]string, len(edges))
-		for i, e := range edges {
-			texts[i] = "Import (" + e.Kind + "): " + e.From + " -> " + e.To
-		}
-		return texts
-	})
 	out := make([]PackImportEdge, len(edges))
 	for i, idx := range textrank.StableOrderByScore(scores) {
 		out[i] = edges[idx]
