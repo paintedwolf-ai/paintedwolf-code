@@ -3,7 +3,6 @@ package invocation
 import (
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -14,8 +13,7 @@ const outputPublicationPageSize = 64
 
 type ProgramOutputPublicationFile struct {
 	ID, ProgramID, ExecutionID, Stream, Reference string
-	BlobSHA256                                    string
-	BlobSize                                      int64
+	Blob                                          blobstore.Blob
 }
 
 func (r *SQLRecorder) ProgramPublicationPending(ctx context.Context, session, program string) (bool, error) {
@@ -96,11 +94,6 @@ func scanProgramOutputPublicationFiles(rows *sql.Rows) ([]ProgramOutputPublicati
 func populateBlobMeta(file *ProgramOutputPublicationFile, blobJSON string) {
 	var blob blobstore.Blob
 	if err := json.Unmarshal([]byte(blobJSON), &blob); err == nil {
-		if len(blob.ID) >= 64 {
-			if _, hexErr := hex.DecodeString(blob.ID[:64]); hexErr == nil {
-				file.BlobSHA256 = blob.ID[:64]
-			}
-		}
-		file.BlobSize = blob.Size
+		file.Blob = blob
 	}
 }

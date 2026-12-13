@@ -216,3 +216,55 @@ def test_read_repaired_output_view():
 		t.Fatalf("expected withheld @output and preserved workspace read, got stdout=%q stderr=%q", pyFailOut.Stdout, pyFailOut.Stderr)
 	}
 }
+
+func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
+	f := programtest.New(t, programtest.Options{})
+	raw, err := f.Call(t, t.Context(), `printf 'alpha-stdout\n'; printf 'beta-stderr\n' >&2`)
+	testutil.FailErr(t, "run command producing stdout and stderr", err)
+	out := decodeProgramOutcome(t, raw)
+	if out.Status != 0 || out.ProgramID == "" {
+		t.Fatalf("unexpected command outcome: %+v", out)
+	}
+	stdoutAbs := filepath.Join(f.OutputDir, out.ProgramID+".stdout")
+	stderrAbs := filepath.Join(f.OutputDir, out.ProgramID+".stderr")
+	for _, p := range []string{stdoutAbs, stderrAbs} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Fatalf("expected materialized stream %s: %v", p, err)
+		}
+	}
+
+	// First EnsureCommandOutputViews verifies filename-bound Blob.MatchesContentDigest
+	// with zero spurious rewrites.
+	testutil.FailErr(t, "initial ensure command views", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	hashes1, repairs1 := f.Runtime.CommandOutputRepairStats()
+	if repairs1 != 0 {
+		t.Fatalf("healthy command streams were spuriously rewritten: repairs=%d", repairs1)
+	}
+	if hashes1 != 2 {
+		t.Fatalf("initial verify expected 2 stream hashes (stdout+stderr), got %d", hashes1)
+	}
+
+	// Repeated clean launches hit the unchanged-file stat cache: zero additional
+	// hashes and zero rewrites.
+	testutil.FailErr(t, "repeat ensure 2", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	testutil.FailErr(t, "repeat ensure 3", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	hashes2, repairs2 := f.Runtime.CommandOutputRepairStats()
+	if hashes2 != hashes1 || repairs2 != 0 {
+		t.Fatalf("repeated clean launches rehashed/rewrote: hashes %d->%d repairs=%d", hashes1, hashes2, repairs2)
+	}
+
+	// Same-length tamper on stdout triggers verified repair and restores exact bytes.
+	wantStdout := "alpha-stdout\n"
+	testutil.FailErr(t, "chmod stdout", os.Chmod(stdoutAbs, 0o600))
+	testutil.FailErr(t, "same-length tamper stdout", os.WriteFile(stdoutAbs, []byte(strings.Repeat("X", len(wantStdout))), 0o444))
+	testutil.FailErr(t, "repair tampered stdout", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
+	_, repairs3 := f.Runtime.CommandOutputRepairStats()
+	if repairs3 != 1 {
+		t.Fatalf("expected exactly 1 repair after same-length tamper, got %d", repairs3)
+	}
+	gotStdout, err := os.ReadFile(stdoutAbs)
+	testutil.FailErr(t, "read repaired stdout", err)
+	if string(gotStdout) != wantStdout {
+		t.Fatalf("repaired stdout = %q want %q", string(gotStdout), wantStdout)
+	}
+}

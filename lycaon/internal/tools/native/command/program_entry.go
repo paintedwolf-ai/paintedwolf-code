@@ -86,9 +86,12 @@ type ProgramRuntime struct {
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu        sync.Mutex
-	outputs   map[string]*invocation.ProgramOutputRetention
-	resources map[string]*sessionOutputResources
+	mu                 sync.Mutex
+	outputs            map[string]*invocation.ProgramOutputRetention
+	resources          map[string]*sessionOutputResources
+	verifiedCmdOutputs map[string]map[string]verifiedCmdOutputStat
+	cmdVerifyHashes    atomic.Int64
+	cmdVerifyRepairs   atomic.Int64
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {

@@ -91,11 +91,13 @@ func (r *ProgramRuntime) RepairCommandOutputView(ctx context.Context, sessionID,
 	if err != nil || !found {
 		return err
 	}
-	return r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file)
+	return r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file, true)
 }
 
 // EnsureCommandOutputViews verifies and repairs missing or damaged command
 // stream views for sessionID before handing outputDir to a command or guest.
+// Unchanged files matching the in-memory verified stat cache are skipped
+// without rehashing or rewriting.
 func (r *ProgramRuntime) EnsureCommandOutputViews(ctx context.Context, sessionID, outputDir string) error {
 	if r == nil || r.Recorder == nil || sessionID == "" || outputDir == "" {
 		return nil
@@ -108,26 +110,81 @@ func (r *ProgramRuntime) EnsureCommandOutputViews(ctx context.Context, sessionID
 		}
 		for _, file := range files {
 			after = file.ID
-			if err := r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file); err != nil {
+			if err := r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file, false); err != nil {
 				slog.WarnContext(ctx, "command output view repair unavailable", "session_id", sessionID, "program_id", file.ProgramID, "stream", file.Stream, "error", err)
 			}
 		}
 	}
 }
 
-func (r *ProgramRuntime) verifyAndRepairCommandFile(ctx context.Context, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile) error {
+// CommandOutputRepairStats returns the cumulative digest-hash and repair counts
+// observed by this ProgramRuntime (for bounded-work verification).
+func (r *ProgramRuntime) CommandOutputRepairStats() (hashes, repairs int64) {
+	if r == nil {
+		return 0, 0
+	}
+	return r.cmdVerifyHashes.Load(), r.cmdVerifyRepairs.Load()
+}
+
+type verifiedCmdOutputStat struct {
+	key    cmdOutputStatKey
+	blobID string
+}
+
+func (r *ProgramRuntime) matchesCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) bool {
+	if blobID == "" {
+		return false
+	}
+	key, ok := cmdOutputStatKeyFromInfo(info)
+	if !ok {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sess := r.verifiedCmdOutputs[sessionID]
+	if sess == nil {
+		return false
+	}
+	cached, exists := sess[rel]
+	return exists && cached.blobID == blobID && cached.key == key
+}
+
+func (r *ProgramRuntime) recordCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) {
+	if blobID == "" {
+		return
+	}
+	key, ok := cmdOutputStatKeyFromInfo(info)
+	if !ok {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.verifiedCmdOutputs == nil {
+		r.verifiedCmdOutputs = make(map[string]map[string]verifiedCmdOutputStat)
+	}
+	if r.verifiedCmdOutputs[sessionID] == nil {
+		r.verifiedCmdOutputs[sessionID] = make(map[string]verifiedCmdOutputStat)
+	}
+	r.verifiedCmdOutputs[sessionID][rel] = verifiedCmdOutputStat{key: key, blobID: blobID}
+}
+
+func (r *ProgramRuntime) verifyAndRepairCommandFile(ctx context.Context, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile, alwaysVerifyDigest bool) error {
 	output := scratch.CommandOutput{ProgramID: file.ProgramID, ExecutionID: file.ExecutionID, Stream: file.Stream}
 	rel, err := output.Path()
 	if err != nil {
 		return err
 	}
 	abs := filepath.Join(outputDir, filepath.FromSlash(rel))
-	if info, statErr := os.Lstat(abs); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o444 && info.Size() == file.BlobSize {
-		if file.BlobSHA256 == "" {
-			return nil
-		}
-		if digest, hashErr := hashFileSHA256(abs); hashErr == nil && digest == file.BlobSHA256 {
-			return nil
+	if file.Blob.ID != "" {
+		if info, statErr := os.Lstat(abs); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o444 && info.Size() == file.Blob.Size {
+			if !alwaysVerifyDigest && r.matchesCachedCmdOutput(sessionID, rel, file.Blob.ID, info) {
+				return nil
+			}
+			r.cmdVerifyHashes.Add(1)
+			if digest, hashErr := hashFileSHA256(abs); hashErr == nil && file.Blob.MatchesContentDigest(digest) {
+				r.recordCachedCmdOutput(sessionID, rel, file.Blob.ID, info)
+				return nil
+			}
 		}
 	}
 	outputs, err := r.sessionOutputs(ctx, sessionID)
@@ -138,8 +195,17 @@ func (r *ProgramRuntime) verifyAndRepairCommandFile(ctx context.Context, session
 	if err != nil {
 		return err
 	}
+	r.cmdVerifyRepairs.Add(1)
 	publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
-	return errors.Join(publishErr, body.Reader.Close())
+	if err := errors.Join(publishErr, body.Reader.Close()); err != nil {
+		return err
+	}
+	if file.Blob.ID != "" {
+		if info, statErr := os.Lstat(abs); statErr == nil {
+			r.recordCachedCmdOutput(sessionID, rel, file.Blob.ID, info)
+		}
+	}
+	return nil
 }
 
 func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
