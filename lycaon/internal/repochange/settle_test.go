@@ -57,7 +57,14 @@ func TestSettleRootFlushesAndFailsClosedWhenUnsettled(t *testing.T) {
 	go func() {
 		statusCh <- repochange.SettleRootStatus(settleCtx, root, 2*time.Second)
 	}()
-	<-entered
+	repochangetest.AwaitDeliveryHeld(t, entered, func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		unregister()
+	})
 	cancel()
 	if got := <-statusCh; got != repochange.SettleUnsettled {
 		t.Fatalf("SettleRootStatus while delivery was blocked = %v, want SettleUnsettled", got)

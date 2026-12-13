@@ -30,9 +30,8 @@ type fseventsWatchRoot struct {
 }
 
 type fseventsDelivery struct {
-	event   fsnotify.Event
-	resync  bool
-	barrier chan struct{}
+	event  fsnotify.Event
+	resync bool
 }
 
 type fseventsStreamPump struct {
@@ -42,17 +41,15 @@ type fseventsStreamPump struct {
 
 // Native streams cover roots recursively and add external metadata trees.
 type fseventsPlatformWatcher struct {
-	root             string
-	sentinelDir      string
-	sentinelResolved string
-	events           chan fsnotify.Event
-	resync           chan struct{}
-	errors           chan error
-	done             chan struct{}
-	wake             chan struct{}
-	wg               sync.WaitGroup
-	once             sync.Once
-	addMu            sync.Mutex
+	root   string
+	events chan fsnotify.Event
+	resync chan struct{}
+	errors chan error
+	done   chan struct{}
+	wake   chan struct{}
+	wg     sync.WaitGroup
+	once   sync.Once
+	addMu  sync.Mutex
 
 	mu           sync.Mutex
 	streamLeases []*descriptors.Lease
@@ -61,8 +58,6 @@ type fseventsPlatformWatcher struct {
 	watched      map[string]struct{}
 	roots        []fseventsWatchRoot
 	queue        []fseventsDelivery
-	barriers     []chan struct{}
-	sentinels    map[string]chan struct{}
 	collapsed    bool
 	closed       bool
 }
@@ -73,25 +68,17 @@ func newPlatformWatcher(root string) (platformWatcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve FSEvents root: %w", err)
 	}
-	sentinelDir, sentinelResolved := setupFSEventsSentinel(resolved)
-	watchPaths := []string{resolved}
-	if sentinelResolved != "" {
-		watchPaths = append(watchPaths, sentinelResolved)
-	}
 	w := &fseventsPlatformWatcher{
-		root:             root,
-		sentinelDir:      sentinelDir,
-		sentinelResolved: sentinelResolved,
-		events:           make(chan fsnotify.Event), resync: make(chan struct{}), errors: make(chan error, 1),
-		done: make(chan struct{}), wake: make(chan struct{}, 1),
-		watched:   make(map[string]struct{}),
-		sentinels: make(map[string]chan struct{}),
+		root:    root,
+		events:  make(chan fsnotify.Event),
+		resync:  make(chan struct{}),
+		errors:  make(chan error, 1),
+		done:    make(chan struct{}),
+		wake:    make(chan struct{}, 1),
+		watched: make(map[string]struct{}),
 	}
-	stream, lease, err := admitFSEventStream(watchPaths)
+	stream, lease, err := admitFSEventStream([]string{resolved})
 	if err != nil {
-		if sentinelDir != "" {
-			_ = os.RemoveAll(sentinelDir)
-		}
 		return nil, fmt.Errorf("start FSEvents stream: %w", err)
 	}
 	sp := fseventsStreamPump{stream: stream, sync: make(chan chan struct{})}
@@ -223,9 +210,6 @@ func (w *fseventsPlatformWatcher) Close() error {
 		close(w.events)
 		close(w.resync)
 		close(w.errors)
-		if w.sentinelDir != "" {
-			_ = os.RemoveAll(w.sentinelDir)
-		}
 	})
 	return nil
 }
@@ -283,10 +267,6 @@ func (w *fseventsPlatformWatcher) deliver() {
 				continue
 			}
 		}
-		if delivery.barrier != nil {
-			close(delivery.barrier)
-			continue
-		}
 		if delivery.resync {
 			select {
 			case w.resync <- struct{}{}:
@@ -314,11 +294,6 @@ func (w *fseventsPlatformWatcher) nextDelivery() (fseventsDelivery, bool) {
 		delivery := w.queue[0]
 		w.queue = w.queue[1:]
 		return delivery, true
-	}
-	if len(w.barriers) > 0 {
-		barrier := w.barriers[0]
-		w.barriers = w.barriers[1:]
-		return fseventsDelivery{barrier: barrier}, true
 	}
 	return fseventsDelivery{}, false
 }

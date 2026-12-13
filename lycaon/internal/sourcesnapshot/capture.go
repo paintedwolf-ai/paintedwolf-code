@@ -16,12 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-// Delta capture settles through the watcher barrier up to deltaQuietWait,
-// falling back to a deltaQuietGrace timed wait when a root's barrier cannot be proven.
-const (
-	deltaQuietGrace = 150 * time.Millisecond
-	deltaQuietWait  = 750 * time.Millisecond
-)
+// deltaQuietWait bounds the watcher settle barrier before a watched capture.
+const deltaQuietWait = 750 * time.Millisecond
 
 type rootCapture struct {
 	candidate       *rootCandidate
@@ -56,11 +52,12 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		rootReq := req
 		var plan deltaPlan
 		confirmRequired := false
-		// Content verification reads every file; incremental capture settles the watcher first.
-		if req.Verify == VerifyContent {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
-		} else if req.Unwatched {
-			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+		if req.Unwatched {
+			reason := SurveyIncompleteWatcher
+			if req.Verify == VerifyContent {
+				reason = SurveyExplicitVerifyContent
+			}
+			plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
 		} else {
 			settle := s.settleRoot
 			if settle == nil {
@@ -68,17 +65,31 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 			}
 			switch settle(ctx, root.Path, deltaQuietWait) {
 			case repochange.SettleQuiet, repochange.SettleUnwatched:
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				if req.Verify == VerifyContent {
+					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
+				} else {
+					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				}
 			case repochange.SettleUnproven:
 				// The watcher cannot prove causal filesystem order: do not rely
 				// on a timed quiet wait or incremental deltas. Verify admitted
-				// content directly and require a confirming survey.
+				// content directly and require a confirming survey (including
+				// for explicit VerifyContent requests), and never promote a
+				// trusted delta baseline.
 				rootReq.Verify = VerifyContent
-				plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
+				reason := SurveyIncompleteWatcher
+				if req.Verify == VerifyContent {
+					reason = SurveyExplicitVerifyContent
+				}
+				plan = deltaPlan{upTo: s.deltas.sequence(), reason: reason}
 				confirmRequired = true
 			default:
 				unsettledWait = true
-				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				if req.Verify == VerifyContent {
+					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyExplicitVerifyContent}
+				} else {
+					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
+				}
 			}
 		}
 		candidate, err := s.candidate(ctx, rootReq, root, plan)

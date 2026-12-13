@@ -27,11 +27,8 @@ const (
 	// its closing windows: the settle wait plus the final pass. A window still
 	// settling after that is reported, not awaited.
 	WindowSettleBudget = commandWindowSettle + windowFinalPassAllowance
-	// A window's start settles through the watcher barrier up to
-	// windowStartQuietWait, falling back to windowStartUnprovenGrace when a
-	// root's barrier cannot be proven.
-	windowStartUnprovenGrace = 150 * time.Millisecond
-	windowStartQuietWait     = 750 * time.Millisecond
+	// windowStartQuietWait bounds a window start's watcher barrier settle.
+	windowStartQuietWait = 750 * time.Millisecond
 )
 
 // CommandWindowInput opens one host-run command's observation window.
@@ -223,17 +220,12 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 		return "", err
 	}
 	// A save that just landed moves the change token once the watcher barrier
-	// flushes and the expedited burst delivers; roots without a provable
-	// barrier fall back to a timed quiet wait, and any root whose delivery
-	// could not be proven forces an authoritative start baseline read.
+	// flushes and the expedited burst delivers; any root whose delivery cannot
+	// be proven (unproven platform barrier, unsettled observer, or unwatched)
+	// skips timed waits and forces an authoritative content-verified baseline.
 	deliveryProven := true
 	for _, root := range roots {
-		switch repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) {
-		case repochange.SettleQuiet:
-		case repochange.SettleUnproven:
-			deliveryProven = false
-			repochange.WaitQuiet(ctx, root.Path, s.startUnprovenGrace, s.startQuietWait)
-		case repochange.SettleUnsettled, repochange.SettleUnwatched:
+		if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
 			deliveryProven = false
 		}
 	}
@@ -394,8 +386,13 @@ func (s *Commands) closeCommandWindow(ctx context.Context, w *openCommandWindow)
 	}
 	// The process has exited, so its outside folders hold their final state now.
 	s.settleOutside(ctx, w)
-	if !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)) {
-		return s.settleCommandWindow(ctx, w, ended)
+	// Complete watcher coverage is a scheduling hint that allows close to defer
+	// its final pass behind awaitSettlePeriod; settleWindowObservations still
+	// forces a fresh pass whenever ChangeTokenTrusted is false.
+	if !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(w.roots)) {
+		settling, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
+		defer cancel()
+		return s.settleCommandWindow(settling, w, ended)
 	}
 	background := context.WithoutCancel(ctx)
 	go func() {
@@ -440,7 +437,15 @@ func (s *Commands) settleWindowObservations(ctx context.Context, w *openCommandW
 		if err != nil {
 			passErr = err
 		} else {
-			req.Force, req.Wait = incomplete || !repochange.PlatformBarrierOrdered || !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots)), true
+			deliveryProven := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(w.roots))
+			if deliveryProven && s.startQuietWait > 0 {
+				for _, root := range w.roots {
+					if repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) != repochange.SettleQuiet {
+						deliveryProven = false
+					}
+				}
+			}
+			req.Force, req.Wait = incomplete || !deliveryProven, true
 			passErr = s.inventory.EnsureInventory(ctx, req)
 		}
 	}
@@ -651,9 +656,8 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
-	// startUnprovenGrace is the timed-wait fallback when a root's watcher
-	// barrier cannot be proven; startQuietWait bounds a window start's settle.
-	startUnprovenGrace, startQuietWait time.Duration
+	// startQuietWait bounds a window start's watcher barrier settle.
+	startQuietWait time.Duration
 	sqlDB                              db.Handle
 	windowRecoveryMu                   sync.Mutex
 	windowsRecovered                   bool

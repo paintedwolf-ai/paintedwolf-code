@@ -46,7 +46,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc V() bool { return false }\n"), 0o600))
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
-	<-entered
+	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 	settledLag, err := batch.settleToolResult(ctx, tc, toolCtx, msg, toolInvocation{invoked: true})
 	testutil.FailErr(t, "settleToolResult during lag", err)

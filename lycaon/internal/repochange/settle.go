@@ -67,7 +67,7 @@ func (r *watcherRegistry) SettleStatus(ctx context.Context, root string, maxWait
 			return SettleUnsettled
 		}
 	}
-	if ctx.Err() != nil {
+	if settleCtx.Err() != nil {
 		return SettleUnsettled
 	}
 	if w == nil {

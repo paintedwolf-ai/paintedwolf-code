@@ -250,58 +250,134 @@ func TestUnprovableAndUnsettledBarrierBehaviour(t *testing.T) {
 		}
 
 		for _, authoritative := range []bool{false, true} {
-			entered, release := repochangetest.HoldDeliverySynced(t, root)
+			for _, verify := range []Verify{VerifyStat, VerifyContent} {
+				entered, release := repochangetest.HoldDeliverySynced(t, root)
 
-			writeSource(t, root, "a.go", fmt.Sprintf("package a // settle=%v\n", authoritative))
-			repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"a.go"}, repochange.SourceWatcher)
-			<-entered
-			snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative})
-			release()
-			// Drain any trailing event before next subcase.
-			repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
+				writeSource(t, root, "a.go", fmt.Sprintf("package a // settle=%v verify=%s\n", authoritative, verify))
+				repochange.NotifyWorktreeDebounced(t.Context(), root, []string{"a.go"}, repochange.SourceWatcher)
+				repochangetest.AwaitDeliveryHeld(t, entered, release)
+				snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Settle: authoritative, Verify: verify})
+				release()
+				// Drain any trailing event before next subcase.
+				repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
 
-			testutil.FailErr(t, fmt.Sprintf("Ensure(Settle=%v)", authoritative), err)
-			if snap.Quality != CaptureObserved {
-				t.Fatalf("Settle=%v: quality = %q, want %q (never exact when unsettled)", authoritative, snap.Quality, CaptureObserved)
+				testutil.FailErr(t, fmt.Sprintf("Ensure(Settle=%v Verify=%s)", authoritative, verify), err)
+				if snap.Quality != CaptureObserved {
+					t.Fatalf("Settle=%v Verify=%s: quality = %q, want %q (never exact when unsettled)", authoritative, verify, snap.Quality, CaptureObserved)
+				}
+			}
+		}
+	})
+
+	t.Run("explicit VerifyContent under unproven barrier confirms, degrades on mutation, and never promotes delta baseline", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "a.go", "package a // v0\n")
+		coverRoot(t, root)
+
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleUnproven
+		}
+
+		// 1. Stable tree: explicit VerifyContent must still run a confirming survey.
+		surveys := surveyCount(t, store)
+		stable, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
+		testutil.FailErr(t, "stable explicit VerifyContent", err)
+		if stable.Quality != CaptureExact {
+			t.Fatalf("stable VerifyContent quality = %q, want exact", stable.Quality)
+		}
+		if got := surveys(); got < 2 {
+			t.Fatalf("stable VerifyContent surveys = %d, want >= 2 (initial + confirming)", got)
+		}
+
+		// 2. Non-promotion: a subsequent quiet Ensure must resurvey rather than trusting deltas.
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleQuiet
+		}
+		afterSurveys := surveyCount(t, store)
+		next, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+		testutil.FailErr(t, "Ensure after explicit VerifyContent on unproven barrier", err)
+		if next.Quality != CaptureExact {
+			t.Fatalf("next quality = %q, want exact", next.Quality)
+		}
+		if got := afterSurveys(); got == 0 {
+			t.Fatal("explicit VerifyContent on unproven barrier promoted a trusted delta baseline")
+		}
+
+		// 3. Continuous mutation: explicit VerifyContent must degrade to CaptureObserved.
+		store.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+			return repochange.SettleUnproven
+		}
+		var step atomic.Int64
+		store.onSurvey = func(string) {
+			n := step.Add(1)
+			writeSource(t, root, "a.go", fmt.Sprintf("package a // mutating-%d\n", n))
+		}
+		moving, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: VerifyContent})
+		testutil.FailErr(t, "moving explicit VerifyContent", err)
+		if moving.Quality != CaptureObserved {
+			t.Fatalf("moving VerifyContent quality = %q, want %q", moving.Quality, CaptureObserved)
+		}
+	})
+
+	t.Run("unwatched root permits independent direct reads without promoting delta baseline", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "direct.go", "package direct\n")
+
+		for _, verify := range []Verify{VerifyStat, VerifyContent} {
+			surveys := surveyCount(t, store)
+			snap, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}, Verify: verify})
+			testutil.FailErr(t, fmt.Sprintf("unwatched Ensure(%s)", verify), err)
+			if snap.Quality != CaptureExact {
+				t.Fatalf("unwatched Ensure(%s) quality = %q, want exact", verify, snap.Quality)
+			}
+			if got := surveys(); got < 2 {
+				t.Fatalf("unwatched Ensure(%s) surveys = %d, want >= 2 (direct + confirming)", verify, got)
 			}
 		}
 	})
 }
 
 // TestUnprovenDirectPathMeasuredCost measures and logs honest survey counts and
-// wall-clock durations for no-change and one-edit captures on a 500-file tree.
+// wall-clock durations for no-change and one-edit captures on 500-file and
+// repository-sized (2,000-file) trees.
 func TestUnprovenDirectPathMeasuredCost(t *testing.T) {
-	store := openSnapshotStore(t)
-	root := t.TempDir()
-	for i := range 500 {
-		writeSource(t, root, fmt.Sprintf("pkg_%02d/file_%03d.go", i%20, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%20, i))
-	}
-	coverRoot(t, root)
+	for _, fileCount := range []int{500, 2000} {
+		t.Run(fmt.Sprintf("%d_files", fileCount), func(t *testing.T) {
+			store := openSnapshotStore(t)
+			root := t.TempDir()
+			for i := range fileCount {
+				writeSource(t, root, fmt.Sprintf("pkg_%02d/file_%04d.go", i%40, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%40, i))
+			}
+			coverRoot(t, root)
 
-	initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
-	testutil.FailErr(t, "initial 500-file Ensure", err)
-	if initial.Quality != CaptureExact || initial.FileCount != 500 {
-		t.Fatalf("initial = (quality=%q files=%d), want (exact, 500)", initial.Quality, initial.FileCount)
-	}
+			initial, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+			testutil.FailErr(t, "initial Ensure", err)
+			if initial.Quality != CaptureExact || initial.FileCount != fileCount {
+				t.Fatalf("initial = (quality=%q files=%d), want (exact, %d)", initial.Quality, initial.FileCount, fileCount)
+			}
 
-	noChangeSurveys := surveyCount(t, store)
-	t0 := time.Now()
-	same, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
-	noChangeDur := time.Since(t0)
-	testutil.FailErr(t, "no-change 500-file Ensure", err)
-	if same.Quality != CaptureExact || same.MerkleSHA256 != initial.MerkleSHA256 {
-		t.Fatalf("no-change = (quality=%q merkle=%q), want exact matching initial", same.Quality, same.MerkleSHA256)
-	}
+			noChangeSurveys := surveyCount(t, store)
+			t0 := time.Now()
+			same, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+			noChangeDur := time.Since(t0)
+			testutil.FailErr(t, "no-change Ensure", err)
+			if same.Quality != CaptureExact || same.MerkleSHA256 != initial.MerkleSHA256 {
+				t.Fatalf("no-change = (quality=%q merkle=%q), want exact matching initial", same.Quality, same.MerkleSHA256)
+			}
 
-	writeSource(t, root, "pkg_00/file_000.go", "package pkg00\n// edited\n")
-	oneEditSurveys := surveyCount(t, store)
-	t1 := time.Now()
-	edited, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
-	oneEditDur := time.Since(t1)
-	testutil.FailErr(t, "one-edit 500-file Ensure", err)
-	if edited.Quality != CaptureExact || edited.MerkleSHA256 == initial.MerkleSHA256 {
-		t.Fatalf("one-edit = (quality=%q merkle=%q), want exact new merkle", edited.Quality, edited.MerkleSHA256)
+			writeSource(t, root, "pkg_00/file_0000.go", "package pkg00\n// edited\n")
+			oneEditSurveys := surveyCount(t, store)
+			t1 := time.Now()
+			edited, err := store.Ensure(t.Context(), Request{Roots: []Root{{Path: root}}})
+			oneEditDur := time.Since(t1)
+			testutil.FailErr(t, "one-edit Ensure", err)
+			if edited.Quality != CaptureExact || edited.MerkleSHA256 == initial.MerkleSHA256 {
+				t.Fatalf("one-edit = (quality=%q merkle=%q), want exact new merkle", edited.Quality, edited.MerkleSHA256)
+			}
+			t.Logf("%d-file tree (ordered=%v): no_change=%v (surveys=%d) one_edit=%v (surveys=%d)",
+				fileCount, repochange.PlatformBarrierOrdered, noChangeDur, noChangeSurveys(), oneEditDur, oneEditSurveys())
+		})
 	}
-	t.Logf("500-file tree (ordered=%v): no_change=%v (surveys=%d) one_edit=%v (surveys=%d)",
-		repochange.PlatformBarrierOrdered, noChangeDur, noChangeSurveys(), oneEditDur, oneEditSurveys())
 }

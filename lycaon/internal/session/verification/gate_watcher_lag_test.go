@@ -88,7 +88,7 @@ func TestGateStateWatcherLag(t *testing.T) {
 
 	testutil.FailErr(t, "external edit gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc Verify() bool { return false }\n"), 0o600))
 	repochange.NotifyWorktreeDebounced(ctx, root, []string{"gate.go"}, repochange.SourceWatcher)
-	<-entered
+	repochangetest.AwaitDeliveryHeld(t, entered, release)
 
 	// 3. While watcher delivery is held back, authoritative gate MUST fail closed (unverified, never passed).
 	lagPassed, lagRepair, lagUnverified := m.GateState(ctx, sess, history)

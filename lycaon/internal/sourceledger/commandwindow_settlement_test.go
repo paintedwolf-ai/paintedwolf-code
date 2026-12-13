@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,61 +131,26 @@ func TestSomeoneElsesEditEndsAWindowsClaimOnTheFile(t *testing.T) {
 	closeAndSettle(t, ctx, window)
 }
 
-// arrivalsAtPass notes how many events had arrived when the first pass was asked for.
-type arrivalsAtPass struct {
-	commandsInventoryPort
-	arrivals *atomic.Int64
-	seen     chan int64
-}
-
-func (a arrivalsAtPass) EnsureInventory(ctx context.Context, req InventoryRequest) error {
-	select {
-	case a.seen <- a.arrivals.Load():
-	default:
-	}
-	return a.commandsInventoryPort.EnsureInventory(ctx, req)
-}
-
-// On a root whose watcher barrier cannot be proven, a window's start falls back
-// to WaitQuiet so events still arriving off the platform stream reach the
-// change token before the open's inventory pass runs.
-func TestOpenWaitsForWatcherEventsStillArriving(t *testing.T) {
-
+// On a root whose watcher barrier cannot be proven, a window's start skips
+// timed quiet waits and forces an authoritative content-verified pass directly.
+func TestOpenUsesDirectContentReadWhenBarrierUnproven(t *testing.T) {
 	repochangetest.DisableSentinel(t)
 	repochangetest.Acquire(t)
 	store, ctx, root := openLedgerOnDisk(t)
-	// The wait under test runs on its production values.
-	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = windowStartUnprovenGrace, windowStartQuietWait
+	store.Commands.startQuietWait = windowStartQuietWait
 	repochangetest.Watch(t, root)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	writeRootFile(t, root, "seed.txt", "seed\n")
 	forceTestPass(t, store, ctx, root)
 	testutil.FailErr(t, "recover windows", store.Commands.RecoverInterruptedWindows(ctx))
 
-	var arrivals atomic.Int64
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(stopped)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				repochange.NotifyWorktreeDebounced(ctx, root, []string{"notes.md"}, repochange.SourceWatcher)
-				arrivals.Add(1)
-			}
-		}
-	}()
-	testutil.WaitFor(t, "a watcher event arrives", func() bool { return arrivals.Load() > 0 })
-	recorder := arrivalsAtPass{store.Commands.inventory, &arrivals, make(chan int64, 1)}
-	store.Commands.inventory = recorder
-	before := arrivals.Load()
+	waits := repochangetest.CountQuietWaits(t)
+	writeRootFile(t, root, "notes.md", "before open\n")
 	window := openTestWindow(t, store, ctx, root, "make")
-	close(stop)
-	testutil.AwaitClosed(t, "events stop", stopped)
-	if arrived := testutil.Receive(t, "the open's pass", recorder.seen) - before; arrived < 3 {
-		t.Fatalf("events during the open's wait = %d, want it to outlast several", arrived)
+	if got := waits.Load(); got != 0 {
+		t.Fatalf("timed waits during unproven open = %d, want 0", got)
 	}
+	assertStartSnapshotFileHash(t, ctx, store, window.window.currentStart(), "notes.md", "before open\n")
 	closeAndSettle(t, ctx, window)
 }
 

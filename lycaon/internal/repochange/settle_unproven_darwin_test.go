@@ -8,17 +8,14 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsevents"
+	"github.com/fsnotify/fsnotify"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
+func TestFSEventsStreamsReportSettleUnproven(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("cross-volume no sentinel", func(t *testing.T) {
-		deny := func(string, string) bool { return false }
-		previous := SentinelDeviceCheckForTest.Swap(&deny)
-		t.Cleanup(func() { SentinelDeviceCheckForTest.Store(previous) })
-
+	t.Run("primary stream", func(t *testing.T) {
 		root := t.TempDir()
 		r := newWatcherRegistry()
 		t.Cleanup(r.CloseAll)
@@ -28,7 +25,7 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
 		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
-			t.Fatalf("SettleStatus without sentinel = %v, want SettleUnproven", got)
+			t.Fatalf("SettleStatus on Darwin primary stream = %v, want SettleUnproven", got)
 		}
 	})
 
@@ -59,45 +56,55 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 	})
 }
 
-func TestFSEventsRemovalOnlySentinelDoesNotReleaseEarly(t *testing.T) {
-	w := &fseventsPlatformWatcher{
-		sentinelResolved: "/tmp/sentinel",
-		sentinels:        map[string]chan struct{}{"s-1": make(chan struct{})},
-		wake:             make(chan struct{}, 1),
-	}
-	w.enqueueBatch([]fsevents.Event{{
-		Path:  "/tmp/sentinel/s-1",
-		Flags: fsevents.ItemIsDir | fsevents.ItemRemoved,
-	}})
-	if d, ok := w.nextDelivery(); ok {
-		t.Fatalf("removal-only sentinel released early: %+v", d)
-	}
-	w.enqueueBatch([]fsevents.Event{{
-		Path:  "/tmp/sentinel/s-1",
-		Flags: fsevents.ItemIsDir | fsevents.ItemCreated | fsevents.ItemRemoved,
-	}})
-	d, ok := w.nextDelivery()
-	if !ok || d.barrier == nil {
-		t.Fatalf("created+removed sentinel delivery = (%+v, %v), want barrier", d, ok)
-	}
-}
+func TestFSEventsStreamResyncAndReorderedEvents(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveWatchPath(root)
+	testutil.FailErr(t, "resolve root", err)
 
-func TestFSEventsSentinelResyncEnqueuesResyncBeforeBarrier(t *testing.T) {
 	w := &fseventsPlatformWatcher{
-		sentinelResolved: "/tmp/sentinel",
-		sentinels:        map[string]chan struct{}{"s-1": make(chan struct{})},
-		wake:             make(chan struct{}, 1),
+		root:  root,
+		roots: []fseventsWatchRoot{{logical: root, resolved: resolved}},
+		wake:  make(chan struct{}, 1),
 	}
-	w.enqueueBatch([]fsevents.Event{{
-		Path:  "/tmp/sentinel",
-		Flags: fsevents.MustScanSubDirs,
-	}})
-	first, ok := w.nextDelivery()
-	if !ok || !first.resync {
-		t.Fatalf("first delivery = (%+v, %v), want resync before barrier", first, ok)
+
+	// Reordered create/rename and removal-only events translate without loss
+	// while Flush still refuses to claim an ordered barrier.
+	w.enqueueBatch([]fsevents.Event{
+		{Path: filepath.Join(resolved, "removed.go"), Flags: fsevents.ItemIsFile | fsevents.ItemRemoved},
+		{Path: filepath.Join(resolved, "moved", "dst.go"), Flags: fsevents.ItemIsFile | fsevents.ItemRenamed},
+		{Path: filepath.Join(resolved, "created.go"), Flags: fsevents.ItemIsFile | fsevents.ItemCreated},
+	})
+	if got := w.Flush(t.Context()); got != SettleUnproven {
+		t.Fatalf("Flush after reordered batch = %v, want SettleUnproven", got)
 	}
-	second, ok := w.nextDelivery()
-	if !ok || second.barrier == nil {
-		t.Fatalf("second delivery = (%+v, %v), want sentinel barrier after resync", second, ok)
+
+	want := []struct {
+		name string
+		op   fsnotify.Op
+	}{
+		{filepath.Join(root, "removed.go"), fsnotify.Remove},
+		{filepath.Join(root, "moved", "dst.go"), fsnotify.Rename},
+		{filepath.Join(root, "created.go"), fsnotify.Create},
+	}
+	for i, tc := range want {
+		d, ok := w.nextDelivery()
+		if !ok || d.resync || d.event.Name != tc.name || d.event.Op != tc.op {
+			t.Fatalf("delivery %d = (%+v, %v), want (%q, %v)", i, d, ok, tc.name, tc.op)
+		}
+	}
+
+	// Stream resync flags still enqueue a resync signal.
+	for _, flag := range []fsevents.EventFlags{
+		fsevents.MustScanSubDirs,
+		fsevents.KernelDropped,
+		fsevents.UserDropped,
+		fsevents.EventIDsWrapped,
+		fsevents.RootChanged,
+	} {
+		w.enqueueBatch([]fsevents.Event{{Path: resolved, Flags: flag}})
+		d, ok := w.nextDelivery()
+		if !ok || !d.resync {
+			t.Fatalf("resync flag %v delivery = (%+v, %v), want resync", flag, d, ok)
+		}
 	}
 }

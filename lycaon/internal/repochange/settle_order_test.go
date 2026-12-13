@@ -303,7 +303,14 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 		})
 		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "a.go", Kind: WorktreeChangeContent}}, SourceWatcher)
 		r.debounce.expedite(key)
-		<-entered
+		awaitDeliveryEntered(t, entered, func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+			unregister()
+		})
 
 		const maxWait = 120 * time.Millisecond
 		started := time.Now()
@@ -314,4 +321,74 @@ func TestSettleStatusPreservesSingleBudgetAndFailClosedInvariants(t *testing.T) 
 			t.Fatalf("blocked SettleStatus elapsed %v exceeded single maxWait budget %v", elapsed, maxWait)
 		}
 	})
+
+	t.Run("late completion after maxWait expiry still returns SettleUnsettled", func(t *testing.T) {
+		r := newWatcherRegistry()
+		t.Cleanup(r.CloseAll)
+		w, _ := newStubWatcher(r, SettleQuiet, true)
+		r.byDir[key] = w
+
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var once sync.Once
+		unregister := RegisterObserver(func(_ context.Context, ev Event) {
+			if filepath.Clean(ev.ProjectDir) != filepath.Clean(key) {
+				return
+			}
+			once.Do(func() { close(entered) })
+			<-release
+		})
+		t.Cleanup(func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+			unregister()
+		})
+
+		r.debounce.NotifyWorktreeChanges(ctx, key, []WorktreeChange{{Path: "late.go", Kind: WorktreeChangeContent}}, SourceWatcher)
+		r.debounce.expedite(key)
+		awaitDeliveryEntered(t, entered, func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+			unregister()
+		})
+
+		// Release just after maxWait expires so both <-done and <-settleCtx.Done()
+		// can be selectable; SettleStatus must enforce settleCtx.Err().
+		const maxWait = 20 * time.Millisecond
+		time.AfterFunc(maxWait+5*time.Millisecond, func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		})
+		if got := r.SettleStatus(ctx, root, maxWait); got != SettleUnsettled {
+			t.Fatalf("SettleStatus with late completion = %v, want SettleUnsettled", got)
+		}
+	})
+}
+
+func awaitDeliveryEntered(t testing.TB, entered <-chan struct{}, cleanup func()) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-entered:
+	case <-timer.C:
+		if cleanup != nil {
+			cleanup()
+		}
+		t.Fatal("blocked delivery observer did not enter within 5s")
+	case <-t.Context().Done():
+		if cleanup != nil {
+			cleanup()
+		}
+		t.Fatalf("test context ended before blocked delivery observer entered: %v", t.Context().Err())
+	}
 }

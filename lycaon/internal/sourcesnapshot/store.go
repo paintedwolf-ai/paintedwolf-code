@@ -311,8 +311,11 @@ func (s *Store) SourceSnapshotID(ctx context.Context, projectDir string) (string
 	return snapshot.ID, err
 }
 
-// ChangeTokenTrusted reports whether every root has complete watcher coverage.
-func ChangeTokenTrusted(roots []Root) bool {
+// WatcherCoverageComplete reports whether every root has complete watcher
+// coverage. This is a scheduling hint (for example, whether close may defer
+// its final pass to a background settle period), not a freshness proof on
+// platforms without an ordered watcher barrier.
+func WatcherCoverageComplete(roots []Root) bool {
 	cleaned := normalizeRoots(roots)
 	for _, root := range cleaned {
 		if !repochange.Coverage(root.Path).Complete {
@@ -320,6 +323,17 @@ func ChangeTokenTrusted(roots []Root) bool {
 		}
 	}
 	return len(cleaned) > 0
+}
+
+// ChangeTokenTrusted reports whether every root has complete watcher coverage
+// on a platform with an ordered watcher barrier. On platforms without an
+// ordered barrier, watcher coverage is only a scheduling hint, not a freshness
+// proof.
+func ChangeTokenTrusted(roots []Root) bool {
+	if !repochange.PlatformBarrierOrdered {
+		return false
+	}
+	return WatcherCoverageComplete(roots)
 }
 
 // ChangeToken is a scheduling hint, not a freshness proof.

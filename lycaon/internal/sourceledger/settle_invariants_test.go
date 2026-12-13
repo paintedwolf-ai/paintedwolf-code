@@ -33,7 +33,6 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
 
 	// Enable real start settlement (openDiskLedger zeroes it for synthetic tests).
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
 	store.Commands.startQuietWait = windowStartQuietWait
 
 	writeRootFile(t, root, "seed.go", "package seed\n")
@@ -151,7 +150,6 @@ func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch bool
 	ledger := openDiskLedger(t)
 	store, root := ledger.store, ledger.root
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
 	store.Commands.startQuietWait = quietWait
 	writeRootFile(t, root, "seed.go", "package seed\n")
 	if watch {
@@ -220,8 +218,11 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 			t.Fatal("expected non-empty seed snapshot ID")
 		}
 
-		if !sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}) {
-			t.Fatal("expected ChangeTokenTrusted to be true for watched root")
+		if !repochange.Coverage(root).Complete {
+			t.Fatal("expected watcher coverage to be complete for watched root")
+		}
+		if got := sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}); got != repochange.PlatformBarrierOrdered {
+			t.Fatalf("ChangeTokenTrusted = %v, want %v (PlatformBarrierOrdered)", got, repochange.PlatformBarrierOrdered)
 		}
 
 		entered, release := repochangetest.HoldDeliverySynced(t, root)
@@ -230,10 +231,10 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 		writeRootFile(t, root, "blocked_before_open.go", "package blocked\n")
 		repochange.NotifyWorktreeDebounced(ctx, root, []string{"blocked_before_open.go"}, repochange.SourceWatcher)
-		<-entered
+		repochangetest.AwaitDeliveryHeld(t, entered, release)
 		window := openTestWindow(t, store, ctx, root, "echo blocked")
-		if !sourcesnapshot.ChangeTokenTrusted([]sourcesnapshot.Root{{Path: root}}) {
-			t.Fatal("expected ChangeTokenTrusted to remain true while delivery is blocked")
+		if !repochange.Coverage(root).Complete {
+			t.Fatal("expected watcher coverage to remain complete while delivery is blocked")
 		}
 		startSnapID := window.window.currentStart()
 		release()
@@ -252,20 +253,14 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		closeAndSettle(t, ctx, window)
 	})
 
-	t.Run("unproven barrier with false WaitQuiet forces authoritative read", func(t *testing.T) {
+	t.Run("unproven barrier forces authoritative read without timed wait", func(t *testing.T) {
 		ctx := t.Context()
 		repochangetest.DisableSentinel(t)
 		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
 
 		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
 		t.Cleanup(restoreDebounce)
-		var waits atomic.Int64
-		failWait := func(context.Context, time.Duration) bool {
-			waits.Add(1)
-			return false
-		}
-		prevWait := repochange.QuietWaitForTest.Swap(&failWait)
-		t.Cleanup(func() { repochange.QuietWaitForTest.Store(prevWait) })
+		waits := repochangetest.CountQuietWaits(t)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder
@@ -274,8 +269,8 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 		window := openTestWindow(t, store, ctx, root, "echo unproven")
 
 		req := testutil.Receive(t, "recorded inventory request", recorder.last)
-		if waits.Load() == 0 {
-			t.Fatal("unproven barrier did not invoke WaitQuiet fallback")
+		if got := waits.Load(); got != 0 {
+			t.Fatalf("unproven barrier timed waits = %d, want 0", got)
 		}
 		if !req.Force {
 			t.Fatal("unproven start set Force = false, want true")
@@ -460,4 +455,109 @@ func TestEnsureInventoryVerifyContentCoalescingAndSuspension(t *testing.T) {
 			t.Fatalf("gen2.go hash = %q, want %q", gotHashes["gen2.go"], wantHash)
 		}
 	})
+}
+
+// TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent proves that
+// when a watcher event is delayed (leaving ChangeToken unchanged), authoritative
+// boundaries (command window start, command window close, and VerificationState)
+// cannot treat an old inventory as fresh on an unproven barrier, while
+// non-forced scheduling-hint calls keep intentionally bounded reuse.
+func TestAuthoritativeBoundariesDoNotReuseStaleInventoryOnDelayedEvent(t *testing.T) {
+	ctx := t.Context()
+	repochangetest.DisableSentinel(t)
+	store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
+	roots := onDiskRoots(root)
+
+	// Hold debounce so subsequent disk edits do not advance ChangeToken.
+	restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
+	t.Cleanup(restoreDebounce)
+
+	beforeToken := sourcesnapshot.ChangeToken(snapshotRoots(roots))
+	beforeState, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
+	testutil.FailErr(t, "before state", err)
+
+	// Edit on disk while debounce holds the watcher event (ChangeToken unchanged).
+	writeRootFile(t, root, "delayed_start.go", "package delayed // start\n")
+	if gotToken := sourcesnapshot.ChangeToken(snapshotRoots(roots)); gotToken != beforeToken {
+		t.Fatalf("ChangeToken moved while debounce was held: got %q, want %q", gotToken, beforeToken)
+	}
+
+	// 1. Command window start (authoritative boundary) must not reuse old inventory.
+	window := openTestWindow(t, store, ctx, root, "echo delayed")
+	startSnap := window.window.currentStart()
+	if startSnap == beforeState.SnapshotID {
+		t.Fatalf("command start reused stale snapshot %q despite delayed edit", startSnap)
+	}
+	assertStartSnapshotFileHash(t, ctx, store, startSnap, "delayed_start.go", "package delayed // start\n")
+
+	// 2. Edit again during the command with ChangeToken still held; close
+	// settlement must observe the edit rather than reusing the start inventory.
+	writeRootFile(t, root, "delayed_close.go", "package delayed // close\n")
+	closeAndSettle(t, ctx, window)
+	afterClose, err := store.Inventory.InventoryState(ctx, "p1", inventoryBranch(roots), 0)
+	testutil.FailErr(t, "after close state", err)
+	if afterClose.SnapshotID == startSnap {
+		t.Fatalf("command close reused stale start snapshot %q despite delayed edit", afterClose.SnapshotID)
+	}
+	assertStartSnapshotFileHash(t, ctx, store, afterClose.SnapshotID, "delayed_close.go", "package delayed // close\n")
+
+	// 3. VerificationState (authoritative boundary) must observe a further
+	// delayed edit even when ChangeToken has not moved.
+	revBefore, rootDigest := SettledVerificationState(ctx, store.Inventory, root)
+	if revBefore == "" || rootDigest == "" {
+		t.Fatalf("SettledVerificationState before delayed edit = (%q, %q), want non-empty", revBefore, rootDigest)
+	}
+	writeRootFile(t, root, "delayed_verify.go", "package delayed // verify\n")
+	revAfter, rootDigestAfter := SettledVerificationState(ctx, store.Inventory, root)
+	if revAfter == "" || revAfter == revBefore || rootDigestAfter != rootDigest {
+		t.Fatalf("SettledVerificationState after delayed edit = (%q, %q), want new revision on %q (before=%q)",
+			revAfter, rootDigestAfter, rootDigest, revBefore)
+	}
+
+	// 4. Verify ChangeTokenTrusted distinguishes coverage from freshness and
+	// that non-forced scheduling-hint reuse is bounded on unproven platforms.
+	if !sourcesnapshot.WatcherCoverageComplete(snapshotRoots(roots)) {
+		t.Fatal("expected WatcherCoverageComplete to be true for watched root")
+	}
+	if got := sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots)); got != repochange.PlatformBarrierOrdered {
+		t.Fatalf("ChangeTokenTrusted = %v, want %v", got, repochange.PlatformBarrierOrdered)
+	}
+	if !repochange.PlatformBarrierOrdered {
+		now := afterClose.CompletedAt
+		store.Inventory.inventoryNow = func() time.Time { return now }
+		if !store.Inventory.inventoryStateReusable(afterClose, roots) {
+			t.Fatal("expected bounded scheduling-hint reuse within CoverageRevalidationInterval")
+		}
+		now = afterClose.CompletedAt.Add(repochange.CoverageRevalidationInterval + time.Second)
+		if store.Inventory.inventoryStateReusable(afterClose, roots) {
+			t.Fatal("unproven platform reused inventory past CoverageRevalidationInterval")
+		}
+	}
+}
+
+// TestCommandWindowStartMeasuredCost logs real command window start duration
+// and timed-wait count on a 500-file tree.
+func TestCommandWindowStartMeasuredCost(t *testing.T) {
+	ctx := t.Context()
+	ledger := openDiskLedger(t)
+	store, root := ledger.store, ledger.root
+	t.Cleanup(func() { _ = store.Snapshots.Close() })
+	store.Commands.startQuietWait = windowStartQuietWait
+
+	for i := range 500 {
+		writeRootFile(t, root, fmt.Sprintf("pkg_%02d/file_%03d.go", i%20, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%20, i))
+	}
+	repochangetest.Watch(t, root)
+	forceTestPass(t, store, ctx, root)
+
+	waits := repochangetest.CountQuietWaits(t)
+	t0 := time.Now()
+	window := openTestWindow(t, store, ctx, root, "echo bench")
+	startDur := time.Since(t0)
+	if got := waits.Load(); got != 0 {
+		t.Fatalf("command window start timed waits = %d, want 0", got)
+	}
+	t.Logf("500-file command window start (ordered=%v): duration=%v timed_waits=%d",
+		repochange.PlatformBarrierOrdered, startDur, waits.Load())
+	closeAndSettle(t, ctx, window)
 }

@@ -282,7 +282,14 @@ func TestSettleSlowObserverCannotHoldCanceledSettle(t *testing.T) {
 				resultCh <- r.SettleStatus(settleCtx, root, time.Hour)
 			}()
 
-			<-entered
+			awaitDeliveryEntered(t, entered, func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+				unregister()
+			})
 			cancel()
 
 			got := <-resultCh

@@ -129,3 +129,25 @@ func HoldDeliverySynced(t testing.TB, root string) (entered <-chan struct{}, rel
 	t.Cleanup(release)
 	return started, release
 }
+
+// AwaitDeliveryHeld waits for a HoldDeliverySynced observer to enter, failing
+// with a diagnostic message and releasing the hold if it does not enter within
+// a bounded window.
+func AwaitDeliveryHeld(t testing.TB, entered <-chan struct{}, release func()) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-entered:
+	case <-timer.C:
+		if release != nil {
+			release()
+		}
+		t.Fatal("blocked delivery observer did not enter within 5s")
+	case <-t.Context().Done():
+		if release != nil {
+			release()
+		}
+		t.Fatalf("test context ended before blocked delivery observer entered: %v", t.Context().Err())
+	}
+}
