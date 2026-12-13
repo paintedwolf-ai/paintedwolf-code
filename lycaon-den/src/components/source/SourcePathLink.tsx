@@ -69,6 +69,23 @@ export type SourcePathLinkProps = SourcePathVariant & {
 };
 
 const MISSING_PATH = "This path is missing from the attached project folders.";
+const UNAVAILABLE_PATH = "This path is unavailable in the attached project folders.";
+
+function publishPathNotice(
+  notices: ReturnType<typeof useNoticesOptional>,
+  code: string,
+  title: string,
+  message: string,
+  suggestedAction?: string,
+): void {
+  notices.publish({
+    severity: "warning",
+    code,
+    title,
+    message,
+    ...(suggestedAction ? { suggestedAction } : {}),
+  });
+}
 
 function variantClass(props: SourcePathVariant): string {
   return cn(
@@ -214,7 +231,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
               setChooser({ anchor: resolvedAnchor, reference: ref, busy: false });
               return;
             }
-            notices.reportError(new Error("This path is unavailable in the attached project folders."));
+            publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
           } catch (error) {
             notices.reportError(error);
           }
@@ -248,9 +265,17 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         return;
       }
       beginSourceNavigation();
-      notices.reportError(new Error(resolutionError() === "outside_roots"
-        ? `${p} is outside the attached project folders. Attach its folder to this project to open it here.`
-        : "This path is unavailable in the attached project folders."));
+      if (resolutionError() === "outside_roots") {
+        publishPathNotice(
+          notices,
+          "source_path_outside_roots",
+          "Path is outside this project",
+          `${p} is outside the attached project folders. Attach its folder to this project to open it here.`,
+          "Attach its folder to this project, or open it from a registered location.",
+        );
+      } else {
+        publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+      }
       return;
     }
     void openTargetLocation(openTarget());
@@ -261,8 +286,16 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       const result = await (target.entryKind === "unknown"
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
-      if (result.status === "rejected") notices.reportError(new Error(result.reason));
-      if (result.status === "noop") notices.reportError(new Error(result.reason === "missing" ? MISSING_PATH : "This path is unavailable in the attached project folders."));
+      if (result.status === "rejected") {
+        publishPathNotice(notices, "source_path_rejected", "Could not open that path", result.reason.trim() || UNAVAILABLE_PATH);
+      }
+      if (result.status === "noop") {
+        if (result.reason === "missing") {
+          publishPathNotice(notices, "source_path_missing", "Path could not be found", MISSING_PATH);
+        } else {
+          publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
+        }
+      }
     } catch (error) { notices.reportError(error); }
   };
 
@@ -324,7 +357,10 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         }, getLycaonClient())
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;
-      if (kind === "missing") throw new Error(MISSING_PATH);
+      if (kind === "missing") {
+        publishPathNotice(notices, "source_path_missing", "Path could not be found", MISSING_PATH);
+        return;
+      }
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
         rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,

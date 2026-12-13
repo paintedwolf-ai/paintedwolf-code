@@ -117,10 +117,11 @@ export function fileEditStepsFromPart(part: ToolPartView): FileEditStep[] {
       : snapshot.root_id
         ? part.sourceLocations?.filter(
             (target) =>
-              Boolean(target.worktree_id || target.worker_id) &&
               target.entry_kind === "file" &&
               target.root_id === snapshot.root_id &&
-              target.path === snapshot.path,
+              ((Boolean(target.worktree_id || target.worker_id) && target.path === snapshot.path) ||
+                (Boolean(target.file_id) &&
+                  (target.path === snapshot.path || outsideHostPath(target.path) === snapshot.path))),
           )
         : part.sourceLocations?.filter(
             (target) =>

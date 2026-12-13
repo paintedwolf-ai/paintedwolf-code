@@ -5,8 +5,9 @@ import { filesControllerFixture } from "../../test/files-controller-fixture.ts";
 import { createFilesTreeInteraction } from "./files-tree-interaction.ts";
 import { applyFilesBufferDraft } from "../documents/project-files-buffer-io.ts";
 import { resetProjectFilesForTests } from "../documents/project-files-buffer-lifecycle.ts";
-import { recordChatLocations } from "../source/chat-locations.ts";
+import { recordChatLocations, refreshChatLocations } from "../source/chat-locations.ts";
 import { recordOutsideRoot } from "../source/outside-namespace.ts";
+import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import type { FilesTreeHandle } from "./files-tree-context.ts";
 const history = vi.hoisted(() => ({ noteLifecycleChange: vi.fn(), refreshSourceHistory: vi.fn().mockResolvedValue(undefined), runSourceHistory: vi.fn(), reportHistoryFailure: vi.fn() }));
 vi.mock("../history/project-files-history.ts", () => ({ createSourceHistoryCommands: () => history }));
@@ -19,14 +20,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function fixture() {
+function fixture(initialChatId = "chat") {
   const f = filesControllerFixture(projectId);
+  const [chatId, setChatId] = createSignal<string | undefined>(initialChatId);
   const browse = vi.fn().mockResolvedValue({ entries: [] }); const create = vi.fn().mockImplementation(async (_project, request: { path: string }) => ({ path: request.path }));
   Object.assign(f.client, { browseProjectSource: browse, createProjectSourceEntry: create });
   const [settled, setSettled] = createSignal(false);
   const stage = document.createElement("div");
   const options = {
-    props: { projectId: f.projectId }, scope: { ...f.scope, lifecycleHooks: () => ({
+    props: { projectId: f.projectId }, scope: { ...f.scope, sourceSessionId: chatId, lifecycleHooks: () => ({
       guardDirtyUnderPath: async () => "proceed" as const, confirmChange: vi.fn(), openFile: vi.fn(), rootLabelFor: () => "Root" }), copyAbsolutePathRef: vi.fn(), copyRelativePathRef: vi.fn() },
     directoryEntries: () => [], confirmDirectoryChange: vi.fn(), observeDirectory: vi.fn(() => vi.fn()),
     workspaceSettled: settled, filesWorkspaceId: () => "workspace", mountedTreeWorkspace: () => "workspace", scopeMarksVersion: () => 0,
@@ -36,7 +38,7 @@ function fixture() {
   const interaction = createRoot(dispose => { disposers.push(dispose); return createFilesTreeInteraction(options); });
   const tree = { startCreate: vi.fn(), confirmChange: vi.fn(), revealPath: vi.fn(), collapseAll: vi.fn(), expandAll: vi.fn() } satisfies FilesTreeHandle;
   interaction.setTreeHandle(tree);
-  return { ...f, options, interaction, tree, setSettled, browse, create, stage };
+  return { ...f, options, interaction, tree, setSettled, setChatId, browse, create, stage };
 }
 
 it("resolves creation targets from folders, files, and the project root", () => {
@@ -128,4 +130,80 @@ it("opens live rows through their location and retained deletions by their histo
   f.interaction.openFile({ rootId, locationId, path: deleted, rootLabel: "Outside project", deleted: true }, "permanent");
   expect(f.state().byKey[f.state().activeKey!]?.path).toBe(deleted);
   expect(openChatLocationFile).toHaveBeenCalledTimes(1);
+});
+
+it("waits for chat-owned outside locations, ignores stale/other-chat responses, and terminates on absence or cancellation", () => {
+  const f = fixture("chat-A");
+  const rootId = "outside";
+  const path = "home/me/notes/today.txt";
+  const locA = {
+    id: "loc-A", root_id: rootId, session_id: "chat-A", kind: "folder" as const,
+    anchor: "home/me/notes", path: "/home/me/notes", label: "notes", hidden: false, available: true,
+  };
+  const locB = { ...locA, id: "loc-B", session_id: "chat-B" };
+  recordOutsideRoot(f.projectId, rootId);
+  f.setSettled(true);
+  flush();
+
+  // Chat A's matching location is cached; switching to chat B must NOT reveal A's location.
+  recordChatLocations(f.projectId, [locA], { chatId: "chat-A", settled: true });
+  f.setChatId("chat-B");
+  flush();
+  f.interaction.revealInTree(rootId, path, false);
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // A late chat-A response must NOT trigger chat B's reveal.
+  recordChatLocations(f.projectId, [locA], { chatId: "chat-A", settled: true });
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // Chat B's locations settle -> reveal executes against loc-B.
+  recordChatLocations(f.projectId, [locB], { chatId: "chat-B", settled: true });
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith("loc-B", "today.txt", false);
+
+  // Same-chat refresh in flight: old list does not cover newPath, refreshChatLocations bumps epoch.
+  f.tree.revealPath.mockClear();
+  const newPath = "home/me/other/fresh.txt";
+  const locBNew = { ...locB, id: "loc-B-new", anchor: "home/me/other", path: "/home/me/other", label: "other" };
+  refreshChatLocations(f.projectId);
+  f.interaction.revealInTree(rootId, newPath, false);
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // Refresh completes with the new location -> reveal executes.
+  recordChatLocations(f.projectId, [locB, locBNew], { chatId: "chat-B", settled: true });
+  flush();
+  expect(f.tree.revealPath).toHaveBeenCalledExactlyOnceWith("loc-B-new", "fresh.txt", false);
+
+  // Supersession by a newer navigation drops the pending reveal cleanly.
+  f.tree.revealPath.mockClear();
+  refreshChatLocations(f.projectId);
+  f.interaction.revealInTree(rootId, newPath, false);
+  flush();
+  beginSourceNavigation();
+  recordChatLocations(f.projectId, [locB, locBNew], { chatId: "chat-B", settled: true });
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // Settled absence/failure terminates pending reveal so later arrivals do not fire a stale reveal.
+  refreshChatLocations(f.projectId);
+  f.interaction.revealInTree(rootId, "home/me/missing/gone.txt", false);
+  flush();
+  recordChatLocations(f.projectId, [], { chatId: "chat-B", settled: true });
+  flush();
+  recordChatLocations(f.projectId, [{ ...locB, id: "loc-late", anchor: "home/me/missing", path: "/home/me/missing" }], { chatId: "chat-B", settled: true });
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
+
+  // Chat switch terminates pending reveal cleanly.
+  refreshChatLocations(f.projectId);
+  f.interaction.revealInTree(rootId, path, false);
+  flush();
+  f.setChatId("chat-A");
+  flush();
+  recordChatLocations(f.projectId, [locA], { chatId: "chat-A", settled: true });
+  flush();
+  expect(f.tree.revealPath).not.toHaveBeenCalled();
 });

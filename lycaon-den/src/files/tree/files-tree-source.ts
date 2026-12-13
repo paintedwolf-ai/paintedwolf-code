@@ -105,17 +105,24 @@ export function createFilesTreeSource(props: SourceProps, deps: {
   };
 
   function observeSession() {
+    const [chatSyncPending, setChatSyncPending] = createSignal(false);
+    let chatSyncSeq = 0;
     createEffect(() => {
+      viewVersion();
       const current = state();
       const chat = props.chatId;
+      const failed = current?.state === "failed" || Boolean(sourceView()?.error());
+      const settled = !chat || failed || (!chatSyncPending() && current?.intent.chat_id === chat);
       return {
         project: props.projectId,
+        chat,
+        settled,
         locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [],
         workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
       };
-    }, ({ project, locations, workers }) => {
+    }, ({ project, chat, settled, locations, workers }) => {
       untrack(() => {
-        recordChatLocations(project, locations);
+        recordChatLocations(project, locations, { chatId: chat, settled });
         recordWorkerWorkspaces(project, workers);
       });
     });
@@ -239,6 +246,8 @@ export function createFilesTreeSource(props: SourceProps, deps: {
       const reopening = earlier?.view !== view && !!view.state();
       previous = { view, chat, epoch, workerEpoch };
       const abort = new AbortController();
+      const syncToken = ++chatSyncSeq;
+      setChatSyncPending(true);
       untrack(() => {
         void view.open().then(current => {
           if (abort.signal.aborted) return;
@@ -247,9 +256,14 @@ export function createFilesTreeSource(props: SourceProps, deps: {
           return view.command({ kind: "select_chat", chat_id: chat }, undefined, abort.signal);
         }).catch(error => {
           if (!abort.signal.aborted) reportTreeError(error);
+        }).finally(() => {
+          if (chatSyncSeq === syncToken) setChatSyncPending(false);
         });
       });
-      return () => abort.abort();
+      return () => {
+        abort.abort();
+        if (chatSyncSeq === syncToken) setChatSyncPending(false);
+      };
     });
     // Workspace refreshes can finish after the first frame arrives.
     createEffect(() => {
