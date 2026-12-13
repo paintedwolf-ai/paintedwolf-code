@@ -80,12 +80,6 @@ func (d *PreservingDocument) OrderedKeys(path []string, m map[string]any) []stri
 	return order.ordered(pos, m)
 }
 
-// EncodeWithIndent re-encodes transformed JSON values with an explicit
-// indentation unit while preserving exact numeric literals and key order.
-func (d *PreservingDocument) EncodeWithIndent(query string, values []any, indent string) (string, error) {
-	return d.EncodeWithIndentLimit(query, values, indent, 0)
-}
-
 // EncodeWithIndentLimit re-encodes transformed JSON values with an explicit
 // indentation unit while enforcing maxBytes before allocation when maxBytes > 0.
 func (d *PreservingDocument) EncodeWithIndentLimit(query string, values []any, indent string, maxBytes int64) (string, error) {
@@ -117,12 +111,6 @@ func (d *PreservingDocument) EncodeWithIndentLimit(query string, values []any, i
 		return "", editEncodeReject(d.path, d.format, err)
 	}
 	return out, nil
-}
-
-// Encode re-encodes transformed document values using the source's format,
-// layout, comments, and literal fidelity rules.
-func (d *PreservingDocument) Encode(query string, values []any) (string, error) {
-	return d.EncodeWithLimit(query, values, 0)
 }
 
 // EncodeWithLimit re-encodes transformed document values while enforcing

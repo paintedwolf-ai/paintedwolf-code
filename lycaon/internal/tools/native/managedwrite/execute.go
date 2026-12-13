@@ -101,12 +101,9 @@ func prevalidateTarget(ctx context.Context, deps ExecuteDeps, req *Request, disp
 	return state, nil
 }
 
-func selectResolver(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolver {
+func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolver {
 	if deps.Resolver != nil {
 		return deps.Resolver
-	}
-	if r := ResolverFrom(ctx); r != nil {
-		return r
 	}
 	if tc.Effects.ResolveFileSecretWrite == nil {
 		return nil
@@ -173,7 +170,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 		return Result{}, err
 	}
 
-	resolver := selectResolver(ctx, deps, tc, req)
+	resolver := selectResolver(deps, tc, req)
 	if resolver == nil {
 		return Result{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_UNAVAILABLE"}
 	}

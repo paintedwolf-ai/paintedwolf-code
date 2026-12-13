@@ -30,16 +30,3 @@ type ResolverFunc func(ctx context.Context, tc tools.ToolContext, req ResolveReq
 func (f ResolverFunc) ResolveForFileWrite(ctx context.Context, tc tools.ToolContext, req ResolveRequest) (*secretcap.Resolution, error) {
 	return f(ctx, tc, req)
 }
-
-type resolverContextKey struct{}
-
-// WithResolver attaches the host file-write secret resolver to ctx.
-func WithResolver(ctx context.Context, resolver Resolver) context.Context {
-	return context.WithValue(ctx, resolverContextKey{}, resolver)
-}
-
-// ResolverFrom retrieves the host file-write secret resolver from ctx.
-func ResolverFrom(ctx context.Context) Resolver {
-	r, _ := ctx.Value(resolverContextKey{}).(Resolver)
-	return r
-}
