@@ -100,7 +100,10 @@ func toolchainEnvFor(bin string, layout gitengine.Layout, pathValue string) []st
 	for _, dir := range layout.RuntimePath {
 		dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
 	}
-	return append(env, "PATH="+strings.Join(append(dirs, pathValue), string(filepath.ListSeparator)))
+	if pathValue != "" {
+		dirs = append(dirs, pathValue)
+	}
+	return append(env, "PATH="+strings.Join(dirs, string(filepath.ListSeparator)))
 }
 
 // hostTrustEnv points a toolchain that carries no trust store, and whose TLS

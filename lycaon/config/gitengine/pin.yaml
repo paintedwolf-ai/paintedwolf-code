@@ -15,6 +15,7 @@ platforms:
     git: "bin/git"
     lfs: "bin/git-lfs"
     exec_path: "libexec/git-core"
+    runtime_path: ["bin"]
   # Linux uses the portable paintedwolf-git build: curl, OpenSSL and zlib are
   # linked statically and no CA bundle ships, so it takes the host's.
   linux-amd64:
@@ -25,6 +26,7 @@ platforms:
     git: "bin/git"
     lfs: "bin/git-lfs"
     exec_path: "libexec/git-core"
+    runtime_path: ["bin"]
     host_ca_bundle: true
   linux-arm64:
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-arm64.tar.gz"
@@ -34,6 +36,7 @@ platforms:
     git: "bin/git"
     lfs: "bin/git-lfs"
     exec_path: "libexec/git-core"
+    runtime_path: ["bin"]
     host_ca_bundle: true
   windows-amd64:
     url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v{git_version}-{build}-windows-x64.tar.gz"

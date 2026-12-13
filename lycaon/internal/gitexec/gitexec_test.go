@@ -167,18 +167,112 @@ func TestToolchainEnvironmentFollowsEachPinnedLayout(t *testing.T) {
 	root := filepath.Join("root", "engine")
 	const hostPath = "host-path"
 	for platform, layout := range layouts {
-		env := toolchainEnvFor(filepath.Join(root, filepath.FromSlash(layout.Git)), layout, hostPath)
-		want := []string{"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath))}
-		if len(layout.RuntimePath) > 0 {
-			var dirs []string
-			for _, dir := range layout.RuntimePath {
-				dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+		if len(layout.RuntimePath) == 0 {
+			t.Errorf("%s layout must declare runtime_path so pinned child helpers precede host PATH", platform)
+		}
+		if platform == "windows-amd64" {
+			if !slices.Equal(layout.RuntimePath, []string{"mingw64/bin", "usr/bin"}) {
+				t.Errorf("%s runtime_path = %q, want [mingw64/bin usr/bin]", platform, layout.RuntimePath)
 			}
-			want = append(want, "PATH="+strings.Join(append(dirs, hostPath), string(filepath.ListSeparator)))
+		} else if !slices.Equal(layout.RuntimePath, []string{"bin"}) {
+			t.Errorf("%s runtime_path = %q, want [bin]", platform, layout.RuntimePath)
+		}
+		bin := filepath.Join(root, filepath.FromSlash(layout.Git))
+		env := toolchainEnvFor(bin, layout, hostPath)
+		var dirs []string
+		for _, dir := range layout.RuntimePath {
+			dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+		}
+		want := []string{
+			"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath)),
+			"PATH=" + strings.Join(append(slices.Clone(dirs), hostPath), string(filepath.ListSeparator)),
 		}
 		if !slices.Equal(env, want) {
 			t.Errorf("%s toolchain env = %q, want %q", platform, env, want)
 		}
+		emptyEnv := toolchainEnvFor(bin, layout, "")
+		wantEmpty := []string{
+			"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath)),
+			"PATH=" + strings.Join(dirs, string(filepath.ListSeparator)),
+		}
+		if !slices.Equal(emptyEnv, wantEmpty) {
+			t.Errorf("%s empty-PATH toolchain env = %q, want %q", platform, emptyEnv, wantEmpty)
+		}
+	}
+}
+
+func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
+	useBundledGit(t)
+
+	sentinelDir := t.TempDir()
+	sentinelLog := filepath.Join(t.TempDir(), "sentinel.log")
+	writeExecutable(t, filepath.Join(sentinelDir, "git"), fmt.Sprintf("#!/bin/sh\necho \"git $*\" >> %q\nexit 99\n", sentinelLog))
+	writeExecutable(t, filepath.Join(sentinelDir, "git-lfs"), fmt.Sprintf("#!/bin/sh\necho \"git-lfs $*\" >> %q\nexit 98\n", sentinelLog))
+	t.Setenv("PATH", sentinelDir+string(filepath.ListSeparator)+"/usr/bin:/bin")
+
+	dir := t.TempDir()
+	initRepo(t, dir)
+	writeFile(t, dir, "shared.txt", "base\n")
+	writeFile(t, dir, "dirty.txt", "clean\n")
+	commitWithIdentity(t, dir, "base")
+
+	e := productionExecution()
+	for _, args := range [][]string{
+		{"checkout", "-b", "topic"},
+	} {
+		out, code, err := e.run(t.Context(), dir, args, Opts{}, nil)
+		if err != nil || code != 0 {
+			t.Fatalf("%v: err=%v code=%d out=%s", args, err, code, out)
+		}
+	}
+	writeFile(t, dir, "shared.txt", "topic\n")
+	commitWithIdentity(t, dir, "topic")
+
+	out, code, err := e.run(t.Context(), dir, []string{"checkout", "-"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("checkout back: err=%v code=%d out=%s", err, code, out)
+	}
+	writeFile(t, dir, "shared.txt", "main\n")
+	commitWithIdentity(t, dir, "main")
+
+	// Dirty tracked file + conflicting merge with --autostash spawns child `git stash create`.
+	writeFile(t, dir, "dirty.txt", "local-edit\n")
+	mergeOut, mergeCode, err := e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{
+		Identity: &Identity{Name: "Test User", Email: "test@example.com"},
+	}, nil)
+	testutil.FailErr(t, "merge --autostash", err)
+	if mergeCode != 1 {
+		t.Fatalf("merge --autostash code = %d, want 1 (conflict); out=%s", mergeCode, mergeOut)
+	}
+
+	// Abort restores dirty worktree without touching host/sentinel git.
+	abortOut, abortCode, err := e.run(t.Context(), dir, []string{"merge", "--abort"}, Opts{}, nil)
+	testutil.FailErr(t, "merge --abort", err)
+	if abortCode != 0 {
+		t.Fatalf("merge --abort code = %d, want 0; out=%s", abortCode, abortOut)
+	}
+	gotDirty, err := os.ReadFile(filepath.Join(dir, "dirty.txt"))
+	testutil.FailErr(t, "read dirty.txt after abort", err)
+	if string(gotDirty) != "local-edit\n" {
+		t.Fatalf("dirty.txt after abort = %q, want %q", gotDirty, "local-edit\n")
+	}
+
+	// Dashed `git lfs version` and `git lfs env` (which spawns child `git` via PATH) must use the pinned bundle.
+	lfsOut, lfsCode, err := e.run(t.Context(), dir, []string{"lfs", "version"}, Opts{}, nil)
+	testutil.FailErr(t, "git lfs version", err)
+	if lfsCode != 0 || !strings.Contains(string(lfsOut), "git-lfs/") {
+		t.Fatalf("git lfs version: code=%d out=%s", lfsCode, lfsOut)
+	}
+	lfsEnvOut, lfsEnvCode, err := e.run(t.Context(), dir, []string{"lfs", "env"}, Opts{}, nil)
+	testutil.FailErr(t, "git lfs env", err)
+	if lfsEnvCode != 0 || !strings.Contains(string(lfsEnvOut), "git version ") {
+		t.Fatalf("git lfs env: code=%d out=%s", lfsEnvCode, lfsEnvOut)
+	}
+
+	if raw, err := os.ReadFile(sentinelLog); err == nil {
+		t.Fatalf("sentinel PATH binary was invoked:\n%s", raw)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		testutil.FailErr(t, "stat sentinel log", err)
 	}
 }
 
