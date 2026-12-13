@@ -77,7 +77,7 @@ func (s *Inventory) reconcileSnapshot(
 	rootPaths := rootPathsByID(rootIDs)
 	live := make(map[string]struct{}, len(heads))
 	for _, head := range heads {
-		if head.State == "absent" || head.State == "directory" {
+		if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent || api.SourceVersionState(head.State) == api.SourceVersionStateDirectory {
 			continue
 		}
 		key := entryKey(head.RootID, head.Path)
@@ -86,7 +86,7 @@ func (s *Inventory) reconcileSnapshot(
 		if !known {
 			continue
 		}
-		if head.State == "link" {
+		if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
 			observed, err := observedLink(rootPath, head.Path)
 			if err != nil {
 				return out, err
@@ -224,7 +224,7 @@ func observedLink(rootPath, rel string) (*observedFile, error) {
 
 // Compare raw digests, then retained object IDs, then file bytes.
 func (s *Inventory) headHoldsEntry(ctx context.Context, head db.SourceBranchHeads, entry sourcesnapshot.Entry) (bool, error) {
-	if head.State != "content" || head.ContentSha256 == "" {
+	if api.SourceVersionState(head.State) != api.SourceVersionStateContent || head.ContentSha256 == "" {
 		return false, nil
 	}
 	if entry.SHA256 != "" {
