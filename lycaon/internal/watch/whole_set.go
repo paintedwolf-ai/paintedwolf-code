@@ -10,7 +10,6 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
 const (
@@ -24,7 +23,7 @@ func verifyWatchParentGenerationTx(ctx context.Context, tx *sql.Tx, guard *await
 	if guard == nil || strings.TrimSpace(guard.ParentSessionID) == "" {
 		return nil
 	}
-	current, err := workerrecords.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
+	current, err := awaitstore.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
 	if err != nil {
 		return err
 	}
@@ -69,7 +68,7 @@ func currentParentGenerationMatches(s *Store, ctx context.Context, guard *awaits
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	current, err := workerrecords.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
+	current, err := awaitstore.ParentGenerationFromTx(ctx, tx, guard.ParentSessionID)
 	if err != nil {
 		return false, err
 	}

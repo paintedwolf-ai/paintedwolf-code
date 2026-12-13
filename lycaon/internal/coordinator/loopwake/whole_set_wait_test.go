@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -123,12 +122,9 @@ func (h *wholeSetHarness) bumpGen() int64 {
 	tx, err := h.db.BeginTx(h.t.Context(), nil)
 	testutil.FailErr(h.t, "BeginTx", err)
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(h.t.Context(), `INSERT INTO worker_parent_generations (parent_session_id, generation)
-		VALUES (?, 1)
-		ON CONFLICT(parent_session_id) DO UPDATE SET generation = generation + 1`,
-		h.sessionID)
+	_, err = tx.ExecContext(h.t.Context(), `UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = ?`, h.sessionID)
 	testutil.FailErr(h.t, "bump generation", err)
-	gen, err := workerrecords.ParentGenerationFromTx(h.t.Context(), tx, h.sessionID)
+	gen, err := awaitstore.ParentGenerationFromTx(h.t.Context(), tx, h.sessionID)
 	testutil.FailErr(h.t, "ParentGenerationFromTx", err)
 	testutil.FailErr(h.t, "Commit", tx.Commit())
 	return gen
@@ -692,7 +688,7 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 			// Stabilize on the first background recheck attempt with no later events.
 			tx, err := h.db.BeginTx(t.Context(), nil)
 			if err == nil {
-				cur, gErr := workerrecords.ParentGenerationFromTx(t.Context(), tx, h.sessionID)
+				cur, gErr := awaitstore.ParentGenerationFromTx(t.Context(), tx, h.sessionID)
 				_ = tx.Rollback()
 				if gErr == nil {
 					h.mu.Lock()
