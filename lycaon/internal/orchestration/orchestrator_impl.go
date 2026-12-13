@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -739,6 +740,8 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForWorkflowStagePhase", 100*time.Millisecond)
+	defer tick.Stop()
 	for {
 		if err := o.workflows.Policy.AssertRunnable(ctx, state.workflowRunID); err != nil {
 			return err
@@ -760,6 +763,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }
@@ -768,6 +772,8 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 	settled := make([]*TopologyUnit, len(unitIDs))
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.settleUnits", 25*time.Millisecond)
+	defer tick.Stop()
 	for {
 		open := 0
 		for i, unitID := range unitIDs {
@@ -791,6 +797,7 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }
@@ -798,6 +805,8 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForUnit", 25*time.Millisecond)
+	defer tick.Stop()
 	for {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 		if err != nil {
@@ -810,6 +819,7 @@ func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID stri
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

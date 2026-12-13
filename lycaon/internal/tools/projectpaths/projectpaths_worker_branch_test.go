@@ -210,8 +210,6 @@ func TestResolveWorkerBranchGrantedExternalAccess(t *testing.T) {
 	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branch, 0o755))
 	testutil.FailErr(t, "write extFile", os.WriteFile(extFile, []byte("external content"), 0o644))
 
-	grantEverything(t, external)
-
 	tctx := tools.ToolContext{
 		Source: tools.InvocationSource{
 			Roots:            []projectroot.RootRef{{ID: "p", Path: primary, IsPrimary: true}},
@@ -223,6 +221,9 @@ func TestResolveWorkerBranchGrantedExternalAccess(t *testing.T) {
 			Agent:       "implementer",
 			WorkerJobID: "job-1",
 			SessionID:   "worker-session",
+		},
+		Files: tools.InvocationFiles{
+			PathGrants: treeWriteGrants(t, external),
 		},
 	}
 

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -289,6 +290,7 @@ func (m *Service) AcquireStoppedTurn(ctx context.Context, sessionID string) (rel
 		if time.Now().After(deadline) {
 			break
 		}
+		workcount.Polled(ctx, "session/stopping.Service.AcquireStoppedTurn")
 		time.Sleep(stoppedTurnPoll)
 	}
 	slog.WarnContext(ctx, "cancelled turn did not release its session; stopping without it",

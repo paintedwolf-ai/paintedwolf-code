@@ -21,7 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type patternPosition struct {
@@ -124,7 +124,7 @@ func (g *summaryPatterns) probePatternPage(ctx context.Context, req summarize.Re
 	}
 	require := litprefilter.Extract(req.Pattern, false)
 	drafts := g.access.drafts(ctx)
-	resume := func() { raw, _ := surveyjson.Marshal(position); result.NextPath = string(raw) }
+	resume := func() { raw, _ := literaljson.Marshal(position); result.NextPath = string(raw) }
 	for position.Target < len(scopes) {
 		scope := scopes[position.Target]
 		candidates, more, pageErr := g.patternPageCandidates(ctx, scope, position.After, pageSize)

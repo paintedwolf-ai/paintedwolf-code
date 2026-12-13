@@ -1,7 +1,10 @@
 package migrations
 
 import (
+	"bytes"
+	"database/sql"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -44,21 +47,11 @@ func TestRetainedStorageFallsBackForChangedRoute(t *testing.T) {
 			assertRetainedStorageFallback(t, plan)
 		})
 	}
-	for i, step := range retainedStorageContractPlan(t).steps {
-		t.Run(step.ID, func(t *testing.T) {
-			for _, field := range []string{"identity", "checksum"} {
-				t.Run(field, func(t *testing.T) {
-					plan := retainedStorageContractPlan(t)
-					if field == "identity" {
-						plan.steps[i].ID += "-changed"
-					} else {
-						plan.steps[i].Checksum = strings.Repeat("0", 64)
-					}
-					assertRetainedStorageFallback(t, plan)
-				})
-			}
-		})
-	}
+	t.Run("different step", func(t *testing.T) {
+		plan := retainedStorageContractPlan(t)
+		plan.steps[0].ID += "-changed"
+		assertRetainedStorageFallback(t, plan)
+	})
 }
 
 func assertRetainedStorageFallback(t *testing.T, plan Plan) {
@@ -79,77 +72,34 @@ func assertRetainedStorageFallback(t *testing.T, plan Plan) {
 
 func retainedStorageContractPlan(t *testing.T) Plan {
 	t.Helper()
-	source := ComposedRecoveryFormatSource()
-	step := Revision5(source)
-	target := Baseline{Revision: 5, Shape: recoveryFormatTargetShape}
-	registered, err := (&Registry{current: source}).WithRecoveryFormat(target)
-	testutil.FailErr(t, "register reviewed recovery format", err)
-	return Plan{Source: step.From, Target: target, steps: []Step{step, registered.formatSteps[source]}}
+	source := Baseline{Revision: 4, Shape: strings.Repeat("4", 64)}
+	target := Baseline{Revision: 5, Shape: strings.Repeat("5", 64)}
+	step := Revision5()
+	step.From, step.To = source, target
+	return Plan{Source: source, Target: target, steps: []Step{step}}
 }
 
-func TestRetainedStorageCoversCheckpointFamilyScopesRoute(t *testing.T) {
-	source := ComposedRecoveryFormatSource()
-	rev5 := Revision5(source)
-	reg, err := New(source, []Baseline{rev5.From}, []Step{rev5})
-	testutil.FailErr(t, "build revision-5 registry", err)
-	reg, err = reg.WithCheckpointFamilyScopes(checkpointFamilyScopesStep.To)
-	testutil.FailErr(t, "register checkpoint family scopes format", err)
-	plan, err := reg.Plan(rev5.From)
-	testutil.FailErr(t, "plan 9-step retained route", err)
-	if len(plan.steps) != 9 {
-		t.Fatalf("plan steps = %d, want 9", len(plan.steps))
+func TestSessionEntrySlotsEstimateChargesBothRewrittenTrees(t *testing.T) {
+	store, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fixture.db"))
+	testutil.FailErr(t, "open write estimate fixture", err)
+	defer func() { _ = store.Close() }()
+	_, err = store.ExecContext(t.Context(), "CREATE TABLE session_entries (payload BLOB); CREATE TABLE model_outputs (payload BLOB)")
+	testutil.FailErr(t, "create affected trees", err)
+	measure := func() uint64 {
+		estimate, err := SessionEntrySlots().Writes(t.Context(), store, 0)
+		testutil.FailErr(t, "measure session slot rebuild", err)
+		return estimate
 	}
-	if !plan.reviewedRetainedRoute() {
-		t.Fatal("9-step checkpoint family scopes route failed reviewedRetainedRoute")
+	last := measure()
+	for _, table := range []string{"session_entries", "model_outputs"} {
+		_, err = store.ExecContext(t.Context(), "INSERT INTO "+table+" VALUES(zeroblob(65536))")
+		testutil.FailErr(t, "grow affected tree", err)
+		next := measure()
+		if next <= last {
+			t.Fatalf("growing %s left the write estimate at %d (before %d)", table, next, last)
+		}
+		last = next
 	}
-	for _, index := range []int{7, 8} {
-		tampered := plan
-		tampered.steps = append([]Step(nil), plan.steps...)
-		tampered.steps[index].Checksum = strings.Repeat("0", 64)
-		assertRetainedStorageFallback(t, tampered)
-	}
-}
-
-func TestRetainedStorageCoversSessionEntrySlotsRoute(t *testing.T) {
-	source := ComposedRecoveryFormatSource()
-	rev5 := Revision5(source)
-	reg, err := New(source, []Baseline{rev5.From}, []Step{rev5})
-	testutil.FailErr(t, "build revision-5 registry", err)
-	reg, err = reg.WithSessionEntrySlots(sessionEntrySlotsStep.To)
-	testutil.FailErr(t, "register session entry slots format", err)
-	plan, err := reg.Plan(rev5.From)
-	testutil.FailErr(t, "plan 10-step retained route", err)
-	if len(plan.steps) != 10 {
-		t.Fatalf("plan steps = %d, want 10", len(plan.steps))
-	}
-	if !plan.reviewedRetainedRoute() {
-		t.Fatal("10-step session entry slots route failed reviewedRetainedRoute")
-	}
-	tampered := plan
-	tampered.steps = append([]Step(nil), plan.steps...)
-	tampered.steps[9].Checksum = strings.Repeat("0", 64)
-	assertRetainedStorageFallback(t, tampered)
-}
-
-func TestRetainedStorageCoversDeclaredVocabularyListsRoute(t *testing.T) {
-	source := ComposedRecoveryFormatSource()
-	rev5 := Revision5(source)
-	reg, err := New(source, []Baseline{rev5.From}, []Step{rev5})
-	testutil.FailErr(t, "build revision-5 registry", err)
-	reg, err = reg.WithDeclaredVocabularyLists(declaredVocabularyListsStep.To)
-	testutil.FailErr(t, "register declared vocabulary lists format", err)
-	plan, err := reg.Plan(rev5.From)
-	testutil.FailErr(t, "plan 11-step retained route", err)
-	if len(plan.steps) != 11 {
-		t.Fatalf("plan steps = %d, want 11", len(plan.steps))
-	}
-	if !plan.reviewedRetainedRoute() {
-		t.Fatal("11-step declared vocabulary lists route failed reviewedRetainedRoute")
-	}
-	tampered := plan
-	tampered.steps = append([]Step(nil), plan.steps...)
-	tampered.steps[10].Checksum = strings.Repeat("0", 64)
-	assertRetainedStorageFallback(t, tampered)
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {
@@ -233,5 +183,12 @@ func TestRetainedStorageIncludesReceiptIndexRebuilds(t *testing.T) {
 	testutil.FailErr(t, "measure receipt index rebuilds", err)
 	if populated <= empty {
 		t.Fatalf("receipt rows did not increase sort reservation: %d <= %d", populated, empty)
+	}
+}
+
+func TestRetainedStorageCoversNoteCarrierRoute(t *testing.T) {
+	plan := retainedStorageContractPlan(t)
+	if !plan.reviewedRetainedRoute() || !bytes.Contains(plan.steps[0].Source, NoteCarrier().Source) {
+		t.Fatal("released revision 4 must reach note carrier storage through the measured revision 5 step")
 	}
 }

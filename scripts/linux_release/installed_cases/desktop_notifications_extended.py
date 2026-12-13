@@ -1,17 +1,7 @@
-"""Real installed-product drivers for extended Linux desktop notification cases.
+"""Observe installed desktop notifications on an isolated session D-Bus.
 
-Covers (Decisions 080/081/083):
-1. notifications/activation-token-and-chat
-2. notifications/inhibition-and-service-loss
-3. notifications/missing-actions
-
-Each case launches the real installed app (`InstalledApp`) against an isolated
-session `dbus-daemon` hosting a controlled `org.freedesktop.Notifications`
-service. Where live notification emission requires an active chat/provider turn
-fixture not yet wired without private APIs, verifiable sub-assertions are
-recorded and the overall status is honestly reported as `unverified` (never
-faking a pass), while any app crash, engine `/health != 200`, broken capture,
-or invalid notification payload fails closed (`CaseFailed`).
+Active chat cases require real product delivery, withdrawal or activation. Settings
+test notifications cover inhibition and missing service capabilities.
 """
 from __future__ import annotations
 
@@ -26,10 +16,14 @@ import time
 
 from .app import InstalledApp
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .notification_chat import notification_chat
+from .notification_delivery import notification_delivery
 from .records import CaseFailed, CaseUnavailable, retain
+from .ui_adapter import dismiss_first_run_gate
 
 EXTENDED_NOTIFICATION_CASES = frozenset({
     ("notifications", "activation-token-and-chat"),
+    ("notifications", "delivery-and-replacement"),
     ("notifications", "inhibition-and-service-loss"),
     ("notifications", "missing-actions"),
 })
@@ -208,10 +202,11 @@ def poll_cmd():
         raw = cmd_path.read_text(encoding="utf-8").strip()
         cmd_path.unlink(missing_ok=True)
         if raw.startswith("emit_activation_and_action") and notif_conn is not None:
-            parts = raw.split(":", 1)
-            nid = int(parts[1]) if len(parts) == 2 and parts[1].isdigit() else max(1, next_id[0] - 1)
+            parts = raw.split(":", 2)
+            nid = int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else max(1, next_id[0] - 1)
+            token = parts[2] if len(parts) == 3 else "pw-activation-token-test"
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
-                                   "ActivationToken", GLib.Variant("(us)", (nid, "pw-activation-token-test")))
+                                   "ActivationToken", GLib.Variant("(us)", (nid, token)))
             notif_conn.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
                                    "ActionInvoked", GLib.Variant("(us)", (nid, "default")))
             log({"event": "emitted_activation_and_action", "id": nid})
@@ -382,11 +377,11 @@ class _IsolatedNotificationsBus:
                 continue
         return rows
 
-    def emit_activation_and_action(self, notification_id: int = 1) -> None:
+    def emit_activation_and_action(self, notification_id: int = 1, *, token: str = "pw-activation-token-test") -> None:
         if self.cmd_path is None:
             raise CaseUnavailable("mock-notifications-bus-not-started")
         before = sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action")
-        self.cmd_path.write_text(f"emit_activation_and_action:{int(notification_id)}", encoding="utf-8")
+        self.cmd_path.write_text(f"emit_activation_and_action:{int(notification_id)}:{token}", encoding="utf-8")
         for _ in range(30):
             if sum(1 for ev in self.events() if ev.get("event") == "emitted_activation_and_action") > before:
                 return
@@ -466,77 +461,57 @@ def _assert_app_healthy(app: InstalledApp, label: str) -> dict:
     return {"health": health["status"], "interactive_window": window}
 
 
-def _click_atspi_control(ui: DesktopUI, names: tuple[str, ...], timeout: float = 10.0) -> str | None:
-    """Click the first visible actionable AT-SPI control matching one of the accessible names."""
-    wanted = {name.lower() for name in names}
-    api = getattr(ui, "api", None)
-    preferred_roles = {
-        int(getattr(api, "ROLE_PUSH_BUTTON", 43)),
-        int(getattr(api, "ROLE_PAGE_TAB", 37)),
-        int(getattr(api, "ROLE_LIST_ITEM", 33)),
-        int(getattr(api, "ROLE_MENU_ITEM", 36)),
-        int(getattr(api, "ROLE_TOGGLE_BUTTON", 60)),
-    }
-    deadline = time.monotonic() + timeout
-    while ui.app.process.poll() is None and time.monotonic() < deadline:
-        try:
-            fallback_node = None
-            fallback_label = None
-            for _, window in ui.windows(deadline):
-                for node in ui.descendants(window, deadline):
-                    if not ui.visible(node):
-                        continue
-                    label = (node.name or "").strip()
-                    if label.lower() not in wanted:
-                        continue
-                    try:
-                        action = node.queryAction()
-                    except Exception:
-                        continue
-                    if action is None or action.nActions <= 0:
-                        continue
-                    try:
-                        role = int(node.getRole())
-                    except Exception:
-                        role = -1
-                    if role in preferred_roles:
-                        if action.doAction(0) is True:
-                            return label
-                    elif fallback_node is None:
-                        fallback_node = action
-                        fallback_label = label
-            if fallback_node is not None and fallback_node.doAction(0) is True:
-                return fallback_label
-        except CaseUnavailable:
-            raise
-        except Exception as error:
-            if retry_inventory(ui.app, error):
-                time.sleep(0.05)
-                continue
-            return None
-        time.sleep(0.1)
-    return None
-
-
 def _open_notifications_settings_and_trigger(app: InstalledApp, *, open_settings: bool = True) -> dict:
-    """Trigger Den's ordinary Settings -> General -> Notifications -> Send test notification button."""
-    steps: dict = {"opened_settings": False, "opened_notifications_tab": False, "clicked_send_test": False}
-    try:
-        with DesktopUI(app) as ui:
-            if open_settings:
-                if _click_atspi_control(ui, ("Send test notification",), timeout=1.0):
-                    steps["clicked_send_test"] = True
-                    return steps
-                if _click_atspi_control(ui, ("Settings",), timeout=10.0):
-                    steps["opened_settings"] = True
-                    time.sleep(0.3)
-                if _click_atspi_control(ui, ("Notifications",), timeout=10.0):
-                    steps["opened_notifications_tab"] = True
-                    time.sleep(0.3)
-            if _click_atspi_control(ui, ("Send test notification",), timeout=10.0):
-                steps["clicked_send_test"] = True
-    except (CaseUnavailable, OSError, ValueError):
-        pass
+    """Follow the visible Settings controls to an actual test notification."""
+    steps = {"opened_settings": False, "opened_notifications_tab": False, "clicked_send_test": False}
+    targets = {"Send test notification": "clicked_send_test"}
+    if open_settings:
+        targets.update({"Notifications": "opened_notifications_tab", "Settings": "opened_settings"})
+    with DesktopUI(app) as ui:
+        if open_settings:
+            onboarding = dismiss_first_run_gate(ui)
+            if onboarding:
+                steps["onboarding"] = onboarding
+        deadline = time.monotonic() + 25
+        visible_controls = set()
+        roles = {ui.api.ROLE_PUSH_BUTTON, ui.api.ROLE_PAGE_TAB, ui.api.ROLE_TOGGLE_BUTTON}
+        while app.process.poll() is None and time.monotonic() < deadline:
+            controls = {}
+            try:
+                for _, window in ui.windows(deadline):
+                    for node in ui.descendants(window, deadline):
+                        label = node.name
+                        role = node.getRole()
+                        if role in roles and ui.visible(node):
+                            if label and len(visible_controls) < 64:
+                                visible_controls.add((int(role), label[:100]))
+                            if label in targets:
+                                controls.setdefault(label, []).append(node)
+            except CaseUnavailable as error:
+                steps["inventory_error"] = str(error)
+                break
+            except Exception as error:
+                if retry_inventory(app, error):
+                    continue
+                raise
+            target = next((label for label in targets if label in controls), None)
+            if target is not None:
+                if len(controls[target]) != 1:
+                    steps["ambiguous_control"] = target
+                    break
+                action = controls[target][0].queryAction()
+                if action.nActions != 1 or action.doAction(0) is not True:
+                    steps["refused_control"] = target
+                    break
+                steps[targets.pop(target)] = True
+                if steps["clicked_send_test"]:
+                    break
+                # A selected settings tab must not be closed while its content renders.
+                if target == "Notifications":
+                    targets.pop("Settings", None)
+            time.sleep(0.1)
+        if not steps["clicked_send_test"]:
+            steps["observed_controls"] = sorted(visible_controls)
     return steps
 
 
@@ -551,7 +526,7 @@ def _wait_for_notify_count(bus: _IsolatedNotificationsBus, minimum: int, timeout
 
 
 def execute_extended_notification_case(binding: dict, capability: str, case: str, root: Path) -> dict:
-    """Execute one of the 3 extended notification cases against InstalledApp + isolated D-Bus."""
+    """Execute a declared native notification case against InstalledApp + isolated D-Bus."""
     if (capability, case) not in EXTENDED_NOTIFICATION_CASES:
         return retain(binding, capability, case, root, "unverified", {"reason": "unknown-notification-case"})
 
@@ -642,22 +617,16 @@ def execute_extended_notification_case(binding: dict, capability: str, case: str
                         raise CaseUnavailable("installed-app-inhibition-trigger-and-recovery-incomplete")
 
                 elif case == "activation-token-and-chat":
-                    observations["trigger"] = _open_notifications_settings_and_trigger(app)
-                    notify_events = _wait_for_notify_count(bus, 1)
-                    observations["notify_events"] = notify_events
-                    nid = int(notify_events[-1]["id"]) if notify_events and isinstance(notify_events[-1].get("id"), int) else 1
-                    bus.emit_activation_and_action(notification_id=nid)
-                    time.sleep(0.2)
-                    observations["activation_and_action_emitted"] = True
-                    observations["activation_notification_id"] = nid
+                    notification_chat(app, bus, observations)
                     observations["after_activation_signal"] = _assert_app_healthy(app, "activation-signal")
-                    observations["sub_assertions"]["installed_app_handles_activation_and_action_signals"] = "passed"
-                    if notify_events:
-                        observations["sub_assertions"]["installed_app_real_notify_emitted"] = "passed"
-                    observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = (
-                        "unverified: installed-app-activation-token-chat-routing-requires-session-bound-turn"
-                    )
-                    raise CaseUnavailable("installed-app-activation-token-chat-routing-requires-session-bound-turn")
+                    observations["sub_assertions"]["installed_app_activation_and_chat_navigation"] = "passed"
+                    status = "passed"
+
+                elif case == "delivery-and-replacement":
+                    notification_delivery(app, bus, observations)
+                    observations["after_delivery"] = _assert_app_healthy(app, "delivery-replacement")
+                    observations["sub_assertions"]["installed_app_notification_delivery_and_replacement"] = "passed"
+                    status = "passed"
 
     except CaseUnavailable as exc:
         observations["error_type"], observations["reason"] = type(exc).__name__, str(exc)

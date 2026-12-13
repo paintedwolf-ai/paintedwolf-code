@@ -28,7 +28,7 @@ func coordinatorTypesOf(msg api.Message) coordinatorRowTypes {
 func TestCoordinatorRowsKeepTheirTypesThroughStorage(t *testing.T) {
 	repository := newSQLTestStore(t)
 	ctx := t.Context()
-	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()))
+	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()), &events.Publisher{})
 	parent, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	const jobID = "33333333-3333-4333-8333-333333333333"

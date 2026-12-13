@@ -214,17 +214,6 @@ func TestSecretVariables_BaseEnvAndIsolation(t *testing.T) {
 			t.Fatalf("derived variable = %q, want CUSTOM_HOST_ENV_2", derived.Variable)
 		}
 
-		// Verify constraint classifier distinguishes variable vs operation_id.
-		if isVariableUniqueConstraintError(errors.New("UNIQUE constraint failed: managed_secrets.project_id, managed_secrets.operation_id")) {
-			t.Fatal("operation_id unique error must not be classified as variable collision")
-		}
-		if !isOperationIDUniqueConstraintError(errors.New("UNIQUE constraint failed: managed_secrets.project_id, managed_secrets.operation_id")) {
-			t.Fatal("operation_id unique error must be classified as operation_id collision")
-		}
-		if !isVariableUniqueConstraintError(errors.New("UNIQUE constraint failed: managed_secrets.project_id, managed_secrets.variable")) {
-			t.Fatal("variable unique error must be classified as variable collision")
-		}
-
 		// Concurrent replay of the exact same operation_id must all succeed with the same secret.
 		var rwg sync.WaitGroup
 		const replays = 4

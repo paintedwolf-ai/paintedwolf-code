@@ -1,8 +1,11 @@
 package extpacks
 
 import (
+	"context"
+	"errors"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"os"
 	"os/exec"
 	"strings"
@@ -25,7 +28,7 @@ func TestMain(m *testing.M) {
 
 func runCacheLockChild(configDir string) int {
 	_ = os.Setenv("LYCAON_CONFIG_DIR", configDir)
-	release, err := AcquireCacheMutationLock()
+	release, err := AcquireCacheMutationLock(context.Background())
 	if err == nil {
 		release()
 		return 1
@@ -39,7 +42,7 @@ func runCacheLockChild(configDir string) int {
 // runLockChild verifies that a second process reaches the lock timeout.
 func runLockChild(configDir string) int {
 	_ = os.Setenv("LYCAON_CONFIG_DIR", configDir)
-	release, err := AcquireIntentLocks(nil)
+	release, err := AcquireIntentLocks(context.Background(), nil)
 	if err == nil {
 		release()
 		return 1
@@ -55,7 +58,7 @@ func TestAcquireIntentLocksExcludesOtherProcesses(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", configDir)
 
-	release, err := AcquireIntentLocks(nil)
+	release, err := AcquireIntentLocks(t.Context(), nil)
 	testutil.FailErr(t, "acquire intent locks", err)
 	defer release()
 
@@ -72,7 +75,7 @@ func TestAcquireCacheMutationLockExcludesOtherProcesses(t *testing.T) {
 	configDir := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", configDir)
 
-	release, err := AcquireCacheMutationLock()
+	release, err := AcquireCacheMutationLock(t.Context())
 	testutil.FailErr(t, "acquire cache lock", err)
 	defer release()
 
@@ -106,4 +109,36 @@ func mustDeviceDesiredPath(t *testing.T) string {
 	path, err := DeviceDesiredPath()
 	testutil.FailErr(t, "device desired path", err)
 	return path
+}
+
+func TestCanceledIntentWaitReleasesEarlierLocks(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	dir := t.TempDir()
+	hold, err := lockExtensionPathAcrossProcesses(t.Context(), ProjectDesiredPath(dir))
+	testutil.FailErr(t, "hold project file lock", err)
+	defer hold()
+
+	ctx, cancel := context.WithCancel(workcount.Operation(t.Context(), t.Name()))
+	defer cancel()
+	polls := workcount.For("poll_iterations")
+	key := t.Name() + ".extpacks.lockExtensionPathAcrossProcesses"
+	before := polls.Count(key)
+	done := make(chan error, 1)
+	go func() {
+		release, err := AcquireIntentLocks(ctx, []string{dir})
+		if err == nil {
+			release()
+		}
+		done <- err
+	}()
+	testutil.WaitFor(t, "waiter polled the held project file lock", func() bool {
+		return polls.Count(key) > before
+	})
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("intent lock error = %v, want cancellation", err)
+	}
+	release, err := AcquireIntentLocks(t.Context(), nil)
+	testutil.FailErr(t, "reacquire device lock", err)
+	release()
 }

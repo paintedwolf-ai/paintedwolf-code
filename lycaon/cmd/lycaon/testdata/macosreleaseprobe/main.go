@@ -72,7 +72,7 @@ func main() {
 	res := probeResult{CustodyMode: string(report.Mode)}
 
 	if !readOnly {
-		_, hostErr := hostidentity.LoadOrCreate(dir)
+		_, hostErr := hostidentity.LoadOrCreate(context.Background(), dir)
 		res.HostIdentity = classifyRefusal(hostErr)
 
 		reg, mcpErr := mcp.NewRuntime(mcp.RuntimeOptions{
@@ -85,7 +85,7 @@ func main() {
 		}
 		res.MCPLoad = classifyRefusal(mcpErr)
 
-		_, writeErr := internalapi.WriteAPIToken("release-probe-token")
+		_, writeErr := internalapi.WriteAPIToken(context.Background(), "release-probe-token")
 		res.WriteToken = classifyRefusal(writeErr)
 	}
 	_, readErr := internalapi.ReadAPIToken()

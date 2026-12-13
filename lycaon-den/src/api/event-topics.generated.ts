@@ -33,6 +33,7 @@ export const ALL_EVENT_TOPICS = [
   "cli_open",
   "source_changed",
   "source_operation",
+  "source_index",
   "file_briefing",
   "briefing",
   "artifact",

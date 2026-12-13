@@ -5,23 +5,18 @@ export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
   return msg.kind === "draft";
 }
 
-/** Identifies uncommitted coordinator answers from host-stamped fields. */
+/**
+ * Den's one definition of an assistant row still open on the draft rail; the
+ * transcript gate, the coordinator slot and live announcements import it. The
+ * host stamps `live` on every coordinator slot row, and a draft row without a
+ * settled status is undecided.
+ */
 export function isCoordinatorDraftWire(
-  msg: Pick<Message, "role" | "draft_status" | "kind" | "visibility">,
+  msg: Pick<Message, "role" | "draft_status" | "kind">,
 ): boolean {
   if (msg.role !== "assistant") return false;
-  if (
-    msg.draft_status === "committed" ||
-    msg.draft_status === "withdrawn" ||
-    msg.draft_status === "rejected"
-  ) {
-    return false;
-  }
   if (msg.draft_status === "live") return true;
-  if (isCoordinatorDraftMessage(msg)) return true;
-  // Guarded turns stream on internal visibility before commit-after-guard.
-  if (msg.visibility === "internal") return true;
-  return false;
+  return msg.draft_status === undefined && isCoordinatorDraftMessage(msg);
 }
 
 /** True when a committed mid-run step is a host-stamped draft rail row (prose + tools). */

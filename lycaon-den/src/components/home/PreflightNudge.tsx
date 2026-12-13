@@ -8,7 +8,7 @@ import { dismissPreflight, isPreflightDismissed } from "./preflight-dismissals.t
 import { noticeAction } from "../../notices/notice-actions.ts";
 
 type Props = {
-  /** Codes another card on this screen already states (`docs/den.md` § In-app notification stack). */
+  /** Codes another card on this screen already states (`docs/den-notices.md`). */
   statedElsewhere?: readonly string[];
   /** Opens Settings → Advanced → Diagnostics, where every probe is listed. */
   onOpenDiagnostics?: () => void;

@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"gopkg.in/yaml.v3"
 )
@@ -71,7 +72,7 @@ func stockPolicyIdentities(t *testing.T) []string {
 func TestBundledHintRegistryIsStockPackUnion(t *testing.T) {
 	t.Parallel()
 	want := stockPolicyIdentities(t)
-	entries, err := hintregistry.ListEffectiveWithCatalog(contractcheck.StockCatalog(t))
+	entries, err := hintregistry.ListEffectiveWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "hintregistry.ListEffectiveWithCatalog", err)
 	got := make([]string, 0, len(entries))
 	for _, entry := range entries {

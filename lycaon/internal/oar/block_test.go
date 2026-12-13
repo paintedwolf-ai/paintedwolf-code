@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -73,7 +74,7 @@ func TestEvaluateBlockDormantUntilAnchorEnabled(t *testing.T) {
 	testutil.FailErr(t, "loader", err)
 	r := &Rule{
 		ID: "ALWAYS", Kind: KindPolicy, Anchor: AnchorToolPreInvoke,
-		Effect: EffectWarn, Enforcement: "enforce",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce",
 	}
 	p := NewGuardPipeline(NewRuleSet([]*Rule{r}), l, NewCounterStore())
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
@@ -96,13 +97,13 @@ func TestEvaluateBlockEmptyWhenFires(t *testing.T) {
 	testutil.FailErr(t, "loader", err)
 	r := &Rule{
 		ID: "ALWAYS", Kind: KindPolicy, Anchor: AnchorToolPreInvoke,
-		Effect: EffectWarn, Enforcement: "enforce",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce",
 	}
 	p := NewGuardPipeline(NewRuleSet([]*Rule{r}), l, NewCounterStore())
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Effect != EffectWarn || res.Decision.Code != "ALWAYS" {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectWarn || res.Decision.Code != "ALWAYS" {
 		t.Fatalf("empty when must fire: %#v", res.Decision)
 	}
 }

@@ -212,9 +212,6 @@ func fixtureApprovalOption(fixture *SandboxEvidence, checkpoint wire.CheckpointE
 			if option.Kind != wire.ApprovalOptionKindLease || option.Scope != wire.ApprovalGrantScopeChat || option.Rung != wire.ApprovalOptionRungChat {
 				continue
 			}
-			if len(plan.DirectoryScopes) > 0 && option.DirectoryScope != plan.DirectoryScopes[0] {
-				continue
-			}
 		} else if option.Kind != wire.ApprovalOptionKindCurrentAction || option.Rung != wire.ApprovalOptionRungOnce {
 			continue
 		}

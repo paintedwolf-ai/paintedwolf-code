@@ -312,6 +312,50 @@ describe("SearchQueryBar", () => {
     expect(query()).toBe("kind:code a project:current");
   });
 
+  it("keeps filter values whole when typed one character at a time", () => {
+    // A key press is a cancelable beforeinput; the browser inserts the text only if it is not prevented.
+    const typeKey = (input: HTMLInputElement, key: string) => {
+      const proceed = input.dispatchEvent(
+        new InputEvent("beforeinput", {
+          bubbles: true,
+          cancelable: true,
+          inputType: "insertText",
+          data: key,
+        }),
+      );
+      if (proceed) {
+        const start = input.selectionStart ?? input.value.length;
+        const end = input.selectionEnd ?? start;
+        input.value = input.value.slice(0, start) + key + input.value.slice(end);
+        input.setSelectionRange(start + key.length, start + key.length);
+        fireEvent.input(input);
+      }
+      flush();
+    };
+    for (const typed of [
+      "kind:file module_17/file_23.py",
+      "kind:SYMBOL parse",
+      "path:src/search/model.ts auth",
+    ]) {
+      const [query, setQuery] = createSignal("");
+      const { unmount } = render(() => (
+        <SearchQueryBar
+          query={query()}
+          originProjectId={null}
+          originName={null}
+          onQueryChange={setQuery}
+        />
+      ));
+      const input = screen.getByTestId("search-query-input") as HTMLInputElement;
+      fireEvent.focus(input);
+      flush();
+      for (const key of typed) typeKey(input, key);
+      expect(input.value).toBe(typed);
+      expect(query()).toBe(typed);
+      unmount();
+    }
+  });
+
   it("still allows deliberate edits inside a filter chip", () => {
     const [query, setQuery] = createSignal("kind:code");
     render(() => (

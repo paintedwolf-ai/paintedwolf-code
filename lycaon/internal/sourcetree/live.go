@@ -87,11 +87,12 @@ func (v *View) runLive() {
 			v.mu.Unlock()
 			return
 		}
+		workerLoads := v.workerLoadsLocked()
 		for address := range v.live.dirty {
-			if len(v.loading) >= 8 {
+			if len(v.loading)+workerLoads >= 8 {
 				break
 			}
-			v.loadLocked(v.roots[address.Root], address.Path)
+			v.loadLocked(v.roots[address.Root].Root, address.Path)
 			delete(v.live.dirty, address)
 		}
 		if len(v.live.dirty) > 0 {

@@ -181,6 +181,28 @@ components:
         type: string
         format: uuid
       description: Optional session whose bound checkout supplies the project roots
+    WorkerWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      description: |
+        Worker workspace key (UUIDv5) for a worker's own copy of the project in
+        the session family of session_id. Resolution is strict: the read never
+        falls back to the project's copy. The removed worker_id selector is
+        refused with 400 invalid_request.
+      schema:
+        type: string
+        format: uuid
+    WorkerExpectedIncarnationQuery:
+      name: expected_incarnation
+      in: query
+      required: false
+      description: |
+        Expected opaque incarnation token for workspace_key. Returns 409
+        worker_workspace_replaced if the workspace was replaced.
+      schema:
+        type: string
+        minLength: 1
     WatchId:
       name: watch_id
       in: path
@@ -197,6 +219,14 @@ components:
         type: string
         pattern: '^[A-Za-z0-9:._-]+$'
       description: Session or worker watch handle
+    SourceReadOnlyWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Worker workspace selector; always refused with 403 source_read_only.
     SourceWorktreeIdQuery:
       name: worktree_id
       in: query

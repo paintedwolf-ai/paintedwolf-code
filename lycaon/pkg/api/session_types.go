@@ -369,6 +369,44 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
+// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable.
+type NavigationUnavailableReason string
+
+const (
+	NavigationUnavailableReasonWorkspaceCleared  NavigationUnavailableReason = "workspace_cleared"
+	NavigationUnavailableReasonWorkspaceGone     NavigationUnavailableReason = "workspace_gone"
+	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
+)
+
+// WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.
+type WorkerWorkspaceState string
+
+const (
+	WorkerWorkspaceStatePreparing         WorkerWorkspaceState = "preparing"
+	WorkerWorkspaceStateRecovering        WorkerWorkspaceState = "recovering"
+	WorkerWorkspaceStateVolumeUnavailable WorkerWorkspaceState = "volume_unavailable"
+	WorkerWorkspaceStateReady             WorkerWorkspaceState = "ready"
+	WorkerWorkspaceStateCleared           WorkerWorkspaceState = "cleared"
+	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
+)
+
+// WorkerWorkspaceChangeKind classifies a changed file inside a worker workspace.
+type WorkerWorkspaceChangeKind string
+
+const (
+	WorkerWorkspaceChangeKindAdded   WorkerWorkspaceChangeKind = "added"
+	WorkerWorkspaceChangeKindChanged WorkerWorkspaceChangeKind = "changed"
+	WorkerWorkspaceChangeKindRenamed WorkerWorkspaceChangeKind = "renamed"
+)
+
+// SourceTreeSectionKind identifies one of the three static Files tree sections.
+type SourceTreeSectionKind string
+
+const (
+	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
+	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
+	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
+)
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
@@ -427,10 +465,10 @@ type Message struct {
 	ArtifactIDs []string `json:"artifact_ids,omitempty"`
 	// EvidenceHandles lists handles minted with this tool result.
 	EvidenceHandles []string `json:"evidence_handles,omitempty"`
-	// DietStamp is an optional host strategy override (e.g. preserve_structure).
-	DietStamp string `json:"diet_stamp,omitempty"`
-	// DietStampSource disambiguates preserve_structure producers.
-	DietStampSource string `json:"diet_stamp_source,omitempty"`
+	// Diet is an optional host strategy override stamped at commit.
+	Diet *MessageDiet `json:"diet,omitempty"`
+	// NoteCarrierID names the assistant message an agent note reads above.
+	NoteCarrierID string `json:"note_carrier_id,omitempty"`
 	// Ord is the immutable per-session creation ordinal.
 	Ord               int64       `json:"ord,omitempty"`
 	DraftVersionCount int         `json:"draft_version_count,omitempty"`

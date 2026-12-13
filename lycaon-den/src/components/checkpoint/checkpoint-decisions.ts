@@ -76,10 +76,11 @@ export function createCheckpointDecisions(dependencies: Dependencies) {
     if (completed && captured) await consumeGuidance(captured, sessionId, projectId);
   };
 
-  const onToolApproval = (checkpoint: PendingCheckpoint, action: "approve" | "reject", options?: { optionId?: string; withGuidance?: boolean }) =>
+  const onToolApproval = (checkpoint: PendingCheckpoint, action: "approve" | "reject", options?: { optionId?: string; pathRungs?: number[]; withGuidance?: boolean }) =>
     submit(checkpoint, action === "reject" && Boolean(options?.withGuidance), (captured) =>
       resolveToolApproval(dependencies.client, checkpoint, action, {
         optionId: options?.optionId,
+        pathRungs: options?.pathRungs,
         guidance: captured.draft.trim() || undefined,
         secrets: captured.secrets,
       }),

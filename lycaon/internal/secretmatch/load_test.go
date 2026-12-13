@@ -26,6 +26,7 @@ func TestBundledCatalogInventory(t *testing.T) {
 		"alibaba-access-key-id",
 		"anthropic-api-key",
 		"asana-client-id",
+		"assigned-api-key",
 		"authorization-bearer-jwt",
 		"aws-access-token",
 		"azure-openai-api-key",

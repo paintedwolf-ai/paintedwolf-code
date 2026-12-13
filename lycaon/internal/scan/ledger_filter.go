@@ -5,8 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type ledgerQueryFilter struct {
@@ -53,7 +53,7 @@ func newLedgerFilter(canonicalPath string, req api.FindingLedgerQueryRequest) (d
 	if req.IntroducedSinceAt != nil {
 		filter.IntroducedSince = timelayout.Format(req.IntroducedSinceAt.UTC())
 	}
-	raw, err := surveyjson.Marshal(filter)
+	raw, err := literaljson.Marshal(filter)
 	if err != nil {
 		return db.CountFindingLedgerParams{}, err
 	}

@@ -3,7 +3,9 @@ package approvalstate
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/settings"
 )
 
 // Matching calls join an open card; settled cards release the reservation.
@@ -56,44 +58,47 @@ func TestAskGuardKeepsCapabilitiesApart(t *testing.T) {
 	}
 }
 
-func TestApprovedPathGrantsAreNeverTrimmed(t *testing.T) {
+func TestPathRuntimeReadsWriteAndReadGrantsFromGateSource(t *testing.T) {
 	t.Parallel()
-	runtime := NewSandboxPathGrantRuntime()
-	for i := 0; i < pathRunGrantCap+8; i++ {
-		root := "/tmp/root-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-		if !runtime.GrantChat("root", root, "grant-"+root, "cp-"+root, nil) {
-			t.Fatalf("grant %q refused", root)
+	grants := []pathgrant.Path{
+		{Path: pathgrant.Canonical("/tmp/write-dir"), Access: pathgrant.AccessWrite, Tree: true},
+		{Path: pathgrant.Canonical("/tmp/read-dir"), Access: pathgrant.AccessRead, Tree: true},
+		{Path: pathgrant.Canonical("/tmp/read-file"), Access: pathgrant.AccessRead, Tree: false},
+		{Path: pathgrant.Canonical("/tmp/exact-write-file"), Access: pathgrant.AccessWrite, Tree: false},
+	}
+	source := func(session, project string) []pathgrant.Path {
+		if session == "root" && project == "proj-1" {
+			return grants
 		}
-		runtime.GrantSessionWriteRoot("root", root+"/run")
+		return nil
 	}
-	if got := len(runtime.ListChatGrants("root")); got != pathRunGrantCap+8 {
-		t.Fatalf("held %d approved grants, want all %d", got, pathRunGrantCap+8)
+	writeRT := NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(source, pathgrant.AccessWrite)
+	readRT := NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(source, pathgrant.AccessRead)
+
+	if got := writeRT.SessionWriteRoots("root", "proj-1"); len(got) != 1 || got[0] != grants[0].Path {
+		t.Fatalf("write roots = %v, want [%s]", got, grants[0].Path)
 	}
-	if got := len(runtime.SessionWriteRoots("root")); got != 2*pathRunGrantCap+8 {
-		t.Fatalf("held %d roots, want every approved root plus the %d newest run roots", got, pathRunGrantCap)
+	if got := readRT.SessionWriteRoots("root", "proj-1"); len(got) != 2 {
+		t.Fatalf("read roots = %v, want both folder and file read grants", got)
+	}
+	if got := writeRT.SessionWriteRoots("root", "proj-other"); len(got) != 0 {
+		t.Fatalf("other project write roots = %v, want empty", got)
 	}
 }
 
-func TestReleaseRunKeepsApprovedPathGrants(t *testing.T) {
+func TestReleaseRunClearsPendingReviews(t *testing.T) {
 	t.Parallel()
 	runtime := NewSandboxPathGrantRuntime()
-	runtime.GrantChat("root", "/tmp/approved", "grant-approved", "cp-1", nil)
-	runtime.GrantSessionWriteRoot("root", "/tmp/derived")
 	runtime.Begin("root", "/tmp/denied", "call-1")
 	runtime.Finish("root", "/tmp/denied")
 
 	runtime.ReleaseRun("root")
-	roots := runtime.SessionWriteRoots("root")
-	if len(roots) != 1 || roots[0] != pathgrant.Canonical("/tmp/approved") {
-		t.Fatalf("roots after Stop = %v, want only the approved grant", roots)
-	}
 	if begin, _ := runtime.Begin("root", "/tmp/denied", "call-2"); begin != SandboxAskMint {
 		t.Fatalf("a denial from the stopped run still suppresses the ask: %v", begin)
 	}
 	runtime.ForgetSession("root")
-	if roots := runtime.SessionWriteRoots("root"); len(roots) != 0 {
-		t.Fatalf("roots after the chat is disposed = %v", roots)
-	}
 }
 
 // Two asks that name no chat session are refused before minting and never
@@ -103,7 +108,8 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 	for _, blank := range []string{"", " ", "\t"} {
 		paths := NewSandboxPathGrantRuntime()
 		ports := NewSandboxPortGrantRuntime()
-		directIP := NewDirectIPCapabilityRuntime()
+		store := settings.NewMemoryCapabilityGrantStore()
+		directIP := NewDirectIPCapabilityRuntime(store)
 		for _, gate := range []AskGate{paths, ports} {
 			for _, call := range []string{"call-1", "call-2"} {
 				if begin, existing := gate.Begin(blank, "/tmp/root", call); begin != SandboxAskNoChat || existing != "" {
@@ -116,28 +122,23 @@ func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
 			}
 		}
 
-		if paths.GrantChat(blank, "/tmp/first", "grant-a", "cp-a", nil) {
-			t.Fatalf("path grant admitted for chat %q", blank)
+		if roots := paths.SessionWriteRoots(blank, "proj-1"); len(roots) != 0 {
+			t.Fatalf("sessionless ask sees write roots %v", roots)
 		}
-		paths.GrantSessionWriteRoot(blank, "/tmp/first-run")
-		if roots := paths.SessionWriteRoots(blank); len(roots) != 0 {
-			t.Fatalf("second sessionless ask sees roots %v", roots)
-		}
-		if ports.GrantChat(blank, []uint16{8000}, "grant-b", "cp-b", nil) {
-			t.Fatalf("port grant admitted for chat %q", blank)
-		}
-		if grants := ports.ListChatGrants(blank); len(grants) != 0 {
-			t.Fatalf("second sessionless ask sees port grants %v", grants)
+		if granted, listed := ports.SessionPortsForProject(blank, "proj-1"); granted || len(listed) != 0 {
+			t.Fatalf("sessionless ask sees port grants granted=%v ports=%v", granted, listed)
 		}
 		lease := testLease("action-a", "req-a", "conf-a")
-		if directIP.GrantChat(blank, lease, "grant-c", "cp-c", nil) {
+		if applyDirectIPChatGrant(store, blank, lease, "grant-c", "cp-c", nil) {
 			t.Fatalf("direct IP grant admitted for chat %q", blank)
 		}
 		if directIP.LeaseCovers(blank, lease) {
 			t.Fatalf("second sessionless ask is covered by a direct IP lease")
 		}
-		if all := paths.ListAllChatGrants(); len(all) != 0 {
-			t.Fatalf("sessionless grants stored under %v", all)
+		id := hitl.EffectPermitIdentity{SessionID: blank, ToolCallID: "tc-1"}
+		directIP.IssuePermit(id, "action-a", "req-a", "conf-a")
+		if directIP.Authorized(id, "action-a") {
+			t.Fatalf("sessionless direct IP permit was authorized for chat %q", blank)
 		}
 	}
 }

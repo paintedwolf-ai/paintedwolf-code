@@ -33,8 +33,8 @@ func prepareMetaTransactionFixture(t *testing.T, previous bool) (*metaRootTransa
 
 func TestRecoverMetaPackTransactionRollsBackWithoutSelectingState(t *testing.T) {
 	transaction, target, _, _ := prepareMetaTransactionFixture(t, true)
-	testutil.FailErr(t, "publish transaction", transaction.publish())
-	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions())
+	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
 
 	data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
 	testutil.FailErr(t, "read restored meta", err)
@@ -48,10 +48,10 @@ func TestRecoverMetaPackTransactionRollsBackWithoutSelectingState(t *testing.T) 
 
 func TestRecoverMetaPackTransactionFinalizesSelectingState(t *testing.T) {
 	transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
-	testutil.FailErr(t, "publish transaction", transaction.publish())
+	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
 	testutil.FailErr(t, "write desired", os.WriteFile(desiredPath, []byte("next desired\n"), 0o600))
 	testutil.FailErr(t, "write lock", os.WriteFile(lockPath, []byte("next lock\n"), 0o600))
-	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions())
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
 
 	data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
 	testutil.FailErr(t, "read committed meta", err)
@@ -65,8 +65,8 @@ func TestRecoverMetaPackTransactionFinalizesSelectingState(t *testing.T) {
 
 func TestRecoverMetaPackTransactionRemovesNewRootWithoutSelectingState(t *testing.T) {
 	transaction, target, _, _ := prepareMetaTransactionFixture(t, false)
-	testutil.FailErr(t, "publish transaction", transaction.publish())
-	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions())
+	testutil.FailErr(t, "publish transaction", transaction.publish(t.Context()))
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("unselected new meta root survives rollback: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestRecoverMetaPackTransactionDoesNotAdoptUnpublishedMatchingState(t *testi
 	transaction, target, desiredPath, lockPath := prepareMetaTransactionFixture(t, true)
 	testutil.FailErr(t, "write matching desired", os.WriteFile(desiredPath, []byte("next desired\n"), 0o600))
 	testutil.FailErr(t, "write matching lock", os.WriteFile(lockPath, []byte("next lock\n"), 0o600))
-	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions())
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
 
 	data, err := os.ReadFile(filepath.Join(target, MetaPackFileName))
 	testutil.FailErr(t, "read unchanged meta", err)
@@ -96,7 +96,7 @@ func TestRecoverMetaPackTransactionsFinalizesRemovalTombstone(t *testing.T) {
 	testutil.FailErr(t, "mkdir removal tombstone", os.MkdirAll(tombstone, 0o700))
 	testutil.FailErr(t, "write removed body", os.WriteFile(filepath.Join(tombstone, "removed"), []byte("stale"), 0o600))
 
-	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions())
+	testutil.FailErr(t, "recover transactions", RecoverMetaPackTransactions(t.Context()))
 	if _, err := os.Stat(tombstone); !os.IsNotExist(err) {
 		t.Fatalf("removal tombstone survives recovery: %v", err)
 	}

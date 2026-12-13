@@ -30,7 +30,7 @@ func TestGrepStopContractsAcrossCheckouts(t *testing.T) {
 		{name: "active_root", setup: func(*testing.T, *harness) {}},
 		{name: "granted_worktree", setup: func(t *testing.T, h *harness) {
 			h.cwd = linkedGrepCheckout(t, h)
-			installTreeGrants(t, h.cwd)
+			installTreeGrants(t, h, h.cwd)
 		}},
 		{name: "attached_checkout", setup: func(t *testing.T, h *harness) {
 			h.cwd = linkedGrepCheckout(t, h)

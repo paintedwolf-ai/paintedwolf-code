@@ -6,6 +6,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"context"
+
+	"sync"
+
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/presence"
@@ -16,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/destconfig"
@@ -137,6 +139,7 @@ type Boundary struct {
 	packageExecution     *packageexec.Service
 	packageExecutionErr  error
 	sessionReadOverlay   SessionReadPathOverlay
+	pathGrantsSource     PathGrantsSource
 }
 
 // Secrets owns screening, resolution and held-value release.

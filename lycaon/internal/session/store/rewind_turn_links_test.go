@@ -23,6 +23,7 @@ type rewindRow struct {
 // origin, run stamp or payload. Each turn is host-woken, so no submission row
 // links it to the transcript.
 func TestRewindRemovesTurnsThroughTheirModelOutputs(t *testing.T) {
+	t.Parallel()
 	for _, kind := range append([]api.MessageKind{""}, api.AllMessageKindValues()...) {
 		t.Run(fmt.Sprintf("kind=%q", kind), func(t *testing.T) {
 			t.Parallel()

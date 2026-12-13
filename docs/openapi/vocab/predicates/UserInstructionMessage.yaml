@@ -20,6 +20,3 @@ all:
     field: Kind
     vocabulary: MessageKind
     not_in: [workflow_boundary]
-  - column: workflow_boundary_json
-    field: WorkflowBoundary
-    absent: payload

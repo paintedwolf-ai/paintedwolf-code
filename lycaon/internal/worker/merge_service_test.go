@@ -39,16 +39,16 @@ func (s *mergeQueueStub) Get(jobID string) (*api.WorkerTask, bool) {
 	return &cp, true
 }
 
-func (s *mergeQueueStub) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, error) {
+func (s *mergeQueueStub) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *worker.BranchLease, worker.BranchEnsureReport, error) {
 	task, ok := s.Get(jobID)
 	if !ok {
-		return nil, nil, worker.ErrWorkerBranchUnavailable
+		return nil, nil, worker.BranchEnsureReport{}, worker.ErrWorkerBranchUnavailable
 	}
-	lease, err := worker.LeaseExistingBranch(ctx, task)
+	lease, err := worker.LeaseExistingBranch(ctx, task, worker.BranchLeaseOptions{Touch: true})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, worker.BranchEnsureReport{}, err
 	}
-	return task, lease, nil
+	return task, lease, worker.BranchEnsureReport{}, nil
 }
 
 type mergeStoreStub struct {

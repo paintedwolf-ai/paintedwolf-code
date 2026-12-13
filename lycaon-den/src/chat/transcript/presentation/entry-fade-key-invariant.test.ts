@@ -5,7 +5,6 @@ import { createTranscriptDisplayProjector } from "../projection/transcript-displ
 import {
   activitySpanEnterFadeKey,
   transcriptEntryKeysFromMessages,
-  workerGroupEnterFadeKey,
 } from "./transcript-entry.ts";
 
 /** Row identity distinguishes repeated tool-call IDs across turns. */
@@ -57,10 +56,6 @@ function collectItemKeys(messages: readonly Message[]): Set<string> {
   const keys = new Set<string>();
   for (const item of createTranscriptDisplayProjector()(messages, undefined)[0]!) {
     keys.add(item.key);
-    if (item.kind === "worker_group") {
-      keys.add(workerGroupEnterFadeKey(item.key));
-      for (const part of item.parts) keys.add(part.id);
-    }
     if (item.kind === "activity_group") {
       keys.add(activitySpanEnterFadeKey(item.key));
       if (item.entries[0]) {
@@ -76,12 +71,6 @@ function collectItemKeys(messages: readonly Message[]): Set<string> {
       }
       for (const approval of item.approvals) keys.add(approval.key);
       for (const fold of item.folds) keys.add(fold.key);
-    }
-    if (item.kind === "activity_span") {
-      keys.add(activitySpanEnterFadeKey(item.key));
-      for (const entry of item.entries) {
-        if (entry.kind === "tool") keys.add(entry.part.id);
-      }
     }
   }
   return keys;
@@ -101,7 +90,7 @@ describe("entry fade key invariant", () => {
   });
 
   it("tool transcript rows use stable part.id equal to item.key", () => {
-    const items = messagesToTranscriptItems(toolFixture(), { layout: "chat" });
+    const items = messagesToTranscriptItems(toolFixture(), {});
     const tools = items.filter((item) => item.kind === "tool");
     expect(tools.length).toBeGreaterThan(0);
     for (const item of tools) {

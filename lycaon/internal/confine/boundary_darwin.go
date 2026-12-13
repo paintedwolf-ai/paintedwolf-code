@@ -17,7 +17,7 @@ import (
 // renderProfile is the Seatbelt profile on this platform, ending with the
 // engine ownership mark.
 func renderProfile(c Confinement) (string, error) {
-	profile, err := renderSeatbeltProfile(c)
+	profile, err := renderSeatbeltProfile(c, socketref.Platform())
 	if err != nil {
 		return "", err
 	}

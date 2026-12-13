@@ -381,11 +381,16 @@ func parseOnEnterYAML(phaseID string, raw onEnterYAML) (PhaseOnEnter, error) {
 		if !responseType.IsChoice() && len(opts) > 0 {
 			return PhaseOnEnter{}, fmt.Errorf("phase %q: request_user_feedback.options only valid with a choice response_type", phaseID)
 		}
+		rejects, err := parseRejectOptions(phaseID, opts, raw.RequestUserFeedback.RejectOptions)
+		if err != nil {
+			return PhaseOnEnter{}, err
+		}
 		enter.RequestUserFeedback = &UserFeedbackPrompt{
-			Prompt:       prompt,
-			ResponseType: responseType,
-			Options:      opts,
-			AllowOther:   raw.RequestUserFeedback.AllowOther,
+			Prompt:        prompt,
+			ResponseType:  responseType,
+			Options:       opts,
+			RejectOptions: rejects,
+			AllowOther:    raw.RequestUserFeedback.AllowOther,
 		}
 	}
 	if raw.PromptCoordinator {
@@ -403,6 +408,22 @@ func parseOnEnterYAML(phaseID string, raw onEnterYAML) (PhaseOnEnter, error) {
 	}
 	enter.Obligations = obligations
 	return enter, nil
+}
+
+// parseRejectOptions keeps each reject option that names a declared option.
+func parseRejectOptions(phaseID string, options, raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, r := range raw {
+		r = strings.TrimSpace(r)
+		if !OptionDeclared(options, r) {
+			return nil, fmt.Errorf("phase %q: request_user_feedback.reject_options entry %q is not one of options", phaseID, r)
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 func parseOnReenterYAML(phaseID string, raw onReenterYAML) (PhaseOnReenter, error) {

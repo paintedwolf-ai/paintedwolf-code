@@ -113,7 +113,7 @@ func TestActivatablePowerProviderIsDiscoveredWithoutStartingAndAcquiredOnDemand(
 type deniedLogind struct{}
 
 func (deniedLogind) Inhibit(string, string, string, string) (dbus.UnixFD, *dbus.Error) {
-	return 0, dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"fixture denial"})
+	return 0, dbus.NewError(linuxbus.ErrorAccessDenied, []any{"fixture denial"})
 }
 
 func TestPowerInvocationRetainsPermissionDenialAfterSuccessfulDiscovery(t *testing.T) {
@@ -146,14 +146,14 @@ func TestPowerReasonsFollowStructuredNativeErrors(t *testing.T) {
 		err  error
 		code ProviderReasonCode
 	}{
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.AuthFailed"}, ReasonPermissionDenied},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"}, ReasonPermissionDenied},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownMethod"}, ReasonUnsupportedOperation},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.UnknownInterface"}, ReasonUnsupportedOperation},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.NotSupported"}, ReasonUnsupportedOperation},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.Disconnected"}, ReasonDisconnected},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.NameHasNoOwner"}, ReasonDisconnected},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.ServiceUnknown"}, ReasonDisconnected},
+		{dbus.Error{Name: linuxbus.ErrorAuthFailed}, ReasonPermissionDenied},
+		{dbus.Error{Name: linuxbus.ErrorInteractiveAuthorizationRequired}, ReasonPermissionDenied},
+		{dbus.Error{Name: linuxbus.ErrorUnknownMethod}, ReasonUnsupportedOperation},
+		{dbus.Error{Name: linuxbus.ErrorUnknownInterface}, ReasonUnsupportedOperation},
+		{dbus.Error{Name: linuxbus.ErrorNotSupported}, ReasonUnsupportedOperation},
+		{dbus.Error{Name: linuxbus.ErrorDisconnected}, ReasonDisconnected},
+		{dbus.Error{Name: linuxbus.ErrorNameHasNoOwner}, ReasonDisconnected},
+		{dbus.Error{Name: linuxbus.ErrorServiceUnknown}, ReasonDisconnected},
 		{dbus.ErrClosed, ReasonDisconnected},
 		{net.ErrClosed, ReasonDisconnected},
 		{context.Canceled, ReasonCanceled},

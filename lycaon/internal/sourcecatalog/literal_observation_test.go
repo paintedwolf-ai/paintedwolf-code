@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -50,5 +51,17 @@ func TestFileBloomCannotPublishAcrossAnObservedWrite(t *testing.T) {
 				t.Fatal("published bytes from before the observed write")
 			}
 		})
+	}
+}
+
+func TestMissingContentProofAvoidsVersionLookup(t *testing.T) {
+	cache := newLiteralIndexCache()
+	entry := Entry{Path: "src/missing.go"}
+	cache.versionOf = func(string, Entry) fspath.FileObservation {
+		t.Fatal("probed a path without a retained content proof")
+		return fspath.FileObservation{}
+	}
+	if _, _, cached, changed := cache.probeBloom("/root", entry); cached || changed {
+		t.Fatal("a missing observation changed or pruned a search candidate")
 	}
 }

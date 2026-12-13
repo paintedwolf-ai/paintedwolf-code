@@ -58,7 +58,7 @@ SELECT id, ord, CAST(substr(content, 1, CAST(sqlc.arg(intent_bytes) AS INTEGER))
 FROM messages
 WHERE session_id = sqlc.arg(session_id) AND
   -- codegen:UserIntentMessage:start
-  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0
+  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
   -- codegen:UserIntentMessage:end
   AND ord < sqlc.arg(before_ord)
 ORDER BY ord DESC

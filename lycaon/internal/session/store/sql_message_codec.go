@@ -32,6 +32,7 @@ func messageFromRow(r db.ListSessionMessagesRow) (api.Message, error) {
 		WorkerID:             db.StringFromNull(r.WorkerJobID),
 		WorkflowRunID:        db.StringFromNull(r.WorkflowRunID),
 		CompactionCheckpoint: r.CompactionCheckpoint != 0,
+		NoteCarrierID:        r.NoteCarrierID,
 	}
 	_ = db.UnmarshalJSON(r.HostSecretRedactionJson, &msg.HostSecretRedaction)
 	_ = db.UnmarshalJSON(r.ContentPartsJson, &msg.ContentParts)
@@ -136,6 +137,7 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		IndexWarmingJson:        encoded.indexWarming,
 		BlueprintJson:           encoded.blueprint,
 		CompletionReportJson:    encoded.completionReport,
+		NoteCarrierID:           msg.NoteCarrierID,
 		ArtifactIdsJson:         encoded.artifactIDs,
 		EvidenceHandlesJson:     encoded.evidenceHandles,
 		ToolCallsJson:           encoded.toolCalls,

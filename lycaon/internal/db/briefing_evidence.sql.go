@@ -233,7 +233,7 @@ SELECT id, ord, CAST(substr(content, 1, CAST(?1 AS INTEGER)) AS TEXT) AS intent
 FROM messages
 WHERE session_id = ?2 AND
   -- codegen:UserIntentMessage:start
-  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0
+  role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
   -- codegen:UserIntentMessage:end
   AND ord < ?3
 ORDER BY ord DESC

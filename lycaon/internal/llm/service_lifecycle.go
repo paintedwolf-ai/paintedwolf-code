@@ -150,7 +150,7 @@ func newRegistryWithDiscoveryClient(ctx context.Context, catalog *ProviderCatalo
 	r.rateGate = providerretry.NewProviderRateGate(rateDirectory)
 	r.catalog = catalog
 	r.credentials = credentials
-	r.discovery = discovery.NewCache(nil)
+	r.discovery = discovery.NewCache(nil, lastingDiscovery)
 	r.cloudflareUsage = openaicompat.NewCloudflareUsageCache()
 	r.discoveryClient = client
 	r.roleExclusions = roleExclusions

@@ -11,9 +11,6 @@ func Title(tool string, args map[string]any) string {
 	if need, ok := args["need"].(string); ok && (tool == "request_tools" || tool == "skills_read") && strings.HasPrefix(strings.TrimSpace(need), "discovery:") {
 		return "Available catalog"
 	}
-	if taskTools[tool] {
-		return taskTitle(args)
-	}
 	if tool == "page_act" {
 		return actionTitle(args)
 	}
@@ -177,21 +174,4 @@ func joinTitle(a, b string) string {
 		return a
 	}
 	return a + " · " + b
-}
-
-func taskTitle(args map[string]any) string {
-	agent := argLine(args["subagent_type"])
-	if agent == "" {
-		agent = argLine(args["agent_type"])
-	}
-	goal := ""
-	if brief, ok := args["brief"].(map[string]any); ok {
-		goal = argLine(brief["goal"])
-	}
-	for _, key := range []string{"description", "task", "prompt"} {
-		if goal == "" {
-			goal = argLine(args[key])
-		}
-	}
-	return shortLine(joinTitle(agent, goal))
 }

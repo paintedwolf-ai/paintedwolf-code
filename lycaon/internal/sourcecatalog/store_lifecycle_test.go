@@ -1,8 +1,12 @@
 package sourcecatalog
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"maps"
+	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -167,5 +171,113 @@ func TestSuspendProjectStoresRetiresInMemoryProjection(t *testing.T) {
 	testutil.FailErr(t, "reopen from disk", err)
 	if n.Files != 1 {
 		t.Fatalf("expected 1 file after disk reload, got %d", n.Files)
+	}
+}
+
+func trackTreeLockHolds(t *testing.T) func() (map[treeLock]int, map[treeLock]int) {
+	t.Helper()
+	var mu sync.Mutex
+	held := map[uint64]map[treeLock]int{}
+	acquires, fileCalls := map[treeLock]int{}, map[treeLock]int{}
+	probe := &treeLockProbe{
+		acquired: func(lock treeLock) {
+			id := goroutineID()
+			mu.Lock()
+			defer mu.Unlock()
+			if held[id] == nil {
+				held[id] = map[treeLock]int{}
+			}
+			held[id][lock]++
+			acquires[lock]++
+		},
+		released: func(lock treeLock) {
+			id := goroutineID()
+			mu.Lock()
+			defer mu.Unlock()
+			if held[id][lock] > 0 {
+				held[id][lock]--
+			}
+		},
+		filesystemCall: func() {
+			id := goroutineID()
+			mu.Lock()
+			defer mu.Unlock()
+			for lock, count := range held[id] {
+				if count > 0 {
+					fileCalls[lock]++
+				}
+			}
+		},
+	}
+	if !holds.probe.CompareAndSwap(nil, probe) {
+		t.Fatal("tree lock tracking already active")
+	}
+	stop := func() { holds.probe.CompareAndSwap(probe, nil) }
+	t.Cleanup(stop)
+	return func() (map[treeLock]int, map[treeLock]int) {
+		stop()
+		mu.Lock()
+		defer mu.Unlock()
+		return maps.Clone(acquires), maps.Clone(fileCalls)
+	}
+}
+
+func goroutineID() uint64 {
+	var buf [64]byte
+	header := buf[:runtime.Stack(buf[:], false)]
+	header = bytes.TrimPrefix(header, []byte("goroutine "))
+	id, _ := strconv.ParseUint(string(header[:bytes.IndexByte(header, ' ')]), 10, 64)
+	return id
+}
+
+// Every tree-store lock guards memory only: across admission, eviction,
+// concurrent first opens, holds, suspension, fencing, release, retention,
+// drain and clearing, no filesystem call runs while one is held.
+func TestTreeStoreLocksAreHeldOverNoFilesystemCall(t *testing.T) {
+	c := treeTestCatalog(t)
+	c.Trees.limit = 2
+	project := "project"
+	roots := make([]Root, 4)
+	for i := range roots {
+		roots[i] = Root{ID: fmt.Sprintf("root-%d", i), Path: t.TempDir()}
+		writeTreeTestFile(t, roots[i].Path, "main.go", "package main")
+	}
+	stop := trackTreeLockHolds(t)
+	for _, root := range roots[:3] {
+		_ = readyIndex(t, c, root).Close()
+		_ = readySummary(t, c, root, TreeScope{Key: "all"}).Close()
+	}
+	_ = readyIndex(t, c, roots[0]).Close()
+	var opens sync.WaitGroup
+	for range 4 {
+		opens.Go(func() {
+			reader, _, err := c.Trees.OpenIndex(t.Context(), project, roots[3], 0)
+			testutil.FailErr(t, "open new root concurrently", err)
+			_ = reader.Close()
+		})
+	}
+	opens.Wait()
+	release, err := c.Trees.HoldRoot(t.Context(), project, roots[3])
+	testutil.FailErr(t, "hold root", err)
+	release()
+	c.Trees.SuspendProjectStores(project)
+	_ = readyIndex(t, c, roots[1]).Close()
+	resume, err := c.Trees.FenceBindings(t.Context(), project, []string{roots[1].Path})
+	testutil.FailErr(t, "fence binding", err)
+	resume()
+	testutil.FailErr(t, "release root", c.Trees.ReleaseTreeRoot(t.Context(), roots[2].Path))
+	_, err = c.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: time.Nanosecond})
+	testutil.FailErr(t, "reconcile retention", err)
+	_ = readyIndex(t, c, roots[0]).Close()
+	testutil.FailErr(t, "drain", c.Trees.Drain(t.Context()))
+	testutil.FailErr(t, "clear", c.Trees.ClearTreeStores(t.Context(), func() error { return nil }))
+	acquires, fileCalls := stop()
+	for _, lock := range []treeLock{treeStoresLock, treeLifecycleLock, treeStoreLock} {
+		if acquires[lock] == 0 {
+			t.Errorf("workload never took %s", lock)
+		}
+		if fileCalls[lock] != 0 {
+			t.Errorf("%s was held over %d filesystem calls", lock, fileCalls[lock])
+		}
 	}
 }

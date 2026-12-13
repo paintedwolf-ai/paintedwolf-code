@@ -1,363 +1,154 @@
 # Turn decisions: engine, data, and evaluation
 
-The why and the map are in [`docs/decision-engine.md`](../../docs/decision-engine.md); this is the training loop.
+The design is in [`docs/decision-engine.md`](../../docs/decision-engine.md);
+this is the operator's loop for the decision heads. The questions and
+thresholds live in `lycaon/config/packs/painted-wolf/platform/host/decisions.yaml`,
+and the shipped heads in `decision-release.json` beside it. A training campaign
+runs these scripts from the [bialy](https://github.com/paintedwolf-ai/bialy)
+factory; this directory is what it calls.
 
-At every visible user turn, and at the start of every worker leg, the host
-asks a local decision model which loadable tool schemas join the call and
-which skill, if any, to read. Instruction units are not decided: each renders
-from host facts and the tools the call offers. Skills and tools are also ranked
-when the model asks for one through free text. The questions live in
-`lycaon/config/packs/painted-wolf/platform/host/decisions.yaml`; the host
-side is `lycaon/internal/decide` (engine client) and
-`lycaon/internal/coordinator/turnload` (the decision and the ledger). This directory holds the engine daemon and the offline
-tooling that trains and scores it. Live training and collection are bespoke experiments outside the verification
-queue and never run during automated tests. Offline fixtures use no providers
-or pretrained downloads. The [custom coordinator pipeline](custom_model/README.md)
-adds exact-request capture, receipt admission, recoverable SFT/DPO, and export.
-
-## What is decided, and what happens without an engine
-
-| Unit | Decision | Without an answer |
-|---|---|---|
-| Loadable tool schema | one logical `multi` question, with each released tool option encoded independently; a tool loads when its P reaches `turn.tools.load_at` | only the floor is offered; `request_tools` loads the rest |
-| Turn kind | one `choice` question; a confident `answer_only` vetoes tool loading | no veto |
-| `skills_read` text | loaded skills ranked against the text; the best relevant skill is read | word overlap |
-| `request_tools` text | loadable schemas ranked against the text | exact names and word overlap |
-
-A joint turn head uses three engine rows: the state is encoded once per row, and
-each option is a `[MASK]` marker the head reads on its own. A yes/no
-question per option would put the state through the encoder once per option,
-about 77 times per turn; the three-row set costs 0.25 s p50 on MLX. Option
-texts are the tool name plus `option_words` words of its description,
-exported into the corpus so training reads exactly what the host asks. `state.head_tokens` is the
-engine's budget for the options; the request text gets what remains.
-
-Each kind defaults to the behaviour the surface has without a model, and the
-engine only moves it toward the failure the model can recover from: a missing
-tool costs a `request_tools` round trip and a missing skill costs a
-`skills_read`. Nothing the engine decides removes instructions, because the
-model cannot ask for guidance it does not know is missing.
-
-Switched off (`LYCAON_DECIDE_DISABLED=1`), without a binary or checkpoint, or
-past its deadline, the engine abstains and every site keeps the surface's own
-default: the floor is offered, every loadable tool stays requestable behind
-the capability map, every skill lists, and nothing is pre-read. That is the
-only difference between off and on: on, the head adds likely tools to the call
-and reads a confident skill; it never removes a tool the floor offers, and the
-kind veto ships off (`kind.veto_tools`).
+Everything here is a bespoke experiment: it runs outside the verification
+queue, never during automated tests, and its fixtures use no providers or
+pretrained downloads. Python is training-side only. The
+[custom coordinator pipeline](custom_model/README.md) trains the Small, Medium
+and Large local models from the same collection.
 
 ## Engine
 
-The host launches Bialy (`bialy`,
-`lycaon/internal/decide/native`) as a stdio subprocess speaking line-delimited JSON (`hello`,
-`decide`, `rank`). One backbone stays resident and every request names the
-head it wants; a head is a small set of weights swapped over the shared
-encoder, so turn decisions and ranking share one memory footprint and one
-forward path:
+The host launches `bialy` (`lycaon/internal/decide/native`) as a stdio
+subprocess speaking line-delimited JSON (`hello`, `decide`, `rank`). One
+backbone stays resident and each request names its head:
 
-| Head | Trained by | Serves |
-|---|---|---|
-| `turn-load` | `scripts/bialy/train.py` | tool preload, turn kind |
-| `unit-rank` | `scripts/bialy/train.py --families skills` | skill roster, `skills_read`, and `request_tools` ranking |
-| `code-rank` | `scripts/bialy/rerank/train_rerank.py` | summarize, repomap, and project-search reranking |
-| `web-rank` | web-page pairs | verified web pages and search snippets |
+- `turn-load`, trained by `train.py --families tools,kind`: tool preload.
+- `unit-rank`, trained by `train.py --families skills,requests`: skills and
+  `request_tools` ranking.
+- `code-rank`, trained by `rerank/train_rerank.py`: code reranking
+  ([rerank](rerank/README.md)).
 
-A head is a safetensors file whose header names the backbone it was trained
-over (`scripts/bialy/headfile.py`); the engine refuses one trained over
-another backbone, and a request for a head that did not load answers with the
-checkpoint's own. The host resolves `bialy` beside its own executable and
-the heads staged under `engine-root/decide/heads/<name>.safetensors`;
-`LYCAON_DECIDE_HEADS="turn-load=PATH,unit-rank=PATH,code-rank=PATH"` names them outright
-and `LYCAON_DECIDE_BINARY` / `LYCAON_DECIDE_MODEL_DIR` point a checkout at a
-build and a checkpoint (`./task build:decide`, `pw decide ensure`). A packaged
-app resolves the checkpoint `stage-engine.sh` bundles under
-`engine-root/decide/models/`.
-`LYCAON_DECIDE_DISABLED=1` switches the engine off; every decision then falls
-back as the table above says.
+Every head shares one backbone, `convaiinnovations/laya-multilingual`. A head
+is a safetensors file whose header names it (`headfile.py`); the engine refuses
+a head trained over another, so changing the backbone means retraining every
+head. A request for a head that did not load answers with the checkpoint's own.
 
-Which heads a build ships, and where they came from, is one file:
-`lycaon/config/packs/painted-wolf/platform/host/decision-release.json`. Its
-`release` names the heads release, `heads` pins each file by sha256, and
-`source` pins the rest of the chain: the Hugging Face revisions of the heads
-and of the dataset they trained on (`source.heads`, `source.dataset`, each a
-repository, tag, and commit), and the Bialy commit and tag that built them
-(`source.factory`). CI downloads the heads from `source.heads` and staging
-refuses a manifest whose source is incomplete. A Bialy release records the
-Painted Wolf Code commit it trained against in turn, and Bialy's
-`docs/releases.md` lists every release with the Painted Wolf Code versions
-that ship it.
+Pointing a checkout at a build:
+
+- `./task build:decide` builds the engine; `pw decide ensure` provisions the
+  pinned checkpoint.
+- `LYCAON_DECIDE_BINARY` and `LYCAON_DECIDE_MODEL_DIR` name a binary and a
+  checkpoint; `LYCAON_DECIDE_HEADS="turn-load=PATH,unit-rank=PATH,code-rank=PATH"`
+  names heads outright.
+- `BIALY_HEADS_DIR` stages a head set when building; the build verifies it
+  against `decision-release.json` and refuses a partial or different set.
+- `LYCAON_DECIDE_DEVICE` pins a device; `LYCAON_DECIDE_DISABLED=1` turns the
+  engine off.
 
 The engine has three runtimes for one model: candle on the CPU, MLX on Apple
-silicon, and Burn on any Vulkan GPU. The MLX port in `native/src/mlx.rs` and
-the Vulkan port in `native/src/vulkan.rs` mirror the candle port op for op,
-which their parity tests check on a tiny checkpoint; the Vulkan tests run on
-the first GPU, or on Mesa's lavapipe without one. `auto` measures every
-reachable device and keeps the fastest that meets `engine.reference_ms`
-([Where it runs](../../docs/decision-engine.md#where-it-runs)). MLX's kernels
-ship as `engine-root/decide/mlx.metallib` (about 136 MB, the framework's
-whole kernel library); the host passes that path as `--metallib`, and the
-engine also finds a copy beside its own executable. Building the engine on a
-Mac compiles MLX from pinned offline source archives with CMake and Xcode's
-Metal toolchain: `xcodebuild -downloadComponent
-MetalToolchain` when the build says it cannot execute `metal`. The engine
-caps MLX's allocator cache at 512 MB when it loads: every request has its own
-batch size and sequence length, so an uncapped cache keeps growing toward the
-GPU's working set (20 GB was measured on a rerank eval), and a resident
-sidecar must not do that to the machine. With the cap the same eval holds
-the engine at about 1.5 GB.
+silicon, and Burn on Vulkan GPUs. The MLX and Vulkan ports mirror the candle
+port op for op, and parity tests check it on a tiny checkpoint. Building on a
+Mac compiles MLX from pinned source with Xcode's Metal toolchain; run
+`xcodebuild -downloadComponent MetalToolchain` if the build cannot execute
+`metal`.
 
-Heads are training artifacts. The shared release manifest,
-`lycaon/config/packs/painted-wolf/platform/host/decision-release.json`, pins
-their hashes, labels, backbone, and initial-preload option vocabulary. A
-development checkout installs the matching set under
-`<artifact bin>/decide-heads/<name>.safetensors`
-(`python3 scripts/artifact_paths.py bin .` prints the directory; names are
-`turn-load`, `unit-rank`, `code-rank`, `web-rank`), and every `build:lycaon-dev` stages
-them into the engine root that `den:sidecar` and `den:app` run against.
-Missing or mismatched required heads fail staging. The host intersects the
-release vocabulary with permitted tools; new tools remain requestable without
-changing the preloader's encoded options. The vocabulary is replaced only
-together with the heads trained on it: `preload.py --corpus corpus.json --model
-CHECKPOINT_DIR` derives the block from the training corpus, the factory freezes
-it into its selector policy, and `adopt_heads.py` writes it with the pins.
-
-Python is training-side only. `parity_probe.py --model ID --head FILE
---examples FILE --engine <launcher>` scores turns through the trainer's own
-forward and through `bialy`. Report the actual probability gaps and
-threshold crossings for the loaded heads; metadata compatibility alone does
-not establish numerical parity, and agreement is not a model-quality test.
 The training environment:
 
 ```bash
 python3 -m venv .venv-decide && .venv-decide/bin/pip install laya
 ```
 
-## Backbone
-
-Laya ships two backbones with different head shapes, so a head only fits the
-backbone it was trained on:
-
-| `LYCAON_DECIDE_MODEL_ID` | Backbone | Hidden | Context |
-|---|---|---|---|
-| `convaiinnovations/laya` | ModernBERT-large, English vocabulary | 1024 | 512 |
-| `convaiinnovations/laya-multilingual` | mmBERT-base, 100+ languages | 768 | 1024 |
-
-The backbone is one choice for every head: the heads share the encoder, so
-the replay eval here and the rerank eval must agree on it before either
-ships. The shipped backbone is `convaiinnovations/laya-multilingual`: on the
-same turn data it scored no worse than the English checkpoint and ran the
-turn set in 0.81 s against 1.32 s p50 on the same Apple GPU. Changing it means
-training the turn-load head and running the replay eval under each id on the
-held-out captures.
-
-## Callable vocabulary for training
-
-Training exports describe the host's callable surface. Native command operation
-identities are execution and receipt vocabulary, not additional preload or
-`request_tools` labels. Command is already available on routine floors; a need
-for an edit, search, summary, or Git operation does not create a deferred-tool
-training target.
-
-Keep recorded observations intact. Corpus admission must reject incompatible
-candidate vocabularies explicitly rather than relabel old calls as command or
-silently score them as unused tools. New collection uses the current callable
-roster for preload and request ranking. Exported option
-texts for a new training run come from that roster; an installed release keeps
-its evaluated vocabulary until a newly trained and evaluated release replaces
-it.
-
-The export contract is `pw-decide-corpus/3`: tool options come from the current
-callable schemas, including worker tools, and the corpus is identified by the
-effective catalog revision the turn receipts record. Re-export with the current
-host; retain old corpora with the artifacts they qualified. Training,
-calibration, replay and parity checks reject offered
-candidates or scored labels absent from the selected corpus, and rows of
-another schema, before model work. Unknown names in requests remain
-observations, not invented candidate labels.
-
 ## Corpus
 
-The host exports the corpus the decision scores; nothing here parses packs:
-
-Artifacts live in the checkout's resolved build directory, never under the
-checkout itself; every command below uses that directory as `$DECIDE`:
+The host exports the corpus the heads answer over; nothing here parses packs.
+Artifacts live in the checkout's build directory, never in the checkout:
 
 ```bash
 DECIDE="$(python3 scripts/artifact_paths.py build .)/decide"
-BUILD_ONLY=true ./task eval:tool-usage   # builds lycaon-debug; or LYCAON_DEBUG_BINARY=... pointing at one
+BUILD_ONLY=true ./task eval:tool-usage   # builds lycaon-debug
 scripts/bialy/corpus.py --out "$DECIDE/corpus.json"
 ```
 
-`corpus.json` carries every coordinator surface's floor and loadable tools;
-every tool's option text and request card; every skill card; the question
-templates; and the catalog revision that receipts record. Third-party packs
-contribute tools and skills through the same catalog, so the corpus is
-whatever the effective catalog resolves to.
+`corpus.json` (`pw-decide-corpus/3`) carries every coordinator surface's floor
+and loadable tools, each tool's option text and request card, every skill
+card, the question templates, and the catalog revision receipts record.
+Third-party packs contribute through the same catalog. Training, calibration,
+replay and parity reject candidates, labels or rows the corpus does not
+contain, before any model work. Command operations are execution vocabulary,
+not preload or `request_tools` labels.
 
 ## Data
 
-Every decided turn leaves a receipt, including a turn whose engine was off or
-abstained, and `lycaon-debug decide export` is the one reader that turns
-receipts into training rows (`pw-decide-row/2`, described by
-[`row.schema.json`](row.schema.json) and loaded through `rows.py`). A row is
-the state the engine read, verbatim; the candidates the turn offered
-(`offered`); what the engine answered (`engine`); and what the session then
-did (`labels`). Coordinator turns and worker legs export alike: a worker
-leg's receipt names its tool profile as the surface and its coordinator
-session as `root_session`.
+Every decided turn leaves a receipt, including one whose engine was off or
+abstained. `lycaon-debug decide export` turns receipts into `pw-decide-row/2`
+rows ([`row.schema.json`](row.schema.json), loaded through `rows.py`): the
+state the engine read, the candidates offered, what the engine answered, and
+what the session then did.
 
 ```bash
 lycaon-debug decide export --db <store.db> --out rows.jsonl [--roots roots.txt]
 ```
 
-Labels are always the host's own vocabulary and come from what the session
-actually did: the offered loadable tools it called, the ones it asked for by
-name, each `request_tools` need with the names it spelled out and the tools
-it went on to call, the skills it read, and the kind those calls imply
-(`turnload.ObservedKind`). A turn that did not complete keeps only its needs.
+A called tool is weak evidence of need: driving models call tools from habit.
+When two judges scored the turn's tools (`labels.tool_scores`,
+`labels.second_scores`), a tool is needed when both scored it likely or
+certain, unneeded when both scored it at most unlikely, and unlabelled
+otherwise; a tool the model asked for by name is always needed. `--tool-truth`
+chooses the rule and `--rank-levels` the skill and need levels. A row the
+engine answered carried its own choices, so turn families train only on rows
+it did not answer.
 
-A tool a session called is weak evidence that the request needed it: driving
-models call tools out of habit, and a head trained on calls learns which
-tools are common rather than which a request needs. When judges have scored
-the turn's loadable tools against its request (`labels.tool_scores`, and a
-second judge's `labels.second_scores`), a tool is needed when both judges
-scored it likely or certain, unneeded when both scored it at most unlikely,
-and unlabelled otherwise, so the head never trains on a call two judges
-disagree about; a tool the model asked for by name is always needed. A card
-only one judge scored is unlabelled. Skill and need levels are the two
-judges' mean, except that by default (`--rank-levels blended`) the skill a
-turn read first and the tools used after a need train at the top level
-whatever the judges scored them; `--rank-levels skills-blended` keeps the
-override for skill reads only, and `--rank-levels judged` drops it. `--tool-truth` on the trainer,
-calibration, and replay chooses the rule (`rows.TOOL_TRUTH`); rows without
-tool scores fall back to the called tools.
-
-A row whose `engine.state` is `answered` carried what the engine chose, so a
-tool the engine preloaded and the session then called is not an independent
-label: the turn families train on the rows the engine did not answer, and
-under a live engine a turn's needs are exactly the tools it missed, which is
-what the rank head ranks in production.
-
-Open training data comes from the dataset factory, `bialy`: it
-drives sessions with open-weights models in sandboxed runners against pinned
-public repositories (through `lycaon-debug decide generate`, which drives a
-JSON-lines task file through one sidecar and records a manifest), exports
-their receipts, has an open-weights judge of another family score skill and
-tool cards 0..4, and splits by repository and prompt group. Rows from your
-own stores export the same way and train the same way; they stay on the
-machine that exported them.
-
-Generation tasks that select a workflow provide both `workflow` and
-`workflow_version`. The runner verifies that exact catalog identity before
-creating task sessions and records it in each result manifest; it does not
-select a version implicitly. Omit both fields for ordinary chat tasks.
-For example, `{"id":"review","prompt":"Review this change","workflow":"implement","workflow_version":"1.0.0"}` pins that definition.
+Open data comes from the bialy factory: `lycaon-debug decide generate` drives
+a task file through a sandboxed sidecar with open-weights models on pinned
+public repositories, and judges of another family score the cards 0..4. A
+task that selects a workflow names both `workflow` and `workflow_version`.
+Rows from your own stores train the same way and stay on the machine that
+exported them.
 
 ## Train, calibrate, evaluate
 
-Hold out whole repositories: the factory holds out every row of its held-out
-repositories, and the rest splits by prompt group, so the validation set is
-prompts the head never trained on.
+Hold out whole repositories, and split the rest by prompt group, so
+validation is prompts the head never saw.
 
 ```bash
 # turn-load answers the turn questions; unit-rank ranks skill and tool cards.
-# The rank pairs are kept out of turn-load because they outnumber its rows and
-# pull the shared weights. On a GPU host, set LYCAON_DECIDE_DEVICE=cuda.
+# Rank pairs stay out of turn-load: they outnumber its rows and would pull it.
+# On a GPU host, set LYCAON_DECIDE_DEVICE=cuda.
 scripts/bialy/train.py --corpus corpus.json --train train.jsonl --val val.jsonl \
   --families tools,kind --tool-weight sqrt-inverse --seed 11 --out heads/turn-load.safetensors
 scripts/bialy/train.py --corpus corpus.json --train train.jsonl --val val.jsonl \
   --families skills,requests --skill-scored 4 --skill-zeros 3 --out heads/unit-rank.safetensors
 
-# Replay through the shipped engine, calibrate the thresholds, and time the turn set.
 # The launcher execs: bialy serve --model <checkpoint dir> --model-id <id> --device mlx
 #   --head-max-len <state.head_tokens> --head turn-load=<head> --head unit-rank=<head>
 export LYCAON_DECIDE_ENGINE=<launcher>
 scripts/bialy/replay_eval.py --corpus corpus.json --examples holdout.jsonl --json replay-holdout.json
 scripts/bialy/calibrate.py --corpus corpus.json --examples val.jsonl
 scripts/bialy/bench_latency.py --corpus corpus.json
+scripts/bialy/parity_probe.py --model ID --head FILE --examples FILE --engine <launcher>
 ```
 
-The launcher runs the same binary with the same arguments the host uses, so
-the replay measures the shipped engine; `parity_probe.py` cross-checks a
-head against the trainer's own forward.
+The launcher runs the binary with the host's arguments, so replay measures the
+shipped engine. `train.py` trains over the frozen backbone's features and
+selects the checkpoint by the tools family's validation loss. `replay_eval.py`
+reports tool precision and recall, loads per turn, skill top-1, need ranking
+and latency, overall and by host, surface, language, project and driving
+model. `calibrate.py` picks thresholds and prints the `decisions.yaml`
+fragment. `bench_latency.py` times the turn set on this machine against the
+catalog's `deadline_ms` (10 s for turn, request, lookup and tool-event
+decisions). `parity_probe.py` compares the trainer's own forward with
+`bialy`: report the actual probability gaps and threshold crossings, because
+matching metadata does not prove numerical parity.
 
-`train.py` precomputes the frozen backbone's features once and trains the
-head for up to sixty epochs, stopping after twelve without a better
-selection loss: the validation loss of tools, the family that changes what a
-turn carries. Kind is trained and reported but does not pick the checkpoint;
-its loss swings enough to stop a run before the tools head has learned
-anything. The trainer reports precision and recall per family, and per host
-for coordinator turns and worker legs, rather than one pooled number. Option
-sets come from each row's `offered`
-candidates and option texts from the corpus, choice labels index options in
-the engine's order (sorted by name), and skill pairs use the corpus's cards,
-so the head sees at training exactly what it answers at the turn.
-`--tool-weight sqrt-inverse` weighs each tool's positives by
-sqrt(N / (n + 1)), clamped to [1, 20], so a tool few turns use still pulls
-the head. Check a new head with the trainer's own forward before blaming the
-engine: `bialy` matches it to the fourth decimal.
+## Acceptance
 
-`replay_eval.py` reports tool load precision and recall (micro, and macro
-over tools), loads per turn, kind accuracy, skill top-1 and the share of turns whose first-read skill the
-pruned roster listed, against judged skill scores the preload precision and
-the share of turns whose roster lists a relevant skill, need ranking, bytes
-the share of requests cut at `user_text_chars`, and engine latency; overall
-and by host, surface, language, project, and the model that drove the
-session.
-`calibrate.py` also reports the tool threshold each host would choose alone.
-`bench_latency.py` measures the full turn question set on this machine,
-which is the number the `deadline_ms` budget must respect.
+A campaign freezes the three heads and every threshold together as one
+selector policy (`p0.json`). It qualifies whole: each head must meet fixed
+minimum scores, measured through the engine on the development split, or the
+run ends `selector_unqualified` and nothing is published. The bars are in the
+factory's `config/campaign/selector.yaml`. Comparison with the shipped heads is
+reported and gates nothing.
 
-A head ships when it beats the engine-off default on the held-out sets and
-is at least as good as the shipped head on every set both can be scored on.
-Off, no loadable tool is preloaded, so any tool recall saves round trips.
-The targets the shipped head reports against: tool recall ≥ 0.9 (a missed
-tool costs a `request_tools` round trip, so recall outranks precision), skill
-top-1 ≥ 0.7, first-read skill listed ≥ 0.95. On the generated
-sessions a turn averages 11.8 coordinator calls of 7.5 s and 0.46
-`request_tools` round trips, so the engine pays for itself once it avoids
-about a quarter of them. The latency budget is the catalog's `deadline_ms`,
-5 s for turn, request, lookup, and tool-event decisions: the decision runs once before
-the turn's first model call, and one avoided round trip pays for many seconds
-of it, so accuracy is the binding bar, not the engine's wall time.
+## Adopting a selector policy
 
-## Author probe
-
-`lycaon-debug decide probe --request "..." --surface implement_investigate`
-runs the turn decision through the engine resolved from the environment and
-prints what it would load, so a pack author can see whether their tool's
-description loads for the requests they intend.
-
-## Shipped heads: B5 tools, E4 skills, open1 code
-
-The release manifest pins three heads over the open1 dataset: B5 `turn-load`
-for tools, E4-dense1 `unit-rank` for skills and needs, and open1 `code-rank`.
-
-B5 encodes each tool independently: consensus labels, 24 inverse-weighted
-sampled negatives per turn, no rare-tool weighting or augmentation, learning
-rate 5e-4, seed 11, batch 64, a 45-epoch cap. On validation it scores
-0.822 precision and 0.291 recall at 0.95 with 0.308 preloads per turn; the
-shipped cutoff is 0.6 (`decisions.yaml`), where 0.48 precision and 0.67
-recall reach a needed tool on 76% of the turns that need one at 1.2 loads a
-turn, because a wrong load costs one schema and a missed load costs a
-round trip. Diagnostic requests outside
-training show that initial prediction still misses useful tools; `request_tools`
-covers the rest, with coverage 92.4% and top-1 77.7% at 2.59 loads per need
-on the recorded validation check.
-
-E4 uses two-judge labels and a seeded half-family augmentation mix. On 789
-acceptance requests, 660 with a consensus-relevant skill, a relevant skill
-was visible in the first six for 92.1%, and automatic preloads were relevant
-in 122 of 123 cases; common-skill visibility is 87.9%, rare-skill 80.4%.
-
-Stage the head set with `BIALY_HEADS_DIR` when building a checkout; the
-build verifies it against the committed release manifest.
-The committed release manifest binds its exact weights and option texts.
-
-## Adopting a campaign selector policy
-
-A training campaign freezes its heads and every threshold together as one
-selector policy (`p0.json`), qualified as a whole. Adopt it as it stands:
+Adopt the policy as it stands:
 
 ```sh
 scripts/bialy/adopt_heads.py --policy p0.json --heads HEADS_DIR --release NAME \
@@ -365,81 +156,40 @@ scripts/bialy/adopt_heads.py --policy p0.json --heads HEADS_DIR --release NAME \
   --factory-tag TAG --factory-commit SHA
 ```
 
-It checks each head file against the policy's digest, that the policy was
-frozen against this `decisions.yaml` version and over the pinned backbone, and
-that the turn-load head was trained under the policy's `preload` vocabulary
-with the encoding this `decisions.yaml` serves. It then writes the three pins
-and that vocabulary into `decision-release.json` and the policy's thresholds
-into `decisions.yaml`, keeping the comments and order. The policy was qualified
-before it was frozen, parity probe included. Retune nothing in an adoption: the
-campaign's student segment refuses a host whose pins, vocabulary or thresholds
-differ from the policy.
+It checks each head against the policy's digest, that the policy was frozen
+against this `decisions.yaml` version and the pinned backbone, and that
+turn-load was trained under the policy's `preload` vocabulary
+(`preload.py` derives it from the corpus). It then writes the pins, the
+vocabulary and `source` into `decision-release.json` and the thresholds into
+`decisions.yaml`, keeping comments and order. Retune nothing: the campaign's
+student segment refuses a host whose pins, vocabulary or thresholds differ
+from the policy. CI downloads the heads from `source.heads`.
 
 ## Factory contract
 
 The factory runs `train.py`, `rerank/train_rerank.py`, `calibrate.py`,
-`replay_eval.py`, `parity_probe.py` and `preload.py` from a pinned checkout and
-records the flags it passes them. Before a run it reads each script's
-`add_argument` declarations from that checkout and refuses one that no longer
-declares a recorded flag, so keep flag names as string literals in those calls.
+`replay_eval.py`, `parity_probe.py`, `preload.py` and the custom-model scripts
+from a pinned checkout, and refuses one that no longer declares a flag it
+records. Keep flag names as string literals in `add_argument` calls.
 
-## Tuning the shipped policy
+## Diagnosing a miss
 
-Every threshold in `decisions.yaml` was set from evidence a new head changes.
-Redo these steps for each head before touching a number, in this order, and
-record the numbers beside the value in the catalog comment.
+Every decision writes `turn_load_receipts` in the store: `trigger` is `turn`,
+`request`, `lookup` or `tool_event`; `state_json` is what the engine read and
+`decisions_json` its scores. Provider calls, with their offered tools, are in
+`debug/sessions/*/llm-requests.jsonl`.
 
-**Where the evidence is.** Every decision writes `turn_load_receipts` in the
-dev store (`store.db`): `trigger` is `turn`, `request`, `lookup`, or
-`tool_event`; `state_json` is what the engine read; `decisions_json` holds the
-scores. A `visibility` receipt records a changed continuation surface without
-claiming a prediction or request; it does not create a turn-training row. Provider calls are in `debug/sessions/*/llm-requests.jsonl` with
-`duration_ms`, `usage`, `completion.reasoning_bytes`, `tools[].Name`, and
-`request_controls`. `lycaon-debug decide probe --request TEXT` scores one
-request through the shipped heads; `scripts/bialy/request_probe.py` scores
-`request_tools` needs against a surface's loadable tools and takes a
-description override, so a schema edit can be tried before it is made.
+- `lycaon-debug decide probe --request TEXT --surface NAME` shows what a
+  request would load, so a pack author can check a tool's description.
+- `request_probe.py` scores `request_tools` needs against a surface and takes
+  a description override, so a schema edit can be tried first. The ranker
+  reads only the start of a description: write the operation first.
+- A missed tool shows as a `request` receipt without the tool the model then
+  asked for again. A missed skill shows as a `turn` receipt with no
+  `preloaded_skill` whose top rank cleared the bar.
 
-**Tool preload, `turn.tools.load_at`.** Read the release's
-`evidence/tool-validation.json`: precision, recall, loads per turn, and needed
-turns reached at each cutoff. A wrong load costs one schema on the call; a
-missed load costs a `request_tools` round trip, so choose the cutoff where the
-next step down buys little recall. B5 sits at 0.6: 0.48 precision, 0.67
-recall, 1.2 loads a turn, 76% of needing turns reached; 0.5 adds two points of
-recall for 35% more wrong loads. Do not put editing tools on a posture floor to
-make up for recall: with write on the first call the model designs the whole
-program before it answers, and first turns went from 14 to 100 seconds.
-
-**Skill reads, `turn.skills.preload_at`, `lookup.read_at`,
-`tool_event.read_at`, `pointer_at`, `margin`.** One read bar for all three
-moments, one pointer bar, one margin. The margin is the precision guard: a
-request that names its work scores its skill near 3 with the runner-up near 1,
-and a close second means the text fits two procedures. Find misses in the
-`turn` receipts where `preloaded_skill` is null and `skills.ranks[0]` clears the
-bar with a lead; find wrong reads in the Local AI details. Shipped: read 2.8,
-pointer 2.4, margin 0.3.
-
-**Requests, `request.load_at`, `max_loads`, `nearest_loads`.** A miss shows in
-a `request` receipt as `ranked` without the tool the model then asked for
-again. The ranker reads the first 60 words of each description, so write the
-operation first and the rejection codes after; probe the phrasings that missed
-with `request_probe.py` before and after the edit. Lower the bar only when the probe shows the wanted
-tool just under it and nothing wrong just above it. Shipped: 1.8, four loads,
-no nearest fallback: in the recorded sessions the nearest tool was wrong both
-times it loaded (`verify` for a file creation, `code_rewrite` for a render),
-and the model's rephrase reached the right tool on the next call either way.
-
-**Effort, `providers.yaml` `model_thinking`.** Send every host level
-explicitly and round down when a model lacks one; never map medium up. Check
-`request_controls.reasoning_effort` on the first coordinator call of a fresh
-session, and `reasoning_bytes` against `duration_ms`: a first call over 30
-seconds at low effort is a prompt problem, not a model one.
-
-**Prompt weight.** The system prompt of a first build turn is the number to
-watch, split by section: the capability map replaced an 18K-character tool
-listing, and the floor schemas and the units their tools attach are the
-rest. A retrain that improves preload recall is what
-shrinks the request round trips; nothing in the catalog does.
+A threshold is never fixed by hand: a miss is evidence for the next
+campaign's data, and only a new policy changes a number.
 
 ## Compaction observation contract
 

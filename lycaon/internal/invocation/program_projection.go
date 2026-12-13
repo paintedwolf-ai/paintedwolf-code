@@ -141,7 +141,7 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 	if err := validateExecutionProjectionKind(kind); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.ordinal,n.source_unit_id,n.start_byte,n.end_byte,n.line,n.column_number FROM invocation_program_executions e JOIN invocation_program_nodes n ON n.program_id=e.program_id AND n.node_id=e.node_id WHERE e.program_id=? AND `+executionProjectionSelection+` ORDER BY e.ordinal DESC LIMIT ?`, program, kind, kind, kind, kind, maximum)
+	rows, err := tx.QueryContext(ctx, executionProjectionSitesSQL+executionProjectionSelection+` ORDER BY e.ordinal DESC LIMIT ?`, program, kind, kind, kind, kind, maximum)
 	if err != nil {
 		return nil, err
 	}
@@ -201,3 +201,6 @@ func validateExecutionProjectionKind(kind string) error {
 
 //go:embed program_counts.sql
 var programCountsSQL string
+
+//go:embed execution_projection_sites.sql
+var executionProjectionSitesSQL string

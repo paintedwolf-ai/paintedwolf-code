@@ -13,6 +13,7 @@ import (
 
 func TestPublishKeyForWithoutLookup(t *testing.T) {
 	key := events.PublishKeyFor(context.Background(), nil, "/tmp/proj", "sess-1")
+	key.EntityRevision = 1
 	if err := events.ValidatePublishScope(api.EventTopicSession, key); err == nil {
 		t.Fatalf("key = %+v", key)
 	}

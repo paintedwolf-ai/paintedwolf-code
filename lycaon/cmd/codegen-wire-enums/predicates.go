@@ -14,7 +14,7 @@ import (
 )
 
 // PredicateDef declares a row membership rule once, over vocabulary columns
-// and payload presence. It renders the pkg/api Go function and the SQL
+// and typed flags. It renders the pkg/api Go function and the SQL
 // expression that the schema and queries embed, so both test the same facts.
 type PredicateDef struct {
 	Name        string            `yaml:"name"`
@@ -25,21 +25,15 @@ type PredicateDef struct {
 }
 
 // PredicateClause is one conjunct. A vocabulary clause admits the listed
-// values (in) or every value but them (not_in); an absent clause requires an
-// unset flag or an empty payload.
+// values (in) or excludes them (not_in). An unset clause requires a false flag.
 type PredicateClause struct {
 	Column     string   `yaml:"column"`
 	Field      string   `yaml:"field"`
 	Vocabulary string   `yaml:"vocabulary"`
 	In         []string `yaml:"in"`
 	NotIn      []string `yaml:"not_in"`
-	Absent     string   `yaml:"absent"`
+	Unset      bool     `yaml:"unset"`
 }
-
-const (
-	absentFlag    = "flag"
-	absentPayload = "payload"
-)
 
 func loadPredicates(dir string, enums []EnumDef) ([]PredicateDef, error) {
 	entries, err := os.ReadDir(dir)
@@ -94,12 +88,9 @@ func (p *PredicateDef) validate(fileName string, enums map[string]EnumDef) error
 			return fmt.Errorf("all[%d]: column and field required", i)
 		}
 		switch {
-		case c.Absent != "":
-			if c.Absent != absentFlag && c.Absent != absentPayload {
-				return fmt.Errorf("all[%d]: absent is %q or %q", i, absentFlag, absentPayload)
-			}
+		case c.Unset:
 			if c.Vocabulary != "" || len(c.In)+len(c.NotIn) > 0 {
-				return fmt.Errorf("all[%d]: an absent clause names no values", i)
+				return fmt.Errorf("all[%d]: an unset clause names no values", i)
 			}
 		default:
 			e, ok := enums[c.Vocabulary]
@@ -128,12 +119,9 @@ func (p PredicateDef) sqlExpression(alias string) string {
 	terms := make([]string, len(p.All))
 	for i, c := range p.All {
 		column := prefix + c.Column
-		switch c.Absent {
-		case absentFlag:
+		if c.Unset {
 			terms[i] = column + " = 0"
-		case absentPayload:
-			terms[i] = "COALESCE(" + column + ", '') = ''"
-		default:
+		} else {
 			op, ids := "IN", c.In
 			if len(c.NotIn) > 0 {
 				op, ids = "NOT IN", c.NotIn
@@ -163,12 +151,9 @@ func renderGoPredicates(predicates []PredicateDef, enums []EnumDef) ([]byte, err
 		terms := make([]string, len(p.All))
 		for i, c := range p.All {
 			field := "row." + c.Field
-			switch c.Absent {
-			case absentFlag:
+			if c.Unset {
 				terms[i] = "!" + field
-			case absentPayload:
-				terms[i] = field + " == nil"
-			default:
+			} else {
 				e := byName[c.Vocabulary]
 				op, join, ids := "==", " || ", c.In
 				if len(c.NotIn) > 0 {
