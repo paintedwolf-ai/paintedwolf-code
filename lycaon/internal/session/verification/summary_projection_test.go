@@ -499,3 +499,17 @@ func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) 
 		}
 	}
 }
+
+func TestVerificationSummaryShortCircuitsWithoutVerificationData(t *testing.T) {
+	if hasVerificationObjective(nil) || hasVerificationObjective([]progress.Row{{ID: "p1", Label: "plain"}}) {
+		t.Fatal("expected plain progress rows to report no verification objective")
+	}
+	objRow := makeObjectiveRow("p1", "check", "turn-1", "root", "rev-1", "exit_status", "check", "0", "unverified", "")
+	if !hasVerificationObjective([]progress.Row{objRow}) {
+		t.Fatal("expected row with Verification to report true")
+	}
+	svc := &Service{}
+	if got := svc.VerificationSummary(t.Context(), &api.Session{ID: "sess-empty"}, nil); got != nil {
+		t.Fatalf("expected nil summary when no verification data exists, got %+v", got)
+	}
+}
