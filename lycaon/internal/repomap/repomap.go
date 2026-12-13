@@ -191,7 +191,7 @@ func (c *taggerCache) tag(ctx context.Context, entry grammars.LangEntry, src []b
 		return tsparse.Parse(ctx, lang, src, tsparse.Analysis)
 	}, func(tree *gotreesitter.Tree, rawTags []gotreesitter.Tag) {
 		defs := definitionSpans(rawTags)
-		calls = callReferences(rawTags, defs)
+		calls = callReferences(entry.Name, lang, tree, src, rawTags, defs)
 		var embedded embeddedAnalysis
 		units, embedded = extractStructuralUnits(ctx, entry.Name, lang, tree, src, defs)
 		callables = extractCallableFacts(entry.Name, lang, tree, src, defs)

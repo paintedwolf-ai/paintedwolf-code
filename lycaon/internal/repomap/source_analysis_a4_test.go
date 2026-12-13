@@ -482,7 +482,7 @@ func TestA4MarkdownSectionExtents(t *testing.T) {
 		fmt.Fprintf(&b, "body line %d\n", i)
 	}
 	b.WriteString("```md\n## Fake Heading Inside Fence\n```\n") // lines 61-63
-	b.WriteString("### Nested Sub\n")                         // line 64
+	b.WriteString("### Nested Sub\n")                           // line 64
 	for i := 65; i <= 68; i++ {
 		fmt.Fprintf(&b, "sub line %d\n", i)
 	}
@@ -575,5 +575,55 @@ func TestA4CallableHeaderAndBodyChangeAttribution(t *testing.T) {
 	outNoBody := repomap.TagsFromBytes(t.Context(), "defs.ts", []byte(tsNoBody))
 	if len(outNoBody.Callables) != 0 {
 		t.Fatalf("bodyless declaration should be excluded from callables: %+v", outNoBody.Callables)
+	}
+}
+
+func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
+	src := strings.Join([]string{
+		"(define (run a)",
+		"  (helper a)",
+		"  (run a))",
+		"(quote (helper 1))",
+		"'(helper 2)",
+		"`(helper 3)",
+	}, "\n") + "\n"
+
+	out := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(src))
+	if out.Language != "scheme" || out.Failure != nil {
+		t.Fatalf("scheme parse = lang:%q failure:%v", out.Language, out.Failure)
+	}
+	type wantCall struct {
+		name string
+		line int
+	}
+	var got []wantCall
+	for _, c := range out.Calls {
+		got = append(got, wantCall{name: c.Name, line: c.Line})
+	}
+	want := []wantCall{
+		{name: "helper", line: 2},
+		{name: "run", line: 3},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("scheme calls = %+v, want exact %+v (no signature or quoted-data calls, keep recursive body call)", got, want)
+	}
+
+	// Verify callable attribution for Scheme: comment-only -> none, body change -> body_changed, param change -> signature_changed.
+	commentOnly := strings.Replace(src, "  (helper a)", "  ; comment\n  (helper a)", 1)
+	bodyEdited := strings.Replace(src, "  (helper a)", "  (helper 99)", 1)
+	sigEdited := strings.Replace(src, "(define (run a)", "(define (run a b)", 1)
+
+	outComment := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(commentOnly))
+	outBody := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(bodyEdited))
+	outSig := repomap.TagsFromBytes(t.Context(), "precision.scm", []byte(sigEdited))
+
+	if ch := repomap.DiffCallables("scheme", out.Callables, outComment.Callables); len(ch) != 0 {
+		t.Fatalf("scheme comment-only edit produced changes: %+v", ch)
+	}
+	if ch := repomap.DiffCallables("scheme", out.Callables, outBody.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableBodyChanged || ch[0].Name != "run" {
+		t.Fatalf("scheme body edit = %+v, want body_changed run", ch)
+	}
+	if ch := repomap.DiffCallables("scheme", out.Callables, outSig.Callables); len(ch) != 1 || ch[0].Kind != repomap.CallableSignatureChanged || ch[0].Name != "run" {
+		t.Fatalf("scheme signature edit = %+v, want signature_changed run", ch)
 	}
 }

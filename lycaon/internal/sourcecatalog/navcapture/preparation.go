@@ -547,4 +547,3 @@ func (idx *CaptureIndex) analyzeSnapshotItem(
 	outcome.capture = captured
 	return outcome, false, false
 }
-

@@ -723,9 +723,9 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	if postReleaseStats.ActiveBuildBytes != 0 {
 		t.Fatalf("expected 0 active build bytes after unsubscribe, got %d", postReleaseStats.ActiveBuildBytes)
 	}
-	t.Logf("CT03_BENCH files=%d cold_prep=%s warm_lookup=%s parses=%d cache_entries=%d peak_total_bytes=%d peak_cache_bytes=%d peak_active_build_bytes=%d post_release_bytes=%d hits=%d",
+	t.Logf("CT03_BENCH_SYNTHETIC files=%d cold_prep=%s warm_lookup=%s parses=%d cache_entries=%d high_water_bytes=%d completion_total_bytes=%d completion_cache_bytes=%d completion_active_build_bytes=%d post_release_bytes=%d hits=%d",
 		fileCount, coldPrepDur, warmDur, warmStats.Parses, warmStats.Entries,
-		peakPrepStats.Bytes, peakPrepStats.CacheBytes, peakPrepStats.ActiveBuildBytes, postReleaseStats.Bytes, warmStats.Hits)
+		warmStats.PeakBytes, peakPrepStats.Bytes, peakPrepStats.CacheBytes, peakPrepStats.ActiveBuildBytes, postReleaseStats.Bytes, warmStats.Hits)
 }
 
 func TestEmptyOverlayTruncationAndRestoration(t *testing.T) {

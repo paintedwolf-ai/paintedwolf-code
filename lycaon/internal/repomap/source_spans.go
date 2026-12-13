@@ -51,8 +51,16 @@ func InclusiveLineSpan(startByte, endByte, startRow, endRow, endCol int) (firstL
 }
 
 // callReferences extracts deduplicated @reference.call captures, excluding any
-// capture whose name span coincides with a definition's own name span.
-func callReferences(raw []gotreesitter.Tag, defs []DefinitionSpan) []CallReference {
+// capture whose name span coincides with a definition's own name span or lies
+// inside non-executable syntax (such as Scheme quoted data or signature lists).
+func callReferences(
+	langName string,
+	lang *gotreesitter.Language,
+	tree *gotreesitter.Tree,
+	src []byte,
+	raw []gotreesitter.Tag,
+	defs []DefinitionSpan,
+) []CallReference {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -89,6 +97,9 @@ func callReferences(raw []gotreesitter.Tag, defs []DefinitionSpan) []CallReferen
 		if _, isDef := defNames[bs]; isDef {
 			continue
 		}
+		if langName == "scheme" && tree != nil && lang != nil && isSchemeNonCallList(lang, tree.RootNode(), src, t.Range.StartByte, t.Range.EndByte) {
+			continue
+		}
 		key := dedupKey{start: bs.start, end: bs.end, name: name}
 		if _, dup := seen[key]; dup {
 			continue
@@ -115,4 +126,62 @@ func callReferences(raw []gotreesitter.Tag, defs []DefinitionSpan) []CallReferen
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+// isSchemeNonCallList reports whether the Scheme list spanning [startByte, endByte)
+// sits inside quoted data or a declaration/binding header rather than an
+// executable call position.
+func isSchemeNonCallList(lang *gotreesitter.Language, root *gotreesitter.Node, src []byte, startByte, endByte uint32) bool {
+	node := findNodeByByteSpan(root, startByte, endByte)
+	if node == nil {
+		return false
+	}
+	unquoted := false
+	for prev, curr := node, node.Parent(); curr != nil; prev, curr = curr, curr.Parent() {
+		kind := curr.Type(lang)
+		switch kind {
+		case "quote":
+			return true
+		case "unquote", "unquote_splicing":
+			unquoted = true
+		case "quasiquote":
+			if !unquoted {
+				return true
+			}
+			unquoted = false
+		case "list":
+			head := schemeListHeadSymbol(lang, curr, src)
+			if head == "quote" {
+				return true
+			}
+			// Check whether prev is the signature/parameter/bindings list (2nd named child).
+			if curr.NamedChildCount() >= 2 && curr.NamedChild(1) == prev {
+				switch head {
+				case "define", "define-syntax", "lambda", "let", "let*", "letrec":
+					return true
+				}
+			}
+			// A binding pair (name expr) directly inside (let ((name expr) ...) body...) is not a call.
+			if gp := curr.Parent(); gp != nil && gp.Type(lang) == "list" && gp.NamedChildCount() >= 2 && gp.NamedChild(1) == curr {
+				gpHead := schemeListHeadSymbol(lang, gp, src)
+				if gpHead == "let" || gpHead == "let*" || gpHead == "letrec" {
+					if prev == node {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func schemeListHeadSymbol(lang *gotreesitter.Language, listNode *gotreesitter.Node, src []byte) string {
+	if listNode == nil || listNode.NamedChildCount() == 0 {
+		return ""
+	}
+	first := listNode.NamedChild(0)
+	if first == nil || first.Type(lang) != "symbol" {
+		return ""
+	}
+	return strings.TrimSpace(first.Text(src))
 }

@@ -77,6 +77,7 @@ type CaptureAnalyzer func(ctx context.Context, path string, src []byte) (FileCap
 type CaptureStats struct {
 	Entries          int
 	Bytes            int64 // CacheBytes + ActiveBuildBytes
+	PeakBytes        int64 // actual high-water mark of CacheBytes + ActiveBuildBytes
 	CacheBytes       int64
 	ActiveBuildBytes int64
 	Hits             int64
@@ -123,6 +124,7 @@ type CaptureIndex struct {
 	maxBytes    int64
 	bytes       int64
 	activeBytes int64
+	peakBytes   int64
 	hits        int64
 	misses      int64
 	joins       int64
@@ -172,6 +174,7 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 	return CaptureStats{
 		Entries:          idx.order.Len(),
 		Bytes:            idx.bytes + idx.activeBytes,
+		PeakBytes:        idx.peakBytes,
 		CacheBytes:       idx.bytes,
 		ActiveBuildBytes: idx.activeBytes,
 		Hits:             idx.hits,
@@ -206,6 +209,9 @@ func (idx *CaptureIndex) reserveActiveBytes(delta int64) bool {
 		idx.evictions++
 	}
 	idx.activeBytes += delta
+	if total := idx.bytes + idx.activeBytes; total > idx.peakBytes {
+		idx.peakBytes = total
+	}
 	return true
 }
 
@@ -420,6 +426,9 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 		idx.order.Remove(oldest)
 		idx.bytes -= old.bytes
 		idx.evictions++
+	}
+	if total := idx.bytes + idx.activeBytes; total > idx.peakBytes {
+		idx.peakBytes = total
 	}
 }
 

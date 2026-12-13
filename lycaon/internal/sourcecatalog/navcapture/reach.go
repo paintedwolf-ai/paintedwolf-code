@@ -528,4 +528,3 @@ func defaultPartialReason(reason, fallback string) string {
 	}
 	return fallback
 }
-
