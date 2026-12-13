@@ -132,7 +132,11 @@ func (d *jsonEdit) encode(results []editValue) (string, error) {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		if err := d.write(&b, r.value, rootPos, indent, 0); err != nil {
+		var orig any
+		if r.input >= 0 && r.input < len(d.docs) {
+			orig = d.docs[r.input]
+		}
+		if err := d.write(&b, r.value, orig, rootPos, indent, 0); err != nil {
 			return "", err
 		}
 	}
@@ -143,13 +147,14 @@ func (d *jsonEdit) encode(results []editValue) (string, error) {
 }
 
 // write renders jq-flavored JSON: no HTML escaping, number literals verbatim.
-func (d *jsonEdit) write(b *strings.Builder, v any, pos, indent string, level int) error {
+func (d *jsonEdit) write(b *strings.Builder, v, orig any, pos, indent string, level int) error {
 	switch t := v.(type) {
 	case map[string]any:
 		if len(t) == 0 {
 			b.WriteString("{}")
 			return nil
 		}
+		origMap, _ := orig.(map[string]any)
 		b.WriteByte('{')
 		for i, k := range d.order.ordered(pos, t) {
 			if i > 0 {
@@ -162,7 +167,11 @@ func (d *jsonEdit) write(b *strings.Builder, v any, pos, indent string, level in
 			if indent != "" {
 				b.WriteByte(' ')
 			}
-			if err := d.write(b, t[k], childPos(pos, k), indent, level+1); err != nil {
+			var childOrig any
+			if origMap != nil {
+				childOrig = origMap[k]
+			}
+			if err := d.write(b, t[k], childOrig, childPos(pos, k), indent, level+1); err != nil {
 				return err
 			}
 		}
@@ -173,19 +182,28 @@ func (d *jsonEdit) write(b *strings.Builder, v any, pos, indent string, level in
 			b.WriteString("[]")
 			return nil
 		}
+		origArr, _ := orig.([]any)
 		b.WriteByte('[')
 		for i, e := range t {
 			if i > 0 {
 				b.WriteByte(',')
 			}
 			d.newline(b, indent, level+1)
-			if err := d.write(b, e, elemPos(pos), indent, level+1); err != nil {
+			var elemOrig any
+			if origArr != nil && i < len(origArr) {
+				elemOrig = origArr[i]
+			}
+			if err := d.write(b, e, elemOrig, elemPos(pos), indent, level+1); err != nil {
 				return err
 			}
 		}
 		d.newline(b, indent, level)
 		b.WriteByte(']')
 	default:
+		if origNum, ok := orig.(json.Number); ok && sameValue(origNum, t) {
+			b.WriteString(origNum.String())
+			return nil
+		}
 		out, err := marshalScalar(t)
 		if err != nil {
 			return err
