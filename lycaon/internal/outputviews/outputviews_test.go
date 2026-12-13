@@ -406,4 +406,25 @@ func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 	if rows != 1 {
 		t.Fatalf("expected 1 materialized binding, got %d", rows)
 	}
+
+	// Session deletion cascades session_output_views, releasing blob pins, and
+	// scratch.Folders.Remove clears derived files on disk.
+	testutil.FailErr(t, "delete session", f.sessions.Sessions.Delete(t.Context(), f.sessionID))
+	testutil.FailErr(t, "remove session folders", f.folders.Remove(f.sessionID))
+	mgr.ForgetSession(f.sessionID)
+	testutil.FailErr(t, "count bindings after session delete", f.sqlDB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM session_output_views WHERE session_id = ?`, f.sessionID).Scan(&rows))
+	if rows != 0 {
+		t.Fatalf("session deletion left %d view bindings", rows)
+	}
+	count, err := db.New(f.sqlDB).CountMessageSpillRefsByPath(t.Context(), db.CountMessageSpillRefsByPathParams{
+		TargetProjectID: f.projectID,
+		TargetRelPath:   blobRel,
+	})
+	testutil.FailErr(t, "count spill refs after session delete", err)
+	if count != 0 {
+		t.Fatalf("expected 0 spill refs after session delete, got %d", count)
+	}
+	if _, statErr := os.Stat(f.outputDir); !os.IsNotExist(statErr) {
+		t.Fatalf("output dir survived session deletion: %v", statErr)
+	}
 }

@@ -181,3 +181,81 @@ func TestOutputViewsA6QuotaFailureHasNoDanglingOutputPath(t *testing.T) {
 		t.Fatalf("expected truthful quota_exceeded feedback, got %q", got.content)
 	}
 }
+
+func TestOutputViewsA6MandatoryRefusalRedactionAndBinaryMetadata(t *testing.T) {
+	loop, sess, outputDir, _ := setupOutputViewLoop(t, 0)
+	cmdCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(string) bool { return true }))
+
+	// 1. Mandatory structured spill refusal creates no output view and no dangling path.
+	overCapJSON := `{"truncated":true,"data":"` + strings.Repeat("x", 2048) + `"}`
+	refused := loop.Tools.truncateToolResultForSessionWithMeta(
+		cmdCtx, "find",
+		toolResultStorageProjection{content: overCapJSON}, overCapJSON,
+		128, 512, sess,
+		toolOutputFitMeta{toolCallID: "call-refuse", occurrenceKey: "occ-refuse", sessionOutputDir: outputDir},
+	)
+	if refused.reject == nil || refused.reject.Code != tooloutput.ToolOutputSpillCapExceededCode {
+		t.Fatalf("expected mandatory refusal %s, got %+v", tooloutput.ToolOutputSpillCapExceededCode, refused)
+	}
+	entries, err := os.ReadDir(filepath.Join(outputDir, scratch.ResultOutputsSubdir))
+	if err == nil && len(entries) != 0 {
+		t.Fatalf("mandatory refusal created derived view entries: %v", entries)
+	}
+
+	// 2. Screening/redaction precedes view materialization: raw secret never enters derived view.
+	rawSecret := "pw_test_secret_sentinel_9876543210"
+	redactedText := strings.Repeat("line\n", 80) + "token=[REDACTED]\n"
+	rawText := strings.Repeat("line\n", 80) + "token=" + rawSecret + "\n"
+	gotScreened := loop.Tools.truncateToolResultForSessionWithMeta(
+		cmdCtx, "read",
+		toolResultStorageProjection{content: redactedText}, rawText,
+		128, 64<<10, sess,
+		toolOutputFitMeta{toolCallID: "call-redacted", occurrenceKey: "occ-redacted", sessionOutputDir: outputDir},
+	)
+	if strings.Contains(gotScreened.content, rawSecret) {
+		t.Fatalf("raw secret leaked into preview")
+	}
+	// Verify every materialized file under outputDir/results contains no raw secret.
+	testutil.FailErr(t, "walk results dir", filepath.WalkDir(filepath.Join(outputDir, scratch.ResultOutputsSubdir), func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		b, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		if strings.Contains(string(b), rawSecret) {
+			t.Fatalf("raw secret leaked into derived output view %s", path)
+		}
+		return nil
+	}))
+
+	// 3. Binary artifact metadata: structured JSON accompanying a binary artifact gets
+	// a view while preserving its artifact handle fields in the envelope.
+	binaryMeta, err := json.Marshal(map[string]any{
+		"artifact_id": "art-png-001",
+		"mime":        "image/png",
+		"bytes":       40960,
+		"description": strings.Repeat("captured-viewport-metadata ", 40),
+	})
+	testutil.FailErr(t, "marshal binary metadata", err)
+	gotBinary := loop.Tools.truncateToolResultForSessionWithMeta(
+		cmdCtx, "capture_page",
+		toolResultStorageProjection{content: string(binaryMeta)}, string(binaryMeta),
+		256, 64<<10, sess,
+		toolOutputFitMeta{toolCallID: "call-bin", occurrenceKey: "occ-bin", sessionOutputDir: outputDir},
+	)
+	_, bodyJSON, _, ok := hostmarker.SplitToolJSONBody(gotBinary.content)
+	if !ok {
+		t.Fatalf("expected structured JSON envelope for binary metadata: %q", gotBinary.content)
+	}
+	var env map[string]any
+	testutil.FailErr(t, "unmarshal binary envelope", json.Unmarshal([]byte(bodyJSON), &env))
+	if env["artifact_id"] != "art-png-001" {
+		t.Fatalf("binary artifact handle lost from envelope: %#v", env)
+	}
+	outPath, _ := env["output_path"].(string)
+	if !strings.HasPrefix(outPath, "@output/results/") || !strings.HasSuffix(outPath, "/body.json") {
+		t.Fatalf("expected json view for structured text accompanying binary artifact, got %q", outPath)
+	}
+}
