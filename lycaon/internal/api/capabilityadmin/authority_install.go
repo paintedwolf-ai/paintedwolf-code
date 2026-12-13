@@ -81,8 +81,22 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 				return nil, err
 			}
 			undoEntries = undo
-			if id := createdIDs[grant.Predicate.Path.Path]; id != "" && !createdFiles[grant.Predicate.Path.Path] {
-				grant.DirectoryIdentity = id
+			if id := createdIDs[grant.Predicate.Path.Path]; id != "" {
+				if !createdFiles[grant.Predicate.Path.Path] {
+					grant.DirectoryIdentity = id
+				}
+			} else if !createdFiles[grant.Predicate.Path.Path] && !hitl.RestoringChatGrant(ctx) {
+				expectedID := delta.CheckedPathIdentities[grant.Predicate.Path.Path]
+				if expectedID != "" || delta.RequireCheckedPathIdentity {
+					verifiedID, err := revalidateCheckedPath(grant.Predicate.Path.Path, grant.Predicate.Path.Tree, expectedID, ops)
+					if err != nil {
+						undoEntries()
+						return nil, err
+					}
+					if grant.Predicate.Path.Tree && verifiedID != "" {
+						grant.DirectoryIdentity = verifiedID
+					}
+				}
 			}
 		} else if grant.Predicate.Path != nil && !hitl.RestoringChatGrant(ctx) {
 			expectedID := delta.CheckedPathIdentities[grant.Predicate.Path.Path]

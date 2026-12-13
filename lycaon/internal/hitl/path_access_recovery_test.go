@@ -134,7 +134,7 @@ func TestPathAccessOfferEligibilityAndNonRefusalCreationRetention(t *testing.T) 
 	identities, err := hitl.CapturePathIdentities(subj)
 	testutil.FailErr(t, "CapturePathIdentities", err)
 
-	t.Run("disabled Once option without AfterRefusal does not drop CreateDirectories", func(t *testing.T) {
+	t.Run("pre-spawn ancestor widening drops descendant creations while rung 0 retains them", func(t *testing.T) {
 		sqlDB, mgr, sessionID := newTestManager(t)
 		ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
 		insertSession(t, sqlDB, sessionID)
@@ -149,37 +149,50 @@ func TestPathAccessOfferEligibilityAndNonRefusalCreationRetention(t *testing.T) 
 			hitl.WithPathIdentities(subj.Path, identities),
 		)
 		testutil.FailErr(t, "PathAccessPlan", err)
-		// Disable Once for an unrelated reason while AfterRefusal remains false.
-		opts := append([]hitl.ApprovalOption(nil), plan.Options...)
-		for i := range opts {
-			if opts[i].Rung == hitl.ApprovalRungOnce {
-				opts[i].Disabled = true
-				opts[i].Note = "Disabled for non-refusal policy reason."
-			}
-		}
-		plan, err = hitl.NewApprovalPlanWithPathSubjects(action, plan.Stage, plan.Subject, plan.Presentation, plan.Reasons, opts, plan.PathSubjects, hitl.FaceContext{})
-		testutil.FailErr(t, "rebuild plan with disabled Once", err)
 
 		resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 			SessionID:      sessionID,
 			Kind:           api.CheckpointKindToolApproval,
 			Title:          plan.Subject.Title,
-			ToolCallID:     "call-non-after-refusal",
+			ToolCallID:     "call-pre-spawn-widen",
 			ProjectID:      action.Scope.ProjectID,
 			Type:           hitl.DecisionTypeApprove,
 			ProposedAction: &action,
 			ApprovalPlan:   plan,
 		})
-		testutil.FailErr(t, "RequestCheckpoint", err)
-
+		testutil.FailErr(t, "RequestCheckpoint widen", err)
 		_, err = mgr.Authority.ResolveApprovalOptionBy(
 			ctx, sessionID, resp.CheckpointID, "path_access_chat",
 			hitl.HumanApproval().WithPathRungs([]int{2}),
 		)
 		testutil.FailErr(t, "ResolveApprovalOptionBy rung 2", err)
 		delta := installer.installed[0].Authority[0]
-		if len(delta.CreateDirectories) != len(creations) {
-			t.Fatalf("non-after-refusal plan dropped CreateDirectories: got %d, want %d", len(delta.CreateDirectories), len(creations))
+		if len(delta.CreateDirectories) != 0 {
+			t.Fatalf("pre-spawn existing-ancestor selection retained descendant CreateDirectories: %+v", delta.CreateDirectories)
+		}
+		if !delta.RequireCheckedPathIdentity || delta.CheckedPathIdentities[base] == "" {
+			t.Fatalf("pre-spawn existing-ancestor selection missing checked identity for %q: %+v", base, delta)
+		}
+
+		respLeaf, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID:      sessionID,
+			Kind:           api.CheckpointKindToolApproval,
+			Title:          plan.Subject.Title,
+			ToolCallID:     "call-pre-spawn-leaf",
+			ProjectID:      action.Scope.ProjectID,
+			Type:           hitl.DecisionTypeApprove,
+			ProposedAction: &action,
+			ApprovalPlan:   plan,
+		})
+		testutil.FailErr(t, "RequestCheckpoint leaf", err)
+		_, err = mgr.Authority.ResolveApprovalOptionBy(
+			ctx, sessionID, respLeaf.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{0}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 0", err)
+		leafDelta := installer.installed[1].Authority[0]
+		if len(leafDelta.CreateDirectories) != len(creations) {
+			t.Fatalf("pre-spawn rung 0 dropped CreateDirectories: got %d, want %d", len(leafDelta.CreateDirectories), len(creations))
 		}
 	})
 

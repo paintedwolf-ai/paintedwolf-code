@@ -272,16 +272,41 @@ func preparePathAccessPreflight(subjects []pathgrant.Subject, cfg *pathAccessPla
 				requireIdentity[s.Path] = true
 			}
 		}
-		if len(s.Create) > 0 && (cfg.creations == nil || len(cfg.creations[s.Path]) == 0) {
-			creations, createErr := approvedCreationsForSubject(s, inspector.inspectParent)
-			if createErr != nil {
-				return nil, classifyDirectoryInspectError(filepath.Dir(s.Create[0]), createErr, true)
+		if len(s.Create) > 0 {
+			parentPath := filepath.Dir(s.Create[0])
+			checkedParentID := ""
+			if cfg.pathIdentities != nil {
+				checkedParentID = cfg.pathIdentities[s.Path][parentPath]
 			}
-			if len(creations) > 0 {
+			if cfg.creations != nil && len(cfg.creations[s.Path]) > 0 {
+				if existingParentID := cfg.creations[s.Path][0].ParentIdentity; checkedParentID != "" && existingParentID != "" && existingParentID != checkedParentID {
+					return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: parentPath}
+				}
+			} else if checkedParentID != "" {
 				if cfg.creations == nil {
 					cfg.creations = make(map[string][]ApprovedWriteRootCreation)
 				}
-				cfg.creations[s.Path] = creations
+				cfg.creations[s.Path] = approvedCreationsFromParentID(s, checkedParentID)
+			} else {
+				creations, createErr := approvedCreationsForSubject(s, inspector.inspectParent)
+				if createErr != nil {
+					return nil, classifyDirectoryInspectError(parentPath, createErr, true)
+				}
+				if len(creations) > 0 {
+					if cfg.creations == nil {
+						cfg.creations = make(map[string][]ApprovedWriteRootCreation)
+					}
+					cfg.creations[s.Path] = creations
+					if creations[0].ParentIdentity != "" {
+						if cfg.pathIdentities == nil {
+							cfg.pathIdentities = make(map[string]map[string]string)
+						}
+						if cfg.pathIdentities[s.Path] == nil {
+							cfg.pathIdentities[s.Path] = make(map[string]string)
+						}
+						cfg.pathIdentities[s.Path][parentPath] = creations[0].ParentIdentity
+					}
+				}
 			}
 		}
 	}
@@ -652,7 +677,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 				chosenPath = rawAncestors[chosen.rung]
 			}
 		}
-		if chosen.rung > 0 && plan.AfterRefusal && len(delta.CreateDirectories) > 0 {
+		if chosen.rung > 0 && len(delta.CreateDirectories) > 0 {
 			kept := make([]ApprovedWriteRootCreation, 0, len(delta.CreateDirectories))
 			for _, entry := range delta.CreateDirectories {
 				if confine.PathAtOrUnder(chosenPath, entry.Path) {

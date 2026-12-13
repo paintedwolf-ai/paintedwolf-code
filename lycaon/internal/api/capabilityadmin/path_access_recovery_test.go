@@ -3,6 +3,7 @@
 package capabilityadmin
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,10 +22,12 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -1108,54 +1111,53 @@ func TestPathAccessNonWritable0555CreationParentExcludedBeforeDisplay(t *testing
 	}
 }
 
+func newE2RecoveryHarness(t *testing.T, dbName, sessionID, workspace string) (context.Context, *hitl.Checkpoints, *hitl.SQLStore, *settings.RuleApprovalGate, *approvalstate.SandboxPathGrantRuntime, *session.WriteRootCheckpointBroker) {
+	t.Helper()
+	database := testdbfixture.Open(t, dbName)
+	testdbseed.InsertSessionWithRoot(t, database, sessionID, testdbseed.DefaultProjectID, workspace)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+	g, _, writeRT := newPathGateFixture(t)
+	inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+	store := hitl.NewSQLStore(database)
+	checkpoints := hitl.NewCheckpoints(
+		store,
+		&events.Publisher{Hub: events.NewMemoryHub()},
+		authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+	)
+	checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+	broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+	return ctx, checkpoints, store, g, writeRT, broker
+}
+
 func TestPathAccessE2MissingChildRungZeroOfferToInstallNoWidening(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)
 	workspace := filepath.Join(base, "workspace")
 	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
 
-	t.Run("compiled mkdir checkpoint without explicit WithPathCreations realizes rung 0", func(t *testing.T) {
-		sibling := filepath.Join(base, "valid-sibling-compiled")
+	t.Run("compiledPathAccessPlan mkdir missing directory realizes rung 0 without widening", func(t *testing.T) {
+		sibling := filepath.Join(base, "valid-sibling-compiled-dir")
 		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
 		child := filepath.Join(sibling, "child")
 
-		database := testdbfixture.Open(t, "e2-compiled-mkdir.db")
-		testdbseed.InsertSessionWithRoot(t, database, "sess-e2-compiled", testdbseed.DefaultProjectID, workspace)
-		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
-
-		g, _, writeRT := newPathGateFixture(t)
-		inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
-		store := hitl.NewSQLStore(database)
-		checkpoints := hitl.NewCheckpoints(
-			store,
-			&events.Publisher{Hub: events.NewMemoryHub()},
-			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
-		)
-		checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
-
-		// Direct PathAccessPlan without WithPathCreations (matches compiledPathAccessPlan).
-		subj, err := pathgrant.FileToolSubject("mkdir", child, pathgrant.AccessWrite, nil)
-		testutil.FailErr(t, "FileToolSubject mkdir", err)
+		ctx, checkpoints, _, g, writeRT, _ := newE2RecoveryHarness(t, "e2-compiled-mkdir.db", "sess-e2-dir", workspace)
 		action := hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{Tool: "mkdir", Files: []string{child}},
 			Scope: hitl.ActionScope{
 				ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
-				SessionID: "sess-e2-compiled", RootSessionID: "sess-e2-compiled",
+				SessionID: "sess-e2-dir", RootSessionID: "sess-e2-dir",
 			},
 		}
-		plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
-		testutil.FailErr(t, "PathAccessPlan without explicit WithPathCreations", err)
-
 		pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
-			SessionID: "sess-e2-compiled", Kind: wire.CheckpointKindToolApproval,
-			Title: plan.Subject.Title, ToolCallID: "call-e2-compiled",
+			SessionID: "sess-e2-dir", Kind: wire.CheckpointKindToolApproval,
+			Title: "Create directory", ToolCallID: "call-e2-dir",
 			ProjectID: testdbseed.DefaultProjectID, Type: hitl.DecisionTypeApprove,
-			ProposedAction: &action, ApprovalPlan: plan,
+			Decision: &gate.Decision{Primary: wire.GateOutsideRootsWrite}, ProposedAction: &action,
 		})
-		testutil.FailErr(t, "RequestCheckpoint", err)
+		testutil.FailErr(t, "RequestCheckpoint compiledPathAccessPlan mkdir", err)
 
 		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
-			ctx, "sess-e2-compiled", pending.CheckpointID, "path_access_chat",
+			ctx, "sess-e2-dir", pending.CheckpointID, "path_access_chat",
 			hitl.HumanApproval().WithPathRungs([]int{0}),
 		)
 		testutil.FailErr(t, "ResolveApprovalOptionBy rung 0", err)
@@ -1169,12 +1171,52 @@ func TestPathAccessE2MissingChildRungZeroOfferToInstallNoWidening(t *testing.T) 
 		}
 		childID, idErr := fspath.EntryIdentity(child)
 		testutil.FailErr(t, "child identity", idErr)
-		grants := g.ListGrants("sess-e2-compiled")
+		grants := g.ListGrants("sess-e2-dir")
 		if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != child || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != childID {
 			t.Fatalf("persisted grants = %+v, want exact dir grant for %q (no widening to %q)", grants, child, sibling)
 		}
-		if roots := writeRT.SessionWriteRoots("sess-e2-compiled", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != child {
+		if roots := writeRT.SessionWriteRoots("sess-e2-dir", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != child {
 			t.Fatalf("session write roots = %v, want [%q]", roots, child)
+		}
+	})
+
+	t.Run("compiledPathAccessPlan write missing exact file realizes rung 0 without widening", func(t *testing.T) {
+		sibling := filepath.Join(base, "valid-sibling-compiled-file")
+		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
+		targetFile := filepath.Join(sibling, "notes.txt")
+
+		ctx, checkpoints, _, g, _, _ := newE2RecoveryHarness(t, "e2-compiled-file.db", "sess-e2-file", workspace)
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{targetFile}},
+			Scope: hitl.ActionScope{
+				ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+				SessionID: "sess-e2-file", RootSessionID: "sess-e2-file",
+			},
+		}
+		pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID: "sess-e2-file", Kind: wire.CheckpointKindToolApproval,
+			Title: "Write file", ToolCallID: "call-e2-file",
+			ProjectID: testdbseed.DefaultProjectID, Type: hitl.DecisionTypeApprove,
+			Decision: &gate.Decision{Primary: wire.GateOutsideRootsWrite}, ProposedAction: &action,
+		})
+		testutil.FailErr(t, "RequestCheckpoint compiledPathAccessPlan write", err)
+
+		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-e2-file", pending.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{0}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 0", err)
+		if resolved.Status != hitl.DecisionStatusApproved {
+			t.Fatalf("resolved status = %q, want approved", resolved.Status)
+		}
+		info, statErr := os.Lstat(targetFile)
+		testutil.FailErr(t, "lstat realized file", statErr)
+		if !info.Mode().IsRegular() {
+			t.Fatalf("realized %q mode = %v, want regular file", targetFile, info.Mode())
+		}
+		grants := g.ListGrants("sess-e2-file")
+		if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != targetFile || grants[0].Predicate.Path.Tree {
+			t.Fatalf("persisted grants = %+v, want exact file grant for %q (no widening to %q)", grants, targetFile, sibling)
 		}
 	})
 
@@ -1183,20 +1225,7 @@ func TestPathAccessE2MissingChildRungZeroOfferToInstallNoWidening(t *testing.T) 
 		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
 		child := filepath.Join(sibling, "child")
 
-		database := testdbfixture.Open(t, "e2-refusal-mkdir.db")
-		testdbseed.InsertSessionWithRoot(t, database, "sess-e2-refusal", testdbseed.DefaultProjectID, workspace)
-		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
-
-		g, _, writeRT := newPathGateFixture(t)
-		inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
-		store := hitl.NewSQLStore(database)
-		checkpoints := hitl.NewCheckpoints(
-			store,
-			&events.Publisher{Hub: events.NewMemoryHub()},
-			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
-		)
-		checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
-		broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+		ctx, checkpoints, store, g, writeRT, broker := newE2RecoveryHarness(t, "e2-refusal-mkdir.db", "sess-e2-refusal", workspace)
 
 		broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
@@ -1239,6 +1268,96 @@ func TestPathAccessE2MissingChildRungZeroOfferToInstallNoWidening(t *testing.T) 
 		}
 		if roots := writeRT.SessionWriteRoots("sess-e2-refusal", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != child {
 			t.Fatalf("session write roots = %v, want [%q]", roots, child)
+		}
+	})
+}
+
+func TestPathAccessPreSpawnExistingAncestorSelectionAndReplacement(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+
+	t.Run("valid existing ancestor before spawn pins DirectoryIdentity without creating descendant", func(t *testing.T) {
+		sibling := filepath.Join(base, "pre-spawn-valid-ancestor")
+		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
+		siblingID, err := fspath.EntryIdentity(sibling)
+		testutil.FailErr(t, "sibling identity", err)
+		child := filepath.Join(sibling, "child")
+
+		ctx, checkpoints, _, g, _, _ := newE2RecoveryHarness(t, "pre-spawn-valid.db", "sess-pre-valid", workspace)
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "mkdir", Files: []string{child}},
+			Scope: hitl.ActionScope{
+				ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+				SessionID: "sess-pre-valid", RootSessionID: "sess-pre-valid",
+			},
+		}
+		pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID: "sess-pre-valid", Kind: wire.CheckpointKindToolApproval,
+			Title: "Create directory", ToolCallID: "call-pre-valid",
+			ProjectID: testdbseed.DefaultProjectID, Type: hitl.DecisionTypeApprove,
+			Decision: &gate.Decision{Primary: wire.GateOutsideRootsWrite}, ProposedAction: &action,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-pre-valid", pending.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{1}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 1", err)
+		if resolved.Status != hitl.DecisionStatusApproved {
+			t.Fatalf("resolved status = %q, want approved", resolved.Status)
+		}
+		if _, statErr := os.Lstat(child); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("selecting existing ancestor unexpectedly created descendant %q (err=%v)", child, statErr)
+		}
+		grants := g.ListGrants("sess-pre-valid")
+		if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != sibling || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != siblingID {
+			t.Fatalf("persisted grants = %+v, want pinned tree grant for %q (id=%q)", grants, sibling, siblingID)
+		}
+	})
+
+	t.Run("replaced existing ancestor before spawn fails closed with zero effects or grants", func(t *testing.T) {
+		sibling := filepath.Join(base, "pre-spawn-replaced-ancestor")
+		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
+		child := filepath.Join(sibling, "child")
+
+		ctx, checkpoints, _, g, _, _ := newE2RecoveryHarness(t, "pre-spawn-replaced.db", "sess-pre-replaced", workspace)
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "mkdir", Files: []string{child}},
+			Scope: hitl.ActionScope{
+				ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+				SessionID: "sess-pre-replaced", RootSessionID: "sess-pre-replaced",
+			},
+		}
+		pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID: "sess-pre-replaced", Kind: wire.CheckpointKindToolApproval,
+			Title: "Create directory", ToolCallID: "call-pre-replaced",
+			ProjectID: testdbseed.DefaultProjectID, Type: hitl.DecisionTypeApprove,
+			Decision: &gate.Decision{Primary: wire.GateOutsideRootsWrite}, ProposedAction: &action,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		// Replace sibling directory with a different directory (new inode) before approval.
+		replacement := filepath.Join(base, "pre-spawn-replacement-dir")
+		testutil.FailErr(t, "mkdir replacement", os.Mkdir(replacement, 0o700))
+		testutil.FailErr(t, "remove original sibling", os.Remove(sibling))
+		testutil.FailErr(t, "rename replacement into sibling", os.Rename(replacement, sibling))
+
+		_, err = checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-pre-replaced", pending.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{1}),
+		)
+		var pathErr *hitl.PathAccessRecoveryError
+		if !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryTargetReplaced {
+			t.Fatalf("ResolveApprovalOptionBy err = %v, want PathAccessRecoveryError(%s)", err, hitl.PathRecoveryTargetReplaced)
+		}
+		if _, statErr := os.Lstat(child); !errors.Is(statErr, fs.ErrNotExist) {
+			t.Fatalf("replaced ancestor created descendant %q (err=%v)", child, statErr)
+		}
+		if grants := g.ListGrants("sess-pre-replaced"); len(grants) != 0 {
+			t.Fatalf("replaced ancestor installed grants = %+v, want 0", grants)
 		}
 	})
 }

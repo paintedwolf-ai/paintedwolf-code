@@ -214,6 +214,13 @@ func approvedCreationsForSubject(s pathgrant.Subject, inspectParent func(string)
 	if err != nil {
 		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
 	}
+	return approvedCreationsFromParentID(s, parentID), nil
+}
+
+func approvedCreationsFromParentID(s pathgrant.Subject, parentID string) []ApprovedWriteRootCreation {
+	if len(s.Create) == 0 {
+		return nil
+	}
 	out := make([]ApprovedWriteRootCreation, 0, len(s.Create))
 	for i, entry := range s.Create {
 		c := ApprovedWriteRootCreation{
@@ -225,7 +232,7 @@ func approvedCreationsForSubject(s pathgrant.Subject, inspectParent func(string)
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out
 }
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.
