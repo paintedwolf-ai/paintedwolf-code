@@ -20,6 +20,8 @@ type overlayFile struct {
 	readOpID         string
 	parentOpID       string
 	writeOriginFrame *pythonruntime.DeclaredFrame
+	readSnapshot     []byte
+	hasReadSnapshot  bool
 
 	mu     sync.Mutex
 	offset int64
@@ -40,6 +42,13 @@ func (f *overlayFile) canWrite() bool {
 	return f.flags&(pythonruntime.OpenWrite|pythonruntime.OpenAppend) != 0
 }
 
+func (f *overlayFile) readableDataLocked() []byte {
+	if f.hasReadSnapshot {
+		return f.readSnapshot
+	}
+	return f.node.data
+}
+
 func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,12 +60,13 @@ func (f *overlayFile) Read(p []byte) (int, pythonruntime.Errno) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoEISDIR
 	}
-	if f.offset >= int64(len(f.node.data)) {
+	data := f.readableDataLocked()
+	if f.offset >= int64(len(data)) {
 		f.node.mu.Unlock()
 		return 0, pythonruntime.ErrnoSuccess
 	}
 	start := f.offset
-	n := copy(p, f.node.data[f.offset:])
+	n := copy(p, data[f.offset:])
 	f.offset += int64(n)
 	f.node.mu.Unlock()
 
@@ -126,7 +136,7 @@ func (f *overlayFile) SeekGuest(offset int64, whence int) (int64, pythonruntime.
 		base = f.offset
 	case io.SeekEnd:
 		f.node.mu.Lock()
-		base = int64(len(f.node.data))
+		base = int64(len(f.readableDataLocked()))
 		f.node.mu.Unlock()
 	default:
 		return 0, pythonruntime.ErrnoEINVAL

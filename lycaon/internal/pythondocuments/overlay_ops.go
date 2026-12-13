@@ -247,7 +247,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
 				existing.openReadHandles++
-				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readSnapshot: existing.data, hasReadSnapshot: true}, pythonruntime.ErrnoSuccess
 			}
 		}
 		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
@@ -255,7 +255,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			roNode.openReadHandles = 1
 			a.readObjects[k] = roNode
 		}
-		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame}, pythonruntime.ErrnoSuccess
+		return &overlayFile{adapter: a, node: roNode, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readSnapshot: roNode.data, hasReadSnapshot: true}, pythonruntime.ErrnoSuccess
 	}
 	var data []byte
 	if req.Flags&pythonruntime.OpenTruncate == 0 {
