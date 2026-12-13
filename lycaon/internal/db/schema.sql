@@ -5253,6 +5253,20 @@ CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;
 
+CREATE TABLE watch_run_workers (
+    job_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX idx_watch_run_workers_run_fk ON watch_run_workers(run_id);
+
+CREATE TABLE watch_run_invocations (
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tool_call_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_watch_run_invocations_run_fk ON watch_run_invocations(run_id);
+
 CREATE TABLE standing_watch_chat_provenance (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

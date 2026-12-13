@@ -2466,6 +2466,17 @@ type WatchRegistrations struct {
 	EndedAt              sql.NullString `json:"ended_at"`
 }
 
+type WatchRunInvocations struct {
+	SessionID  string `json:"session_id"`
+	ToolCallID string `json:"tool_call_id"`
+	RunID      string `json:"run_id"`
+}
+
+type WatchRunWorkers struct {
+	JobID string `json:"job_id"`
+	RunID string `json:"run_id"`
+}
+
 type WatchRuns struct {
 	RunID               string         `json:"run_id"`
 	WatchID             string         `json:"watch_id"`
