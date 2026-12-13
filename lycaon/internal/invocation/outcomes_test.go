@@ -55,11 +55,13 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 
 	// Two distinct calls with identical parameters remain distinct.
 	args := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h1", "cursor": "0"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-1", "call-1", "recall", 1, args)
 	r1, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", Args: args, Contract: contract,
 	})
 	testutil.FailErr(t, "begin r1", err)
+	seedAssistantToolCall(t, db, "s1", "asst-2", "call-2", "recall", 2, args)
 	r2, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-2", ToolCallID: "call-2", ToolName: "recall", Args: args, Contract: contract,
@@ -116,7 +118,7 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 
 	// Held completion separate from pending acknowledgment.
 	heldArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-h"}}}
-	seedAssistantToolCall(t, db, "s1", "asst-h", "call-h", "recall", 1, heldArgs)
+	seedAssistantToolCall(t, db, "s1", "asst-h", "call-h", "recall", 3, heldArgs)
 	rHeld, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-h", ToolCallID: "call-h", ToolName: "recall", Args: heldArgs, Contract: contract,
@@ -238,10 +240,12 @@ func TestOutcomeStoreConcurrencyStorageFailureRetentionAndOrphanCleanup(t *testi
 	}
 
 	// 1. Concurrent duplicate RunOnce serializes and executes callback exactly once.
+	concArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "p1"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-c", "call-c", "recall", 1, concArgs)
 	rConc, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-c", ToolCallID: "call-c", ToolName: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "p1"}}}, Contract: contract,
+		Args: concArgs, Contract: contract,
 	})
 	testutil.FailErr(t, "begin rConc", err)
 	tupleConc := invocation.OutcomeTuple{
@@ -283,10 +287,12 @@ func TestOutcomeStoreConcurrencyStorageFailureRetentionAndOrphanCleanup(t *testi
 	}
 
 	// 2. Storage failure after consumption (> maxRecordBytes) fails closed and never re-dispatches.
+	failArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "hf", "cursor": "0"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-f", "call-f", "recall", 2, failArgs)
 	rFail, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-f", ToolCallID: "call-f", ToolName: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "hf", "cursor": "0"}}}, Contract: contract,
+		Args: failArgs, Contract: contract,
 	})
 	testutil.FailErr(t, "begin rFail", err)
 	tupleFail := invocation.OutcomeTuple{
@@ -311,10 +317,12 @@ func TestOutcomeStoreConcurrencyStorageFailureRetentionAndOrphanCleanup(t *testi
 
 	// 3. Bounded retention prunes oldest rows + session deletion cascades & CleanupOrphanBlobs reclaims blobs.
 	for i, name := range []string{"call-p1", "call-p2", "call-p3"} {
+		pArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": name, "cursor": "0"}}}
+		seedAssistantToolCall(t, db, "s1", "asst-"+name, name, "recall", 10+i, pArgs)
 		r, bErr := recorder.Begin(ctx, invocation.Start{
 			ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 			AssistantMessageID: "asst-" + name, ToolCallID: name, ToolName: "recall",
-			Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": name, "cursor": "0"}}}, Contract: contract,
+			Args: pArgs, Contract: contract,
 		})
 		testutil.FailErr(t, "begin "+name, bErr)
 		payload := make([]byte, 48)
@@ -353,10 +361,12 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	sameBody := []byte(`{"record":{"view":"job.output","data":{"chunks":["shared-digest-body"]}}}`)
 
 	// Seed and delete an initial row with the same digest so the blob exists with 0 refs.
+	r0Args := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h0", "cursor": "0"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-0", "call-0", "recall", 1, r0Args)
 	r0, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-0", ToolCallID: "call-0", ToolName: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h0", "cursor": "0"}}}, Contract: contract,
+		Args: r0Args, Contract: contract,
 	})
 	testutil.FailErr(t, "begin r0", err)
 	tuple0 := invocation.OutcomeTuple{
@@ -372,7 +382,7 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 
 	// Interleave same-digest publication (paused before commit) with CleanupOrphanBlobs.
 	r1Args := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h1", "cursor": "0"}}}
-	seedAssistantToolCall(t, db, "s1", "asst-1", "call-1", "recall", 1, r1Args)
+	seedAssistantToolCall(t, db, "s1", "asst-1", "call-1", "recall", 2, r1Args)
 	r1, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall",
