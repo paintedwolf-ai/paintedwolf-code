@@ -67,7 +67,6 @@ type PendingCompactionEnrichment struct {
 	Continuation      *messageview.Continuation
 	TokensBefore      int
 	TokensAfter       int
-	CreatedAt         time.Time
 	// Corrupt reports that a durable staged row exists but its stored
 	// projection payload is malformed, incompatible, or damaged and must be
 	// discarded transactionally by CAS before reuse.
@@ -252,9 +251,6 @@ func getPendingCompactionEnrichment(ctx context.Context, core *sqlCore, sessionI
 		SourceSeq:         row.SourceSeq,
 		TokensBefore:      int(row.TokensBefore),
 		TokensAfter:       int(row.TokensAfter),
-	}
-	if t, perr := db.ParseTime(row.CreatedAt); perr == nil {
-		out.CreatedAt = t
 	}
 	projection, valid := decodePendingProjection(row.ViewJson)
 	if !valid {

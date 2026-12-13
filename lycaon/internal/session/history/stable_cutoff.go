@@ -186,13 +186,9 @@ func denseCanonicalOrdinals(rows []api.Message, from int) bool {
 	return prev > 0
 }
 
-// selectCutoff keeps a held ordinal while the rows from it fit, and otherwise
-// advances; it never recomputes a minimal cutoff per request.
-func selectCutoff(rows []api.Message, alloc workingSetAllocation, held int64) (int, bool) {
-	start, advanced, _ := selectCutoffWithDimension(rows, alloc, held)
-	return start, advanced
-}
-
+// selectCutoffWithDimension keeps a held ordinal while the rows from it fit,
+// and otherwise advances and reports the limiting dimension; it never
+// recomputes a minimal cutoff per request.
 func selectCutoffWithDimension(rows []api.Message, alloc workingSetAllocation, held int64) (int, bool, string) {
 	feasible, dim := fittingStartWithDimension(rows, alloc)
 	if from := firstAtOrAfter(rows, held); from >= feasible && from < len(rows) {
