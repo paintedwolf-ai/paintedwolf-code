@@ -242,14 +242,13 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 		FROM watch_runs WHERE watch_id = ? AND project_id = ?`
 	args := []any{strings.TrimSpace(watchID), strings.TrimSpace(projectID)}
 	if strings.TrimSpace(afterRunID) != "" {
-		var cursorSched, cursorCreated string
-		if err := e.store.db.QueryRowContext(ctx, `SELECT scheduled_for, created_at FROM watch_runs WHERE run_id = ? AND watch_id = ?`,
-			strings.TrimSpace(afterRunID), strings.TrimSpace(watchID)).Scan(&cursorSched, &cursorCreated); err == nil {
-			query += ` AND (scheduled_for < ? OR (scheduled_for = ? AND created_at < ?) OR (scheduled_for = ? AND created_at = ? AND run_id < ?))`
-			args = append(args, cursorSched, cursorSched, cursorCreated, cursorSched, cursorCreated, strings.TrimSpace(afterRunID))
-		}
+		query += ` AND (rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id) <
+ (SELECT rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?)`
+		args = append(args, strings.TrimSpace(afterRunID), strings.TrimSpace(watchID), strings.TrimSpace(projectID))
 	}
-	query += ` ORDER BY scheduled_for DESC, created_at DESC, run_id DESC LIMIT ?`
+	// Stored timestamps are UTC RFC3339Nano. A missing fraction sorts before
+	// any nonzero fraction once the trailing zone marker has been removed.
+	query += ` ORDER BY rtrim(scheduled_for,'Z') DESC,rtrim(created_at,'Z') DESC,run_id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := e.store.db.QueryContext(ctx, query, args...)
 	if err != nil {

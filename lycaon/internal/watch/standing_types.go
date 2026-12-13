@@ -194,6 +194,7 @@ type StandingCallbacks struct {
 
 // StandingEngine manages person-owned standing watches and their run lifecycle.
 type StandingEngine struct {
+	recovering      bool
 	store           *Store
 	mu              sync.RWMutex
 	cb              StandingCallbacks

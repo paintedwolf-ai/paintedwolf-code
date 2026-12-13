@@ -17,6 +17,12 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 	if e == nil || !e.store.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil
 	}
+	e.mu.RLock()
+	recovering := e.recovering
+	e.mu.RUnlock()
+	if recovering {
+		return nil
+	}
 	projectID = strings.TrimSpace(projectID)
 	rows, err := e.store.db.QueryContext(ctx, `SELECT run_id,scheduled_for,created_at FROM watch_runs WHERE project_id=? AND status IN ('pending','queued') AND reserved_at IS NULL`, projectID)
 	if err != nil {
@@ -450,7 +456,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	} else if completedOneShot {
 		retireWatchRuntime(e.store, sw.WatchID)
 	}
-	return e.DispatchProjectRuns(ctx, run.ProjectID)
+	return dispatchStandingOrRetry(ctx, e, run.ProjectID)
 }
 
 func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessionID string) error {
@@ -511,8 +517,11 @@ func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 
 func pruneCompletedStandingWatches(ctx context.Context, s *Store, now time.Time) error {
 	cutoff := now.Add(-CompletedRetentionWindow).UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `UPDATE watch_runs SET prompt_snapshot='',gate_snapshot_json=NULL,execution_json=NULL WHERE ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z') AND (prompt_snapshot!='' OR gate_snapshot_json IS NOT NULL OR execution_json IS NOT NULL)`, cutoff); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND ended_at <= ?`, cutoff)
+		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z')`, cutoff)
 	return err
 }
 
