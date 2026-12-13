@@ -325,10 +325,10 @@ func (r *Registry) decorateProvider(snapshot *providerRegistrySnapshot, p modelc
 		limit:              limit,
 		capacity:           capacity,
 	}
-	p = &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
 	if dec := r.foregroundDecorator(); dec != nil {
 		p = dec(p)
 	}
+	p = &lifecycleProvider{limit: limit, Provider: &thinkingPolicyProvider{Provider: p, registry: r}, capacity: capacity}
 	return p
 }
 

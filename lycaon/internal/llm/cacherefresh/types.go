@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/pricing"
 )
 
 type flightContextKey struct{}
@@ -142,17 +143,19 @@ func (l Lease) IsEligible() bool {
 // policy, and lineage identity of the originating foreground dispatch, plus the
 // pinned origin-prefix proof watermarks so verification never rebaselines on loss.
 type ScopeFingerprint struct {
-	ProviderID     string
-	Model          string
-	CacheNamespace string
-	Route          string
-	Credential     string
-	Policy         string
-	Controls       string
-	Lineage        string
-	OriginBoundOrd int64
-	OriginSeq      int64
-	OriginPinned   bool
+	ProviderID      string
+	Model           string
+	CacheNamespace  string
+	Route           string
+	Credential      string
+	Policy          string
+	Controls        string
+	Lineage         string
+	ProjectID       string
+	ParentSessionID string
+	OriginBoundOrd  int64
+	OriginSeq       int64
+	OriginPinned    bool
 }
 
 // RateSpec holds known per-token nano-USD rates with separate 1h standing and
@@ -163,6 +166,9 @@ type RateSpec struct {
 	CacheReadNanoPerToken    int64
 	CacheWrite5MNanoPerToken int64
 	CacheWrite1HNanoPerToken int64
+	RateSnapshot             *pricing.Rate
+	PricingSource            string
+	PricedAsOf               time.Time
 }
 
 // SpendSettings reflects user spend-ceiling enforcement settings.

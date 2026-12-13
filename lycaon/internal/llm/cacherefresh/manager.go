@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -476,12 +477,23 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		}
 	}
 
-	// 3. Break-even check (always applies even when spend-ceiling enforcement is disabled).
-	// Next foreground savings strictly exclude already-warm standing tokens:
-	// only HistoryDeltaTokens would be rewritten at the 5m rate instead of read.
-	hitCost := int64(prefix.TotalCheckpointTokens())*prefix.Rates.CacheReadNanoPerToken +
-		int64(prefix.FramingUncachedTokens)*prefix.Rates.BaseInputNanoPerToken
-	fgSavings := int64(prefix.HistoryDeltaTokens) * (prefix.Rates.CacheWrite5MNanoPerToken - prefix.Rates.CacheReadNanoPerToken)
+	// 2b. Resolve the single authoritative admission pricing basis FIRST using
+	// inclusive checkpoint + framing token demand (for accurate tier selection)
+	// and fail closed on unavailable/unpriced live pricing.
+	admittedRate, admittedSource, admittedAsOf, pricingOK := captureAdmissionPricingBasis(m.hooks.Tracker, prefix)
+	if !pricingOK {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "pricing_unavailable"}
+	}
+
+	// 3. Whole-call break-even check using cost.ApplyRate against the admitted
+	// pricing basis (no per-token rounding). Next foreground savings strictly
+	// exclude already-warm standing tokens.
+	hitCost, fgSavings, missCost, econOK := computeAdmittedEconomics(admittedRate, prefix)
+	if !econOK {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "pricing_unavailable"}
+	}
 	if fgSavings <= 0 || cumSpend+hitCost >= fgSavings {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "break_even_exceeded"}
@@ -493,10 +505,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "screening_failed"}
 	}
 
-	// 5. Full-miss headroom reservation using separate 1h standing + 5m history rates + framing.
-	missCost := int64(prefix.StandingCheckpointTokens)*prefix.Rates.CacheWrite1HNanoPerToken +
-		int64(prefix.HistoryDeltaTokens)*prefix.Rates.CacheWrite5MNanoPerToken +
-		int64(prefix.FramingUncachedTokens)*prefix.Rates.BaseInputNanoPerToken
+	// 5. Full-miss headroom reservation using whole-call missCost from admittedRate.
 	settings, currentSpend := m.hooks.SpendSettings(sessionID)
 	if settings.EnforceCeiling && (settings.CeilingNanoUSD <= 0 || currentSpend+missCost > settings.CeilingNanoUSD) {
 		cleanupFlight(true)
@@ -581,17 +590,31 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		}
 	}
 
+	// 7b. Re-verify the admission pricing basis after admission (before BeginCall)
+	// so any pre-dispatch tariff drift or unavailability aborts with 0 sends.
+	postRate, _, _, postPricingOK := captureAdmissionPricingBasis(m.hooks.Tracker, prefix)
+	if !postPricingOK {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "pricing_unavailable"}
+	}
+	if !pricingRatesEqual(admittedRate, postRate) {
+		cleanupFlight(true)
+		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "pricing_changed_after_admission"}
+	}
+
 	// 8. Begin ledger entry before sending; fail closed if accounting cannot start.
 	callID := fmt.Sprintf("refresh-%s-%d", lease.LeaseID, m.callSeq.Add(1))
 	req.Debug.CallID = callID
 	startedAt := postAdmitNow
 	if err := m.hooks.Ledger.BeginCall(context.Background(), cost.UsageEvent{
-		ID:         callID,
-		SessionID:  sessionID,
-		ProviderID: prefix.Scope.ProviderID,
-		Model:      prefix.Scope.Model,
-		Caller:     cost.CallerCacheRefresh,
-		StartedAt:  startedAt,
+		ID:              callID,
+		SessionID:       sessionID,
+		ParentSessionID: prefix.Scope.ParentSessionID,
+		ProjectID:       prefix.Scope.ProjectID,
+		ProviderID:      prefix.Scope.ProviderID,
+		Model:           prefix.Scope.Model,
+		Caller:          cost.CallerCacheRefresh,
+		StartedAt:       startedAt,
 	}); err != nil {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "ledger_begin_failed"}
@@ -600,8 +623,9 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 	res := m.hooks.Dispatch(reqCtx, req)
 
 	// 9. Settlement ALWAYS runs on context.Background() so an accepted call
-	// never loses cost accounting on foreground cancellation.
-	actualCostNano := computeActualCostNano(res.Usage, prefix.Rates)
+	// never loses cost accounting on foreground cancellation. Price actual
+	// reported usage strictly against the admission pricing basis captured
+	// before dispatch (never re-querying live tariffs after dispatch).
 	if !res.Accepted {
 		_ = m.hooks.Ledger.VoidCall(context.Background(), callID)
 		cleanupFlight(true)
@@ -618,11 +642,27 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		return RefreshOutcome{Attempted: true, EndedForPark: true, Reason: reason, CallID: callID, Usage: res.Usage}
 	}
 
-	costCopy := actualCostNano
-	if err := m.hooks.Tracker.RecordUsage(context.Background(), cost.UsageEvent{
+	actualTokenUsage := cost.TokenUsage{
+		PromptTokens:               res.Usage.PromptTokens,
+		CompletionTokens:           res.Usage.CompletionTokens,
+		CacheReadInputTokens:       res.Usage.CacheReadInputTokens,
+		CacheCreationInputTokens:   res.Usage.CacheCreationInputTokens,
+		CacheCreation1HInputTokens: res.Usage.CacheCreation1HInputTokens,
+	}
+	settledEst := cost.ApplyRate(admittedRate, actualTokenUsage)
+	estNano, cacheSavingsNano, convErr := settledEst.NanoUSD()
+	var actualCostNano int64
+	if estNano != nil {
+		actualCostNano = *estNano
+	}
+	pricingUncertain := convErr != nil || settledEst.Unpriced || settledEst.UnpricedTokens > 0 || settledEst.RateSnapshot == nil
+
+	usageEvt := cost.UsageEvent{
 		ID:                         callID,
 		CallCount:                  1,
 		SessionID:                  sessionID,
+		ParentSessionID:            prefix.Scope.ParentSessionID,
+		ProjectID:                  prefix.Scope.ProjectID,
 		ProviderID:                 prefix.Scope.ProviderID,
 		Model:                      prefix.Scope.Model,
 		PromptTokens:               res.Usage.PromptTokens,
@@ -630,11 +670,19 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		CacheReadInputTokens:       res.Usage.CacheReadInputTokens,
 		CacheCreationInputTokens:   res.Usage.CacheCreationInputTokens,
 		CacheCreation1HInputTokens: res.Usage.CacheCreation1HInputTokens,
-		EstimatedNanoUSD:           &costCopy,
+		EstimatedNanoUSD:           estNano,
+		CacheSavingsNanoUSD:        cacheSavingsNano,
 		Caller:                     cost.CallerCacheRefresh,
 		StartedAt:                  startedAt,
 		UsageSource:                cost.UsageFromProvider,
-	}); err != nil {
+		RateSnapshot:               settledEst.RateSnapshot,
+		PricingSource:              admittedSource,
+		PricedAsOf:                 admittedAsOf,
+		UnpricedTokens:             settledEst.UnpricedTokens,
+		UnpricedCacheTokens:        settledEst.UnpricedCacheTokens,
+		Unpriced:                   settledEst.Unpriced || convErr != nil,
+	}
+	if err := m.hooks.Tracker.RecordUsage(context.Background(), usageEvt); err != nil {
 		// Honor accounting failure: preserve uncertain settlement via MarkCallUnknown
 		// and end refreshes for this park without retrying an accepted send.
 		_ = m.hooks.Ledger.MarkCallUnknown(context.Background(), callID)
@@ -644,6 +692,18 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 			Succeeded:    false,
 			EndedForPark: true,
 			Reason:       "accounting_failed",
+			CallID:       callID,
+			Usage:        res.Usage,
+			CostNanoUSD:  actualCostNano,
+		}
+	}
+	if pricingUncertain {
+		cleanupFlight(true)
+		return RefreshOutcome{
+			Attempted:    true,
+			Succeeded:    false,
+			EndedForPark: true,
+			Reason:       "pricing_uncertain",
 			CallID:       callID,
 			Usage:        res.Usage,
 			CostNanoUSD:  actualCostNano,
@@ -702,17 +762,116 @@ func (m *Manager) stillOwnsFlight(key agentKey, leaseID string, gen uint64) bool
 	return ok && !cur.disabled && cur.lease.LeaseID == leaseID && cur.inFlightGen == gen
 }
 
-func computeActualCostNano(u modelcall.TokenUsage, r RateSpec) int64 {
-	if !r.Known || !u.Reported() {
-		return 0
+func cloneFloatPtr(v *float64) *float64 {
+	if v == nil {
+		return nil
 	}
-	write1H := min(max(0, u.CacheCreation1HInputTokens), max(0, u.CacheCreationInputTokens))
-	write5M := max(0, u.CacheCreationInputTokens-write1H)
-	uncached := max(0, u.PromptTokens-u.CacheReadInputTokens-u.CacheCreationInputTokens)
-	return int64(u.CacheReadInputTokens)*r.CacheReadNanoPerToken +
-		int64(write1H)*r.CacheWrite1HNanoPerToken +
-		int64(write5M)*r.CacheWrite5MNanoPerToken +
-		int64(uncached)*r.BaseInputNanoPerToken
+	c := *v
+	return &c
+}
+
+func clonePricingRate(r pricing.Rate) pricing.Rate {
+	out := pricing.Rate{
+		InputPer1K:        cloneFloatPtr(r.InputPer1K),
+		OutputPer1K:       cloneFloatPtr(r.OutputPer1K),
+		CacheReadPer1K:    cloneFloatPtr(r.CacheReadPer1K),
+		CacheWritePer1K:   cloneFloatPtr(r.CacheWritePer1K),
+		CacheWrite1HPer1K: cloneFloatPtr(r.CacheWrite1HPer1K),
+		Currency:          r.Currency,
+	}
+	if len(r.Tiers) > 0 {
+		out.Tiers = make([]pricing.PromptTier, len(r.Tiers))
+		for i, tier := range r.Tiers {
+			out.Tiers[i] = pricing.PromptTier{
+				AboveTokens: tier.AboveTokens,
+				Rate:        clonePricingRate(tier.Rate),
+			}
+		}
+	}
+	return out
+}
+
+func floatPtrEqual(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func pricingRatesEqual(a, b pricing.Rate) bool {
+	if a.Currency != b.Currency || len(a.Tiers) != len(b.Tiers) ||
+		!floatPtrEqual(a.InputPer1K, b.InputPer1K) ||
+		!floatPtrEqual(a.OutputPer1K, b.OutputPer1K) ||
+		!floatPtrEqual(a.CacheReadPer1K, b.CacheReadPer1K) ||
+		!floatPtrEqual(a.CacheWritePer1K, b.CacheWritePer1K) ||
+		!floatPtrEqual(a.CacheWrite1HPer1K, b.CacheWrite1HPer1K) {
+		return false
+	}
+	for i := range a.Tiers {
+		ta, tb := a.Tiers[i], b.Tiers[i]
+		if ta.AboveTokens != tb.AboveTokens || !pricingRatesEqual(ta.Rate, tb.Rate) {
+			return false
+		}
+	}
+	return true
+}
+
+func computeAdmittedEconomics(rate pricing.Rate, prefix CandidatePrefix) (hitNano, fgSavingsNano, missNano int64, ok bool) {
+	totalCheckpoint := prefix.TotalCheckpointTokens()
+	demandTokens := totalCheckpoint + prefix.FramingUncachedTokens
+	if totalCheckpoint <= 0 || demandTokens <= 0 {
+		return 0, 0, 0, false
+	}
+	hitEst := cost.ApplyRate(rate, cost.TokenUsage{
+		PromptTokens:         demandTokens,
+		CacheReadInputTokens: totalCheckpoint,
+	})
+	hitPtr, _, hitErr := hitEst.NanoUSD()
+	if hitErr != nil || hitEst.Unpriced || hitEst.UnpricedTokens > 0 || hitPtr == nil {
+		return 0, 0, 0, false
+	}
+	missEst := cost.ApplyRate(rate, cost.TokenUsage{
+		PromptTokens:               demandTokens,
+		CacheCreationInputTokens:   totalCheckpoint,
+		CacheCreation1HInputTokens: prefix.StandingCheckpointTokens,
+	})
+	missPtr, _, missErr := missEst.NanoUSD()
+	if missErr != nil || missEst.Unpriced || missEst.UnpricedTokens > 0 || missPtr == nil {
+		return 0, 0, 0, false
+	}
+	// Evaluate next-foreground savings on HistoryDeltaTokens at the same
+	// selected prompt tier (admittedRate is already tier-resolved for demandTokens).
+	fgRewriteEst := cost.ApplyRate(rate, cost.TokenUsage{
+		PromptTokens:             prefix.HistoryDeltaTokens,
+		CacheCreationInputTokens: prefix.HistoryDeltaTokens,
+	})
+	fgReadEst := cost.ApplyRate(rate, cost.TokenUsage{
+		PromptTokens:         prefix.HistoryDeltaTokens,
+		CacheReadInputTokens: prefix.HistoryDeltaTokens,
+	})
+	rwPtr, _, rwErr := fgRewriteEst.NanoUSD()
+	rdPtr, _, rdErr := fgReadEst.NanoUSD()
+	if rwErr != nil || rdErr != nil || fgRewriteEst.Unpriced || fgReadEst.Unpriced || rwPtr == nil || rdPtr == nil {
+		return 0, 0, 0, false
+	}
+	return *hitPtr, *rwPtr - *rdPtr, *missPtr, true
+}
+
+func captureAdmissionPricingBasis(tracker cost.CostTracker, prefix CandidatePrefix) (pricing.Rate, string, time.Time, bool) {
+	if tracker == nil {
+		return pricing.Rate{}, "", time.Time{}, false
+	}
+	demandTokens := prefix.TotalCheckpointTokens() + prefix.FramingUncachedTokens
+	if demandTokens <= 0 {
+		return pricing.Rate{}, "", time.Time{}, false
+	}
+	est, err := tracker.Estimate(context.Background(), prefix.Scope.ProviderID, prefix.Scope.Model, cost.TokenUsage{
+		PromptTokens: demandTokens,
+	})
+	if err != nil || est.Unpriced || est.RateSnapshot == nil || !est.RateSnapshot.Valid() {
+		return pricing.Rate{}, "", time.Time{}, false
+	}
+	return clonePricingRate(*est.RateSnapshot), est.PricingSource, est.PricedAsOf, true
 }
 
 // cloneImmutableCheckpointPrefix deep-copies req through its last history

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
+	"github.com/lycaon/lycaon/internal/pricing"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -275,8 +276,21 @@ func (f *hostRefreshLedgerTracker) RecordUsage(_ context.Context, ev cost.UsageE
 	return nil
 }
 
-func (f *hostRefreshLedgerTracker) Estimate(context.Context, string, string, cost.TokenUsage) (cost.CostEstimate, error) {
-	return cost.CostEstimate{}, nil
+func (f *hostRefreshLedgerTracker) Estimate(_ context.Context, _, _ string, usage cost.TokenUsage) (cost.CostEstimate, error) {
+	in := 0.003
+	out := 0.015
+	read := 0.0003
+	w5m := 0.00375
+	w1h := 0.006
+	est := cost.ApplyRate(pricing.Rate{
+		InputPer1K:        &in,
+		OutputPer1K:       &out,
+		CacheReadPer1K:    &read,
+		CacheWritePer1K:   &w5m,
+		CacheWrite1HPer1K: &w1h,
+	}, usage)
+	est.PricingSource = "fixture"
+	return est, nil
 }
 
 func (f *hostRefreshLedgerTracker) Summary(context.Context, api.CostScope, string, string) (api.CostSummary, error) {

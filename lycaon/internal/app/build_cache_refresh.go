@@ -212,6 +212,8 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		}
 		if sess != nil {
 			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
+			scope.ProjectID = strings.TrimSpace(sess.ProjectID)
+			scope.ParentSessionID = strings.TrimSpace(sess.ParentSessionID)
 		}
 		return scope, sess, true
 	}
@@ -286,12 +288,16 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		if r.InputPer1K == nil || r.CacheReadPer1K == nil || r.CacheWritePer1K == nil || r.CacheWrite1HPer1K == nil {
 			return cacherefresh.RateSpec{}
 		}
+		rateCopy := *r
 		return cacherefresh.RateSpec{
 			Known:                    true,
 			BaseInputNanoPerToken:    int64(math.Round(*r.InputPer1K * 1e6)),
 			CacheReadNanoPerToken:    int64(math.Round(*r.CacheReadPer1K * 1e6)),
 			CacheWrite5MNanoPerToken: int64(math.Round(*r.CacheWritePer1K * 1e6)),
 			CacheWrite1HNanoPerToken: int64(math.Round(*r.CacheWrite1HPer1K * 1e6)),
+			RateSnapshot:             &rateCopy,
+			PricingSource:            est.PricingSource,
+			PricedAsOf:               est.PricedAsOf,
 		}
 	}
 
