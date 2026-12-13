@@ -78,6 +78,9 @@ func fireStandingTimer(ctx context.Context, e *StandingEngine, watchID string, n
 	if sw.State != StateEnabled || sw.Revision != reg.Lifecycle.Revision {
 		return &RevisionConflictError{WatchID: watchID, CurrentRevision: sw.Revision}
 	}
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
+		return err
+	}
 	page, err := nextTimerPage(sw, reg, now)
 	if err != nil {
 		return err
@@ -86,6 +89,9 @@ func fireStandingTimer(ctx context.Context, e *StandingEngine, watchID string, n
 		changed, snapshot, err := evaluateStandingGate(ctx, e, sw)
 		if err != nil {
 			return err
+		}
+		if snapshot == "" {
+			return nil
 		}
 		page.unchanged, page.gateSnapshot = !changed, snapshot
 	}
@@ -113,6 +119,9 @@ func commitTimerPage(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, scheduleWatch); err != nil {
+		return err
+	}
 	current, err := loadRegistrationByIDTx(ctx, tx, sw.WatchID)
 	if err != nil {
 		return err

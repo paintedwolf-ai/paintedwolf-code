@@ -12,32 +12,22 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-func (e *StandingEngine) Pause(ctx context.Context, projectID, watchID string, baseRevision int) (StandingWatch, error) {
+func (e *StandingEngine) Pause(ctx context.Context, actorPersonID, projectID, watchID string, baseRevision int) (StandingWatch, error) {
 	if e == nil || !e.store.Configured() {
 		return StandingWatch{}, fmt.Errorf("watch store is not configured")
 	}
 	projectID, watchID = strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.Get(ctx, projectID, watchID)
-	if err != nil {
-		return StandingWatch{}, err
-	}
-	if baseRevision <= 0 || current.Revision != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: current.Revision}
-	}
 	nowStr := e.store.clock.Now().UTC().Format(time.RFC3339Nano)
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return StandingWatch{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var curRev int
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&curRev); err != nil {
+	current, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, pauseWatch)
+	if err != nil {
 		return StandingWatch{}, err
 	}
-	if curRev != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: curRev}
-	}
-	nextRev := curRev + 1
+	nextRev := current.Revision + 1
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE watch_registrations SET state = 'paused', state_reason = 'person',
 		 cursors_json = json_remove(cursors_json, '$.standing:pending_change'),
@@ -69,15 +59,9 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, fmt.Errorf("watch store is not configured")
 	}
 	actorPersonID, projectID, watchID = strings.TrimSpace(actorPersonID), strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.Get(ctx, projectID, watchID)
+	current, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, projectID, watchID, baseRevision, resumeWatch)
 	if err != nil {
 		return StandingWatch{}, err
-	}
-	if current.OwnerPersonID != actorPersonID {
-		return StandingWatch{}, &NotOwnerError{WatchID: watchID}
-	}
-	if baseRevision <= 0 || current.Revision != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: current.Revision}
 	}
 	if current.Target.Kind == "existing_chat" {
 		exists, _, tErr := checkSessionTarget(ctx, e, projectID, current.Target.SessionID)
@@ -95,17 +79,13 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var curRev int
-	if err := tx.QueryRowContext(ctx, `SELECT revision FROM watch_registrations WHERE watch_id = ?`, watchID).Scan(&curRev); err != nil {
+	if _, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, resumeWatch); err != nil {
 		return StandingWatch{}, err
 	}
-	if curRev != baseRevision {
-		return StandingWatch{}, &RevisionConflictError{WatchID: watchID, CurrentRevision: curRev}
-	}
-	nextRev := curRev + 1
+	nextRev := current.Revision + 1
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE watch_registrations SET state = 'enabled', state_reason = NULL,
-		 cursors_json = json_set(cursors_json, '$.standing:last_eval', ?), revision = ?, updated_at = ? WHERE watch_id = ?`,
+		 cursors_json = json_set(cursors_json, '$.standing:last_eval', ?, '$.standing:missed', '0'), revision = ?, updated_at = ? WHERE watch_id = ?`,
 		nowStr, nextRev, nowStr, watchID); err != nil {
 		return StandingWatch{}, err
 	}
@@ -130,20 +110,20 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 	return sw, nil
 }
 
-func (e *StandingEngine) Delete(ctx context.Context, projectID, watchID string) error {
+func (e *StandingEngine) Delete(ctx context.Context, actorPersonID, projectID, watchID string, baseRevision int) error {
 	if e == nil || !e.store.Configured() {
 		return &UnknownHandleError{Handle: watchID}
 	}
 	projectID, watchID = strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.Get(ctx, projectID, watchID)
-	if err != nil {
-		return err
-	}
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	current, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, deleteWatch)
+	if err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM watch_registrations WHERE watch_id = ? AND project_id = ? AND owner_kind = 'person'`, watchID, projectID)
 	if err != nil {
 		return err

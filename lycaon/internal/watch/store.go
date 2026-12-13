@@ -138,12 +138,12 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string) {
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string, error) {
 	s.mu.RLock()
 	fn := s.authorityChecker
 	s.mu.RUnlock()
 	if fn == nil {
-		return true, ""
+		return true, "", nil
 	}
 	return fn(ctx, reg)
 }

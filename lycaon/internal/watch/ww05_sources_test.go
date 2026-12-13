@@ -971,11 +971,11 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	// Revoke grant -> Inspect and Collect redact URL + mark Restricted; next probe transitions to source_lost.
 	var revoked atomic.Bool
 	revoked.Store(true)
-	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string) {
+	store.SetAuthorityChecker(func(_ context.Context, reg Registration) (bool, string, error) {
 		if reg.WatchID == wHTTP.WatchID && revoked.Load() {
-			return false, "EGRESS_REVOKED"
+			return false, "EGRESS_REVOKED", nil
 		}
-		return true, ""
+		return true, "", nil
 	})
 	vRev, err := store.Inspect(t.Context(), owner, wHTTP.Handle)
 	testutil.FailErr(t, "inspect revoked http watch", err)

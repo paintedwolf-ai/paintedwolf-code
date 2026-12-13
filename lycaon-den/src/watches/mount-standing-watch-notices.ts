@@ -6,6 +6,7 @@ import type { NoticeStore } from "../notices/notice-store.ts";
 import { openRunningStage } from "../platform/navigation/open-running.ts";
 import {
   allPublishedProjectWatches,
+  needsPauseNotice,
   ensureProjectWatchesHydrated,
 } from "./watches-store.ts";
 
@@ -33,12 +34,7 @@ export function mountStandingWatchNotices(options: {
         seenProjects.add(projectId);
         const scope = projectScope(projectId);
 
-        const pausedWatch = view.standingWatches.find(
-          (w) =>
-            w.state === "paused" &&
-            (w.state_reason === "consecutive_failures" ||
-              w.state_reason === "target_unavailable"),
-        );
+        const pausedWatch = view.standingWatches.find(needsPauseNotice);
         const pausedIdentity = pausedWatch
           ? `${pausedWatch.watch_id}:${pausedWatch.state_reason ?? ""}:${pausedWatch.revision}`
           : undefined;

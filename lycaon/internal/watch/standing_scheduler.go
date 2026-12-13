@@ -13,22 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 )
 
-func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string) (WatchRun, error) {
+func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string, baseRevision int) (WatchRun, error) {
 	if e == nil || !e.store.Configured() {
 		return WatchRun{}, fmt.Errorf("watch store is not configured")
 	}
 	actorPersonID, projectID, watchID = strings.TrimSpace(actorPersonID), strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	sw, err := e.Get(ctx, projectID, watchID)
-	if err != nil {
-		return WatchRun{}, err
-	}
-	if sw.OwnerPersonID != actorPersonID {
-		return WatchRun{}, &NotOwnerError{WatchID: watchID}
-	}
-	if sw.State != StateEnabled && sw.State != StatePaused {
-		return WatchRun{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "state", Message: "run now requires an enabled or paused standing watch"}
-	}
-
 	now := e.store.clock.Now()
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	runID := uuid.NewString()
@@ -43,6 +32,10 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 		return WatchRun{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	sw, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, runWatch)
+	if err != nil {
+		return WatchRun{}, err
+	}
 	if activeID, hasActive, err := activeRunForWatchTx(ctx, tx, watchID); err != nil {
 		return WatchRun{}, err
 	} else if hasActive {
@@ -241,7 +234,10 @@ type persistedGateBaseline struct {
 	LedgerOrd int64             `json:"ledger_ord,omitempty"`
 }
 
-func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedStandingInput, cursors map[string]string) (map[int]map[string]string, string, error) {
+func initStandingBaselines(ctx context.Context, e *StandingEngine, actor string, in preparedStandingInput, cursors map[string]string) (map[int]map[string]string, string, error) {
+	if err := e.verifyCapture(ctx, e.store.db, actor, in); err != nil {
+		return nil, "", err
+	}
 	fakeReq := RegisterRequest{
 		Owner: Owner{Kind: OwnerPerson, ProjectID: in.ProjectID}, Conditions: in.Conditions,
 		Authority: in.Authority, Cursors: cursors, Repeat: true,
@@ -255,6 +251,9 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 	}
 	var gateBaseline string
 	if in.Gate != nil {
+		if err := e.verifyCapture(ctx, e.store.db, actor, in); err != nil {
+			return nil, "", err
+		}
 		gb, gErr := captureStandingGateBaseline(ctx, e.store, in.ProjectID, in.Authority, *in.Gate)
 		if gErr != nil {
 			return nil, "", gErr
@@ -269,7 +268,7 @@ func initStandingBaselines(ctx context.Context, e *StandingEngine, in preparedSt
 }
 
 func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string, auth Authority, gate awaitstore.Condition) (persistedGateBaseline, error) {
-	grant, ok := resolveWatchRootGrant(auth, gate.Root)
+	grant, ok := boundWatchRoot(auth, gate.Root)
 	if !ok || grant.Path == "" {
 		return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.root", Message: "gate root is unavailable"}
 	}
@@ -310,12 +309,18 @@ func evaluateStandingGate(ctx context.Context, e *StandingEngine, sw StandingWat
 	if sw.Gate == nil {
 		return true, "", nil
 	}
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
+		return false, "", err
+	}
 	var rawBase string
 	if err := e.store.db.QueryRowContext(ctx, `SELECT COALESCE(gate_baseline_json, '') FROM standing_watch_settings WHERE watch_id = ?`, sw.WatchID).Scan(&rawBase); err != nil {
 		return false, "", err
 	}
 	cur, err := captureStandingGateBaseline(ctx, e.store, sw.ProjectID, sw.Authority, *sw.Gate)
 	if err != nil {
+		return false, "", err
+	}
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
 		return false, "", err
 	}
 	curRaw, err := json.Marshal(cur)
@@ -332,7 +337,7 @@ func evaluateStandingGate(ctx context.Context, e *StandingEngine, sw StandingWat
 	if sw.Gate.Kind == "git_ref" {
 		return cur.GitState != prev.GitState, string(curRaw), nil
 	}
-	grant, ok := resolveWatchRootGrant(sw.Authority, sw.Gate.Root)
+	grant, ok := boundWatchRoot(sw.Authority, sw.Gate.Root)
 	if !ok {
 		return false, string(curRaw), nil
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -72,8 +73,8 @@ func newWatchAPITestEnv(t *testing.T) *watchAPITestEnv {
 		ModelPriceCheck: func(_ context.Context, _, modelID string) (bool, error) {
 			return strings.TrimSpace(modelID) != unpricedModel, nil
 		},
-		ProjectDefaults: func(_ context.Context, _ string) (string, string, string, watch.Authority) {
-			return "plan", "mock:gpt-test", "America/New_York", watch.Authority{}
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) {
+			return "plan", "mock:gpt-test", "America/New_York"
 		},
 		SessionTargetCheck: func(c context.Context, projID, sessID string) (bool, bool, error) {
 			sess, err := st.Sessions.Get(c, sessID)
@@ -322,7 +323,7 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 		t.Fatalf("expected enabled state, got %+v", resumed)
 	}
 
-	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", nil)
+	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", wire.StandingWatchRevisionRequest{Revision: resumed.Revision})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("run now status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -332,11 +333,11 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 		t.Fatalf("unexpected run1: %+v", run1)
 	}
 
-	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", nil)
+	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", wire.StandingWatchRevisionRequest{Revision: resumed.Revision})
 	assertErrorResponse(t, rec, http.StatusConflict, "watch_run_active")
 
 	testutil.FailErr(t, "settle run1", env.watches.Standing().SettleRun(ctx, run1.SessionID, watch.RunCompleted))
-	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", nil)
+	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", wire.StandingWatchRevisionRequest{Revision: resumed.Revision})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("second run now status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -344,7 +345,7 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 	testutil.FailErr(t, "decode run2", json.Unmarshal(rec.Body.Bytes(), &run2))
 	testutil.FailErr(t, "settle run2", env.watches.Standing().SettleRun(ctx, run2.SessionID, watch.RunCompleted))
 
-	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", nil)
+	rec = env.doJSON(t, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/run", wire.StandingWatchRevisionRequest{Revision: resumed.Revision})
 	assertErrorResponse(t, rec, http.StatusConflict, "watch_daily_cap_reached")
 
 	rec = env.doJSON(t, http.MethodGet, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"/runs?limit=1", nil)
@@ -373,7 +374,7 @@ func TestStandingWatchLifecycleRunsAndProvenance(t *testing.T) {
 		t.Fatalf("expected live standing watch provenance on session, got %+v", runSess.UI)
 	}
 
-	rec = env.doJSON(t, http.MethodDelete, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID, nil)
+	rec = env.doJSON(t, http.MethodDelete, "/v1/projects/"+proj.ID+"/watches/"+created.WatchID+"?revision="+strconv.Itoa(resumed.Revision), nil)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete standing watch status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -411,7 +412,7 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 		forbKeep, httptest.NewRequestWithContext(guestCtx, http.MethodPost, "/v1/sessions/"+sess.ID+"/watches/watch-1/keep", strings.NewReader("{}")))
 	assertErrorResponse(t, forbKeep, http.StatusForbidden, "forbidden")
 
-	// Non-owner members cannot edit, resume, or run now, yet may pause and take over when disabled.
+	// Current ownership is required even when an outer route accepted the caller.
 	sw, err := env.watches.Standing().Create(ctx, env.owner.ID, watch.StandingWatchInput{
 		ProjectID:  proj.ID,
 		Name:       "Owner-guarded watch",
@@ -444,16 +445,16 @@ func TestWatchAuthorizationAndDisabledTakeover(t *testing.T) {
 		Revision: sw.Revision, Prompt: &newPrompt,
 	}), http.StatusForbidden, "watch_not_owner")
 
-	assertErrorResponse(t, invoke(otherCtx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/run", nil),
+	assertErrorResponse(t, invoke(otherCtx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/run", wire.StandingWatchRevisionRequest{Revision: sw.Revision}),
 		http.StatusForbidden, "watch_not_owner")
 
-	// Another member CAN pause.
-	pauseRec := invoke(otherCtx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/pause", wire.StandingWatchRevisionRequest{Revision: sw.Revision})
+	assertErrorResponse(t, invoke(otherCtx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/pause", wire.StandingWatchRevisionRequest{Revision: sw.Revision}), http.StatusForbidden, "watch_not_owner")
+	pauseRec := invoke(ctx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/pause", wire.StandingWatchRevisionRequest{Revision: sw.Revision})
 	if pauseRec.Code != http.StatusOK {
-		t.Fatalf("member pause status=%d body=%s", pauseRec.Code, pauseRec.Body.String())
+		t.Fatalf("owner pause status=%d body=%s", pauseRec.Code, pauseRec.Body.String())
 	}
 	var paused wire.StandingWatch
-	testutil.FailErr(t, "decode member pause", json.Unmarshal(pauseRec.Body.Bytes(), &paused))
+	testutil.FailErr(t, "decode owner pause", json.Unmarshal(pauseRec.Body.Bytes(), &paused))
 
 	// Non-owner cannot resume.
 	assertErrorResponse(t, invoke(otherCtx, http.MethodPost, "/v1/projects/"+proj.ID+"/watches/"+sw.WatchID+"/resume", wire.StandingWatchRevisionRequest{Revision: paused.Revision}),

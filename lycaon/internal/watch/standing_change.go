@@ -39,11 +39,17 @@ func flushPendingStandingChange(ctx context.Context, e *StandingEngine, watchID 
 
 // A nil observation flushes the current payload under the same lock as its removal.
 func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWatch, observation *coalescedStandingChange, cursors map[string]string, now time.Time) (bool, error) {
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
+		return false, err
+	}
 	tx, err := e.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, scheduleWatch); err != nil {
+		return false, err
+	}
 	reg, err := loadRegistrationByIDTx(ctx, tx, sw.WatchID)
 	if err != nil {
 		return false, err

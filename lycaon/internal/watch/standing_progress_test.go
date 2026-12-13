@@ -132,7 +132,7 @@ func TestWW07StalePageAndFractionalAlternatives(t *testing.T) {
 	if len(runs) != 2 || runs[0].RunKey == runs[1].RunKey || !runs[0].ScheduledFor.Equal(b) || !runs[1].ScheduledFor.Equal(a) {
 		t.Fatalf("fractional outcomes=%v", runs)
 	}
-	_, err = h.engine.Pause(ctx, sw.ProjectID, sw.WatchID, sw.Revision)
+	_, err = h.engine.Pause(ctx, h.ownerID, sw.ProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "invalidate page", err)
 	var conflict *RevisionConflictError
 	if err := commitTimerPage(ctx, h.engine, sw, reg, page, b); !errors.As(err, &conflict) {
@@ -335,14 +335,11 @@ func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
 	ctx := t.Context()
 	h := newWW07StandingHarness(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	sw := createProgressWatch(t, h, "Dispatch retry", nil)
-	cb := h.engine.callbacks()
-	check := cb.PersonAccessCheck
-	fault := errors.New("unavailable")
-	cb.PersonAccessCheck = func(context.Context, string, string) (bool, error) { return false, fault }
-	h.engine.SetCallbacks(cb)
+	_, err := h.db.ExecContext(ctx, `CREATE TRIGGER fail_dispatch BEFORE UPDATE OF status ON watch_runs WHEN NEW.status='running' BEGIN SELECT RAISE(ABORT,'injected'); END`)
+	testutil.FailErr(t, "inject dispatch failure", err)
 	first := h.clock.Advance(15 * time.Minute)
 	for _, delay := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
-		if err := h.store.AdvanceDue(ctx); !errors.Is(err, fault) {
+		if err := h.store.AdvanceDue(ctx); err == nil {
 			t.Fatalf("expected dispatch failure, got %v", err)
 		}
 		next, ok := h.store.heap.Peek()
@@ -351,8 +348,8 @@ func TestWW07DispatchRetryIsIndependentOfTimer(t *testing.T) {
 		}
 		h.clock.Advance(delay)
 	}
-	cb.PersonAccessCheck = check
-	h.engine.SetCallbacks(cb)
+	_, err = h.db.ExecContext(ctx, "DROP TRIGGER fail_dispatch")
+	testutil.FailErr(t, "restore writes", err)
 	testutil.FailErr(t, "restore dispatch", h.store.AdvanceDue(ctx))
 	next, ok := h.store.heap.Peek()
 	if !ok || next.Key.ID != standingTimerPrefix+sw.WatchID || !next.DueAt.Equal(first.Add(15*time.Minute)) || len(h.dispatched) != 1 {

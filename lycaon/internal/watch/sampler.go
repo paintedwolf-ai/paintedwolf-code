@@ -92,7 +92,7 @@ func buildAuthorityDomain(owner Owner, auth Authority) string {
 	if rootSess == "" {
 		rootSess = strings.TrimSpace(owner.SessionID)
 	}
-	return fmt.Sprintf("proj=%s|root=%s|ws=%s|lb=%t|ports=%s",
+	return fmt.Sprintf("job=%s|proj=%s|root=%s|ws=%s|lb=%t|ports=%s", owner.WorkerJobID,
 		strings.TrimSpace(owner.ProjectID),
 		rootSess,
 		strings.TrimSpace(auth.WorkspaceID),
@@ -126,7 +126,7 @@ func buildProbeKey(owner Owner, auth Authority, cond awaitstore.Condition) (Prob
 		target := fmt.Sprintf("%s:%d", host, cond.Port)
 		return ProbeKey{AuthorityDomain: domain, Kind: "port_ready", Target: target}, true
 	case "file_change":
-		grant, ok := resolveWatchRootGrant(auth, cond.Root)
+		grant, ok := boundWatchRoot(auth, cond.Root)
 		if !ok || grant.Path == "" {
 			return ProbeKey{}, false
 		}
@@ -134,7 +134,7 @@ func buildProbeKey(owner Owner, auth Authority, cond awaitstore.Condition) (Prob
 		target := fmt.Sprintf("%s|%s|%s", cond.Root, cond.Path, cond.Glob)
 		return ProbeKey{AuthorityDomain: fDomain, Kind: "file_change", Target: target}, true
 	case "git_ref":
-		grant, ok := resolveWatchRootGrant(auth, cond.Root)
+		grant, ok := boundWatchRoot(auth, cond.Root)
 		if !ok || grant.Path == "" {
 			return ProbeKey{}, false
 		}
@@ -263,6 +263,20 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 		return nil
 	}
 
+	var failures []error
+	eligible := selected[:0]
+	eligibleEntries := entries[:0]
+	for i, grp := range selected {
+		if err := filterProbeSubscribers(ctx, s, grp); err != nil {
+			failures = append(failures, s.retryDeadline(ctx, entries[i], err))
+			continue
+		}
+		if len(grp.subscribers) > 0 {
+			eligible = append(eligible, grp)
+			eligibleEntries = append(eligibleEntries, entries[i])
+		}
+	}
+	selected = eligible
 	type resultItem struct {
 		grp *probeGroup
 		out probeOutcome
@@ -278,10 +292,9 @@ func stepSamplerRoundRobin(s *Store, ctx context.Context, now time.Time, due []D
 	}
 	wg.Wait()
 
-	var failures []error
 	for i, item := range results {
 		if err := applyProbeGroupResult(s, ctx, item.grp, item.out, now); err != nil {
-			failures = append(failures, s.retryDeadline(ctx, entries[i], err))
+			failures = append(failures, s.retryDeadline(ctx, eligibleEntries[i], err))
 		}
 	}
 	return errors.Join(failures...)
@@ -374,11 +387,13 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	if allowed, reason := checkWatchAuthority(s, ctx, reg); !allowed {
-		return true, revokeWatchAuthority(s, ctx, reg, cond.Kind, reason)
+	if allowed, _, err := checkWatchAuthority(s, ctx, reg); err != nil {
+		return false, err
+	} else if !allowed {
+		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
 	if out.Denied {
-		return true, revokeWatchAuthority(s, ctx, reg, cond.Kind, out.Code)
+		return true, s.MarkSourceLost(ctx, reg.WatchID)
 	}
 	// Unknown or inaccessible probe state neither proves readiness nor re-arms a level predicate.
 	if !out.Known {
@@ -430,26 +445,6 @@ func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) 
 		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
 		"$."+key, val, nowStr, watchID)
 	return err
-}
-
-func revokeWatchAuthority(s *Store, ctx context.Context, reg Registration, sourceKind, code string) error {
-	ref := "restricted:" + reg.WatchID
-	if code == "" {
-		code = "AUTHORITY_REVOKED"
-	}
-	_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:   sourceKind,
-		OccurrenceID: fmt.Sprintf("revoked:%s:%s", sourceKind, reg.WatchID),
-		Outcome:      "revoked",
-		RetainedRef:  ref,
-		Restricted:   true,
-		Evidence: map[string]any{
-			"kind":   sourceKind,
-			"code":   code,
-			"status": "revoked",
-		},
-	}, nil)
-	return s.MarkSourceLost(ctx, reg.WatchID)
 }
 
 func executeReadinessProbe(ctx context.Context, grp *probeGroup) probeOutcome {

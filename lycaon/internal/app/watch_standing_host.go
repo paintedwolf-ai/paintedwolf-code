@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -94,14 +94,11 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 		ModelPriceCheck: func(ctx context.Context, projectID, modelID string) (bool, error) {
 			return standingModelPriceCheck(b, ctx, projectID, modelID)
 		},
-		PersonAccessCheck: func(ctx context.Context, projectID, personID string) (bool, error) {
-			return standingPersonAccessCheck(b, ctx, projectID, personID)
-		},
 		SessionTargetCheck: func(ctx context.Context, projectID, sessionID string) (bool, bool, error) {
 			return standingSessionTargetCheck(b, ctx, projectID, sessionID)
 		},
-		ProjectDefaults: func(ctx context.Context, projectID string) (string, string, string, watch.Authority) {
-			return standingProjectDefaults(b, ctx, projectID)
+		ProjectDefaults: func(_ context.Context, roots []string) (string, string, string) {
+			return standingProjectDefaults(b, roots)
 		},
 		RunDispatcher: func(ctx context.Context, sw watch.StandingWatch, run watch.WatchRun, promptText string) (watch.StandingRunDispatchOutcome, error) {
 			return dispatchStandingWatchRun(b, ctx, &wg, engine, tracker, sw, run, promptText)
@@ -220,22 +217,6 @@ func splitProviderModelID(modelID string) (string, string) {
 	return "", strings.TrimSpace(modelID)
 }
 
-func standingPersonAccessCheck(b *serveBuilder, ctx context.Context, _, personID string) (bool, error) {
-	if b.storage.Database == nil || strings.TrimSpace(personID) == "" {
-		return false, nil
-	}
-	var role string
-	err := b.storage.Database.QueryRowContext(ctx,
-		`SELECT role FROM people WHERE id = ?`, strings.TrimSpace(personID)).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return role == string(api.PersonRoleOwner), nil
-}
-
 func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID, sessionID string) (bool, bool, error) {
 	if b.storage.Sessions == nil || b.storage.Sessions.Sessions == nil {
 		return false, false, nil
@@ -251,15 +232,15 @@ func standingSessionTargetCheck(b *serveBuilder, ctx context.Context, projectID,
 	return false, false, nil
 }
 
-func standingProjectDefaults(b *serveBuilder, ctx context.Context, projectID string) (string, string, string, watch.Authority) {
+func standingProjectDefaults(b *serveBuilder, roots []string) (string, string, string) {
 	tz := time.Local.String()
 	if tz == "" || strings.EqualFold(tz, "Local") {
 		tz = "UTC"
 	}
-	auth := loadStandingProjectAuthority(b, ctx, projectID)
+
 	modelID := ""
-	if b.providers.Service != nil && len(auth.RootPaths) > 0 {
-		if policy, err := b.providers.Service.Policy.GetForProjectRoots(auth.RootPaths); err == nil {
+	if b.providers.Service != nil && len(roots) > 0 {
+		if policy, err := b.providers.Service.Policy.GetForProjectRoots(roots); err == nil {
 			if policy.Coordinator.ProviderID != "" && policy.Coordinator.Model != "" {
 				modelID = policy.Coordinator.ProviderID + ":" + policy.Coordinator.Model
 			} else if policy.Coordinator.Model != "" {
@@ -267,39 +248,7 @@ func standingProjectDefaults(b *serveBuilder, ctx context.Context, projectID str
 			}
 		}
 	}
-	return "default", modelID, tz, auth
-}
-
-func loadStandingProjectAuthority(b *serveBuilder, ctx context.Context, projectID string) watch.Authority {
-	if b.storage.Database == nil {
-		return watch.Authority{}
-	}
-	rows, err := b.storage.Database.QueryContext(ctx,
-		`SELECT id, label, path FROM project_roots WHERE project_id = ? AND kind != 'outside' ORDER BY is_primary DESC, added_at ASC`,
-		strings.TrimSpace(projectID))
-	if err != nil {
-		return watch.Authority{}
-	}
-	defer func() { _ = rows.Close() }()
-	var auth watch.Authority
-	for rows.Next() {
-		var id, label, p string
-		if rows.Scan(&id, &label, &p) == nil {
-			clean := strings.TrimPrefix(strings.TrimSpace(label), "@")
-			if clean == "" {
-				clean = id
-			}
-			if auth.ProjectDir == "" {
-				auth.ProjectDir = p
-			}
-			auth.RootPaths = append(auth.RootPaths, p)
-			auth.Roots = append(auth.Roots, watch.WatchRootGrant{Label: clean, RootID: id, Path: p})
-		}
-	}
-	if rows.Err() != nil {
-		return watch.Authority{}
-	}
-	return auth
+	return "default", modelID, tz
 }
 
 func dispatchStandingWatchRun(
