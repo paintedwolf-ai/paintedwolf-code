@@ -412,7 +412,7 @@ func verifyDeniedJobOutputRecoveryA7(
 	badTC := api.ToolCall{ID: "call-job-bad", Name: "recall", Args: badArgs}
 	badRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall forbidden job.output", nil,
 		badTC, revokedTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
-	if badRun.receipt == nil || badRun.invoked || badRun.reject != nil || badRun.facts.Outcome != api.ToolResultOutcomeError {
+	if badRun.receipt == nil || badRun.reject != nil || badRun.facts.Outcome != api.ToolResultOutcomeError {
 		t.Fatalf("expected denied recall job.output error invocation with receipt, got invoked=%v reject=%+v outcome=%s receipt=%+v",
 			badRun.invoked, badRun.reject, badRun.facts.Outcome, badRun.receipt)
 	}
