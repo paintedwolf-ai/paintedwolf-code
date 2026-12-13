@@ -13,6 +13,81 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func TestPrefixRevisionCompactionContinuityOnUnchangedRescreenAndChangedRedaction(t *testing.T) {
+	database := testdbfixture.Open(t, "prefix-compaction-continuity.db")
+	st := NewSQL(database)
+	ctx := context.Background()
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	testutil.FailErr(t, "append origin msgs", st.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "m1", Role: api.MessageRoleUser, Content: "clean prompt", CreatedAt: time.Now().UTC()},
+		api.Message{ID: "m2", Role: api.MessageRoleAssistant, Content: "clean reply", CreatedAt: time.Now().UTC()},
+	))
+	rows, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read origin msgs", err)
+	coveredOrd := rows[1].Ord
+	coveredID := rows[1].ID
+	sourceSeq := rows[1].Seq
+
+	// Publish valid compaction coverage over [m1, m2].
+	view := CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: coveredOrd,
+		CoveredThroughID:  coveredID,
+		SourceSeq:         sourceSeq,
+	}
+	testutil.FailErr(t, "publish compaction view", st.Compaction.PutCompactionView(ctx, sess.ID, view))
+	current, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	testutil.FailErr(t, "check initial compaction continuity", err)
+	if !current {
+		t.Fatal("expected initial compaction view to be current")
+	}
+
+	initial, err := st.Transcript.PrefixRevision(ctx, sess.ID, PrefixRevisionQuery{BoundOrd: coveredOrd})
+	testutil.FailErr(t, "initial prefix revision", err)
+	verifyQ := PrefixRevisionQuery{
+		BoundOrd:    initial.BoundOrd,
+		SinceSeq:    initial.CaptureSeq,
+		VerifySince: true,
+	}
+
+	// Case A: Unchanged rescreen (StampMessageScreenGeneration without content change)
+	// MUST retain compaction continuity (CompactionViewCurrent == true) and MUST NOT
+	// advance messages.seq or mark transcript content mutated.
+	testutil.FailErr(t, "unchanged rescreen stamp", st.Transcript.StampMessageScreenGeneration(ctx, sess.ID, "m1", 2))
+	stillCurrent, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	testutil.FailErr(t, "check compaction continuity after unchanged rescreen", err)
+	if !stillCurrent {
+		t.Fatal("unchanged StampMessageScreenGeneration must retain compaction continuity")
+	}
+	afterStamp, err := st.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
+	testutil.FailErr(t, "verify prefix revision after unchanged rescreen", err)
+	if !afterStamp.PrefixPresent || afterStamp.OriginMutated {
+		t.Fatalf("unchanged rescreen must not mark transcript content mutated: got %+v", afterStamp)
+	}
+
+	// Case B: Changed redaction (ReplaceScreenedMessage) MUST invalidate BOTH the
+	// affected origin prefix (OriginMutated == true) AND the stale compaction view.
+	_, err = st.Transcript.ReplaceScreenedMessage(ctx, sess.ID, "m1", api.Message{
+		ID:      "m1",
+		Role:    api.MessageRoleUser,
+		Content: "[REDACTED]",
+	})
+	testutil.FailErr(t, "changed redaction via ReplaceScreenedMessage", err)
+	afterRedactCurrent, err := st.Compaction.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	testutil.FailErr(t, "check compaction continuity after changed redaction", err)
+	if afterRedactCurrent {
+		t.Fatal("changed redaction via ReplaceScreenedMessage must invalidate stale compaction view")
+	}
+	afterRedactProof, err := st.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
+	testutil.FailErr(t, "verify prefix revision after changed redaction", err)
+	if !afterRedactProof.OriginMutated {
+		t.Fatalf("changed redaction via ReplaceScreenedMessage must set OriginMutated=true, got %+v", afterRedactProof)
+	}
+}
+
 func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing.T) {
 	database := testdbfixture.Open(t, "prefix-revision.db")
 	st1 := NewSQL(database)
@@ -27,10 +102,6 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		api.Message{ID: "m1", Role: api.MessageRoleUser, Content: "u1", CreatedAt: time.Now().UTC()},
 		api.Message{ID: "m2", Role: api.MessageRoleAssistant, Content: "a1", CreatedAt: time.Now().UTC()},
 	))
-	// Stamp m1 at screen gen 1 and m2 at screen gen 5 so session-wide MAX(secret_screen_generation) == 5.
-	testutil.FailErr(t, "stamp m1 gen 1", st1.Transcript.StampMessageScreenGeneration(ctx, sess.ID, "m1", 1))
-	testutil.FailErr(t, "stamp m2 gen 5", st1.Transcript.StampMessageScreenGeneration(ctx, sess.ID, "m2", 5))
-
 	msgs, err := st1.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "get origin msgs", err)
 	boundOrd := msgs[1].Ord
@@ -38,14 +109,13 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 	// Capture initial proof on st1.
 	initial, err := st1.Transcript.PrefixRevision(ctx, sess.ID, PrefixRevisionQuery{BoundOrd: boundOrd})
 	testutil.FailErr(t, "initial prefix revision", err)
-	if !initial.PrefixPresent || initial.OriginMutated || initial.BoundOrd != boundOrd || initial.MinOrd != msgs[0].Ord || initial.CaptureScreenG != 5 {
+	if !initial.PrefixPresent || initial.OriginMutated || initial.BoundOrd != boundOrd || initial.MinOrd != msgs[0].Ord {
 		t.Fatalf("unexpected initial proof: %+v", initial)
 	}
 	verifyQ := PrefixRevisionQuery{
-		BoundOrd:       initial.BoundOrd,
-		SinceSeq:       initial.CaptureSeq,
-		SinceScreenGen: initial.CaptureScreenG,
-		VerifySince:    true,
+		BoundOrd:    initial.BoundOrd,
+		SinceSeq:    initial.CaptureSeq,
+		VerifySince: true,
 	}
 
 	// 1. Authorized suffix append + later-row PatchLiveProjection (ord > boundOrd) on st2
@@ -66,45 +136,26 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		t.Fatalf("later-row append/patch must not invalidate origin prefix: got %+v want digest %q", afterLaterPatch, initial.BoundRowDigest)
 	}
 
-	// 2. Lower-generation screen change on an earlier origin row (m1: gen 1 -> gen 2,
-	// still below session-wide MAX gen 5) MUST NOT be masked by MAX(secret_screen_generation)!
-	testutil.FailErr(t, "stamp m1 gen 2 (< max 5) on st2", st2.Transcript.StampMessageScreenGeneration(ctx, sess.ID, "m1", 2))
-	afterLowerScg, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
-	testutil.FailErr(t, "verify after lower-gen screen stamp", err)
-	if !afterLowerScg.OriginMutated {
-		t.Fatalf("lower-generation screen stamp on earlier origin row must set OriginMutated=true, got %+v", afterLowerScg)
-	}
-
-	// Re-baseline after screen stamp to test cross-core PatchLiveProjection independently.
-	rebased, err := st1.Transcript.PrefixRevision(ctx, sess.ID, PrefixRevisionQuery{BoundOrd: boundOrd})
-	testutil.FailErr(t, "rebased proof", err)
-	verifyRebased := PrefixRevisionQuery{
-		BoundOrd:       rebased.BoundOrd,
-		SinceSeq:       rebased.CaptureSeq,
-		SinceScreenGen: rebased.CaptureScreenG,
-		VerifySince:    true,
-	}
-
-	// 3. PatchLiveProjection on an ORIGIN row (m1, ord < boundOrd) via independent st2
+	// 2. PatchLiveProjection on an ORIGIN row (m1, ord < boundOrd) via independent st2
 	// (with NO active compaction view) MUST be immediately visible to st1!
 	testutil.FailErr(t, "patch origin row on st2", st2.Transcript.PatchLiveProjection(ctx, sess.ID, "m1", "PATCHED_ORIGIN", nil))
-	afterOriginPatch, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyRebased)
+	afterOriginPatch, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
 	testutil.FailErr(t, "verify after cross-core origin PatchLiveProjection", err)
 	if !afterOriginPatch.OriginMutated {
 		t.Fatalf("cross-core PatchLiveProjection on origin row must set OriginMutated=true, got %+v", afterOriginPatch)
 	}
 
-	// 4. Gapped ordinals: deleting boundOrd (m2) while higher ord (m3-live) still exists
+	// 3. Gapped ordinals: deleting boundOrd (m2) while higher ord (m3-live) still exists
 	// MUST set PrefixPresent=false (checking maxOrd >= boundOrd alone would miss this!).
 	_, err = database.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND id = ?`, sess.ID, "m2")
 	testutil.FailErr(t, "delete boundOrd creating gap", err)
-	afterGap, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyRebased)
+	afterGap, err := st1.Transcript.PrefixRevision(ctx, sess.ID, verifyQ)
 	testutil.FailErr(t, "verify after gapped deletion", err)
 	if afterGap.PrefixPresent {
 		t.Fatalf("deleting boundOrd with higher ord present must set PrefixPresent=false, got %+v", afterGap)
 	}
 
-	// 5. Many later appends: append 64 suffix rows (> maxBoundedSuffixRows=16) after SinceSeq
+	// 4. Many later appends: append 64 suffix rows (> maxBoundedSuffixRows=16) after SinceSeq
 	// and verify PrefixRevision bounds work to <=16 rows and fails closed (OriginMutated=true).
 	sessMany, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create many-appends session", err)
@@ -120,17 +171,16 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 	}
 	testutil.FailErr(t, "append 64 suffix rows", st1.Transcript.AppendMessages(ctx, sessMany.ID, suffix...))
 	afterMany, err := st1.Transcript.PrefixRevision(ctx, sessMany.ID, PrefixRevisionQuery{
-		BoundOrd:       manyInit.BoundOrd,
-		SinceSeq:       manyInit.CaptureSeq,
-		SinceScreenGen: manyInit.CaptureScreenG,
-		VerifySince:    true,
+		BoundOrd:    manyInit.BoundOrd,
+		SinceSeq:    manyInit.CaptureSeq,
+		VerifySince: true,
 	})
 	testutil.FailErr(t, "verify after many later appends", err)
 	if !afterMany.OriginMutated {
 		t.Fatalf("expected bounded scan cap to fail closed (OriginMutated=true) after 64 later appends, got %+v", afterMany)
 	}
 
-	// 6. Verify EXPLAIN QUERY PLAN on actual production schema with NONZERO parameters
+	// 5. Verify EXPLAIN QUERY PLAN on actual production schema with NONZERO parameters
 	// uses indexed SEARCH without SCAN messages and without USE TEMP B-TREE FOR ORDER BY!
 	plans := []struct {
 		name  string
@@ -142,8 +192,6 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		{"boundRow", prefixBoundRowSQL, []any{sessMany.ID, int64(50)}},
 		{"maxSeq", prefixMaxSeqSQL, []any{sessMany.ID}},
 		{"sinceSeqRows", prefixSinceSeqRowsSQL, []any{sessMany.ID, int64(100)}},
-		{"maxScg", prefixMaxScgSQL, []any{sessMany.ID}},
-		{"sinceScgRows", prefixSinceScgRowsSQL, []any{sessMany.ID, int64(3)}},
 	}
 	for _, tc := range plans {
 		rows, err := database.QueryContext(ctx, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
@@ -168,7 +216,7 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 		}
 	}
 
-	// 7. Measured scaling check at 100 vs 10,000 rows: verify both return clean O(log N) proofs.
+	// 6. Measured scaling check at 100 vs 10,000 rows: verify both return clean O(log N) proofs.
 	seedBulk := func(n int) string {
 		s, err := st1.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 		testutil.FailErr(t, fmt.Sprintf("create %d-row session", n), err)
@@ -210,10 +258,9 @@ func TestPrefixRevisionCrossCoreLaterRowGappedOrdAndIndexedQueryPlans(t *testing
 			t.Fatalf("unexpected %d-row proof: %+v", tc.want, p)
 		}
 		v, err := st1.Transcript.PrefixRevision(ctx, tc.id, PrefixRevisionQuery{
-			BoundOrd:       p.BoundOrd,
-			SinceSeq:       p.CaptureSeq,
-			SinceScreenGen: p.CaptureScreenG,
-			VerifySince:    true,
+			BoundOrd:    p.BoundOrd,
+			SinceSeq:    p.CaptureSeq,
+			VerifySince: true,
 		})
 		testutil.FailErr(t, fmt.Sprintf("verify proof %d", tc.want), err)
 		if !v.PrefixPresent || v.OriginMutated {

@@ -784,7 +784,25 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
 	}
 
-	// Subcase F: Empty sessionID fails closed on store PrefixRevision proof.
+	// Subcase F: Unchanged rescreen retains compaction continuity while policy
+	// invalidation (ResetPlanes) stops refresh; changed redaction invalidates both.
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete F: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-policy-reset",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer F")
+	}
+	svc.ResetPlanes()
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outPolicy := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outPolicy.Suppressed || refreshSends.Load() != 0 {
+		t.Fatalf("policy reset while parked must suppress refresh with 0 sends, got out=%+v sends=%d", outPolicy, refreshSends.Load())
+	}
+
+	// Subcase G: Empty sessionID fails closed on store PrefixRevision proof.
 	if _, err := st.Transcript.PrefixRevision(t.Context(), "", sessionstore.PrefixRevisionQuery{BoundOrd: 1}); err == nil {
 		t.Fatal("empty sessionID must fail closed on PrefixRevision proof")
 	}

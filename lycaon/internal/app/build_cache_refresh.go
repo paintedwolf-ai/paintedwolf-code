@@ -139,10 +139,9 @@ func (g *cacheRefreshHeadroomGuard) ReserveHeadroom(sessionID string, missNanoUS
 }
 
 type latchedPrefixBound struct {
-	captureSeq     uint64
-	maxOrd         int64
-	sinceSeq       int64
-	sinceScreenGen int64
+	captureSeq uint64
+	maxOrd     int64
+	sinceSeq   int64
 }
 
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
@@ -234,10 +233,9 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 			var q sessionstore.PrefixRevisionQuery
 			if hasLatched && prev.captureSeq == captureSeq {
 				q = sessionstore.PrefixRevisionQuery{
-					BoundOrd:       prev.maxOrd,
-					SinceSeq:       prev.sinceSeq,
-					SinceScreenGen: prev.sinceScreenGen,
-					VerifySince:    true,
+					BoundOrd:    prev.maxOrd,
+					SinceSeq:    prev.sinceSeq,
+					VerifySince: true,
 				}
 			} else {
 				q = sessionstore.PrefixRevisionQuery{
@@ -255,10 +253,9 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 					clear(latchedBounds)
 				}
 				latchedBounds[boundKey] = latchedPrefixBound{
-					captureSeq:     captureSeq,
-					maxOrd:         proof.BoundOrd,
-					sinceSeq:       proof.CaptureSeq,
-					sinceScreenGen: proof.CaptureScreenG,
+					captureSeq: captureSeq,
+					maxOrd:     proof.BoundOrd,
+					sinceSeq:   proof.CaptureSeq,
 				}
 				boundMu.Unlock()
 			}
