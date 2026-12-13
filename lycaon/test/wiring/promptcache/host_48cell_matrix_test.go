@@ -39,7 +39,7 @@ import (
 // pre-PC07 branches (PC03) where Anthropic's legacy top-level cache_control
 // triggers the exact top_level_marker_covers_volatile_tail refusal; false on
 // integrated post-PC07/PC11 branches where all 48 cells must pass positively.
-const prePC07BranchExpectsDirectClaudeRefusal = true
+const prePC07BranchExpectsDirectClaudeRefusal = false
 
 type host48WindowSpec struct {
 	ID           string

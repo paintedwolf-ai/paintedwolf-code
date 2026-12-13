@@ -183,6 +183,7 @@ func (m *Manager) prepareRefreshRequest(ctx context.Context, f stepFlight) (prep
 	}
 	req.MaxTokens = 0
 	req.Debug.Purpose = modelcall.DispatchPurposeRefresh
+	req.Debug.ProducerKind = modelcall.ProducerRefresh
 	req.Debug.SessionID = f.key.sessionID
 	// Preserve only the originating agent identity (never raw prompt sources) so
 	// downstream scope, eligibility, screening, and dispatch hooks resolve the
