@@ -161,6 +161,9 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 				if attemptID != "" {
 					st.lastAttemptID = attemptID
 				}
+				if policy.Mode == providerprofile.PromptCacheExplicitBreakpoints {
+					recordCommittedHistoryBoundary(scope.ProviderID, req, policy, usage, finished)
+				}
 			}
 		}
 	}

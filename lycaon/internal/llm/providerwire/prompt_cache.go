@@ -60,6 +60,13 @@ type PromptCacheProjection struct {
 // provider's policy, refined for the routed model, and the model's catalog
 // capabilities.
 func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
+	return ProjectPromptCacheForRoute("", req, policy, caps)
+}
+
+// ProjectPromptCacheForRoute derives the cache controls one request sends for a
+// specific provider route ID so prior-boundary bridge lookups are isolated by
+// route, model, agent, and credential namespace.
+func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
 	policy = policy.ForModel(req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
@@ -67,17 +74,22 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 		// fitted-history boundaries; never emit a top-level request marker that
 		// would cover a volatile tail.
 		base := dedupeBreakpoints(promptCacheBreakpoints(req.Messages, policy.Lifetime))
-		proj := PromptCacheProjection{Breakpoints: base}
-		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(req, policy)); ok {
+		proj := PromptCacheProjection{Breakpoints: base, BridgeIndex: -1}
+		if prior, ok := globalPriorBoundaryStore.lookup(priorBoundaryScopeKey(providerID, req, policy), time.Now().UTC()); ok {
+			rules := explicitProfileBridgeRules(policy, req.Model)
 			plan := PlanCheckpointsWithBridge(BridgePlanInput{
 				Messages:             req.Messages,
 				BaseBreakpoints:      base,
-				MaxSlots:             AnthropicExplicitBreakpointLimit,
-				LookbackLimit:        20,
-				CollapseLikeToolRuns: true,
+				MaxSlots:             rules.MaxSlots,
+				LookbackLimit:        rules.LookbackLimit,
+				CollapseLikeToolRuns: rules.CollapseLikeToolRuns,
 				PriorBoundaryID:      prior.BoundaryID,
 				PriorPrefixDigest:    prior.PrefixDigest,
+				Request:              &req,
+				Policy:               policy,
 				HistoryLifetime:      policy.Lifetime.History.Duration(),
+				MinPrefixTokens:      rules.MinPrefixTokens,
+				PriorPrefixTokens:    prior.PrefixTokens,
 			})
 			proj.Breakpoints = plan.Breakpoints
 			proj.BridgeConstraint = plan.Constraint

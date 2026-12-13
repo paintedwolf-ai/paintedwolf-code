@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,45 +30,96 @@ const (
 )
 
 // PriorBoundaryRecord holds the last successful eligible history boundary
-// identity and projected prefix digest for one scoped agent/route/namespace.
+// identity, projected prefix digest, prefix token count, and TTL expiry for one
+// scoped agent/route/namespace.
 type PriorBoundaryRecord struct {
 	BoundaryID   string
 	PrefixDigest [sha256.Size]byte
+	PrefixTokens int
+	ExpiresAt    time.Time
 }
 
 type priorBoundaryStore struct {
 	mu      sync.Mutex
-	records map[string]PriorBoundaryRecord
+	records scopedstore.LRU[PriorBoundaryRecord]
 }
 
-var globalPriorBoundaryStore = &priorBoundaryStore{
-	records: make(map[string]PriorBoundaryRecord),
+var globalPriorBoundaryStore = &priorBoundaryStore{}
+
+type explicitBridgeRules struct {
+	MaxSlots             int
+	LookbackLimit        int
+	CollapseLikeToolRuns bool
+	MinPrefixTokens      int
 }
 
-func priorBoundaryScopeKey(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) string {
+func explicitProfileBridgeRules(policy providerprofile.PromptCachePolicy, model string) explicitBridgeRules {
+	id := strings.ToLower(strings.TrimSpace(model))
+	switch {
+	case strings.Contains(id, "amazon.nova-"):
+		return explicitBridgeRules{
+			MaxSlots:             BedrockCacheCheckpointLimit,
+			LookbackLimit:        0,
+			CollapseLikeToolRuns: false,
+			MinPrefixTokens:      1000,
+		}
+	case strings.Contains(id, "claude-") || strings.Contains(id, "anthropic.claude-") || policy.Profile == "anthropic":
+		return explicitBridgeRules{
+			MaxSlots:             AnthropicExplicitBreakpointLimit,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			MinPrefixTokens:      claudeMinEligibleTokens(id),
+		}
+	default:
+		return explicitBridgeRules{
+			MaxSlots:             AnthropicExplicitBreakpointLimit,
+			LookbackLimit:        0,
+			CollapseLikeToolRuns: false,
+			MinPrefixTokens:      0,
+		}
+	}
+}
+
+func claudeMinEligibleTokens(modelID string) int {
+	switch {
+	case strings.Contains(modelID, "opus-4-6"), strings.Contains(modelID, "opus-4.6"),
+		strings.Contains(modelID, "haiku-4-5"), strings.Contains(modelID, "haiku-4.5"):
+		return 4096
+	case strings.Contains(modelID, "sonnet-4-6"), strings.Contains(modelID, "sonnet-4.6"):
+		return 2048
+	case modelID != "":
+		return 1024
+	default:
+		return 0
+	}
+}
+
+func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) string {
 	sess := strings.TrimSpace(req.Debug.SessionID)
 	if sess == "" {
 		return ""
 	}
-	raw, _ := json.Marshal([5]string{
+	agentID := strings.TrimSpace(req.Debug.AgentType)
+	var cacheNS string
+	if req.Provenance != nil {
+		if id := strings.TrimSpace(req.Provenance.AgentID); id != "" {
+			agentID = id
+		}
+		cacheNS = strings.TrimSpace(req.Provenance.CacheNamespace)
+	}
+	raw, _ := json.Marshal([7]string{
 		sess,
-		strings.TrimSpace(req.Debug.AgentType),
+		agentID,
+		strings.TrimSpace(providerID),
 		strings.TrimSpace(policy.Profile),
 		strings.TrimSpace(req.Model),
 		strings.TrimSpace(req.Debug.Purpose),
+		cacheNS,
 	})
 	return string(raw)
 }
 
-// RecordCommittedHistoryBoundary records the last successful eligible history
-// boundary (its durable ID and prefix digest through that boundary) for the
-// scoped (session, agent, route/profile, model, purpose) so the next warm
-// append can place a bridge checkpoint when the prior boundary leaves lookback.
-func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
-	key := priorBoundaryScopeKey(req, policy)
-	if key == "" {
-		return
-	}
+func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
 	histIdx := -1
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierHistory {
@@ -76,45 +128,193 @@ func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy prov
 		}
 	}
 	if histIdx < 0 || req.Messages[histIdx].ID == "" {
+		return -1
+	}
+	// When final adapter wire evidence is attached, confirm that the history
+	// boundary message actually survived onto the wire payload.
+	if req.Provenance != nil && len(req.Provenance.WireBlocks) > 0 {
+		survived := false
+		for _, wb := range req.Provenance.WireBlocks {
+			for _, span := range wb.Sources {
+				if span.MessageIndex == histIdx {
+					survived = true
+					break
+				}
+			}
+			if survived {
+				break
+			}
+		}
+		if !survived {
+			return -1
+		}
+	}
+	return histIdx
+}
+
+func estimatePrefixTokens(req modelcall.CompletionRequest, endIdx int, usage modelcall.TokenUsage) int {
+	if cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens; cached > 0 {
+		return cached
+	}
+	if usage.PromptTokens > 0 {
+		return usage.PromptTokens
+	}
+	if req.Provenance != nil && len(req.Provenance.WireBlocks) > 0 {
+		bytes := 0
+		for _, wb := range req.Provenance.WireBlocks {
+			if wb.Section == modelcall.ModelInputSystem || wb.Section == modelcall.ModelInputTools {
+				bytes += wb.ByteLen
+				continue
+			}
+			for _, span := range wb.Sources {
+				if span.MessageIndex >= 0 && span.MessageIndex <= endIdx {
+					bytes += wb.ByteLen
+					break
+				}
+			}
+		}
+		if bytes > 0 {
+			return max(1, bytes/4)
+		}
+	}
+	rawMsgs, _ := json.Marshal(req.Messages[:endIdx+1])
+	rawTools, _ := json.Marshal(req.Tools)
+	if total := len(rawMsgs) + len(rawTools); total > 0 {
+		return max(1, total/4)
+	}
+	return 0
+}
+
+func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, finished time.Time) {
+	policy = policy.ForModel(req.Model)
+	key := priorBoundaryScopeKey(providerID, req, policy)
+	if key == "" {
 		return
+	}
+	histIdx := resolveCommittedHistoryIndex(req)
+	if histIdx < 0 {
+		return
+	}
+	ttl := policy.Lifetime.History.Duration()
+	if ttl <= 0 {
+		ttl = policy.StandingColdAfter()
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	if finished.IsZero() {
+		finished = time.Now().UTC()
 	}
 	rec := PriorBoundaryRecord{
 		BoundaryID:   req.Messages[histIdx].ID,
-		PrefixDigest: projectedPrefixDigest(req.Messages[:histIdx+1]),
+		PrefixDigest: projectedRequestPrefixDigest(req, policy, histIdx),
+		PrefixTokens: estimatePrefixTokens(req, histIdx, usage),
+		ExpiresAt:    finished.Add(ttl),
 	}
 	globalPriorBoundaryStore.mu.Lock()
-	globalPriorBoundaryStore.records[key] = rec
+	globalPriorBoundaryStore.records.Store(key, rec)
+	globalPriorBoundaryStore.mu.Unlock()
+}
+
+// RecordCommittedHistoryBoundary records the last successful eligible history
+// boundary (its durable ID and full projected prefix digest) for the scoped
+// request so the next warm append can place a bridge checkpoint when the prior
+// boundary leaves lookback.
+func RecordCommittedHistoryBoundary(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
+	recordCommittedHistoryBoundary("", req, policy, modelcall.TokenUsage{}, time.Now().UTC())
+}
+
+// ForgetCommittedHistoryBoundary removes the scoped prior history boundary.
+func ForgetCommittedHistoryBoundary(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy) {
+	key := priorBoundaryScopeKey(providerID, req, policy.ForModel(req.Model))
+	if key == "" {
+		return
+	}
+	globalPriorBoundaryStore.mu.Lock()
+	globalPriorBoundaryStore.records.Delete(key)
 	globalPriorBoundaryStore.mu.Unlock()
 }
 
 // ClearCommittedHistoryBoundaries resets process-local prior boundary state (used in tests).
 func ClearCommittedHistoryBoundaries() {
 	globalPriorBoundaryStore.mu.Lock()
-	clear(globalPriorBoundaryStore.records)
+	globalPriorBoundaryStore.records.Clear()
 	globalPriorBoundaryStore.mu.Unlock()
 }
 
-func (s *priorBoundaryStore) lookup(key string) (PriorBoundaryRecord, bool) {
+func (s *priorBoundaryStore) lookup(key string, now time.Time) (PriorBoundaryRecord, bool) {
 	if key == "" {
 		return PriorBoundaryRecord{}, false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rec, ok := s.records[key]
-	return rec, ok
+	rec, ok := s.records.Load(key)
+	if !ok {
+		return PriorBoundaryRecord{}, false
+	}
+	if !rec.ExpiresAt.IsZero() && !now.Before(rec.ExpiresAt) {
+		s.records.Delete(key)
+		return PriorBoundaryRecord{}, false
+	}
+	return rec, true
 }
 
 func projectedPrefixDigest(prefix []api.Message) [sha256.Size]byte {
 	type row struct {
-		ID      string
-		Role    api.MessageRole
-		Content string
+		ID        string
+		Role      api.MessageRole
+		Content   string
+		Calls     []api.ToolCall
+		Result    *api.ToolResult
+		Artifacts []string
+		Reasoning *api.ModelReasoning
 	}
 	rows := make([]row, len(prefix))
 	for i, m := range prefix {
-		rows[i] = row{ID: m.ID, Role: m.Role, Content: m.Content}
+		rows[i] = row{
+			ID:        m.ID,
+			Role:      m.Role,
+			Content:   m.Content,
+			Calls:     cacheToolCalls(m.ToolCalls),
+			Result:    cacheToolResult(m.ToolResult),
+			Artifacts: m.ArtifactIDs,
+			Reasoning: m.ModelReasoning,
+		}
 	}
 	raw, _ := json.Marshal(rows)
+	return sha256.Sum256(raw)
+}
+
+func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, endIdx int) [sha256.Size]byte {
+	if endIdx < 0 || endIdx >= len(req.Messages) {
+		return [sha256.Size]byte{}
+	}
+	type toolSchema struct {
+		Name, Description string
+		Args              map[string]any
+	}
+	tools := make([]toolSchema, len(req.Tools))
+	for i, t := range req.Tools {
+		tools[i] = toolSchema{Name: t.Name, Description: t.Description, Args: t.ArgsSchema}
+	}
+	payload := struct {
+		MessagesDigest [sha256.Size]byte
+		Tools          []toolSchema
+		Policy         providerprofile.PromptCachePolicy
+		Think          modelcall.ThinkLevel
+		Override       *modelcall.ThinkingOverride
+		Recovery       bool
+		Format         *modelcall.ResponseFormat
+	}{
+		MessagesDigest: projectedPrefixDigest(req.Messages[:endIdx+1]),
+		Tools:          tools,
+		Policy:         policy.ForModel(req.Model),
+		Think:          req.Think,
+		Override:       req.ThinkingOverride,
+		Recovery:       req.ReasoningRecovery,
+		Format:         req.ResponseFormat,
+	}
+	raw, _ := json.Marshal(payload)
 	return sha256.Sum256(raw)
 }
 
@@ -128,6 +328,10 @@ type BridgePlanInput struct {
 	CollapseLikeToolRuns bool
 	PriorBoundaryID      string
 	PriorPrefixDigest    [sha256.Size]byte
+	// Request and Policy enable full request-prefix digest verification (tools,
+	// tool calls/args, media, controls) when provided.
+	Request *modelcall.CompletionRequest
+	Policy  providerprofile.PromptCachePolicy
 	// PriorBoundaryIndex is optional when PriorBoundaryID is empty; must be >= 0
 	// only when HasPriorBoundaryIndex is true so zero-value never fabricates index 0.
 	HasPriorBoundaryIndex bool
@@ -197,7 +401,6 @@ func prioritizeStandingAndHistory(bps []PromptCacheBreakpoint, maxSlots int) []P
 	if currentHistory != nil && len(kept) < maxSlots && (standing == nil || currentHistory.Index != standing.Index) {
 		kept = append(kept, *currentHistory)
 	}
-	// Fill any remaining slots with trailing additional checkpoints.
 	for i := len(bps) - 1; i >= 0 && len(kept) < maxSlots; i-- {
 		dup := false
 		for _, k := range kept {
@@ -265,9 +468,14 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		res.Constraint = BridgePriorNotSurviving
 		return res
 	}
-	// Verify surviving projected prefix identity (not just ID alone) when digest is provided.
 	if in.PriorPrefixDigest != ([sha256.Size]byte{}) {
-		if projectedPrefixDigest(in.Messages[:priorIdx+1]) != in.PriorPrefixDigest {
+		var curDigest [sha256.Size]byte
+		if in.Request != nil {
+			curDigest = projectedRequestPrefixDigest(*in.Request, in.Policy, priorIdx)
+		} else {
+			curDigest = projectedPrefixDigest(in.Messages[:priorIdx+1])
+		}
+		if curDigest != in.PriorPrefixDigest {
 			res.Constraint = BridgePriorNotSurviving
 			return res
 		}
@@ -301,44 +509,43 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		res.Constraint = BridgeSlotLimit
 		return res
 	}
-	priorMsg := in.Messages[priorIdx]
-	if priorMsg.Content == "" && len(priorMsg.ToolCalls) == 0 && priorMsg.ToolResult == nil {
+	if !isLegalBridgePosition(in.Messages[priorIdx]) {
 		res.Constraint = BridgeIneligiblePosition
 		return res
 	}
 
-	bridgeBP := PromptCacheBreakpoint{
+	withBridge := append(slices.Clone(base), PromptCacheBreakpoint{
 		Index:    priorIdx,
 		Tier:     api.PromptCacheTierHistory,
 		Lifetime: in.HistoryLifetime,
-	}
-	combined := dedupeBreakpoints(append(append([]PromptCacheBreakpoint(nil), base...), bridgeBP))
-	res.Breakpoints = combined
+	})
+	res.Breakpoints = dedupeBreakpoints(withBridge)
 	res.BridgeIndex = priorIdx
 	res.Constraint = BridgeApplied
 	res.UsedBridgeSlot = true
 	return res
 }
 
-func collapsedPositionDistance(msgs []api.Message, priorIdx, curIdx int, collapseLikeToolRuns bool) int {
-	if curIdx <= priorIdx || priorIdx < 0 || curIdx >= len(msgs) {
+func isLegalBridgePosition(m api.Message) bool {
+	return m.Role != api.MessageRoleSystem
+}
+
+func collapsedPositionDistance(messages []api.Message, fromIdx, toIdx int, collapseLikeToolRuns bool) int {
+	if toIdx <= fromIdx {
 		return 0
 	}
+	if !collapseLikeToolRuns {
+		return toIdx - fromIdx
+	}
 	dist := 0
-	prevKind := ""
-	for i := priorIdx + 1; i <= curIdx; i++ {
-		m := msgs[i]
-		kind := string(m.Role)
-		if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) > 0 {
-			kind = "tool_use_run"
-		} else if m.Role == api.MessageRoleTool {
-			kind = "tool_result_run"
-		}
-		if collapseLikeToolRuns && (kind == "tool_use_run" || kind == "tool_result_run") && kind == prevKind {
+	prevToolRun := false
+	for i := fromIdx + 1; i <= toIdx; i++ {
+		isToolResult := messages[i].Role == api.MessageRoleTool
+		if isToolResult && prevToolRun {
 			continue
 		}
 		dist++
-		prevKind = kind
+		prevToolRun = isToolResult
 	}
 	return dist
 }

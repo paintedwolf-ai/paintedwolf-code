@@ -2,6 +2,7 @@ package providerwire
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -187,6 +188,168 @@ func TestBridgePlannerLookback19Vs20Vs21ParallelToolsAndNova(t *testing.T) {
 		})
 		if resFull.UsedBridgeSlot || resFull.Constraint != BridgeSlotLimit {
 			t.Fatalf("expected BridgeSlotLimit when all slots occupied, got %+v", resFull)
+		}
+	})
+}
+
+func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
+	ClearCommittedHistoryBoundaries()
+	t.Cleanup(ClearCommittedHistoryBoundaries)
+
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	novaPolicy := providerprofile.PromptCachePolicy{
+		Profile:   "bedrock",
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+
+	makeTurn1 := func(sess, agentID, cacheNS, model string) modelcall.CompletionRequest {
+		return modelcall.CompletionRequest{
+			Model: model,
+			Debug: modelcall.RequestDebug{SessionID: sess, AgentType: "worker", Purpose: "turn"},
+			Provenance: &modelcall.PromptProvenance{
+				AgentID:        agentID,
+				CacheNamespace: cacheNS,
+			},
+			Tools: []api.ToolMeta{{Name: "read", Description: "read file", ArgsSchema: map[string]any{"type": "object"}}},
+			Messages: []api.Message{
+				{ID: "sys", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 400), PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{ID: "h1", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.go"}}}},
+				{ID: "h2", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
+					Tool: "read", ToolCallID: "tc1", Content: "ok",
+					Visual: &api.VisualArtifact{ID: "v1", Mime: "image/png", Bytes: []byte("png-a"), Perceive: true},
+				}, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+			},
+		}
+	}
+
+	extendAlternating := func(base modelcall.CompletionRequest, extra int) modelcall.CompletionRequest {
+		msgs := make([]api.Message, len(base.Messages), len(base.Messages)+extra)
+		copy(msgs, base.Messages)
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierNone
+		for i := range extra {
+			role := api.MessageRoleUser
+			if i%2 == 1 {
+				role = api.MessageRoleAssistant
+			}
+			msgs = append(msgs, api.Message{ID: fmt.Sprintf("x-%d", i), Role: role, Content: fmt.Sprintf("turn %d", i)})
+		}
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		out := base
+		out.Messages = msgs
+		return out
+	}
+
+	t.Run("changed tool args under same ID, changed tool schema, media, or controls invalidate bridge", func(t *testing.T) {
+		req1 := makeTurn1("s-digest", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
+
+		// Unchanged prefix after 22 alternating turns -> bridge applied.
+		req2 := extendAlternating(req1, 22)
+		projOK := ProjectPromptCacheForRoute("anthropic-a", req2, claudePolicy, modelinfo.ModelCapabilities{})
+		if projOK.BridgeConstraint != BridgeApplied || projOK.BridgeIndex != 2 {
+			t.Fatalf("unchanged prefix expected BridgeApplied at 2, got %+v", projOK)
+		}
+
+		// Changed tool call args under SAME message ID ("h1") -> MUST NOT bridge!
+		reqArgs := extendAlternating(req1, 22)
+		reqArgs.Messages[1].ToolCalls = []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "b.go"}}}
+		projArgs := ProjectPromptCacheForRoute("anthropic-a", reqArgs, claudePolicy, modelinfo.ModelCapabilities{})
+		if projArgs.BridgeConstraint != BridgePriorNotSurviving || projArgs.BridgeIndex != -1 {
+			t.Fatalf("changed tool args under same ID must invalidate bridge, got %+v", projArgs)
+		}
+
+		// Changed tool schema -> MUST NOT bridge!
+		reqTool := extendAlternating(req1, 22)
+		reqTool.Tools = []api.ToolMeta{{Name: "read", Description: "read file v2", ArgsSchema: map[string]any{"type": "object"}}}
+		projTool := ProjectPromptCacheForRoute("anthropic-a", reqTool, claudePolicy, modelinfo.ModelCapabilities{})
+		if projTool.BridgeConstraint != BridgePriorNotSurviving {
+			t.Fatalf("changed tool schema must invalidate bridge, got %+v", projTool)
+		}
+
+		// Changed visual media bytes -> MUST NOT bridge!
+		reqMedia := extendAlternating(req1, 22)
+		trCopy := *reqMedia.Messages[2].ToolResult
+		trCopy.Visual = &api.VisualArtifact{ID: "v1", Mime: "image/png", Bytes: []byte("png-b"), Perceive: true}
+		reqMedia.Messages[2].ToolResult = &trCopy
+		projMedia := ProjectPromptCacheForRoute("anthropic-a", reqMedia, claudePolicy, modelinfo.ModelCapabilities{})
+		if projMedia.BridgeConstraint != BridgePriorNotSurviving {
+			t.Fatalf("changed visual media must invalidate bridge, got %+v", projMedia)
+		}
+
+		// Changed thinking control -> MUST NOT bridge!
+		reqCtrl := extendAlternating(req1, 22)
+		reqCtrl.Think = modelcall.ThinkHigh
+		projCtrl := ProjectPromptCacheForRoute("anthropic-a", reqCtrl, claudePolicy, modelinfo.ModelCapabilities{})
+		if projCtrl.BridgeConstraint != BridgePriorNotSurviving {
+			t.Fatalf("changed controls must invalidate bridge, got %+v", projCtrl)
+		}
+	})
+
+	t.Run("same-type peer workers, route switches, and credential namespaces stay isolated", func(t *testing.T) {
+		req1 := makeTurn1("s-iso", "worker-1", "cred-a", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("route-a", req1, claudePolicy, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC())
+
+		// Peer worker with same AgentType ("worker") but different AgentID ("worker-2"):
+		reqPeer := extendAlternating(makeTurn1("s-iso", "worker-2", "cred-a", "claude-sonnet-4-6"), 22)
+		if proj := ProjectPromptCacheForRoute("route-a", reqPeer, claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("peer worker-2 must not see worker-1 boundary: %+v", proj)
+		}
+
+		// Different provider route ("route-b"):
+		reqRoute := extendAlternating(req1, 22)
+		if proj := ProjectPromptCacheForRoute("route-b", reqRoute, claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("route-b must not see route-a boundary: %+v", proj)
+		}
+
+		// Different credential namespace ("cred-b"):
+		reqCred := extendAlternating(makeTurn1("s-iso", "worker-1", "cred-b", "claude-sonnet-4-6"), 22)
+		if proj := ProjectPromptCacheForRoute("route-a", reqCred, claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("cred-b must not see cred-a boundary: %+v", proj)
+		}
+	})
+
+	t.Run("Bedrock Nova exact-only lookup and minimum token threshold", func(t *testing.T) {
+		reqNova := makeTurn1("s-nova", "w1", "ns1", "amazon.nova-pro-v1:0")
+		// Record with 1500 tokens (>= 1000 min eligible).
+		recordCommittedHistoryBoundary("bedrock-1", reqNova, novaPolicy, modelcall.TokenUsage{PromptTokens: 1500, CacheCreationInputTokens: 1500, Present: true}, time.Now().UTC())
+
+		// Even distance 1 must trigger bridge on exact-only Nova!
+		reqNova2 := extendAlternating(reqNova, 1)
+		projNova := ProjectPromptCacheForRoute("bedrock-1", reqNova2, novaPolicy, modelinfo.ModelCapabilities{})
+		if projNova.BridgeConstraint != BridgeApplied || projNova.BridgeIndex != 2 {
+			t.Fatalf("Nova exact-only must bridge at distance 1, got %+v", projNova)
+		}
+
+		// Below Nova's 1000-token minimum must report BridgeBelowMinPrefix!
+		reqNovaSmall := makeTurn1("s-nova-small", "w1", "ns1", "amazon.nova-pro-v1:0")
+		recordCommittedHistoryBoundary("bedrock-1", reqNovaSmall, novaPolicy, modelcall.TokenUsage{PromptTokens: 500, CacheCreationInputTokens: 500, Present: true}, time.Now().UTC())
+		projSmall := ProjectPromptCacheForRoute("bedrock-1", extendAlternating(reqNovaSmall, 1), novaPolicy, modelinfo.ModelCapabilities{})
+		if projSmall.BridgeConstraint != BridgeBelowMinPrefix || projSmall.BridgeIndex != -1 {
+			t.Fatalf("Nova below 1000 tokens must report BridgeBelowMinPrefix, got %+v", projSmall)
+		}
+	})
+
+	t.Run("expired boundary is evicted on lookup and failed/late NotePromptCacheUsage never overwrites", func(t *testing.T) {
+		reqExp := makeTurn1("s-exp", "w1", "ns1", "claude-sonnet-4-6")
+		past := time.Now().UTC().Add(-10 * time.Minute)
+		recordCommittedHistoryBoundary("anthropic-a", reqExp, claudePolicy, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, past)
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqExp, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("expired prior boundary must be evicted, got %+v", proj)
+		}
+
+		// Failed completion must not record boundary.
+		reqFail := makeTurn1("s-fail", "w1", "ns1", "claude-sonnet-4-6")
+		NotePromptCacheUsage("anthropic-a", reqFail, providerprofile.Profile{PromptCache: claudePolicy}, modelcall.TokenUsage{PromptTokens: 4000, CacheCreationInputTokens: 3500, Present: true}, time.Now().UTC(), true)
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqFail, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("failed completion must not seed prior boundary, got %+v", proj)
 		}
 	})
 }

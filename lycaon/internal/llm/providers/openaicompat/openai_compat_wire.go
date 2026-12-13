@@ -210,7 +210,7 @@ func encodeChatCompletionRequestWithProvenance(req *modelcall.CompletionRequest,
 	controls := p.resolveRequestControls(projReq, model, opts)
 	// Cache gates use the resolved wire model id and its catalog facts.
 	projReq.Model = model
-	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	wireMessages, wireEntries := projectMessagesWithOrigins(preparedMsgs, preOrigins, rawOrigMsgs, MessageProjection{
 		RoundTripToolCallIDs:    p.profile.RoundTripsToolCallID(),
 		ToolCallIDStyle:         p.profile.ToolCallID,

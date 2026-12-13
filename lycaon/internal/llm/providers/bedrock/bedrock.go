@@ -329,7 +329,7 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	projReq := *req
 	projReq.Messages = preparedMsgs
 	projReq.Model = model
-	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 	attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)

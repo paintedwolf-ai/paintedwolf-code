@@ -84,7 +84,8 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	preparedMsgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
 	projReq := *req
 	projReq.Messages = preparedMsgs
-	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	projReq.Model = model
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)

@@ -103,7 +103,7 @@ func (p *Provider) postChat(ctx context.Context, model string, body []byte, clie
 func (p *Provider) promptCacheRequestHeaders(req modelcall.CompletionRequest) map[string]string {
 	req.Model = p.ResolveModel(req)
 	entry, _ := p.ModelEntry(req.Model)
-	proj := providerwire.ProjectPromptCache(req, p.profile.PromptCache, entry.EffectiveCapabilities())
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, req, p.profile.PromptCache, entry.EffectiveCapabilities())
 	if proj.SessionAffinityHeader == "" || proj.SessionAffinityValue == "" {
 		return nil
 	}
