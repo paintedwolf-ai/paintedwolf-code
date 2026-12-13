@@ -313,7 +313,7 @@ print("mount_exists=" + str(os.path.exists("/workspace/@output")))
 print("file_exists=" + str(os.path.exists("/workspace/@output/` + view.RelPath + `")))
 print("keep=" + os.environ.get("KEEP", ""))
 print("ws=" + open("ok.txt").read().strip())`,
-		CWD:    ".",
+		CWD:    "",
 		Env:    map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
 		RootID: "r1",
 	})
