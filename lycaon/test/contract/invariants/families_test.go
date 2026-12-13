@@ -8,7 +8,9 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/closure"
 	"github.com/lycaon/lycaon/test/contract/invariants/densource"
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
+	"github.com/lycaon/lycaon/test/contract/invariants/errortext"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
+	"github.com/lycaon/lycaon/test/contract/invariants/messageclassifier"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
@@ -36,6 +38,8 @@ var coreFamilies = []invariants.Family{
 // Each family declares its own NeedsTypes flag and plugs in here.
 var structuralFamilies = []invariants.Family{
 	vocabsets.Family,
+	errortext.Family,
+	messageclassifier.Family,
 }
 
 var families = slices.Concat(coreFamilies, structuralFamilies)
