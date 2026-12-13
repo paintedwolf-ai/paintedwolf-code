@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import { URL } from "node:url";
+import { join } from "node:path";
 import YAML from "yaml";
 import type { ProviderKindTemplate } from "../api/types.ts";
 
 type FormProperties = Pick<ProviderKindTemplate,
   "picker_group" | "api_key_optional" | "requires_account_id" | "requires_deployments">;
 
-const catalog = new URL("../../../lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml", import.meta.url);
+const catalog = join(import.meta.dirname, "../../../lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml");
 const declarations = YAML.parse(readFileSync(catalog, "utf8")) as { kinds: Record<string, FormProperties> };
 
 export const providerKindProperties = Object.fromEntries(Object.entries(declarations.kinds).map(([kind, entry]) => [
