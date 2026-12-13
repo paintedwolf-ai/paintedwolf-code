@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -131,6 +132,7 @@ type RootSpec struct {
 	Branch      string
 	GuestPath   string
 	PhysicalDir string
+	Folding     layeredfs.NameFolding
 	Default     bool
 	ReadOnly    bool
 }

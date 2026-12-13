@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -283,17 +284,27 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 	var (
 		invScratch    string
+		privateTempFS *ConfinedTempFS
 		tempGuestPath = strings.TrimSpace(inv.TempGuestPath)
 		err           error
 	)
 	if inv.TempHostFS == nil {
-		invScratch, err = os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
-		if err != nil {
-			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		lease, leaseErr := createLeasedScratchDir(r.scratchRoot)
+		if leaseErr != nil {
+			return nil, leaseErr
 		}
-		defer func() { _ = os.RemoveAll(invScratch) }()
+		invScratch = lease.Dir()
+		privateTempFS, err = NewConfinedTempFS(invScratch, false, nil)
+		if err != nil {
+			lease.Release()
+			return nil, fmt.Errorf("open confined per-invocation scratch dir: %w", err)
+		}
+		defer func() {
+			_ = privateTempFS.Close()
+			lease.Release()
+		}()
 		if tempGuestPath == "" {
-			tempGuestPath = DefaultGuestScratchMount
+			tempGuestPath = filepath.ToSlash(invScratch)
 		}
 	}
 
@@ -329,7 +340,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	modCfg, err := r.buildModuleConfig(execCtx, inv, gate, accounting, argv, sealedStdout, sealedStderr, latch, meter, invScratch, tempGuestPath)
+	modCfg, err := r.buildModuleConfig(execCtx, inv, gate, accounting, argv, sealedStdout, sealedStderr, latch, meter, privateTempFS, tempGuestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -437,7 +448,7 @@ func (r *WazeroRuntime) buildModuleConfig(
 	stdout, stderr io.Writer,
 	latch *StopLatch,
 	meter *WorkMeter,
-	invScratch string,
+	privateTempFS *ConfinedTempFS,
 	tempGuestPath string,
 ) (wazero.ModuleConfig, error) {
 	docMounts, err := buildDocumentSysMounts(execCtx, inv, r.workspaceMount, gate, accounting, latch, meter)
@@ -484,8 +495,10 @@ func (r *WazeroRuntime) buildModuleConfig(
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
 			fsCfg = sysCfg.WithSysFSMount(inv.TempHostFS, tempGuestPath)
 		}
-	} else if invScratch != "" {
-		fsCfg = fsCfg.WithDirMount(invScratch, tempGuestPath)
+	} else if privateTempFS != nil && tempGuestPath != "" {
+		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {
+			fsCfg = sysCfg.WithSysFSMount(privateTempFS, tempGuestPath)
+		}
 	}
 	for _, dm := range docMounts {
 		if sysCfg, ok := fsCfg.(experimentalsysfs.FSConfig); ok {

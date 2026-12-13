@@ -164,6 +164,53 @@ print("host-paths-ok")
 					t.Fatalf("host-paths run failed: exit=%d clean=%v stdout=%q stderr=%q", res.ExitCode, res.CleanCompletion, stdout.String(), stderr.String())
 				}
 			})
+
+			t.Run("admitted /tmp and slash mounts independent of disposable private temp and concurrent lease", func(t *testing.T) {
+				tmpWS := newMemWorkspaceAdapter(map[string][]byte{"admitted.txt": []byte("from-admitted-tmp")})
+				slashWS := newMemWorkspaceAdapter(map[string][]byte{"root_marker.txt": []byte("from-slash-root")})
+
+				runOne := func(id string) error {
+					var out, errBuf bytes.Buffer
+					res, err := rt.Execute(context.Background(), Invocation{
+						ExecutionID: id,
+						Mode:        ModeCode,
+						CWD:         "/tmp",
+						Code: `import os
+assert open("/tmp/admitted.txt").read() == "from-admitted-tmp"
+assert open("/root_marker.txt").read() == "from-slash-root"
+td = os.environ["TMPDIR"]
+assert td != "/tmp", f"private temp must not mount over /tmp: {td}"
+p = os.path.join(td, "priv.txt")
+open(p, "w").write("private-ok")
+assert open(p).read() == "private-ok"
+print("dual-mount-ok")
+`,
+						Mounts: []MountSpec{
+							{GuestPath: "/tmp", Namespace: NamespaceWorkspace, RootID: "tmp-root", Adapter: tmpWS},
+							{GuestPath: "/", Namespace: NamespaceWorkspace, RootID: "slash-root", Adapter: slashWS},
+						},
+						Limits: ResourceLimits{Timeout: 60 * time.Second},
+						Stdout: &out,
+						Stderr: &errBuf,
+					})
+					if err != nil {
+						return err
+					}
+					if res.ExitCode != 0 || !res.CleanCompletion || strings.TrimSpace(out.String()) != "dual-mount-ok" {
+						return os.ErrInvalid
+					}
+					return nil
+				}
+
+				errCh := make(chan error, 2)
+				go func() { errCh <- runOne("exec-concurrent-1-" + string(backend)) }()
+				go func() { errCh <- runOne("exec-concurrent-2-" + string(backend)) }()
+				for i := 0; i < 2; i++ {
+					if err := <-errCh; err != nil {
+						t.Fatalf("concurrent dual-mount execution failed: %v", err)
+					}
+				}
+			})
 		})
 	}
 }

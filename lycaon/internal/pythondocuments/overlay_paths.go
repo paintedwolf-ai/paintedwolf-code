@@ -150,7 +150,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 }
 
 func (a *OverlayAdapter) readlinkSingleLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (string, bool, pythonruntime.Errno) {
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		n, ok := a.scratch[k]
 		if !ok || n.kind == nodeTombstone {
@@ -243,6 +243,13 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 	}
 
 	if target.RelPath == "" {
+		if a.store != nil {
+			snap, errno := a.store.StatDocument(ctx, target)
+			if errno != pythonruntime.ErrnoSuccess {
+				return pythonruntime.StatInfo{}, errno
+			}
+			return snapshotStatInfo(snap), pythonruntime.ErrnoSuccess
+		}
 		return pythonruntime.StatInfo{
 			Target:  target,
 			Name:    target.RootID,
@@ -252,7 +259,7 @@ func (a *OverlayAdapter) statTargetLocked(ctx context.Context, target pythonrunt
 			Inode:   1,
 		}, pythonruntime.ErrnoSuccess
 	}
-	if n, ok := a.overlay[CanonicalKeyOf(target)]; ok {
+	if n, ok := a.overlay[a.canonicalKey(target)]; ok {
 		if n.kind == nodeTombstone {
 			return pythonruntime.StatInfo{}, pythonruntime.ErrnoENOENT
 		}

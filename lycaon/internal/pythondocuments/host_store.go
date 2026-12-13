@@ -298,11 +298,19 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 		if err != nil {
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
+		dev, ino, _ := fspath.StatDevIno(info)
+		atime, okAt := fseffect.AccessTime(info)
+		if !okAt {
+			atime = info.ModTime().UTC()
+		}
 		return DocumentSnapshot{
-			Target:  target,
-			Mode:    info.Mode(),
-			ModTime: info.ModTime().UTC(),
-			IsDir:   true,
+			Target:     target,
+			Mode:       info.Mode(),
+			AccessTime: atime.UTC(),
+			ModTime:    info.ModTime().UTC(),
+			IsDir:      true,
+			Dev:        dev,
+			Inode:      ino,
 		}, pythonruntime.ErrnoSuccess
 	}
 	return s.ReadDocument(ctx, target)

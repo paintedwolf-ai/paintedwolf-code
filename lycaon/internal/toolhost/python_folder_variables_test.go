@@ -1,6 +1,7 @@
 package toolhost
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -96,6 +97,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	}
 	workerTC.Source.ActiveRootID = "r-dash"
 	workerTC.Source.WorkerBranchRoot = branchRoot
+	workerTC.Source.BranchWorkspace = testNoopBranchWorkspace{}
 
 	seededVars := projectpaths.FolderVariables(workerTC)
 	apiSeeded := seededVars["api"]
@@ -220,3 +222,8 @@ func TestPythonFolderVariableTakesPrecedenceOverSameNamedSecret(t *testing.T) {
 		t.Fatalf("unexpected folder and secret bindings: %v", env)
 	}
 }
+
+type testNoopBranchWorkspace struct{}
+
+func (testNoopBranchWorkspace) ValidateMeta(context.Context) error          { return nil }
+func (testNoopBranchWorkspace) EnsureParents(context.Context, string) error { return nil }

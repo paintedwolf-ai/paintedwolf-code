@@ -22,6 +22,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -699,13 +701,13 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		tempHostFS    *pythonruntime.ConfinedTempFS
 	)
 	if req.AllowSharedTemp && req.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
-		if mkErr := os.MkdirAll(filepath.FromSlash(req.SharedTempDir), 0o700); mkErr == nil {
-			if ctfs, openErr := pythonruntime.NewConfinedTempFS(filepath.FromSlash(req.SharedTempDir), false, nil); openErr == nil {
-				tempHostFS = ctfs
-				tempGuestPath = req.SharedTempDir
-				defer func() { _ = tempHostFS.Close() }()
-			}
+		ctfs, cleanupSharedTemp, openErr := openPinnedSharedTemp(filepath.FromSlash(req.SharedTempDir))
+		if openErr != nil {
+			return nil, fmt.Errorf("open shared temp directory: %w", openErr)
 		}
+		tempHostFS = ctfs
+		tempGuestPath = req.SharedTempDir
+		defer cleanupSharedTemp()
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
@@ -788,17 +790,25 @@ func (s *Service) executePreview(
 	if jobReg == nil {
 		jobReg = s.jobRegistry
 	}
+	var screenDisplay func(string) string
+	if s.screener != nil {
+		screenDisplay = func(raw string) string {
+			screened, _ := s.screener.ScreenText(raw)
+			return screened
+		}
+	}
 	pl, err := pythonadmission.StartPreviewListener(ctx, pythonadmission.PreviewConfig{
-		ExecutionID: execID,
-		CallID:      req.CallID,
-		CWD:         req.CWD,
-		Args:        req.Args,
-		Workspace:   overlay,
-		Observer:    observer,
-		JobRegistry: jobReg,
-		StopLatch:   stopLatch,
-		Clock:       s.clock,
-		Evidence:    admEvidence,
+		ExecutionID:   execID,
+		CallID:        req.CallID,
+		CWD:           req.CWD,
+		Args:          req.Args,
+		Workspace:     overlay,
+		Observer:      observer,
+		JobRegistry:   jobReg,
+		StopLatch:     stopLatch,
+		Clock:         s.clock,
+		Evidence:      admEvidence,
+		ScreenDisplay: screenDisplay,
 	})
 	if err != nil {
 		return &ToolResponse{
@@ -940,12 +950,89 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 				ID:       id,
 				Label:    id,
 				Branch:   r.Branch,
+				Folding:  layeredfs.ProbeNameFolding(r.Dir),
 				Default:  i == 0,
 				ReadOnly: r.ReadOnly,
 			})
 		}
 	}
 	return store, specs
+}
+
+func openPinnedSharedTemp(sharedTempHostDir string) (*pythonruntime.ConfinedTempFS, func(), error) {
+	cleanTemp := filepath.Clean(sharedTempHostDir)
+	parentDir := filepath.Dir(cleanTemp)
+	childName := filepath.Base(cleanTemp)
+	if parentDir == "" || childName == "" || childName == "." || childName == ".." || childName == string(filepath.Separator) {
+		return nil, nil, fmt.Errorf("invalid shared temp path %q", sharedTempHostDir)
+	}
+	parentInfo, err := os.Lstat(parentDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if parentInfo.Mode()&os.ModeSymlink != 0 || !parentInfo.IsDir() {
+		return nil, nil, fmt.Errorf("shared temp parent %q is not a regular directory", parentDir)
+	}
+	parentDev, parentIno, hasParentID := fspath.StatDevIno(parentInfo)
+
+	parentRoot, err := os.OpenRoot(parentDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	childInfo, err := parentRoot.Lstat(childName)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := parentRoot.Mkdir(childName, 0o700); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			_ = parentRoot.Close()
+			return nil, nil, mkErr
+		}
+		childInfo, err = parentRoot.Lstat(childName)
+	}
+	if err != nil {
+		_ = parentRoot.Close()
+		return nil, nil, err
+	}
+	if childInfo.Mode()&os.ModeSymlink != 0 || !childInfo.IsDir() {
+		_ = parentRoot.Close()
+		return nil, nil, fmt.Errorf("shared temp %q is not a regular directory", cleanTemp)
+	}
+	childDev, childIno, hasChildID := fspath.StatDevIno(childInfo)
+
+	childRoot, err := parentRoot.OpenRoot(childName)
+	if err != nil {
+		_ = parentRoot.Close()
+		return nil, nil, err
+	}
+
+	checkFresh := func() error {
+		curParent, perr := os.Lstat(parentDir)
+		if perr != nil || curParent.Mode()&os.ModeSymlink != 0 || !curParent.IsDir() {
+			return os.ErrPermission
+		}
+		if hasParentID {
+			d, i, ok := fspath.StatDevIno(curParent)
+			if !ok || d != parentDev || i != parentIno {
+				return os.ErrPermission
+			}
+		}
+		curChild, cerr := parentRoot.Lstat(childName)
+		if cerr != nil || curChild.Mode()&os.ModeSymlink != 0 || !curChild.IsDir() {
+			return os.ErrPermission
+		}
+		if hasChildID {
+			d, i, ok := fspath.StatDevIno(curChild)
+			if !ok || d != childDev || i != childIno {
+				return os.ErrPermission
+			}
+		}
+		return nil
+	}
+
+	ctfs := pythonruntime.NewConfinedTempFSFromRoot(cleanTemp, childRoot, false, checkFresh)
+	cleanup := func() {
+		_ = ctfs.Close()
+		_ = parentRoot.Close()
+	}
+	return ctfs, cleanup, nil
 }
 
 func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {

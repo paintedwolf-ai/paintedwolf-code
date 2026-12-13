@@ -147,7 +147,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		a.mu.Lock()
 		delete(a.overlay, m.key)
 		if m.source != nil {
-			delete(a.overlay, CanonicalKeyOf(*m.source))
+			delete(a.overlay, a.canonicalKey(*m.source))
 		}
 		a.mu.Unlock()
 	}
@@ -161,7 +161,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	subsumedSources := make(map[CanonicalKey]bool)
 	for _, n := range a.overlay {
 		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[CanonicalKeyOf(*n.originTarget)] = true
+			subsumedSources[a.canonicalKey(*n.originTarget)] = true
 		}
 	}
 

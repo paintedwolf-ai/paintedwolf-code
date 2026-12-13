@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -372,17 +373,27 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	accounting := NewExecutionAccounting()
 
 	var (
-		invScratch    string
-		tempGuestPath = strings.TrimSpace(inv.TempGuestPath)
+		invScratch      string
+		privateTempFS   *ConfinedTempFS
+		tempGuestPath   = strings.TrimSpace(inv.TempGuestPath)
 	)
 	if inv.TempHostFS == nil {
-		invScratch, err = os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
-		if err != nil {
-			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		lease, leaseErr := createLeasedScratchDir(r.scratchRoot)
+		if leaseErr != nil {
+			return nil, leaseErr
 		}
-		defer func() { _ = os.RemoveAll(invScratch) }()
+		invScratch = lease.Dir()
+		privateTempFS, err = NewConfinedTempFS(invScratch, false, nil)
+		if err != nil {
+			lease.Release()
+			return nil, fmt.Errorf("open confined per-invocation scratch dir: %w", err)
+		}
+		defer func() {
+			_ = privateTempFS.Close()
+			lease.Release()
+		}()
 		if tempGuestPath == "" {
-			tempGuestPath = DefaultGuestScratchMount
+			tempGuestPath = filepath.ToSlash(invScratch)
 		}
 	}
 
@@ -399,7 +410,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	preopens, err := r.buildPreopens(execCtx, inv, gate, accounting, latch, meter, invScratch, tempGuestPath)
+	preopens, err := r.buildPreopens(execCtx, inv, gate, accounting, latch, meter, privateTempFS, tempGuestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -596,7 +607,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 	accounting *ExecutionAccounting,
 	latch *StopLatch,
 	meter *WorkMeter,
-	invScratch string,
+	privateTempFS *ConfinedTempFS,
 	tempGuestPath string,
 ) ([]nativePreopen, error) {
 	docMounts, err := buildDocumentSysMounts(execCtx, inv, r.workspaceMount, gate, accounting, latch, meter)
@@ -617,8 +628,8 @@ func (r *NativeEngineRuntime) buildPreopens(
 	}
 	if inv.TempHostFS != nil && tempGuestPath != "" {
 		out = append(out, nativePreopen{guestPath: tempGuestPath, fs: inv.TempHostFS})
-	} else if invScratch != "" {
-		out = append(out, nativePreopen{guestPath: tempGuestPath, fs: newHostDirSysFS(invScratch, false)})
+	} else if privateTempFS != nil && tempGuestPath != "" {
+		out = append(out, nativePreopen{guestPath: tempGuestPath, fs: privateTempFS})
 	}
 	for _, dm := range docMounts {
 		out = append(out, nativePreopen{guestPath: dm.guestPath, fs: dm.fs})

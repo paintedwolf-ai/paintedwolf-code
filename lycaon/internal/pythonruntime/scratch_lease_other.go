@@ -1,0 +1,44 @@
+//go:build !unix
+
+package pythonruntime
+
+import (
+	"fmt"
+	"os"
+)
+
+type scratchLease struct {
+	dirPath string
+}
+
+func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
+		return nil, err
+	}
+	invScratch, err := os.MkdirTemp(scratchRoot, "pw-py-scratch-*")
+	if err != nil {
+		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+	}
+	return &scratchLease{dirPath: invScratch}, nil
+}
+
+func (l *scratchLease) Dir() string {
+	if l == nil {
+		return ""
+	}
+	return l.dirPath
+}
+
+func (l *scratchLease) Release() {
+	if l == nil || l.dirPath == "" {
+		return
+	}
+	_ = os.RemoveAll(l.dirPath)
+	l.dirPath = ""
+}
+
+// On platforms without OS-held advisory flock leases, never treat a potentially
+// live invocation directory as abandoned.
+func cleanupStaleScratchPlatform(string) (int, error) {
+	return 0, nil
+}
