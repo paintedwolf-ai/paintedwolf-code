@@ -117,7 +117,7 @@ func extractCallableFacts(
 		if !callableDefinitionKinds[def.Kind] || strings.TrimSpace(def.Name) == "" {
 			continue
 		}
-		if def.StartByte < 0 || def.EndByte <= def.StartByte || def.EndByte > math.MaxUint32 {
+		if def.StartByte < 0 || def.StartByte > math.MaxUint32 || def.EndByte <= def.StartByte || def.EndByte > math.MaxUint32 {
 			continue
 		}
 		node := findNodeByByteSpan(root, uint32(def.StartByte), uint32(def.EndByte))

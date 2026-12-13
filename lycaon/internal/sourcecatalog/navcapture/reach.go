@@ -181,31 +181,11 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 
 	for i, file := range req.Manifest.Files {
 		rel := filepath.ToSlash(strings.TrimSpace(file.Path))
-		if rel == "" {
+		if rel == "" || isReachFileExcluded(file.RootID, rel, req.ExcludeRootID, excludePath, excludeSubtree) {
 			continue
 		}
-		if req.ExcludeRootID != "" && file.RootID == req.ExcludeRootID {
-			if excludePath != "" && rel == excludePath {
-				continue
-			}
-			if excludeSubtree != "" && (rel == excludeSubtree || strings.HasPrefix(rel, excludeSubtree+"/")) {
-				continue
-			}
-		} else if req.ExcludeRootID == "" {
-			if excludePath != "" && rel == excludePath {
-				continue
-			}
-			if excludeSubtree != "" && (rel == excludeSubtree || strings.HasPrefix(rel, excludeSubtree+"/")) {
-				continue
-			}
-		}
 
-		lang := strings.ToLower(strings.TrimSpace(file.Language))
-		if lang == "" {
-			if entry := filekind.GrammarForPath(rel); entry != nil {
-				lang = strings.ToLower(entry.Name)
-			}
-		}
+		lang := resolveManifestFileLanguage(rel, file.Language)
 		if filekind.LanguageFamily(lang) != family {
 			res.Coverage.ExcludedFamilyFiles++
 			continue
@@ -216,140 +196,62 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 			if req.Manifest.Enumerated {
 				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
 			}
-			if partialReason == "" {
-				partialReason = "canceled"
-			}
+			partialReason = firstNonEmpty(partialReason, "canceled")
 			break
 		}
 
-		size := file.Size
-		if file.OverlayBytes != nil {
-			size = int64(len(file.OverlayBytes))
-		}
-		if size > maxFileBytes {
+		if effectiveFileSize(file) > maxFileBytes {
 			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				partialReason = "size_cap"
-			}
+			partialReason = firstNonEmpty(partialReason, "size_cap")
 			continue
 		}
 
 		contentID, hasPin := pinnedContentIdentity(file)
 		if !hasPin {
 			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				partialReason = "missing_pin"
-			}
+			partialReason = firstNonEmpty(partialReason, "missing_pin")
 			continue
 		}
 
-		// Sound negative prefilter: only discharge when exact pinned disk
-		// revision (never an overlay, including an empty []byte{} overlay) and
-		// all requested names are covered by LiteralSearch's bloom.
-		if req.AllowPrefilter && idx != nil && idx.literals != nil && file.OverlayBytes == nil && !prefilterReq.Empty() && hasObservation(file.Version) {
-			idx.prefilterChecked.Add(1)
-			if idx.literals.CanPrunePath(file.RootPath, prefilterReq, rel, file.Version) {
-				idx.prefilterPruned.Add(1)
-				res.Coverage.AnalyzedFiles++
-				res.Coverage.PrefilterDischarged++
-				continue
-			}
+		if idx.canDischargeViaPrefilter(req.AllowPrefilter, prefilterReq, file, rel) {
+			res.Coverage.AnalyzedFiles++
+			res.Coverage.PrefilterDischarged++
+			continue
 		}
 
 		if req.MaxParseFiles > 0 && parsedCount >= req.MaxParseFiles {
 			if req.Manifest.Enumerated {
 				res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
 			}
-			if partialReason == "" {
-				partialReason = "indexing"
-			}
+			partialReason = firstNonEmpty(partialReason, "indexing")
 			break
 		}
 
-		if req.Analyzer == nil {
-			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				partialReason = "analyzer_unavailable"
-			}
-			continue
-		}
-
-		reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
-		if !ok {
-			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				partialReason = "missing_pin"
-			}
-			continue
-		}
-
-		key := captureCacheKey{
-			scopeID:   req.Manifest.ScopeID,
-			rootPath:  cleanAbs(file.RootPath),
-			relPath:   rel,
-			contentID: contentID,
-		}
-		var (
-			captured FileCapture
-			err      error
-		)
-		if idx != nil {
-			captured, err = idx.lookupOrParse(ctx, key, reader, req.Analyzer)
-		} else {
-			var src []byte
-			src, err = reader(ctx)
-			if err == nil {
-				captured, err = req.Analyzer(ctx, rel, src)
-			}
-		}
+		captured, skipReason, err := idx.fetchReachFileCapture(ctx, req, file, rel, contentID, maxFileBytes)
 		if err != nil {
 			if errors.Is(err, ErrScopeInvalidated) {
-				res.Rows = nil
-				res.DistinctFiles = 0
-				res.DistinctSites = 0
-				res.Coverage.Complete = false
-				res.Coverage.State = "partial"
-				res.Coverage.PartialReason = "scope_invalidated"
-				return res
+				return invalidatedReachResult(res)
 			}
 			if ctx.Err() != nil {
 				if req.Manifest.Enumerated {
 					res.Coverage.PendingFiles += countRemainingEligible(req.Manifest.Files[i:], family, req.ExcludeRootID, excludePath, excludeSubtree)
 				}
-				if partialReason == "" {
-					partialReason = "canceled"
-				}
+				partialReason = firstNonEmpty(partialReason, "canceled")
 				break
 			}
 			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				switch {
-				case errors.Is(err, ErrStalePin):
-					partialReason = "stale_pin"
-				case errors.Is(err, ErrSizeCapExceeded):
-					partialReason = "size_cap"
-				default:
-					partialReason = "missing_pin"
-				}
-			}
+			partialReason = firstNonEmpty(partialReason, classifyCaptureError(err))
 			continue
 		}
-		if captured.ParseIncomplete || captured.ParseFailed {
+		if skipReason != "" {
 			res.Coverage.SkippedFiles++
-			if partialReason == "" {
-				partialReason = "parse_failure"
-			}
+			partialReason = firstNonEmpty(partialReason, skipReason)
 			continue
 		}
 
 		parsedCount++
 		res.Coverage.AnalyzedFiles++
-
-		effectiveLang := captured.Language
-		if effectiveLang == "" {
-			effectiveLang = lang
-		}
-		acc.foldCapture(file.RootID, rel, contentID, effectiveLang, captured)
+		acc.foldCapture(file.RootID, rel, contentID, firstNonEmpty(captured.Language, lang), captured)
 	}
 
 	res.Rows = acc.rows
@@ -368,6 +270,124 @@ func (idx *CaptureIndex) LookupReach(ctx context.Context, req ReachRequest) Reac
 		res.Coverage.PartialReason = defaultPartialReason(partialReason, "indexing")
 	}
 	return res
+}
+
+func isReachFileExcluded(rootID, rel, excludeRootID, excludePath, excludeSubtree string) bool {
+	if excludeRootID != "" && rootID != excludeRootID {
+		return false
+	}
+	if excludePath != "" && rel == excludePath {
+		return true
+	}
+	return excludeSubtree != "" && (rel == excludeSubtree || strings.HasPrefix(rel, excludeSubtree+"/"))
+}
+
+func resolveManifestFileLanguage(rel, declared string) string {
+	lang := strings.ToLower(strings.TrimSpace(declared))
+	if lang != "" {
+		return lang
+	}
+	if entry := filekind.GrammarForPath(rel); entry != nil {
+		return strings.ToLower(entry.Name)
+	}
+	return ""
+}
+
+func effectiveFileSize(file ManifestFile) int64 {
+	if file.OverlayBytes != nil {
+		return int64(len(file.OverlayBytes))
+	}
+	return file.Size
+}
+
+func firstNonEmpty(primary, fallback string) string {
+	if primary != "" {
+		return primary
+	}
+	return fallback
+}
+
+// canDischargeViaPrefilter performs a sound negative prefilter check for an
+// exact pinned disk revision (never an overlay, including empty []byte{}).
+func (idx *CaptureIndex) canDischargeViaPrefilter(
+	allow bool,
+	prefilterReq litprefilter.Requirement,
+	file ManifestFile,
+	rel string,
+) bool {
+	if !allow || idx == nil || idx.literals == nil || file.OverlayBytes != nil || prefilterReq.Empty() || !hasObservation(file.Version) {
+		return false
+	}
+	idx.prefilterChecked.Add(1)
+	if idx.literals.CanPrunePath(file.RootPath, prefilterReq, rel, file.Version) {
+		idx.prefilterPruned.Add(1)
+		return true
+	}
+	return false
+}
+
+func (idx *CaptureIndex) fetchReachFileCapture(
+	ctx context.Context,
+	req ReachRequest,
+	file ManifestFile,
+	rel string,
+	contentID string,
+	maxFileBytes int64,
+) (FileCapture, string, error) {
+	if req.Analyzer == nil {
+		return FileCapture{}, "analyzer_unavailable", nil
+	}
+	reader, ok := verifiedPinnedReader(file, rel, maxFileBytes)
+	if !ok {
+		return FileCapture{}, "missing_pin", nil
+	}
+	key := captureCacheKey{
+		scopeID:   req.Manifest.ScopeID,
+		rootPath:  cleanAbs(file.RootPath),
+		relPath:   rel,
+		contentID: contentID,
+	}
+	var (
+		captured FileCapture
+		err      error
+	)
+	if idx != nil {
+		captured, err = idx.lookupOrParse(ctx, key, reader, req.Analyzer)
+	} else {
+		var src []byte
+		src, err = reader(ctx)
+		if err == nil {
+			captured, err = req.Analyzer(ctx, rel, src)
+		}
+	}
+	if err != nil {
+		return FileCapture{}, "", err
+	}
+	if captured.ParseIncomplete || captured.ParseFailed {
+		return FileCapture{}, "parse_failure", nil
+	}
+	return captured, "", nil
+}
+
+func invalidatedReachResult(res ReachResult) ReachResult {
+	res.Rows = nil
+	res.DistinctFiles = 0
+	res.DistinctSites = 0
+	res.Coverage.Complete = false
+	res.Coverage.State = "partial"
+	res.Coverage.PartialReason = "scope_invalidated"
+	return res
+}
+
+func classifyCaptureError(err error) string {
+	switch {
+	case errors.Is(err, ErrStalePin):
+		return "stale_pin"
+	case errors.Is(err, ErrSizeCapExceeded):
+		return "size_cap"
+	default:
+		return "missing_pin"
+	}
 }
 
 type reachAccumulator struct {
