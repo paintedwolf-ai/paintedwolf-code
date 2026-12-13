@@ -45,14 +45,13 @@ func TestPromoteMessageIfCurrent_AtomicWorkerGenerationAndProgressChecks(t *test
 	promotePatch.Kind = api.MessageKindCompletionReport
 	promotePatch.DraftStatus = api.DraftStatusCommitted
 
-	// Case 1: Second writer bumps worker_parent_generations (e.g., new worker ordinal)
+	// Case 1: Second writer bumps sessions.worker_generation (e.g., new worker ordinal)
 	// AFTER eligibility was read at gen=0 and BEFORE PromoteMessageIfCurrent commits.
 	_, err = st.DB().ExecContext(ctx,
-		`INSERT INTO worker_parent_generations(parent_session_id, generation) VALUES(?, 1)
-		 ON CONFLICT(parent_session_id) DO UPDATE SET generation = generation + 1`,
+		`UPDATE sessions SET worker_generation = worker_generation + 1 WHERE id = ?`,
 		sess.ID,
 	)
-	testutil.FailErr(t, "bump worker_parent_generations", err)
+	testutil.FailErr(t, "bump sessions.worker_generation", err)
 
 	_, err = promoter.PromoteMessageIfCurrent(ctx, sess.ID, draft.ID, promotePatch, store.PromotionVersionGuard{
 		WorkerGeneration: 0,
