@@ -59,12 +59,12 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 }
 
 // TestStateWorkerEnabledMissingDependenciesAndRoundByJobError verifies:
-// 1. State with WorkerEnabled=true and missing dependencies returns typed
-//    ReadUnknownMissingDependencies for a coordinator parent, marks
-//    CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
-//    and synthesis, and returns empty known for a worker child session.
-// 2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
-//    ReadUnknownReadFailed instead of silently degrading to an unbound job.
+//  1. State with WorkerEnabled=true and missing dependencies returns typed
+//     ReadUnknownMissingDependencies for a coordinator parent, marks
+//     CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
+//     and synthesis, and returns empty known for a worker child session.
+//  2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
+//     ReadUnknownReadFailed instead of silently degrading to an unbound job.
 func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{WorkerEnabled: true})
 	coord := &api.Session{ID: "coord-1", ProjectID: "proj-1", AgentType: "coordinator"}
@@ -184,11 +184,11 @@ func TestUnaccountedResultIdentityPreservedAcrossNewRound(t *testing.T) {
 }
 
 // TestWholeSetPriorityOverParkedSiblingAndNonTerminalExclusionGuard proves:
-// 1. An actionable failed/rejected producer with a held dependent takes
-//    priority (WaitInterruptPrerequisiteAction) even when an unrelated parked
-//    sibling is still outstanding.
-// 2. A nonterminal held-decision pending delivery can NEVER be excluded by
-//    WholeSetWait(excludingJobID).
+//  1. An actionable failed/rejected producer with a held dependent takes
+//     priority (WaitInterruptPrerequisiteAction) even when an unrelated parked
+//     sibling is still outstanding.
+//  2. A nonterminal held-decision pending delivery can NEVER be excluded by
+//     WholeSetWait(excludingJobID).
 func TestWholeSetPriorityOverParkedSiblingAndNonTerminalExclusionGuard(t *testing.T) {
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
