@@ -105,6 +105,20 @@ The root checklist is the single human-visible account. Until the coordinator ac
 
 The coordinator reaches the person through a tool checkpoint, `ask_user` or a workflow gate. An approval raised in a worker stays attached to the child session: the family roster exposes it to the parent, resolution goes to the original checkpoint, and the **Workers** tab counts only approvals that wait on the person.
 
+## Awaiting a person vs. host-managed continuation
+
+Painted Wolf Code separates holds that require a person from waits that the host owns:
+
+| State | Owner | What holds the session |
+|---|---|---|
+| **Awaiting a person** | Person | An explicit `ask_user` prompt, a tool approval checkpoint, a workflow gate, or an ordinary settled idle turn after all required work and report eligibility checks pass. |
+| **Host-managed continuation** | Host | Any runnable, running, approval-waiting or parked worker round, an explicit `wait` lease (including `all_workers_idle`), an undelivered or unaccounted worker outcome, an unresolved overlay, or open required progress rows. |
+
+- **Parked workers stay outstanding:** a worker parked on a watch, process or timer frees its execution slot, but its round remains outstanding. Whole-set waits (`all_workers_idle`) stay armed until every outstanding round and pending delivery settles, while waking immediately with a dedicated reason if a worker asks for a decision or a dependent faces a failed producer.
+- **Turn settlement shares report eligibility:** when a host turn ends with open required progress, active or parked workers, unaccounted outcomes, unresolved overlays, or an unreadable/stale state version, turn settlement fails closed and never installs an awaiting-user idle sleep. A settled idle turn is installed only when the committed worker generation and progress document version still match the validated report eligibility.
+- **Side replies do not settle background work:** a direct user status question answered without adopting or mutating an active assignment settles its own reply visibly while preserving the running assignment's lease and queued continuation.
+- **Genuine holds stay protected:** a worker finish never replaces an active `ask_user`, approval checkpoint or host obligation; the completion stays owed and drains once the person releases the hold.
+
 ## Worker result boundary
 
 A worker returns one bounded result, never its transcript. The host commits the result and terminal job head in one transaction, publishes the job event, projects the result onto the parent's round-starting tool row, then acknowledges delivery and admits the wake. The last two steps are idempotent: if interrupted, startup resumes delivery from the committed result, and the worker is neither rerun nor marked failed. Details: [Worker result contract](worker-result-contract.md).

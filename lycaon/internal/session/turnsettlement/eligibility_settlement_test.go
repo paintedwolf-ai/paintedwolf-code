@@ -2,16 +2,19 @@ package turnsettlement
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -130,7 +133,7 @@ func TestFinish_OnTurnCompleteObservesEligibilityForOrdinaryAndSideReply(t *test
 				HasActiveWorkers:     true,
 			},
 			wantStatus:  promptresult.EligibilityStatusSideReply,
-			wantPending: false, // OnTurnComplete returns UserTurnContinues when workers are not idle.
+			wantPending: true, // Side reply settles itself without installing idle-after-host sleep.
 		},
 	}
 
@@ -181,6 +184,133 @@ func TestFinish_OnTurnCompleteObservesEligibilityForOrdinaryAndSideReply(t *test
 				if got := svc.Eligibility(sess.ID); got == nil || got.Status != tc.wantStatus {
 					t.Fatalf("deferred eligibility after Finish = %+v, want %q", got, tc.wantStatus)
 				}
+			}
+		})
+	}
+}
+
+func TestFinish_DC03DC04DispositionGovernsIdleSleepRegistration(t *testing.T) {
+	cases := []struct {
+		name          string
+		disp          *promptresult.EligibilityDisposition
+		snap          progress.Snapshot
+		liveWorkerGen int64
+		wantIdleArmed bool
+		wantPending   bool
+	}{
+		{
+			name: "eligible settled report installs awaiting-user idle sleep",
+			disp: &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusEligible,
+				WorkerGeneration: 7,
+				ProgressVersion:  2,
+			},
+			snap: progress.Snapshot{
+				Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+			}.WithDocumentVersion(2),
+			liveWorkerGen: 7,
+			wantIdleArmed: true,
+			wantPending:   true,
+		},
+		{
+			name: "blocked report never installs awaiting-user idle sleep",
+			disp: &promptresult.EligibilityDisposition{
+				Status:               promptresult.EligibilityStatusBlocked,
+				BlockReason:          string(workeroutcomes.EligibilityBlockOpenProgress),
+				WorkerGeneration:     7,
+				ProgressVersion:      2,
+				PendingProgressCount: 2,
+			},
+			snap: progress.Snapshot{
+				Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending, Label: "Open"}},
+			}.WithDocumentVersion(2),
+			liveWorkerGen: 7,
+			wantIdleArmed: false,
+			wantPending:   false,
+		},
+		{
+			name: "worker generation drift between validation and Finish fails closed",
+			disp: &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusEligible,
+				WorkerGeneration: 7,
+				ProgressVersion:  2,
+			},
+			snap: progress.Snapshot{
+				Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+			}.WithDocumentVersion(2),
+			liveWorkerGen: 8,
+			wantIdleArmed: false,
+			wantPending:   false,
+		},
+		{
+			name: "progress version drift between validation and Finish fails closed",
+			disp: &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusEligible,
+				WorkerGeneration: 7,
+				ProgressVersion:  2,
+			},
+			snap: progress.Snapshot{
+				Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+			}.WithDocumentVersion(3),
+			liveWorkerGen: 7,
+			wantIdleArmed: false,
+			wantPending:   false,
+		},
+		{
+			name: "out-of-range progress version fails closed without idle sleep",
+			disp: &promptresult.EligibilityDisposition{
+				Status:           promptresult.EligibilityStatusUnknown,
+				BlockReason:      string(workeroutcomes.EligibilityBlockUnknownProgressRead),
+				WorkerGeneration: 7,
+				ProgressVersion:  0,
+			},
+			snap: progress.Snapshot{
+				Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+			}.WithDocumentVersion(uint64(math.MaxInt64) + 1),
+			liveWorkerGen: 7,
+			wantIdleArmed: false,
+			wantPending:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessionStore := storetest.New(t, "proj-1")
+			sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+			testutil.FailErr(t, "create session", err)
+			testutil.FailErr(t, "mark session busy", sessionStore.Sessions.SetSessionStatus(t.Context(), sess.ID, api.SessionStatusBusy))
+
+			status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+			status.SetPublisher(&events.Publisher{Hub: events.NewMemoryHub()})
+			rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
+			svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+			svc.SetRuntime(rt)
+			svc.SetProgress(stubProgressReader{snap: tc.snap})
+
+			rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
+				GetSession: func(context.Context, string) (*api.Session, error) {
+					return sess, nil
+				},
+				ParentWorkerReading: func(context.Context, *api.Session) (workeroutcomes.ParentReading, error) {
+					return workeroutcomes.ParentReading{
+						CoordinatorSessionID: sess.ID,
+						Generation:           tc.liveWorkerGen,
+						Known:                true,
+					}, nil
+				},
+			})
+
+			svc.Begin(sess.ID)
+			svc.NoteEligibility(sess.ID, tc.disp)
+			testutil.FailErr(t, "finish turn", svc.Finish(t.Context(), sess.ID, false, true, ""))
+
+			rec, armed := rt.CoordinatorLoop().Waits.ActiveSleepRecord(sess.ID)
+			gotIdleArmed := armed && rec.Kind == loopwake.SleepHoldIdleAfterHost
+			if gotIdleArmed != tc.wantIdleArmed {
+				t.Fatalf("idle-after-host armed = %v (record=%+v), want %v", gotIdleArmed, rec, tc.wantIdleArmed)
+			}
+			if gotPending := svc.Pending(sess.ID); gotPending != tc.wantPending {
+				t.Fatalf("Pending = %v, want %v", gotPending, tc.wantPending)
 			}
 		})
 	}

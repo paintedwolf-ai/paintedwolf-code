@@ -3,6 +3,7 @@ package turnguards
 import (
 	"context"
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 
@@ -343,5 +344,30 @@ func TestBeforeFinish_SideReplyAfterWorkersSettledAndAdoptionSemantics(t *testin
 	}
 	if reject, blocked := svc.BeforeFinish(t.Context(), sess, adoptedHistory, "All finished!", guidance.CloseoutDraft{}, "implement_investigate", true, []string{"update_progress"}, true); !blocked || reject == nil {
 		t.Fatalf("adopted turn with open work must block: blocked=%v reject=%v", blocked, reject)
+	}
+}
+
+func TestCheckReportEligibility_OutOfRangeProgressVersionFailsClosed(t *testing.T) {
+	idleState := stubParentState{
+		reading: workeroutcomes.ParentReading{Known: true, Generation: 3},
+	}
+	overflowSnap := progress.Snapshot{
+		Rows: []progress.Row{{ID: "p1", State: progress.ProgressStateDone, Label: "Done"}},
+	}.WithDocumentVersion(uint64(math.MaxInt64) + 1)
+
+	svc, sess, _ := newEligibilityTestService(t, idleState, overflowSnap)
+	history := []api.Message{
+		{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Finish task."},
+	}
+	disp := svc.CheckReportEligibility(t.Context(), sess, history, "implement_investigate", nil, true)
+	if disp == nil || disp.Status != promptresult.EligibilityStatusUnknown ||
+		disp.BlockReason != string(workeroutcomes.EligibilityBlockUnknownProgressRead) {
+		t.Fatalf("out-of-range progress version must fail closed as unknown_progress_read, got %+v", disp)
+	}
+	if disp.AllowsOrdinaryCompletion() {
+		t.Fatalf("out-of-range progress disposition must not allow ordinary completion: %+v", disp)
+	}
+	if reject, blocked := svc.BeforeFinish(t.Context(), sess, history, "Done.", guidance.ParseCloseoutDraft("Done.", citationmd.Options{}), "implement_investigate", true, nil, true); !blocked || reject == nil {
+		t.Fatalf("BeforeFinish with out-of-range progress version must block: blocked=%v reject=%v", blocked, reject)
 	}
 }
