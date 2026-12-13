@@ -2,6 +2,8 @@ package portablepython_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,14 +33,17 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 	testutil.FailErr(t, "mkdir sib/sub", os.MkdirAll(sibSubDir, 0o755))
 
 	wantSubPath := filepath.ToSlash(sibSubDir)
-	testPy := `import os
+	encodedWantSubPath, err := json.Marshal(wantSubPath)
+	testutil.FailErr(t, "json marshal wantSubPath", err)
+
+	testPy := fmt.Sprintf(`import os
 def test_sibling_subdir_env_and_relative_input():
     assert "sib" not in os.environ, f"unexported folder variable leaked: {os.environ.get('sib')}"
     assert os.environ.get("EXPORTED_TAG") == "from_cmd"
-    assert os.getcwd() == ` + "`" + wantSubPath + "`" + `.strip("` + "`" + `")
+    assert os.getcwd() == %s, f"cwd={os.getcwd()!r}"
     assert open("local.txt").read().strip() == "SIB_SUB_INPUT"
-`
-	testPy = strings.ReplaceAll(testPy, "`", "\"")
+`, string(encodedWantSubPath))
+
 	testutil.FailErr(t, "write main local.txt", os.WriteFile(filepath.Join(mainDir, "local.txt"), []byte("MAIN_INPUT\n"), 0o644))
 	testutil.FailErr(t, "write sib/sub local.txt", os.WriteFile(filepath.Join(sibSubDir, "local.txt"), []byte("SIB_SUB_INPUT\n"), 0o644))
 	testutil.FailErr(t, "write test_sib.py", os.WriteFile(filepath.Join(sibSubDir, "test_sib.py"), []byte(testPy), 0o644))
@@ -80,12 +85,28 @@ def test_sibling_subdir_env_and_relative_input():
 		}
 	})
 
-	t.Run("read-only managed python refuses writes in sibling subdir", func(t *testing.T) {
+	t.Run("read-only managed python verifies cwd and refuses write", func(t *testing.T) {
 		roTC := tc
 		roTC.Source.ReadOnly = true
-		_, _ = rt.Registry.Run(context.Background(), "command", map[string]any{
-			"command": "cd \"$sib/sub\" && python3 -c \"open('blocked.txt', 'w').write('nope')\"",
+		roScript := fmt.Sprintf(`import os
+assert os.getcwd() == %s, os.getcwd()
+try:
+    open("blocked.txt", "w").write("nope")
+    print("UNEXPECTED_WRITE_OK")
+except OSError as e:
+    print("RO_WRITE_DENIED:" + str(e.errno))
+`, string(encodedWantSubPath))
+		testutil.FailErr(t, "write ro_check.py", os.WriteFile(filepath.Join(sibSubDir, "ro_check.py"), []byte(roScript), 0o644))
+		raw, err := rt.Registry.Run(context.Background(), "command", map[string]any{
+			"command": "cd \"$sib/sub\" && python3 ro_check.py",
 		}, roTC)
+		testutil.FailErr(t, "run read-only managed python in sibling subdir", err)
+		if !strings.Contains(raw, "RO_WRITE_DENIED:") && !strings.Contains(raw, "COMMAND_EFFECT_NOT_ALLOWED") {
+			t.Fatalf("read-only managed python did not report write denial in %s: %s", wantSubPath, raw)
+		}
+		if strings.Contains(raw, "UNEXPECTED_WRITE_OK") {
+			t.Fatalf("read-only managed python unexpectedly succeeded in writing: %s", raw)
+		}
 		if _, statErr := os.Stat(filepath.Join(sibSubDir, "blocked.txt")); !os.IsNotExist(statErr) {
 			t.Fatalf("read-only managed python must not create blocked.txt (err=%v)", statErr)
 		}
