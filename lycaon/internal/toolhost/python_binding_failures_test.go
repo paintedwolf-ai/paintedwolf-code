@@ -222,13 +222,10 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 
 	// 1. Sole root removed after default-cwd approval -> must fail closed before dispatch.
 	runner := &portablePythonRunner{service: &portablepython.Service{}}
-	tcVanished := tools.ToolContext{
-		Host: tools.HostContext{
-			BoundPython: &projectpaths.PythonBoundInvocation{
-				CWD:    boundCWD,
-				HasCWD: true,
-			},
-		},
+	var tcVanished tools.ToolContext
+	tcVanished.Host.BoundPython = &projectpaths.PythonBoundInvocation{
+		CWD:    boundCWD,
+		HasCWD: true,
 	}
 	_, err = runner.Run(ctx, map[string]any{"code": "print(1)"}, tcVanished)
 	reject := toolrejection.AsToolReject(err)
