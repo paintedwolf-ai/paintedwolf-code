@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -357,7 +358,7 @@ func ReceiptToWire(reg Registration, cancelRec *CancelReceipt, latestMatch *Reco
 		occ := int64(latestMatch.Seq)
 		out.Occurrence = occ
 		var detail map[string]any
-		if json.Unmarshal(latestMatch.Evidence, &detail) == nil {
+		if !latestMatch.Restricted && json.Unmarshal(latestMatch.Evidence, &detail) == nil {
 			out.Detail = detail
 		}
 	}
@@ -365,7 +366,27 @@ func ReceiptToWire(reg Registration, cancelRec *CancelReceipt, latestMatch *Reco
 }
 
 // AgentWatchToWire projects a session or job watch registration to its OpenAPI DTO.
-func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) wire.AgentWatch {
+func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) (wire.AgentWatch, error) {
+	item, err := projectAgentWatch(ctx, s.db, reg)
+	if err != nil || reg.Standing == nil || reg.Lifecycle.State != StateLive {
+		return item, err
+	}
+	watches, err := s.Standing().List(ctx, reg.Owner.ProjectID, false)
+	if err != nil {
+		return wire.AgentWatch{}, err
+	}
+	for _, sw := range watches {
+		if overlapsStandingWatch(sw, reg.Conditions) {
+			item.OverlappingStanding = append(item.OverlappingStanding, wire.OverlappingStandingWatch{
+				WatchID: sw.WatchID, Name: sw.Name, State: string(sw.State),
+				ConditionSummary: SummarizeConditions(sw.Conditions, sw.TimeZone),
+			})
+		}
+	}
+	return item, nil
+}
+
+func projectAgentWatch(ctx context.Context, q db.DBTX, reg Registration) (wire.AgentWatch, error) {
 	conds := make([]wire.WatchCondition, len(reg.Conditions))
 	for i, c := range reg.Conditions {
 		conds[i] = ConditionToWire(c)
@@ -375,65 +396,46 @@ func AgentWatchToWire(ctx context.Context, s *Store, reg Registration) wire.Agen
 		tz = reg.Conditions[0].TimeZone
 	}
 	var draft *wire.AgentStandingDraft
-	var overlaps []wire.OverlappingStandingWatch
 	if reg.Standing != nil {
 		draft = &wire.AgentStandingDraft{
 			Name:     reg.Standing.Name,
 			Prompt:   reg.Standing.Prompt,
 			Replaces: reg.Standing.Replaces,
 		}
-		if s != nil && s.Standing() != nil && reg.Lifecycle.State == StateLive {
-			rawOverlaps := s.Standing().Overlapping(ctx, reg.Owner.ProjectID, reg.Conditions)
-			overlaps = make([]wire.OverlappingStandingWatch, 0, len(rawOverlaps))
-			for _, ov := range rawOverlaps {
-				summary := ov.Name
-				if sw, err := s.Standing().Get(ctx, reg.Owner.ProjectID, ov.WatchID); err == nil {
-					summary = SummarizeConditions(sw.Conditions, sw.TimeZone)
-				}
-				overlaps = append(overlaps, wire.OverlappingStandingWatch{
-					WatchID:          ov.WatchID,
-					Name:             ov.Name,
-					State:            ov.State,
-					ConditionSummary: summary,
-				})
-			}
-		}
 	}
-	var finalRec *wire.AgentWatchReceipt
-	if s != nil && s.Configured() {
-		if cRec, mRec, recAt, err := LoadFinalReceipt(ctx, s.db, reg.WatchID); err == nil {
-			finalRec = ReceiptToWire(reg, cRec, mRec, recAt)
-		}
+	cRec, mRec, recAt, err := LoadFinalReceipt(ctx, q, reg.WatchID)
+	if err != nil {
+		return wire.AgentWatch{}, err
 	}
+	finalRec := ReceiptToWire(reg, cRec, mRec, recAt)
 	rev := reg.Lifecycle.Revision
 	if rev <= 0 {
 		rev = 1
 	}
 	return wire.AgentWatch{
-		WatchID:             reg.WatchID,
-		Handle:              reg.Handle,
-		OwnerKind:           string(reg.Owner.Kind),
-		ProjectID:           reg.Owner.ProjectID,
-		SessionID:           reg.Owner.SessionID,
-		WorkerID:            reg.Owner.WorkerJobID,
-		SourceProcessID:     reg.DerivedCommandHandle,
-		Label:               "",
-		Conditions:          conds,
-		ConditionSummary:    SummarizeConditions(reg.Conditions, tz),
-		Delivery:            string(reg.Lifecycle.Delivery),
-		Repeat:              reg.Lifecycle.Repeat,
-		Derived:             reg.DerivedCommandHandle != "",
-		Keepable:            IsAgentWatchKeepable(reg),
-		State:               string(reg.Lifecycle.State),
-		TerminalOutcome:     string(reg.Lifecycle.Outcome),
-		StandingDraft:       draft,
-		OverlappingStanding: overlaps,
-		FinalReceipt:        finalRec,
-		Revision:            rev,
-		ExpiresAt:           reg.Lifecycle.ExpiresAt.UTC(),
-		CreatedAt:           reg.CreatedAt.UTC(),
-		UpdatedAt:           reg.UpdatedAt.UTC(),
-	}
+		WatchID:          reg.WatchID,
+		Handle:           reg.Handle,
+		OwnerKind:        string(reg.Owner.Kind),
+		ProjectID:        reg.Owner.ProjectID,
+		SessionID:        reg.Owner.SessionID,
+		WorkerID:         reg.Owner.WorkerJobID,
+		SourceProcessID:  reg.DerivedCommandHandle,
+		Label:            "",
+		Conditions:       conds,
+		ConditionSummary: SummarizeConditions(reg.Conditions, tz),
+		Delivery:         string(reg.Lifecycle.Delivery),
+		Repeat:           reg.Lifecycle.Repeat,
+		Derived:          reg.DerivedCommandHandle != "",
+		Keepable:         IsAgentWatchKeepable(reg),
+		State:            string(reg.Lifecycle.State),
+		TerminalOutcome:  string(reg.Lifecycle.Outcome),
+		StandingDraft:    draft,
+		FinalReceipt:     finalRec,
+		Revision:         rev,
+		ExpiresAt:        reg.Lifecycle.ExpiresAt.UTC(),
+		CreatedAt:        reg.CreatedAt.UTC(),
+		UpdatedAt:        reg.UpdatedAt.UTC(),
+	}, nil
 }
 
 func watchTargetFromWire(target *wire.StandingWatchTarget) *StandingTarget {
@@ -540,7 +542,10 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 		}, nil
 	}
 	if reg != nil {
-		aw := AgentWatchToWireTx(ctx, tx, *reg)
+		aw, err := projectAgentWatch(ctx, tx, *reg)
+		if err != nil {
+			return wire.WatchEvent{}, err
+		}
 		pw := wire.ProjectWatch{
 			WatchID:    reg.WatchID,
 			OwnerKind:  string(reg.Owner.Kind),
@@ -573,57 +578,4 @@ func BuildWatchEventTx(ctx context.Context, s *Store, tx *sql.Tx, projectID, ses
 		SessionID: sessionID,
 		Revision:  revision,
 	}, nil
-}
-
-// AgentWatchToWireTx projects an agent watch inside tx so uncommitted final receipts are included.
-func AgentWatchToWireTx(ctx context.Context, tx *sql.Tx, reg Registration) wire.AgentWatch {
-	conds := make([]wire.WatchCondition, len(reg.Conditions))
-	for i, c := range reg.Conditions {
-		conds[i] = ConditionToWire(c)
-	}
-	tz := ""
-	if len(reg.Conditions) > 0 {
-		tz = reg.Conditions[0].TimeZone
-	}
-	var draft *wire.AgentStandingDraft
-	if reg.Standing != nil {
-		draft = &wire.AgentStandingDraft{
-			Name:     reg.Standing.Name,
-			Prompt:   reg.Standing.Prompt,
-			Replaces: reg.Standing.Replaces,
-		}
-	}
-	var finalRec *wire.AgentWatchReceipt
-	if tx != nil {
-		if cRec, mRec, recAt, err := LoadFinalReceipt(ctx, tx, reg.WatchID); err == nil {
-			finalRec = ReceiptToWire(reg, cRec, mRec, recAt)
-		}
-	}
-	rev := reg.Lifecycle.Revision
-	if rev <= 0 {
-		rev = 1
-	}
-	return wire.AgentWatch{
-		WatchID:          reg.WatchID,
-		Handle:           reg.Handle,
-		OwnerKind:        string(reg.Owner.Kind),
-		ProjectID:        reg.Owner.ProjectID,
-		SessionID:        reg.Owner.SessionID,
-		WorkerID:         reg.Owner.WorkerJobID,
-		SourceProcessID:  reg.DerivedCommandHandle,
-		Conditions:       conds,
-		ConditionSummary: SummarizeConditions(reg.Conditions, tz),
-		Delivery:         string(reg.Lifecycle.Delivery),
-		Repeat:           reg.Lifecycle.Repeat,
-		Derived:          reg.DerivedCommandHandle != "",
-		Keepable:         IsAgentWatchKeepable(reg),
-		State:            string(reg.Lifecycle.State),
-		TerminalOutcome:  string(reg.Lifecycle.Outcome),
-		StandingDraft:    draft,
-		FinalReceipt:     finalRec,
-		Revision:         rev,
-		ExpiresAt:        reg.Lifecycle.ExpiresAt.UTC(),
-		CreatedAt:        reg.CreatedAt.UTC(),
-		UpdatedAt:        reg.UpdatedAt.UTC(),
-	}
 }

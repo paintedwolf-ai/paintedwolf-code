@@ -167,11 +167,15 @@ func (e *StandingEngine) Overlapping(ctx context.Context, projectID string, cond
 	}
 	out := make([]OverlappingStandingWatch, 0)
 	for _, sw := range watches {
-		if (sw.State == StateEnabled || sw.State == StatePaused) && standingConditionsOverlap(sw.Conditions, conditions) {
+		if overlapsStandingWatch(sw, conditions) {
 			out = append(out, OverlappingStandingWatch{WatchID: sw.WatchID, Name: sw.Name, State: string(sw.State)})
 		}
 	}
 	return out
+}
+
+func overlapsStandingWatch(sw StandingWatch, conditions []awaitstore.Condition) bool {
+	return (sw.State == StateEnabled || sw.State == StatePaused) && standingConditionsOverlap(sw.Conditions, conditions)
 }
 
 func standingConditionsOverlap(existing, candidate []awaitstore.Condition) bool {

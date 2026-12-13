@@ -91,7 +91,11 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		for _, reg := range agentRegs {
-			aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+			aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+			if readErr != nil {
+				h.responses.InternalError(w, r, readErr)
+				return
+			}
 			items = append(items, wire.ProjectWatch{
 				WatchID:    reg.WatchID,
 				OwnerKind:  string(reg.Owner.Kind),
@@ -181,7 +185,11 @@ func (h *Watches) handleGetProjectWatch(w http.ResponseWriter, r *http.Request) 
 		})
 		return
 	}
-	aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatch{
 		WatchID:    reg.WatchID,
 		OwnerKind:  string(reg.Owner.Kind),
