@@ -118,8 +118,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	listener, err := net.Listen("unix", socket)
 	testutil.FailErr(t, "listen on fixture socket", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close fixture socket", listener.Close()) })
-	// A temporary home can already be writable under the default confinement.
-	write := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "capability-review", filepath.Base(dir), "build-state")
+	write := filepath.Join(fspath.CanonicalPath(t.TempDir()), "build-state")
 	read := filepath.Join(fspath.CanonicalPath(t.TempDir()), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
