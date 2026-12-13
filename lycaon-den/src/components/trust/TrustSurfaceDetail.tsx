@@ -9,6 +9,7 @@ import {
 } from "../../settings/security/trust-item-tree.ts";
 import { SettingsListGroup } from "../settings/SettingsListGroup.tsx";
 import { SettingsListRow } from "../settings/SettingsListRow.tsx";
+import { TRUST_SURFACE_ID } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -63,7 +64,7 @@ export function TrustSurfaceDetail(props: Props) {
 
       <SettingsListGroup
         label={
-          props.surface.id === "agents_md"
+          props.surface.id === TRUST_SURFACE_ID.AGENTS_MD
             ? TRUST_COPY.detailAgentsFiles
             : TRUST_COPY.detailItems
         }
@@ -71,7 +72,7 @@ export function TrustSurfaceDetail(props: Props) {
         testId={`project-trust-detail-group-${props.surface.id}`}
       >
         <Show
-          when={props.surface.id === "agents_md"}
+          when={props.surface.id === TRUST_SURFACE_ID.AGENTS_MD}
           fallback={
             <For each={props.surface.items}>
               {(item, index) => itemRow(item, index())}

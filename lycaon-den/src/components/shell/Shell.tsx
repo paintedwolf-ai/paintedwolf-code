@@ -72,6 +72,7 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
+import { CLI_OPEN_ACTION } from "../../api/vocab.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
@@ -457,9 +458,9 @@ export function Shell(props: ShellProps) {
   // External opens use the folder-open path.
   createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
     void focusAppWindow();
-    if (ev.action === "open" && ev.project_id) {
+    if (ev.action === CLI_OPEN_ACTION.OPEN && ev.project_id) {
       openProject(ev.project_id);
-    } else if (ev.action === "create") {
+    } else if (ev.action === CLI_OPEN_ACTION.CREATE) {
       void proposeFolderAsProject(ev.path, { forceNew: true });
     }
   }), { schedule: true });

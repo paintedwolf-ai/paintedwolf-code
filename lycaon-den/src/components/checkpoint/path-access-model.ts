@@ -1,4 +1,5 @@
 import type { ApprovalOptionRung, ApprovalPathSubject } from "../../api/types.ts";
+import { APPROVAL_PATH_ACCESS } from "../../api/vocab.generated.ts";
 
 /** Split a canonical POSIX path into selectable segments, starting with "/". */
 export function splitCanonicalPath(canonical: string): string[] {
@@ -88,12 +89,12 @@ function pathScopeSummary(subject: ApprovalPathSubject, rung: number): string {
   const segments = splitCanonicalPath(subject.path);
   const pick = rungToSegmentIndex(segments, rung);
   const last = segments.length - 1;
-  const verb = subject.access === "read" ? "reads" : "writes";
+  const verb = subject.access === APPROVAL_PATH_ACCESS.READ ? "reads" : "writes";
   const chosenPath = joinPathSegments(segments, pick);
   const hasCreate = (subject.create?.length ?? 0) > 0;
   if (pick === last && !subject.folder) {
     const shown = truncatePathStart(chosenPath);
-    if (subject.access === "read") {
+    if (subject.access === APPROVAL_PATH_ACCESS.READ) {
       return hasCreate
         ? `creates and reads \`${shown}\` only`
         : `reads \`${shown}\` only`;
