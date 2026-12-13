@@ -251,7 +251,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	pubTC := baseTC
 	pubTC.Source.Roots = []projectroot.RootRef{{ID: "root", Path: resolvedProjectRoot, IsPrimary: true}}
-	progPaths, err := projectpaths.NewProgramPaths(ctx, sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, nil), pubTC, "")
+	progPaths, err := projectpaths.NewProgramPaths(ctx, sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, nil), pubTC, resolvedProjectRoot)
 	if err != nil {
 		t.Fatalf("NewProgramPaths: %v", err)
 	}

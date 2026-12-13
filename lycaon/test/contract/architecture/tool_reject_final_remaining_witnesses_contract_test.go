@@ -309,7 +309,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Cleanup(func() { _ = execPkgEgress.Approvals.ReleaseEgressResolver(context.Background()) })
 	pkgTC := baseTC
 	pkgTC.Files.PackageExecution = &packageexec.Execution{AllowedHosts: []string{"registry.example"}}
-	_, err = execPkgEgress.Invoke(ctx, "command", directIPArgs, pkgTC)
+	_, _, _, err = execPkgEgress.ReviewProgramCallCapabilities(ctx, "command", "implement", directIPArgs, pkgTC)
 	witnesses.record(t, "pre-run egress package destination undeclared", err, isolation.CodeRemotePackageCapabilityDenied,
 		"field github.com/lycaon/lycaon/internal/confine.EgressPreDialDecision.Rule",
 		rejectinventory.Source{Function: executionPackage + ".preRunEgressDenial", Target: rejectCarrier})
