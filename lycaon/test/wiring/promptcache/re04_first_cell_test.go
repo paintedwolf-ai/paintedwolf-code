@@ -72,6 +72,20 @@ type staticCompactionSource struct {
 
 func (s staticCompactionSource) Config() compaction.CompactionConfig { return s.cfg }
 
+type staticContextLookup struct {
+	providerID string
+	modelID    string
+	window     int
+}
+
+func (l staticContextLookup) ContextLength(provider, model string) int {
+	if strings.EqualFold(strings.TrimSpace(provider), strings.TrimSpace(l.providerID)) &&
+		strings.EqualFold(strings.TrimSpace(model), strings.TrimSpace(l.modelID)) {
+		return l.window
+	}
+	return 0
+}
+
 func formatSanitizedWireViolations(res *promptcachesim.SimResult) string {
 	if res == nil || len(res.Violations) == 0 {
 		return "none"
@@ -255,11 +269,12 @@ func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.Sess
 	return lid, prod, stepIdx, routeID
 }
 
-// re04ScreenedLoopbackClient registers ONE stable per-cell provider on the host
-// llm.Registry once per boot with the cell's declared physical context window,
-// correlates each concurrent request via context-bound bearer metadata without
-// changing provider identity or rewriting req.Model, and rejects missing
-// production ProducerKind or CallID fail-closed.
+// re04ScreenedLoopbackClient registers ONE stable per-cell provider eagerly on
+// the host llm.Registry before session creation and planning on each boot with
+// the cell's declared physical context window, correlates each concurrent
+// request via context-bound bearer metadata without changing provider identity
+// or rewriting req.Model, and rejects missing production ProducerKind or CallID
+// fail-closed.
 type re04ScreenedLoopbackClient struct {
 	loopbackURL  string
 	policy       providerprofile.PromptCachePolicy
@@ -270,8 +285,6 @@ type re04ScreenedLoopbackClient struct {
 	registryFn   func() *llm.Registry
 	seq          atomic.Int64
 
-	initOnce  sync.Once
-	initErr   error
 	decorated modelcall.Provider
 	rawProv   *openaicompat.Provider
 }
@@ -282,44 +295,95 @@ func (c *re04ScreenedLoopbackClient) CloseIdleConnections() {
 	}
 }
 
-func (c *re04ScreenedLoopbackClient) resolveRoute() (modelcall.Provider, string, error) {
-	c.initOnce.Do(func() {
-		reg := c.registryFn()
-		if reg == nil {
-			c.initErr = fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
-			return
-		}
-		provID := strings.TrimSpace(c.providerID)
-		if provID == "" {
-			provID = "pc03-openai-route"
-		}
-		modelID := strings.TrimSpace(c.modelID)
-		if modelID == "" {
-			modelID = "gpt-5.4"
-		}
-		win := c.windowTokens
-		if win <= 0 {
-			win = 131072
-		}
-		op := openaicompat.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
-			WithPromptCache(c.policy).
-			WithTokenSource(correlationTokenFromContext)
-		if err := reg.Register(op); err != nil {
-			op.CloseIdleConnections()
-			c.initErr = fmt.Errorf("register stable loopback provider %s: %w", provID, err)
-			return
-		}
-		dec, err := reg.Get(provID)
-		if err != nil {
-			op.CloseIdleConnections()
-			c.initErr = fmt.Errorf("resolve stable loopback provider %s via Registry.Get: %w", provID, err)
-			return
-		}
-		c.providerID = provID
-		c.rawProv = op
-		c.decorated = dec
+// RegisterEager binds the stable per-cell route, declared physical window, and
+// limits lookup onto the host BEFORE session creation and planning run.
+func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harness, windowSource string, maxIterations int) {
+	t.Helper()
+	reg := c.registryFn()
+	if reg == nil {
+		t.Fatal("fail-closed: RE04 llm.Registry unavailable during eager route registration")
+	}
+	provID := strings.TrimSpace(c.providerID)
+	if provID == "" {
+		provID = "pc03-openai-route"
+	}
+	modelID := strings.TrimSpace(c.modelID)
+	if modelID == "" {
+		modelID = "gpt-5.4"
+	}
+	win := c.windowTokens
+	if win <= 0 {
+		win = 131072
+	}
+	op := openaicompat.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
+		WithPromptCache(c.policy).
+		WithTokenSource(correlationTokenFromContext)
+	testutil.FailErr(t, "register stable loopback provider "+provID, reg.Register(op))
+	dec, err := reg.Get(provID)
+	if err != nil {
+		op.CloseIdleConnections()
+		t.Fatalf("resolve stable loopback provider %s via Registry.Get: %v", provID, err)
+	}
+	c.providerID = provID
+	c.modelID = modelID
+	c.windowTokens = win
+	c.rawProv = op
+	c.decorated = dec
+	t.Cleanup(c.CloseIdleConnections)
+
+	if policyStore := h.Sessions.Manager.Coordinator.Model.LLMService.Policy; policyStore != nil {
+		testutil.FailErr(t, "bind global model policy to loopback route", policyStore.PutGlobal(llm.ModelPolicy{
+			Coordinator: llm.ModelRef{ProviderID: provID, Model: modelID},
+			AgentPool: llm.AgentPoolPolicy{
+				Selection: llm.PoolSelectionFirst,
+				Models:    []llm.ModelRef{{ProviderID: provID, Model: modelID}},
+			},
+		}))
+	}
+
+	compCfg := compaction.DefaultCompactionConfig()
+	compCfg.WindowSource = windowSource
+	compCfg.ModelContextWindow = win
+	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
+	h.Sessions.Manager.Limits.SetModelSources(nil, staticContextLookup{
+		providerID: provID,
+		modelID:    modelID,
+		window:     win,
 	})
-	return c.decorated, c.providerID, c.initErr
+	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
+}
+
+// verifySessionAndPlannerBinding confirms that the persisted session's
+// (ProviderID, Model) and the effective planner window agree with the eagerly
+// registered route before any prompt is dispatched.
+func verifySessionAndPlannerBinding(t *testing.T, ctx context.Context, h *wiring.Harness, sessID string, client *re04ScreenedLoopbackClient, windowSource string) *api.Session {
+	t.Helper()
+	persisted, err := h.Store.Sessions.Get(ctx, sessID)
+	testutil.FailErr(t, "load persisted session", err)
+	if persisted.ProviderID != client.providerID || persisted.Model != client.modelID {
+		t.Fatalf("persisted session binding = (%q, %q), want (%q, %q)", persisted.ProviderID, persisted.Model, client.providerID, client.modelID)
+	}
+	gotCfg := h.Sessions.Manager.Limits.Compaction(ctx, persisted)
+	wantWindow := client.windowTokens
+	if windowSource != compaction.WindowSourceExplicit {
+		pct := gotCfg.LiveBudgetPct
+		if pct <= 0 {
+			pct = compaction.DefaultLiveBudgetPct
+		}
+		maxLive := gotCfg.MaxLiveBudgetTokens
+		if maxLive <= 0 {
+			maxLive = compaction.DefaultMaxLiveBudgetTokens
+		}
+		wantWindow = min(client.windowTokens*pct/100, maxLive)
+	}
+	if gotCfg.ModelContextWindow != wantWindow {
+		t.Fatalf("effective planner window = %d (source=%q), want %d (declared=%d mode=%q)",
+			gotCfg.ModelContextWindow, gotCfg.WindowSource, wantWindow, client.windowTokens, windowSource)
+	}
+	if windowSource == compaction.WindowSourceExplicit && gotCfg.WindowSource != compaction.WindowSourceExplicit {
+		t.Fatalf("effective planner WindowSource = %q, want %q", gotCfg.WindowSource, compaction.WindowSourceExplicit)
+	}
+	return persisted
 }
 
 // resolveProductionProducerKind requires an explicit registered production
@@ -340,9 +404,8 @@ func resolveProductionProducerKind(ctx context.Context, req modelcall.Completion
 }
 
 func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	decorated, routeID, err := c.resolveRoute()
-	if err != nil {
-		return nil, err
+	if c.decorated == nil || c.providerID == "" {
+		return nil, fmt.Errorf("fail-closed: loopback route must be eagerly registered before dispatch")
 	}
 	prodKind, err := resolveProductionProducerKind(ctx, req)
 	if err != nil {
@@ -362,9 +425,9 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 		logicalID: lid,
 		producer:  prodKind,
 		step:      step,
-		routeID:   routeID,
+		routeID:   c.providerID,
 	})
-	return decorated.Complete(ctx, req)
+	return c.decorated.Complete(ctx, req)
 }
 
 func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -432,7 +495,7 @@ func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
 		},
 	}
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
-	t.Cleanup(client.CloseIdleConnections)
+	client.RegisterEager(t, h, compaction.WindowSourceAuto, 20)
 
 	if _, err := client.Complete(context.Background(), droppedReq); err == nil || !strings.Contains(err.Error(), "missing production SessionProducerKind") {
 		t.Fatalf("Complete must fail closed on dropped ProducerKind, got %v", err)
@@ -557,8 +620,8 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		client.RegisterEager(t, h, compaction.WindowSourceAuto, 20)
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write module.go", os.WriteFile(filepath.Join(workspaceDir, "module.go"), []byte("package sample\n\nfunc ComputeCacheAnchor() string { return \"anchor\" }\n"), 0o600))
@@ -568,11 +631,12 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		}
 
 		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()
+		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect module.go and report its exported symbol.")
 		testutil.FailErr(t, "submit prompt", err)
 
@@ -757,16 +821,8 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	t.Cleanup(client.CloseIdleConnections)
 	h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
-
-	// Configure explicit window config on the real host limits service.
-	explicitCfg := compaction.DefaultCompactionConfig()
-	explicitCfg.WindowSource = compaction.WindowSourceExplicit
-	explicitCfg.ModelContextWindow = cell.PhysicalWindowTokens
-	h.Sessions.Manager.Limits.SetMaxIterations(cell.ExpectedCoordinatorSends + 5)
-	h.Sessions.Manager.Limits.SetModelSources(nil, nil)
-	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: explicitCfg})
+	client.RegisterEager(t, h, compaction.WindowSourceExplicit, cell.ExpectedCoordinatorSends+5)
 
 	// Populate review workspace with 4 KB root guidance, nested docs/AGENTS.md,
 	// and 39 distinct reviewable Go modules.
@@ -785,18 +841,14 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	}
 
 	askMode := api.SessionModeAsk
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 	testutil.FailErr(t, "create ask session", err)
 
 	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 90*time.Second)
 	defer cancel()
 
-	// Verify explicit window config is active on the real session limits service.
-	gotCompCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
-	if gotCompCfg.WindowSource != compaction.WindowSourceExplicit || gotCompCfg.ModelContextWindow != cell.PhysicalWindowTokens {
-		t.Fatalf("explicit window config not active: WindowSource=%q ModelContextWindow=%d, want %q/%d",
-			gotCompCfg.WindowSource, gotCompCfg.ModelContextWindow, compaction.WindowSourceExplicit, cell.PhysicalWindowTokens)
-	}
+	// Verify persisted session, explicit window config, and eager route all agree.
+	verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceExplicit)
 
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Perform a read-only review of pkg/mod01.go through pkg/mod39.go and cite recalled anchors.")
 	testutil.FailErr(t, "submit review prompt", err)
@@ -946,6 +998,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	testutil.FailErr(t, "write module.go", os.WriteFile(filepath.Join(workspaceDir, "module.go"), []byte("package sample\n\nfunc RestartAnchor() string { return \"restart\" }\n"), 0o600))
 
 	var sessID string
+	boot1OK := false
 
 	// Boot 1: create session, execute real tool turn + answer, then shut down ServeApp cleanly.
 	t.Run("pre-restart boot", func(t *testing.T) {
@@ -964,16 +1017,17 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client1.CloseIdleConnections)
 		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
+		client1.RegisterEager(t, h1, compaction.WindowSourceAuto, 20)
 
 		askMode := api.SessionModeAsk
-		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client1.providerID, Model: client1.modelID}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 		sessID = sess.ID
 
 		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()
+		verifySessionAndPlannerBinding(t, ctx, h1, sessID, client1, compaction.WindowSourceAuto)
 		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect module.go before restart.")
 		testutil.FailErr(t, "submit pre-restart prompt", err)
 
@@ -995,7 +1049,11 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		if !settled {
 			t.Fatal("pre-restart boot did not settle before shutdown")
 		}
+		boot1OK = true
 	})
+	if !boot1OK || sessID == "" {
+		t.Fatal("aborting post-restart boot: pre-restart boot failed")
+	}
 
 	// Boot 2: reopen the same SQLite store on a brand-new ServeApp while the
 	// resident provider cache simulator remains warm.
@@ -1014,14 +1072,13 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	t.Cleanup(client2.CloseIdleConnections)
 	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
+	client2.RegisterEager(t, h2, compaction.WindowSourceAuto, 20)
 
 	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
 	defer cancel()
 
-	reopened, err := h2.Store.Sessions.Get(ctx, sessID)
-	testutil.FailErr(t, "reopen session from store", err)
+	reopened := verifySessionAndPlannerBinding(t, ctx, h2, sessID, client2, compaction.WindowSourceAuto)
 	if reopened.ID != sessID {
 		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
 	}
@@ -1360,6 +1417,7 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
 		workspaceDir := t.TempDir()
 		var sessID string
+		boot1OK := false
 
 		t.Run("boot1", func(t *testing.T) {
 			var h1 *wiring.Harness
@@ -1377,18 +1435,23 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 					return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 				},
 			}
-			t.Cleanup(c1.CloseIdleConnections)
 			h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c1))
+			c1.RegisterEager(t, h1, compaction.WindowSourceAuto, 20)
 			askMode := api.SessionModeAsk
-			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
+			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
 			testutil.FailErr(t, "create session", err)
 			sessID = sess.ID
 			ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 30*time.Second)
 			defer cancel()
+			verifySessionAndPlannerBinding(t, ctx, h1, sessID, c1, compaction.WindowSourceAuto)
 			_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Warm Boot 1 prompt.")
 			testutil.FailErr(t, "boot1 prompt", err)
 			waitForAssistantText(t, ctx, h1, sessID, "Boot 1 warm answer", 20*time.Second)
+			boot1OK = true
 		})
+		if !boot1OK || sessID == "" {
+			t.Fatal("aborting boot2: boot1 failed")
+		}
 
 		var h2 *wiring.Harness
 		c2 := &re04ScreenedLoopbackClient{
@@ -1405,10 +1468,11 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 				return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(c2.CloseIdleConnections)
 		h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(c2))
+		c2.RegisterEager(t, h2, compaction.WindowSourceAuto, 20)
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
 		defer cancel()
+		verifySessionAndPlannerBinding(t, ctx, h2, sessID, c2, compaction.WindowSourceAuto)
 		_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue on Boot 2 same route.")
 		testutil.FailErr(t, "boot2 prompt", err)
 		waitForAssistantText(t, ctx, h2, sessID, "Boot 2 same-route answer", 20*time.Second)

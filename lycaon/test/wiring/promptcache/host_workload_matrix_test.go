@@ -74,15 +74,6 @@ func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, id string, res *p
 	})
 }
 
-func configureHostWindow(h *wiring.Harness, windowTokens int, windowSource string, maxIterations int) {
-	compCfg := compaction.DefaultCompactionConfig()
-	compCfg.WindowSource = windowSource
-	compCfg.ModelContextWindow = windowTokens
-	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
-	h.Sessions.Manager.Limits.SetModelSources(nil, nil)
-	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
-}
-
 func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, substr string, timeout time.Duration) []api.Message {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -253,9 +244,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
-		configureHostWindow(h, 32768, compaction.WindowSourceAuto, totalCalls+10)
+		client.RegisterEager(t, h, compaction.WindowSourceAuto, totalCalls+10)
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Root policy directive. ", 200)), 0o600))
@@ -273,11 +263,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 
 		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
 		defer cancel()
+		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the 300-call sustained implementation inspection and recall ImplAnchor001.")
 		testutil.FailErr(t, "submit prompt", err)
 
@@ -420,9 +411,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
-		configureHostWindow(h, 1048576, compaction.WindowSourceExplicit, totalCalls+10)
+		client.RegisterEager(t, h, compaction.WindowSourceExplicit, totalCalls+10)
 
 		workspaceDir := t.TempDir()
 		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
@@ -438,15 +428,12 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		}
 
 		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
 		defer cancel()
-		gotCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
-		if gotCfg.WindowSource != compaction.WindowSourceExplicit || gotCfg.ModelContextWindow != 1048576 {
-			t.Fatalf("1m_explicit config not active: %q/%d", gotCfg.WindowSource, gotCfg.ModelContextWindow)
-		}
+		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceExplicit)
 
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect pkg/large01.go through pkg/large36.go in explicit 1M window mode and recall ExplicitAnchor01.")
 		testutil.FailErr(t, "submit prompt", err)
@@ -717,8 +704,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client.CloseIdleConnections)
 		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		client.RegisterEager(t, h, compaction.WindowSourceAuto, 30)
 		h.Start(t)
 
 		workspaceDir := t.TempDir()
@@ -728,10 +715,11 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		testutil.FailErr(t, "write worker_extra.go", os.WriteFile(filepath.Join(workspaceDir, "worker_extra.go"), []byte("package wf\n\nfunc WorkerExtra() string { return \"extra\" }\n"), 0o600))
 
 		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 		testutil.FailErr(t, "create ask session", err)
 
 		ctx := h.OwnerCtx(t, workloadCtx)
+		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
 		testutil.FailErr(t, "submit worker fanout prompt", err)
 
@@ -930,6 +918,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	}
 
 	var sessID string
+	boot1OK := false
 
 	// Boot 1: calls 1..150, then shut down ServeApp cleanly.
 	t.Run("boot_1_calls_1_to_150", func(t *testing.T) {
@@ -948,17 +937,17 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		t.Cleanup(client1.CloseIdleConnections)
 		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
-		configureHostWindow(h1, 131072, compaction.WindowSourceAuto, totalCalls+10)
+		client1.RegisterEager(t, h1, compaction.WindowSourceAuto, totalCalls+10)
 
 		askMode := api.SessionModeAsk
-		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client1.providerID, Model: client1.modelID}, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 		sessID = sess.ID
 
 		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 120*time.Second)
 		defer cancel()
+		verifySessionAndPlannerBinding(t, ctx, h1, sessID, client1, compaction.WindowSourceAuto)
 		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect modules 001..149 and checkpoint at call 150.")
 		testutil.FailErr(t, "submit boot 1 prompt", err)
 
@@ -969,7 +958,11 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		if gotBoot1 != restartCall {
 			t.Fatalf("boot 1 coordinator calls = %d, want %d", gotBoot1, restartCall)
 		}
+		boot1OK = true
 	})
+	if !boot1OK || sessID == "" {
+		t.Fatal("aborting boot 2: boot 1 failed")
+	}
 
 	// Boot 2: fresh ServeApp on the same storeDir while provider cache simulator remains warm.
 	var h2 *wiring.Harness
@@ -987,15 +980,13 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	t.Cleanup(client2.CloseIdleConnections)
 	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
-	configureHostWindow(h2, 131072, compaction.WindowSourceAuto, totalCalls+10)
+	client2.RegisterEager(t, h2, compaction.WindowSourceAuto, totalCalls+10)
 
 	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 120*time.Second)
 	defer cancel()
 
-	reopened, err := h2.Store.Sessions.Get(ctx, sessID)
-	testutil.FailErr(t, "reopen session from store", err)
+	reopened := verifySessionAndPlannerBinding(t, ctx, h2, sessID, client2, compaction.WindowSourceAuto)
 	if reopened.ID != sessID {
 		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
 	}
