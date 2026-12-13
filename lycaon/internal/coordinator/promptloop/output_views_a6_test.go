@@ -150,7 +150,7 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	gotHandleFull := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
 		toolResultStorageProjection{content: patchedFull}, patchedFull,
-		128, 1<<20, sess,
+		256, 1<<20, sess,
 		toolOutputFitMeta{toolCallID: "call-hf", occurrenceKey: "occ-hf", sessionOutputDir: outputDir},
 	)
 	if !strings.Contains(gotHandleFull.content, `recall(query="handle:`+handleFull+`")`) {

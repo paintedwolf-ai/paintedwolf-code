@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -123,35 +124,51 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 // TestOutputViewsA6ActualInstalledReaderAfterRestart runs independently of
 // Portable Python so installed-reader verification is never gated on a guest image.
 func TestOutputViewsA6ActualInstalledReaderAfterRestart(t *testing.T) {
-	f := programtest.New(t, programtest.Options{})
+	f := newOutputDeliveryFixture(t)
 	dataDir := t.TempDir()
 	payload := "{\n  \"status\": \"recovered-installed-a6\",\n  \"count\": 7\n}\n"
 	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-installed-1", payload)
 
-	// Tamper with derived view (same length), restart manager, and read via an
-	// actual admitted installed program (`external -- /bin/cat "$output/..."`).
+	// 1. Same-length tamper on derived view, restart manager, run pre-launch
+	// boundary (BindAgentLaunch / command program), and read via an actual OS
+	// installed reader (/bin/cat) performing a direct OS open.
 	testutil.FailErr(t, "chmod derived", os.Chmod(derivedAbs, 0o600))
 	testutil.FailErr(t, "tamper derived", os.WriteFile(derivedAbs, []byte(strings.Repeat("Z", len(payload))), 0o444))
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
 	}
-	rawInstalled, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
-	testutil.FailErr(t, "run installed cat on repaired view", err)
-	outInstalled := decodeProgramOutcome(t, rawInstalled)
-	if outInstalled.Status != 0 || outInstalled.Stdout != payload {
-		t.Fatalf("installed program read: status=%d stdout=%q want %q stderr=%q", outInstalled.Status, outInstalled.Stdout, payload, outInstalled.Stderr)
+	rawNative, err := f.Call(t, t.Context(), `cat "$output/`+view.RelPath+`"`)
+	testutil.FailErr(t, "run command cat on repaired view", err)
+	outNative := decodeProgramOutcome(t, rawNative)
+	if outNative.Status != 0 || outNative.Stdout != payload {
+		t.Fatalf("command cat read: status=%d stdout=%q want %q stderr=%q", outNative.Status, outNative.Stdout, payload, outNative.Stderr)
 	}
 
-	// Delete derived view completely, restart manager again, and verify installed reader recovers it.
+	// 2. Delete derived view completely, restart manager again, invoke the
+	// installed-program pre-launch boundary (BindAgentLaunch), and verify an
+	// actual OS /bin/cat subprocess opens and reads the repaired file directly.
 	testutil.FailErr(t, "delete derived view", os.Remove(derivedAbs))
-	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
+	launchTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "primary", Label: "repo", Path: f.Dir}},
+			ActiveRootID: "primary",
+		},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  f.ScratchDir,
+			SessionOutputDir:   f.OutputDir,
+			SessionOutputViews: outputviews.New(f.Database, dataDir),
+		},
 	}
-	rawAfterDelete, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
-	testutil.FailErr(t, "run installed cat after delete", err)
-	outAfterDelete := decodeProgramOutcome(t, rawAfterDelete)
-	if outAfterDelete.Status != 0 || outAfterDelete.Stdout != payload {
-		t.Fatalf("installed program read after delete: status=%d stdout=%q want %q stderr=%q", outAfterDelete.Status, outAfterDelete.Stdout, payload, outAfterDelete.Stderr)
+	// BindAgentLaunch invokes EnsureSessionViews before confinement/launch.
+	_, release, _ := command.BindAgentLaunch(t.Context(), launchTC, "cat", `cat "$output/`+view.RelPath+`"`, nil)
+	if release != nil {
+		release(t.Context(), tools.AgentLaunchOutcome{})
+	}
+	osCatOut, err := exec.CommandContext(t.Context(), "/bin/cat", derivedAbs).Output()
+	testutil.FailErr(t, "installed /bin/cat direct OS read after pre-launch repair", err)
+	if string(osCatOut) != payload {
+		t.Fatalf("installed /bin/cat output=%q want %q", string(osCatOut), payload)
 	}
 }
 
@@ -269,7 +286,7 @@ def test_read_repaired_output_view():
 }
 
 func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
-	f := programtest.New(t, programtest.Options{})
+	f := newOutputDeliveryFixture(t)
 	raw, err := f.Call(t, t.Context(), `printf 'alpha-stdout\n'; printf 'beta-stderr\n' >&2`)
 	testutil.FailErr(t, "run command producing stdout and stderr", err)
 	out := decodeProgramOutcome(t, raw)

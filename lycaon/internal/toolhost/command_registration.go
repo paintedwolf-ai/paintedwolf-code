@@ -209,7 +209,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	exportedEnv := maps.Clone(cmdReq.Env)
+	exportedEnv := buildPythonFolderEnv(cmdReq.ToolCtx)
+	if exportedEnv == nil && len(cmdReq.Env) > 0 {
+		exportedEnv = make(map[string]string, len(cmdReq.Env))
+	}
+	maps.Copy(exportedEnv, cmdReq.Env)
 	if !outputReady {
 		delete(exportedEnv, projectroot.VirtualOutputLabel)
 	}
