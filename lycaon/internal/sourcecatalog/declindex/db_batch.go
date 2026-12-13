@@ -16,7 +16,7 @@ const (
 // empty store, avoiding per-file SELECT write_gen round-trips.
 func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, updates []fileUpdate) ([]string, error) {
 	published := make([]string, 0, len(updates))
-	const cols = 8
+	const cols = 7
 	args := make([]any, 0, declFileInsertBatchSize*cols)
 	var b strings.Builder
 
@@ -25,14 +25,14 @@ func insertFilesFast(ctx context.Context, tx *sql.Tx, parserVersion string, upda
 		chunk := updates[start:end]
 
 		b.Reset()
-		b.WriteString("INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen) VALUES ")
+		b.WriteString("INSERT INTO decl_files(path, revision_key, parser_version, state, error_msg, verified_seq, write_gen) VALUES ")
 		args = args[:0]
 		for i, u := range chunk {
 			if i > 0 {
 				b.WriteByte(',')
 			}
-			b.WriteString("(?,?,?,?,?,?,?,?)")
-			args = append(args, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen)
+			b.WriteString("(?,?,?,?,?,?,?)")
+			args = append(args, u.path, u.revisionKey, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen)
 			published = append(published, u.path)
 		}
 		if _, err := tx.ExecContext(ctx, b.String(), args...); err != nil {
