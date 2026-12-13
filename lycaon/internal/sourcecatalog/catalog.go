@@ -506,6 +506,19 @@ func (c *TreeStores) toDeclQuery(ctx context.Context, req DeclarationQuery, root
 	}
 }
 
+// SetDeclarationEnumeratorOverride swaps the declaration inventory provider for
+// qualification controls. Passing nil restores the default persistent inventory.
+func (c *TreeStores) SetDeclarationEnumeratorOverride(fn func(context.Context, DeclarationQuery) (DeclarationResult, error)) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.declProviderOverride.Store(nil)
+		return
+	}
+	c.declProviderOverride.Store(&fn)
+}
+
 // EnumerateDeclarations returns verified source declarations for req.Root.
 func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
@@ -513,6 +526,9 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	}
 	if c == nil {
 		return DeclarationResult{}, errors.New("sourcecatalog: tree stores unavailable")
+	}
+	if fn := c.declProviderOverride.Load(); fn != nil && *fn != nil {
+		return (*fn)(ctx, req)
 	}
 	cleaned, err := cleanRoots([]Root{req.Root})
 	if err != nil {

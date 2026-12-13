@@ -572,6 +572,7 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
-	declOnce        sync.Once
-	decl            *declindex.Manager
+	declOnce             sync.Once
+	decl                 *declindex.Manager
+	declProviderOverride atomic.Pointer[func(context.Context, DeclarationQuery) (DeclarationResult, error)]
 }
