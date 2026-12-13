@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -180,7 +181,7 @@ func TestBR09PythonReadOnlyAuthorityAndTypedRefusalOnCoordinatingSurfaces(t *tes
 
 	for _, sc := range surfaces {
 		t.Run(sc.id, func(t *testing.T) {
-			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, fixture.Session, svc != nil, sc, &receipt)
+			assertBR09PythonSurfaceReadOnlyAndRefusal(t, rt, surfCatalog, fixture.Session, fixture.Recorder, svc != nil, sc, &receipt)
 		})
 	}
 
@@ -195,6 +196,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	rt *Runtime,
 	surfCatalog surfacecatalog.Catalog,
 	sessionID string,
+	recorder *invocation.SQLRecorder,
 	livePython bool,
 	sc br09PythonSurfaceCase,
 	receipt *strings.Builder,
@@ -327,7 +329,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		sc.workersInFlight, sc.resultsPending, sc.directReturns)
 
 	if livePython {
-		assertBR09LivePythonOnCoordinatingSurface(t, rt, sc, wsDir, baseTC, receipt)
+		assertBR09LivePythonOnCoordinatingSurface(t, rt, recorder, sc, wsDir, baseTC, receipt)
 	}
 }
 
@@ -360,6 +362,7 @@ func assertBR09TypedCommandRefusal(t *testing.T, label string, sc br09PythonSurf
 func assertBR09LivePythonOnCoordinatingSurface(
 	t *testing.T,
 	rt *Runtime,
+	recorder *invocation.SQLRecorder,
 	sc br09PythonSurfaceCase,
 	wsDir string,
 	baseTC tools.ToolContext,
@@ -368,15 +371,30 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	t.Helper()
 	ctx := t.Context()
 	surfaceID := sc.id
+	contract, _ := toolcontract.Lookup("command")
+	invokeCommand := func(suffix string, args map[string]any) (string, error) {
+		t.Helper()
+		tc := baseTC
+		tc.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-" + suffix
+		tc.Effects.Out = &tools.ToolInvocationOut{}
+		parent, err := recorder.Begin(ctx, invocation.Start{
+			ProjectID:  tc.Identity.ProjectID,
+			SessionID:  tc.Identity.SessionID,
+			ToolCallID: tc.Identity.ToolCallID,
+			ToolName:   "command",
+			Args:       args,
+			Contract:   contract,
+		})
+		testutil.FailErr(t, surfaceID+" begin receipt "+suffix, err)
+		tc.Invocation.ID = parent.ID
+		return rt.Executor.Invoke(ctx, "command", args, tc)
+	}
 
 	// 1. Read-only bundled python stage admitted through full Executor.Invoke boundary.
-	readTC := baseTC
-	readTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-read"
-	readTC.Effects.Out = &tools.ToolInvocationOut{}
-	rawRead, err := rt.Executor.Invoke(ctx, "command", map[string]any{
+	rawRead, err := invokeCommand("read", map[string]any{
 		"command":        `python3 -c 'with open("input.txt") as f: print(f.read().strip())'`,
 		"python_runtime": "bundled",
-	}, readTC)
+	})
 	testutil.FailErr(t, surfaceID+" read-only python", err)
 	var readResp command.ProgramOutcome
 	testutil.FailErr(t, surfaceID+" decode read-only response", json.Unmarshal([]byte(rawRead), &readResp))
@@ -386,13 +404,10 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	fmt.Fprintf(receipt, "### Read-only python (admitted)\n\n```\n%s\n```\n\n", strings.TrimSpace(readResp.Stdout))
 
 	// 2. Mutating bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
-	mutTC := baseTC
-	mutTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-mut"
-	mutTC.Effects.Out = &tools.ToolInvocationOut{}
-	mutRaw, mutErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+	mutRaw, mutErr := invokeCommand("mut", map[string]any{
 		"command":        `python3 -c 'open("blocked.txt", "w").write("should-not-write")'`,
 		"python_runtime": "bundled",
-	}, mutTC)
+	})
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("%s blocked.txt must not exist after refusal, statErr=%v", surfaceID, statErr)
 	}
@@ -400,13 +415,10 @@ func assertBR09LivePythonOnCoordinatingSurface(
 	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\ncode=%s blocked.txt=absent\n```\n\n", mutCode)
 
 	// 3. Network-egress bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
-	egressTC := baseTC
-	egressTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-egress"
-	egressTC.Effects.Out = &tools.ToolInvocationOut{}
-	egressRaw, egressErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+	egressRaw, egressErr := invokeCommand("egress", map[string]any{
 		"command":        `python3 -c 'import requests; requests.get("https://example.invalid/")'`,
 		"python_runtime": "bundled",
-	}, egressTC)
+	})
 	egressCode := assertBR09TypedCommandRefusal(t, "egress python", sc, egressRaw, egressErr)
 	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\ncode=%s\n```\n\n", egressCode)
 }
