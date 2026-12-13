@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
@@ -198,6 +199,25 @@ var sharedSedSetup = sync.OnceValues(func() (sedSetupState, error) {
 // SelectSedMode parses a sed invocation and returns its catalog effect mode.
 // File-backed scripts (-f) remain unknown unless -i already fixes in-place mode.
 func SelectSedMode(ctx context.Context, bound commandprogram.BoundArgv) (string, bool) {
+	// Never compile a secret-bearing sed script as regex during mode selection.
+	for _, item := range bound.Items {
+		if item.Operand != nil && (secretmatch.ContainsReferenceToken(item.Operand.Value) || secretmatch.ContainsMalformedReferenceToken(item.Operand.Value)) {
+			if _, inPlace := bound.Last("-i"); inPlace {
+				return "-i", true
+			}
+			return "", false
+		}
+		if item.Option != nil {
+			for _, v := range item.Option.Values {
+				if secretmatch.ContainsReferenceToken(v.Value) || secretmatch.ContainsMalformedReferenceToken(v.Value) {
+					if _, inPlace := bound.Last("-i"); inPlace {
+						return "-i", true
+					}
+					return "", false
+				}
+			}
+		}
+	}
 	setup, err := sharedSedSetup()
 	if err != nil {
 		return "", false

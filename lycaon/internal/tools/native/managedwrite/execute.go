@@ -131,6 +131,22 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	if resolver == nil {
 		resolver = ResolverFrom(ctx)
 	}
+	if resolver == nil && tc.Effects.ResolveFileSecretWrite != nil {
+		resolver = ResolverFunc(func(ctx context.Context, tc tools.ToolContext, rr ResolveRequest) (*secretcap.Resolution, error) {
+			ids := make([]string, 0, len(rr.Operands))
+			for _, op := range rr.Operands {
+				ids = append(ids, op.ID)
+			}
+			return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
+				Command:           rr.Command,
+				TargetDisplayPath: rr.TargetDisplayPath,
+				TargetAbsPath:     rr.TargetAbsPath,
+				ReferenceIDs:      ids,
+				LineOriented:      rr.LineOriented,
+				LegacyDeniedTools: req.LegacyDeniedTools(),
+			})
+		})
+	}
 	if resolver == nil {
 		return Result{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_UNAVAILABLE"}
 	}

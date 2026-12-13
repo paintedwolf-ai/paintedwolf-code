@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
@@ -101,6 +102,26 @@ func (r *Request) Operands() []SecretOperand {
 // in resolved secret bytes before mutation).
 func (r *Request) LineOriented() bool {
 	return r != nil && r.Kind == KindGuardedLineReplace
+}
+
+// ToToolRequest projects this managed write onto the tools-layer request
+// carried through Executor.InvokeNative admission.
+func (r *Request) ToToolRequest() *tools.FileSecretWriteRequest {
+	if r == nil {
+		return nil
+	}
+	ops := r.Operands()
+	ids := make([]string, 0, len(ops))
+	for _, op := range ops {
+		ids = append(ids, op.ID)
+	}
+	return &tools.FileSecretWriteRequest{
+		Command:           r.Command,
+		TargetDisplayPath: r.Target,
+		ReferenceIDs:      ids,
+		LineOriented:      r.LineOriented(),
+		LegacyDeniedTools: r.LegacyDeniedTools(),
+	}
 }
 
 // ReplacementPieceKind classifies one piece of a sed replacement template.

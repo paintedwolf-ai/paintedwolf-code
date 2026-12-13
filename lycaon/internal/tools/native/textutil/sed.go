@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil/sedscript"
 )
@@ -55,6 +56,26 @@ func (p *preparedSed) close() {
 // place with -i. Output preserves a final record's missing newline; q and Q set
 // the exit status.
 func runSed(inv *invocation) error {
+	if inv.managedWrite != nil {
+		paths, err := newPaths(inv)
+		if err != nil {
+			return err
+		}
+		res, err := managedwrite.Execute(inv.ctx, managedwrite.ExecuteDeps{
+			Revisions:    inv.owners.Revisions,
+			Pins:         inv.owners.Pins,
+			Write:        inv.owners.Write,
+			Paths:        paths,
+			Memory:       inv.ports.Memory,
+			MaxFileBytes: inv.limit("whole_file_bytes"),
+			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
+			Regex:        inv.owners.Regex,
+		}, inv.ports.ToolContext, inv.managedWrite)
+		if res.Published {
+			inv.published = true
+		}
+		return err
+	}
 	if inv.owners.Regex == nil {
 		return toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": "sed", "capability": "the shared POSIX regex engine"})
 	}

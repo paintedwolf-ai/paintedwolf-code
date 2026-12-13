@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
@@ -26,15 +27,16 @@ type invocation struct {
 	status    int
 	published bool
 	uncertain bool
-	releases  []func()
-	sed       *preparedSed
-	preparing bool
+	releases     []func()
+	sed          *preparedSed
+	managedWrite *managedwrite.Request
+	preparing    bool
 	// The ordered xargs settlement loop owns the first stopped child outcome.
 	stoppedBatch *toolcontract.ProducerResult
 }
 
 func newInvocation(ctx context.Context, p Prepared, ports Ports, streams commandprogram.Streams) *invocation {
-	inv := &invocation{ctx: ctx, owners: p.owners, ports: ports, request: p.request, spec: p.spec, argv: p.Argv, streams: streams, sed: p.sed}
+	inv := &invocation{ctx: ctx, owners: p.owners, ports: ports, request: p.request, spec: p.spec, argv: p.Argv, streams: streams, sed: p.sed, managedWrite: p.ManagedWrite}
 	if p.sed != nil {
 		inv.releases = append(inv.releases, p.Close)
 	}
