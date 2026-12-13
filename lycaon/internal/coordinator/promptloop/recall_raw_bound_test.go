@@ -22,7 +22,7 @@ import (
 
 func runPromptLoopRecallCall(
 	t *testing.T,
-	meta tools.ToolMeta,
+	meta toolschema.Meta,
 	parentID, profileID string,
 	loadedTools func(string) map[string]bool,
 	call api.ToolCall,
