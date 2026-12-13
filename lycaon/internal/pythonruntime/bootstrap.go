@@ -74,15 +74,16 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		Mode:           cfg.Mode,
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cfg.CWD,
-		Args:           cfg.Args,
-		HTTPBridgePath: cfg.HTTPBridgePath,
+		Mode:             cfg.Mode,
+		Code:             cfg.Code,
+		Script:           cfg.Script,
+		Module:           cfg.Module,
+		CLI:              cfg.CLI,
+		ConsoleEntry:     cfg.ConsoleEntry,
+		CWD:              cfg.CWD,
+		Args:             cfg.Args,
+		InterpreterFlags: cfg.InterpreterFlags,
+		HTTPBridgePath:   cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
