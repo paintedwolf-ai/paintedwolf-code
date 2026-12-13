@@ -143,6 +143,9 @@ func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
 	if rej := toolrejection.AsToolReject(err); rej != nil && rej.Code != "" {
 		return
 	}
+	if badName == "nul_byte" && strings.Contains(err.Error(), "NUL byte") {
+		return
+	}
 	if badName == "nul_byte" || badName == "overlong_path" {
 		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) {
 			return
