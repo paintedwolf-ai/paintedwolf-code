@@ -493,7 +493,11 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                 db.execute('CREATE TABLE worker_result_dispositions(result_id, change_state, accounted_at)')
                 db.execute(
                     'INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',
-                    ('sess-1', 1, 'user', 'host', 'host_loop_wake', 'loop.wake', 'call-1', json.dumps({'outcome': 'completed'})),
+                    ('sess-1', 1, 'assistant', 'model', 'completion_report', '', '', None),
+                )
+                db.execute(
+                    'INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',
+                    ('sess-1', 2, 'user', 'host', 'host_loop_wake', 'loop.wake', 'call-1', json.dumps({'outcome': 'completed'})),
                 )
                 db.execute("INSERT INTO prompt_submissions VALUES('sub-1', 'sess-1', 1)")
                 db.execute(
