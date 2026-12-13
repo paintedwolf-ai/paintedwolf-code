@@ -119,12 +119,17 @@ func (p *pc03AnthropicCorrelatingProvider) Stream(ctx context.Context, req model
 }
 
 func extractAnthropicPathCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID, sessionID, endpointPath string) {
+	rawPath := r.URL.EscapedPath()
 	endpointPath = r.URL.Path
-	if strings.HasPrefix(r.URL.Path, "/corr/") {
-		rest := strings.TrimPrefix(r.URL.Path, "/corr/")
+	if strings.HasPrefix(rawPath, "/corr/") {
+		rest := strings.TrimPrefix(rawPath, "/corr/")
 		if slash := strings.Index(rest, "/"); slash > 0 {
 			escaped := rest[:slash]
-			endpointPath = rest[slash:]
+			if unescEndpoint, err := url.PathUnescape(rest[slash:]); err == nil {
+				endpointPath = unescEndpoint
+			} else {
+				endpointPath = rest[slash:]
+			}
 			if raw, err := url.PathUnescape(escaped); err == nil && strings.HasPrefix(raw, corrTokenPrefix) {
 				parts := strings.SplitN(strings.TrimPrefix(raw, corrTokenPrefix), "|", 5)
 				if len(parts) >= 3 {
@@ -144,6 +149,20 @@ func extractAnthropicPathCorrelation(r *http.Request) (lid string, prod modelcal
 	}
 	lid, prod, stepIdx, routeID, sessionID = extractRequestCorrelationWithSession(r)
 	return lid, prod, stepIdx, routeID, sessionID, endpointPath
+}
+
+func TestPC03AnthropicPathCorrelationRoundTripWithSlashes(t *testing.T) {
+	wantLID := "review_short/32k_auto/direct_claude:call-1"
+	wantProd := modelcall.SessionProducerKindCoordinator
+	wantStep := 3
+	wantRoute := "pc03-48-review_short-32k_auto-direct_claude"
+	wantSess := "sess-abc-123"
+	token := fmt.Sprintf("%s%s|%s|%d|%s|%s", corrTokenPrefix, wantLID, wantProd, wantStep, wantRoute, wantSess)
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9999/corr/"+url.PathEscape(token)+"/v1/messages", nil)
+	gotLID, gotProd, gotStep, gotRoute, gotSess, gotPath := extractAnthropicPathCorrelation(req)
+	if gotLID != wantLID || gotProd != wantProd || gotStep != wantStep || gotRoute != wantRoute || gotSess != wantSess || gotPath != "/v1/messages" {
+		t.Fatalf("round-trip mismatch: got (%q, %q, %d, %q, %q, %q)", gotLID, gotProd, gotStep, gotRoute, gotSess, gotPath)
+	}
 }
 
 func registerHost48Route(
