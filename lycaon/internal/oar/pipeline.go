@@ -137,8 +137,9 @@ func (p *GuardPipeline) Evaluate(ctx context.Context, stage Stage, gc *GuardCont
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
-	publishOccurrenceAnchor(gc, "", p.declaration())
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, "", decl)
 	p.counters.applyRunCounts(gc, string(stage))
 
 	matched, selectionErrors := p.selectRules(rules, stage, "", gc)
@@ -313,7 +314,15 @@ func (p *GuardPipeline) evalRule(ctx context.Context, holder *evalHolder, r *Rul
 		return notFiredOutcome(r), nil
 	}
 	if r.document != nil {
-		if _, err := r.document.RenderCopy(activation(gc)); err != nil {
+		decl := holder.decl
+		if decl == nil {
+			decl = gc.effectiveDeclaration()
+		}
+		act, actErr := activationWithDeclaration(gc, decl)
+		if actErr != nil {
+			return TraceErrored, actErr
+		}
+		if _, err := r.document.RenderCopy(act); err != nil {
 			return TraceErrored, err
 		}
 	}

@@ -37,7 +37,10 @@ func workerTestOARPipeline(t *testing.T) *oar.GuardPipeline {
 			workerTestPipelineErr = err
 			return
 		}
-		oar.InstallEngineDeclaration(declaration)
+		if err := oar.InstallEngineDeclaration(declaration); err != nil {
+			workerTestPipelineErr = err
+			return
+		}
 		schemaDir := filepath.Join(filepath.Dir(root), "schemas")
 		loader, err := oar.NewLoader(schemaDir)
 		if err != nil {

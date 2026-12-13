@@ -20,5 +20,17 @@ func ensureCatalog(t *testing.T) {
 		"platform", "host", "anchors", "oar-profile.yaml")
 	declaration, err := LoadEngineDeclaration(profile)
 	testutil.FailErr(t, "load capability document", err)
-	InstallEngineDeclaration(declaration)
+	testutil.FailErr(t, "install capability document", InstallEngineDeclaration(declaration))
+}
+
+// installTestDeclaration swaps installedDeclaration for partial fixture unit tests
+// inside package oar and restores the previous declaration on cleanup.
+func installTestDeclaration(t *testing.T, d *EngineDeclaration) {
+	t.Helper()
+	prev := installedDeclaration.Load()
+	if d != nil {
+		d.attachBindingCache()
+	}
+	installedDeclaration.Store(d)
+	t.Cleanup(func() { installedDeclaration.Store(prev) })
 }
