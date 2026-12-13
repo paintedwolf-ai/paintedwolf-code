@@ -1,6 +1,7 @@
 package programtest
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -136,8 +138,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 				body += "// xqztarget marker\n"
 				manifest.TargetPaths = append(manifest.TargetPaths, rel)
 			}
-			abs := filepath.Join(dirAbs, name)
-			testutil.FailErr(tb, "write scale file", os.WriteFile(abs, []byte(body), 0o600))
+			testutil.FailErr(tb, "write scale file", writeCorpusFile(dirAbs, name, []byte(body)))
 			_, _ = fmt.Fprintf(hasher, "%s\x00%s\x00", rel, body)
 			fileSeq++
 		}
@@ -161,12 +162,21 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 			if i >= half {
 				dest = deniedDir
 			}
-			testutil.FailErr(tb, "write decoy", os.WriteFile(filepath.Join(dest, name), []byte(body), 0o600))
+			testutil.FailErr(tb, "write decoy", writeCorpusFile(dest, name, []byte(body)))
 		}
 	}
 
 	manifest.FixtureSHA256 = hex.EncodeToString(hasher.Sum(nil))
 	return manifest
+}
+
+func writeCorpusFile(root, rel string, data []byte) error {
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: root, Rel: rel},
+		Source:   bytes.NewReader(data),
+		Mode:     0o600,
+	})
+	return err
 }
 
 // AdversarialCorpusManifest records created adversarial paths and platform notes.
@@ -218,16 +228,13 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 
 	hasher := sha256.New()
 	for _, rel := range keys {
-		abs := filepath.Join(rootDir, filepath.FromSlash(rel))
-		testutil.FailErr(tb, "mkdir "+rel, os.MkdirAll(filepath.Dir(abs), 0o750))
-		testutil.FailErr(tb, "write "+rel, os.WriteFile(abs, []byte(files[rel]), 0o600))
+		testutil.FailErr(tb, "write "+rel, writeCorpusFile(rootDir, filepath.FromSlash(rel), []byte(files[rel])))
 		_, _ = fmt.Fprintf(hasher, "%s\x00%s\n", rel, files[rel])
 	}
 
 	if runtime.GOOS != "windows" {
 		// LF-containing filename (POSIX only)
-		lfPath := filepath.Join(rootDir, "line\nbreak.txt")
-		if err := os.WriteFile(lfPath, []byte("lf file\n"), 0o600); err == nil {
+		if err := writeCorpusFile(rootDir, "line\nbreak.txt", []byte("lf file\n")); err == nil {
 			m.HasLFName = true
 		}
 		// Symlinks: file link, dir link, broken link, loop link
@@ -241,7 +248,7 @@ func GenerateAdversarialCorpus(tb testing.TB, rootDir string) AdversarialCorpusM
 		if os.Geteuid() != 0 {
 			denied := filepath.Join(rootDir, "denied_dir")
 			testutil.FailErr(tb, "mkdir denied_dir", os.MkdirAll(denied, 0o750))
-			testutil.FailErr(tb, "write denied_dir/hidden.go", os.WriteFile(filepath.Join(denied, "hidden.go"), []byte("package denied\n"), 0o600))
+			testutil.FailErr(tb, "write denied_dir/hidden.go", writeCorpusFile(denied, "hidden.go", []byte("package denied\n")))
 			testutil.FailErr(tb, "chmod denied_dir 0000", os.Chmod(denied, 0o000))
 			m.DeniedDir = denied
 			tb.Cleanup(func() { _ = os.Chmod(denied, 0o700) }) // #nosec G302 -- restore directory traversal for test cleanup
