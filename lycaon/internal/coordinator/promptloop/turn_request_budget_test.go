@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -27,6 +28,15 @@ func countContent(messages []api.Message, content string) int {
 	return n
 }
 
+func observationContains(obs oar.ContentObservation, needle string) bool {
+	for _, seg := range obs.Segments {
+		if strings.Contains(seg.Text, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -35,7 +45,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 		constrain    bool
 		wantRetained []string
 		wantOmitted  string
-		wantFitCalls int
+		wantProcText string
 	}{
 		{
 			name:         "ordinary projection delivers same-request advisory",
@@ -43,7 +53,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			required:     nil,
 			constrain:    false,
 			wantRetained: []string{"verify"},
-			wantFitCalls: 1,
+			wantProcText: "verify procedure",
 		},
 		{
 			name:         "constrained empty required set",
@@ -52,7 +62,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			constrain:    true,
 			wantRetained: nil,
 			wantOmitted:  "verify",
-			wantFitCalls: 2,
+			wantProcText: "bounded procedure",
 		},
 		{
 			name:         "constrained nonempty required set",
@@ -61,7 +71,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			constrain:    true,
 			wantRetained: []string{"fetch_url", "web_search"},
 			wantOmitted:  "verify",
-			wantFitCalls: 2,
+			wantProcText: "bounded procedure",
 		},
 	}
 
@@ -75,7 +85,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			anchorCalls := 0
 			fitCalls := 0
 			policySawAdvisory := 0
-			fitSawAdvisory := 0
+			finalFitSawAdvisory := false
 			var procedureOffers [][]string
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context: ContextDeps{
@@ -103,7 +113,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 						},
 						ToolProcedures: func(_ context.Context, _ *api.Session, reader prompts.Reader) (string, error) {
 							procedureOffers = append(procedureOffers, slices.Clone(reader.Offered()))
-							if tc.wantOmitted != "" && slices.Contains(reader.Offered(), tc.wantOmitted) {
+							if slices.Contains(reader.Offered(), "verify") {
 								return "verify procedure", nil
 							}
 							return "bounded procedure", nil
@@ -120,20 +130,20 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 					},
 				},
 				Closeout: CloseoutDeps{
-					EvaluateContentAnchor: func(_ context.Context, _ *api.Session, _ string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+					EvaluateContentAnchor: func(_ context.Context, _ *api.Session, _ string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
 						order = append(order, "evaluate")
 						anchorCalls++
-						// Emit an advisory into the inbox during content.input evaluation.
-						inbox = append(inbox, api.Message{Role: api.MessageRoleSystem, Content: advisoryText})
+						// Emit the advisory only when the actual outbound projection's text is observed.
+						if observationContains(obs, tc.wantProcText) {
+							inbox = append(inbox, api.Message{Role: api.MessageRoleSystem, Content: advisoryText})
+						}
 						return nil, false
 					},
 				},
 				Model: ModelDeps{
 					FitRequest: func(_ context.Context, _ *api.Session, _ []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 						fitCalls++
-						if countContent(req.Messages, advisoryText) == 1 {
-							fitSawAdvisory++
-						}
+						finalFitSawAdvisory = countContent(req.Messages, advisoryText) == 1
 						if tc.constrain && slices.Contains(namesOf(req.Tools), tc.wantOmitted) {
 							return req, &failure.ProviderContextTooSmallError{ProviderID: "openai-compatible", Model: "unknown", PromptTokens: 33464, CompletionReserve: 3072, MaxContext: 24576}
 						}
@@ -149,14 +159,11 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			if !slices.Equal(order, []string{"evaluate", "take"}) {
 				t.Fatalf("advisory order = %v, want [evaluate take]", order)
 			}
-			if fitCalls != tc.wantFitCalls {
-				t.Fatalf("FitRequest calls = %d, want %d", fitCalls, tc.wantFitCalls)
-			}
 			if feedbackTakes != 1 || anchorCalls != 1 {
 				t.Fatalf("feedbackTakes=%d anchorCalls=%d, want 1 and 1", feedbackTakes, anchorCalls)
 			}
-			if policySawAdvisory != tc.wantFitCalls || fitSawAdvisory != tc.wantFitCalls {
-				t.Fatalf("advisory delivery to policy/fit = %d/%d, want %d/%d", policySawAdvisory, fitSawAdvisory, tc.wantFitCalls, tc.wantFitCalls)
+			if policySawAdvisory != 1 || !finalFitSawAdvisory {
+				t.Fatalf("advisory delivery to policy/final fit = %d/%v, want 1/true", policySawAdvisory, finalFitSawAdvisory)
 			}
 			if got := countContent(turn.Req.Messages, advisoryText); got != 1 {
 				t.Fatalf("advisory count in final request = %d, want 1", got)
@@ -168,6 +175,9 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 				t.Fatalf("Debug.LoadedTools = %v, want %v", turn.Req.Debug.LoadedTools, tc.wantRetained)
 			}
 			if tc.constrain {
+				if fitCalls != 2 {
+					t.Fatalf("FitRequest calls = %d, want 2 (preflight + final with feedback)", fitCalls)
+				}
 				if len(procedureOffers) != 2 || !slices.Contains(procedureOffers[0], tc.wantOmitted) || slices.Contains(procedureOffers[1], tc.wantOmitted) {
 					t.Fatalf("recomputed Reader procedure offers = %v", procedureOffers)
 				}
@@ -185,11 +195,40 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			if !tc.constrain {
 				return
 			}
-			// Second fit refusal: stops after exactly 2 fit attempts (no 3rd assembly),
+			// Bounded-only content triggers refusal at content.input: stops before TakePolicyFeedback
+			// and final FitRequest (only preflight FitRequest ran), with no dispatch and no leaked state.
+			fitCalls, feedbackTakes, anchorCalls = 0, 0, 0
+			loop.Closeout.Deps.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+				anchorCalls++
+				if observationContains(obs, "bounded procedure") {
+					return &guidance.Refusal{Body: "bounded-only content refused"}, true
+				}
+				return nil, false
+			}
+			refusedState := &promptLoopTurnState{}
+			if _, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, refusedState); err == nil {
+				t.Fatal("expected refusal for bounded-only content")
+			}
+			if anchorCalls != 1 || feedbackTakes != 0 || fitCalls != 1 {
+				t.Fatalf("bounded-only refusal counts: anchor=%d take=%d fit=%d, want 1/0/1 (preflight only)", anchorCalls, feedbackTakes, fitCalls)
+			}
+			if refusedState.reader.Fingerprint() != "" || refusedState.output.policyCheck != nil {
+				t.Fatalf("bounded-only refusal leaked scratch state: reader=%q policyCheck=%v", refusedState.reader.Fingerprint(), refusedState.output.policyCheck != nil)
+			}
+
+			// Second fit refusal: preflight + final fit fail (no 3rd assembly),
 			// evaluates and takes feedback once, and leaks no reader/policy scratch state.
 			fitCalls, feedbackTakes, anchorCalls = 0, 0, 0
 			order = nil
 			inbox = nil
+			loop.Closeout.Deps.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, obs oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
+				order = append(order, "evaluate")
+				anchorCalls++
+				if observationContains(obs, "bounded procedure") {
+					inbox = append(inbox, api.Message{Role: api.MessageRoleSystem, Content: advisoryText})
+				}
+				return nil, false
+			}
 			loop.Model.Deps.FitRequest = func(_ context.Context, _ *api.Session, _ []api.Message, req modelcall.CompletionRequest) (modelcall.CompletionRequest, error) {
 				fitCalls++
 				return req, &failure.ProviderContextTooSmallError{ProviderID: "openai-compatible", Model: "unknown", PromptTokens: 30000, CompletionReserve: 3072, MaxContext: 24576}
@@ -207,19 +246,6 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			}
 			if !tc.durable[tc.wantOmitted] {
 				t.Fatal("failed second fit mutated durable LoadedTools")
-			}
-
-			// Rejection at content.input stops before TakePolicyFeedback and FitRequest.
-			fitCalls, feedbackTakes, anchorCalls = 0, 0, 0
-			loop.Closeout.Deps.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
-				anchorCalls++
-				return &guidance.Refusal{Body: "blocked"}, true
-			}
-			if _, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{}); err == nil {
-				t.Fatal("expected refusal from EvaluateContentAnchor")
-			}
-			if anchorCalls != 1 || feedbackTakes != 0 || fitCalls != 0 {
-				t.Fatalf("anchor refusal counts: anchor=%d take=%d fit=%d, want 1/0/0", anchorCalls, feedbackTakes, fitCalls)
 			}
 		})
 	}
