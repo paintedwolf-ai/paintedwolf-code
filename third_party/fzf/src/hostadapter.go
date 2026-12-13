@@ -17,6 +17,7 @@ type HostOptions struct {
 	Scheme              string
 	AlgoVersion         int
 	HistoryPath         string
+	HistoryMax          int
 	HasWalkerFlag       bool
 	HasListen           bool
 	ListenAddr          string
@@ -137,11 +138,17 @@ func ParseHostOptions(argv []string, env map[string]string, defaultOptsFile []by
 		}
 	}
 
+	historyMax := defaultHistoryMax
+	if opts.History != nil && opts.History.maxSize > 0 {
+		historyMax = opts.History.maxSize
+	}
+
 	return &HostOptions{
 		Options:             opts,
 		Scheme:              opts.Scheme,
 		AlgoVersion:         algoVersion,
 		HistoryPath:         state.historyPath,
+		HistoryMax:          historyMax,
 		HasWalkerFlag:       state.hasWalkerFlag,
 		HasListen:           opts.ListenAddr != nil,
 		ListenAddr:          listenAddr,
