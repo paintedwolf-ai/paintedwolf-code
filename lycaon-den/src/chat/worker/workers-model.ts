@@ -632,7 +632,7 @@ export function syncWorkerFromTaskToolMessage(
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {
-  return worker.status === WORKER_STATUS.RUNNING || worker.status === WORKER_STATUS.PENDING || worker.status === WORKER_STATUS.WAITING || worker.status === WORKER_STATUS.HELD;
+  return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */
