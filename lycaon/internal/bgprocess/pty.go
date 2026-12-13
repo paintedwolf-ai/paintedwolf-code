@@ -69,7 +69,25 @@ func (r *Terminal) StartPTY(
 	winsize lycexec.WinSize,
 	facts confine.SpawnFacts,
 ) (string, error) {
-	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false)
+	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false, nil)
+}
+
+// StartNativePTY registers an in-process native PTY (such as native fzf) on the
+// exact same terminal lifecycle, ring buffer, VT screen, and admission path as
+// subprocess PTYs without spawning an external binary.
+func (r *Terminal) StartNativePTY(
+	ctx context.Context,
+	sessionID, rootSessionID, projectID string,
+	req hostcmd.Request,
+	runner *hostcmd.Runner,
+	winsize lycexec.WinSize,
+	facts confine.SpawnFacts,
+	starter func(ctx context.Context, size lycexec.WinSize) (lycexec.PTY, error),
+) (string, error) {
+	if starter == nil {
+		return "", fmt.Errorf("native pty starter is required")
+	}
+	return r.startPTY(ctx, sessionID, rootSessionID, projectID, req, runner, winsize, facts, false, starter)
 }
 
 func (r *Terminal) startPTY(
@@ -80,6 +98,7 @@ func (r *Terminal) startPTY(
 	winsize lycexec.WinSize,
 	facts confine.SpawnFacts,
 	silent bool,
+	nativeStarter func(ctx context.Context, size lycexec.WinSize) (lycexec.PTY, error),
 ) (string, error) {
 	if r == nil {
 		return "", fmt.Errorf("background registry not configured")
@@ -185,21 +204,39 @@ func (r *Terminal) startPTY(
 	r.jobs.workDirs[handle] = projectDir
 	r.jobs.mu.Unlock()
 
-	if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
+	if nativeStarter != nil {
+		if check := req.Launch.CurrentAuthority; check != nil {
+			if err := check(ctx); err != nil {
+				cancel()
+				return "", r.jobs.failStart(proc, err)
+			}
+		}
+		if req.BeforeStart != nil {
+			if _, err := req.BeforeStart(ctx); err != nil {
+				cancel()
+				return "", r.jobs.failStart(proc, err)
+			}
+		}
+	} else if _, err := prepareJobStart(ctx, runCtx, req); err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
 	}
 	stage := req.Stages[0]
-	session, err := lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
-		Dir:            projectDir,
-		NoTimeout:      true,
-		InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
-		PathExtra:      req.PathExtra,
-		ServiceEnv:     req.ServiceEnv,
-		Launch:         req.Launch,
-		WinSize:        size,
-		MaxOutputBytes: r.ringBufferBytes,
-	})
+	var session lycexec.PTY
+	if nativeStarter != nil {
+		session, err = nativeStarter(runCtx, size)
+	} else {
+		session, err = lycexec.StartPTY(runCtx, stage.Name, stage.Args, lycexec.PTYOpts{
+			Dir:            projectDir,
+			NoTimeout:      true,
+			InlineEnv:      lycexec.MergeInlineEnv(req.InlineEnv, stage.Env),
+			PathExtra:      req.PathExtra,
+			ServiceEnv:     req.ServiceEnv,
+			Launch:         req.Launch,
+			WinSize:        size,
+			MaxOutputBytes: r.ringBufferBytes,
+		})
+	}
 	if err != nil {
 		cancel()
 		return "", r.jobs.failStart(proc, err)
@@ -230,6 +267,36 @@ func (r *Terminal) startPTY(
 	go r.pumpPTY(detached, proc)
 	go r.waitPTY(detached, proc)
 	return handle, nil
+}
+
+// ResizePTY resizes a live terminal and its VT screen emulator.
+func (r *Terminal) ResizePTY(sessionID, handle string, size lycexec.WinSize) error {
+	proc, err := r.jobs.lookup(sessionID, handle)
+	if err != nil {
+		return err
+	}
+	r.jobs.mu.Lock()
+	running := proc.running
+	pty := proc.pty
+	screen := proc.screen
+	kind := proc.kind
+	r.jobs.mu.Unlock()
+	if kind != processKindPTY || pty == nil {
+		return fmt.Errorf("%w: handle %s", ErrNotPTY, handle)
+	}
+	if !running {
+		return ErrProcessNotRunning
+	}
+	if size.Cols == 0 {
+		size.Cols = lycexec.DefaultPTYCols
+	}
+	if size.Rows == 0 {
+		size.Rows = lycexec.DefaultPTYRows
+	}
+	if screen != nil {
+		screen.Resize(int(size.Cols), int(size.Rows))
+	}
+	return pty.Resize(size)
 }
 
 // PTYReport returns the terminal's spawn report.

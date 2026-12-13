@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/fzfhost"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -151,12 +152,28 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 			drafts, err = tools.SaveLaunchDrafts(ctx, tctx)
 			return hostcmd.SourceIdentity{}, err
 		}
-		handle, err := bg.Terminal.StartPTY(
-			ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
-			req, hostRunner, in.WinSize, facts,
-		)
+		var handle string
+		if stages[0].Name == "fzf" {
+			handle, err = startNativeFzfPTY(ctx, bg, tctx, cwd, req, hostRunner, in.WinSize, facts)
+		} else {
+			handle, err = bg.Terminal.StartPTY(
+				ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID, tctx.Identity.ProjectID,
+				req, hostRunner, in.WinSize, facts,
+			)
+		}
 		if err != nil {
 			egressLease.Close(ctx)
+			var fzfRef *fzfhost.RefusalError
+			if errors.As(err, &fzfRef) {
+				return "", &toolrejection.ToolReject{
+					Code: fzfRef.Code,
+					Data: map[string]any{
+						"effect": fzfRef.Effect,
+						"reason": fzfRef.Reason,
+						"detail": fzfRef.Detail,
+					},
+				}
+			}
 			return "", mapTerminalLifecycleReject(err, "")
 		}
 		ledgerCtx := context.WithoutCancel(ctx)

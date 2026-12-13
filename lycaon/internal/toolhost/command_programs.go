@@ -127,6 +127,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			spills = t.spills(spills)
 		}
 		searchProgram.Spills = spills
+		searchProgram.FzfEffect = &search.HostFzfEffectPort{Cwd: tc.ActiveRootPath()}
 		owners := command.ProgramOwners{
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,

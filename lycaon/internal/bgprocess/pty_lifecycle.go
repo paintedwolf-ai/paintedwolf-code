@@ -88,8 +88,11 @@ func (r *Terminal) waitPTY(ctx context.Context, proc *Process) {
 	exitCode := 0
 	if waitErr != nil {
 		var exitErr *exec.ExitError
+		var coded interface{ ExitCode() int }
 		if errors.As(waitErr, &exitErr) {
 			exitCode = exitErr.ExitCode()
+		} else if errors.As(waitErr, &coded) {
+			exitCode = coded.ExitCode()
 		} else {
 			exitCode = -1
 		}
