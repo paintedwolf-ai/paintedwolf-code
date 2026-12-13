@@ -292,21 +292,26 @@ func (p *PromptProvenance) Clone() *PromptProvenance {
 	if p == nil {
 		return nil
 	}
-	out := &PromptProvenance{
+	return &PromptProvenance{
 		Sources:        slices.Clone(p.Sources),
 		Receipts:       slices.Clone(p.Receipts),
+		WireBlocks:     cloneWireBlocks(p.WireBlocks),
 		Omissions:      slices.Clone(p.Omissions),
 		CacheNamespace: p.CacheNamespace,
 		AttemptID:      p.AttemptID,
 		DispatchSeq:    p.DispatchSeq,
 		AgentID:        p.AgentID,
 	}
-	if len(p.WireBlocks) > 0 {
-		out.WireBlocks = make([]WireBlockProvenance, len(p.WireBlocks))
-		for i, wb := range p.WireBlocks {
-			wb.Sources = slices.Clone(wb.Sources)
-			out.WireBlocks[i] = wb
-		}
+}
+
+func cloneWireBlocks(src []WireBlockProvenance) []WireBlockProvenance {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]WireBlockProvenance, len(src))
+	for i, wb := range src {
+		wb.Sources = slices.Clone(wb.Sources)
+		out[i] = wb
 	}
 	return out
 }

@@ -83,8 +83,16 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest) Reque
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
 	msgs := providerwire.PrepareMessagesForVision(req.Messages, vision, req.Debug.SessionID)
-	system, contents, sysOrigins, msgOrigins := projectMessagesWithOrigins(msgs, vision, req.Debug.SessionID)
-	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	var system *vertexExpressContent
+	var contents []vertexExpressContent
+	if req.Provenance != nil {
+		var sysOrigins []int
+		var msgOrigins []vertexPartOrigin
+		system, contents, sysOrigins, msgOrigins = projectMessagesWithOrigins(msgs, vision, req.Debug.SessionID)
+		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	} else {
+		system, contents = ProjectMessages(msgs, vision, req.Debug.SessionID)
+	}
 
 	cfg := p.resolveRequestControls(*req, model)
 	out := Request{Contents: contents, SystemInstruction: system, Tools: ProjectTools(req.Tools), GenerationConfig: &cfg}
