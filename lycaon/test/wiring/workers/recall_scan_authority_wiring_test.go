@@ -377,11 +377,12 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 			"explore_readonly": "id: explore_readonly\ndescription: worker without scan.findings\ncommand_effects: [read_only]\ntools:\n  recall: sticky\n  complete_leg: sticky\n  skills_read: sticky\nrecall_views: [scan.list, scan.summary, scan.compare]\n",
 		})
 		for _, tc := range []struct {
-			name string
-			run  func(*testing.T, *profileOverridePack, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
+			name        string
+			run         func(*testing.T, *profileOverridePack, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]api.ToolResult, string)
+			deniedCodes []string
 		}{
-			{"coordinator", runProductionCoordinatorScanScript},
-			{"worker", runProductionWorkerScanScript},
+			{"coordinator", runProductionCoordinatorScanScript, []string{"COORDINATOR_TOOL_DENIED", "RECALL_SCOPE_NOT_PERMITTED"}},
+			{"worker", runProductionWorkerScanScript, []string{"TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				offered, results, scanID := tc.run(t, packDir, func(scanID string) []api.ToolCall {
@@ -402,7 +403,8 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 					t.Fatalf("expected scan.summary in offered RecallViews: %v", meta.RecallViews)
 				}
 				assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
-				assertRecallRejectedWithCode(t, results, "call-findings", "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
+				assertRecallRejectedWithCode(t, results, "call-findings", tc.deniedCodes...)
+				t.Logf("role=%s denied scan.findings persisted codes=%v", tc.name, results["call-findings"].Codes)
 			})
 		}
 	})
@@ -449,9 +451,11 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		}
 		assertRecordOnlySchemaAgreement(t, meta, []string{"scan.summary"})
 		assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
-		assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
-		assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
-		assertRecallRejectedWithCode(t, results, "call-findings", "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
+		assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
+		assertRecallRejectedWithCode(t, results, historyCall.ID, "COORDINATOR_TOOL_DENIED", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
+		assertRecallRejectedWithCode(t, results, "call-findings", "COORDINATOR_TOOL_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
+		t.Logf("role=coordinator view-only denied codes: query=%v history=%v findings=%v",
+			results[genericQueryCall.ID].Codes, results[historyCall.ID].Codes, results["call-findings"].Codes)
 	})
 
 	t.Run("record_only_last_view_removed_omits_recall", func(t *testing.T) {
