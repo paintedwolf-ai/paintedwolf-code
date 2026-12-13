@@ -1537,7 +1537,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	legHeld, err := held.Run(t.Context(), heldcall.Spec{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: terminal.ReadToolName, ArgsDigest: "leg-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
-		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 300, "timeout_ms": 3000}, cloneTC(legacyTC))
+		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 1500, "timeout_ms": 5000}, cloneTC(legacyTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: terminal.ReadToolName, Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1548,7 +1548,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 		ProjectID: testdbseed.DefaultProjectID, SessionID: recallSess, Tool: "recall", ArgsDigest: "rec-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
 		raw, runErr := reg.Run(recallCtx, "recall", map[string]any{
-			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 300, "timeout_ms": 3000}},
+			"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 1500, "timeout_ms": 5000}},
 		}, cloneTC(recallTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: "recall", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}

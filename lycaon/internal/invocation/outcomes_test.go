@@ -24,7 +24,7 @@ import (
 
 func allowOutcomeAuth(context.Context, invocation.OutcomeTuple) error { return nil }
 
-func seedAssistantToolCall(t *testing.T, database db.Handle, sessionID, msgID, toolCallID, toolName string, _ int, args map[string]any) {
+func seedAssistantToolCall(t *testing.T, database db.ReadHandle, sessionID, msgID, toolCallID, toolName string, _ int, args map[string]any) {
 	t.Helper()
 	st := store.NewSQL(database)
 	testutil.FailErr(t, "append assistant message "+msgID, st.Transcript.AppendMessages(t.Context(), sessionID, api.Message{

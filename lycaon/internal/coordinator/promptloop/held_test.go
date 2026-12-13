@@ -187,8 +187,8 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 	outcomes := invocation.NewOutcomeStore(sqlDB, dir)
 	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dir)
 	freshRecorder := invocation.NewSQLRecorder(sqlDB)
-	ts := transcript.New(st.Sessions, st.Transcript, st.Turns, nil, nil)
-	recovery := execution.NewRecovery(st.Sessions, st.Turns, ts, nil, nil)
+	ts := transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil)
+	recovery := execution.NewRecovery(st.Sessions, st.Turns, ts, execution.NewStatus(st.Sessions, st.Transcript), nil)
 	recovery.SetRecorder(freshRecorder)
 	recovery.SetOutcomeStore(freshOutcomes)
 	recovery.SetOutcomeAuthorizer(func(_ context.Context, tuple invocation.OutcomeTuple) error {
