@@ -234,7 +234,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		if trees := sourcecatalog.Process().Trees; trees != nil {
 			ext := projectsource.DefaultDeclarationExtractor()
 			for _, catRoot := range pendingWarm {
-				trees.WarmDeclarations(ctx, p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
+				trees.WarmDeclarations(context.WithoutCancel(ctx), p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
 			}
 		}
 	}
