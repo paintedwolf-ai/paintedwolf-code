@@ -54,6 +54,9 @@ var declaredReaderFactScalarNames = []string{
 	"profile_has_terminal_capture",
 	"profile_has_write_tools",
 	"profile_mutation_capable",
+	"profile_produces_visual",
+	"program_local_listen",
+	"program_loopback_connect",
 	"progress_gated_tools",
 	"progress_ungated_lifecycle_tools",
 	"python_resolves_secrets",
@@ -150,6 +153,9 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_has_terminal_capture":       {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
 	"profile_has_write_tools":            {Name: "profile_has_write_tools", Type: "bool", States: "At least one workspace-mutating tool or mutating command is offered."},
 	"profile_mutation_capable":           {Name: "profile_mutation_capable", Type: "bool", States: "At least one workspace-mutating tool or mutating command is reachable."},
+	"profile_produces_visual":            {Name: "profile_produces_visual", Type: "bool", States: "An offered tool produces citable visual artifacts (produces_visual class or terminal capture)."},
+	"program_local_listen":               {Name: "program_local_listen", Type: "bool", States: "An offered program-execution tool can bind a local listener."},
+	"program_loopback_connect":           {Name: "program_loopback_connect", Type: "bool", States: "An offered program-execution tool can connect to loopback ports."},
 	"progress_gated_tools":               {Name: "progress_gated_tools", Type: "[]string", States: "Offered tools gated on an active progress checklist item."},
 	"progress_ungated_lifecycle_tools":   {Name: "progress_ungated_lifecycle_tools", Type: "[]string", States: "Offered worker-lifecycle tools that run without an active progress checklist item."},
 	"python_resolves_secrets":            {Name: "python_resolves_secrets", Type: "bool", States: "Python is offered in a project with a running portable Python service and a managed secret resolver. The effective runner must allow mutation and network egress outside ask mode. A worker needs write scope and its own branch."},
@@ -270,6 +276,9 @@ var (
 	ReaderFactProfileHasTerminalCapture      = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
 	ReaderFactProfileHasWriteTools           = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
 	ReaderFactProfileMutationCapable         = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
+	ReaderFactProfileProducesVisual          = ReaderScalarKey[bool]{Name: "profile_produces_visual", Type: "bool"}
+	ReaderFactProgramLocalListen             = ReaderScalarKey[bool]{Name: "program_local_listen", Type: "bool"}
+	ReaderFactProgramLoopbackConnect         = ReaderScalarKey[bool]{Name: "program_loopback_connect", Type: "bool"}
 	ReaderFactProgressGatedTools             = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
 	ReaderFactProgressUngatedLifecycleTools  = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
 	ReaderFactPythonResolvesSecrets          = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
