@@ -438,13 +438,13 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		"call-01": "Reading payload.json to confirm raw JSON serialization.",
 		"call-02": "Reading long-output.txt to observe bounded output behavior.",
 		"call-03": longThinkingPrefix + longThinkingSuffix,
-		"call-04": "Verifying step four module note.",
-		"call-05": "Verifying step five module note.",
+		"call-05": "Running post-oversized verification step.",
 		"call-06": "Verifying step six module note.",
 		"call-07": "Verifying step seven module note.",
 		"call-08": "Verifying step eight module note.",
 		"call-09": "Verifying step nine module note.",
-		"call-11": "Running post-oversized verification step.",
+		"call-10": "Verifying step ten module note.",
+		"call-11": "Verifying step eleven module note.",
 		"call-12": "Post-compaction follow-up check one.",
 		"call-13": "Post-compaction follow-up check two.",
 	}
@@ -453,8 +453,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		thinkingSignatures[callID] = "sig-" + callID + "-fixture"
 	}
 
-	// Oversized command program larger than one summary page.
-	oversizedProgram := "echo " + oversizedMark + "; # " + strings.Repeat("oversized_program_segment_", 160)
+	// Oversized command program larger than one entire summary page (SummaryInputTokens=1400 -> ~5600 runes).
+	oversizedProgram := "echo " + oversizedMark + "; # " + strings.Repeat("oversized_program_segment_", 280)
 
 	scriptedTurns := []qualAnthropicTurn{
 		// Turn 1: 12 tool exchanges + completion answer.
@@ -462,16 +462,16 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		{Thinking: thinkingSummaries["call-01"], Signature: thinkingSignatures["call-01"], ToolID: "call-01", ToolName: "command", ToolArgs: map[string]any{"command": "cat payload.json"}},
 		{Thinking: thinkingSummaries["call-02"], Signature: thinkingSignatures["call-02"], ToolID: "call-02", ToolName: "command", ToolArgs: map[string]any{"command": "cat long-output.txt"}},
 		{Thinking: thinkingSummaries["call-03"], Signature: thinkingSignatures["call-03"], ToolID: "call-03", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-03 && cat notes.txt"}},
-		{Thinking: thinkingSummaries["call-04"], Signature: thinkingSignatures["call-04"], ToolID: "call-04", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-04 && cat notes.txt"}},
-		{Thinking: thinkingSummaries["call-05"], Signature: thinkingSignatures["call-05"], ToolID: "call-05", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-05 && cat notes.txt"}},
+		// Exchange 4: no assistant text, no thinking, oversized command program larger than a summary page.
+		{ToolID: "call-04", ToolName: "command", ToolArgs: map[string]any{"command": oversizedProgram}},
+		// Exchange 5: immediately after oversized row, with signed thinking summary.
+		{Thinking: thinkingSummaries["call-05"], Signature: thinkingSignatures["call-05"], ToolID: "call-05", ToolName: "command", ToolArgs: map[string]any{"command": "echo " + afterOversized}},
 		{Thinking: thinkingSummaries["call-06"], Signature: thinkingSignatures["call-06"], ToolID: "call-06", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-06 && cat notes.txt"}},
 		{Thinking: thinkingSummaries["call-07"], Signature: thinkingSignatures["call-07"], ToolID: "call-07", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-07 && cat notes.txt"}},
 		{Thinking: thinkingSummaries["call-08"], Signature: thinkingSignatures["call-08"], ToolID: "call-08", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-08 && cat notes.txt"}},
 		{Thinking: thinkingSummaries["call-09"], Signature: thinkingSignatures["call-09"], ToolID: "call-09", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-09 && cat notes.txt"}},
-		// Exchange 10: no assistant text, no thinking, oversized command program.
-		{ToolID: "call-10", ToolName: "command", ToolArgs: map[string]any{"command": oversizedProgram}},
-		// Exchange 11: after oversized row, with signed thinking summary.
-		{Thinking: thinkingSummaries["call-11"], Signature: thinkingSignatures["call-11"], ToolID: "call-11", ToolName: "command", ToolArgs: map[string]any{"command": "echo " + afterOversized}},
+		{Thinking: thinkingSummaries["call-10"], Signature: thinkingSignatures["call-10"], ToolID: "call-10", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-10 && cat notes.txt"}},
+		{Thinking: thinkingSummaries["call-11"], Signature: thinkingSignatures["call-11"], ToolID: "call-11", ToolName: "command", ToolArgs: map[string]any{"command": "echo step-11 && cat notes.txt"}},
 		{Text: "Initial twelve exchanges complete."},
 		// Turn 2 (after compaction): two further exchanges + final answer.
 		{Thinking: thinkingSummaries["call-12"], Signature: thinkingSignatures["call-12"], ToolID: "call-12", ToolName: "command", ToolArgs: map[string]any{"command": "echo post-compact-1"}},
@@ -530,8 +530,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	testutil.FailErr(t, "get canonical messages after turn 1", err)
 
 	turn1ThinkingCallIDs := []string{
-		"call-00", "call-01", "call-02", "call-03", "call-04",
-		"call-05", "call-06", "call-07", "call-08", "call-09", "call-11",
+		"call-00", "call-01", "call-02", "call-03",
+		"call-05", "call-06", "call-07", "call-08", "call-09", "call-10", "call-11",
 	}
 	storedDetails := map[string]json.RawMessage{}
 	hostCallIDs := map[string]string{}
@@ -912,7 +912,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	for _, src := range evictView.Continuation.Sources {
 		inEvicted, inSurviving := false, false
 		for pageIdx, pageText := range evictPageInputs {
-			if strings.Contains(pageText, "id="+src.MessageID) {
+			if strings.Contains(pageText, "message_id="+src.MessageID) {
 				if pageIdx < firstSurvivingPage {
 					inEvicted = true
 				} else {
