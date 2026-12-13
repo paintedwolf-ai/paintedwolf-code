@@ -1,8 +1,9 @@
-//go:build darwin || linux
+//go:build linux
 
 package fseffect
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func shortSocketTestDir(t *testing.T) string {
@@ -60,7 +62,53 @@ func TestHeldSocketParentBindParentChangeAndReplacement(t *testing.T) {
 		}
 	})
 
-	t.Run("foreign_socket_appearing_before_publish_refuses_and_cleans_temp", func(t *testing.T) {
+	t.Run("failed_nonce_proof_never_deletes_unverified_occupant", func(t *testing.T) {
+		dir := shortSocketTestDir(t)
+		sockPath := filepath.Join(dir, "proof.sock")
+
+		held, err := OpenSocketParent(sockPath)
+		testutil.FailErr(t, "open socket parent", err)
+		defer func() { _ = held.Close() }()
+
+		sentinel := []byte("unverified-occupant-must-survive")
+		var replacedPath string
+		_, err = held.ListenUnix(context.Background(), SocketBindHooks{
+			BeforeProof: func(stageFD int, entryName string) {
+				// Replace the staged socket with an unrelated regular file before
+				// identity proof runs. Proof must fail and never delete it.
+				testutil.FailErr(t, "unlink staged socket for proof test", unix.Unlinkat(stageFD, entryName, 0))
+				fd, openErr := unix.Openat(stageFD, entryName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW, 0o600)
+				testutil.FailErr(t, "create unverified occupant", openErr)
+				_, wErr := unix.Write(fd, sentinel)
+				testutil.FailErr(t, "write unverified occupant", wErr)
+				testutil.FailErr(t, "close unverified occupant", unix.Close(fd))
+				entries, readErr := os.ReadDir(dir)
+				testutil.FailErr(t, "find stage dir", readErr)
+				for _, e := range entries {
+					if strings.HasPrefix(e.Name(), ".s-") {
+						replacedPath = filepath.Join(dir, e.Name(), entryName)
+					}
+				}
+			},
+		})
+		if err == nil {
+			t.Fatal("expected identity proof failure when staged entry is replaced")
+		}
+		if replacedPath == "" {
+			t.Fatal("expected to locate replaced staged entry")
+		}
+		got, readErr := os.ReadFile(replacedPath)
+		testutil.FailErr(t, "read surviving unverified occupant", readErr)
+		if !bytes.Equal(got, sentinel) {
+			t.Fatalf("unverified occupant altered or deleted: got %q, want %q", got, sentinel)
+		}
+		// Target path was never published.
+		if _, statErr := os.Lstat(sockPath); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("target path must not exist after failed proof, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("foreign_socket_appearing_before_publish_refuses_and_cleans_staging", func(t *testing.T) {
 		dir := shortSocketTestDir(t)
 		sockPath := filepath.Join(dir, "race.sock")
 
@@ -87,7 +135,7 @@ func TestHeldSocketParentBindParentChangeAndReplacement(t *testing.T) {
 			t.Fatalf("expected os.ErrExist when foreign socket appears before publish, got %v", err)
 		}
 
-		// Foreign socket must remain intact and zero temporary .s-*.tmp files may leak.
+		// Foreign socket must remain intact and zero temporary .s-* staging dirs may leak.
 		info, lstatErr := os.Lstat(sockPath)
 		testutil.FailErr(t, "lstat foreign socket", lstatErr)
 		if info.Mode()&os.ModeSocket == 0 {
@@ -97,7 +145,7 @@ func TestHeldSocketParentBindParentChangeAndReplacement(t *testing.T) {
 		testutil.FailErr(t, "readdir after failed publish", readErr)
 		for _, e := range entries {
 			if strings.HasPrefix(e.Name(), ".s-") {
-				t.Fatalf("leaked temp socket %q after failed publish", e.Name())
+				t.Fatalf("leaked staging dir %q after failed publish", e.Name())
 			}
 		}
 	})
