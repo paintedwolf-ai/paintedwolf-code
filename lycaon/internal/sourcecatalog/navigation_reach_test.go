@@ -489,6 +489,76 @@ func TestInvalidateScopeFencesBlockedParseAndPreservesOtherScopes(t *testing.T) 
 	}
 }
 
+func TestActiveBuildRetentionBudgetAndRelease(t *testing.T) {
+	root := t.TempDir()
+	const fileCount = 50
+	files := make([]sourcecatalog.PinnedFile, 0, fileCount)
+	for i := 0; i < fileCount; i++ {
+		rel := fmt.Sprintf("f_%03d.go", i)
+		writeTestFile(t, root, rel, fmt.Sprintf("package p\nfunc F%d() { TargetA(); TargetB() }\n", i))
+		files = append(files, pinDiskFile(t, "r1", root, rel))
+	}
+
+	// Small byte budget: enough for bounded progress, must never exceed budget,
+	// and must report truthful partial status (quota_cap) when exhausted.
+	const tightBudget int64 = 4096
+	idx := sourcecatalog.NewCaptureIndex(nil, nil, 64, tightBudget)
+	manifest := sourcecatalog.CaptureManifest{
+		ScopeID: "budget-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
+	}
+
+	subA := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetA"}, Analyzer: outlineCaptureAnalyzer,
+	})
+	subB := idx.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
+		Manifest: manifest, Language: "go", TargetNames: []string{"TargetB"}, Analyzer: outlineCaptureAnalyzer,
+	})
+
+	// Observe during build: combined cache + active-build retention must stay <= tightBudget.
+	for gen := uint64(0); ; {
+		snap, ok := subA.WaitGeneration(t.Context(), gen)
+		st := idx.Stats()
+		if st.Bytes > tightBudget {
+			t.Fatalf("retained bytes %d exceeded budget %d (cache=%d active=%d)", st.Bytes, tightBudget, st.CacheBytes, st.ActiveBuildBytes)
+		}
+		if !ok || snap.Coverage.Complete || snap.Coverage.PartialReason == "quota_cap" {
+			break
+		}
+		select {
+		case <-subA.Done():
+			goto doneWait
+		default:
+		}
+		gen = snap.Generation
+	}
+doneWait:
+	<-subA.Done()
+	<-subB.Done()
+
+	peakStats := idx.Stats()
+	if peakStats.Bytes > tightBudget {
+		t.Fatalf("peak retained bytes %d exceeded tight budget %d", peakStats.Bytes, tightBudget)
+	}
+	if peakStats.ActiveBuildBytes <= 0 {
+		t.Fatalf("expected active-build bytes to be accounted during retention, got %+v", peakStats)
+	}
+	snapA := subA.Snapshot()
+	if snapA.Coverage.Complete || snapA.Coverage.PartialReason != "quota_cap" {
+		t.Fatalf("expected truthful partial quota_cap on tight budget exhaustion, got %+v", snapA.Coverage)
+	}
+
+	// Release both subscriptions and verify active-build retention drops to 0.
+	subA.Unsubscribe()
+	subB.Unsubscribe()
+	afterStats := idx.Stats()
+	if afterStats.ActiveBuildBytes != 0 {
+		t.Fatalf("expected ActiveBuildBytes == 0 after unsubscribe, got %+v", afterStats)
+	}
+	if afterStats.Bytes >= peakStats.Bytes {
+		t.Fatalf("expected total retained bytes to drop after release: peak=%d after=%d", peakStats.Bytes, afterStats.Bytes)
+	}
+}
+
 func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	root := t.TempDir()
 	const fileCount = 240
@@ -510,15 +580,19 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 		ScopeID: "bench-scope", ViewID: "v1", Revision: 1, Enumerated: true, Files: files,
 	}
 
-	// Cold run without prefilter.
-	coldStart := time.Now()
-	coldRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
+	// Cold shared preparation (measures active-build + cache retention).
+	prepStart := time.Now()
+	prep := cat.Captures.StartPreparation(t.Context(), sourcecatalog.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
 	})
-	coldDur := time.Since(coldStart)
-	coldStats := cat.Captures.Stats()
+	<-prep.Done()
+	coldPrepDur := time.Since(prepStart)
+	coldPrepRes := prep.Snapshot()
+	peakPrepStats := cat.Captures.Stats()
+	prep.Unsubscribe()
+	postReleaseStats := cat.Captures.Stats()
 
-	// Warm run hitting capture cache.
+	// Warm lookup hitting capture cache (0 extra parses).
 	warmStart := time.Now()
 	warmRes := cat.Captures.LookupReach(t.Context(), sourcecatalog.ReachRequest{
 		Manifest: manifest, Language: "go", TargetNames: []string{"TargetDispatch"}, Analyzer: outlineCaptureAnalyzer,
@@ -526,12 +600,16 @@ func TestCaptureIndexLargeRepoMeasurements(t *testing.T) {
 	warmDur := time.Since(warmStart)
 	warmStats := cat.Captures.Stats()
 
-	if !coldRes.Coverage.Complete || !warmRes.Coverage.Complete || coldRes.DistinctFiles != 12 || warmRes.DistinctFiles != 12 {
-		t.Fatalf("unexpected large repo result: cold=%+v warm=%+v", coldRes.Coverage, warmRes.Coverage)
+	if !coldPrepRes.Coverage.Complete || !warmRes.Coverage.Complete || coldPrepRes.DistinctFiles != 12 || warmRes.DistinctFiles != 12 {
+		t.Fatalf("unexpected large repo result: cold=%+v warm=%+v", coldPrepRes.Coverage, warmRes.Coverage)
 	}
-	if warmStats.Parses != coldStats.Parses {
-		t.Fatalf("warm run triggered extra parses: cold=%d warm=%d", coldStats.Parses, warmStats.Parses)
+	if warmStats.Parses != peakPrepStats.Parses {
+		t.Fatalf("warm run triggered extra parses: cold=%d warm=%d", peakPrepStats.Parses, warmStats.Parses)
 	}
-	t.Logf("CT03_BENCH files=%d cold=%s warm=%s parses=%d cache_entries=%d retained_bytes=%d hits=%d",
-		fileCount, coldDur, warmDur, warmStats.Parses, warmStats.Entries, warmStats.Bytes, warmStats.Hits)
+	if postReleaseStats.ActiveBuildBytes != 0 {
+		t.Fatalf("expected 0 active build bytes after unsubscribe, got %d", postReleaseStats.ActiveBuildBytes)
+	}
+	t.Logf("CT03_BENCH files=%d cold_prep=%s warm_lookup=%s parses=%d cache_entries=%d peak_total_bytes=%d peak_cache_bytes=%d peak_active_build_bytes=%d post_release_bytes=%d hits=%d",
+		fileCount, coldPrepDur, warmDur, warmStats.Parses, warmStats.Entries,
+		peakPrepStats.Bytes, peakPrepStats.CacheBytes, peakPrepStats.ActiveBuildBytes, postReleaseStats.Bytes, warmStats.Hits)
 }

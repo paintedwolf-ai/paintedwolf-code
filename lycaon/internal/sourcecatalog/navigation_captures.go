@@ -60,11 +60,13 @@ type FileCapture struct {
 // CaptureAnalyzer parses one pinned file revision into its FileCapture.
 type CaptureAnalyzer func(ctx context.Context, path string, src []byte) (FileCapture, error)
 
-// CaptureStats reports bounded cache retention, parse counts, and prefilter
-// discharges for navigation capture lookups.
+// CaptureStats reports bounded cache retention, active-build retention, parse
+// counts, and prefilter discharges for navigation capture lookups.
 type CaptureStats struct {
 	Entries          int
-	Bytes            int64
+	Bytes            int64 // CacheBytes + ActiveBuildBytes
+	CacheBytes       int64
+	ActiveBuildBytes int64
 	Hits             int64
 	Misses           int64
 	Joins            int64
@@ -108,6 +110,7 @@ type CaptureIndex struct {
 	maxEntries  int
 	maxBytes    int64
 	bytes       int64
+	activeBytes int64
 	hits        int64
 	misses      int64
 	joins       int64
@@ -156,7 +159,9 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 	defer idx.mu.Unlock()
 	return CaptureStats{
 		Entries:          idx.order.Len(),
-		Bytes:            idx.bytes,
+		Bytes:            idx.bytes + idx.activeBytes,
+		CacheBytes:       idx.bytes,
+		ActiveBuildBytes: idx.activeBytes,
 		Hits:             idx.hits,
 		Misses:           idx.misses,
 		Joins:            idx.joins,
@@ -166,6 +171,42 @@ func (idx *CaptureIndex) Stats() CaptureStats {
 		PrefilterPruned:  idx.prefilterPruned.Load(),
 		BackgroundBuilds: idx.backgroundBuilds.Load(),
 	}
+}
+
+// reserveActiveBytes charges active snapshot-build/subscriber retention against
+// the shared byte budget, evicting LRU cache entries as needed. Returns false
+// when the shared budget cannot accommodate delta.
+func (idx *CaptureIndex) reserveActiveBytes(delta int64) bool {
+	if idx == nil || delta <= 0 {
+		return true
+	}
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	for idx.bytes+idx.activeBytes+delta > idx.maxBytes {
+		oldest := idx.order.Back()
+		if oldest == nil {
+			return false
+		}
+		old := oldest.Value.(*captureCacheEntry)
+		delete(idx.entries, old.key)
+		idx.order.Remove(oldest)
+		idx.bytes -= old.bytes
+		idx.evictions++
+	}
+	idx.activeBytes += delta
+	return true
+}
+
+func (idx *CaptureIndex) releaseActiveBytes(delta int64) {
+	if idx == nil || delta <= 0 {
+		return
+	}
+	idx.mu.Lock()
+	idx.activeBytes -= delta
+	if idx.activeBytes < 0 {
+		idx.activeBytes = 0
+	}
+	idx.mu.Unlock()
 }
 
 // InvalidateRoot drops cached captures for rootPath (or specific relative paths
@@ -357,7 +398,7 @@ func (idx *CaptureIndex) storeLocked(key captureCacheKey, cap FileCapture, weigh
 		idx.entries[key] = idx.order.PushFront(ent)
 		idx.bytes += weight
 	}
-	for idx.order.Len() > idx.maxEntries || idx.bytes > idx.maxBytes {
+	for idx.order.Len() > idx.maxEntries || idx.bytes+idx.activeBytes > idx.maxBytes {
 		oldest := idx.order.Back()
 		if oldest == nil {
 			return
