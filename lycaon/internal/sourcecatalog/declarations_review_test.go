@@ -793,9 +793,8 @@ func (r *recordingDeclExtractor) snapshot() []string {
 }
 
 func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testing.T) {
-	cat := newTestDeclCatalog(t)
-	rootDir := t.TempDir()
-	root := Root{ID: "r-auth", Path: rootDir}
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-auth")
+	rootDir := root.Path
 	recExt := &recordingDeclExtractor{inner: &stubDeclExtractor{version: "test-v1"}}
 	ctx := context.Background()
 
@@ -881,8 +880,9 @@ func TestDeclarationsRestrictedCommandAuthorityIsolationAndWarmFastPath(t *testi
 		t.Fatalf("denied subtree/drafts invoked extractor: %v", recExt.snapshot())
 	}
 
-	// 2. Warm the tree catalog and perform an independently authorized project-wide
-	// warm (broadScope, Admits=nil).
+	// 2. Attach watcher, warm the tree catalog, and perform an independently
+	// authorized project-wide warm (broadScope, Admits=nil).
+	startWatch()
 	reader, _, err := cat.Trees.OpenIndex(ctx, "p-auth", root, 0)
 	testutil.FailErr(t, "OpenIndex", err)
 	_ = reader.Close()
