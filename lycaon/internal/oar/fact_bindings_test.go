@@ -797,3 +797,104 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 		t.Fatal("binding-invalid installDeclarationRaw must not replace installed declaration")
 	}
 }
+
+func TestHostBindingsRejectMismatchedDeclaredTypesForMigratedProducers(t *testing.T) {
+	installed := InstalledEngineDeclaration()
+	t.Cleanup(func() {
+		if err := InstallEngineDeclaration(installed); err != nil {
+			t.Fatalf("restore installed declaration: %v", err)
+		}
+	})
+
+	cases := []struct {
+		name     string
+		factName string
+		badType  oarcore.FactType
+	}{
+		{name: "review string declared as int", factName: "paintedwolf.review_reason", badType: oarcore.TypeInt},
+		{name: "review int declared as string", factName: "paintedwolf.review_attempt", badType: oarcore.TypeString},
+		{name: "engine anchor declared as int", factName: "paintedwolf.anchor", badType: oarcore.TypeInt},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated := *installed
+			mutated.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
+			found := false
+			for i := range mutated.HostFacts {
+				if mutated.HostFacts[i].Name == tc.factName {
+					mutated.HostFacts[i].Type = string(tc.badType)
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("fact %s not found in installed HostFacts", tc.factName)
+			}
+			if _, err := HostBindings(&mutated); err == nil || !strings.Contains(err.Error(), tc.factName) {
+				t.Fatalf("HostBindings must reject mismatched type for %s, got %v", tc.factName, err)
+			}
+			if err := InstallEngineDeclaration(&mutated); err == nil || !strings.Contains(err.Error(), tc.factName) {
+				t.Fatalf("InstallEngineDeclaration must reject mismatched type for %s, got %v", tc.factName, err)
+			}
+			if InstalledEngineDeclaration() != installed {
+				t.Fatal("failed InstallEngineDeclaration replaced active declaration")
+			}
+		})
+	}
+}
+
+func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	set, err := decl.HostBindingSet()
+	if err != nil {
+		t.Fatalf("HostBindingSet(): %v", err)
+	}
+	if got := shippedReviewDetailBindings["paintedwolf.review_reason"].registration.FactType; got != oarcore.TypeString {
+		t.Fatalf("review_reason registration type = %s, want string", got)
+	}
+	if got := shippedReviewDetailBindings["paintedwolf.review_attempt"].registration.FactType; got != oarcore.TypeInt {
+		t.Fatalf("review_attempt registration type = %s, want int", got)
+	}
+
+	// PublishFact must reject a FactKey whose Type disagrees with the bound declaration.
+	pub, err := set.NewPublisher(EvaluationContext{Anchor: AnchorToolRejected})
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	srcPub, err := pub.ForSource(ReviewDetailSourceSymbol)
+	if err != nil {
+		t.Fatalf("ForSource: %v", err)
+	}
+	badKey := FactKey[string]{Name: "paintedwolf.review_reason", Type: oarcore.TypeInt}
+	if err := PublishFact(srcPub, badKey, "uncited"); err == nil || !strings.Contains(err.Error(), "key type") {
+		t.Fatalf("PublishFact must reject mismatched key.Type, got %v", err)
+	}
+
+	// Real review publication exercises the typed review bindings and rejects wrong value types.
+	gc := &GuardContext{
+		Anchor: AnchorToolRejected,
+		ReviewObservation: &ReviewObservation{
+			sourceSymbol: ReviewDetailSourceSymbol,
+			values: map[string]any{
+				"paintedwolf.review_reason":  "uncited_reviewers",
+				"paintedwolf.review_attempt": 2,
+			},
+			authenticated: true,
+		},
+	}
+	out := map[string]any{}
+	if err := publishTypedReviewFacts(gc, decl, reservedReviewFactNames(decl), out); err != nil {
+		t.Fatalf("publishTypedReviewFacts: %v", err)
+	}
+	if got := out["paintedwolf.review_reason"]; got != "uncited_reviewers" {
+		t.Fatalf("review_reason = %#v, want uncited_reviewers", got)
+	}
+	if got := out["paintedwolf.review_attempt"]; got != int64(2) {
+		t.Fatalf("review_attempt = %#v, want int64(2)", got)
+	}
+
+	gc.ReviewObservation.values["paintedwolf.review_reason"] = 42
+	if err := publishTypedReviewFacts(gc, decl, reservedReviewFactNames(decl), out); err == nil || !strings.Contains(err.Error(), "paintedwolf.review_reason") {
+		t.Fatalf("publishTypedReviewFacts must reject wrong-typed value for typed review key, got %v", err)
+	}
+}
