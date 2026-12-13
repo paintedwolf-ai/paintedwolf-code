@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
@@ -86,7 +85,7 @@ except OSError as e:
 		matchedStop := false
 		for _, rec := range resp.AdmissionEvidence.Admissions() {
 			if rec.OperationID == resp.Stop.OperationID &&
-				rec.Family == pythonruntime.EffectWorkspaceWrite &&
+				rec.Family == pythonruntime.EffectFilesystemWrite &&
 				rec.StopCode == pythonruntime.StopEffectNotAllowed &&
 				rec.Target.RelPath == ".tmp/leak.txt" {
 				matchedStop = true
