@@ -390,12 +390,15 @@ func (r *yqRun) inPlace() error {
 	if err := r.inv.recordPin(destination); err != nil {
 		return err
 	}
-	if explicitInput, ok := r.isSameFormatPreservingEdit(); ok {
+	if explicitInput, ok := r.isSameFormatStructuredTarget(); ok {
 		displayPath := bound.Resolved.DisplayPath
 		if displayPath == "" {
 			displayPath = target.Value
 		}
-		return r.inPlacePreserving(displayPath, source, destination, explicitInput)
+		handled, err := r.inPlacePreserving(displayPath, source, destination, explicitInput)
+		if handled || err != nil {
+			return err
+		}
 	}
 	result, err := r.inv.owners.Revisions.NewBufferedBytes(r.inv.ctx, r.inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
 	if err != nil {

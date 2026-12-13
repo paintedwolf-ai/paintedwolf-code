@@ -102,4 +102,41 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 			t.Fatalf("%s mutated despite duplicate-key refusal: %q", name, got)
 		}
 	}
+
+	// Formatting switches (-P, -I, -N, eval-all) MUST NOT bypass loss checks.
+	h2 := newHarness(t, map[string]string{
+		"commented.toml": "[a]\n# keep\nb = 1\n",
+		"dup.json":       "{\"a\":1,\"a\":2,\"other\":\"keep\"}\n",
+		"ordered.json":   "{\"z\":1,\"a\":2}\n",
+	})
+	for _, argv := range [][]string{
+		{"yq", "-i", "-P", ".a.b = 2", "commented.toml"},
+		{"yq", "-i", "-I", "4", ".a.b = 2", "commented.toml"},
+		{"yq", "-i", "-N", ".a.b = 2", "commented.toml"},
+		{"yq", "eval-all", "-i", ".a.b = 2", "commented.toml"},
+	} {
+		before := h2.disk("commented.toml")
+		h2.exec("", argv...).refused(t, strings.Join(argv, " "), "JQ_EDIT_LOSSY")
+		if h2.disk("commented.toml") != before {
+			t.Fatalf("commented.toml mutated under %v", argv)
+		}
+	}
+	for _, argv := range [][]string{
+		{"yq", "-i", "-P", `.other = "x"`, "dup.json"},
+		{"yq", "-i", "-I", "4", `.other = "x"`, "dup.json"},
+	} {
+		before := h2.disk("dup.json")
+		h2.exec("", argv...).refused(t, strings.Join(argv, " "), "JQ_EDIT_LOSSY")
+		if h2.disk("dup.json") != before {
+			t.Fatalf("dup.json mutated under %v", argv)
+		}
+	}
+
+	// Order-sensitive expressions (keys, to_entries[0]) see exact source key order.
+	readFirst := h2.exec("", "yq", "(keys | .[0])", "ordered.json")
+	readFirst.expect(t, "read first key", "z\n", 0)
+	h2.exec("", "yq", "-i", `.first = (keys | .[0])`, "ordered.json").expect(t, "yq -i order-sensitive keys", "", 0)
+	if got := h2.disk("ordered.json"); got != "{\"z\":1,\"a\":2,\"first\":\"z\"}\n" {
+		t.Fatalf("order-sensitive yq -i = %q, want first key \"z\"", got)
+	}
 }

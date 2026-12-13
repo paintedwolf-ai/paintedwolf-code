@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -19,16 +18,10 @@ import (
 
 var jsonDecimalLiteralPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
-// isSameFormatPreservingEdit reports whether an ordinary nonsecret yq -i
-// invocation targets a single JSON, YAML, or TOML document without explicit
-// format conversion or reformatting flags.
-func (r *yqRun) isSameFormatPreservingEdit() (explicitInput string, ok bool) {
-	if r.all || len(r.files) != 1 {
-		return "", false
-	}
-	if r.inv.flag("-P") || r.inv.flag("-I") || r.inv.flag("-N") || r.inv.flag("-0") {
-		return "", false
-	}
+// isSameFormatStructuredTarget reports whether an ordinary nonsecret yq -i
+// invocation targets JSON, YAML, or TOML without explicit format conversion.
+// Formatting switches (-P, -I, -N, -0) and eval-all never bypass loss checks.
+func (r *yqRun) isSameFormatStructuredTarget() (explicitInput string, ok bool) {
 	rawIn := yqOption(r.inv, "-p", "auto")
 	rawOut := yqOption(r.inv, "-o", "auto")
 	inAuto := rawIn == "" || rawIn == "auto" || rawIn == "a"
@@ -56,6 +49,10 @@ func (r *yqRun) isSameFormatPreservingEdit() (explicitInput string, ok bool) {
 	return explicitInput, true
 }
 
+func (r *yqRun) usePreservingEncoder() bool {
+	return !r.all && len(r.files) == 1 && !r.inv.flag("-P") && !r.inv.flag("-I") && !r.inv.flag("-N") && !r.inv.flag("-0")
+}
+
 func normalizeStructuredFormat(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "json":
@@ -69,59 +66,65 @@ func normalizeStructuredFormat(format string) string {
 	}
 }
 
-// inPlacePreserving runs jq-edit's loss checks and target-format encoders on
-// same-format JSON, YAML, and TOML in-place yq edits before replacing the file.
-func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination toolcontract.ExecutionRevision, explicitInput string) error {
+// inPlacePreserving enforces jq-edit's loss checks on all same-format JSON,
+// YAML, and TOML in-place yq edits before any mutation, and uses the
+// target-format preserving encoder when no explicit reformatting switch is set.
+func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination toolcontract.ExecutionRevision, explicitInput string) (handled bool, err error) {
 	doc, err := nativejq.OpenPreservingDocument(displayPath, explicitInput, src.text)
 	if err != nil {
-		return err
+		return true, err
+	}
+	if !r.usePreservingEncoder() {
+		// Loss checks passed; allow explicit formatting flags (-P/-I/-N/-0) or
+		// multi-file eval-all to render with the requested yqlib printer.
+		return false, nil
 	}
 	var nodes []*yqlib.CandidateNode
 	if doc.Format() == "json" {
-		// Build CandidateNodes directly from the exact UseNumber JSON parse so
-		// yqlib's JSON decoder never rounds non-binary-exact decimals or
-		// high-precision numbers through float64.
-		nodes, err = r.evaluatePreservingJSON(doc.Inputs(), src.label)
+		// Build CandidateNodes directly from the exact UseNumber JSON parse in
+		// source key order so yqlib's JSON decoder never rounds decimals or
+		// reorders keys.
+		nodes, err = r.evaluatePreservingJSON(doc, src.label)
 	} else {
 		collector := &candidateCollector{}
 		err = r.evaluate(collector)
 		nodes = collector.nodes
 	}
 	if err != nil {
-		return r.fail(err)
+		return true, r.fail(err)
 	}
 	values := make([]any, 0, len(nodes))
 	for _, node := range nodes {
 		v, err := candidateNodeToValue(node)
 		if err != nil {
-			return r.fail(err)
+			return true, r.fail(err)
 		}
 		values = append(values, v)
 	}
 	encoded, err := doc.Encode(r.expression, values)
 	if err != nil {
-		return err
+		return true, err
 	}
 	if encoded == src.text {
-		return nil
+		return true, nil
 	}
 	work := &queryWorking{inv: r.inv}
 	defer work.Close()
 	if err := work.resize(int64(len(encoded))); err != nil {
-		return err
+		return true, err
 	}
-	return r.inv.publishText(src, destination, encoded, work)
+	return true, r.inv.publishText(src, destination, encoded, work)
 }
 
-func (r *yqRun) evaluatePreservingJSON(inputs []any, label string) ([]*yqlib.CandidateNode, error) {
+func (r *yqRun) evaluatePreservingJSON(doc *nativejq.PreservingDocument, label string) ([]*yqlib.CandidateNode, error) {
 	expr := r.expression
 	if expr == "" {
 		expr = "."
 	}
 	eval := yqlib.NewAllAtOnceEvaluator()
 	var out []*yqlib.CandidateNode
-	for i, input := range inputs {
-		root := valueToCandidateNode(input)
+	for i, input := range doc.Inputs() {
+		root := valueToCandidateNode(doc, nil, input)
 		root.SetDocument(uint(i))
 		root.SetFilename(label)
 		docs := list.New()
@@ -139,7 +142,7 @@ func (r *yqRun) evaluatePreservingJSON(inputs []any, label string) ([]*yqlib.Can
 	return out, nil
 }
 
-func valueToCandidateNode(v any) *yqlib.CandidateNode {
+func valueToCandidateNode(doc *nativejq.PreservingDocument, path []string, v any) *yqlib.CandidateNode {
 	switch t := v.(type) {
 	case nil:
 		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!null", Value: "null"}
@@ -155,21 +158,17 @@ func valueToCandidateNode(v any) *yqlib.CandidateNode {
 		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: tag, Value: t.String()}
 	case map[string]any:
 		n := &yqlib.CandidateNode{Kind: yqlib.MappingNode, Tag: "!!map"}
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
+		for _, k := range doc.OrderedKeys(path, t) {
 			kNode := &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!str", Value: k, IsMapKey: true}
-			vNode := valueToCandidateNode(t[k])
+			vNode := valueToCandidateNode(doc, append(path, k), t[k])
 			n.AddKeyValueChild(kNode, vNode)
 		}
 		return n
 	case []any:
 		n := &yqlib.CandidateNode{Kind: yqlib.SequenceNode, Tag: "!!seq"}
+		elemPath := append(path, "[]")
 		for _, elem := range t {
-			n.AddChild(valueToCandidateNode(elem))
+			n.AddChild(valueToCandidateNode(doc, elemPath, elem))
 		}
 		return n
 	default:

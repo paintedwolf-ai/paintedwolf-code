@@ -50,6 +50,33 @@ func (d *PreservingDocument) DocumentCount() int { return len(d.doc.inputs()) }
 // Inputs returns the decoded document values in source order.
 func (d *PreservingDocument) Inputs() []any { return d.doc.inputs() }
 
+// OrderedKeys returns the keys of m at path in exact source order (with any
+// newly introduced keys sorted after them), so order-sensitive expressions
+// observe the same key order as the source document.
+func (d *PreservingDocument) OrderedKeys(path []string, m map[string]any) []string {
+	var order *keyOrder
+	switch typed := d.doc.(type) {
+	case *jsonEdit:
+		order = typed.order
+	case *yamlEdit:
+		order = typed.order
+	case *tomlEdit:
+		order = typed.order
+	}
+	if order == nil {
+		order = newKeyOrder()
+	}
+	pos := rootPos
+	for _, seg := range path {
+		if seg == "[]" {
+			pos = elemPos(pos)
+		} else {
+			pos = childPos(pos, seg)
+		}
+	}
+	return order.ordered(pos, m)
+}
+
 // Encode re-encodes transformed document values using the source's format,
 // layout, comments, and literal fidelity rules.
 func (d *PreservingDocument) Encode(query string, values []any) (string, error) {
