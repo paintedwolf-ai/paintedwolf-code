@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -306,17 +305,24 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 		}
 	}
 
-	sessionID := ""
-	if sess != nil {
-		sessionID = sess.ID
-	}
-	hintVars := spillHintVars(ctx, sessionID, out, view, viewUnavailableReason, durableContent, l.Deps.ResolveEvidenceHandleFull)
+	hintVars := spillHintVars(out, view, viewUnavailableReason)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
+		full := guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint)
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint),
+			content: full,
 			limit:   agentpresence.OutputLimit{Spilled: true},
+			spill: &spillHintBinding{
+				hintCode:        compaction.OverlayPromoteSpillCode,
+				hintVars:        hintVars,
+				initialBanner:   guidance.AppendOutputBanner("", compaction.OverlayPromoteSpillCode, hint),
+				screenedContent: string(screened),
+				retainedSHA256:  out.RetainedSHA256,
+				retainedBytes:   int64(out.SpillBytes),
+				spillCapped:     out.SpillCapped,
+				reach:           toolreach.FromContext(ctx),
+			},
 		}.withCode(compaction.OverlayPromoteSpillCode)
 	}
 	hintCode := "TOOL_OUTPUT_TRUNCATED"
@@ -326,19 +332,41 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 	}
 
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
+	full := guidance.AppendOutputBanner(out.Preview, hintCode, hint)
 	return toolResultProjection{
-		content: guidance.AppendOutputBanner(out.Preview, hintCode, hint),
+		content: full,
 		limit:   agentpresence.OutputLimit{Spilled: true},
+		spill: &spillHintBinding{
+			hintCode:        hintCode,
+			hintVars:        hintVars,
+			initialBanner:   guidance.AppendOutputBanner("", hintCode, hint),
+			screenedContent: string(screened),
+			retainedSHA256:  out.RetainedSHA256,
+			retainedBytes:   int64(out.SpillBytes),
+			spillCapped:     out.SpillCapped,
+			reach:           toolreach.FromContext(ctx),
+		},
 	}.withCode(hintCode)
 }
 
+// spillHintBinding carries the single-publication spill metadata from output
+// fitting to evidence commit so spill banners bind to the authoritative minted
+// handle once it exists.
+type spillHintBinding struct {
+	hintCode        string
+	hintVars        map[string]any
+	initialBanner   string
+	screenedContent string
+	retainedSHA256  string
+	retainedBytes   int64
+	spillCapped     bool
+	reach           toolreach.Request
+}
+
 func spillHintVars(
-	ctx context.Context,
-	sessionID string,
 	out tooloutput.WireSpillOutcome,
 	view *outputviews.View,
-	unavailableReason, durableContent string,
-	resolveFullHandle func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool,
+	unavailableReason string,
 ) map[string]any {
 	vars := map[string]any{
 		"spill_path":            out.SpillPath,
@@ -361,24 +389,35 @@ func spillHintVars(
 	} else if unavailableReason != "" {
 		vars["output_unavailable_reason"] = unavailableReason
 	}
-	if handle := evidenceHandleFromContent(durableContent); handle != "" {
-		vars["evidence_handle"] = handle
-		// Only advertise full recovery by handle when the authoritative
-		// session-scoped evidence store confirms the handle resolves to the
-		// complete retained bytes.
-		vars["evidence_handle_full"] = !out.SpillCapped &&
-			sessionID != "" &&
-			resolveFullHandle != nil &&
-			resolveFullHandle(ctx, sessionID, handle, out.RetainedSHA256, int64(out.SpillBytes))
-	}
 	return vars
 }
 
-func evidenceHandleFromContent(content string) string {
-	if prefix, _ := hostmarker.SplitEvidenceHandleTag(content); prefix != "" {
-		return hostmarker.EvidenceTagHandle(prefix)
+func (l *toolInvocations) refreshSpillBannerForEvidenceHandle(
+	ctx context.Context,
+	sessionID string,
+	handle string,
+	content string,
+	spill *spillHintBinding,
+) string {
+	if spill == nil || strings.TrimSpace(handle) == "" || spill.initialBanner == "" || !strings.Contains(content, spill.initialBanner) {
+		return content
 	}
-	return ""
+	vars := make(map[string]any, len(spill.hintVars)+2)
+	for k, v := range spill.hintVars {
+		vars[k] = v
+	}
+	vars["evidence_handle"] = handle
+	vars["evidence_handle_full"] = !spill.spillCapped &&
+		sessionID != "" &&
+		l.Deps.ResolveEvidenceHandleFull != nil &&
+		l.Deps.ResolveEvidenceHandleFull(ctx, sessionID, handle, spill.retainedSHA256, spill.retainedBytes)
+	hintCtx := ctx
+	if spill.reach.Known() {
+		hintCtx = toolreach.WithRequest(ctx, spill.reach)
+	}
+	hint := guidance.EnvelopeHintMessage(hintCtx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, spill.hintCode, vars)
+	refreshed := guidance.AppendOutputBanner("", spill.hintCode, hint)
+	return strings.Replace(content, spill.initialBanner, refreshed, 1)
 }
 
 // toolOutputField reads a string member of the last JSON object in a tool's

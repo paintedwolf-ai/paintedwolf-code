@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
@@ -161,7 +162,7 @@ func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID,
 		return false
 	}
 	rec := evidence.Record{Handle: handle}
-	if ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 {
+	if ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 || len(rec.Body) > recall.BodyMaxLines {
 		return false
 	}
 	body := strings.Join(rec.Body, "\n")
@@ -172,14 +173,7 @@ func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID,
 		sum := sha256.Sum256([]byte(candidate))
 		return hex.EncodeToString(sum[:]) == expectedSHA256
 	}
-	if matches(body) {
-		return true
-	}
-	if matches(tooloutput.LineAddressableToolJSON(body)) {
-		return true
-	}
-	tagged := "[" + handle + "]\n" + body
-	return matches(tagged) || matches(tooloutput.LineAddressableToolJSON(tagged))
+	return matches(body) || matches(tooloutput.LineAddressableToolJSON(body))
 }
 
 func (ev *sqlEvidence) LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error) {
