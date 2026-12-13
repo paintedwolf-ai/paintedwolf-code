@@ -75,7 +75,11 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	mgr.SetInvocationRecorder(invocations)
 	outcomes := invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory)
 	outcomeAuth := func(c context.Context, tuple invocation.OutcomeTuple) error {
-		sess, err := deps.Storage.Sessions.Get(c, tuple.SessionID)
+		if deps.Storage.Sessions == nil || deps.Storage.Sessions.Sessions == nil ||
+			mgr.Coordinator == nil || mgr.Coordinator.Guards == nil || mgr.Coordinator.Guards.Policy() == nil {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		sess, err := deps.Storage.Sessions.Sessions.Get(c, tuple.SessionID)
 		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
 			return invocation.ErrOutcomeUnauthorized
 		}
@@ -98,11 +102,12 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		default:
 			return invocation.ErrOutcomeUnauthorized
 		}
+		pol := mgr.Coordinator.Guards.Policy()
 		recArgs := map[string]any{"record": map[string]any{"view": tuple.ViewName, "params": recParams}}
-		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
+		if err := pol.EvaluateInvoke(c, sess, "recall", recArgs); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
-		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, op, opArgs); err != nil {
+		if err := pol.EvaluateInvoke(c, sess, op, opArgs); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil
