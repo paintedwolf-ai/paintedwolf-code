@@ -36,12 +36,17 @@ func AllSourceWindowBoundaryReasonValues() []SourceWindowBoundaryReason {
 	return append([]SourceWindowBoundaryReason(nil), allSourceWindowBoundaryReasonValues...)
 }
 
-// IsBudgeted reports whether the SourceWindowBoundaryReason was caused by a capture budget.
+// IsBudgeted reports whether the value is in the budgeted group: The walk hit
+// a capture budget, so the snapshot cannot establish whole-delivery equality.
 func (v SourceWindowBoundaryReason) IsBudgeted() bool {
 	switch v {
 	case SourceWindowBoundaryDirectoryCap, SourceWindowBoundarySubtreeCap, SourceWindowBoundaryWalkBudget:
 		return true
-	default:
-		return false
 	}
+	return false
+}
+
+// SourceWindowBoundaryReasonBudgetedValues returns the budgeted group in vocab order.
+func SourceWindowBoundaryReasonBudgetedValues() []SourceWindowBoundaryReason {
+	return []SourceWindowBoundaryReason{SourceWindowBoundaryDirectoryCap, SourceWindowBoundarySubtreeCap, SourceWindowBoundaryWalkBudget}
 }
