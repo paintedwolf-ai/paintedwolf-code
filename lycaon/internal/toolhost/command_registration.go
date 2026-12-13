@@ -109,10 +109,10 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 	switch {
 	case resp.Stop != nil && resp.Stop.Code == pythonruntime.StopCancelled:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
-	case resp.Stop != nil:
+	case resp.Stop != nil || overrideStopCode != "":
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
 		code := strings.TrimSpace(overrideStopCode)
-		if code == "" {
+		if code == "" && resp.Stop != nil {
 			code = strings.TrimSpace(string(resp.Stop.Code))
 		}
 		if code != "" {
@@ -146,10 +146,7 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
-	if initiatingTool == "" {
-		initiatingTool = "command"
-	}
+	initiatingTool := commandPythonInitiator(cmdReq)
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, initiatingTool, cmdReq.ReadOnly)
 	req.Stage = portablepython.StageAttribution{
 		ProgramID:        cmdReq.ProgramID,
@@ -205,19 +202,23 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, err
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
-	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp)
-	out := commandPythonResponseFromTool(resp)
-	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, out.StopCode)
+	out := commandPythonResponseFromTool(cmdReq, resp)
+	stopCode := out.StopReject.MachineErrorCode()
+	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp, stopCode)
+	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, stopCode)
 	return out, nil
 }
 
-func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command.PythonExecutionRequest, resp *portablepython.ToolResponse) {
+func commandPythonInitiator(req command.PythonExecutionRequest) string {
+	if tool := strings.TrimSpace(req.InitiatingTool); tool != "" {
+		return tool
+	}
+	return "command"
+}
+
+func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command.PythonExecutionRequest, resp *portablepython.ToolResponse, stopCode string) {
 	if out == nil || resp == nil {
 		return
-	}
-	stopCode := ""
-	if resp.Stop != nil {
-		stopCode = string(resp.Stop.Code)
 	}
 	cmdName := strings.TrimSpace(cmdReq.CommandName)
 	if cmdName == "" {
@@ -226,10 +227,7 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 	if cmdName == "" {
 		cmdName = "python"
 	}
-	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
-	if initiatingTool == "" {
-		initiatingTool = "command"
-	}
+	initiatingTool := commandPythonInitiator(cmdReq)
 	runtimeSource := strings.TrimSpace(cmdReq.RuntimeSource)
 	if runtimeSource == "" {
 		runtimeSource = "bundled_guest"
@@ -256,39 +254,24 @@ func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command
 	})
 }
 
-func commandPythonEffectCertainty(resp *portablepython.ToolResponse) toolcontract.EffectCertainty {
-	if resp == nil {
-		return toolcontract.NoEffect
-	}
-	certainty := toolcontract.NoEffect
-	if resp.Settlement != nil {
-		if resp.Settlement.PartialFailure != nil || resp.Settlement.PartialFailureError != "" {
-			return toolcontract.EffectUnknown
+func commandPythonResponseFromTool(req command.PythonExecutionRequest, resp *portablepython.ToolResponse) command.PythonExecutionResponse {
+	effects := pythonEffects(resp)
+	reject := pythonTerminalRejectionForTurn(resp, req.ToolCtx)
+	if reject != nil {
+		reject.Data["tool"] = commandPythonInitiator(req)
+		if resp.ExecutionID != "" {
+			reject.Data["execution_id"] = resp.ExecutionID
 		}
-		if len(resp.Settlement.Published) > 0 {
-			certainty = toolcontract.EffectCompleted
+		if resp.ReceiptID != "" {
+			reject.Data["receipt_id"] = resp.ReceiptID
 		}
-	}
-	if resp.AdmissionEvidence != nil {
-		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
-			if request.PartialFailure || request.Error != "" || request.Status == 0 {
-				return toolcontract.EffectUnknown
-			}
-			certainty = toolcontract.EffectCompleted
+		reject.Data["prior_completed_effects"] = effects.completed
+		if effects.uncertain > 0 {
+			reject.Data["prior_uncertain_effects"] = effects.uncertain
 		}
+		reject.BeforeEffect = resp.Stop != nil && effects.beforeEffect
 	}
-	return certainty
-}
-
-func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.PythonExecutionResponse {
-	certainty := commandPythonEffectCertainty(resp)
-	beforeEffect := false
-	if resp.Stop != nil && certainty == toolcontract.NoEffect && resp.Usage.GuestWork == 0 {
-		hasAdmissions := resp.AdmissionEvidence != nil && (len(resp.AdmissionEvidence.Admissions()) > 0 || len(resp.AdmissionEvidence.HTTPRecords()) > 0)
-		hasDocs := resp.DocumentEvidence != nil && (len(resp.DocumentEvidence.Reads()) > 0 || len(resp.DocumentEvidence.Publications()) > 0)
-		beforeEffect = !hasAdmissions && !hasDocs
-	}
-	out := command.PythonExecutionResponse{
+	return command.PythonExecutionResponse{
 		ExitCode:             resp.ExitCode,
 		Stdout:               resp.Stdout,
 		Stderr:               resp.Stderr,
@@ -305,28 +288,9 @@ func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.Py
 		Backend:              string(resp.Backend),
 		EngineTag:            resp.EngineTag,
 		RuntimeImageID:       resp.RuntimeImageID,
-		EffectCertainty:      certainty,
-		BeforeEffect:         beforeEffect,
+		EffectCertainty:      effects.certainty,
+		StopReject:           reject,
 	}
-	if resp.Stop != nil {
-		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
-		out.Port = resp.Stop.Port
-		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL
-		out.ControlledHeader = resp.Stop.ControlledHeader
-		out.StopCode = string(resp.Stop.Code)
-		out.StopMsg = resp.Stop.Reason
-		out.Redirects = resp.Stop.Redirects
-		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
-		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
-	} else if code, msg := commandPythonSettlementStop(resp); code != "" {
-		out.StopCode = code
-		out.StopMsg = msg
-		out.BeforeEffect = false
-		if resp.Settlement != nil {
-			out.SettlementPublishedCount = len(resp.Settlement.Published)
-		}
-	}
-	return out
 }
 
 func commandPythonSettlementStop(resp *portablepython.ToolResponse) (string, string) {
@@ -346,7 +310,7 @@ func commandPythonSettlementStop(resp *portablepython.ToolResponse) (string, str
 			if reason == "" {
 				reason = "staged workspace write conflicted with concurrent file modification"
 			}
-			return "COMMAND_REVISION_CONFLICT", reason
+			return string(pythonruntime.StopRevisionConflict), reason
 		}
 		if resp.Settlement.PartialFailure != nil {
 			if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code != "" {

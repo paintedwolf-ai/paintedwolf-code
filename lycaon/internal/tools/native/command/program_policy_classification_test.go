@@ -137,28 +137,30 @@ func (s *fileStage) Publish(context.Context) (commandprogram.OutputPublished, er
 func (s *fileStage) Abandon(context.Context) error { return nil }
 
 func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
-	for _, stop := range []command.PythonExecutionResponse{
-		{StopCode: "SANDBOX_TRY_LOOPBACK_CONNECT", Port: 7413},
-		{StopCode: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: "Upgrade"},
+	for _, stop := range []*toolrejection.ToolReject{
+		{Code: "SANDBOX_TRY_LOOPBACK_CONNECT", Data: map[string]any{"port": uint16(7413)}},
+		{Code: "HTTP_REQUEST_HEADER_CONTROLLED", Data: map[string]any{"controlled_header": "Upgrade"}},
 	} {
-		t.Run(stop.StopCode, func(t *testing.T) {
+		t.Run(stop.Code, func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-				return stop, nil
+				return command.PythonExecutionResponse{StopReject: stop}, nil
 			}}
 			fx := newPythonCommandFixture(t, runner)
 			raw, err := fx.Call(t, t.Context(), "pytest -q")
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.StopCode {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.Code {
 				t.Fatal("pytest did not preserve the native stop")
 			}
 			port, hasPort := out.Refusal.Details["port"]
-			if hasPort != (stop.Port != 0) || (hasPort && port != float64(stop.Port)) {
+			wantPort, wantsPort := stop.Data["port"].(uint16)
+			if hasPort != wantsPort || (hasPort && port != float64(wantPort)) {
 				t.Fatalf("refusal port = %v, present = %t", port, hasPort)
 			}
 			header, hasHeader := out.Refusal.Details["controlled_header"]
-			if hasHeader != (stop.ControlledHeader != "") || (hasHeader && header != stop.ControlledHeader) {
+			wantHeader, wantsHeader := stop.Data["controlled_header"]
+			if hasHeader != wantsHeader || (hasHeader && header != wantHeader) {
 				t.Fatalf("refusal header = %v, present = %t", header, hasHeader)
 			}
 		})
@@ -327,8 +329,8 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 		stop command.PythonExecutionResponse
 		want map[string]any
 	}{
-		{"protected redirect", command.PythonExecutionResponse{StopCode: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
-		{"outside slot", command.PythonExecutionResponse{StopCode: toolrejection.SecretReferenceOutsideSinkCode, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
+		{"protected redirect", command.PythonExecutionResponse{StopReject: &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED", Data: map[string]any{"redirects": hops.Facts(), "redirect_secret_references": refs}}}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
+		{"outside slot", command.PythonExecutionResponse{StopReject: &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, Data: map[string]any{"secret_request_position": "json_key"}}}, map[string]any{"secret_request_position": "json_key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
@@ -339,7 +341,7 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 			testutil.FailErr(t, "run managed pytest refusal", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopCode || out.Refusal.Details["python_guest"] != true {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopReject.Code || out.Refusal.Details["python_guest"] != true {
 				t.Fatal("command refusal lost its code or Python provenance")
 			}
 			for _, key := range []string{"redirects", "redirect_secret_references", "secret_request_position"} {
@@ -800,9 +802,7 @@ func TestPythonIncompleteStreamGuardPreservesGuestStopEffectsAndReceipt(t *testi
 						ExecutionID:     "py-exec-stop",
 						ReceiptID:       "py-rcpt-stop",
 						EffectCertainty: tc.certainty,
-						BeforeEffect:    tc.beforeEffect,
-						StopCode:        string(pythonruntime.StopWorkLimitExceeded),
-						StopMsg:         "guest work limit exceeded",
+						StopReject:      &toolrejection.ToolReject{Code: string(pythonruntime.StopWorkLimitExceeded), BeforeEffect: tc.beforeEffect},
 					}, nil
 				},
 			}
@@ -1250,6 +1250,10 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 		{name: "stderr partial write error preserves guest stop", onStderr: true, stopCode: string(pythonruntime.StopWorkLimitExceeded)},
 	} {
 		t.Run(tcCase.name, func(t *testing.T) {
+			var stop *toolrejection.ToolReject
+			if tcCase.stopCode != "" {
+				stop = &toolrejection.ToolReject{Code: tcCase.stopCode}
+			}
 			sinkErr := errors.New("downstream broken after prefix")
 			fw := &partialFailWriter{err: sinkErr}
 			runner := stubPythonRunner{
@@ -1263,8 +1267,7 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 							StageStderrErr:  werr,
 							ExecutionID:     "py-exec-nodbl",
 							ReceiptID:       "py-rcpt-nodbl",
-							StopCode:        tcCase.stopCode,
-							StopMsg:         "guest stop",
+							StopReject:      stop,
 						}, nil
 					}
 					_, werr := io.WriteString(req.Stdout, "stdout-prefix-data")
@@ -1275,8 +1278,7 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 						StageStdoutErr:  werr,
 						ExecutionID:     "py-exec-nodbl",
 						ReceiptID:       "py-rcpt-nodbl",
-						StopCode:        tcCase.stopCode,
-						StopMsg:         "guest stop",
+						StopReject:      stop,
 					}, nil
 				},
 			}
@@ -1503,8 +1505,7 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 					ExitCode:    1,
 					ExecutionID: "exec-failed-subst",
 					ReceiptID:   "rcpt-failed-subst",
-					StopCode:    "PYTHON_WORK_LIMIT_EXCEEDED",
-					StopMsg:     "work limit exceeded",
+					StopReject:  &toolrejection.ToolReject{Code: string(pythonruntime.StopWorkLimitExceeded)},
 				}, nil
 			},
 		}

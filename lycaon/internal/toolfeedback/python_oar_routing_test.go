@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,26 +34,16 @@ func requireRefusal(t *testing.T, err error, wantCode string) (*guidance.Refusal
 	return refusal, calls
 }
 
-// Trigger 1: A helper fails in direct Python with a normal exception (and
-// ordinary direct Python calls succeed without any extra OAR routing copy).
-func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
-	bp := stockBlockPlane(t)
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command"}))
-
-	// Normal pre-invoke of direct python produces no block or routing copy.
-	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "python", "implement", map[string]any{"code": "raise ValueError('bad row')"}, nil); err != nil {
-		t.Fatalf("ordinary python invocation must not trigger OAR block/routing: %v", err)
-	}
-
-	// Ordinary non-policy exception from python is not rewritten into a command/external suggestion.
-	err := bp.RejectObservation(ctx, "python", "implement", map[string]any{"code": "raise ValueError('bad row')"}, &toolrejection.ToolReject{
-		Code: "PYTHON_RUNTIME_EXCEPTION",
-		Data: map[string]any{"diagnostic": "ValueError: bad row"},
-	})
-	if err != nil {
-		if refusal, ok := guidance.RefusalFromError(err); ok {
-			if strings.Contains(refusal.Error(), "`command(") || strings.Contains(refusal.Error(), "external --") {
-				t.Fatalf("direct python exception must not suggest command or external interpreter: %s", refusal.Error())
+func TestBundledPythonRequiresGuestEvidence(t *testing.T) {
+	for _, tool := range []string{"command", "verify"} {
+		gc := oar.NewGuardContext()
+		gc.ObserveToolCall(tool, map[string]any{"command": "python3 -c 'raise ValueError(1)'"})
+		if needsPythonOARRecovery(gc, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}) {
+			t.Fatalf("%s selected guest recovery without guest facts", tool)
+		}
+		for _, data := range []map[string]any{{"python_guest": true}, {"python_bundled_unavailable": true}, {"runtime_kind": pythonevidence.RuntimeKindPortablePython}} {
+			if !needsPythonOARRecovery(gc, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: data}) {
+				t.Fatalf("%s lost guest recovery for %+v", tool, data)
 			}
 		}
 	}
@@ -61,7 +52,7 @@ func TestOARTrigger1DirectPythonNoExtraRoutingCopy(t *testing.T) {
 // Trigger 3: A declared project runner reports a failing test or missing project dependency.
 func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 	bp := stockBlockPlane(t)
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "request_tools"}))
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "request_tools"}))
 
 	// Pre-invoke of declared project runner is not blocked by PYTHON_TOOL_REQUIRED.
 	if err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "command", "implement", map[string]any{"command": "external -- python3 -m pytest"}, nil); err != nil {
@@ -82,7 +73,7 @@ func TestOARTrigger3DeclaredProjectRunnerNoPortablePythonRouting(t *testing.T) {
 func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testing.T) {
 	bp := stockBlockPlane(t)
 	ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: "sess-1", Posture: "ask"})
-	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command", "python", "read"}))
+	ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"command", "read"}))
 
 	err := bp.RejectObservation(ctx, "command", "implement", map[string]any{"command": "python3 gen.py && rm out.txt"}, &toolrejection.ToolReject{
 		Code: "COMMAND_EFFECT_NOT_ALLOWED",
@@ -109,65 +100,28 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 	}
 }
 
-// Trigger 5: Either tool (python or command) reaches the same denied HTTP request or workspace write.
-func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *testing.T) {
+func TestCommandRefusalPreservesPythonHeldOperation(t *testing.T) {
 	bp := stockBlockPlane(t)
-	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
-
-	for _, toolName := range []string{"python", "command"} {
-		t.Run(toolName+"_http_denied_with_held_op", func(t *testing.T) {
-			err := bp.RejectObservation(ctx, toolName, "implement", nil, &toolrejection.ToolReject{
-				Code: "HTTP_REQUEST_HOST_DENIED",
-				Data: map[string]any{
-					"rejection_reason":        "egress destination not approved.",
-					"http_requests_started":   1,
-					"http_responses_received": 0,
-					"held_operation_id":       "hold-http-42",
-				},
-			})
-			refusal, calls := requireRefusal(t, err, "HTTP_REQUEST_HOST_DENIED")
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "read"}))
+	for _, guest := range []bool{false, true} {
+		for _, code := range []string{"HTTP_REQUEST_HOST_DENIED", "COMMAND_EFFECT_NOT_ALLOWED"} {
+			tr := &toolrejection.ToolReject{Code: code, Data: map[string]any{
+				"python_guest": guest, "python_http_request": guest && code == "HTTP_REQUEST_HOST_DENIED",
+				"read_only": true, "held_operation_id": "hold-42", "rejection_reason": "denied",
+			}}
+			_, calls := requireRefusal(t, bp.RejectObservation(ctx, "command", "implement", nil, tr), code)
 			if len(calls) != 0 {
-				t.Fatalf("HTTP denial must not offer tool-switch next_calls: %+v", calls)
+				t.Fatalf("denied operation produced alternate calls: %+v", calls)
 			}
-			// Typed pending_held_operation_id observation is published without
-			// formatting an English sentence into rejection_reason.
-			gcCheck := oar.NewGuardContext()
-			gcCheck.ObserveToolCall(toolName, nil)
-			gcCheck.ObservationData = map[string]any{"rejection_reason": "egress destination not approved."}
-			publishPythonOARFacts(gcCheck, &toolrejection.ToolReject{
-				Code: "HTTP_REQUEST_HOST_DENIED",
-				Data: map[string]any{"held_operation_id": "hold-http-42"},
-			})
-			if got := gcCheck.ObservationData["pending_held_operation_id"]; (got == "hold-http-42") != (toolName == "python") {
-				t.Fatalf("pending_held_operation_id = %v, want %q", got, "hold-http-42")
+			gc := oar.NewGuardContext()
+			gc.ObserveToolCall("command", nil)
+			gc.ObservationData = map[string]any{"rejection_reason": "denied"}
+			publishPythonOARFacts(gc, tr)
+			if got := gc.ObservationData["pending_held_operation_id"]; (got == "hold-42") != guest || gc.ObservationData["rejection_reason"] != "denied" {
+				t.Fatalf("guest=%t code=%s observations=%+v", guest, code, gc.ObservationData)
 			}
-			if got := gcCheck.ObservationData["rejection_reason"]; got != "egress destination not approved." {
-				t.Fatalf("rejection_reason was mutated with formatted prose: %q", got)
-			}
-			if strings.Contains(refusal.Copy["fix"], "`python(") || strings.Contains(refusal.Copy["fix"], "`command(") {
-				t.Fatalf("HTTP denial must not suggest switching languages: %q", refusal.Copy["fix"])
-			}
-		})
-
-		t.Run(toolName+"_workspace_write_denied", func(t *testing.T) {
-			err := bp.RejectObservation(ctx, toolName, "implement", nil, &toolrejection.ToolReject{
-				Code: "COMMAND_EFFECT_NOT_ALLOWED",
-				Data: map[string]any{
-					"read_only":     true,
-					"source_line":   4,
-					"source_column": 2,
-				},
-			})
-			refusal, calls := requireRefusal(t, err, "COMMAND_EFFECT_NOT_ALLOWED")
-			if len(calls) != 0 {
-				t.Fatalf("workspace write denial must not offer tool-switch next_calls: %+v", calls)
-			}
-			if strings.Contains(refusal.Copy["fix"], "read_only") != (toolName == "python") {
-				t.Fatalf("rendered fix missing read_only form: %q", refusal.Copy["fix"])
-			}
-		})
+		}
 	}
-
 	// Scope negative control: unrelated tools (write, edit, read) are never matched by needsPythonOARRecovery.
 	for _, unrelated := range []string{"write", "edit", "read", "fetch_url"} {
 		gc := oar.NewGuardContext()
@@ -187,10 +141,10 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 
 func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 	bp := stockBlockPlane(t)
-	for _, tool := range []string{"python", "command", "read"} {
-		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
+	for _, tool := range []string{"command", "read"} {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "read"}))
 		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED", Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
-		if (strings.Contains(r.Copy["what"], "bundled Python")) != (tool == "python") || len(calls) != 0 {
+		if len(calls) != 0 {
 			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
 		}
 		if tool == "command" && (!strings.Contains(r.Copy["what"], "python3") || !strings.Contains(r.Copy["why"], "one prior effect")) {
