@@ -133,3 +133,50 @@ func TestExecutionBoundaryIdentityTreatsGrantsAsSets(t *testing.T) {
 		t.Fatal("changed port reused the reviewed boundary")
 	}
 }
+
+// Each stage of a reviewed program call gets its own one-use permit for the
+// call's approved execution authority, bound to its execution and boundary.
+func TestProgramStageInheritsItsOwnExecutionPermit(t *testing.T) {
+	req := confine.Request{CredentialStore: true, Roots: []string{"/tmp/project"}}
+	entryArgs := map[string]any{"command": "gh auth status", "capability_request": map[string]any{"credential_store": true}}
+	entry := ToolContext{
+		Identity:   InvocationIdentity{SessionID: "session", ToolCallID: "call"},
+		Invocation: Invocation{ID: "entry"},
+		Execution:  InvocationExecution{CredentialStore: true},
+	}
+	entry.StampExecutionApproval(entryArgs, hitl.ProposedAction{Execution: hitl.ActionExecution{ExecutionBoundaryDigest: ExecutionBoundaryDigest(req)}})
+	stage := func(executionID string) ToolContext {
+		child := ToolContext{Identity: entry.Identity, Invocation: Invocation{ID: executionID}}
+		child.InheritExecutionApproval(entry, executionID)
+		child.Effects.CanonicalArgs = map[string]any{"argument_values": []string{"auth", "status"}, "command": "gh auth status"}
+		return child
+	}
+	first := stage("first-stage")
+	if !first.Execution.CredentialStore {
+		t.Fatal("stage did not carry the approved capability")
+	}
+	moved := first
+	moved.Invocation.ID = "another-stage"
+	if reject := finalizeExecutionCapability(moved, req); reject == nil {
+		t.Fatal("a stage's permit authorized another execution")
+	}
+	changed := req
+	changed.Roots = []string{"/tmp/other"}
+	if reject := finalizeExecutionCapability(first, changed); reject == nil {
+		t.Fatal("a stage's permit authorized a changed boundary")
+	}
+	if reject := finalizeExecutionCapability(first, req); reject != nil {
+		t.Fatalf("stage spawn: %v", reject)
+	}
+	if reject := finalizeExecutionCapability(first, req); reject == nil {
+		t.Fatal("a stage's permit was used twice")
+	}
+	if reject := finalizeExecutionCapability(stage("second-stage"), req); reject != nil {
+		t.Fatalf("second stage spawn: %v", reject)
+	}
+	other := stage("other-call-stage")
+	other.Identity.ToolCallID = "other-call"
+	if reject := finalizeExecutionCapability(other, req); reject == nil {
+		t.Fatal("a stage permit authorized another call")
+	}
+}

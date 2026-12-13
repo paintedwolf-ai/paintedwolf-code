@@ -3,15 +3,18 @@ package contract_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -39,26 +42,44 @@ func (e approvalPlanEvents) PublishCheckpoint(_ context.Context, _, _ string, ev
 func (approvalPlanEvents) PublishAttention(context.Context) {}
 
 type writeRootPlanInstaller struct {
-	runtime *approvalstate.SandboxPathGrantRuntime
+	gate *settings.RuleApprovalGate
 }
 
 func (i writeRootPlanInstaller) InstallApprovalOption(_ context.Context, checkpointID string, option hitl.ApprovalOption) (func(), error) {
 	var installed []string
-	for _, delta := range option.Authority {
-		if delta.Kind != hitl.AuthorityWriteRootChat {
-			continue
-		}
-		for _, root := range delta.WriteRoots {
-			if i.runtime.GrantChat(delta.ChatSession(), root, delta.Grant.ID, checkpointID, nil) {
-				installed = append(installed, delta.Grant.ID)
-			}
+	rollback := func() {
+		for _, id := range installed {
+			_, _ = i.gate.RevokeGrantInstalledBy(id, checkpointID)
 		}
 	}
-	return func() {
-		for _, id := range installed {
-			_, _ = i.runtime.RevokeByIDInstalledBy(id, checkpointID)
+	for _, delta := range option.Authority {
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil ||
+			delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
+			continue
 		}
-	}, nil
+		grant := *delta.Grant
+		grant.OwnerOperationID = checkpointID
+		created, err := i.gate.ApplyGrant(grant)
+		if err != nil {
+			rollback()
+			return nil, err
+		}
+		if created {
+			installed = append(installed, grant.ID)
+		}
+	}
+	return rollback, nil
+}
+
+func setupWriteRootAuthority(t *testing.T, mgr *hitl.Checkpoints) (*approvalstate.SandboxPathGrantRuntime, *settings.RuleApprovalGate) {
+	t.Helper()
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	runtime := approvalstate.NewSandboxPathGrantRuntime()
+	runtime.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{gate: ruleGate})
+	return runtime, ruleGate
 }
 
 // TestWriteRootCardAlwaysHasAnOption requires a task overlay when authority minting returns nothing.
@@ -67,8 +88,7 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session-floor")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime, _ := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureStrict },
@@ -87,16 +107,19 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 		t.Fatalf("floor card missing options: %+v", event.ToolApproval)
 	}
 	plan := event.ToolApproval.Plan
-	if plan.Options[0].Rung != api.ApprovalOptionRung(hitl.ApprovalRungChat) {
-		t.Fatalf("floor rung = %s, want task", plan.Options[0].Rung)
+	chat := slices.IndexFunc(plan.Options, func(o api.ApprovalOption) bool {
+		return o.Rung == api.ApprovalOptionRung(hitl.ApprovalRungChat)
+	})
+	if chat < 0 {
+		t.Fatalf("floor card has no chat rung: %+v", plan.Options)
 	}
-	if plan.Options[0].Title != hitl.TitleAllowForThisChat {
-		t.Fatalf("floor title = %q", plan.Options[0].Title)
+	if plan.Options[chat].Title != hitl.TitleAllowForThisChat {
+		t.Fatalf("floor title = %q", plan.Options[chat].Title)
 	}
-	if plan.RecommendedOptionID != plan.Options[0].ID {
-		t.Fatalf("face = %q, want %q", plan.RecommendedOptionID, plan.Options[0].ID)
+	if plan.RecommendedOptionID != plan.Options[chat].ID {
+		t.Fatalf("face = %q, want %q", plan.RecommendedOptionID, plan.Options[chat].ID)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session-floor", event.ID, plan.Options[0].ID)
+	_, err := resolveExactPath(owner, mgr, "session-floor", event, plan.Options[chat].ID)
 	testutil.FailErr(t, "resolve floor option", err)
 	<-resultCh
 }
@@ -142,8 +165,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session-balanced-outside-roots")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime, _ := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
 		Posture: func(string) gate.Posture { return gate.PostureBalanced },
@@ -163,13 +185,13 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	case result := <-resultCh:
 		t.Fatalf("outside-root write returned without a card: %+v", result)
 	}
-	if event.ToolApproval == nil || event.ToolApproval.Plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectWriteRootSet) {
+	if event.ToolApproval == nil || event.ToolApproval.Plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectPathAccess) {
 		t.Fatalf("outside-root write must raise a card: %+v", event.ToolApproval)
 	}
 	if event.ToolApproval.Plan.Subject.Targets[0].Label != blocked {
 		t.Fatalf("card target = %q want %q", event.ToolApproval.Plan.Subject.Targets[0].Label, blocked)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session-balanced-outside-roots", event.ID, event.ToolApproval.Plan.Options[0].ID)
+	_, err := resolveExactPath(owner, mgr, "session-balanced-outside-roots", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve outside-root option", err)
 	result := <-resultCh
 	if !result.Raised || !result.Authorized || result.ProposedWriteRoot != blocked {
@@ -206,8 +228,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	store, rec, owner := newApprovalPlanStore(t, "session")
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime, approvals := setupWriteRootAuthority(t, mgr)
 	broker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime, Posture: func(string) gate.Posture { return gate.PostureStrict },
 	}
@@ -239,7 +260,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if _, ok := plan.Subject.Targets[0].Details["command"]; ok {
 		t.Fatalf("write-root target details must not duplicate presentation.command: %+v", plan.Subject.Targets[0].Details)
 	}
-	// Write-root has one affirmative rung, the chat lease, so no quiet rung is minted.
+	// Write-root offers this action and a chat lease, so no quiet rung is minted.
 	var affirmative []api.ApprovalOption
 	var quiet int
 	for _, opt := range plan.Options {
@@ -249,16 +270,26 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 		}
 		affirmative = append(affirmative, opt)
 	}
-	if plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectWriteRootSet) || len(affirmative) != 1 {
+	if plan.Subject.Kind != api.ApprovalSubjectKind(hitl.ApprovalSubjectPathAccess) || len(affirmative) == 0 {
 		t.Fatalf("plan = %+v", plan)
 	}
 	if quiet != 0 {
 		t.Fatalf("write-root card with task lease unexpectedly carried quiet rung: %+v", plan.Options)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session", event.ID, affirmative[0].ID)
+	lease := slices.IndexFunc(affirmative, func(opt api.ApprovalOption) bool {
+		return opt.Kind == api.ApprovalOptionKind(hitl.ApprovalOptionLease)
+	})
+	if lease < 0 {
+		t.Fatalf("write-root card offers no lease: %+v", plan.Options)
+	}
+	_, err := resolveExactPath(owner, mgr, "session", event, affirmative[lease].ID)
 	testutil.FailErr(t, "resolve write-root option", err)
 	approvedRoot := plan.Subject.Targets[0].Label
-	if roots := runtime.SessionWriteRoots("session"); len(roots) != 1 || roots[0] != approvedRoot {
+	installed := false
+	for _, grant := range approvals.PathGrants("session", "") {
+		installed = installed || pathgrant.CoversCanonicalTarget(grant, approvedRoot, pathgrant.AccessWrite)
+	}
+	if !installed {
 		t.Fatalf("write-root authority was not installed before release")
 	}
 	result := <-resultCh
@@ -273,15 +304,14 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	events := make(chan api.CheckpointEvent, 1)
 	mgr := hitl.NewCheckpoints(store, approvalPlanEvents{events: events}, rec)
 	mgr.SetCheckpointExpiry(func() time.Duration { return 0 })
-	runtime := approvalstate.NewSandboxPathGrantRuntime()
-	mgr.Authority.SetApprovalAuthorityInstaller(writeRootPlanInstaller{runtime: runtime})
+	runtime, _ := setupWriteRootAuthority(t, mgr)
 	project, outside := t.TempDir(), "/Users/approval-plan-contract/rule-cache"
 
 	denyBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints: mgr, Runtime: runtime,
 		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
-				Category: settings.ApprovalCategoryWriteRoot,
+				Category: settings.ApprovalCategoryPath,
 				Effect:   settings.ApprovalEffectDeny,
 			}, true
 		},
@@ -299,7 +329,7 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 		Checkpoints: mgr, Runtime: runtime,
 		Rule: func(context.Context, string, string, string) (settings.ApprovalRule, bool) {
 			return settings.ApprovalRule{
-				Category: settings.ApprovalCategoryWriteRoot,
+				Category: settings.ApprovalCategoryPath,
 				Pattern:  outside,
 				Effect:   settings.ApprovalEffectAsk,
 			}, true
@@ -318,9 +348,16 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	if event.ToolApproval == nil || event.ToolApproval.Plan.Presentation.Gate != api.GateUserRule {
 		t.Fatalf("ask-rule event = %+v", event)
 	}
-	_, err = mgr.Authority.ResolveApprovalOption(owner, "session", event.ID, event.ToolApproval.Plan.Options[0].ID)
+	_, err = resolveExactPath(owner, mgr, "session", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve ask-rule checkpoint", err)
 	if result := <-resultCh; !result.Raised || !result.Authorized {
 		t.Fatalf("ask result = %+v", result)
 	}
+}
+
+// resolveExactPath answers a card at the exact path it shows: rung 0 for each
+// path subject.
+func resolveExactPath(ctx context.Context, mgr *hitl.Checkpoints, sessionID string, event api.CheckpointEvent, optionID string) (*hitl.CheckpointResponse, error) {
+	rungs := make([]int, len(event.ToolApproval.Plan.PathSubjects))
+	return mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, event.ID, optionID, hitl.HumanApproval().WithPathRungs(rungs))
 }

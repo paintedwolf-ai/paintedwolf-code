@@ -35,6 +35,7 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 func (m *Service) PromptWorker(ctx context.Context, id, jobID, assignment string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
+	// Assignment, when present, is the coordinator's instruction for this round.
 	resp, err := m.Input(ctx, id, promptinput.Input{
 		TurnKind: promptinput.TurnUser, Text: assignment, WorkerJobID: strings.TrimSpace(jobID),
 		WorkerAssignment: strings.TrimSpace(assignment) != "",

@@ -228,7 +228,7 @@ func TestExtensionSuggestionAcceptValidatesWholeSelectionBeforeMutation(t *testi
 	testutil.FailErr(t, "encode proposal", err)
 	testutil.FailErr(t, "write proposal", os.WriteFile(extpacks.ProjectDesiredPath(projectDir), encoded, 0o644))
 
-	before, err := srv.Admin.Extensions.Mutations.Owner.CurrentRevision("")
+	before, err := srv.Admin.Extensions.Mutations.Owner.CurrentRevision(t.Context(), "")
 	testutil.FailErr(t, "read extension revision", err)
 	body, err := json.Marshal(wire.ExtensionSuggestionsAcceptRequest{
 		PackIDs:                    []string{"acme/reviewed", "acme/not-reviewed"},
@@ -243,7 +243,7 @@ func TestExtensionSuggestionAcceptValidatesWholeSelectionBeforeMutation(t *testi
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status=%d body=%s want whole-selection rejection", w.Code, w.Body.String())
 	}
-	after, err := srv.Admin.Extensions.Mutations.Owner.CurrentRevision("")
+	after, err := srv.Admin.Extensions.Mutations.Owner.CurrentRevision(t.Context(), "")
 	testutil.FailErr(t, "read extension revision after rejection", err)
 	if after != before {
 		t.Fatalf("invalid reviewed selection partially mutated extensions: before=%s after=%s", before, after)

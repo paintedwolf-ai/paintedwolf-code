@@ -2,9 +2,12 @@ package worker
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -158,6 +161,59 @@ func TestSessionBridgeReleasesCycleOnlyAfterDeliveryAcknowledgement(t *testing.T
 			bridge.OnOutcomeDelivered(t.Context(), api.WorkerTask{ID: "job", ParentSessionID: "parent-1", Status: status})
 			if sessions.terminalCalls.Load() != 1 {
 				t.Fatal("delivery acknowledgement did not release the parent cycle")
+			}
+		})
+	}
+}
+
+// storedCompletionShapes enumerates result_json values a settled job can hold:
+// every settlement status, plus the shapes a build without the declared rule
+// could leave behind.
+func storedCompletionShapes() map[string]sql.NullString {
+	shapes := map[string]sql.NullString{
+		"null":         {},
+		"empty":        {String: "", Valid: true},
+		"no-status":    {String: `{"summary":"text","change_report":{"changed_paths":["kept.txt"]}}`, Valid: true},
+		"blank-status": {String: `{"status":"","summary":"text"}`, Valid: true},
+		"unrecognized": {String: `{"status":"unrecognized","summary":"text"}`, Valid: true},
+	}
+	for _, status := range api.AllWorkerSummaryStatusValues() {
+		shapes[string(status)] = sql.NullString{String: `{"status":"` + string(status) + `","summary":"text"}`, Valid: true}
+	}
+	return shapes
+}
+
+func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
+	for name, stored := range storedCompletionShapes() {
+		t.Run(name, func(t *testing.T) {
+			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+			_, err := queue.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
+				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
+			testutil.FailErr(t, "insert settled job", err)
+			recorder := &cancellationOutcomeRecorder{}
+			poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+			for range 2 {
+				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
+			}
+			if len(recorder.results) != 1 {
+				t.Fatalf("delivered %d times, want once", len(recorder.results))
+			}
+			got := recorder.results[0]
+			var want api.WorkerResult
+			if stored.Valid && stored.String != "" {
+				testutil.FailErr(t, "decode stored result", json.Unmarshal([]byte(stored.String), &want))
+			}
+			if _, declared := want.DeclaredStatus(); declared {
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("declared result delivered as %+v, want %+v", got, want)
+				}
+				return
+			}
+			if got.Status != string(api.WorkerSummaryStatusFailed) || got.HintCode != WorkerResultStatusMissingCode || got.Summary != "" {
+				t.Fatalf("undeclared result delivered as %+v", got)
+			}
+			if !reflect.DeepEqual(got.ChangeReport, want.ChangeReport) {
+				t.Fatalf("change report %+v, want %+v", got.ChangeReport, want.ChangeReport)
 			}
 		})
 	}

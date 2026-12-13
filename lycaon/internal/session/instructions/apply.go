@@ -65,6 +65,9 @@ func (m *Service) Apply(ctx context.Context, id string, in promptinput.Input) (s
 			userMsg.Visibility = api.MessageVisibilityTranscript
 		}
 	}
+	if in.HostSignal == nil && in.WorkerAssignment {
+		userMsg.Kind = api.MessageKindWorkerAssignment
+	}
 	transcript.StampUserVisibility(&userMsg)
 	m.ReviewCheckpoint(ctx, id, userMsg)
 	// The rewind anchor precedes the user message.

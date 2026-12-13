@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   applyAgentPresenceEvent: vi.fn(),
   applySourceChangesEvent: vi.fn(),
   applySourceOperationEvent: vi.fn(),
+  applySourceIndexCoverageEvent: vi.fn(),
   applyFileBriefingEvent: vi.fn(),
   receiveEditorDocumentEvent: vi.fn(),
   notifyArtifactChanged: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("../../ui/paged-view/source-view-session.ts", () => ({ receiveSourceView
 vi.mock("../../files/components/agent-presence-store.ts", () => ({ applyAgentPresenceEvent: mocks.applyAgentPresenceEvent }));
 vi.mock("../../files/source/source-events.ts", () => ({ applySourceChangesEvent: mocks.applySourceChangesEvent }));
 vi.mock("../../store/source-operations.ts", () => ({ applySourceOperationEvent: mocks.applySourceOperationEvent }));
+vi.mock("../../files/source/source-index-events.ts", () => ({ applySourceIndexCoverageEvent: mocks.applySourceIndexCoverageEvent }));
 vi.mock("../../files/components/file-briefing-live.ts", () => ({ applyFileBriefingEvent: mocks.applyFileBriefingEvent }));
 vi.mock("../../files/documents/editor-document.ts", () => ({ receiveEditorDocumentEvent: mocks.receiveEditorDocumentEvent }));
 vi.mock("../../chat/visual/artifact-change-store.ts", () => ({ notifyArtifactChanged: mocks.notifyArtifactChanged }));
@@ -42,6 +44,7 @@ describe("connection source events", () => {
     ["source_view", mocks.receiveSourceViewEvent],
     ["source_changed", mocks.applySourceChangesEvent],
     ["source_operation", mocks.applySourceOperationEvent],
+    ["source_index", mocks.applySourceIndexCoverageEvent],
     ["editor_document", mocks.receiveEditorDocumentEvent],
     ["agent_presence", mocks.applyAgentPresenceEvent],
     ["artifact", mocks.notifyArtifactChanged],

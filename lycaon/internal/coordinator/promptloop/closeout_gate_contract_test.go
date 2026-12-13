@@ -77,7 +77,7 @@ func newCloseoutContract(t *testing.T) *closeoutContract {
 					return nil, err
 				}
 				c.fired = append(c.fired, result.Decision.Code)
-				if result.Decision.Effect != oar.EffectBlock {
+				if result.Decision.Effect != oarcore.EffectBlock {
 					return nil, nil
 				}
 				c.selected = result.Decision

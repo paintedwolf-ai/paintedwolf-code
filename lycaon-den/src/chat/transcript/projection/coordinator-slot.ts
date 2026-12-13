@@ -7,16 +7,11 @@ import {
   isCoordinatorIntermediateStep,
 } from "./draft-model.ts";
 import { messageGeneratingTokens } from "./generating-tokens.ts";
-import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import type { TranscriptItem } from "./transcript-item-model.ts";
 
 type CoordinatorDraftItem = Extract<TranscriptItem, { kind: "draft" }>;
 type CoordinatorAssistantItem = Extract<TranscriptItem, { kind: "assistant" }>;
 type CoordinatorSlotItem = CoordinatorDraftItem | CoordinatorAssistantItem;
-
-type CoordinatorSlotBuildOpts = {
-  layout: TranscriptLayout;
-};
 
 function draftTranscriptItem(msg: Message): CoordinatorDraftItem {
   return {
@@ -59,10 +54,9 @@ function acceptedCoordinatorAnswerItem(
   return undefined;
 }
 
-function terminalDraftVersionHistoryItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status !== "withdrawn" && msg.draft_status !== "rejected") {
-    return undefined;
-  }
+/** A settled attempt the host did not accept keeps its place in the version history. */
+function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefined {
+  if (msg.draft_status === undefined || msg.draft_status === "committed") return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }
@@ -71,41 +65,7 @@ function terminalDraftVersionHistoryItem(msg: Message): CoordinatorDraftItem | u
  * Map one coordinator slot wire row to a draft-rail or accepted-answer transcript
  * item. Returns undefined when the slot has nothing renderable yet.
  */
-export function coordinatorSlotItem(
-  msg: Message,
-  opts: CoordinatorSlotBuildOpts,
-): CoordinatorSlotItem | undefined {
-  if (opts.layout === "chat" && isCoordinatorIntermediateStep(msg)) {
-    return draftTranscriptItem(msg);
-  }
-
-  if (opts.layout === "worker") {
-    if (!isCoordinatorDraftWire(msg)) return undefined;
-    if (!msg.content.trim()) return undefined;
-    return {
-      kind: "assistant",
-      key: msg.id,
-      text: msg.content,
-      grounding: msg.grounding,
-      navigationRefs: msg.navigation_refs,
-    };
-  }
-
-  if (opts.layout === "chat") {
-    // Visibility controls accepted transcript rendering.
-    if (
-      msg.visibility === "internal" &&
-      isCoordinatorDraftWire(msg)
-    ) {
-      return draftTranscriptItem(msg);
-    }
-    const accepted = acceptedCoordinatorAnswerItem(msg);
-    if (accepted) return accepted;
-  }
-
-  if (!isCoordinatorDraftWire(msg)) {
-    return terminalDraftVersionHistoryItem(msg);
-  }
-
-  return draftTranscriptItem(msg);
+export function coordinatorSlotItem(msg: Message): CoordinatorSlotItem | undefined {
+  if (isCoordinatorIntermediateStep(msg) || isCoordinatorDraftWire(msg)) return draftTranscriptItem(msg);
+  return acceptedCoordinatorAnswerItem(msg) ?? retractedDraftVersionItem(msg);
 }

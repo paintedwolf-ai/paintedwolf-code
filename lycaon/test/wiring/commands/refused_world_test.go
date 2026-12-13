@@ -383,9 +383,10 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 
 // unwitnessedMutators are catalog mutators no wiring host can run, each with why.
 var unwitnessedMutators = map[string]string{
-	"render_view": "its dest write needs the bundled browser, which wiring hosts do not provision",
-	"python":      "the bundled guest runs the allowed and refused workspace-write controls in TestInstalledPortablePythonReadOnlyParity",
-	"chown":       "the host refuses every ownership target an unprivileged test user could choose (CHOWN_TARGET_DENIED)",
+	"render_view":  "its dest write needs the bundled browser, which wiring hosts do not provision",
+	"capture_page": "its download destination write needs the bundled browser; the page package refuses an unapproved destination",
+	"python":       "the bundled guest runs the allowed and refused workspace-write controls in TestInstalledPortablePythonReadOnlyParity",
+	"chown":        "the host refuses every ownership target an unprivileged test user could choose (CHOWN_TARGET_DENIED)",
 }
 
 // catalogMutatingNames are the tools and operations the native catalog says

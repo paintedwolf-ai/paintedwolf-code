@@ -120,7 +120,7 @@ func (s *Submission) HandlePrompt(w http.ResponseWriter, r *http.Request) {
 	prepared.input.ModeIntent = req.Mode
 	row, _, err := s.Sessions.Submissions.AdmitPrompt(r.Context(), id, req.OperationID, req, prepared.input)
 	if err != nil {
-		s.revokePromptGrants(installed)
+		s.revokePromptGrants(r.Context(), installed)
 		if releaseErr := attachStore.Release(req.OperationID, acquired); releaseErr != nil && s.responses.Logger != nil {
 			s.responses.Logger.WarnContext(r.Context(), "release unadmitted prompt attachments", "operation_id", req.OperationID, "error", releaseErr)
 		}

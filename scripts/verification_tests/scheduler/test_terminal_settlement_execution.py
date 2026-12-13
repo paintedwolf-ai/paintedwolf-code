@@ -1,5 +1,6 @@
 """Terminal producer ownership, distinct from custody after a supervisor crash."""
 
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 import importlib.util
 import json
 import os
@@ -16,9 +17,11 @@ from unittest.mock import patch
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
 if os.name != "nt":
+    import fcntl
     from verification_lifecycle import run_lease
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
+import verification_execute
 from verification_execute import Executor
 
 SCRIPT = Path(__file__).resolve().parents[2] / "test-execution.py"
@@ -167,7 +170,7 @@ class TerminalProcessTests(TerminalFixture):
         log = directory / "stage.log"
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
-            executor = Executor(self.queue, directory)
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
             spec = {"locks": ["fixture"], "workers": 1}
             with Reservation(self.queue, execution.lock_file, batch.entry["ticket"], "fixture", spec, 1) as cap, \
                     patch.object(executor, "interested", return_value=True):
@@ -197,7 +200,7 @@ class TerminalProcessTests(TerminalFixture):
                     "while True: time.sleep(.01)\n")
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
-            executor = Executor(self.queue, directory)
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
             calls = 0
             def interrupted_interest(_consumers):
                 nonlocal calls
@@ -269,73 +272,62 @@ class TerminalProcessTests(TerminalFixture):
                           "plan": {"names": ["fixture:sigterm"], "stages": [stage]}}],
         }
         (directory / "plan.json").write_text(json.dumps(plan))
-        ready = self.root / "stage-ready"
-        stage_script = (
-            "import os, time\n"
-            "from pathlib import Path\n"
-            f"tmp = Path({str(ready)!r} + '.tmp')\n"
-            "tmp.write_text(str(os.getpid()))\n"
-            f"tmp.replace({str(ready)!r})\n"
-            "while True:\n"
-            "    time.sleep(0.05)\n"
-        )
-        driver = (
-            "import importlib.util, sys\n"
-            "from pathlib import Path\n"
-            "from types import SimpleNamespace\n"
-            "from unittest.mock import patch\n"
-            "import verification_advisories, verification_execute\n"
-            f"spec = importlib.util.spec_from_file_location('exec_mod', {str(SCRIPT)!r})\n"
-            "mod = importlib.util.module_from_spec(spec)\n"
-            "spec.loader.exec_module(mod)\n"
-            f"queue = mod.Queue(Path({str(self.queue.root)!r}), Path({str(self.queue.history)!r}))\n"
-            f"stage_cmd = [sys.executable, '-c', {stage_script!r}]\n"
-            "git_ok = SimpleNamespace(stdout='d' * 40 + '\\n', returncode=0)\n"
-            "with patch.object(verification_execute.subprocess, 'run', return_value=git_ok), \\\n"
-            "        patch.object(verification_advisories, 'source_stamp', return_value={}), \\\n"
-            "        patch.object(verification_execute, 'resolve_request', side_effect=lambda r: r['plan']['stages']), \\\n"
-            "        patch.object(verification_execute, 'task_command', return_value=stage_cmd), \\\n"
-            "        patch.object(verification_execute, 'profile', return_value={'locks': ['fixture'], 'workers': 1}):\n"
-            f"    sys.exit(verification_execute.Executor(queue, Path({str(directory)!r})).run())\n"
-        )
-        env = {
-            **os.environ,
-            "PYTHONPATH": str(SCRIPT.parent),
-            "PW_SOURCE_SNAPSHOT_COMMIT": "c" * 40,
-            "PW_SOURCE_SNAPSHOT_TREE": "d" * 40,
-            "PW_TEST_EXECUTION_FD": str(batch.file.fileno()),
-        }
-        proc = subprocess.Popen(
-            [sys.executable, "-c", driver],
-            env=env,
-            pass_fds=(batch.file.fileno(),),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            for _ in range(1000):
-                if ready.exists():
-                    break
-                if proc.poll() is not None:
-                    self.fail(f"executor exited early ({proc.returncode}): {proc.stdout.read()}")
-                threading.Event().wait(0.01)
-            self.assertTrue(ready.exists(), "stage process never became ready")
-            stage_pid = int(ready.read_text().strip())
-            os.kill(stage_pid, 0)
-            with self.queue.locked():
-                self.assertTrue(reservations(self.queue, execution.lock_file), "stage did not hold a reservation")
-            proc.send_signal(signal.SIGTERM)
-            code = proc.wait()
-            output = proc.stdout.read()
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            proc.stdout.close()
-        self.assertEqual(code, 128 + signal.SIGTERM, output)
+        launched, delivered = Future(), threading.Event()
+        stage_result = None
+        register = Executor.operation_pid
+        start = Executor.start_stage
+        interested = Executor.interested
+
+        def register_stage(executor, name, pid):
+            register(executor, name, pid)
+            if pid is not None:
+                launched.set_result(pid)
+                delivered.wait()
+
+        def signal_registered_stage(executor, *args):
+            nonlocal stage_result
+            job = start(executor, *args)
+            stage_result = job["future"]
+            try:
+                wait([launched, stage_result], return_when=FIRST_COMPLETED)
+                if not launched.done():
+                    stage_result.result()
+                    self.fail("stage finished before registering its process")
+                lock = self.queue.root / "queue.lock"
+                identity = lock.stat()
+                self.assertFalse(custody.holds(launched.result(), lock, (identity.st_dev, identity.st_ino)))
+                os.kill(os.getpid(), signal.SIGTERM)
+            finally:
+                delivered.set()
+            return job
+
+        def subscriber_interest(executor, consumers):
+            result = interested(executor, consumers)
+            if delivered.is_set():
+                self.assertFalse(result, "stage kept running after SIGTERM")
+            return result
+
+        import verification_advisories
+        real_run = subprocess.run
+        git_ok = subprocess.CompletedProcess(["git"], 0, stdout="d" * 40 + "\n")
+        fake_git = lambda cmd, *a, **kw: git_ok if cmd[0] == "git" else real_run(cmd, *a, **kw)
+        with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
+                        PW_TEST_EXECUTION_FD=str(batch.file.fileno()),
+                        GOCACHE="off", PW_HOST_TMPDIR=str(self.root)), \
+                patch.object(subprocess, "run", side_effect=fake_git), \
+                patch.object(verification_advisories, "source_stamp", return_value={}), \
+                patch.object(verification_execute, "resolve_request", side_effect=lambda r: r["plan"]["stages"]), \
+                patch.object(verification_execute, "task_command",
+                             return_value=[sys.executable, "-c", "import signal; signal.pause()"]), \
+                patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}), \
+                patch.object(Executor, "operation_pid", register_stage), \
+                patch.object(Executor, "interested", subscriber_interest), \
+                patch.object(Executor, "start_stage", signal_registered_stage):
+            code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
+        self.assertEqual(stage_result.result(), 130)
+        self.assertEqual(code, 128 + signal.SIGTERM)
         with self.assertRaises(ProcessLookupError):
-            os.kill(stage_pid, 0)
+            os.kill(launched.result(), 0)
         with self.queue.locked():
             self.assertEqual(reservations(self.queue, execution.lock_file), [], "SIGTERM leaked stage reservation")
         receipt = json.loads((directory / f"{req_ticket}.json").read_text())
@@ -373,7 +365,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(subprocess, "run", side_effect=fake_git), \
                 patch.object(verification_advisories, "source_stamp", side_effect=sigterm_during_source_stamp), \
                 patch.object(verification_execute, "resolve_request", side_effect=AssertionError("resolved after SIGTERM")):
-            code = Executor(self.queue, directory).run()
+            code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
         self.assertEqual(code, 128 + signal.SIGTERM)
         with self.queue.locked():
             self.assertEqual(reservations(self.queue, execution.lock_file), [], "pre-stage SIGTERM leaked reservation")
@@ -432,7 +424,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(Reservation, "acquire", paused_acquire), \
                 patch.object(Executor, "start_stage", sigterm_after_submit), \
                 patch.object(verification_execute.subprocess, "Popen", side_effect=AssertionError("spawned after SIGTERM")):
-            code = Executor(self.queue, directory).run()
+            code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
         self.assertEqual(code, 128 + signal.SIGTERM)
         with self.queue.locked():
             self.assertEqual(reservations(self.queue, execution.lock_file), [], "startup SIGTERM leaked reservation")
@@ -470,7 +462,7 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(verification_execute, "task_command", return_value=[sys.executable, "-c", "pass"]), \
                 patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}), \
                 patch.object(verification_execute, "unscoped", return_value=False):
-            code = Executor(self.queue, directory).run()
+            code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
         self.assertEqual(code, 0)
         self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
         with self.queue.locked():
@@ -510,14 +502,14 @@ class TerminalProcessTests(TerminalFixture):
                 patch.object(subprocess, "run", side_effect=fake_git), \
                 patch.object(verification_advisories, "source_stamp", return_value={}), \
                 patch.object(verification_execute, "resolve_request", side_effect=ValueError("bad request")):
-            code = Executor(self.queue, directory).run()
+            code = Executor(self.queue, directory, (batch.file.fileno(),)).run()
         self.assertEqual(code, 1)
         receipt = json.loads((directory / f"{req_ticket}.json").read_text())
         self.assertEqual(receipt["status"], "unverified")
         self.assertEqual(receipt["exit_code"], 2)
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
-            executor = Executor(self.queue, directory)
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
             def stop_once_ready(_consumers):
                 if ready.exists():
                     executor.stopping.set()
@@ -554,7 +546,7 @@ class TerminalProcessTests(TerminalFixture):
         fake_git = lambda cmd, *a, **kw: git_ok if cmd and cmd[0] == "git" else real_run(cmd, *a, **kw)
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
-            executor = Executor(self.queue, directory)
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
             observed = {}
 
             def invoke_handler_under_event_lock(_source):
@@ -670,11 +662,44 @@ class TerminalProcessTests(TerminalFixture):
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())), \
                 patch.object(verification_execute, "profile", return_value={"locks": ["fixture"], "workers": 1}):
-            executor = Executor(self.queue, directory)
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
             active = set()
             with self.assertRaisesRegex(RuntimeError, "pool submit failed"):
                 executor.start_stage([(plan["requests"][0], stage, ["task"], 0)], "stage-001", BrokenPool(), active)
         self.assertEqual(active, set())
+        with self.queue.locked():
+            self.assertEqual(reservations(self.queue, execution.lock_file), [])
+
+
+    def test_stage_spawn_is_unaffected_by_a_descriptor_it_does_not_own_closing(self):
+        batch = self.capability("lease")
+        directory = self.root / "foreign-descriptor-batch"
+        directory.mkdir()
+        plan = {"batch": {"ticket": batch.entry["ticket"], "workers": 1, "members": ["request"]},
+                "requests": [{"ticket": "request", "order": 1}]}
+        (directory / "plan.json").write_text(json.dumps(plan))
+        # The environment names a descriptor this process never received; another thread's file holds the number.
+        with (self.root / "transient").open("w") as transient:
+            foreign = fcntl.fcntl(transient.fileno(), fcntl.F_DUPFD, 300)
+        open_foreign = [foreign]
+        self.addCleanup(lambda: [os.close(fd) for fd in open_foreign])
+        spawn = subprocess.Popen
+
+        def owner_closes_before_spawn(*args, **kwargs):
+            # The barrier: that thread closes its file after the stage chose its descriptors, before the fork.
+            while open_foreign:
+                os.close(open_foreign.pop())
+            return spawn(*args, **kwargs)
+        child = "import os\nfor key in ('PW_TEST_EXECUTION_FD', 'PW_TEST_RESOURCE_FD'): os.fstat(int(os.environ[key]))\n"
+        log = directory / "stage.log"
+        with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40, PW_TEST_EXECUTION_FD=str(batch.file.fileno()),
+                        PW_TEST_RESOURCE_FD=str(foreign)):
+            executor = Executor(self.queue, directory, (batch.file.fileno(),))
+            with patch.object(executor, "interested", return_value=True), \
+                    patch.object(verification_execute.subprocess, "Popen", side_effect=owner_closes_before_spawn):
+                code = executor.run_command([sys.executable, "-c", child], log, ["request"])
+        self.assertEqual(open_foreign, [])
+        self.assertEqual(code, 0, log.read_text())
         with self.queue.locked():
             self.assertEqual(reservations(self.queue, execution.lock_file), [])
 

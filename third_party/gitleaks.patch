@@ -1,3 +1,104 @@
+diff --git a/config/config.go b/config/config.go
+index 74fd3d2..1ad958b 100644
+--- a/config/config.go
++++ b/config/config.go
+@@ -133 +133 @@ func (vc *ViperConfig) Translate() (Config, error) {
+-				keyword := strings.ToLower(k)
++				keyword := FoldKeyword(k)
+diff --git a/config/fold.go b/config/fold.go
+new file mode 100644
+index 0000000..6147c59
+--- /dev/null
++++ b/config/fold.go
+@@ -0,0 +1,85 @@
++package config
++
++import (
++	"strings"
++	"sync"
++	"unicode"
++	"unicode/utf8"
++)
++
++// FoldKeyword normalizes literal queries and the text searched for them.
++func FoldKeyword(s string) string {
++	return strings.Map(FoldKeywordRune, s)
++}
++
++// AppendFoldedKeyword appends the same normalized bytes as FoldKeyword.
++func AppendFoldedKeyword(dst, src []byte) []byte {
++	for len(src) > 0 {
++		r, size := utf8.DecodeRune(src)
++		dst = utf8.AppendRune(dst, FoldKeywordRune(r))
++		src = src[size:]
++	}
++	return dst
++}
++
++// FoldKeywordRune maps simple-fold and upper/lower/title equivalents to one
++// representative. This lets one prefilter serve regex and literal matchers.
++func FoldKeywordRune(r rune) rune {
++	if r < utf8.RuneSelf {
++		if 'A' <= r && r <= 'Z' {
++			return r + ('a' - 'A')
++		}
++		return r
++	}
++	if folded, ok := keywordFoldTable()[r]; ok {
++		return folded
++	}
++	return r
++}
++
++type caseClasses map[rune]rune
++
++func (classes caseClasses) least(r rune) rune {
++	if parent, ok := classes[r]; ok && parent != r {
++		root := classes.least(parent)
++		classes[r] = root
++		return root
++	}
++	return r
++}
++
++func (classes caseClasses) join(a, b rune) {
++	if a == b {
++		return
++	}
++	a, b = classes.least(a), classes.least(b)
++	if a != b {
++		classes[max(a, b)] = min(a, b)
++	}
++}
++
++var keywordFoldTable = sync.OnceValue(func() map[rune]rune {
++	classes := caseClasses{}
++	for r := rune(0); r <= unicode.MaxRune; r++ {
++		classes.join(r, unicode.SimpleFold(r))
++	}
++	for _, cr := range unicode.CaseRanges {
++		for r := rune(cr.Lo); r <= rune(cr.Hi); r++ {
++			classes.join(r, unicode.ToLower(r))
++			classes.join(r, unicode.ToUpper(r))
++			classes.join(r, unicode.ToTitle(r))
++		}
++	}
++	table := make(map[rune]rune, len(classes))
++	for r := range classes {
++		least := classes.least(r)
++		// The least member has minimum UTF-8 width. Prefer its lowercase
++		// spelling when that preserves the bound on folded bytes.
++		folded := unicode.ToLower(least)
++		if utf8.RuneLen(folded) > utf8.RuneLen(least) {
++			folded = least
++		}
++		table[r], table[least] = folded, folded
++	}
++	return table
++})
+diff --git a/detect/bounded.go b/detect/bounded.go
+new file mode 100644
+index 0000000..196ef03
 --- /dev/null
 +++ b/detect/bounded.go
 @@ -0,0 +1,35 @@
@@ -36,6 +137,9 @@
 +	m.Check()
 +	return findings, nil
 +}
+diff --git a/detect/bounded_test.go b/detect/bounded_test.go
+new file mode 100644
+index 0000000..ae67bc0
 --- /dev/null
 +++ b/detect/bounded_test.go
 @@ -0,0 +1,155 @@
@@ -194,6 +298,9 @@
 +	limits.Reserve = func(int64) error { panic("fixture panic") }
 +	_, _ = boundedFixture().DetectBounded(context.Background(), Fragment{Raw: "plain"}, limits)
 +}
+diff --git a/detect/budget/budget.go b/detect/budget/budget.go
+new file mode 100644
+index 0000000..bfa410e
 --- /dev/null
 +++ b/detect/budget/budget.go
 @@ -0,0 +1,125 @@
@@ -322,19 +429,16 @@
 +		m.Refuse("match_candidates", int64(m.Limits.MaxMatches), int64(n))
 +	}
 +}
+diff --git a/detect/budget/indices.go b/detect/budget/indices.go
+new file mode 100644
+index 0000000..0f4f224
 --- /dev/null
 +++ b/detect/budget/indices.go
-@@ -0,0 +1,34 @@
+@@ -0,0 +1,28 @@
 +package budget
 +
 +import "github.com/zricethezav/gitleaks/v8/regexp"
 +
-+func (m *Meter) StringIndices(re *regexp.Regexp, value string) [][]int {
-+	n, finish := m.enumeration(len(value), 256)
-+	out := re.FindAllStringIndex(value, n)
-+	finish(len(out))
-+	return out
-+}
 +func (m *Meter) StringSubmatchIndices(re *regexp.Regexp, value string) [][]int {
 +	n, finish := m.enumeration(len(value), 256+32*(re.NumSubexp()+1))
 +	out := re.FindAllStringSubmatchIndex(value, n)
@@ -359,13 +463,15 @@
 +	finish(len(out))
 +	return out
 +}
+diff --git a/detect/codec/decoder.go b/detect/codec/decoder.go
+index 1a68d4f..f602547 100644
 --- a/detect/codec/decoder.go
 +++ b/detect/codec/decoder.go
-@@ -4,0 +5 @@
+@@ -4,0 +5 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -11,0 +13 @@
+@@ -11,0 +13 @@ type Decoder struct {
 +	meter      *budget.Meter
-@@ -20,0 +23,8 @@
+@@ -20,0 +23,8 @@ func NewDecoder() *Decoder {
 +// NewDecoderWithBudget retains the codec policy with explicit allocation/work admission.
 +func NewDecoderWithBudget(meter *budget.Meter) *Decoder {
 +	meter.Allocate(128)
@@ -374,17 +480,17 @@
 +	return d
 +}
 +
-@@ -23,0 +34 @@
+@@ -23,0 +34 @@ func (d *Decoder) Decode(data string, predecessors []*EncodedSegment) (string, [
 +	d.meter.Check()
-@@ -26,0 +38 @@
+@@ -26,0 +38 @@ func (d *Decoder) Decode(data string, predecessors []*EncodedSegment) (string, [
 +		d.meter.Allocate(int64(len(data))*4 + 128)
-@@ -49 +61,2 @@
+@@ -49 +61,2 @@ func (d *Decoder) findEncodedSegments(data string, predecessors []*EncodedSegmen
 -	encodingMatches := findEncodingMatches(data)
 +	encodingMatches := findEncodingMatchesBudget(data, d.meter)
 +	d.meter.Allocate(int64(len(encodingMatches)) * 512)
-@@ -51,0 +65 @@
+@@ -51,0 +65 @@ func (d *Decoder) findEncodedSegments(data string, predecessors []*EncodedSegmen
 +		d.meter.Check()
-@@ -56 +70,7 @@
+@@ -56 +70,7 @@ func (d *Decoder) findEncodedSegments(data string, predecessors []*EncodedSegmen
 -			decodedValue = m.encoding.decode(encodedValue)
 +			d.meter.Allocate(int64(len(encodedValue))*8 + 128)
 +			d.meter.Work(int64(len(encodedValue)))
@@ -393,217 +499,373 @@
 +			} else {
 +				decodedValue = m.encoding.decode(encodedValue)
 +			}
-@@ -66 +86 @@
+@@ -66 +86 @@ func (d *Decoder) findEncodedSegments(data string, predecessors []*EncodedSegmen
 -			original:     toOriginal(predecessors, m.startEnd),
 +			original:     toOriginalBudget(predecessors, m.startEnd, d.meter),
-@@ -85,0 +106 @@
+@@ -85,0 +106 @@ func (d *Decoder) findEncodedSegments(data string, predecessors []*EncodedSegmen
 +				d.meter.Work(1)
+diff --git a/detect/codec/encodings.go b/detect/codec/encodings.go
+index e97d153..df7f5ca 100644
 --- a/detect/codec/encodings.go
 +++ b/detect/codec/encodings.go
-@@ -4,0 +5 @@
+@@ -4,0 +5 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -120 +121,2 @@
+@@ -120 +121,2 @@ func init() {
 -func findEncodingMatches(data string) []encodingMatch {
 +func findEncodingMatches(data string) []encodingMatch { return findEncodingMatchesBudget(data, nil) }
 +func findEncodingMatchesBudget(data string, meter *budget.Meter) []encodingMatch {
-@@ -122 +124,5 @@
+@@ -122 +124,5 @@ func findEncodingMatches(data string) []encodingMatch {
 -	for _, matchIndex := range encodingsRe.FindAllStringSubmatchIndex(data, -1) {
 +	indices := meter.StringSubmatchIndices(encodingsRe, data)
 +	meter.Count(len(indices))
 +	meter.Allocate(int64(len(indices)) * 256)
 +	for _, matchIndex := range indices {
 +		meter.Check()
+diff --git a/detect/codec/segment.go b/detect/codec/segment.go
+index 8b24b3e..d6a6206 100644
 --- a/detect/codec/segment.go
 +++ b/detect/codec/segment.go
-@@ -4,0 +5 @@
+@@ -4,0 +5 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -102,0 +104,3 @@
+@@ -102,0 +104,3 @@ func AdjustMatchIndex(segments []*EncodedSegment, matchIndex []int) []int {
 +	return AdjustMatchIndexBudget(segments, matchIndex, nil)
 +}
 +func AdjustMatchIndexBudget(segments []*EncodedSegment, matchIndex []int, meter *budget.Meter) []int {
-@@ -112 +116 @@
+@@ -112 +116 @@ func AdjustMatchIndex(segments []*EncodedSegment, matchIndex []int) []int {
 -	adjusted := toOriginal(segments, match)
 +	adjusted := toOriginalBudget(segments, match, meter)
-@@ -138,0 +143,4 @@
+@@ -139,10 +143,7 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
+-	if len(predecessors) == 0 {
+-		return decoded
+-	}
+-
+-	// Map the decoded value one level up where it was encoded
+-	encoded := startEnd{}
+-
+-	for _, p := range predecessors {
+-		if !p.decoded.overlaps(decoded) {
+-			continue // Not in scope
 +	return toOriginalBudget(predecessors, decoded, nil)
 +}
 +func toOriginalBudget(predecessors []*EncodedSegment, decoded startEnd, meter *budget.Meter) startEnd {
-+	meter.Work(1)
-@@ -146,0 +155 @@
++	for len(predecessors) > 0 {
++		decoded = startEnd{
++			start: encodedBoundary(predecessors, decoded.start, false, meter),
++			end:   encodedBoundary(predecessors, decoded.end, true, meter),
+@@ -149,0 +151,4 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
++		predecessors = predecessors[0].predecessors
++	}
++	return decoded
++}
+@@ -151,3 +156,8 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
+-		// If fully contained, return the segments original start/end
+-		if p.decoded.contains(decoded) {
+-			return p.original
++// Between replacements the last segment supplies the cumulative displacement.
++// Inside a replacement the encoded bytes are indivisible evidence.
++func encodedBoundary(segments []*EncodedSegment, at int, end bool, meter *budget.Meter) int {
++	shift := 0
++	for _, segment := range segments {
 +		meter.Work(1)
-@@ -172 +181 @@
++		if at <= segment.decoded.start {
++			break
+@@ -155,6 +165,5 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
+-
+-		// Map the value to be relative to the predecessors's decoded values
+-		if encoded.end == 0 {
+-			encoded = p.encoded.add(p.decoded.overflow(decoded))
+-		} else {
+-			encoded = encoded.merge(p.encoded.add(p.decoded.overflow(decoded)))
++		if at < segment.decoded.end {
++			if end {
++				return segment.encoded.end
++			}
++			return segment.encoded.start
+@@ -161,0 +171 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
++		shift = segment.encoded.end - segment.decoded.end
+@@ -163,10 +173 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
+-
+-	// Should only get here if the thing passed in wasn't in a decoded
+-	// value. This shouldn't be the case
+-	if encoded.end == 0 {
+-		return decoded
+-	}
+-
+-	// Climb up another level
+-	// (NOTE: each segment references all the predecessors)
 -	return toOriginal(predecessors[0].predecessors, encoded)
-+	return toOriginalBudget(predecessors[0].predecessors, encoded, meter)
++	return at + shift
+diff --git a/detect/codec/start_end.go b/detect/codec/start_end.go
+index e220991..c04ae57 100644
+--- a/detect/codec/start_end.go
++++ b/detect/codec/start_end.go
+@@ -14,16 +13,0 @@ type startEnd struct {
+-// sub subtracts the values of two startEnds
+-func (s startEnd) sub(o startEnd) startEnd {
+-	return startEnd{
+-		s.start - o.start,
+-		s.end - o.end,
+-	}
+-}
+-
+-// add adds the values of two startEnds
+-func (s startEnd) add(o startEnd) startEnd {
+-	return startEnd{
+-		s.start + o.start,
+-		s.end + o.end,
+-	}
+-}
+-
+@@ -35,11 +18,0 @@ func (s startEnd) overlaps(o startEnd) bool {
+-// contains returns true if the other is fully contained within this one
+-func (s startEnd) contains(o startEnd) bool {
+-	return s.start <= o.start && o.end <= s.end
+-}
+-
+-// overflow returns a startEnd that tells how much the other goes outside the
+-// bounds of this one
+-func (s startEnd) overflow(o startEnd) startEnd {
+-	return s.merge(o).sub(s)
+-}
+-
+diff --git a/detect/codec/unicode.go b/detect/codec/unicode.go
+index 5738e32..e6488d1 100644
 --- a/detect/codec/unicode.go
 +++ b/detect/codec/unicode.go
-@@ -4,0 +5 @@
+@@ -4,0 +5 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -30,0 +32,6 @@
+@@ -30,0 +32,6 @@ func decodeUnicode(encodedValue string) string {
 +	return decodeUnicodeBudget(encodedValue, nil)
 +}
 +func decodeUnicodeBudget(encodedValue string, meter *budget.Meter) string {
 +	meter.Check()
 +	meter.Allocate(int64(len(encodedValue))*32 + 128)
 +	meter.Work(int64(len(encodedValue)))
-@@ -32 +39 @@
+@@ -32 +39 @@ func decodeUnicode(encodedValue string) string {
 -	if matches := unicodeMultiCodePointPat.FindAllString(encodedValue, -1); len(matches) > 0 {
 +	if matches := meter.Strings(unicodeMultiCodePointPat, encodedValue); len(matches) > 0 {
-@@ -33,0 +41 @@
+@@ -33,0 +41 @@ func decodeUnicode(encodedValue string) string {
 +		meter.Count(len(matches))
-@@ -34,0 +43,3 @@
+@@ -34,0 +43,3 @@ func decodeUnicode(encodedValue string) string {
 +			meter.Check()
 +			meter.Allocate(int64(len(encodedValue)) * 2)
 +			meter.Work(int64(len(encodedValue)))
-@@ -36 +47 @@
+@@ -36 +47 @@ func decodeUnicode(encodedValue string) string {
 -			decodedSequence := decodeMultiCodePoint(match)
 +			decodedSequence := decodeMultiCodePointBudget(match, meter)
-@@ -47 +58 @@
+@@ -47 +58 @@ func decodeUnicode(encodedValue string) string {
 -	if matches := unicodeMultiEscapePat.FindAllString(encodedValue, -1); len(matches) > 0 {
 +	if matches := meter.Strings(unicodeMultiEscapePat, encodedValue); len(matches) > 0 {
-@@ -48,0 +60 @@
+@@ -48,0 +60 @@ func decodeUnicode(encodedValue string) string {
 +		meter.Count(len(matches))
-@@ -49,0 +62,3 @@
+@@ -49,0 +62,3 @@ func decodeUnicode(encodedValue string) string {
 +			meter.Check()
 +			meter.Allocate(int64(len(encodedValue)) * 2)
 +			meter.Work(int64(len(encodedValue)))
-@@ -51 +66 @@
+@@ -51 +66 @@ func decodeUnicode(encodedValue string) string {
 -			decodedSequence := decodeMultiEscape(match)
 +			decodedSequence := decodeMultiEscapeBudget(match, meter)
-@@ -72 +87 @@
+@@ -72 +87 @@ func decodeUnicode(encodedValue string) string {
 -		result = decodeIndividualCodePoints(data)
 +		result = decodeIndividualCodePointsBudget(data, meter)
-@@ -81 +96 @@
+@@ -81 +96 @@ func decodeUnicode(encodedValue string) string {
 -			result = decodeIndividualEscapes(result)
 +			result = decodeIndividualEscapesBudget(result, meter)
-@@ -83 +98 @@
+@@ -83 +98 @@ func decodeUnicode(encodedValue string) string {
 -			result = decodeIndividualEscapes(data)
 +			result = decodeIndividualEscapesBudget(data, meter)
-@@ -96,0 +112,6 @@
+@@ -96,0 +112,6 @@ func decodeMultiCodePoint(sequence string) string {
 +	return decodeMultiCodePointBudget(sequence, nil)
 +}
 +func decodeMultiCodePointBudget(sequence string, meter *budget.Meter) string {
 +	meter.Check()
 +	meter.Allocate(int64(len(sequence))*32 + 128)
 +	meter.Work(int64(len(sequence)))
-@@ -110,0 +132 @@
+@@ -110,0 +132 @@ func decodeMultiCodePoint(sequence string) string {
 +		meter.Check()
-@@ -139,0 +162,6 @@
+@@ -139,0 +162,6 @@ func decodeMultiEscape(sequence string) string {
 +	return decodeMultiEscapeBudget(sequence, nil)
 +}
 +func decodeMultiEscapeBudget(sequence string, meter *budget.Meter) string {
 +	meter.Check()
 +	meter.Allocate(int64(len(sequence))*32 + 128)
 +	meter.Work(int64(len(sequence)))
-@@ -146 +174,2 @@
+@@ -146 +174,2 @@ func decodeMultiEscape(sequence string) string {
 -	escapes := unicodeEscapePat.FindAllStringSubmatch(sequence, -1)
 +	escapes := meter.StringSubmatches(unicodeEscapePat, sequence)
 +	meter.Count(len(escapes))
-@@ -153,0 +183 @@
+@@ -153,0 +183 @@ func decodeMultiEscape(sequence string) string {
 +		meter.Check()
-@@ -178,0 +209,6 @@
+@@ -178,0 +209,6 @@ func decodeIndividualCodePoints(input []byte) []byte {
 +	return decodeIndividualCodePointsBudget(input, nil)
 +}
 +func decodeIndividualCodePointsBudget(input []byte, meter *budget.Meter) []byte {
 +	meter.Check()
 +	meter.Allocate(int64(len(input))*32 + 128)
 +	meter.Work(int64(len(input)))
-@@ -180 +216 @@
+@@ -180 +216 @@ func decodeIndividualCodePoints(input []byte) []byte {
 -	indices := unicodeCodePointPat.FindAllSubmatchIndex(input, -1)
 +	indices := meter.SubmatchIndices(unicodeCodePointPat, input)
-@@ -182,0 +219 @@
+@@ -182,0 +219 @@ func decodeIndividualCodePoints(input []byte) []byte {
 +	meter.Count(len(indices))
-@@ -189,0 +227,2 @@
+@@ -189,0 +227,2 @@ func decodeIndividualCodePoints(input []byte) []byte {
 +		meter.Allocate(int64(len(input))*4 + 32)
 +		meter.Work(int64(len(input)))
-@@ -225,0 +265,6 @@
+@@ -225,0 +265,6 @@ func decodeIndividualEscapes(input []byte) []byte {
 +	return decodeIndividualEscapesBudget(input, nil)
 +}
 +func decodeIndividualEscapesBudget(input []byte, meter *budget.Meter) []byte {
 +	meter.Check()
 +	meter.Allocate(int64(len(input))*32 + 128)
 +	meter.Work(int64(len(input)))
-@@ -227 +272 @@
+@@ -227 +272 @@ func decodeIndividualEscapes(input []byte) []byte {
 -	indices := unicodeEscapePat.FindAllSubmatchIndex(input, -1)
 +	indices := meter.SubmatchIndices(unicodeEscapePat, input)
-@@ -229,0 +275 @@
+@@ -229,0 +275 @@ func decodeIndividualEscapes(input []byte) []byte {
 +	meter.Count(len(indices))
-@@ -236,0 +283,2 @@
+@@ -236,0 +283,2 @@ func decodeIndividualEscapes(input []byte) []byte {
 +		meter.Allocate(int64(len(input))*4 + 32)
 +		meter.Work(int64(len(input)))
+diff --git a/detect/detect.go b/detect/detect.go
+index ea3bf41..ab67748 100644
 --- a/detect/detect.go
 +++ b/detect/detect.go
-@@ -13,0 +14 @@
+@@ -13,0 +14 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -276,0 +278,6 @@
+@@ -24 +24,0 @@ import (
+-	"golang.org/x/exp/maps"
+@@ -89,0 +90,7 @@ type Detector struct {
++	// prefilterSize is the number of prefilter patterns.
++	prefilterSize int
++
++	// ruleGates holds the prefilter pattern numbers of each keyword-gated
++	// rule, keyed like Config.Rules.
++	ruleGates map[string][]int
++
+@@ -121,0 +129,21 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
++	index := map[string]int{}
++	var keywords []string
++	pattern := func(keyword string) int {
++		keyword = config.FoldKeyword(keyword)
++		i, ok := index[keyword]
++		if !ok {
++			i = len(keywords)
++			index[keyword] = i
++			keywords = append(keywords, keyword)
++		}
++		return i
++	}
++	for keyword := range cfg.Keywords {
++		pattern(keyword)
++	}
++	gates := make(map[string][]int, len(cfg.Rules))
++	for id, rule := range cfg.Rules {
++		for _, keyword := range rule.Keywords {
++			gates[id] = append(gates[id], pattern(keyword))
++		}
++	}
+@@ -129 +157,3 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
+-		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(maps.Keys(cfg.Keywords)).Build(),
++		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
++		prefilterSize:  len(keywords),
++		ruleGates:      gates,
+@@ -276,0 +307,6 @@ func (d *Detector) DetectContext(ctx context.Context, fragment Fragment) []repor
 +	return d.detectContext(ctx, fragment, nil)
 +}
 +
 +func (d *Detector) detectContext(ctx context.Context, fragment Fragment, meter *budget.Meter) []report.Finding {
 +	meter.Check()
 +	meter.Allocate(int64(len(fragment.Raw))*4 + 1024 + int64(len(d.Config.Allowlists))*256)
-@@ -311 +318 @@
+@@ -311 +347 @@ func (d *Detector) DetectContext(ctx context.Context, fragment Fragment) []repor
 -	decoder := codec.NewDecoder()
 +	decoder := codec.NewDecoderWithBudget(meter)
-@@ -320,0 +328 @@
-+			meter.Allocate(int64(len(currentRaw)) * 4)
-@@ -322,3 +330,14 @@
+@@ -319,7 +355 @@ ScanLoop:
+-			// build keyword map for prefiltering rules
+-			keywords := make(map[string]bool)
+-			normalizedRaw := strings.ToLower(currentRaw)
 -			matches := d.prefilter.MatchString(normalizedRaw)
 -			for _, m := range matches {
 -				keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-+			if meter == nil {
-+				matches := d.prefilter.MatchString(normalizedRaw)
-+				for _, m := range matches {
-+					keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-+				}
-+			} else {
-+				// Presence, not occurrence enumeration, is the prefilter policy.
-+				for key := range d.Config.Keywords {
-+					meter.Allocate(int64(len(key)) + 64)
-+					meter.Work(int64(len(normalizedRaw)) + int64(len(key)))
-+					if strings.Contains(normalizedRaw, key) {
-+						keywords[key] = true
-+					}
-+				}
-@@ -335 +354 @@
+-			}
++			present := d.presentKeywords(currentRaw, meter)
+@@ -327 +357 @@ ScanLoop:
+-			for _, rule := range d.Config.Rules {
++			for id, rule := range d.Config.Rules {
+@@ -332,13 +362,2 @@ ScanLoop:
+-					if len(rule.Keywords) == 0 {
+-						// if no keywords are associated with the rule always scan the
+-						// fragment using the rule
 -						findings = append(findings, d.detectRule(fragment, currentRaw, rule, encodedSegments)...)
-+						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-@@ -342 +361 @@
+-						continue
+-					}
+-
+-					// check if keywords are in the fragment
+-					for _, k := range rule.Keywords {
+-						if _, ok := keywords[strings.ToLower(k)]; ok {
 -							findings = append(findings, d.detectRule(fragment, currentRaw, rule, encodedSegments)...)
-+							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-@@ -367 +386,3 @@
+-							break
+-						}
++					if d.ruleApplies(id, present, meter) {
++						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
+@@ -367 +386,3 @@ ScanLoop:
 -	return filter(findings, d.Redact)
 +	meter.Check()
 +	meter.Allocate(int64(len(findings)) * 2048)
 +	return filterBudget(findings, d.Redact, meter)
-@@ -371,0 +393,6 @@
+@@ -371,0 +393,6 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 +	return d.detectRuleBudget(fragment, currentRaw, r, encodedSegments, nil)
 +}
 +func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r config.Rule, encodedSegments []*codec.EncodedSegment, meter *budget.Meter) []report.Finding {
 +	meter.Check()
 +	meter.Work(int64(len(currentRaw)))
 +	meter.Allocate(int64(len(r.Allowlists)) * 256)
-@@ -412,0 +440 @@
+@@ -412,0 +440 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 +				meter.Allocate(4096)
-@@ -442 +470,2 @@
+@@ -442 +470,2 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -	matches := r.Regex.FindAllStringIndex(currentRaw, -1)
-+	matches := meter.StringIndices(r.Regex, currentRaw)
++	matches := meter.StringSubmatchIndices(r.Regex, currentRaw)
 +	meter.Count(len(matches))
-@@ -448 +477,4 @@
+@@ -448 +477,4 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -	newlineIndices := newLineRegexp.FindAllStringIndex(fragment.Raw, -1)
 +	var newlineIndices [][]int
 +	if meter == nil {
 +		newlineIndices = newLineRegexp.FindAllStringIndex(fragment.Raw, -1)
 +	}
-@@ -452 +484,4 @@
+@@ -452,3 +484,23 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -	for _, matchIndex := range r.Regex.FindAllStringIndex(currentRaw, -1) {
-+	for _, matchIndex := range matches {
+-		// Extract secret from match
+-		secret := strings.Trim(currentRaw[matchIndex[0]:matchIndex[1]], "\n")
++	for _, groups := range matches {
++		matchIndex := groups[:2]
 +		meter.Check()
 +		meter.Allocate(4096 + int64(len(r.Tags))*64 + int64(len(encodedSegments))*256 + int64(len(currentRaw))*4)
 +		meter.Work(int64(len(fragment.Raw)) + int64(len(currentRaw)))
-@@ -469 +504 @@
++		rawMatch := currentRaw[matchIndex[0]:matchIndex[1]]
++		leftTrimmed := strings.TrimLeft(rawMatch, "\n")
++		fullMatch := strings.TrimRight(leftTrimmed, "\n")
++		matchStart := matchIndex[0] + len(rawMatch) - len(leftTrimmed)
++		trimmedIndex := []int{matchStart, matchStart + len(fullMatch)}
++		capture, value := trimmedIndex, fullMatch
++		if len(groups) > 2 {
++			if r.SecretGroup >= len(groups)/2 {
++				continue
++			}
++			if selected := captureGroup(groups, r.SecretGroup); selected != nil {
++				value = ""
++				if selected[0] < selected[1] {
++					capture = selected
++					value = currentRaw[selected[0]:selected[1]]
++				}
++			}
++		}
+@@ -469 +521,2 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -			matchIndex = codec.AdjustMatchIndex(segments, matchIndex)
-+			matchIndex = codec.AdjustMatchIndexBudget(segments, matchIndex, meter)
-@@ -482 +517,6 @@
++			matchIndex = codec.AdjustMatchIndexBudget(encodedSegments, matchIndex, meter)
++			capture = codec.AdjustMatchIndexBudget(encodedSegments, capture, meter)
+@@ -475 +528 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
+-			matchIndex[1] = matchIndex[0] + len(secret)
++			matchIndex = trimmedIndex
+@@ -482 +535,6 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -		loc := location(newlineIndices, fragment.Raw, matchIndex)
 +		var loc Location
 +		if meter == nil {
@@ -611,38 +873,82 @@
 +		} else {
 +			loc = locationRaw(fragment.Raw, matchIndex, meter)
 +		}
-@@ -522,0 +563 @@
-+		meter.Allocate(int64(r.Regex.NumSubexp()+1) * 64)
-@@ -542,0 +584 @@
+@@ -497,2 +555,4 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
+-			Match:       secret,
+-			Secret:      secret,
++			Match:       fullMatch,
++			Secret:      value,
++			SecretStart: capture[0],
++			SecretEnd:   capture[1],
+@@ -521,21 +580,0 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
+-		// Set the value of |secret|, if the pattern contains at least one capture group.
+-		// (The first element is the full match, hence we check >= 2.)
+-		groups := r.Regex.FindStringSubmatch(finding.Secret)
+-		if len(groups) >= 2 {
+-			if r.SecretGroup > 0 {
+-				if len(groups) <= r.SecretGroup {
+-					// Config validation should prevent this
+-					continue
+-				}
+-				finding.Secret = groups[r.SecretGroup]
+-			} else {
+-				// If |secretGroup| is not set, we will use the first suitable capture group.
+-				for _, s := range groups[1:] {
+-					if len(s) > 0 {
+-						finding.Secret = s
+-						break
+-					}
+-				}
+-			}
+-		}
+-
+@@ -542,0 +582 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 +		meter.Allocate(int64(len(finding.Secret))*64 + 128)
-@@ -555,0 +598,2 @@
+@@ -555,0 +596,2 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 +		// Admit stopword normalization and allowlist result bookkeeping before checks.
 +		meter.Allocate(int64(len(d.Config.Allowlists)+len(r.Allowlists)) * (int64(len(finding.Secret))*4 + 256))
-@@ -576 +620 @@
+@@ -576 +618 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -	return d.processRequiredRules(fragment, currentRaw, r, encodedSegments, findings, logger)
 +	return d.processRequiredRules(fragment, currentRaw, r, encodedSegments, findings, logger, meter)
-@@ -580 +624 @@
+@@ -580 +622 @@ func (d *Detector) detectRule(fragment Fragment, currentRaw string, r config.Rul
 -func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r config.Rule, encodedSegments []*codec.EncodedSegment, primaryFindings []report.Finding, logger zerolog.Logger) []report.Finding {
 +func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r config.Rule, encodedSegments []*codec.EncodedSegment, primaryFindings []report.Finding, logger zerolog.Logger, meter *budget.Meter) []report.Finding {
-@@ -586,0 +631 @@
+@@ -586,0 +629 @@ func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r
 +	meter.Allocate(int64(len(r.RequiredRules)) * 128)
-@@ -601 +646 @@
+@@ -601 +644 @@ func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r
 -		requiredFindings := d.detectRule(inheritedFragment, currentRaw, rule, encodedSegments)
 +		requiredFindings := d.detectRuleBudget(inheritedFragment, currentRaw, rule, encodedSegments, meter)
-@@ -623,0 +669,2 @@
+@@ -623,0 +667,2 @@ func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r
 +				meter.Work(1)
 +				meter.Allocate(1024)
-@@ -643,0 +691 @@
+@@ -643,0 +689 @@ func (d *Detector) processRequiredRules(fragment Fragment, currentRaw string, r
 +			meter.Allocate(int64(len(requiredFindings)) * 4096)
+diff --git a/detect/location.go b/detect/location.go
+index 627a490..4fcf2a3 100644
 --- a/detect/location.go
 +++ b/detect/location.go
-@@ -1,0 +2,5 @@
-+
+@@ -2,0 +3,5 @@ package detect
 +import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
 +	"strings"
 +)
-@@ -13,0 +19,38 @@
++
+@@ -12,0 +18,14 @@ type Location struct {
++// captureGroup selects an explicit group, or the first participating nonempty
++// group when the rule leaves the choice implicit.
++func captureGroup(groups []int, group int) []int {
++	if group > 0 {
++		return groups[2*group : 2*group+2]
++	}
++	for i := 2; i < len(groups); i += 2 {
++		if groups[i] < groups[i+1] {
++			return groups[i : i+2]
++		}
++	}
++	return nil
++}
++
+@@ -13,0 +33,38 @@ func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 +	if len(newlineIndices) == 0 {
 +		newlineIndices = [][]int{{len(raw), len(raw) + 1}}
 +	}
@@ -681,7 +987,7 @@
 +
 +func locationNext(raw string, matchIndex []int, next func() (int, bool)) Location {
 +
-@@ -27,7 +70,4 @@
+@@ -27,7 +84,4 @@ func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 -	// Fixes: https://github.com/zricethezav/gitleaks/issues/1037
 -	// When a fragment does NOT have any newlines, a default "newline"
 -	// will be counted to make the subsequent location calculation logic work
@@ -693,26 +999,213 @@
 +		newLineByteIndex, ok := next()
 +		if !ok {
 +			break
-@@ -35,3 +74,0 @@
+@@ -35,3 +88,0 @@ func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 -	}
 -
 -	for lineNum, pair := range newlineIndices {
-@@ -39 +75,0 @@
+@@ -39 +89,0 @@ func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 -		newLineByteIndex := pair[0]
-@@ -54 +90 @@
+@@ -54 +104 @@ func location(newlineIndices [][]int, raw string, matchIndex []int) Location {
 -		prevNewLine = pair[0]
 +		prevNewLine = newLineByteIndex
+diff --git a/detect/prefilter.go b/detect/prefilter.go
+new file mode 100644
+index 0000000..cb7864f
+--- /dev/null
++++ b/detect/prefilter.go
+@@ -0,0 +1,73 @@
++package detect
++
++import (
++	"math"
++	"unicode/utf8"
++	"unsafe"
++
++	"github.com/zricethezav/gitleaks/v8/config"
++	"github.com/zricethezav/gitleaks/v8/detect/budget"
++)
++
++// presentKeywords reports, by prefilter pattern number, which keywords occur
++// in the folded text. After normalization the walk charges per folded byte
++// and per trie callback, independently of the number of catalog keywords.
++func (d *Detector) presentKeywords(raw string, meter *budget.Meter) []bool {
++	normalized := foldedPrefilterText(raw, meter)
++	meter.Work(int64(len(normalized)))
++	meter.Allocate(int64(d.prefilterSize))
++	present := make([]bool, d.prefilterSize)
++	d.prefilter.Walk(normalized, func(_, _, pattern int64) bool {
++		meter.Work(1)
++		present[pattern] = true
++		return true
++	})
++	return present
++}
++
++// The trie only reads its input. Borrow a canonical fragment, or admit one
++// exact-sized buffer, including the replacement rune for each malformed byte.
++func foldedPrefilterText(raw string, meter *budget.Meter) []byte {
++	meter.Work(int64(len(raw)))
++	src := unsafe.Slice(unsafe.StringData(raw), len(raw))
++	first := len(src)
++	size := 0
++	for i := 0; i < len(src); {
++		r, width := utf8.DecodeRune(src[i:])
++		folded := config.FoldKeywordRune(r)
++		size = addFoldWidth(size, utf8.RuneLen(folded), meter)
++		if first == len(src) && (r != folded || r == utf8.RuneError && width == 1) {
++			first = i
++		}
++		i += width
++	}
++	if first == len(src) {
++		return src
++	}
++	meter.Work(int64(len(raw)))
++	meter.Allocate(int64(size))
++	out := make([]byte, first, size)
++	copy(out, src[:first])
++	return config.AppendFoldedKeyword(out, src[first:])
++}
++
++func addFoldWidth(size, width int, meter *budget.Meter) int {
++	if width > math.MaxInt-size {
++		meter.Refuse("allocation_bytes", int64(math.MaxInt-size), int64(width))
++	}
++	return size + width
++}
++
++// ruleApplies stops probing at the first present keyword. Rules without a
++// gate are always evaluated.
++func (d *Detector) ruleApplies(id string, present []bool, meter *budget.Meter) bool {
++	meter.Work(1)
++	gate := d.ruleGates[id]
++	for _, pattern := range gate {
++		meter.Work(1)
++		if present[pattern] {
++			return true
++		}
++	}
++	return len(gate) == 0
++}
+diff --git a/detect/prefilter_fold_test.go b/detect/prefilter_fold_test.go
+new file mode 100644
+index 0000000..530ce03
+--- /dev/null
++++ b/detect/prefilter_fold_test.go
+@@ -0,0 +1,88 @@
++package detect
++
++import (
++	"bytes"
++	"math"
++	"strings"
++	"testing"
++	"unicode/utf8"
++	"unsafe"
++
++	"github.com/zricethezav/gitleaks/v8/config"
++	"github.com/zricethezav/gitleaks/v8/detect/budget"
++)
++
++func TestPrefilterFoldAdmitsOnlyItsBackingStore(t *testing.T) {
++	for _, unit := range []string{"", "a", "F", "ſ", "�", "\xff", "a\xffΣ\xc3", "\xfflast", "first\xff"} {
++		for _, size := range []int{1, 31, 32, 33, 1023, 1024, 1025, 65536} {
++			raw := strings.Repeat(unit, size)
++			want := config.FoldKeyword(raw)
++			limit := int64(len(want))
++			changed := raw != want
++			if !changed {
++				limit = 0
++			}
++			var charged int64
++			meter := budget.New(t.Context(), budget.Limits{
++				MaxAllocationBytes: limit,
++				MaxWork:            math.MaxInt64,
++				Reserve:            func(n int64) error { charged += n; return nil },
++			})
++			folded := foldedPrefilterText(raw, meter)
++			if !bytes.Equal(folded, []byte(want)) || cap(folded) != len(want) || charged != limit {
++				t.Fatalf("folding %q × %d: bytes %d, capacity %d, charged %d, want %d bytes with %d charged", unit, size, len(folded), cap(folded), charged, len(want), limit)
++			}
++			if !changed && len(raw) != 0 && unsafe.SliceData(folded) != unsafe.StringData(raw) {
++				t.Fatalf("folding canonical %q × %d copied the input", unit, size)
++			}
++			meter.Limits.MaxAllocationBytes = math.MaxInt64
++			allocs := testing.AllocsPerRun(3, func() { _ = foldedPrefilterText(raw, meter) })
++			if (!changed && allocs != 0) || (changed && allocs != 1) {
++				t.Fatalf("fold of %q × %d changed=%v used %g buffers", unit, size, changed, allocs)
++			}
++			if changed {
++				refusing := budget.New(t.Context(), budget.Limits{MaxAllocationBytes: limit - 1, MaxWork: math.MaxInt64})
++				// Refusal should allocate only the meter's terminal error.
++				got := foldRefusalAllocs(t, limit, func() { _ = foldedPrefilterText(raw, refusing) })
++				want := foldRefusalAllocs(t, limit, func() { refusing.Allocate(limit) })
++				if got != want {
++					t.Fatalf("fold of %q × %d allocated before admission", unit, size)
++				}
++			}
++		}
++	}
++}
++
++func foldRefusalAllocs(t *testing.T, bytes int64, attempt func()) float64 {
++	t.Helper()
++	return testing.AllocsPerRun(3, func() {
++		var err error
++		func() {
++			defer budget.Recover(&err)
++			attempt()
++		}()
++		refused, ok := err.(*budget.Error)
++		if !ok || refused.Resource != "allocation_bytes" || refused.Observed != bytes {
++			t.Fatalf("request for %d normalized bytes: unexpected refusal %v", bytes, err)
++		}
++	})
++}
++
++func TestFoldWidthFitsSliceCapacity(t *testing.T) {
++	for width := 1; width <= utf8.UTFMax; width++ {
++		if got := addFoldWidth(math.MaxInt-width, width, nil); got != math.MaxInt {
++			t.Fatalf("at slice capacity: got %d", got)
++		}
++		func() {
++			var err error
++			defer func() {
++				refused, ok := err.(*budget.Error)
++				if !ok || refused.Resource != "allocation_bytes" || refused.Maximum != int64(width-1) || refused.Observed != int64(width) {
++					t.Fatalf("unexpected capacity overflow outcome %v", err)
++				}
++			}()
++			defer budget.Recover(&err)
++			addFoldWidth(math.MaxInt-width+1, width, nil)
++		}()
++	}
++}
+diff --git a/detect/utils.go b/detect/utils.go
+index 672b47b..b67a84e 100644
 --- a/detect/utils.go
 +++ b/detect/utils.go
-@@ -10,0 +11 @@
+@@ -10,0 +11 @@ import (
 +	"github.com/zricethezav/gitleaks/v8/detect/budget"
-@@ -137,0 +139,3 @@
+@@ -137,0 +139,3 @@ func filter(findings []report.Finding, redact uint) []report.Finding {
 +	return filterBudget(findings, redact, nil)
 +}
 +func filterBudget(findings []report.Finding, redact uint, meter *budget.Meter) []report.Finding {
-@@ -139,0 +144,2 @@
+@@ -139,0 +144,2 @@ func filter(findings []report.Finding, redact uint) []report.Finding {
 +		meter.Check()
 +		meter.Allocate(2048 + int64(len(f.RuleID))*4 + int64(len(f.Match)+len(f.Line)+len(f.Secret))*4)
-@@ -142,0 +149,2 @@
+@@ -143 +149,4 @@ func filter(findings []report.Finding, redact uint) []report.Finding {
+-				if f.StartLine == fPrime.StartLine &&
 +				meter.Work(int64(len(fPrime.Secret)+len(f.Secret)) + 1)
 +				meter.Allocate(int64(len(fPrime.RuleID)) * 4)
++				if f.SecretStart < f.SecretEnd &&
++					fPrime.SecretStart <= f.SecretStart && f.SecretEnd <= fPrime.SecretEnd &&
+diff --git a/report/finding.go b/report/finding.go
+index 55ad911..2072e90 100644
+--- a/report/finding.go
++++ b/report/finding.go
+@@ -30,0 +31,4 @@ type Finding struct {
++	// Half-open byte interval covering the capture in the original fragment.
++	SecretStart int `json:"-"`
++	SecretEnd   int `json:"-"`
++

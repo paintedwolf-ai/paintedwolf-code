@@ -2,38 +2,16 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type APIRequestContext } from "@playwright/test";
-import type { CheckpointListResponse, SessionTranscriptPage, SourceWalkResponse, ToolResult } from "../../src/api/types.ts";
+import type { SessionTranscriptPage, SourceWalkResponse } from "../../src/api/types.ts";
 import {
   apiJson, apiPostPrompt, bootstrapActiveProject, e2eTempDir, e2eUniqueLabel,
   liveChatStage, settledChatSessionId, waitForChatComposerReady, webE2e,
 } from "../helpers.ts";
+import { settleOutsideCommand } from "./settle-outside-command.ts";
 import { manualHarnessTools } from "../manual-harness-tools.ts";
 
 function quotePath(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-/** Settles one manual command, answering each of its approval cards with the recommended option. */
-async function settle(request: APIRequestContext, sessionId: string, callId: string): Promise<ToolResult> {
-  const approved = new Set<string>();
-  let result: ToolResult | undefined;
-  await expect.poll(async () => {
-    const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
-    result = transcript.messages.find((message) => message.tool_result?.tool_call_id === callId)?.tool_result;
-    if (result) return true;
-    const pending = await apiJson<CheckpointListResponse>(request, "GET", `/v1/sessions/${sessionId}/checkpoints?kind=tool_approval`);
-    for (const checkpoint of pending.checkpoints) {
-      const plan = checkpoint.tool_approval?.plan;
-      if (checkpoint.status !== "pending" || approved.has(checkpoint.id) || checkpoint.tool_approval?.tool_call_id !== callId || !plan?.recommended_option_id) continue;
-      await apiJson(request, "POST", `/v1/sessions/${sessionId}/checkpoints/${checkpoint.id}`, {
-        kind: "tool_approval", action: "approve", option_id: plan.recommended_option_id,
-      });
-      approved.add(checkpoint.id);
-    }
-    return false;
-  }, { timeout: 60_000 }).toBe(true);
-  expect(result?.outcome, result?.content).toBe("completed");
-  return result!;
 }
 
 async function manualSession(page: Parameters<typeof bootstrapActiveProject>[0], request: APIRequestContext, label: string, prompt: string) {
@@ -62,19 +40,19 @@ webE2e("home and shared temp redirects reach Files and Review", async ({ page, r
         command: `printf 'first\\n' > ${quotePath(home)} && cat -n ${quotePath(home)}`,
         capability_request: { write_root: home },
       });
-      const written = await settle(request, sessionId, write);
+      const written = await settleOutsideCommand(request, sessionId, write);
       expect(readFileSync(home, "utf8")).toBe("first\n");
       expect(written.content).toContain("first");
       const temp = await driver.invoke("command", {
         command: `printf 'second\\n' > ${quotePath(shared)} && cat ${quotePath(shared)}`,
       });
-      const tempWritten = await settle(request, sessionId, temp);
+      const tempWritten = await settleOutsideCommand(request, sessionId, temp);
       expect(tempWritten.content).toContain("second");
       if (process.env.LYCAON_E2E_DOCKER_STACK !== "1") {
         expect(readFileSync(shared, "utf8")).toBe("second\n");
       }
-      await settle(request, sessionId, await driver.invoke("command", { command: `rm ${quotePath(shared)}` }));
-      const afterRm = await settle(request, sessionId, await driver.invoke("command", {
+      await settleOutsideCommand(request, sessionId, await driver.invoke("command", { command: `rm ${quotePath(shared)}` }));
+      const afterRm = await settleOutsideCommand(request, sessionId, await driver.invoke("command", {
         command: `cat ${quotePath(shared)}`,
       }));
       expect(afterRm.content).toContain("No such file or directory");
@@ -121,7 +99,7 @@ webE2e("@scratch work is one editable location without program temp", async ({ p
     const write = await driver.invoke("command", {
       command: "printf 'draft\\n' > \"$scratch\"/draft.md && external -- sh -c 'for i in 1 2 3; do : > \"$TMPDIR/junk$i\"; done'",
     });
-    await settle(request, sessionId, write);
+    await settleOutsideCommand(request, sessionId, write);
     const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
     const location = transcript.messages.find((message) => message.tool_result?.tool_call_id === write)?.source_context?.locations
       ?.find((entry) => entry.path.endsWith("/draft.md"));

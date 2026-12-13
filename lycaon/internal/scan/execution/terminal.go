@@ -14,8 +14,8 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func (r *Runner) cancel(ctx context.Context, job *api.CodeScan, reason string) {
@@ -47,7 +47,7 @@ func (r *Runner) markCompleteWithAuthority(ctx context.Context, job *api.CodeSca
 	}
 	spillCap := r.ResultSpillBytes
 	if spillCap <= 0 {
-		raw, err := surveyjson.Marshal(result)
+		raw, err := literaljson.Marshal(result)
 		if err != nil {
 			return false, err
 		}
@@ -55,7 +55,7 @@ func (r *Runner) markCompleteWithAuthority(ctx context.Context, job *api.CodeSca
 	}
 	evidenceRoot := r.hostDataDir(ctx, job)
 	if evidenceRoot == "" {
-		raw, err := surveyjson.Marshal(result)
+		raw, err := literaljson.Marshal(result)
 		if err != nil {
 			return false, err
 		}

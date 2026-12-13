@@ -48,19 +48,8 @@ const (
 type FloorGrant string
 
 const (
-	// GrantContainingDirectory asks for the directory that holds the path.
-	GrantContainingDirectory FloorGrant = "containing_directory"
 	// GrantExactPath asks for the path itself.
 	GrantExactPath FloorGrant = "exact_path"
-	// GrantRepositoryTree asks for the nearest enclosing repository work tree,
-	// never the home directory or a top-level directory, and otherwise for the
-	// containing directory, so a build writing across one checkout takes one
-	// approval.
-	GrantRepositoryTree FloorGrant = "repository_tree"
-	// GrantLoaderTree asks for the path when its directory exists, and
-	// otherwise for the nearest existing directory of the tree holding it, so
-	// creating a whole skill or workflow takes one approval.
-	GrantLoaderTree FloorGrant = "loader_tree"
 )
 
 // FloorRecovery is the declared route from a floor deny to an ask. A layer
@@ -77,14 +66,8 @@ func (r FloorRecovery) Terminal() bool { return r.Capability == "" }
 // Recovery returns the route from this layer's deny to an ask.
 func (l FloorLayer) Recovery() FloorRecovery {
 	switch l {
-	case FloorOutsideWriteRoots:
-		return FloorRecovery{Capability: "write_root", Grant: GrantContainingDirectory}
-	case FloorBaseline:
-		return FloorRecovery{Capability: "write_root", Grant: GrantContainingDirectory}
-	case FloorProtected:
+	case FloorOutsideWriteRoots, FloorBaseline, FloorProtected, FloorAgentPolicy:
 		return FloorRecovery{Capability: "write_root", Grant: GrantExactPath}
-	case FloorAgentPolicy:
-		return FloorRecovery{Capability: "write_root", Grant: GrantLoaderTree}
 	case FloorReadConfigured, FloorReadKeyMaterial:
 		return FloorRecovery{Capability: "read_path", Grant: GrantExactPath}
 	case FloorReadCredentialStore:
@@ -94,18 +77,9 @@ func (l FloorLayer) Recovery() FloorRecovery {
 	}
 }
 
-// GrantPath is the path a recovery names for a denied path below roots.
-func (r FloorRecovery) GrantPath(path string, roots ...string) string {
-	switch r.Grant {
-	case GrantContainingDirectory:
-		return filepath.Dir(path)
-	case GrantRepositoryTree:
-		return repositoryTreeGrant(path)
-	case GrantLoaderTree:
-		return loaderTreeGrant(path, roots)
-	default:
-		return path
-	}
+// GrantPath is the path a recovery names for a denied path (D22: the refused path itself).
+func (r FloorRecovery) GrantPath(path string, _ ...string) string {
+	return path
 }
 
 // FloorVerdict is the applied boundary's answer for one path.

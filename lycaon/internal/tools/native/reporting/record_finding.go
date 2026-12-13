@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // findingAgentCoordinator is the default author for a coordinator-authored finding.
@@ -76,7 +76,7 @@ func FindingsHandler(gates RecordFindingGates, store findings.Store, scopeKey Fi
 			findings.NotifyAppendObservers(ctx, findings.AppendEvent{SessionID: rootSession})
 		}
 
-		raw, _ := surveyjson.Marshal(map[string]any{"status": status, "kind": "note"})
+		raw, _ := literaljson.Marshal(map[string]any{"status": status, "kind": "note"})
 		return string(raw), nil
 	}
 }

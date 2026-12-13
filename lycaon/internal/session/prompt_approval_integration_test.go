@@ -127,7 +127,7 @@ func TestPromptAskWriteApproveRunsTool(t *testing.T) {
 		done <- err
 	}()
 
-	var decisionID string
+	var decisionID, onceID string
 	testutil.WaitFor(t, "the approval is pending", func() bool {
 		select {
 		case err := <-done:
@@ -135,13 +135,21 @@ func TestPromptAskWriteApproveRunsTool(t *testing.T) {
 		default:
 		}
 		pending, err := hitlMgr.ListPending(ctx, sess.ID, nil)
-		if err == nil && len(pending) == 1 {
+		if err == nil && len(pending) == 1 && pending[0].ToolApproval != nil {
 			decisionID = pending[0].ID
+			for _, option := range pending[0].ToolApproval.Plan.Options {
+				if option.Kind == api.ApprovalOptionKind(hitl.ApprovalOptionCurrentAction) {
+					onceID = option.ID
+				}
+			}
 			return true
 		}
 		return false
 	})
-	if _, err := hitlMgr.Authority.ResolveApprovalOption(promptApprovalDecider(ctx, t, sqlDB), sess.ID, decisionID, "approve_current_action"); err != nil {
+	if onceID == "" {
+		t.Fatal("the pending approval offers no single-action option")
+	}
+	if _, err := hitlMgr.Authority.ResolveApprovalOption(promptApprovalDecider(ctx, t, sqlDB), sess.ID, decisionID, onceID); err != nil {
 		testutil.FailErr(t, "hitlMgr.ResolveApprovalOption failed", err)
 	}
 	if err := <-done; err != nil {

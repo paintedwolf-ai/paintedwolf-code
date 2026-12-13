@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,7 +29,7 @@ func ContractToolRuntime(t *testing.T) *toolhost.Runtime {
 	t.Helper()
 	root := contractcheck.RepoRoot(t)
 	configRoot := filepath.Join(root, "lycaon")
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: contractcheck.StockCatalog(t)})
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: extpackstest.StockCatalog(t)})
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
@@ -44,7 +45,7 @@ func ContractToolRuntime(t *testing.T) *toolhost.Runtime {
 
 func applyStockToolSchemas(t *testing.T, rt *toolhost.Runtime) {
 	t.Helper()
-	schemas, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	schemas, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "LoadEffectiveToolSchemas", err)
 	rt.Executor.Metadata.SetToolSchemas(schemas)
 }

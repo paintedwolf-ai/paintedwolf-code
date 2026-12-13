@@ -199,6 +199,17 @@ func manualHarnessRequest(s *Server, method, path, body string, authorized bool)
 	return response
 }
 
+// encodesAlike compares wire values by their encoding: a nil required array or
+// map encodes empty and decodes as empty.
+func encodesAlike(t *testing.T, got, want any) bool {
+	t.Helper()
+	gotJSON, err := json.Marshal(got)
+	testutil.FailErr(t, "encode received value", err)
+	wantJSON, err := json.Marshal(want)
+	testutil.FailErr(t, "encode sent value", err)
+	return bytes.Equal(gotJSON, wantJSON)
+}
+
 func TestHarnessManualRoutesProtectAndPreservePendingRequest(t *testing.T) {
 	server, provider := manualHarnessServer(t)
 	calls := []wire.ToolCall{{ID: "call-1", Name: "inspect"}}
@@ -229,10 +240,10 @@ func TestHarnessManualRoutesProtectAndPreservePendingRequest(t *testing.T) {
 	response := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=%20session-1%20&wait=1", "", true)
 	var dto harnessPendingDTO
 	testutil.FailErr(t, "decode pending response", json.Unmarshal(response.Body.Bytes(), &dto))
-	if response.Code != http.StatusOK || !dto.Pending || dto.ID != pending.ID || dto.SessionID != "session-1" || dto.Model != "fixture-model" || !reflect.DeepEqual(dto.Tools, []string{"inspect"}) || len(dto.Messages) != 1 || dto.Messages[0].Content != messages[0].Content || dto.Messages[0].Role != "assistant" || !reflect.DeepEqual(dto.Messages[0].ToolCalls, calls) {
+	if response.Code != http.StatusOK || !dto.Pending || dto.ID != pending.ID || dto.SessionID != "session-1" || dto.Model != "fixture-model" || !reflect.DeepEqual(dto.Tools, []string{"inspect"}) || len(dto.Messages) != 1 || dto.Messages[0].Content != messages[0].Content || dto.Messages[0].Role != "assistant" || !encodesAlike(t, dto.Messages[0].ToolCalls, calls) {
 		t.Fatalf("pending request lost provider facts: status=%d dto=%+v", response.Code, dto)
 	}
-	if !reflect.DeepEqual(dto.Messages, messages) || len(dto.ToolSchemas) != 1 || dto.ToolSchemas[0].Name != "inspect" || dto.ToolSchemas[0].Description != "Inspect a path" || !reflect.DeepEqual(dto.ToolSchemas[0].Schema, schema) {
+	if !encodesAlike(t, dto.Messages, messages) || len(dto.ToolSchemas) != 1 || dto.ToolSchemas[0].Name != "inspect" || dto.ToolSchemas[0].Description != "Inspect a path" || !reflect.DeepEqual(dto.ToolSchemas[0].Schema, schema) {
 		t.Fatalf("pending request lost model-visible results or schemas: %+v", dto)
 	}
 	absent := manualHarnessRequest(server, http.MethodGet, "/harness/llm/pending?session_id=other", "", true)

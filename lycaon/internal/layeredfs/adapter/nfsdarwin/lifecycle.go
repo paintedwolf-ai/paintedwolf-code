@@ -75,7 +75,7 @@ func (a *Adapter) BindPrivateGit(
 		return privategit.MountedViewBinding{
 			ViewID: viewID, WorkerID: workerID, RootID: rootID,
 			TrunkDir: mount.grant.SourcePath, MountPath: mount.mountPath,
-			AdapterID: string(adapter.AdapterNFSDarwin), Core: st.core,
+			Mounted: a.Facts().PreparationKind == adapter.PreparationMounted, Core: st.core,
 			MountID: mount.facts.MountID, ConnectionID: mount.facts.ConnectionID,
 			Active:   a.IsViewActive(viewID),
 			IsActive: func() bool { return a.IsViewActive(viewID) },

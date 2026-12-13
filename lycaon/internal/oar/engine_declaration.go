@@ -70,6 +70,8 @@ type EngineDeclaration struct {
 
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
+
+	bindings *BindingSet
 }
 
 // AnchorProfileMap is the published anchor profile map
@@ -84,9 +86,10 @@ type AnchorProfileMap struct {
 // HostFactDecl is one host-tier observation, published under this host's
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
-	Name        string `yaml:"name" json:"name"`
-	Type        string `yaml:"type" json:"type"`
-	Observation string `yaml:"observation,omitempty" json:"observation,omitempty"`
+	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	Name         string `yaml:"name" json:"name"`
+	Type         string `yaml:"type" json:"type"`
+	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
 }
 
 // ParseEngineDeclaration decodes and validates a declaration, including that
@@ -154,7 +157,14 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 		return nil, err
 	}
 	facts := make(map[string]string, len(d.HostFacts))
+	details := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.ReviewDetail != "" {
+			if details[f.ReviewDetail] {
+				return nil, fmt.Errorf("duplicate review detail %q", f.ReviewDetail)
+			}
+			details[f.ReviewDetail] = true
+		}
 		if _, dup := facts[f.Name]; dup {
 			return nil, fmt.Errorf("[OAR-FACT-19] host fact %s is declared twice", f.Name)
 		}
@@ -316,6 +326,9 @@ func installDeclarationRaw(schemaDir string, raw []byte) error {
 		return err
 	}
 	if err := d.requireHostAdapters(); err != nil {
+		return err
+	}
+	if err := d.requireHostBindings(); err != nil {
 		return err
 	}
 	InstallEngineDeclaration(d)

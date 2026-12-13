@@ -187,11 +187,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .progress-strip--update,
-  .progress-strip__summary {
-    transition: none;
-  }
-
   .progress-strip--update > .progress-strip__summary * {
     animation: none;
   }
@@ -388,11 +383,6 @@
   opacity: 0;
   transform: translateX(-8px);
   pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .progress-strip__item {
-    transition: none;
-  }
 }
 
 .progress-strip__glyph {

@@ -47,4 +47,37 @@ describe("editor identity", () => {
       preview: true,
     }).id).toBe("worker-draft");
   });
+
+  it("distinguishes live worker workspace files from Review worker drafts", () => {
+    const liveWorker = resolveEditorIdentity({
+      ...base,
+      workerWorkspace: true,
+      workerLabel: "Audit imports",
+      writable: false,
+      editable: false,
+    });
+    expect(liveWorker.id).toBe("worker-workspace");
+    expect(liveWorker.label).toBe("Audit imports · read-only");
+    expect(liveWorker.readOnly).toBe(true);
+    expect(editorStateAction(liveWorker)).toBeNull();
+
+    const fallbackWorker = resolveEditorIdentity({
+      ...base,
+      workerWorkspace: true,
+      writable: false,
+      editable: false,
+    });
+    expect(fallbackWorker.id).toBe("worker-workspace");
+    expect(fallbackWorker.label).toBe("Worker · read-only");
+
+    const reviewDraft = resolveEditorIdentity({
+      ...base,
+      workerDraft: true,
+      writable: false,
+      editable: false,
+    });
+    expect(reviewDraft.id).toBe("worker-draft");
+    expect(reviewDraft.label).toBe("Worker draft");
+    expect(editorStateAction(reviewDraft)?.label).toBe("Open current file");
+  });
 });

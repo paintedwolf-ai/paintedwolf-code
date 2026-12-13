@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"strings"
 	"testing"
 
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -103,7 +102,7 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "do B") {
+	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || resolver.appended[0].WorkflowFeedback == nil || resolver.appended[0].WorkflowFeedback.Answer != "do B" {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 	if _, ok, err := decisions.Get(context.Background(), "child-1"); err != nil || ok {
@@ -196,27 +195,34 @@ func TestAnswerDecisionOpenQuestionTakesFreeText(t *testing.T) {
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "2" || len(resolver.appended) != 1 || !strings.HasPrefix(resolver.appended[0].Content, DecisionAnswerCoordinator+": 2\n") {
+	if out.Option != "2" || len(resolver.appended) != 1 || !answeredWith(resolver.appended[0], "2", api.FeedbackResponseText, DecisionResolvedByCoordinator) {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 }
 
 // A decision answer is read back only from a row its kind declares; the same
-// text in any other row is not an answer.
+// payload in any other row is not an answer.
 func TestDecisionAnswerIsReadOnlyFromItsDeclaredRow(t *testing.T) {
-	for _, by := range []string{"coordinator", "user"} {
-		written := DecisionAnswerMessage("first option", by)
+	req := api.WorkerDecisionRequest{Question: "Which option?", Options: []string{"first option", "second option"}}
+	for _, by := range []string{DecisionResolvedByCoordinator, DecisionResolvedByUser} {
+		written := DecisionAnswerMessage(req, "first option", by)
 		for _, kind := range append(api.AllMessageKindValues(), "") {
 			row := written
 			row.Kind = kind
-			option, resolvedBy, ok := DecisionAnswerFromMessage(row)
+			feedback, ok := DecisionAnswerFromMessage(row)
 			want := kind == api.MessageKindWorkerDecisionAnswer
 			if ok != want {
 				t.Errorf("resolved by %s, kind %q: read as answer %v, want %v", by, kind, ok, want)
 			}
-			if want && (option != "first option" || resolvedBy != by) {
-				t.Errorf("resolved by %s: read %q by %q", by, option, resolvedBy)
+			if want && (feedback.Answer != "first option" || feedback.ResolvedBy != by) {
+				t.Errorf("resolved by %s: read %q by %q", by, feedback.Answer, feedback.ResolvedBy)
 			}
 		}
 	}
+}
+
+// answeredWith reports whether a resume row is a typed decision answer.
+func answeredWith(message api.Message, answer string, responseType api.FeedbackResponseType, resolvedBy string) bool {
+	feedback, ok := DecisionAnswerFromMessage(message)
+	return ok && feedback.Answer == answer && feedback.ResponseType == responseType && feedback.ResolvedBy == resolvedBy
 }

@@ -4,9 +4,11 @@ Files in a Go package's tree, CI tooling, and documentation prose are narrowed.
 Generated contracts, configuration, dependencies, build inputs, and unknown paths
 widen the gate. Test imports participate in reverse reachability; repository contracts
 and smoke tests run unconditionally. The machinery's Go tests run when what they import
-changes or when CI tooling changes.
+changes or when CI tooling changes. The change areas paths select, and the machinery tests,
+are declared in the verification plan's `impact` section.
 """
 
+from fnmatch import fnmatchcase
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ import re
 import subprocess
 
 from ci_policy.native_impact import dependencies as native_dependencies
+from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 SHARED = (".github/", "scripts/", "dependencies/", "schemas/", "docs/openapi", "lycaon/vulndb",
@@ -21,8 +24,6 @@ SHARED = (".github/", "scripts/", "dependencies/", "schemas/", "docs/openapi", "
           "lycaon/config/gitengine/", "lycaon/config/runtime/scanners/bundled-manifest.yaml")
 # CI's own logic and tests: no product test reads them, and the runner lane and machinery tests check them.
 TOOLING = (".github/workflows/", "scripts/ci_policy/", "scripts/verification_tests/")
-# Go tests of the verification and release machinery: they execute its scripts and read its workflows.
-MACHINERY = ("lycaon/test/contract/runner", "lycaon/test/contract/hosted", "lycaon/test/contract/release")
 # These decide how the lanes themselves run, so a change must exercise every lane.
 TOOLING_EXCEPTIONS = {".github/workflows/ci.yml", ".github/workflows/verification.yml",
                       "scripts/ci_policy/hosted_execution.py", "scripts/ci_policy/hosted_plan.py"}
@@ -30,24 +31,12 @@ TOOLING_EXCEPTIONS = {".github/workflows/ci.yml", ".github/workflows/verificatio
 # CHANGELOG.md is not among them: Den embeds it.
 PROSE = {"AGENTS.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "README.md", "REPORTING.md", "SECURITY.md",
          "lycaon/AGENTS.md", "lycaon-den/AGENTS.md"}
-# What the script suites read: their own sources, the workflows and actions, packaging, and the task runner.
-SCRIPT_INPUTS = ("scripts/", ".github/", "packaging/")
-SCRIPT_FILES = {"Taskfile.yml", "task"}
 # What the Den suite builds from: its tree, the wire contract it generates types from, the host
 # configuration its tests read, the changelog it embeds, and its runtime pins.
 FRONTEND_INPUTS = ("lycaon-den/", "docs/openapi/", "lycaon/config/")
 FRONTEND_FILES = {"CHANGELOG.md", ".bun-version", ".node-version"}
 # Den's own suites outside its source: the browser journeys and their fixtures.
 DEN_TESTS = "lycaon-den/e2e/"
-# What the vulnerability scan and the third-party notices read: the dependency graphs, the vulnerability
-# database and its allowlist, the bundled-binary licensing catalog, and the scripts themselves.
-DEPENDENCY_NAMES = {"go.mod", "go.sum", "Cargo.lock", "bun.lock", "package.json"}
-DEPENDENCY_INPUTS = ("lycaon/vulndb", "lycaon/govulncheck-allowlist.yaml", "licensing/",
-                     "lycaon/config/runtime/scanners/bundled-manifest.yaml", "scripts/lint-vuln.sh",
-                     "scripts/govulncheck-gate.py", "scripts/licenses-")
-# Packages whose allocation and byte budgets and scale tests the command-scale lane runs.
-COMMAND_SCALE_SOURCES = ("lycaon/internal/tools/native/command/", "lycaon/internal/toolhost/",
-                         "lycaon/internal/tools/native/jq/")
 # The race lane's package exclusions: the database's race run takes about 40 minutes, so it stays nightly.
 RACE_EXCLUDED = {"./internal/db"}
 
@@ -91,7 +80,30 @@ def prose(path):
 
 
 def machinery(directory):
-    return directory in MACHINERY or directory.startswith(tuple(root + "/" for root in MACHINERY))
+    """Go tests of the verification and release machinery: they execute its scripts and read its workflows."""
+    roots = catalog()["impact"]["machinery"]
+    return directory in roots or directory.startswith(tuple(root + "/" for root in roots))
+
+
+def declared_areas():
+    """Each change area the plan selects by path, as its input globs. An area declaring `lane_arguments` is
+    reached through the Go packages that the lanes naming it run."""
+    plan = catalog()
+    return {name: area.get("paths") or [f"lycaon/{package.removeprefix('./')}/*" for lane in plan["ci"].values()
+                                        if name in lane.get("changes", []) for package in lane.get("arguments", [])]
+            for name, area in plan["impact"]["areas"].items()}
+
+
+def paths_only_areas():
+    """Areas a broad change reaches only through their own paths: the plan's declared ones and changed Go code."""
+    return {name for name, area in catalog()["impact"]["areas"].items() if area.get("reached_only_by_paths")} | {
+        "go-code"}
+
+
+def matched_areas(paths, names=None):
+    """The declared areas (or only `names` of them) whose input globs match a path."""
+    return {name for name, globs in declared_areas().items() if names is None or name in names
+            if any(fnmatchcase(path, pattern) for path in paths for pattern in globs)}
 
 
 def tooling(path):
@@ -99,7 +111,8 @@ def tooling(path):
 
 
 def script_change(paths):
-    return any(path.startswith(SCRIPT_INPUTS) or path in SCRIPT_FILES for path in paths)
+    """Whether a change reaches what the script suites read."""
+    return bool(matched_areas(paths, {"scripts"}))
 
 
 def frontend_change(paths):
@@ -132,7 +145,7 @@ def broad_scope(paths):
             continue
         ordinary = (module_tree(path)
                     or path.startswith("lycaon-den/src/") and path.endswith((".ts", ".tsx", ".css"))
-                    or path.startswith(DEN_TESTS) and Path(path).name not in DEPENDENCY_NAMES
+                    or path.startswith(DEN_TESTS) and not matched_areas([path], {"dependencies"})
                     or prose(path) or native_dependencies(path) is not None)
         if path.startswith(SHARED) or not ordinary:
             reasons.append(path)
@@ -166,12 +179,13 @@ def selected_lanes(scope, lanes):
 def change_areas(scope):
     """The change areas, as lanes declare them in `changes`, that a scope touches. A broad change
     touches every area but those its paths must reach: the scripts, the dependencies, and changed Go code."""
-    from ci_policy.hosted_plan import AREAS
+    from ci_policy.hosted_plan import areas as declared
+    every = declared()
     if scope["full"]:
         paths = scope.get("paths", [])
         if not paths:
-            return set(AREAS)
-        return AREAS - {"scripts", "dependencies", "go-code"} | path_areas(paths)
+            return every
+        return every - paths_only_areas() | path_areas(paths)
     paths = [path for path in scope["paths"] if not prose(path) and not tooling(path)]
     native = [native_dependencies(path) for path in paths if native_dependencies(path) is not None]
     ordinary = [path for path in paths if native_dependencies(path) is None]
@@ -184,33 +198,15 @@ def change_areas(scope):
             areas.add("den-tests")
         elif not path.startswith("lycaon/"):
             areas.add("den")
-    if any(p.startswith("lycaon/internal/llm/providers/nativegen/") for p in paths):
-        areas.add("nativegen-macos")
-    # Seccomp filters, syscall numbers and argument layouts differ by architecture.
-    if any(confinement_source(p) for p in paths):
-        areas.add("confinement")
-    # The live differential compares the command language with the reference userlands.
-    if any(command_language_source(p) for p in paths):
-        areas.add("command-language")
-    if any(p.startswith(COMMAND_SCALE_SOURCES) for p in paths):
-        areas.add("command-scale")
-    return areas | path_areas(scope["paths"])
+    return areas | matched_areas(paths) | path_areas(scope["paths"])
 
 
 def path_areas(paths):
     """Areas only particular paths reach, however broad the change."""
-    areas = set()
-    if script_change(paths):
-        areas.add("scripts")
-    if any(dependency_input(path) for path in paths):
-        areas.add("dependencies")
+    areas = matched_areas(paths, paths_only_areas())
     if changed_packages({"paths": paths}):
         areas.add("go-code")
     return areas
-
-
-def dependency_input(path):
-    return Path(path).name in DEPENDENCY_NAMES or path.startswith(DEPENDENCY_INPUTS)
 
 
 def package_directory(path):
@@ -225,7 +221,6 @@ def changed_packages(scope):
     packages = {"./" + directory.relative_to("lycaon").as_posix() for directory in directories
                 if directory != Path("lycaon") and any((ROOT / directory).glob("*.go"))}
     # The race recipe never runs its excluded packages, so they cannot select the lane either.
-    from verification_plan import catalog
     exclude = catalog()["go"]["test:race"].get("exclude")
     return sorted(package for package in packages - RACE_EXCLUDED
                   if not exclude or not re.search(exclude, package))
@@ -246,29 +241,6 @@ def buildable(packages, tags, goos=None):
     found = {"./" + Path(record["Dir"]).relative_to(ROOT / "lycaon").as_posix() for record in json_stream(result.stdout)
              if record.get("GoFiles") or record.get("TestGoFiles") or record.get("XTestGoFiles")}
     return [package for package in packages if package in found]
-
-
-def confinement_source(path):
-    """The sandbox, its helper and sandbox marks, and the command supervisor's Linux process handling."""
-    if path.startswith(("lycaon/internal/confine/", "lycaon/internal/sandboxmark/")):
-        return True
-    name = path.removeprefix("lycaon/internal/exec/")
-    return name != path and "/" not in name and (name.startswith("supervisor") or "_linux" in name)
-
-
-COMMAND_LANGUAGE_SOURCES = (
-    "lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/",
-    "lycaon/internal/commandsurface/",
-    "lycaon/internal/commandprogram/",
-    "lycaon/internal/tools/native/",
-    "lycaon/test/commandconformance/",
-    "lycaon/test/wiring/conformance/",
-)
-
-
-def command_language_source(path):
-    """The command catalog, its parser and evaluator, its native utilities, and the conformance corpus."""
-    return path.startswith(COMMAND_LANGUAGE_SOURCES)
 
 
 def reverse_closure(graph, seeds):

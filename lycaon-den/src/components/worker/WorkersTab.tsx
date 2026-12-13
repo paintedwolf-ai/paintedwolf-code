@@ -5,8 +5,8 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import {
   canCancelWorker,
   findSessionWorker,
+  workerJobRef,
   sessionWorkerRows,
-  workerAgentLabel,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerRowTitleDisambiguated,
@@ -42,7 +42,7 @@ export function WorkersTab(props: Props) {
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
   const busyWorkerId = () => props.busyWorkerId?.() ?? null;
   const resolvedSelectedId = () =>
-    findSessionWorker(props.workers, props.selectedId)?.id ?? props.selectedId;
+    findSessionWorker(props.workers, workerJobRef(props.selectedId))?.id ?? props.selectedId;
   const [ackId, setAckId] = createSignal<string | null>(null);
   let ackTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -59,10 +59,6 @@ export function WorkersTab(props: Props) {
   onCleanup(() => {
     if (ackTimer) clearTimeout(ackTimer);
   });
-
-  /** The list row is a snapshot; the chips read the live roster entry. */
-  const liveRow = (row: WorkerTask) =>
-    props.workers.find((candidate) => candidate.id === row.id) ?? row;
 
   const rowStateDetail = (live: WorkerTask) => {
     const bw = boardWorkerForTask(props.board, live);
@@ -90,33 +86,33 @@ export function WorkersTab(props: Props) {
         }
       >
         <Scrollport class="den-workers-tab-list" contentAs="ul" contentClass="den-workers-tab-list__content">
-          <For each={rows()}>
-            {(worker) => {
-              const live = () => liveRow(worker);
+          <For each={rows()} keyed={(job) => job.id}>
+            {(live) => {
               const bw = () => boardWorkerForTask(props.board, live());
               const disposition = () => workerDispositionPresentation(live(), bw());
               const unread = () => workerUnreadPresentation(bw());
               return (
                 <li
                   class={["den-workers-tab-row", {
-                    "den-workers-tab-row--ack": ackId() === worker.id,
-                    "den-workers-tab-row--approval": pendingApprovals().has(worker.id),
+                    "den-workers-tab-row--ack": ackId() === live().id,
+                    "den-workers-tab-row--approval": pendingApprovals().has(live().id),
                   }]}
                   data-testid="workers-tab-row"
+                  data-job-id={live().id}
                 >
                   <button
                     type="button"
                     class="den-workers-tab-select"
-                    aria-pressed={resolvedSelectedId() === worker.id ? "true" : "false"}
-                    onClick={() => selectWorker(worker.id)}
+                    aria-pressed={resolvedSelectedId() === live().id ? "true" : "false"}
+                    onClick={() => selectWorker(live().id)}
                   >
                     <span class="den-workers-tab-agent">
                       {workerRowAgentHeading(live())}
                     </span>
                     <span class="den-workers-tab-title">
-                      {workerRowTitleDisambiguated(worker, props.workers)}
+                      {workerRowTitleDisambiguated(live(), props.workers)}
                     </span>
-                    <Show when={pendingApprovals().has(worker.id)}>
+                    <Show when={pendingApprovals().has(live().id)}>
                       <span
                         class="den-workers-tab-approval"
                         data-testid="workers-tab-approval"
@@ -127,7 +123,7 @@ export function WorkersTab(props: Props) {
                     <Show when={workerDependencyLabel(live())}>
                       {(label) => <span class="den-workers-tab-approval">{label()}</span>}
                     </Show>
-                    <Show when={!pendingApprovals().has(worker.id) && rowStateDetail(live())}>
+                    <Show when={!pendingApprovals().has(live().id) && rowStateDetail(live())}>
                       {(detail) => (
                         <span
                           class="den-workers-tab-approval"
@@ -162,18 +158,18 @@ export function WorkersTab(props: Props) {
                     <WorkerTurnsChip worker={live} />
                     <WorkerToolCallsChip worker={live} />
                   </button>
-                  <Show when={canCancelWorker(worker)}>
+                  <Show when={canCancelWorker(live())}>
                     <button
                       type="button"
                       class={["den-workers-tab-cancel", {
-                        "den-workers-tab-cancel--busy": busyWorkerId() === worker.id,
+                        "den-workers-tab-cancel--busy": busyWorkerId() === live().id,
                       }]}
-                      disabled={busyWorkerId() === worker.id}
-                      aria-label={`Cancel ${workerAgentLabel(worker)} worker`}
-                      data-testid={`workers-tab-cancel-${worker.id}`}
-                      onClick={() => props.onCancel(worker.id)}
+                      disabled={busyWorkerId() === live().id}
+                      aria-label={`Cancel ${live().label} worker`}
+                      data-testid={`workers-tab-cancel-${live().id}`}
+                      onClick={() => props.onCancel(live().id)}
                     >
-                      {busyWorkerId() === worker.id ? "Cancelling…" : "Cancel"}
+                      {busyWorkerId() === live().id ? "Cancelling…" : "Cancel"}
                     </button>
                   </Show>
                 </li>

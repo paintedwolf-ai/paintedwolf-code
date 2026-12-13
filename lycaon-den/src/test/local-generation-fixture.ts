@@ -10,7 +10,7 @@ export function includedProvider(status: LocalGenerationStatus = {
   state: "ready", recovery_action: "none", context_tokens: 16384, revision: "fixture-v1",
 }): ProviderMeta {
   return {
-    id: "nativegen", kind: "nativegen", label: "Painted Wolf Code (included)",
+    id: "nativegen", kind: "nativegen", label: "Painted Wolf Code (local model)",
     base_url: "", endpoint_style: "derived", configured: status.state === "ready",
     ready_to_assign: status.state === "ready", credential_present: false, requires_api_key: false,
     features: { tool_calls: true, thinking: false, prompt_cache: "local_kv" },

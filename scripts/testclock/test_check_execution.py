@@ -9,6 +9,8 @@ from testclock import check
 PYTHON = '''\
 import asyncio, subprocess, threading, time
 from time import monotonic, sleep
+from time import sleep as pause
+from urllib.request import urlopen, urlopen as fetch
 
 
 def test_fixed():
@@ -17,6 +19,7 @@ def test_fixed():
 
 def test_imported_sleep():
     sleep(1)  # flagged: fixed sleep
+    pause(1)  # flagged: aliased sleep
 
 
 async def test_async():
@@ -60,6 +63,15 @@ def test_waits(self, process, thread, future, event):
     process.wait()
     process.wait(timeout=None)
     ",".join(["a"])
+
+
+def test_exchange(url, client, future):
+    with urlopen(url, timeout=5) as response:
+        response.read()
+    fetch(url, timeout=5)
+    client.urlopen(url, timeout=5)  # flagged: unclassified deadline
+    factory().urlopen(url, timeout=5)  # flagged: computed client
+    future.result(timeout=5)  # flagged: deadline
 
 
 def test_expected_expiry(self, process):

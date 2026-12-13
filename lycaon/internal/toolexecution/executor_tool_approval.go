@@ -102,6 +102,13 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if final, ok := hitl.PreparedApprovalAnswer(ctx, &in.Action, in.Plan); ok {
 		return final, nil
 	}
+	if hitl.HasPreparedApprovalAnswers(ctx) && in.Plan == nil {
+		if compiled, ok := e.compileToolApprovalPlanForPrepared(in); ok {
+			if final, matched := hitl.PreparedApprovalAnswer(ctx, &in.Action, compiled); matched {
+				return final, nil
+			}
+		}
+	}
 	if hitl.HasPreparedApprovalAnswers(ctx) {
 		switch in.Payload.(type) {
 		case *hitl.SocketCapability, *hitl.DirectIPCapability:
@@ -202,6 +209,16 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		Payload:            in.Payload,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
+	if hitl.ApprovalPreparing(ctx) && checkpoint.ApprovalPlan == nil {
+		compiled, compileErr := hitl.CompileCheckpointApprovalPlan(checkpoint)
+		if compileErr != nil {
+			if e.approvalCoalesce != nil {
+				e.approvalCoalesce.AbortMint(chat, grantKey)
+			}
+			return nil, compileErr
+		}
+		checkpoint.ApprovalPlan = compiled
+	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
 		if e.approvalCoalesce != nil {
 			e.approvalCoalesce.AbortMint(chat, grantKey)
@@ -238,6 +255,47 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		return final, err
 	}
 	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, resp.CheckpointID)
+}
+
+// compileToolApprovalPlanForPrepared compiles the checkpoint plan for an
+// invocation replaying a previously prepared approval answer.
+func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*hitl.ApprovalPlan, bool) {
+	chat := in.Action.ChatSession()
+	band, code := e.consequenceForToolApproval(in)
+	offers := in.GrantOffers
+	if len(offers) == 0 && !in.SkipGrantOfferAutofill && e.approvalGate != nil {
+		offers = e.approvalGate.GrantOffers(in.Action, &hitl.ApprovalResult{Decision: in.Decision})
+	}
+	checkpoint := hitl.CheckpointRequest{
+		SessionID:          in.Action.Scope.SessionID,
+		Kind:               api.CheckpointKindToolApproval,
+		Type:               hitl.DecisionTypeApprove,
+		Title:              in.Title,
+		ToolCallID:         strings.TrimSpace(in.ToolCallID),
+		ProjectID:          in.ProjectID,
+		ProposedAction:     &in.Action,
+		ApprovalMatches:    in.ApprovalMatches,
+		Explanation:        in.Explanation,
+		GrantOffers:        offers,
+		GrantDelta:         in.GrantDelta,
+		Decision:           in.Decision,
+		Detection:          in.Detection,
+		DetectionEndpoints: append([]authzledger.CapabilityEndpoint(nil), in.DetectionEndpoints...),
+		ConsequenceBand:    band,
+		ConsequenceCode:    code,
+		SocketCapability:   in.SocketCapability,
+		DirectIPCapability: in.DirectIPCapability,
+		AIRationalePending: in.AIRationalePending,
+		ReviewKeys:         in.ReviewKeys,
+		DeclaredEndpoints:  in.DeclaredEndpoints,
+		SecretScreen:       in.SecretScreen,
+		QuietSkipKeys:      e.quietSkipKeys(chat, in),
+	}
+	plan, err := hitl.CompileCheckpointApprovalPlan(checkpoint)
+	if err != nil || plan == nil {
+		return nil, false
+	}
+	return plan, true
 }
 
 // joinOpenCard registers this call on the open card for its subject and waits

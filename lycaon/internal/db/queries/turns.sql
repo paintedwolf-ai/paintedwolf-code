@@ -130,11 +130,7 @@ WHERE id = sqlc.arg(id) AND turn_id = sqlc.arg(turn_id) AND status = 'running';
 UPDATE turns
 SET status = sqlc.arg(status), revision = revision + 1,
     final_output_id = NULLIF(sqlc.arg(final_output_id), ''),
-    result_json = CASE
-      WHEN NULLIF(sqlc.arg(result_json), '') IS NULL AND json_valid(result_json)
-        AND json_type(result_json, '$.portable_replacement') = 'object'
-      THEN json_remove(result_json, '$.portable_recovery_call')
-      ELSE NULLIF(sqlc.arg(result_json), '') END, error = sqlc.arg(error),
+    result_json = NULLIF(sqlc.arg(result_json), ''), error = sqlc.arg(error),
     updated_at = sqlc.arg(updated_at), completed_at = sqlc.arg(completed_at),
     progressed_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id) AND active_attempt_id = sqlc.arg(active_attempt_id) AND status = 'running';
@@ -217,11 +213,11 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
     WHERE message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
     UNION
     SELECT attempt.turn_id
-    FROM session_entries entry
-    JOIN model_outputs output
-      ON entry.resource_kind = 'model_output' AND output.id = entry.resource_id
+    FROM model_outputs output
+    JOIN messages message ON message.id = output.message_id
     JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
-    WHERE entry.session_id = sqlc.arg(target_session_id) AND entry.ord >= sqlc.arg(ord)
+    WHERE output.session_id = sqlc.arg(target_session_id)
+      AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
 );
 
 -- name: GetLatestTurnStatus :one

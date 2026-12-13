@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/db"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -177,7 +178,7 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	}
 	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1)
 	if err := commitStandingTx(e, tx); err != nil {
-		return StandingWatch{}, mapStandingSQLiteErr(err, prepared.Name)
+		return StandingWatch{}, db.UniqueConflict(err)
 	}
 	for altIdx, snap := range initialManifests {
 		e.store.manifests.set(watchID, altIdx, snap)
@@ -248,7 +249,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1)
 	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev)
 	if err := commitStandingTx(e, tx); err != nil {
-		return StandingWatch{}, CancelReceipt{}, mapStandingSQLiteErr(err, prepared.Name)
+		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
 	}
 	retireWatchRuntime(e.store, liveAgent.WatchID)
 	for _, w := range woke {
@@ -623,11 +624,11 @@ func commitStandingUpdate(
 			    allow_unpriced = ?, daily_run_cap = ?, time_zone = ?, interval_anchor = ?,
 			    consecutive_failures = CASE WHEN ? = 1 THEN 0 ELSE consecutive_failures END
 			WHERE watch_id = ?`,
-			prepared.Name, strings.ToLower(prepared.Name), prepared.Prompt, gateStr, newGateBaseline,
+			prepared.Name, foldStandingName(prepared.Name), prepared.Prompt, gateStr, newGateBaseline,
 			prepared.MinGapMinutes, string(targetBytes), prepared.WorkflowID, prepared.ModelID, prepared.RunSpendLimitUSD,
 			boolToInt(prepared.AllowUnpriced), prepared.DailyRunCap, prepared.TimeZone, newAnchor.Format(time.RFC3339Nano),
 			boolToInt(takeover), current.WatchID); err != nil {
-			return mapStandingSQLiteErr(err, prepared.Name)
+			return db.UniqueConflict(err)
 		}
 	} else {
 		if _, err := tx.ExecContext(ctx, `UPDATE standing_watch_settings
@@ -635,13 +636,13 @@ func commitStandingUpdate(
 			    model_id = ?, run_spend_limit_usd = ?, allow_unpriced = ?, daily_run_cap = ?, time_zone = ?,
 			    interval_anchor = ?, consecutive_failures = CASE WHEN ? = 1 THEN 0 ELSE consecutive_failures END
 			WHERE watch_id = ?`,
-			prepared.Name, strings.ToLower(prepared.Name), prepared.Prompt,
+			prepared.Name, foldStandingName(prepared.Name), prepared.Prompt,
 			prepared.MinGapMinutes, string(targetBytes), prepared.WorkflowID, prepared.ModelID, prepared.RunSpendLimitUSD,
 			boolToInt(prepared.AllowUnpriced), prepared.DailyRunCap, prepared.TimeZone, newAnchor.Format(time.RFC3339Nano),
 			boolToInt(takeover), current.WatchID); err != nil {
-			return mapStandingSQLiteErr(err, prepared.Name)
+			return db.UniqueConflict(err)
 		}
 	}
 	publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev)
-	return mapStandingSQLiteErr(commitStandingTx(e, tx), prepared.Name)
+	return db.UniqueConflict(commitStandingTx(e, tx))
 }

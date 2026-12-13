@@ -711,31 +711,6 @@ func TestCoalescePromptInputs(t *testing.T) {
 	}
 }
 
-func TestPromptRidesQueueAcceptsOnlyEditableText(t *testing.T) {
-	tests := []struct {
-		name string
-		in   promptinput.Input
-		want bool
-	}{
-		{name: "text", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next"}, want: true},
-		{name: "blank", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "  "}},
-		{name: "artifact", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ArtifactIDs: []string{"artifact"}}},
-		{name: "content part", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ContentParts: []api.MessageContentPart{{Content: "part"}}}},
-		{name: "tool profile", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ToolProfile: "editor"}},
-		{name: "write root", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", WritePinRootID: "root"}},
-		{name: "write glob", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", WritePinGlobs: []string{"file.go"}}},
-		{name: "host signal", in: promptinput.Input{TurnKind: promptinput.TurnHostSignal, Text: "next", HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostKick}}},
-		{name: "closeout", in: promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next", ProseFinish: true}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := test.in.RidesQueue(); got != test.want {
-				t.Fatalf("promptRidesQueue() = %v, want %v", got, test.want)
-			}
-		})
-	}
-}
-
 func (*queueRoundWorkerQueue) ListPendingOutcomes(context.Context) ([]api.WorkerTask, error) {
 	return nil, nil
 }

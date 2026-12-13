@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // InjectWireSpillPath sets wire_spill_path on the JSON object body while preserving
@@ -30,7 +30,7 @@ func InjectWireSpillPath(content, relPath string) string {
 		obj["wire_spill_paths"] = retained
 	}
 	obj["wire_spill_path"] = relPath
-	out, err := surveyjson.Marshal(obj)
+	out, err := literaljson.Marshal(obj)
 	if err != nil {
 		return content
 	}

@@ -212,13 +212,13 @@ describe("ChatSpanBlocks", () => {
       '[data-workflow-run-id="run-plan"]',
     );
     expect(
-      planSection?.querySelectorAll('[data-testid="task-card"]').length,
+      planSection?.querySelectorAll('[data-testid="activity-group-card"]').length,
     ).toBe(1);
     const ambientSection = container.querySelector(
       '[data-workflow-run-id="run-ambient"]',
     );
     expect(
-      ambientSection?.querySelectorAll('[data-testid="task-card"]').length,
+      ambientSection?.querySelectorAll('[data-testid="activity-group-card"]').length,
     ).toBe(1);
   });
 

@@ -16,6 +16,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// helperLaunch: launches pass through the helper, which applies resource
+// limits and the hangup disposition.
+const helperLaunch = true
+
 var limitResourceIDs = map[string]int{
 	"core": unix.RLIMIT_CORE, "fsize": unix.RLIMIT_FSIZE, "nofile": unix.RLIMIT_NOFILE, "stack": unix.RLIMIT_STACK,
 	"cpu": unix.RLIMIT_CPU, "nproc": unix.RLIMIT_NPROC, "as": unix.RLIMIT_AS,

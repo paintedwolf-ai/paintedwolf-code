@@ -1,20 +1,16 @@
 package tools
 
 import (
-	"time"
-
 	"github.com/lycaon/lycaon/internal/hitl"
 )
 
-// DirectIPCapabilityRuntime holds one-action permits and chat leases.
+// DirectIPCapabilityRuntime holds one-action permits and reads live direct-IP leases.
 type DirectIPCapabilityRuntime interface {
 	IssuePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string)
 	ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string) (bool, error)
 	Authorized(identity hitl.EffectPermitIdentity, actionDigest string) bool
 	// LeaseCovers matches live exact-action authority.
 	LeaseCovers(chatSessionID string, lease hitl.DirectIPLease) bool
-	// GrantChat records an accepted exact-action lease.
-	GrantChat(chatSessionID string, lease hitl.DirectIPLease, grantID, checkpointID string, expiresAt *time.Time) bool
 }
 
 // DirectIPLifecyclePhase is a typed lifecycle moment for one-action direct IP.

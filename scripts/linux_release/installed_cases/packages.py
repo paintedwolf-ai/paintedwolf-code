@@ -9,12 +9,12 @@ import re
 import subprocess
 
 from ..campaign.runtime import bind
-from .package_payload import inspect, name as payload_name
-from .package_native import command, conffiles_command, current_package, operations, owner_commands, purge_operation
+from .native_package.payload import inspect, name as payload_name
+from .native_package.native import command, conffiles_command, current_package, operations, owner_commands, purge_operation
 from .products import require_owned_guest
 from .records import CaseUnavailable, retain
 from .native_workflows import native_lock
-from . import package_development, package_distribution, package_helpers
+from .native_package import development, distribution, helpers
 
 
 def parse_deb_conffiles(output: str) -> set[str]:
@@ -221,12 +221,12 @@ def removal(binding: dict, capability: str, case: str, evidence_root: Path, *,
 
 
 def execute(binding: dict, capability: str, case: str, evidence_root: Path) -> dict:
-    if capability == "installation" and case in package_helpers.CASES:
-        return package_helpers.execute(binding, capability, case, evidence_root)
-    if (capability, case) in package_distribution.CASES:
-        return package_distribution.execute(binding, capability, case, evidence_root)
-    if capability == "development" and case in package_development.CASES:
-        return package_development.execute(binding, capability, case, evidence_root)
+    if capability == "installation" and case in helpers.CASES:
+        return helpers.execute(binding, capability, case, evidence_root)
+    if (capability, case) in distribution.CASES:
+        return distribution.execute(binding, capability, case, evidence_root)
+    if capability == "development" and case in development.CASES:
+        return development.execute(binding, capability, case, evidence_root)
     if (capability, case) == ("installation", "package-ownership-and-removal"):
         require_owned_guest(binding)
         with native_lock():

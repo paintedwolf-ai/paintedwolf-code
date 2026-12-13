@@ -131,6 +131,24 @@ func (e *Capabilities) awaitSocketCapabilities(
 	if !hitl.CheckpointAuthorizes(final) {
 		return isolationCheckpointReject(isolation.CodeSocketPathDenied, final)
 	}
+	// An approval with no card (a live quiet) chose no option, so nothing
+	// installed the once-permits the answer grants.
+	if final.CheckpointID == "" {
+		e.issueQuietSocketPermits(tc, actionDigest, grants, direct)
+	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil
+}
+
+// issueQuietSocketPermits installs the once-permits a card's answer grants
+// when a live quiet answered it without a card.
+func (e *Capabilities) issueQuietSocketPermits(tc tools.ToolContext, actionDigest string, grants []confine.SocketGrant, direct *directIPApprovalReview) {
+	if e.socketRuntime != nil {
+		for _, grant := range grants {
+			e.socketRuntime.IssuePermit(tc.ChatSessionID(), tc.PermitIdentity(), actionDigest, grant)
+		}
+	}
+	if direct != nil && e.directIPRuntime != nil {
+		e.directIPRuntime.IssuePermit(tc.PermitIdentity(), direct.Lease.ActionDigest, direct.Lease.RequestDigest, direct.Lease.ConfinementDigest)
+	}
 }

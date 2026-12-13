@@ -41,7 +41,7 @@ func TryApply(t *testing.T, owner *extensionstate.Owner, scope extensionstate.Sc
 	if scope.Kind == "project" {
 		dir = scope.ProjectDir
 	}
-	revision, err := owner.CurrentRevision(dir)
+	revision, err := owner.CurrentRevision(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("current extension revision: %v", err)
 	}

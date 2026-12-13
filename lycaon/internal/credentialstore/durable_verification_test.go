@@ -12,23 +12,23 @@ import (
 
 func TestVerifyDurableValidatesSlotAndReadback(t *testing.T) {
 	context := "mcp-credentials"
-	if err := VerifyDurable(Slot{Context: context}, "anthropic", "secret"); err == nil ||
+	if err := VerifyDurable(t.Context(), Slot{Context: context}, "anthropic", "secret"); err == nil ||
 		!strings.Contains(err.Error(), "credential vault path required") {
 		t.Fatalf("empty path error = %v", err)
 	}
-	if err := VerifyDurable(Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Context: context}, "anthropic", "secret"); err == nil ||
+	if err := VerifyDurable(t.Context(), Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Context: context}, "anthropic", "secret"); err == nil ||
 		!strings.Contains(err.Error(), "credential namespace required") {
 		t.Fatalf("empty namespace error = %v", err)
 	}
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPCredentials, Context: context}
-	if err := VerifyDurable(slot, "  ", "secret"); err == nil ||
+	if err := VerifyDurable(t.Context(), slot, "  ", "secret"); err == nil ||
 		!strings.Contains(err.Error(), "credential id required") {
 		t.Fatalf("empty id error = %v", err)
 	}
 	backend := newDevelopmentBackend(slot.Path, slot.Namespace)
 	testutil.FailErr(t, "seed vault", backend.Set("anthropic", "secret"))
-	testutil.FailErr(t, "verify durable", VerifyDurable(slot, "anthropic", "secret"))
-	if err := VerifyDurable(slot, "anthropic", "other"); err == nil ||
+	testutil.FailErr(t, "verify durable", VerifyDurable(t.Context(), slot, "anthropic", "secret"))
+	if err := VerifyDurable(t.Context(), slot, "anthropic", "other"); err == nil ||
 		!strings.Contains(err.Error(), "durable credential verification failed for "+NamespaceMCPCredentials+"/anthropic") {
 		t.Fatalf("mismatch error = %v", err)
 	}
@@ -41,7 +41,7 @@ func TestVerifyDurableFailsOnUnreadableVault(t *testing.T) {
 	if err := os.WriteFile(slot.Path, []byte("not an age document"), fileMode); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	err := VerifyDurable(slot, "anthropic", "secret")
+	err := VerifyDurable(t.Context(), slot, "anthropic", "secret")
 	if err == nil || !errors.Is(err, ErrVaultCorrupt) {
 		t.Fatalf("corrupt vault error = %v", err)
 	}
@@ -49,16 +49,16 @@ func TestVerifyDurableFailsOnUnreadableVault(t *testing.T) {
 
 func TestLoadOrInitValidatesSlot(t *testing.T) {
 	context := "mcp-oauth"
-	if _, err := LoadOrInit(Slot{Context: context}, "anthropic", nil, nil, nil); err == nil ||
+	if _, err := LoadOrInit(t.Context(), Slot{Context: context}, "anthropic", nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "credential vault path required") {
 		t.Fatalf("empty path error = %v", err)
 	}
-	if _, err := LoadOrInit(Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Context: context}, "anthropic", nil, nil, nil); err == nil ||
+	if _, err := LoadOrInit(t.Context(), Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Context: context}, "anthropic", nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "credential namespace required") {
 		t.Fatalf("empty namespace error = %v", err)
 	}
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPOAuth, Context: context}
-	if _, err := LoadOrInit(slot, " ", nil, nil, nil); err == nil ||
+	if _, err := LoadOrInit(t.Context(), slot, " ", nil, nil, nil); err == nil ||
 		!strings.Contains(err.Error(), "credential id required") {
 		t.Fatalf("empty id error = %v", err)
 	}
@@ -67,7 +67,7 @@ func TestLoadOrInitValidatesSlot(t *testing.T) {
 func TestLoadOrInitInitializesAndReloads(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPOAuth, Context: "mcp-oauth"}
 	var validateCalls, initCalls, afterCalls int
-	secret, err := LoadOrInit(slot, "anthropic",
+	secret, err := LoadOrInit(t.Context(), slot, "anthropic",
 		func(string) error { validateCalls++; return nil },
 		func() (string, error) { initCalls++; return "generated", nil },
 		func() error { afterCalls++; return nil })
@@ -79,7 +79,7 @@ func TestLoadOrInitInitializesAndReloads(t *testing.T) {
 	if _, err := os.Stat(slot.Path); err != nil {
 		testutil.FailErr(t, "vault persisted", err)
 	}
-	existing, err := LoadOrInit(slot, "anthropic",
+	existing, err := LoadOrInit(t.Context(), slot, "anthropic",
 		func(string) error { validateCalls++; return nil },
 		func() (string, error) { initCalls++; return "replacement", nil },
 		func() error { afterCalls++; return nil })
@@ -91,12 +91,12 @@ func TestLoadOrInitInitializesAndReloads(t *testing.T) {
 
 func TestLoadOrInitRejectsRefusedSecrets(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPOAuth, Context: "mcp-oauth"}
-	if _, err := LoadOrInit(slot, "anthropic", nil,
+	if _, err := LoadOrInit(t.Context(), slot, "anthropic", nil,
 		func() (string, error) { return "", errors.New("generator failed") }, nil); err == nil ||
 		!strings.Contains(err.Error(), "generator failed") {
 		t.Fatalf("init failure = %v", err)
 	}
-	if _, err := LoadOrInit(slot, "anthropic",
+	if _, err := LoadOrInit(t.Context(), slot, "anthropic",
 		func(string) error { return errors.New("rejected") },
 		func() (string, error) { return "generated", nil }, nil); err == nil ||
 		!strings.Contains(err.Error(), "rejected") {
@@ -112,7 +112,7 @@ func TestLoadOrInitRejectsExistingSecretWhenValidationFails(t *testing.T) {
 	backend := newDevelopmentBackend(slot.Path, slot.Namespace)
 	testutil.FailErr(t, "seed vault", backend.Set("anthropic", "existing"))
 	initCalled := false
-	if _, err := LoadOrInit(slot, "anthropic",
+	if _, err := LoadOrInit(t.Context(), slot, "anthropic",
 		func(string) error { return errors.New("rejected") },
 		func() (string, error) { initCalled = true; return "replacement", nil }, nil); err == nil ||
 		!strings.Contains(err.Error(), "rejected") {
@@ -127,12 +127,12 @@ func TestLoadOrInitRunsAfterVerifiedOnExistingSecret(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPOAuth, Context: "mcp-oauth"}
 	backend := newDevelopmentBackend(slot.Path, slot.Namespace)
 	testutil.FailErr(t, "seed vault", backend.Set("anthropic", "existing"))
-	if _, err := LoadOrInit(slot, "anthropic", nil, nil,
+	if _, err := LoadOrInit(t.Context(), slot, "anthropic", nil, nil,
 		func() error { return errors.New("side effect failed") }); err == nil ||
 		!strings.Contains(err.Error(), "side effect failed") {
 		t.Fatalf("afterVerified failure = %v", err)
 	}
-	secret, err := LoadOrInit(slot, "anthropic", nil, nil, func() error { return nil })
+	secret, err := LoadOrInit(t.Context(), slot, "anthropic", nil, nil, func() error { return nil })
 	testutil.FailErr(t, "reload", err)
 	if secret.Value() != "existing" {
 		t.Fatalf("secret = %q", secret.Value())
@@ -147,7 +147,7 @@ func TestLoadOrInitRestoresVaultWhenDurableVerificationFails(t *testing.T) {
 	if _, err := os.Stat(identityPath); err != nil {
 		testutil.FailErr(t, "development identity", err)
 	}
-	_, err := LoadOrInit(slot, "anthropic", nil, func() (string, error) {
+	_, err := LoadOrInit(t.Context(), slot, "anthropic", nil, func() (string, error) {
 		if rmErr := os.Remove(identityPath); rmErr != nil {
 			return "", rmErr
 		}
@@ -166,7 +166,7 @@ func TestLoadOrInitFailsWhenExistingSecretCannotBeVerified(t *testing.T) {
 	backend := newDevelopmentBackend(slot.Path, slot.Namespace)
 	testutil.FailErr(t, "seed vault", backend.Set("anthropic", "existing"))
 	identityPath := developmentIdentityPath(slot.Path)
-	_, err := LoadOrInit(slot, "anthropic", func(string) error {
+	_, err := LoadOrInit(t.Context(), slot, "anthropic", func(string) error {
 		if rmErr := os.Remove(identityPath); rmErr != nil {
 			return rmErr
 		}
@@ -180,7 +180,7 @@ func TestLoadOrInitFailsWhenExistingSecretCannotBeVerified(t *testing.T) {
 func TestLoadOrInitFailsWhenFreshVaultIdentityIsUnreadable(t *testing.T) {
 	slot := Slot{Path: filepath.Join(t.TempDir(), VaultBasename), Namespace: NamespaceMCPOAuth, Context: "mcp-oauth"}
 	identityPath := developmentIdentityPath(slot.Path)
-	_, err := LoadOrInit(slot, "anthropic", nil, func() (string, error) {
+	_, err := LoadOrInit(t.Context(), slot, "anthropic", nil, func() (string, error) {
 		if writeErr := os.WriteFile(identityPath, []byte("not an identity document"), fileMode); writeErr != nil {
 			return "", writeErr
 		}

@@ -22,6 +22,7 @@ func StartDescriptorHelper(ctx context.Context, launch LaunchPlan, path string, 
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start %s: %w", launch.Subject, err)
 	}
+	countProgramLaunch(path)
 	untrack := TrackProcess(cmd.Process.Pid)
 	return func() error {
 		defer untrack()
