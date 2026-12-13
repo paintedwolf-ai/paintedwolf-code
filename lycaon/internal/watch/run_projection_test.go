@@ -80,6 +80,13 @@ func TestWH08ReadbackSurvivesDeletionAndCompletion(t *testing.T) {
 	if previous != all[1].Sequence {
 		t.Fatal("snapshot differs from final event")
 	}
+	h.clock.Advance(CompletedRetentionWindow)
+	reopenProgressStore(t, h)
+	var retired int
+	testutil.FailErr(t, "retired tombstone", h.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM event_outbox WHERE topic='watch.updated' AND facet=? AND json_extract(data_json,'$.action')='deleted'", once.WatchID).Scan(&retired))
+	if retired != 1 {
+		t.Fatalf("published %d retirement tombstones", retired)
+	}
 }
 
 func TestWH08HistoryCursorAndFractionalTies(t *testing.T) {
@@ -123,5 +130,53 @@ func TestWH08HistoryCursorAndFractionalTies(t *testing.T) {
 		if _, _, err := h.engine.ListRuns(ctx, h.projectID, first.WatchID, after, 20); !errors.As(err, &invalid) || invalid.Field != "cursor" {
 			t.Fatalf("invalid cursor=%v", err)
 		}
+	}
+}
+
+func TestWH08OwnerRetirementAndExpiryPublishOnce(t *testing.T) {
+	ctx := t.Context()
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	s, clock, owner := openWW04ManualStore(t, base)
+	s.SetEventOutbox(eventoutbox.New(s.db, nil))
+	var handles []string
+	for i, name := range []string{"first", "second"} {
+		reg, err := s.Register(ctx, RegisterRequest{Owner: owner, Delivery: DeliveryCollect, ExpiresAt: base.Add(time.Duration(i+1) * time.Hour), Conditions: []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{name}}}})
+		testutil.FailErr(t, "register", err)
+		handles = append(handles, reg.Handle)
+	}
+	clock.Advance(time.Hour)
+	_, err := s.SelectOrPark(ctx, SelectRequest{Owner: owner, Handles: handles})
+	testutil.FailErr(t, "select expired", err)
+	_, err = s.db.ExecContext(ctx, "CREATE TRIGGER reject_retire BEFORE INSERT ON event_outbox BEGIN SELECT RAISE(ABORT,'outbox full'); END")
+	testutil.FailErr(t, "fail outbox", err)
+	if err = s.RetireOwner(ctx, owner); err == nil {
+		t.Fatal("retired despite failed outbox")
+	}
+	live, err := s.Inspect(ctx, owner, handles[1])
+	testutil.FailErr(t, "inspect rollback", err)
+	if live.State != StateLive {
+		t.Fatal(live)
+	}
+	_, err = s.db.ExecContext(ctx, "DROP TRIGGER reject_retire")
+	testutil.FailErr(t, "restore outbox", err)
+	for range 2 {
+		testutil.FailErr(t, "retire", s.RetireOwner(ctx, owner))
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT data_json FROM event_outbox WHERE topic='watch.updated' ORDER BY id")
+	testutil.FailErr(t, "event stream", err)
+	defer func() { _ = rows.Close() }()
+	var outcomes []string
+	for rows.Next() {
+		var body string
+		var ev wire.WatchEvent
+		testutil.FailErr(t, "body", rows.Scan(&body))
+		testutil.FailErr(t, "decode", json.Unmarshal([]byte(body), &ev))
+		if agent := ev.Watch.AgentWatch; agent.State == string(StateTerminal) {
+			outcomes = append(outcomes, agent.TerminalOutcome)
+		}
+	}
+	testutil.FailErr(t, "stream", rows.Err())
+	if len(outcomes) != 2 || outcomes[0] != string(OutcomeExpired) || outcomes[1] != string(OutcomeCanceled) {
+		t.Fatal(outcomes)
 	}
 }
