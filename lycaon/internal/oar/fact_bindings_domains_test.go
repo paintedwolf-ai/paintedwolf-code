@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -378,7 +379,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	gc.Anchor = AnchorToolRejected
 	gc.Session.Role = SessionRoleWorker
 	gc.Session.PermissionProfile = "worker_ro"
-	gc.ObservedRejectCode = "REAL_CODE"
+	gc.ObservedRejectCode = policycode.WritePathDenied
 	gc.Workflow.BatchPhase = batch.PhaseSynthesize
 	gc.Counters.FireCount = 5
 	gc.Refusals.RefusedSocketPaths = []string{"/tmp/real.sock"}
@@ -406,8 +407,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["paintedwolf.batch_phase"] != batch.PhaseSynthesize {
 		t.Fatalf("batch_phase = %v, want %q", act["paintedwolf.batch_phase"], batch.PhaseSynthesize)
 	}
-	if act["paintedwolf.rejection_code"] != "REAL_CODE" {
-		t.Fatalf("rejection_code = %v, want REAL_CODE", act["paintedwolf.rejection_code"])
+	if act["paintedwolf.rejection_code"] != policycode.WritePathDenied.String() {
+		t.Fatalf("rejection_code = %v, want %s", act["paintedwolf.rejection_code"], policycode.WritePathDenied)
 	}
 	if act["paintedwolf.tool_profile"] != "worker_ro" {
 		t.Fatalf("tool_profile = %v, want worker_ro", act["paintedwolf.tool_profile"])

@@ -291,7 +291,7 @@ func engineIdentityDomainBindings() []domainFactBinding {
 		bindScalar("paintedwolf.anchor", oarcore.TypeString, "", srcAnchor, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Anchor }),
 		bindScalar("paintedwolf.rejection_code", oarcore.TypeString, "", srcReject, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
-			func(gc *GuardContext) string { return gc.ObservedRejectCode }),
+			func(gc *GuardContext) string { return gc.ObservedRejectCode.String() }),
 		bindScalar("paintedwolf.session_role", oarcore.TypeString, "", srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Session.Role }),
 		bindScalar("paintedwolf.tool_profile", oarcore.TypeString, "", srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,

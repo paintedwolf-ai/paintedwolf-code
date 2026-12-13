@@ -29,15 +29,16 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 		}
 	}
 	decision := Decision{
-		Effect: r.Effect,
-		Code:   r.Code,
-		Rule:   r.Qualified(),
-		Data:   data,
-		OnFire: append([]OnFireAction(nil), r.OnFire...),
-		Copy:   RenderRuleCopy(r, facts),
-
+		Effect:       r.Effect,
+		Code:         r.Code,
+		Rule:         r.Qualified(),
+		Data:         data,
+		OnFire:       append([]OnFireAction(nil), r.OnFire...),
+		Copy:         RenderRuleCopy(r, facts),
 		NextStepsErr: nextStepsErr,
-	}, nil
+	}
+	decision.Code = decision.RaisedCode()
+	return decision, nil
 }
 
 // errorBlockDecision builds a fail_closed or substitute-rule block decision when
@@ -51,9 +52,9 @@ func errorBlockDecision(r *Rule, gc *GuardContext, data map[string]any) Decision
 	if facts, err := ProjectActivation(gc); err == nil {
 		renderedCopy = RenderRuleCopy(r, facts)
 	}
-	return Decision{
+	decision := Decision{
 		Effect: r.Effect,
-		Code:   r.ID,
+		Code:   r.Code,
 		Rule:   r.Qualified(),
 		Data:   data,
 		OnFire: append([]OnFireAction(nil), r.OnFire...),
