@@ -1,0 +1,164 @@
+package review
+
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/curationctx"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
+)
+
+// TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
+// submit_verdict refusal -> OAR evaluation path twice with independently varied
+// sibling fields of identical types (string, int, []string) so any field swap
+// fails against expectations derived directly from the controlled inputs.
+func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
+	root := testutil.CheckoutRoot(t)
+	testutil.FailErr(t, "install anchors", anchorcatalog.InstallFile(filepath.Join(root, "lycaon/config/packs/painted-wolf/platform/host/anchors/catalog.yaml")))
+	loader, err := oar.NewLoader(filepath.Join(root, "schemas"))
+	testutil.FailErr(t, "create policy loader", err)
+	rules, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load policy", err)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load workflow hints", err)
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	plane := toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)}
+
+	scenarios := []struct {
+		name             string
+		reason           string
+		expectedCall     string
+		terminalValue    string
+		attempt          int
+		iterationCap     int
+		missingReviewers []string
+		uncitedReviewers []string
+		ungroundedSample []string
+		observedHandles  []string
+	}{
+		{
+			name:             "scenario_alpha",
+			reason:           "alpha-reason-unique",
+			expectedCall:     "submit_verdict(alpha-call)",
+			terminalValue:    "ALPHA_TERMINAL",
+			attempt:          2,
+			iterationCap:     5,
+			missingReviewers: []string{"rev-alpha-missing"},
+			uncitedReviewers: []string{"rev-alpha-uncited"},
+			ungroundedSample: []string{"handle#alpha-ungrounded"},
+			observedHandles:  []string{"handle#alpha-observed"},
+		},
+		{
+			name:             "scenario_beta",
+			reason:           "beta-reason-distinct",
+			expectedCall:     "submit_verdict(beta-call)",
+			terminalValue:    "BETA_TERMINAL",
+			attempt:          7,
+			iterationCap:     9,
+			missingReviewers: []string{"rev-beta-missing"},
+			uncitedReviewers: []string{"rev-beta-uncited"},
+			ungroundedSample: []string{"handle#beta-ungrounded"},
+			observedHandles:  []string{"handle#beta-observed"},
+		},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			details := map[string]any{
+				"reason":            sc.reason,
+				"expected_call":     sc.expectedCall,
+				"terminal_value":    sc.terminalValue,
+				"attempt":           sc.attempt,
+				"iteration_cap":     sc.iterationCap,
+				"missing_reviewers": sc.missingReviewers,
+				"uncited_reviewers": sc.uncitedReviewers,
+				"ungrounded_sample": sc.ungroundedSample,
+				"observed_handles":  sc.observedHandles,
+			}
+			out := &tools.ToolInvocationOut{}
+			_, rawErr := rejectSubmitVerdict(
+				tools.ToolContext{Effects: tools.InvocationEffects{Out: out}},
+				workflowvalidation.ReviewLoopVerdictInvalidCode,
+				"review-phase",
+				details,
+			)
+			reject := toolrejection.AsToolReject(rawErr)
+			if reject == nil || !reject.ReviewDetails.Authenticated() {
+				t.Fatalf("expected ToolReject with authenticated ReviewDetails, got %v", rawErr)
+			}
+			if reject.ReviewDetails.SourceSymbol() != oar.ReviewDetailSourceSymbol {
+				t.Fatalf("ReviewDetails.SourceSymbol = %q, want %q", reject.ReviewDetails.SourceSymbol(), oar.ReviewDetailSourceSymbol)
+			}
+			// Independent expectations directly from controlled inputs (no production helper).
+			vals := reject.ReviewDetails.CloneValues()
+			if vals["paintedwolf.review_reason"] != sc.reason {
+				t.Fatalf("paintedwolf.review_reason = %v, want %q", vals["paintedwolf.review_reason"], sc.reason)
+			}
+			if vals["paintedwolf.review_expected_call"] != sc.expectedCall {
+				t.Fatalf("paintedwolf.review_expected_call = %v, want %q", vals["paintedwolf.review_expected_call"], sc.expectedCall)
+			}
+			if vals["paintedwolf.review_terminal_value"] != sc.terminalValue {
+				t.Fatalf("paintedwolf.review_terminal_value = %v, want %q", vals["paintedwolf.review_terminal_value"], sc.terminalValue)
+			}
+			if vals["paintedwolf.review_attempt"] != sc.attempt {
+				t.Fatalf("paintedwolf.review_attempt = %v, want %d", vals["paintedwolf.review_attempt"], sc.attempt)
+			}
+			if vals["paintedwolf.review_iteration_cap"] != sc.iterationCap {
+				t.Fatalf("paintedwolf.review_iteration_cap = %v, want %d", vals["paintedwolf.review_iteration_cap"], sc.iterationCap)
+			}
+			if got, _ := vals["paintedwolf.review_missing_reviewers"].([]string); !slices.Equal(got, sc.missingReviewers) {
+				t.Fatalf("paintedwolf.review_missing_reviewers = %v, want %v", got, sc.missingReviewers)
+			}
+			if got, _ := vals["paintedwolf.review_uncited_reviewers"].([]string); !slices.Equal(got, sc.uncitedReviewers) {
+				t.Fatalf("paintedwolf.review_uncited_reviewers = %v, want %v", got, sc.uncitedReviewers)
+			}
+			if got, _ := vals["paintedwolf.review_ungrounded_sample"].([]string); !slices.Equal(got, sc.ungroundedSample) {
+				t.Fatalf("paintedwolf.review_ungrounded_sample = %v, want %v", got, sc.ungroundedSample)
+			}
+			if got, _ := vals["paintedwolf.review_observed_handles"].([]string); !slices.Equal(got, sc.observedHandles) {
+				t.Fatalf("paintedwolf.review_observed_handles = %v, want %v", got, sc.observedHandles)
+			}
+			if _, leaked := reject.Data["review_reason"]; leaked {
+				t.Fatalf("raw ToolReject.Data must not synthesize review_reason bypass key")
+			}
+
+			// Verify end-to-end consumption through the real OAR rule evaluator.
+			ctx := curationctx.WithSession(t.Context(), curationctx.Session{SessionID: t.Name()})
+			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
+			refusal, ok := guidance.RefusalFromError(failure)
+			if !ok {
+				t.Fatalf("expected OAR refusal, got %v", failure)
+			}
+			if !strings.Contains(refusal.Copy["cause"], sc.reason) {
+				t.Fatalf("rendered OAR cause %q missing independent reason %q", refusal.Copy["cause"], sc.reason)
+			}
+			if strings.Contains(refusal.Copy["cause"], sc.terminalValue) {
+				t.Fatalf("rendered OAR cause %q leaked sibling string field %q", refusal.Copy["cause"], sc.terminalValue)
+			}
+		})
+	}
+
+	t.Run("rejects_mismatched_review_detail_type", func(t *testing.T) {
+		_, err := rejectSubmitVerdict(
+			tools.ToolContext{},
+			workflowvalidation.ReviewLoopVerdictInvalidCode,
+			"review-phase",
+			map[string]any{"attempt": "not-an-int"},
+		)
+		if err == nil || !strings.Contains(err.Error(), "expected int") {
+			t.Fatalf("expected type mismatch error for attempt, got %v", err)
+		}
+	})
+}

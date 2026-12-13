@@ -10,12 +10,11 @@ import (
 const promptsPkg = "github.com/lycaon/lycaon/internal/prompts"
 
 // readerFactsDoors are the one place each way into a reader's raw facts may
-// appear: buildReaderFacts builds and projects them, and Vars merges them
-// with occurrence data.
+// appear: buildReaderFacts projects them from ReaderPublisher, and Vars merges
+// them with occurrence data.
 var readerFactsDoors = map[string]string{
-	"(" + promptsPkg + ".Reader).Facts":    "internal/prompts/reader_facts_vocab.go:Vars",
-	"(" + promptsPkg + ".ReaderFacts).Map": "internal/prompts/reader_facts.go:buildReaderFacts",
-	promptsPkg + ".ReaderFacts{}":          "internal/prompts/reader_facts.go:buildReaderFacts",
+	"(" + promptsPkg + ".Reader).Facts":             "internal/prompts/reader_facts_vocab.go:Vars",
+	"(*" + promptsPkg + ".ReaderPublisher).Project": "internal/prompts/reader_facts.go:buildReaderFacts",
 }
 
 var readerFacts = []invariants.Invariant{{
@@ -23,7 +22,7 @@ var readerFacts = []invariants.Invariant{{
 	// data that would shadow a reader fact. Reading the raw facts anywhere
 	// else renders a template without that check.
 	Name:    "prompt-vars-through-vars",
-	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "Vars"), invariants.Func("internal/prompts", "buildReaderFacts"), invariants.Decl("internal/prompts", "Reader.Facts"), invariants.Decl("internal/prompts", "ReaderFacts.Map")},
+	Anchors: []invariants.Anchor{invariants.Func("internal/prompts", "Vars"), invariants.Func("internal/prompts", "buildReaderFacts"), invariants.Decl("internal/prompts", "Reader.Facts"), invariants.Decl("internal/prompts", "ReaderPublisher.Project")},
 	Check: func(r *invariants.Run) {
 		for _, pkg := range r.TypedPackages(invariants.Source...) {
 			syntax := pkg.Syntax()
