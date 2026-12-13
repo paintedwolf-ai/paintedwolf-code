@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostscope"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
@@ -111,7 +112,11 @@ func (d DirectIPSubject) Key() string {
 	if chat := strings.TrimSpace(d.Lease.ChatConfinementDigest); chat != "" {
 		return "chat:" + chat
 	}
-	return d.Lease.IdentityKey()
+	key, err := d.Lease.IdentityKey()
+	if err != nil {
+		return ""
+	}
+	return key.String()
 }
 
 // Matches reports whether this subject authorizes the requested direct-IP lease.
@@ -123,8 +128,10 @@ func (d DirectIPSubject) Matches(lease DirectIPLease) bool {
 		strings.TrimSpace(d.Lease.ChatConfinementDigest) == chatKey {
 		return true
 	}
-	if exactKey := lease.IdentityKey(); exactKey != "" && d.Lease.IdentityKey() == exactKey {
-		return true
+	if exactKey, err := lease.IdentityKey(); err == nil {
+		if selfKey, selfErr := d.Lease.IdentityKey(); selfErr == nil && selfKey == exactKey {
+			return true
+		}
 	}
 	return false
 }
@@ -258,38 +265,44 @@ func matchHostSubjectPattern(pattern, host string) bool {
 }
 
 // SocketOncePermitKey returns the one-use store key for a socket permit grant.
-func SocketOncePermitKey(identity EffectPermitIdentity, actionDigest string, target confine.SocketGrant) string {
-	return identity.Key() + "\x01" + strings.TrimSpace(actionDigest) + "\x01" +
-		SocketTargetKey(target.ApprovedPath, target.ResolvedPath, target.Binding)
+func SocketOncePermitKey(identity EffectPermitIdentity, actionDigest string, target confine.SocketGrant) (identitykey.Key, error) {
+	key, err := identity.Key(actionDigest, target.ApprovedPath, target.ResolvedPath)
+	if err != nil {
+		return "", err
+	}
+	return key.With(target.Binding.Key()), nil
 }
 
 // DirectIPOncePermitKey returns the one-use store key for a direct-IP permit grant.
-func DirectIPOncePermitKey(identity EffectPermitIdentity, actionDigest string) string {
-	return identity.Key() + "\x01" + strings.TrimSpace(actionDigest)
+func DirectIPOncePermitKey(identity EffectPermitIdentity, actionDigest string) (identitykey.Key, error) {
+	return identity.Key(actionDigest)
 }
 
 // ControlPlaneOncePermitKey returns the one-use store key for a control-plane permit grant.
-func ControlPlaneOncePermitKey(identity confine.ControlPlaneInvocation, actionDigest string) string {
-	return strings.Join([]string{
-		identity.ProjectID,
-		identity.SessionID,
-		identity.ToolCallID,
-		identity.ExecutionID,
-		strconv.FormatBool(identity.NativeRead),
-		strings.TrimSpace(actionDigest),
-	}, "\x00")
+func ControlPlaneOncePermitKey(identity confine.ControlPlaneInvocation, actionDigest string) (identitykey.Key, error) {
+	key, err := identitykey.Of(identity.SessionID, identity.ToolCallID, actionDigest)
+	if err != nil {
+		return "", err
+	}
+	return key.With(identity.ProjectID, identity.ExecutionID, strconv.FormatBool(identity.NativeRead)), nil
 }
 
 // OnceGrantID derives a deterministic opaque id for a scope=once grant.
-func OnceGrantID(category, key string) string {
-	sum := sha256.Sum256([]byte("once\x00" + category + "\x00" + key))
+func OnceGrantID(category string, key identitykey.Key) string {
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("once\x00" + category + "\x00" + key.String()))
 	return "grant_once_" + hex.EncodeToString(sum[:8])
 }
 
 // SocketOnceGrantDelta builds the canonical scope=once grant delta for a socket permit.
 func SocketOnceGrantDelta(chatSessionID string, identity EffectPermitIdentity, actionDigest string, targets []ApprovalSocketTarget) ApprovalAuthorityDelta {
 	subj := &SocketSubject{Targets: append([]ApprovalSocketTarget(nil), targets...)}
-	key := identity.Key() + "\x01" + strings.TrimSpace(actionDigest) + "\x01" + subj.Key()
+	var key identitykey.Key
+	if base, err := identity.Key(actionDigest); err == nil {
+		key = base.With(subj.Key())
+	}
 	grant := ApprovalGrant{
 		ID:            OnceGrantID(ApprovalGrantCategorySocketPath, key),
 		Scope:         ApprovalGrantScopeOnce,
@@ -316,7 +329,10 @@ func SocketOnceGrantDelta(chatSessionID string, identity EffectPermitIdentity, a
 func DirectIPOnceGrantDelta(identity EffectPermitIdentity, lease DirectIPLease) ApprovalAuthorityDelta {
 	subj := &DirectIPSubject{Lease: lease}
 	subj.Lease.DeclaredDestinations = append([]string(nil), lease.DeclaredDestinations...)
-	key := DirectIPOncePermitKey(identity, lease.ActionDigest)
+	var key identitykey.Key
+	if k, err := DirectIPOncePermitKey(identity, lease.ActionDigest); err == nil {
+		key = k
+	}
 	grant := ApprovalGrant{
 		ID:    OnceGrantID(ApprovalGrantCategoryDirectIP, key),
 		Scope: ApprovalGrantScopeOnce,
@@ -342,7 +358,10 @@ func ControlPlaneOnceGrantDelta(identity confine.ControlPlaneInvocation, actionD
 		NativeRead: identity.NativeRead,
 		Binding:    binding,
 	}
-	key := ControlPlaneOncePermitKey(identity, actionDigest)
+	var key identitykey.Key
+	if k, err := ControlPlaneOncePermitKey(identity, actionDigest); err == nil {
+		key = k
+	}
 	grant := ApprovalGrant{
 		ID:        OnceGrantID(ApprovalGrantCategoryControlPlane, key),
 		Scope:     ApprovalGrantScopeOnce,

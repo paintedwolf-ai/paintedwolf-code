@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -35,7 +36,7 @@ type sandboxGuardState struct {
 // sandboxAskGuard coalesces pending asks per chat.
 type sandboxAskGuard struct {
 	mu        sync.Mutex
-	bySession map[string]*sandboxGuardState
+	bySession map[identitykey.Key]*sandboxGuardState
 	// normalizeKey canonicalizes a capability's key vocabulary. A capability
 	// whose keys are already canonical leaves it nil.
 	normalizeKey func(string) string
@@ -51,14 +52,14 @@ func (g *sandboxAskGuard) key(raw string) string {
 // state returns the chat's guard state, creating it. An empty chat session ID
 // has no state.
 func (g *sandboxAskGuard) state(sessionID string) (*sandboxGuardState, bool) {
-	chat, ok := chatKey(sessionID)
-	if !ok {
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
 		return nil, false
 	}
 	st, ok := g.bySession[chat]
 	if !ok {
 		if g.bySession == nil {
-			g.bySession = make(map[string]*sandboxGuardState)
+			g.bySession = make(map[identitykey.Key]*sandboxGuardState)
 		}
 		st = &sandboxGuardState{
 			pending:      make(map[string]string),
@@ -210,7 +211,7 @@ func (g *sandboxAskGuard) forgetSession(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if chat, ok := chatKey(sessionID); ok {
+	if chat, err := identitykey.Of(sessionID); err == nil {
 		delete(g.bySession, chat)
 	}
 }
