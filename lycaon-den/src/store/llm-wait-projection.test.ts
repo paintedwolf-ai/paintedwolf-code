@@ -519,7 +519,7 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
       getActiveWorkflowRun: async () => null,
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listBlueprints: async () => [],
-      listWorkflows: async () => ({ workflows: [] }),
+      listWorkflows: async () => [],
     });
     const emptyTranscript = {
       messages: [],
