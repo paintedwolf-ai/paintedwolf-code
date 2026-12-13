@@ -92,11 +92,22 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 			return st, err
 		}
 		if sess != nil {
+			var facts workeroutcomes.WorkerFactsPort
+			if h.Boards != nil {
+				reader := h.Boards.WorkerReader()
+				facts = workeroutcomes.WorkerFactsPort{
+					Records:      reader.Records,
+					Decisions:    reader.Decisions,
+					Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+					ApprovalWait: reader.ApprovalWait,
+				}
+			}
 			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
 				ProjectID:            sess.ProjectID,
 				CoordinatorSessionID: sessionID,
 				WorkerEnabled:        h.Workers.Queue != nil && !sess.IsWorkerChild(),
 				Ledger:               h.Workers.Queue,
+				Facts:                facts,
 			})
 			if err != nil {
 				return st, err
@@ -105,9 +116,9 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 				return st, reading.Unknown
 			}
 			work := reading.Work()
-			// Count only autonomous producers (running, queued, or parked on a scheduled
-			// wait), excluding Asking decisions, approval waits, or bare pending deliveries.
-			st.inFlightWorkers = work.RunningCount + work.QueuedCount + work.ParkedCount
+			// Count only active queued/running producers; bare parked jobs, Asking
+			// decisions, approval waits, and pending deliveries alone are not producers.
+			st.inFlightWorkers = work.RunningCount + work.QueuedCount
 		}
 	}
 	st.phase = strings.TrimSpace(st.phase)

@@ -3,6 +3,7 @@ package wiring
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/sessiondecisions"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -50,6 +51,24 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			t.Fatal("expected decision suspension claim to win")
 		}
 
+		reader := h.Boards.WorkerReader()
+		reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+			ProjectID:            sess.ProjectID,
+			CoordinatorSessionID: sess.ID,
+			WorkerEnabled:        true,
+			Ledger:               h.Workers.Queue,
+			Facts: workeroutcomes.WorkerFactsPort{
+				Records:      reader.Records,
+				Decisions:    reader.Decisions,
+				Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+				ApprovalWait: reader.ApprovalWait,
+			},
+		})
+		testutil.FailErr(t, "ReadParent asking", err)
+		if reading.Work().AskingCount != 1 {
+			t.Fatalf("fixture AskingCount = %d, want 1", reading.Work().AskingCount)
+		}
+
 		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
 		testutil.FailErr(t, "inspectSessionForwardProgress", err)
 		if st.inFlightWorkers != 0 || st.hasForwardProgress() {
@@ -57,10 +76,10 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 		}
 	})
 
-	t.Run("parked worker with scheduled wait is a live producer", func(t *testing.T) {
+	t.Run("bare parked worker without wait lease is stranded", func(t *testing.T) {
 		h := BuildForTest(t, WithoutCoordinatorLoop())
 		ctx := h.OwnerCtx(t, t.Context())
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "live-parked"))
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "stranded-parked"))
 		testutil.FailErr(t, "create session", err)
 
 		_, err = h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, api.WorkerTask{
@@ -87,8 +106,38 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 
 		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
 		testutil.FailErr(t, "inspectSessionForwardProgress", err)
+		if st.inFlightWorkers != 0 || st.hasForwardProgress() {
+			t.Fatalf("bare parked worker without lease reported forward progress: %+v", st)
+		}
+	})
+
+	t.Run("running worker is a live producer", func(t *testing.T) {
+		h := BuildForTest(t, WithoutCoordinatorLoop())
+		ctx := h.OwnerCtx(t, t.Context())
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "live-running"))
+		testutil.FailErr(t, "create session", err)
+
+		_, err = h.Workers.Queue.EnqueueWithProjectID(ctx, sess.ProjectID, api.WorkerTask{
+			ParentSessionID: sess.ID,
+			ProjectID:       sess.ProjectID,
+			WorkerName:      "running-worker",
+			AgentType:       "path-explorer",
+			Prompt:          "Inspect code.",
+			Brief:           "Inspect code",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		_, err = h.Workers.Queue.ClaimNext(ctx, worker.ClaimRequest{
+			ProjectID:       sess.ProjectID,
+			ClaimedBy:       "test-fixture",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "claim worker", err)
+
+		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
+		testutil.FailErr(t, "inspectSessionForwardProgress", err)
 		if st.inFlightWorkers != 1 || !st.hasForwardProgress() {
-			t.Fatalf("parked producer did not report forward progress: %+v", st)
+			t.Fatalf("running producer did not report forward progress: %+v", st)
 		}
 	})
 }
