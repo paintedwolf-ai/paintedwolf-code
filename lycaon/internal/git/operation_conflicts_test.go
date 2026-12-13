@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -497,4 +498,34 @@ func TestOperationRebaseContinueDetachedAndMetadataGuards(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(guardDir, ".git", "rebase-merge")); statErr != nil {
 		t.Fatalf("rebase-merge altered on invalid_rebase_head: %v", statErr)
 	}
+
+	// Controlled change to head-name between scratch copy and bindRebaseHeadRef must fail validation
+	// because p.inputs binds the snapshot digest rather than rereading the mutated live file.
+	testutil.FailErr(t, "restore valid head-name", os.WriteFile(filepath.Join(guardDir, ".git", "rebase-merge", "head-name"), []byte("refs/heads/topic\n"), 0o644))
+	repo, ok := gitrepo.Discover(guardDir)
+	if !ok {
+		t.Fatal("expected git repo")
+	}
+	scratchRoot := t.TempDir()
+	scratchRepo := filepath.Join(scratchRoot, "repository")
+	testutil.FailErr(t, "mkdir scratch rebase-merge", os.MkdirAll(filepath.Join(scratchRepo, ".git", "rebase-merge"), 0o700))
+	prep := &preparedOperation{
+		operationPlan: operationPlan{
+			request: OperationRequest{Kind: "rebase", Action: "continue"},
+			refs:    map[string]string{},
+		},
+		scratch: scratchRoot,
+		inputs:  map[string]RestoreContent{},
+	}
+	prep.result.Before, prep.status, err = readRepositoryStateAndStatus(t.Context(), repo.Root)
+	testutil.FailErr(t, "read state", err)
+	liveHeadName := filepath.Join(repo.GitDir, "rebase-merge", "head-name")
+	testutil.FailErr(t, "copy head-name to scratch", prep.copyFile(liveHeadName, filepath.Join(scratchRepo, ".git", "rebase-merge", "head-name")))
+	// Mutate live head-name AFTER copy and BEFORE bindRebaseHeadRef.
+	testutil.FailErr(t, "mutate live head-name", os.WriteFile(liveHeadName, []byte("refs/heads/main\n"), 0o644))
+	testutil.FailErr(t, "bindRebaseHeadRef", prep.bindRebaseHeadRef(t.Context(), repo, scratchRepo))
+	if prep.refs["refs/heads/topic"] == "" {
+		t.Fatal("expected refs/heads/topic to be pinned from copied snapshot")
+	}
+	assertPrecondition(t, prep.validate(t.Context(), repo), "repository_changed_during_review")
 }

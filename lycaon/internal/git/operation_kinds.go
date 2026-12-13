@@ -323,19 +323,21 @@ func (p *preparedOperation) copySequenceState(ctx context.Context, repo gitrepo.
 }
 
 // bindRebaseHeadRef reads the already-copied confined rebase head-name snapshot,
-// validates a full branch ref (or detached HEAD), pins it for post-review
-// revalidation, and materializes that branch ref in scratch.
+// binds the live path's validation expectation (including absence) to that
+// snapshot rather than rereading the live file, validates a full branch ref
+// (or detached HEAD), pins it for post-review revalidation, and materializes
+// that branch ref in scratch.
 func (p *preparedOperation) bindRebaseHeadRef(ctx context.Context, repo gitrepo.Repo, scratch string) error {
 	for _, dirName := range []string{"rebase-merge", "rebase-apply"} {
 		copied, err := readRestoreContent(filepath.Join(scratch, ".git", dirName, "head-name"))
 		if err != nil {
 			return err
 		}
+		expected := copied
+		expected.Bytes = nil
+		p.inputs[filepath.Join(repo.GitDir, dirName, "head-name")] = expected
 		if !copied.Exists {
 			continue
-		}
-		if err := p.capture(filepath.Join(repo.GitDir, dirName, "head-name")); err != nil {
-			return err
 		}
 		headRef := strings.TrimSpace(string(copied.Bytes))
 		if headRef == "detached HEAD" {
