@@ -11,7 +11,7 @@ from http.server import HTTPServer
 from unittest.mock import Mock, patch
 import yaml
 import focused_outcomes
-from capture_storage import config_directory, ledger_path
+from capture_storage import config_directory, ledger_path, outcomes_directory
 from preparation import validate_service_controls, validate_worker_controls
 import smoke
 from smoke_grading import verify_flows
@@ -474,6 +474,80 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                 smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=False)
                 progress_calls = [args for tool, args in invoked if tool == 'update_progress']
                 self.assertEqual(len(progress_calls), 2)
+
+    def test_worker_storage_helpers_read_declared_ledger_and_outcomes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            project = root / 'proj'
+            project.mkdir()
+            config_directory(root).mkdir()
+            outcomes_directory(root).mkdir(parents=True)
+            (outcomes_directory(root) / 'job-1.json').write_text(json.dumps([{'kind': 'complete', 'code': 'OK'}]))
+            with sqlite3.connect(ledger_path(root)) as db:
+                db.execute('CREATE TABLE messages(session_id, ord, role, origin, kind, host_signal_id, tool_result_call_id, tool_result_json)')
+                db.execute('CREATE TABLE prompt_submissions(id, session_id, admission_seq)')
+                db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id, status, merge_status, error, result_json)')
+                db.execute('CREATE TABLE session_progress_items(session_id, item_id, ord, state, label)')
+                db.execute('CREATE TABLE worker_results(id, worker_job_id, created_at)')
+                db.execute('CREATE TABLE worker_rounds(job_id)')
+                db.execute('CREATE TABLE worker_result_dispositions(result_id, change_state, accounted_at)')
+                db.execute(
+                    'INSERT INTO messages VALUES(?,?,?,?,?,?,?,?)',
+                    ('sess-1', 1, 'user', 'host', 'host_loop_wake', 'loop.wake', 'call-1', json.dumps({'outcome': 'completed'})),
+                )
+                db.execute("INSERT INTO prompt_submissions VALUES('sub-1', 'sess-1', 1)")
+                db.execute(
+                    'INSERT INTO worker_jobs VALUES(?,?,?,?,?,?,?)',
+                    ('job-1', 'sess-1', 'child-1', 'complete', 'merged', '',
+                     json.dumps({'completion_report': {'findings': [{'path': 'app.py', 'line': 1, 'excerpt': 'x'}]}})),
+                )
+                db.execute(
+                    'INSERT INTO worker_jobs VALUES(?,?,?,?,?,?,?)',
+                    ('job-2', 'sess-1', 'child-1', 'complete', 'pending', '', '{}'),
+                )
+            app = Mock(directory=root)
+            app.wait_for.side_effect = lambda fn, *_args, **_kwargs: fn()
+            app.submission_settled.return_value = True
+            app.request.side_effect = [
+                {'pending': True, 'session_id': 'sess-1', 'id': 'req-1', 'messages': []},
+                {},
+                {'pending': False},
+            ]
+            # First wait_for exercises pending wake branch; second exercises prompt_submissions settlement.
+            self.assertFalse(app.wait_for.side_effect(lambda: None) or False)
+            calls_seen = []
+            def run_until_true(fn, *_args, **_kwargs):
+                while True:
+                    res = fn()
+                    calls_seen.append(res)
+                    if res:
+                        return res
+            app.wait_for.side_effect = run_until_true
+            smoke_workers.settle(app, 'sess-1', text='Done.', completion_signals={('host_loop_wake', 'loop.wake')})
+            self.assertEqual(calls_seen, [False, True])
+            self.assertEqual(smoke_workers.terminal(app, 'sess-1', 'call-1'), {'outcome': 'completed'})
+            self.assertEqual(smoke_workers.job_row(app, 'job-1')['status'], 'complete')
+            self.assertEqual(smoke_workers.outcome(app, 'job-1'), {'kind': 'complete', 'code': 'OK'})
+            self.assertIsNone(smoke_workers.outcome(app, 'job-missing'))
+
+            # Exercise continue_worker continuation lookup against the declared ledger.
+            with patch.object(smoke_workers, 'invoke', return_value={}):
+                continued = smoke_workers.continue_worker(
+                    app, 'sess-1', project,
+                    {'job_id': 'job-1', 'child_session_id': 'child-1'},
+                    {'stages': [{'kind': 'complete', 'files': {'a.txt': 'ok'}}]},
+                )
+            self.assertEqual(continued, 'job-2')
+
+            # Exercise read-mode intended_dispatches findings verification against the declared ledger.
+            dispatches = [{'label': 'Survey', 'mode': 'read', 'paths': ['app.py'],
+                           'stages': [{'kind': 'complete', 'findings': [{'path': 'app.py', 'line': 1, 'excerpt': 'x'}]}]}]
+            with patch.object(smoke_workers, 'invoke', return_value={}), \
+                    patch.object(smoke_workers, 'respond', return_value=[{'dispatch': {'job_id': 'job-1'}}]), \
+                    patch.object(smoke_workers, 'settled', return_value={'status': 'complete', 'merge_status': '', 'child_session_id': 'child-1', 'error': ''}):
+                observed, findings = smoke_workers.intended_dispatches(app, 'sess-1', project, dispatches, existing=True)
+            self.assertEqual([o['label'] for o in observed], ['Survey'])
+            self.assertEqual(len(findings), 1)
 
 
 if __name__ == '__main__':

@@ -25,9 +25,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.T) {
-	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
-	testutil.FailErr(t, "resolve repo root", err)
+type parityFixture struct {
+	capture, ledger, rootID, deliveryDir, exactSnapID string
+}
+
+func seedParityCapture(t *testing.T) parityFixture {
+	t.Helper()
 	capture := t.TempDir()
 	configDir := filepath.Join(capture, "config")
 	testutil.FailErr(t, "mkdir config", os.MkdirAll(configDir, 0o700))
@@ -40,7 +43,6 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 	testdbseed.InsertSession(t, database, rootID, projectID)
 	testdbseed.InsertChildSession(t, database, childID, rootID)
 
-	// Seed real execution, closeout, allowance, nonempty messages, tool calls, and invocation receipt.
 	history := store.NewSQL(database)
 	history.SetDataDir(configDir)
 	turn, err := history.Turns.BeginTurn(t.Context(), store.TurnStart{
@@ -54,9 +56,7 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 	testutil.FailErr(t, "settle output", err)
 	_, err = database.ExecContext(t.Context(), `INSERT INTO session_model_limits (session_id, response_limit) VALUES (?, ?)`, rootID, 2)
 	testutil.FailErr(t, "seed allowance", err)
-	closeoutJSON, err := json.Marshal(store.TurnCloseout{
-		OutputID: "out-1", Content: "Done.", Visible: true, ModelAuthored: true,
-	})
+	closeoutJSON, err := json.Marshal(store.TurnCloseout{OutputID: "out-1", Content: "Done.", Visible: true, ModelAuthored: true})
 	testutil.FailErr(t, "marshal closeout", err)
 	_, err = database.ExecContext(t.Context(), `UPDATE turns SET status='complete' WHERE id=?`, turn.Turn.ID)
 	testutil.FailErr(t, "complete turn", err)
@@ -87,7 +87,6 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"app.py"}},
 	}))
 
-	// Seed delivered project (with excluded vendor and overlay dir) + exact and partial snapshots.
 	srcRoot, deliveryDir := t.TempDir(), t.TempDir()
 	for _, root := range []string{srcRoot, deliveryDir} {
 		testutil.FailErr(t, "write app.py", os.WriteFile(filepath.Join(root, "app.py"), []byte("print('ok')\n"), 0o600))
@@ -102,9 +101,7 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 	exactSnap, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{Roots: []sourcesnapshot.Root{{Path: srcRoot}}})
 	testutil.FailErr(t, "capture exact snapshot", err)
 
-	// Clone exact snapshot metadata for each declared boundary reason so every reason is exercised.
-	queries := db.New(database)
-	exactRoots, err := queries.ListSourceSnapshotRoots(t.Context(), exactSnap.ID)
+	exactRoots, err := db.New(database).ListSourceSnapshotRoots(t.Context(), exactSnap.ID)
 	testutil.FailErr(t, "list exact roots", err)
 	for _, reason := range api.AllSourceWindowBoundaryReasonValues() {
 		snapID := "snap-" + string(reason)
@@ -123,47 +120,17 @@ func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.
 		testutil.FailErr(t, "insert boundary "+snapID, err)
 	}
 
-	// Seed verification JSONL in the declared projects directory.
 	verifyStore := inspector.NewJSONLStore("evidence")
 	testutil.FailErr(t, "append verification", verifyStore.Append(t.Context(), filepath.Join(configDir, project.HostProjectsDirName, projectID), evidence.Record{
 		RecordID: "ev-1", GateType: string(evidence.GateTypeVerify), Slot: "tests", RunID: rootID, GateVerdict: "passed",
 	}))
-
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint closed ledger", err)
+	return parityFixture{capture: capture, ledger: ledger, rootID: rootID, deliveryDir: deliveryDir, exactSnapID: exactSnap.ID}
+}
 
-	// 1. Application reader.
-	goFacts, err := Read(t.Context(), ledger, rootID)
-	testutil.FailErr(t, "application Read", err)
-	testutil.FailErr(t, "application ReadSources", goFacts.ReadSources(t.Context(), ledger, deliveryDir))
-
-	// 2. Versioned training bundle contract preserved.
-	bundleOut := filepath.Join(t.TempDir(), "bundle")
-	manifest, err := WriteBundle(t.Context(), BundleRequest{
-		Ledger: ledger, Captures: filepath.Join(t.TempDir(), "none"), Project: deliveryDir, SessionID: rootID, Out: bundleOut,
-	})
-	testutil.FailErr(t, "WriteBundle", err)
-	if manifest.Schema != BundleSchema || manifest.RootSessionID != rootID {
-		t.Fatalf("training bundle manifest = %+v", manifest)
-	}
-
-	// 3. Python direct ledger reader against the exact same application-created closed ledger.
-	script := `
-import json, pathlib, sys
-sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / 'scripts' / 'coordinator-benchmark'))
-import episode_evidence
-facts = episode_evidence.export(pathlib.Path(sys.argv[2]), {'session_id': sys.argv[3], 'project_dir': sys.argv[4]}, pathlib.Path(sys.argv[1]))
-print(json.dumps(facts))
-`
-	cmd := exec.CommandContext(t.Context(), "python3", "-c", script, repoRoot, capture, rootID, deliveryDir)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("python direct ledger reader failed: %v\n%s", err, string(out))
-	}
-	var pyFacts Evidence
-	testutil.FailErr(t, "decode python evidence", json.Unmarshal(out, &pyFacts))
-
-	// Compare shared semantics between application reader and Python direct ledger reader.
+func assertEvidenceParity(t *testing.T, f parityFixture, goFacts, pyFacts Evidence) {
+	t.Helper()
 	if pyFacts.Version != goFacts.Version || pyFacts.RootSessionID != goFacts.RootSessionID || pyFacts.ProjectID != goFacts.ProjectID {
 		t.Fatalf("identity mismatch: py=%+v go=%+v", pyFacts, goFacts)
 	}
@@ -188,20 +155,20 @@ print(json.dumps(facts))
 	}
 	var pyRoot, goRoot Session
 	for _, s := range pyFacts.Sessions {
-		if s.ID == rootID {
+		if s.ID == f.rootID {
 			pyRoot = s
 		}
 	}
 	for _, s := range goFacts.Sessions {
-		if s.ID == rootID {
+		if s.ID == f.rootID {
 			goRoot = s
 		}
 	}
 	if len(pyRoot.Messages) != len(goRoot.Messages) || len(pyRoot.Messages) != 2 || len(pyRoot.Messages[0].ToolCalls) != 1 || len(pyRoot.Invocations) != len(goRoot.Invocations) {
 		t.Fatalf("root session mismatch: py=%+v go=%+v", pyRoot, goRoot)
 	}
-	if !pyFacts.Snapshots[exactSnap.ID].MatchesDelivered || !goFacts.Snapshots[exactSnap.ID].MatchesDelivered {
-		t.Fatalf("exact snapshot mismatch: py=%+v go=%+v", pyFacts.Snapshots[exactSnap.ID], goFacts.Snapshots[exactSnap.ID])
+	if !pyFacts.Snapshots[f.exactSnapID].MatchesDelivered || !goFacts.Snapshots[f.exactSnapID].MatchesDelivered {
+		t.Fatalf("exact snapshot mismatch: py=%+v go=%+v", pyFacts.Snapshots[f.exactSnapID], goFacts.Snapshots[f.exactSnapID])
 	}
 	for _, reason := range api.AllSourceWindowBoundaryReasonValues() {
 		snapID := "snap-" + string(reason)
@@ -210,4 +177,37 @@ print(json.dumps(facts))
 			t.Fatalf("boundary %q mismatch: py=%v go=%v want=%v", reason, pyFacts.Snapshots[snapID].MatchesDelivered, goFacts.Snapshots[snapID].MatchesDelivered, wantMatch)
 		}
 	}
+}
+
+func TestPythonLedgerReaderMatchesApplicationReaderAndTrainingBundle(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
+	testutil.FailErr(t, "resolve repo root", err)
+	f := seedParityCapture(t)
+
+	goFacts, err := Read(t.Context(), f.ledger, f.rootID)
+	testutil.FailErr(t, "application Read", err)
+	testutil.FailErr(t, "application ReadSources", goFacts.ReadSources(t.Context(), f.ledger, f.deliveryDir))
+
+	manifest, err := WriteBundle(t.Context(), BundleRequest{
+		Ledger: f.ledger, Captures: filepath.Join(t.TempDir(), "none"), Project: f.deliveryDir, SessionID: f.rootID, Out: filepath.Join(t.TempDir(), "bundle"),
+	})
+	testutil.FailErr(t, "WriteBundle", err)
+	if manifest.Schema != BundleSchema || manifest.RootSessionID != f.rootID {
+		t.Fatalf("training bundle manifest = %+v", manifest)
+	}
+
+	script := `
+import json, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / 'scripts' / 'coordinator-benchmark'))
+import episode_evidence
+facts = episode_evidence.export(pathlib.Path(sys.argv[2]), {'session_id': sys.argv[3], 'project_dir': sys.argv[4]}, pathlib.Path(sys.argv[1]))
+print(json.dumps(facts))
+`
+	out, err := exec.CommandContext(t.Context(), "python3", "-c", script, repoRoot, f.capture, f.rootID, f.deliveryDir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python direct ledger reader failed: %v\n%s", err, string(out))
+	}
+	var pyFacts Evidence
+	testutil.FailErr(t, "decode python evidence", json.Unmarshal(out, &pyFacts))
+	assertEvidenceParity(t, f, goFacts, pyFacts)
 }
