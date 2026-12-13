@@ -121,12 +121,27 @@ func (s *VerifyStore) VerifyTestCommand(projectDir string) string {
 
 // VerifyRecipe returns the effective declared verification command and its
 // resolved Python runtime mode ("auto", "bundled", or "path") from the winning
-// overlay. An unmarked declared recipe resolves to "path".
+// overlay, revalidating the project verify.yaml fresh from disk so edits,
+// deletions, or invalidations during approval cannot be masked by projectCache.
 func (s *VerifyStore) VerifyRecipe(projectDir string) (string, string) {
 	if s == nil {
 		return "", ""
 	}
-	cfg := s.Get(llm.SettingsScopeProject, projectDir)
+	s.mu.RLock()
+	var cfg VerifyConfig
+	if s.global != nil {
+		cfg = *s.global
+	}
+	s.mu.RUnlock()
+	if projectDir != "" {
+		proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameVerify, loadVerifyFile)
+		if rejected != nil {
+			return "", ""
+		}
+		if ok {
+			cfg = mergeVerifyConfig(cfg, proj)
+		}
+	}
 	return cfg.Test, cfg.EffectivePythonRuntime()
 }
 

@@ -23,6 +23,12 @@ type VerifyConfigResolver interface {
 	VerifyTestCommand(projectDir string) string
 }
 
+// VerifyRecipeResolver optionally supplies both the declared verify command
+// and its resolved python_runtime mode from the winning overlay.
+type VerifyRecipeResolver interface {
+	VerifyRecipe(projectDir string) (command string, pythonRuntime string)
+}
+
 // VerifySlot groups test evidence for a run.
 const VerifySlot = "tests"
 
@@ -106,6 +112,12 @@ func (m *Service) RecordSourceRunTerminal(
 		},
 		RecordedAt: recordedAt.UTC().Format(time.RFC3339Nano),
 	}
+	if pyRuntime := strings.TrimSpace(run.PythonRuntime); pyRuntime != "" {
+		rec.Artifacts["python_runtime"] = pyRuntime
+	}
+	if run.PythonStageObserved {
+		rec.Artifacts["python_stage_observed"] = true
+	}
 	if run.ProgramID != "" {
 		rec.Artifacts["verdict_scope"] = "program"
 		rec.Artifacts["program_id"] = run.ProgramID
@@ -131,10 +143,30 @@ func (m *Service) RecordSourceRunTerminal(
 
 // SourceVerifyCommand resolves the project check independently of the execution tool.
 func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) string {
+	cmd, _ := m.SourceVerifyRecipe(ctx, projectDir)
+	return cmd
+}
+
+// SourceVerifyRecipe resolves the declared project check command and its
+// effective python_runtime mode ("auto", "bundled", or "path").
+func (m *Service) SourceVerifyRecipe(ctx context.Context, projectDir string) (string, string) {
 	if m == nil || m.verifyConfig == nil {
-		return ""
+		return "", ""
 	}
-	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
+	if rr, ok := m.verifyConfig.(VerifyRecipeResolver); ok {
+		cmd, runtime := rr.VerifyRecipe(projectDir)
+		cmd = strings.TrimSpace(cmd)
+		runtime = strings.TrimSpace(runtime)
+		if cmd != "" && runtime == "" {
+			runtime = "path"
+		}
+		return cmd, runtime
+	}
+	cmd := strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
+	if cmd == "" {
+		return "", ""
+	}
+	return cmd, "path"
 }
 
 func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
@@ -220,10 +252,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 	if runID == "" {
 		return false, false, false
 	}
-	declared := ""
-	if m.verifyConfig != nil {
-		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
-	}
+	declared, declaredRuntime := m.SourceVerifyRecipe(ctx, m.workspace.SettingsPath(ctx, sess))
 	bound := boundaryTime(history)
 	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
@@ -243,7 +272,9 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 			continue
 		}
 		isCheck, _ := rec.Artifacts["is_check"].(bool)
-		if !isCheck && !(declared != "" && commandsurface.SameCommandLine(cmd, declared)) {
+		recRuntime, _ := rec.Artifacts["python_runtime"].(string)
+		pyObserved, _ := rec.Artifacts["python_stage_observed"].(bool)
+		if !isCheck && !(declared != "" && commandsurface.SameVerifyRecipe(cmd, recRuntime, pyObserved, declared, declaredRuntime)) {
 			continue
 		}
 		checkID, _ := rec.Artifacts["check_id"].(string)
@@ -253,7 +284,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 		seen[checkID] = true
 		if declared != "" {
 			cwd, _ := rec.Artifacts["cwd"].(string)
-			if !commandsurface.SameCommandLine(cmd, declared) || cwd != "." {
+			if !commandsurface.SameVerifyRecipe(cmd, recRuntime, pyObserved, declared, declaredRuntime) || cwd != "." {
 				continue
 			}
 		}

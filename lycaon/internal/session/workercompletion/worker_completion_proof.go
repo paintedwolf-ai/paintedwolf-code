@@ -29,10 +29,11 @@ type WorkerCompletionProof struct {
 	// InvocationReceipts retain observed validation outcomes.
 	InvocationReceipts []WorkerInvocationReceipt `json:"invocation_receipts,omitempty"`
 	// SourceRevision identifies the source content whose changed paths are reported.
-	SourceRevision   string                   `json:"source_revision,omitempty"`
-	SourceRootDigest string                   `json:"source_root_digest,omitempty"`
-	DeclaredCommand  *string                  `json:"declared_command,omitempty"`
-	Verification     *verification.Assessment `json:"verification,omitempty"`
+	SourceRevision        string                   `json:"source_revision,omitempty"`
+	SourceRootDigest      string                   `json:"source_root_digest,omitempty"`
+	DeclaredCommand       *string                  `json:"declared_command,omitempty"`
+	DeclaredPythonRuntime string                   `json:"declared_python_runtime,omitempty"`
+	Verification          *verification.Assessment `json:"verification,omitempty"`
 }
 
 // SourceRevision identifies host-observed source content within a workspace root.
@@ -45,8 +46,10 @@ type SourceRevision struct {
 type WorkerInvocationReceipt struct {
 	CheckID          string               `json:"check_id,omitempty"`
 	IsCheck          bool                 `json:"is_check,omitempty"`
-	Command          string               `json:"command,omitempty"`
-	Cwd              string               `json:"cwd,omitempty"`
+	Command             string               `json:"command,omitempty"`
+	PythonRuntime       string               `json:"python_runtime,omitempty"`
+	PythonStageObserved bool                 `json:"python_stage_observed,omitempty"`
+	Cwd                 string               `json:"cwd,omitempty"`
 	ID               string               `json:"id"`
 	Tool             string               `json:"tool"`
 	Status           api.InvocationStatus `json:"status"`

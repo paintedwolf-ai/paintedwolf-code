@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
@@ -579,105 +578,19 @@ func newPythonRoutingState(runner PythonRunner, launchLookup func(string, lycexe
 		activeVenv:   captureActivePythonVenv(os.LookupEnv, tc),
 	}
 }
-type activePythonVenv struct {
-	RootDir    string
-	BinDir     string
-	EvalBinDir string
-}
-
-type matchedActiveVenv struct {
-	RootDir           string
-	BinDir            string
-	ExecPath          string
-	SymlinkTarget     string
-	BinDirInfo        os.FileInfo
-	EntryInfo         os.FileInfo
-	TargetInfo        os.FileInfo
-	TargetModTimeUnix int64
-	TargetSize        int64
-}
+type activePythonVenv = commandprogram.ActivePythonVenv
+type matchedActiveVenv = commandprogram.MatchedActiveVenv
 
 func captureActivePythonVenv(lookupEnv func(string) (string, bool), tc tools.ToolContext) *activePythonVenv {
-	if lookupEnv == nil {
-		lookupEnv = os.LookupEnv
+	roots := make([]string, 0, len(tc.Source.Roots))
+	for _, r := range tc.Source.Roots {
+		roots = append(roots, r.Path)
 	}
-	raw, ok := lookupEnv("VIRTUAL_ENV")
-	raw = strings.TrimSpace(raw)
-	if !ok || raw == "" || !filepath.IsAbs(raw) {
-		return nil
-	}
-	rootDir := filepath.Clean(raw)
-	if info, err := os.Stat(rootDir); err != nil || !info.IsDir() {
-		return nil
-	}
-	// Distinct worker scope guard: when running inside an isolated worker branch,
-	// do not inherit a VIRTUAL_ENV that lives inside a different project root.
-	if workerRoot := strings.TrimSpace(tc.Source.WorkerBranchRoot); workerRoot != "" {
-		if !pathWithinDir(rootDir, workerRoot) {
-			for _, r := range tc.Source.Roots {
-				if r.Path != "" && !sameEvalDir(r.Path, workerRoot) && pathWithinDir(rootDir, r.Path) {
-					return nil
-				}
-			}
-		}
-	}
-	binName := "bin"
-	if runtime.GOOS == "windows" {
-		binName = "Scripts"
-	}
-	binDir := filepath.Join(rootDir, binName)
-	if info, err := os.Stat(binDir); err != nil || !info.IsDir() {
-		return nil
-	}
-	return &activePythonVenv{
-		RootDir:    rootDir,
-		BinDir:     binDir,
-		EvalBinDir: evalExistingDir(binDir),
-	}
-}
-
-func evalExistingDir(dir string) string {
-	cleaned := filepath.Clean(dir)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
-	}
-	return cleaned
-}
-
-func sameEvalDir(a, b string) bool {
-	return evalExistingDir(a) == evalExistingDir(b)
-}
-
-func pathWithinDir(target, dir string) bool {
-	if strings.TrimSpace(target) == "" || strings.TrimSpace(dir) == "" {
-		return false
-	}
-	evalDir := evalExistingDir(dir)
-	evalTarget := evalPathParent(target)
-	rel, err := filepath.Rel(evalDir, evalTarget)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
-}
-
-func evalPathParent(p string) string {
-	cleaned := filepath.Clean(p)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
-		return filepath.Clean(resolved)
-	}
-	parent := filepath.Dir(cleaned)
-	if parent == cleaned {
-		return cleaned
-	}
-	return filepath.Join(evalPathParent(parent), filepath.Base(cleaned))
+	return commandprogram.CaptureActivePythonVenv(lookupEnv, tc.Source.WorkerBranchRoot, roots)
 }
 
 func isSessionScratchPath(absPath, scratchDir string) bool {
-	if strings.TrimSpace(absPath) == "" || strings.TrimSpace(scratchDir) == "" {
-		return false
-	}
-	return pathWithinDir(absPath, scratchDir)
+	return commandprogram.IsSessionScratchPath(absPath, scratchDir)
 }
 
 // pythonStageRouter routes bare python/python3 stages across active venvs,
@@ -713,78 +626,19 @@ func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []st
 	if lookupErr != nil || lookupPath == "" {
 		return lookupPath, lookupErr, lookedUp, nil
 	}
-	// Match the venv's bin directory against the effective PATH lookup BEFORE
-	// resolving any interpreter symlink to its base installation.
-	if evalExistingDir(filepath.Dir(lookupPath)) != r.d.run.pythonState.activeVenv.EvalBinDir {
-		return lookupPath, nil, lookedUp, nil
-	}
-	binDirInfo, err := os.Stat(r.d.run.pythonState.activeVenv.BinDir)
-	if err != nil {
-		return lookupPath, nil, lookedUp, nil
-	}
-	entryInfo, err := os.Lstat(lookupPath)
-	if err != nil {
-		return lookupPath, nil, lookedUp, nil
-	}
-	targetInfo, err := os.Stat(lookupPath)
-	if err != nil {
-		return lookupPath, nil, lookedUp, nil
-	}
-	target, _ := os.Readlink(lookupPath)
-	return lookupPath, nil, lookedUp, &matchedActiveVenv{
-		RootDir:           r.d.run.pythonState.activeVenv.RootDir,
-		BinDir:            r.d.run.pythonState.activeVenv.BinDir,
-		ExecPath:          lookupPath,
-		SymlinkTarget:     target,
-		BinDirInfo:        binDirInfo,
-		EntryInfo:         entryInfo,
-		TargetInfo:        targetInfo,
-		TargetModTimeUnix: targetInfo.ModTime().UnixNano(),
-		TargetSize:        targetInfo.Size(),
-	}
+	matched, _ = r.d.run.pythonState.activeVenv.MatchLookup(lookupPath)
+	return lookupPath, nil, lookedUp, matched
 }
 
-func (m *matchedActiveVenv) verifyUnchanged(cmdName string) error {
+func verifyActiveVenvUnchanged(m *matchedActiveVenv, cmdName string) error {
 	if m == nil {
 		return nil
 	}
-	// Revalidate the already-selected path and venv directory identities
-	// directly without performing a second PATH lookup.
-	binDirInfo, err := os.Stat(m.BinDir)
-	if err != nil {
+	if reason, ok := m.VerifyUnchanged(); !ok {
 		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
 			"command":     cmdName,
 			"active_venv": m.RootDir,
-			"reason":      "active Python virtual environment disappeared while awaiting approval",
-		})
-	}
-	entryInfo, err := os.Lstat(m.ExecPath)
-	if err != nil {
-		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
-			"command":     cmdName,
-			"active_venv": m.RootDir,
-			"reason":      "active Python interpreter disappeared while awaiting approval",
-		})
-	}
-	targetInfo, err := os.Stat(m.ExecPath)
-	if err != nil {
-		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
-			"command":     cmdName,
-			"active_venv": m.RootDir,
-			"reason":      "active Python interpreter target disappeared while awaiting approval",
-		})
-	}
-	target, _ := os.Readlink(m.ExecPath)
-	if target != m.SymlinkTarget ||
-		!os.SameFile(binDirInfo, m.BinDirInfo) ||
-		!os.SameFile(entryInfo, m.EntryInfo) ||
-		!os.SameFile(targetInfo, m.TargetInfo) ||
-		targetInfo.ModTime().UnixNano() != m.TargetModTimeUnix ||
-		targetInfo.Size() != m.TargetSize {
-		return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
-			"command":     cmdName,
-			"active_venv": m.RootDir,
-			"reason":      "active Python interpreter or environment identity changed while awaiting approval",
+			"reason":      reason,
 		})
 	}
 	return nil
@@ -880,6 +734,45 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	return d.invokeNative(ctx, spec, d.natives["python3"], request, streams)
 }
 
+type preLaunchCheckKey struct{}
+
+// WithPreLaunchCheck attaches a revalidation hook to ctx that runs after
+// approval resumes and before any stage owner launches.
+func WithPreLaunchCheck(ctx context.Context, check func() error) context.Context {
+	if check == nil {
+		return ctx
+	}
+	prev, _ := ctx.Value(preLaunchCheckKey{}).(func() error)
+	if prev == nil {
+		return context.WithValue(ctx, preLaunchCheckKey{}, check)
+	}
+	return context.WithValue(ctx, preLaunchCheckKey{}, func() error {
+		if err := prev(); err != nil {
+			return err
+		}
+		return check()
+	})
+}
+
+func runPreLaunchChecks(ctx context.Context, stageCheck func() error) error {
+	if ctxCheck, _ := ctx.Value(preLaunchCheckKey{}).(func() error); ctxCheck != nil {
+		if err := ctxCheck(); err != nil {
+			return err
+		}
+	}
+	if stageCheck != nil {
+		return stageCheck()
+	}
+	return nil
+}
+
+func rebindReviewedFrame(ctx context.Context, paths *projectpaths.ProgramPaths, admitted tools.ToolContext) (*projectpaths.ProgramPaths, error) {
+	if err := runPreLaunchChecks(ctx, nil); err != nil {
+		return nil, err
+	}
+	return paths.Rebind(ctx, admitted)
+}
+
 func (r pythonStageRouter) invokeExternalPython(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, route pythonExternalRoute) (toolcontract.ProducerResult, error) {
 	d := r.d
 	argv := externalArgv(request.Argv.Values())
@@ -897,18 +790,23 @@ func (r pythonStageRouter) invokeExternalPython(ctx context.Context, request com
 	if !route.LookedUp && resolvedExec == "" && !strings.ContainsRune(cmdName, '/') && !strings.ContainsRune(cmdName, filepath.Separator) {
 		resolvedExec, lookupErr = r.lookupExternalExecutable(cmdName, request.Environment)
 	}
-	if lookupErr != nil && confine.IsCommandNotFound(lookupErr) {
-		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", cmdName)
-		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+	if lookupErr != nil {
+		if confine.IsCommandNotFound(lookupErr) {
+			_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", cmdName)
+			return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		}
+		writeHostRefusal(streams, cmdName, "", "COMMAND_OPERAND_INVALID")
+		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+			"command":              cmdName,
+			"environment_rejected": errors.Is(lookupErr, lycexec.ErrBlockedEnvKey),
+			"reason":               "python executable lookup failed",
+		})
 	}
 	result, err := d.invokeExternalWithHooks(ctx, request, streams, externalStageHooks{
 		resolvedExecutable:  resolvedExec,
 		skipPreflightLookup: true,
 		preLaunchCheck: func() error {
-			if route.MatchedVenv != nil {
-				return route.MatchedVenv.verifyUnchanged(cmdName)
-			}
-			return nil
+			return verifyActiveVenvUnchanged(route.MatchedVenv, cmdName)
 		},
 		onLaunched: func(execPath string) {
 			launched = true

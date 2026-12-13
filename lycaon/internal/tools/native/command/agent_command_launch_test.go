@@ -183,7 +183,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	if matched == nil {
 		t.Fatal("expected pre-symlink bin match for active venv")
 	}
-	if err := matched.verifyUnchanged("python3"); err != nil {
+	if err := verifyActiveVenvUnchanged(matched, "python3"); err != nil {
 		t.Fatalf("verifyUnchanged before mutation: %v", err)
 	}
 
@@ -191,7 +191,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	if err := os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked-payload\n"), 0o755); err != nil {
 		t.Fatalf("overwrite target behind symlink: %v", err)
 	}
-	if err := matched.verifyUnchanged("python3"); err == nil {
+	if err := verifyActiveVenvUnchanged(matched, "python3"); err == nil {
 		t.Fatal("expected verifyUnchanged to catch replacement behind unchanged symlink")
 	}
 
@@ -210,7 +210,7 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	if err := os.Symlink(realPy, venvPy); err != nil {
 		t.Fatalf("recreate symlink: %v", err)
 	}
-	if err := matched2.verifyUnchanged("python3"); err == nil {
+	if err := verifyActiveVenvUnchanged(matched2, "python3"); err == nil {
 		t.Fatal("expected verifyUnchanged to catch venv directory replacement at same path")
 	}
 

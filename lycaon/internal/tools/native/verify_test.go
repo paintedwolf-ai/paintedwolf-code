@@ -5,12 +5,18 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -176,53 +182,158 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	}
 }
 
-func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
-	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
-	store := settings.NewVerifyStore(t.TempDir())
-	marker := filepath.Join(f.Dir, "ran.txt")
-	recipeCmd := "printf ran > " + marker
+type verifyPauseGate struct{}
 
-	// 1. Declare initial recipe with explicit python_runtime: bundled.
-	testutil.FailErr(t, "save initial recipe", store.SaveProject(f.Dir, settings.VerifyConfig{
-		Test:          recipeCmd,
-		PythonRuntime: command.PythonRuntimeBundled,
-	}))
-
-	tool := &native.VerifyTool{
-		Programs: f.Runtime,
-		DeclaredRecipe: func(projectDir string) (string, string) {
-			cfg, err := store.Load(projectDir)
-			if err != nil {
-				return "", ""
-			}
-			return cfg.Test, cfg.EffectivePythonRuntime()
+func (*verifyPauseGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return &hitl.ApprovalResult{
+		Decision: &gate.Decision{
+			Primary: api.GateAuthorityMisuse,
+			Cited:   []gate.Fact{{Key: "detection.rule", Value: "verify-pause", Source: "detection_pack"}},
 		},
+		DetectionCitation: &hitl.DetectionMatch{
+			PackID: "test-pack", RuleID: "verify-pause", RuleTitle: "verify pause", Level: "critical",
+			External: true, Unrecoverable: true, Tagged: true,
+		},
+	}, nil
+}
+
+func (*verifyPauseGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+func (*verifyPauseGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+func (*verifyPauseGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)                       { return false, nil }
+func (*verifyPauseGate) GrantCovers(hitl.ProposedAction) bool                              { return false }
+func (*verifyPauseGate) HostResourceLeaseCovers(hitl.ProposedAction) bool                  { return false }
+func (*verifyPauseGate) RevokeGrant(string) (bool, error)                                  { return false, nil }
+func (*verifyPauseGate) RevokeGrantInstalledBy(string, string) (bool, error)               { return false, nil }
+func (*verifyPauseGate) ListGrants(string) []hitl.ApprovalGrant                            { return nil }
+func (*verifyPauseGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+
+type verifyPauseCheckpointMgr struct {
+	hitl.CheckpointManager
+	once    sync.Once
+	onPause func()
+}
+
+func (m *verifyPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{CheckpointID: "cp-verify", Status: hitl.DecisionStatusPending}, nil
+}
+
+func (m *verifyPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+	if m.onPause != nil {
+		m.once.Do(m.onPause)
 	}
+	return &hitl.CheckpointResponse{
+		CheckpointID: id,
+		Status:       hitl.DecisionStatusApproved,
+		ResolvedBy:   "human",
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_once"},
+	}, nil
+}
 
-	// 2. While awaiting approval, mutate verify.yaml so test is unchanged and
-	// ONLY python_runtime changes from bundled to path.
-	testutil.FailErr(t, "mutate verify.yaml python_runtime only", store.SaveProject(f.Dir, settings.VerifyConfig{
-		Test:          recipeCmd,
-		PythonRuntime: command.PythonRuntimePath,
-	}))
+func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
+	setupVerifyPause := func(t *testing.T, onPause func(projectDir, verifyPath string)) (*programtest.Fixture, *native.VerifyTool, string, string) {
+		t.Helper()
+		f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+		cfgDir := t.TempDir()
+		store, err := settings.NewVerifyStoreAt(filepath.Join(cfgDir, "verify.yaml"), filepath.Join(cfgDir, "detect.json"))
+		testutil.FailErr(t, "new verify store", err)
 
-	// 3. Resume approval with the prior admission-bound RequestedArgs (which
-	// bound both the command and python_runtime=bundled).
-	f.Configure = func(tc *tools.ToolContext) {
-		tc.Effects.RequestedArgs = map[string]any{
-			"command":        recipeCmd,
-			"python_runtime": command.PythonRuntimeBundled,
+		binDir := filepath.Join(t.TempDir(), "bin")
+		testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+		marker := filepath.Join(f.Dir, "ran.txt")
+		fakePy := filepath.Join(binDir, "python3")
+		testutil.FailErr(t, "write fake python3", os.WriteFile(fakePy, []byte("#!/bin/sh\necho ran > "+strconv.Quote(marker)+"\necho ok\n"), 0o755))
+		t.Setenv("VIRTUAL_ENV", "")
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		recipeCmd := "python3 -c 'print(1)'"
+		// Warm store.projectCache via PutProject with explicit path runtime.
+		testutil.FailErr(t, "save initial recipe", store.PutProject(f.Dir, settings.VerifyConfig{
+			Test:          recipeCmd,
+			PythonRuntime: command.PythonRuntimePath,
+		}))
+
+		verifyPath := filepath.Join(f.Dir, ".paintedwolf", "verify.yaml")
+		gateImpl := &verifyPauseGate{}
+		mgr := &verifyPauseCheckpointMgr{
+			onPause: func() {
+				if onPause != nil {
+					onPause(f.Dir, verifyPath)
+				}
+			},
 		}
+		exec := toolexecution.NewExecutor(
+			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), gateImpl),
+			f.Runtime.Registry,
+			"fixture",
+		)
+		exec.SetProgramEntry("verify", nil)
+		exec.Approvals.SetCheckpointManager(t.Context(), mgr, gateImpl)
+		f.Runtime.Executor = exec
+
+		tool := &native.VerifyTool{
+			Programs:       f.Runtime,
+			DeclaredRecipe: store.VerifyRecipe,
+		}
+		return f, tool, recipeCmd, marker
 	}
-	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
-	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" || !reject.BeforeEffect {
-		t.Fatalf("expected before-effect COMMAND_OPERAND_INVALID on selector-only drift, got %v", err)
-	}
-	if len(f.Programs(t)) != 0 {
-		t.Fatalf("expected zero programs started on selector drift, got %v", f.Programs(t))
-	}
-	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
-		t.Fatalf("selector-only drift caused side effect: marker stat err=%v", statErr)
-	}
+
+	t.Run("unchanged approval succeeds as positive control", func(t *testing.T) {
+		f, tool, _, marker := setupVerifyPause(t, nil)
+		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+		testutil.FailErr(t, "unchanged approval", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.Outcome != "passed" {
+			t.Fatalf("expected passed outcome on unchanged approval, got %+v", outcome)
+		}
+		if _, statErr := os.Stat(marker); statErr != nil {
+			t.Fatalf("expected marker written on unchanged approval: %v", statErr)
+		}
+	})
+
+	t.Run("selector-only drift on disk during approval refuses before effects", func(t *testing.T) {
+		f, tool, recipeCmd, marker := setupVerifyPause(t, func(_, verifyPath string) {
+			// Mutate ONLY python_runtime on disk outside VerifyStore (bypassing projectCache).
+			_ = os.WriteFile(verifyPath, []byte("test: \""+recipeCmd+"\"\npython_runtime: bundled\n"), 0o600)
+		})
+		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+		if err == nil {
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
+			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
+				t.Fatalf("expected POLICY_CONTEXT_CHANGED refusal on selector-only drift, got %+v", outcome)
+			}
+		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_CONTEXT_CHANGED" {
+			t.Fatalf("expected POLICY_CONTEXT_CHANGED rejection, got %v", err)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatalf("selector-only drift during approval caused side effect: marker stat err=%v", statErr)
+		}
+	})
+
+	t.Run("disappeared declared recipe on verbatim command refuses before effects", func(t *testing.T) {
+		f, tool, recipeCmd, marker := setupVerifyPause(t, func(_, verifyPath string) {
+			// Delete verify.yaml on disk while paused; must NOT fall back to ad hoc auto.
+			_ = os.Remove(verifyPath)
+		})
+		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": recipeCmd}, tool.Run)
+		if err == nil {
+			var outcome command.ProgramOutcome
+			testutil.FailErr(t, "decode outcome", json.Unmarshal([]byte(raw), &outcome))
+			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
+				t.Fatalf("expected POLICY_CONTEXT_CHANGED refusal when declared recipe disappears, got %+v", outcome)
+			}
+		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_CONTEXT_CHANGED" {
+			t.Fatalf("expected POLICY_CONTEXT_CHANGED rejection, got %v", err)
+		}
+		if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+			t.Fatalf("disappeared declared recipe caused side effect: marker stat err=%v", statErr)
+		}
+	})
 }
