@@ -361,12 +361,10 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	if hasWebA, ok := readReaderFamilyMember(varsA, ReaderFamilyProfileHas, "web_search"); !ok || hasWebA {
 		t.Fatalf("session A profile_has_web_search = (%v, %v), want (false, true)", hasWebA, ok)
 	}
-	if err := VarsRejectShadowingCheck(t, readerA); err != nil {
-		t.Fatal(err)
-	}
+	assertVarsRejectShadowing(t, readerA)
 }
 
-func VarsRejectShadowingCheck(t *testing.T, readerA Reader) error {
+func assertVarsRejectShadowing(t *testing.T, readerA Reader) {
 	t.Helper()
 	if _, err := Vars(readerA, map[string]any{"web_search_enabled": true}); err == nil {
 		t.Fatal("Vars must reject occurrence key shadowing declared reader fact web_search_enabled")
@@ -374,7 +372,6 @@ func VarsRejectShadowingCheck(t *testing.T, readerA Reader) error {
 	if _, err := Vars(readerA, map[string]any{"profile_can_request": map[string]bool{}}); err == nil {
 		t.Fatal("Vars must reject occurrence key shadowing reserved reader family profile_can_request")
 	}
-	return nil
 }
 
 func TestHostReaderBindingsCompleteCoverageAndRoleIsolation(t *testing.T) {
