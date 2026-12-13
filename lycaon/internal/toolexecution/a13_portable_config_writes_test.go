@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
@@ -960,6 +961,36 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	reinitExec.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
 	h.fixture.Runtime.Executor = reinitExec
 
+	// Wire the production captureprojection.Projector onto ProgramRuntime (same
+	// boundary wired in app/build_tools.go) so ProgramRuntime screens delivered
+	// stdout, retained $output files, and receipts directly — zero test masking.
+	reinitProjector := captureprojection.New(freshMatcher, reinitSvc.RememberProjectValues)
+	reinitProjector.SetManagedSecretGeneration(reinitSvc.ScreeningGeneration)
+	h.fixture.Runtime.Projector = reinitProjector
+
+	// Positive control: nonsecret sed and yq reads through the exact same
+	// reinitialized runtime + projector succeed and return exact nonsecret data.
+	plainEnvPath := filepath.Join(h.fixture.Dir, "plain.env")
+	plainYAMLPath := filepath.Join(h.fixture.Dir, "plain.yaml")
+	testutil.FailErr(t, "seed plain.env", os.WriteFile(plainEnvPath, []byte("APP_NAME=painted-wolf-demo\n"), 0o600))
+	testutil.FailErr(t, "seed plain.yaml", os.WriteFile(plainYAMLPath, []byte("app:\n  name: painted-wolf-demo\n"), 0o600))
+	for _, tc := range []struct {
+		cmd  string
+		want string
+	}{
+		{cmd: `sed -n '1p' plain.env`, want: "APP_NAME=painted-wolf-demo\n"},
+		{cmd: `yq -r '.app.name' plain.yaml`, want: "painted-wolf-demo\n"},
+	} {
+		plainOut, plainRaw, plainErr := h.run(t.Context(), tc.cmd)
+		testutil.FailErr(t, "positive nonsecret read "+tc.cmd, plainErr)
+		if plainOut.Status != 0 || plainOut.Stdout != tc.want {
+			t.Fatalf("positive nonsecret read %q: status=%d stdout=%q want=%q raw=%s", tc.cmd, plainOut.Status, plainOut.Stdout, tc.want, plainRaw)
+		}
+	}
+
+	// Actual post-reinit secret reads through production capture screening:
+	// verify delivered stdout, advertised $output spill files, and receipts
+	// contain zero plaintext secret values or unescaped sentinel fragments.
 	for _, readCmd := range []string{
 		`sed -n '1p' app.env`,
 		`yq -r '.database.password' config.yaml`,
@@ -969,14 +1000,24 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		if readOut.Status != 0 {
 			t.Fatalf("post-reinit read %q failed: status=%d raw=%s", readCmd, readOut.Status, readRaw)
 		}
-		// Positive control: the actual post-reinit read returns the written value
-		// before transcript/model screening.
-		if !strings.Contains(readOut.Stdout, h.newFrag) {
-			t.Fatalf("post-reinit read %q missing written sentinel fragment %q: %q", readCmd, h.newFrag, readOut.Stdout)
+		if strings.TrimSpace(readOut.Stdout) == "" {
+			t.Fatalf("post-reinit read %q returned empty stdout; expected masked output", readCmd)
 		}
-		// Screen the actual read output with the reinitialized matcher (same
-		// ProjectLabeledWhere primitive used by transcript/model redaction).
-		masked, _ := freshMatcher.ProjectLabeledWhere(t.Context(), "", readRaw, func(secretmatch.Match) bool { return true })
-		h.assertNoSecretExposure(t, masked)
+		h.assertNoSecretExposure(t, readRaw)
+		if len(readOut.Outputs) == 0 {
+			t.Fatalf("post-reinit read %q missing retained output descriptor", readCmd)
+		}
+		for _, outDesc := range readOut.Outputs {
+			if strings.HasPrefix(outDesc.OutputPath, "$output/") {
+				rel := strings.TrimPrefix(outDesc.OutputPath, "$output/")
+				spillPath := filepath.Join(h.fixture.OutputDir, filepath.FromSlash(rel))
+				spillBytes, spillErr := os.ReadFile(spillPath)
+				testutil.FailErr(t, "read retained output "+outDesc.OutputPath, spillErr)
+				if len(spillBytes) == 0 {
+					t.Fatalf("retained output %s is empty", outDesc.OutputPath)
+				}
+				h.assertNoSecretExposure(t, string(spillBytes))
+			}
+		}
 	}
 }
