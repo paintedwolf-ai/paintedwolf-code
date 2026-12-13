@@ -49,6 +49,7 @@ func (s WatchRunStatus) Underway() bool {
 		return false
 	}
 }
+
 type StandingTarget struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"session_id,omitempty"`

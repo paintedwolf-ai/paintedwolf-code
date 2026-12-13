@@ -33,6 +33,7 @@ func AllPromptSubmissionStatuses() []PromptSubmissionStatus {
 func (s PromptSubmissionStatus) Terminal() bool {
 	return s.IsTerminal()
 }
+
 // PromptSubmissionOrigin determines recovery behavior for an admitted turn.
 type PromptSubmissionOrigin string
 

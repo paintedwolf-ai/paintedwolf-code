@@ -39,6 +39,7 @@ func (s CodeScanStatus) Active() bool {
 		return false
 	}
 }
+
 // ScanTargetKind distinguishes full source runs from incremental updates, including empty ones.
 type ScanTargetKind string
 
