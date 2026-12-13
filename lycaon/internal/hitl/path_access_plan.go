@@ -158,7 +158,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 			}
 		}
 		targets = append(targets, ApprovalTarget{
-			Kind:    "path",
+			Kind:    ApprovalTargetPath,
 			Label:   s.Path,
 			Details: details,
 		})

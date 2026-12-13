@@ -80,7 +80,13 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		return nil, nil, fmt.Errorf("capability review has no gate reasons")
 	}
 	decision.Primary, decision.Also = reasons[0], reasons[1:]
-	decision.ReasonKey = strings.Join(uniqueCopy(reasonKeys), "|")
+	uniqueSegments := uniqueCopy(reasonKeys)
+	decision.ReasonKey = strings.Join(uniqueSegments, "|")
+	for _, seg := range uniqueSegments {
+		if parsed, ok := gate.ParseReasonSegment(seg); ok {
+			decision.Reasons = append(decision.Reasons, parsed)
+		}
+	}
 	presentation.Gate = decision.Primary
 	options := combinedCapabilityOptions(plans)
 	if !slices.ContainsFunc(options, func(option ApprovalOption) bool { return !option.Disabled }) {
@@ -279,81 +285,54 @@ func pathAccessOptionContinues(subjects []ApprovalPathSubject, authority []Appro
 }
 
 func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuthorityDelta) bool {
-	required := map[string]bool{}
+	required := map[coverageAxis]bool{}
 	for _, target := range targets {
-		switch target.Kind {
-		case "socket":
-			required["socket"] = true
-		case "direct_ip":
-			required["direct_ip"] = true
-		case "local_port":
-			required["local_port"] = true
-		case "local_listen":
-			required["local_listen"] = true
-		case "loopback_connect":
-			required["loopback_connect"] = true
-		case "secret":
-			required["secret"] = true
-		case "write_root", "credential_file", "key_material":
-			required["write_path"] = true
-		case "read_path":
-			required["read_path"] = true
-		case "path":
-			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
-				required["read_path"] = true
-			} else {
-				required["write_path"] = true
-			}
-		case "control_plane_read", "control_plane_write":
-			required[target.Kind] = true
-		default:
-			required["action"] = true
-		}
+		required[requiredCoverageAxis(target)] = true
 	}
-	covered := map[string]bool{}
+	covered := map[coverageAxis]bool{}
 	for _, delta := range authority {
 		switch delta.Kind {
 		case AuthorityCurrentAction, AuthorityGrant:
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
-				covered["secret"] = true
+				covered[axisSecret] = true
 				continue
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
 				switch delta.Grant.Predicate.Path.Access {
 				case pathgrant.AccessWrite:
-					covered["write_path"] = true
+					covered[axisWritePath] = true
 				case pathgrant.AccessRead:
-					covered["read_path"] = true
+					covered[axisReadPath] = true
 				}
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid() {
-				covered["local_port"] = true
+				covered[axisLocalPort] = true
 				if delta.Grant.Predicate.LocalPort.Listen {
-					covered["local_listen"] = true
+					covered[axisLocalListen] = true
 				}
 				if delta.Grant.Predicate.LocalPort.Connect {
-					covered["loopback_connect"] = true
+					covered[axisLoopbackConnect] = true
 				}
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
-				covered["socket"] = true
+				covered[axisSocket] = true
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
-				covered["direct_ip"] = true
+				covered[axisDirectIP] = true
 			}
 			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Valid() {
-				covered["control_plane_"+string(delta.Grant.Predicate.ControlPlane.Binding.Access)] = true
+				covered[controlPlaneCoverageAxis(delta.Grant.Predicate.ControlPlane.Binding.Access)] = true
 			}
 			if delta.Kind == AuthorityCurrentAction {
-				covered["secret"] = true
-				covered["local_port"] = true
+				covered[axisSecret] = true
+				covered[axisLocalPort] = true
 				// Current-action covers the local-network and path axes on this spawn.
-				covered["local_listen"] = true
-				covered["loopback_connect"] = true
-				covered["write_path"] = true
-				covered["read_path"] = true
+				covered[axisLocalListen] = true
+				covered[axisLoopbackConnect] = true
+				covered[axisWritePath] = true
+				covered[axisReadPath] = true
 			}
-			covered["action"] = true
+			covered[axisAction] = true
 		case AuthorityAskQuiet, AuthorityTrustDestination:
 		}
 	}

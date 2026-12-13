@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 )
@@ -110,14 +111,14 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 
 func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action hitl.ProposedAction, tc tools.ToolContext, result *hitl.ApprovalResult) error {
 	subject, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
-	targets := []hitl.ApprovalTarget{{Kind: string(subject), Label: action.Presentation.Command}}
+	targets := []hitl.ApprovalTarget{{Kind: hitl.ApprovalTargetKind(subject), Label: action.Presentation.Command}}
 	who := hitl.WhoAgentCommand
 	if action.Execution.ProcessAccess != "" {
 		subject = hitl.ApprovalSubjectAction
 		who = hitl.WhoAgentAction
 		title, impact, consequence = hitl.ProcessSignalTitle, hitl.ProcessSignalWhat, hitl.ProcessSignalIfWrong
 		targets = action.Execution.ProcessTargets
-		if action.Execution.ProcessAccess == "list" {
+		if action.Execution.ProcessAccess == gate.ProcessAccessList {
 			title, impact, consequence = hitl.ProcessListTitle, hitl.ProcessListWhat, hitl.ProcessListIfWrong
 		} else {
 			subject = hitl.ApprovalSubjectActionSet

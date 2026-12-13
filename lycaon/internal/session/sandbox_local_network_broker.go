@@ -395,7 +395,7 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 			}
 		}
 		targets = append(targets, hitl.ApprovalTarget{
-			Kind:    string(hitl.ApprovalSubjectLocalPort),
+			Kind:    hitl.ApprovalTargetLocalPort,
 			Label:   lp.TargetLabel(),
 			Details: details,
 		})

@@ -69,9 +69,9 @@ func secretServiceConnections(action ProposedAction, permission *SecretPermissio
 func secretServiceConnectionTarget(ports []uint16) ApprovalTarget {
 	subjects := LocalPortsFromDirections(false, nil, true, ports)
 	if len(subjects) == 1 {
-		return ApprovalTarget{Kind: "local_port", Label: subjects[0].TargetLabel(), Details: subjects[0].TargetDetails()}
+		return ApprovalTarget{Kind: ApprovalTargetLocalPort, Label: subjects[0].TargetLabel(), Details: subjects[0].TargetDetails()}
 	}
-	return ApprovalTarget{Kind: "local_port", Label: "Local connections on ports " + servicePortLabel(ports),
+	return ApprovalTarget{Kind: ApprovalTargetLocalPort, Label: "Local connections on ports " + servicePortLabel(ports),
 		Details: map[string]any{"ports": ports, "connect": true}}
 }
 

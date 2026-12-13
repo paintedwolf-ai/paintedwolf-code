@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -468,8 +469,7 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 	defer s.mu.RUnlock()
 
 	layers := []string{"bundled"}
-	if s.global != nil && (len(s.global.Rules) > 0 || len(s.global.Grants) > 0 || s.global.Posture != "" ||
-		s.global.AIRationale != nil || s.global.NeverAsk != nil) {
+	if s.global != nil && approvalConfigHasContent(*s.global, true) {
 		layers = append(layers, "global")
 	}
 	if scope == llm.SettingsScopeProject && projectDir != "" {
@@ -482,7 +482,28 @@ func (s *ApprovalStore) MergedFrom(scope llm.SettingsScope, projectDir string) [
 }
 
 func projectOverlayActive(cfg ApprovalConfig) bool {
-	return len(cfg.Rules) > 0 || cfg.Posture != "" || cfg.AIRationale != nil || cfg.NeverAsk != nil
+	return approvalConfigHasContent(cfg, false)
+}
+
+func approvalConfigHasContent(cfg ApprovalConfig, includeGrants bool) bool {
+	if !includeGrants {
+		cfg.Grants = nil
+	}
+	v := reflect.ValueOf(cfg)
+	for i := range v.NumField() {
+		f := v.Field(i)
+		switch f.Kind() {
+		case reflect.Slice, reflect.Map:
+			if f.Len() > 0 {
+				return true
+			}
+		default:
+			if !f.IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // UpsertGlobalGrant stores a host-minted project or device lease.

@@ -66,7 +66,7 @@ func GrantKey(action ProposedAction) string {
 		if err != nil {
 			return ""
 		}
-		identity += "\x00process:" + action.Execution.ProcessAccess + string(raw)
+		identity += "\x00process:" + string(action.Execution.ProcessAccess) + string(raw)
 	}
 	if action.Execution.ExecutionBoundaryDigest != "" {
 		identity += "\x00execution:" + action.Execution.ExecutionBoundaryDigest

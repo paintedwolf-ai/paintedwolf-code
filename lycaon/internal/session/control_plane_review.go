@@ -208,7 +208,7 @@ func buildControlPlaneCard(
 		pathSubject.Requested = binding.Path
 	}
 	subject := hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: title, Targets: []hitl.ApprovalTarget{{
-		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
+		Kind: hitl.ApprovalTargetKindControlPlane(binding.Access), Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}

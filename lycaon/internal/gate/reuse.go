@@ -111,7 +111,7 @@ func (d *Decision) OnlyDirectIPChannel() bool {
 func (d *Decision) OffersQuiet() bool {
 	if d != nil {
 		for _, cited := range d.Cited {
-			if cited.Key == "secret.issuer_unverified" {
+			if cited.Key == FactKeySecretIssuerUnverified {
 				return false
 			}
 		}

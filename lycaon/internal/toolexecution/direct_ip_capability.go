@@ -338,7 +338,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 	options = append(options, e.Approvals.quietOptionsFor(action, approvalDecision(approval))...)
 	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectDirectIP, Title: title,
-		Targets: []hitl.ApprovalTarget{{Kind: "direct_ip", Label: DirectIPTargetLabel(action.Presentation.Command), Details: map[string]any{"declared_destinations": declared, "visibility": "unobserved"}}},
+		Targets: []hitl.ApprovalTarget{{Kind: hitl.ApprovalTargetDirectIP, Label: DirectIPTargetLabel(action.Presentation.Command), Details: map[string]any{"declared_destinations": declared, "visibility": "unobserved"}}},
 	}, hitl.ApprovalPresentation{
 		Action: "Use direct network access", Tool: action.Invocation.Tool, Command: action.Presentation.Command,
 		Impact: explanation.What, Who: explanation.Who, IfWrong: explanation.IfWrong, AllowLine: explanation.AllowLine,

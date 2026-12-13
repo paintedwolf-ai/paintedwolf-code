@@ -1,6 +1,73 @@
 package hitl
 
+import (
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
 const ApprovalGrantCategoryExecutionCapability = "execution_capability"
+
+// ExecutionCapability names a declared execution-boundary capability lease.
+type ExecutionCapability string
+
+const (
+	ExecutionCapabilityHostExecution   ExecutionCapability = "host_execution"
+	ExecutionCapabilityProcessControl  ExecutionCapability = "process_control"
+	ExecutionCapabilityCredentialStore ExecutionCapability = "credential_store"
+	ExecutionCapabilityProcessList     ExecutionCapability = "process_list"
+	ExecutionCapabilityProcessSignal   ExecutionCapability = "process_signal"
+)
+
+// ExecutionCapabilitySpec declares the coverage copy and elevated effect for one capability.
+type ExecutionCapabilitySpec struct {
+	Capability     ExecutionCapability
+	Coverage       string
+	ElevatedEffect api.ElevatedAccessEffect
+}
+
+var executionCapabilitySpecs = map[ExecutionCapability]ExecutionCapabilitySpec{
+	ExecutionCapabilityHostExecution: {
+		Capability:     ExecutionCapabilityHostExecution,
+		Coverage:       "commands outside the sandbox in this chat, including sudo and setuid programs; filesystem, network, and process effects are unobserved",
+		ElevatedEffect: api.ElevatedAccessEffectHostExecution,
+	},
+	ExecutionCapabilityProcessControl: {
+		Capability:     ExecutionCapabilityProcessControl,
+		Coverage:       "commands signaling outside their sandbox in this chat; filesystem and network restrictions remain applied",
+		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
+	},
+	ExecutionCapabilityCredentialStore: {
+		Capability:     ExecutionCapabilityCredentialStore,
+		Coverage:       "commands reading the OS credential store in this chat; filesystem, write, and network restrictions remain applied",
+		ElevatedEffect: api.ElevatedAccessEffectCredentialStore,
+	},
+	ExecutionCapabilityProcessList: {
+		Capability: ExecutionCapabilityProcessList,
+		Coverage:   "host process inspection in this chat, without process arguments or environment",
+	},
+	ExecutionCapabilityProcessSignal: {
+		Capability:     ExecutionCapabilityProcessSignal,
+		Coverage:       "signaling host processes in this chat; every call still resolves exact process instances",
+		ElevatedEffect: api.ElevatedAccessEffectProcessControl,
+	},
+}
+
+// AllExecutionCapabilities returns every declared execution capability.
+func AllExecutionCapabilities() []ExecutionCapability {
+	return []ExecutionCapability{
+		ExecutionCapabilityHostExecution,
+		ExecutionCapabilityProcessControl,
+		ExecutionCapabilityCredentialStore,
+		ExecutionCapabilityProcessList,
+		ExecutionCapabilityProcessSignal,
+	}
+}
+
+// ExecutionCapabilitySpecFor returns the declared specification for capability.
+func ExecutionCapabilitySpecFor(capability string) (ExecutionCapabilitySpec, bool) {
+	spec, ok := executionCapabilitySpecs[ExecutionCapability(capability)]
+	return spec, ok
+}
 
 // ExecutionCapabilityForAction uses the resolved boundary and process operation.
 func ExecutionCapabilityForAction(action ProposedAction) string {
@@ -15,36 +82,28 @@ func ExecutionCapabilityForAction(action ProposedAction) string {
 func ExecutionCapabilitiesForAction(action ProposedAction) []string {
 	var out []string
 	if action.Execution.Contained.HostExecution {
-		out = append(out, "host_execution")
+		out = append(out, string(ExecutionCapabilityHostExecution))
 	}
 	if action.Execution.Contained.ProcessControl {
-		out = append(out, "process_control")
+		out = append(out, string(ExecutionCapabilityProcessControl))
 	}
 	if action.Execution.Contained.CredentialStore {
-		out = append(out, "credential_store")
+		out = append(out, string(ExecutionCapabilityCredentialStore))
 	}
 	switch action.Execution.ProcessAccess {
-	case "list":
-		out = append(out, "process_list")
-	case "signal":
-		out = append(out, "process_signal")
+	case gate.ProcessAccessList:
+		out = append(out, string(ExecutionCapabilityProcessList))
+	case gate.ProcessAccessSignal:
+		out = append(out, string(ExecutionCapabilityProcessSignal))
 	}
 	return out
 }
 
+// ExecutionCapabilityCoverage returns the declared coverage copy for capability.
 func ExecutionCapabilityCoverage(capability string) string {
-	switch capability {
-	case "host_execution":
-		return "commands outside the sandbox in this chat, including sudo and setuid programs; filesystem, network, and process effects are unobserved"
-	case "process_control":
-		return "commands signaling outside their sandbox in this chat; filesystem and network restrictions remain applied"
-	case "credential_store":
-		return "commands reading the OS credential store in this chat; filesystem, write, and network restrictions remain applied"
-	case "process_list":
-		return "host process inspection in this chat, without process arguments or environment"
-	case "process_signal":
-		return "signaling host processes in this chat; every call still resolves exact process instances"
-	default:
+	spec, ok := ExecutionCapabilitySpecFor(capability)
+	if !ok {
 		return ""
 	}
+	return spec.Coverage
 }

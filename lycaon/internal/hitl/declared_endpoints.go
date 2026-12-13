@@ -37,7 +37,7 @@ func (d *DeclaredEndpoints) approvalSubject(title string, action ProposedAction)
 	}
 	targets := make([]ApprovalTarget, 0, count)
 	for _, host := range hosts {
-		targets = append(targets, ApprovalTarget{Kind: "destination", Label: host})
+		targets = append(targets, ApprovalTarget{Kind: ApprovalTargetDestination, Label: host})
 	}
 	return ApprovalSubject{Kind: ApprovalSubjectDestinationSet, Title: firstNonEmpty(title, "Allow configured endpoints"), Targets: targets}, nil
 }

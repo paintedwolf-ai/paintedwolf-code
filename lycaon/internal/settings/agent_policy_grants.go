@@ -14,25 +14,13 @@ import (
 
 // ApprovalCategoryAgentPolicy is a chat lease over changes to project files
 // that steer or authorize agents.
-const ApprovalCategoryAgentPolicy ApprovalCategory = "agent_policy"
+const ApprovalCategoryAgentPolicy ApprovalCategory = hitl.ApprovalGrantCategoryAgentPolicy
 
 // Agent-policy lease patterns name whole trust surfaces or exact files.
 const (
 	agentPolicySurfacesPrefix = "surfaces:"
 	agentPolicyFilesPrefix    = "files:"
 )
-
-// agentPolicySurfaceCopy phrases each trust surface for coverage lines.
-var agentPolicySurfaceCopy = map[string]string{
-	protectedpath.SurfaceAgentsMD:             "project instructions (AGENTS.md)",
-	protectedpath.SurfaceSkills:               "project skills",
-	protectedpath.SurfacePromptOverrides:      "project prompt overrides",
-	protectedpath.SurfaceProjectSettings:      "project approval and workflow settings",
-	protectedpath.SurfaceProjectMCP:           "project MCP providers",
-	protectedpath.SurfaceScanConfig:           "project scan settings",
-	protectedpath.SurfaceExtensionConfig:      "project extension settings",
-	protectedpath.SurfaceExtensionSuggestions: "project extension suggestions",
-}
 
 // agentPolicyPredicate is the lease a decision offers: whole trust surfaces
 // below Strict, the exact files at Strict.
@@ -71,7 +59,7 @@ func agentPolicyCoverage(pattern string) string {
 	surfaces, _ := strings.CutPrefix(pattern, agentPolicySurfacesPrefix)
 	var named []string
 	for _, surface := range strings.Split(surfaces, "\n") {
-		if label, ok := agentPolicySurfaceCopy[surface]; ok {
+		if label, ok := protectedpath.SurfaceCoverageLabel(surface); ok {
 			named = append(named, label)
 		}
 	}
