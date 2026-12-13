@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
@@ -93,5 +94,58 @@ func TestSecretEvidenceLabelKeysOnTheRuleID(t *testing.T) {
 	}
 	if detected == provenanceOnly {
 		t.Fatalf("detector label dropped its rule title: %q", detected)
+	}
+}
+
+func TestCompileCheckpointApprovalPlanExecutionCapabilities(t *testing.T) {
+	cases := []struct {
+		name        string
+		contained   Contained
+		wantSubject ApprovalSubjectKind
+		wantTarget  api.ApprovalTargetKind
+	}{
+		{
+			name:        "host_execution",
+			contained:   Contained{HostExecution: true},
+			wantSubject: ApprovalSubjectHostExecution,
+			wantTarget:  api.ApprovalTargetKindHostExecution,
+		},
+		{
+			name:        "process_control",
+			contained:   Contained{ProcessControl: true, FSJailed: true},
+			wantSubject: ApprovalSubjectProcessControl,
+			wantTarget:  api.ApprovalTargetKindProcessControl,
+		},
+		{
+			name:        "credential_store",
+			contained:   Contained{CredentialStore: true, FSJailed: true},
+			wantSubject: ApprovalSubjectCredentialStore,
+			wantTarget:  api.ApprovalTargetKindCredentialStore,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := CheckpointRequest{
+				SessionID:  "session-1",
+				ToolCallID: "call-1",
+				Action: ProposedAction{
+					Invocation:   ActionInvocation{Tool: "command"},
+					Presentation: ActionPresentation{Command: "git status"},
+					Scope:        ActionScope{SessionID: "session-1"},
+					Execution:    ActionExecution{Contained: tc.contained},
+				},
+			}
+			plan, err := CompileCheckpointApprovalPlan(req)
+			testutil.FailErr(t, "CompileCheckpointApprovalPlan", err)
+			if plan.Subject.Kind != tc.wantSubject {
+				t.Fatalf("Subject.Kind = %q, want %q", plan.Subject.Kind, tc.wantSubject)
+			}
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Kind != tc.wantTarget {
+				t.Fatalf("Subject.Targets = %+v, want single target kind %q", plan.Subject.Targets, tc.wantTarget)
+			}
+			if plan.Presentation.AllowLine != ExecutionAllowLine {
+				t.Fatalf("AllowLine = %q, want %q", plan.Presentation.AllowLine, ExecutionAllowLine)
+			}
+		})
 	}
 }
