@@ -28,21 +28,26 @@ const (
 type breakBaseline struct {
 	sources        map[string]modelcall.PromptSourceEntry
 	order          []string
+	wireShape      map[string][sha256.Size]byte
 	maxHistoryOrd  int64
 	maxHistoryIdx  int
 	cacheNamespace string
 	controlsDigest [sha256.Size]byte
 }
 
-func newBreakBaseline(entries []modelcall.PromptSourceEntry, namespace string, controls [sha256.Size]byte) breakBaseline {
+func newBreakBaseline(entries []modelcall.PromptSourceEntry, wireBlocks []modelcall.WireBlockProvenance, namespace string, controls [sha256.Size]byte) breakBaseline {
 	b := breakBaseline{
 		sources:        make(map[string]modelcall.PromptSourceEntry, len(entries)),
 		order:          make([]string, 0, len(entries)),
+		wireShape:      wireShapeDigests(wireBlocks),
 		maxHistoryIdx:  -1,
 		cacheNamespace: namespace,
 		controlsDigest: controls,
 	}
 	for _, entry := range entries {
+		if _, dup := b.sources[entry.SourceID]; dup {
+			continue
+		}
 		b.sources[entry.SourceID] = entry
 		b.order = append(b.order, entry.SourceID)
 		if entry.Tier == modelcall.PromptSourceTierHistory {
@@ -55,6 +60,43 @@ func newBreakBaseline(entries []modelcall.PromptSourceEntry, namespace string, c
 		}
 	}
 	return b
+}
+
+// wireShapeDigests hashes each source ID's adapter wire-block representation
+// (section, split part count/index, provider-inserted flag, block digest) so
+// adapter serialization drift is caught even if host ContentDigest is unchanged.
+func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256.Size]byte {
+	if len(blocks) == 0 {
+		return nil
+	}
+	type partFact struct {
+		Section          modelcall.ModelInputKind
+		PartIndex        int
+		PartCount        int
+		ProviderInserted bool
+		Digest           [sha256.Size]byte
+	}
+	bySource := make(map[string][]partFact)
+	for _, wb := range blocks {
+		for _, sp := range wb.Sources {
+			if sp.SourceID == "" {
+				continue
+			}
+			bySource[sp.SourceID] = append(bySource[sp.SourceID], partFact{
+				Section:          wb.Section,
+				PartIndex:        sp.PartIndex,
+				PartCount:        sp.PartCount,
+				ProviderInserted: wb.ProviderInserted,
+				Digest:           wb.ContentDigest,
+			})
+		}
+	}
+	out := make(map[string][sha256.Size]byte, len(bySource))
+	for id, parts := range bySource {
+		raw, _ := json.Marshal(parts)
+		out[id] = sha256.Sum256(raw)
+	}
+	return out
 }
 
 // resolveRequestProvenance returns the source entries, receipts, and wire
@@ -174,21 +216,40 @@ func evaluateBreakLedger(
 	var changes []observability.PromptCacheSemanticChange
 	unattributed := 0
 	curByID := make(map[string]modelcall.PromptSourceEntry, len(curEntries))
-	for _, entry := range curEntries {
-		curByID[entry.SourceID] = entry
-	}
+	curOrder := make([]string, 0, len(curEntries))
+	changedIDs := make(map[string]bool)
+	curWireShape := wireShapeDigests(wireBlocks)
 
-	// 1. Compare every current source against baseline (including all survivors).
+	// 1. Compare every current source against baseline (including all survivors),
+	// detecting duplicate SourceIDs without silent map overwrite.
 	for _, entry := range curEntries {
+		if _, dup := curByID[entry.SourceID]; dup {
+			unattributed++
+			changes = append(changes, observability.PromptCacheSemanticChange{
+				Tier:          string(entry.Tier),
+				SourceID:      entry.SourceID,
+				RowKind:       entry.RowKind,
+				OrdFrom:       entry.OrdFrom,
+				OrdThrough:    entry.OrdThrough,
+				Cause:         observability.BreakCauseHostEdit,
+				ReceiptReason: "duplicate_source_id",
+				Unattributed:  true,
+			})
+			continue
+		}
+		curByID[entry.SourceID] = entry
+		curOrder = append(curOrder, entry.SourceID)
+
 		prior, existed := prev.sources[entry.SourceID]
 		if existed {
-			if prior.ContentDigest == entry.ContentDigest {
+			if !survivorChanged(prior, entry, prev.wireShape, curWireShape) {
 				continue
 			}
 			ch := classifyChangedEntry(entry, receipts)
 			if ch.Unattributed {
 				unattributed++
 			}
+			changedIDs[entry.SourceID] = true
 			changes = append(changes, ch)
 			continue
 		}
@@ -196,10 +257,45 @@ func evaluateBreakLedger(
 		if ch.Unattributed {
 			unattributed++
 		}
+		changedIDs[entry.SourceID] = true
 		changes = append(changes, ch)
 	}
 
-	// 2. Check every baseline source that disappeared from current.
+	// 2. Check relative order of all non-tail surviving SourceIDs independently
+	// of insertions or removals.
+	prevRank := make(map[string]int, len(prev.order))
+	rank := 0
+	for _, id := range prev.order {
+		if entry, ok := curByID[id]; ok && entry.Tier != modelcall.PromptSourceTierTail {
+			prevRank[id] = rank
+			rank++
+		}
+	}
+	maxRankSeen := -1
+	for _, id := range curOrder {
+		r, surviving := prevRank[id]
+		if !surviving {
+			continue
+		}
+		if r < maxRankSeen {
+			if !changedIDs[id] {
+				entry := curByID[id]
+				ch := classifyChangedEntry(entry, receipts)
+				if ch.Unattributed {
+					if ch.ReceiptReason == "" {
+						ch.ReceiptReason = "reordered_survivor"
+					}
+					unattributed++
+				}
+				changedIDs[id] = true
+				changes = append(changes, ch)
+			}
+			continue
+		}
+		maxRankSeen = r
+	}
+
+	// 3. Check every baseline source that disappeared from current.
 	for _, id := range prev.order {
 		if _, stillPresent := curByID[id]; stillPresent {
 			continue
@@ -241,6 +337,24 @@ func evaluateBreakLedger(
 func shortSourceDigest(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return "sha256:" + hex.EncodeToString(sum[:8])
+}
+
+func survivorChanged(prior, cur modelcall.PromptSourceEntry, prevWire, curWire map[string][sha256.Size]byte) bool {
+	if prior.ContentDigest != cur.ContentDigest {
+		return true
+	}
+	if prior.Tier != cur.Tier || prior.OrdFrom != cur.OrdFrom || prior.OrdThrough != cur.OrdThrough {
+		return true
+	}
+	if prior.Lineage != "" && cur.Lineage != "" && prior.Lineage != cur.Lineage {
+		return true
+	}
+	if pw, okP := prevWire[cur.SourceID]; okP {
+		if cw, okC := curWire[cur.SourceID]; okC && pw != cw {
+			return true
+		}
+	}
+	return false
 }
 
 // indexWirePositions maps each source ID to its earliest final wire position

@@ -136,7 +136,7 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 			st.prefix = prefix.baseline
 			st.valid = identity.valid && !identity.retried && !failed && usage.Reported() && !usage.Incomplete
 			if !failed && usage.Reported() && !usage.Incomplete {
-				st.ledger = newBreakBaseline(curSources, namespace, identity.controls)
+				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
 				st.hasLedger = true
 				if dispatchSeq > 0 {
 					st.dispatchSeq = dispatchSeq

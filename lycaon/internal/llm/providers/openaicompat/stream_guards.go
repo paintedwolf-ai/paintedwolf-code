@@ -32,7 +32,7 @@ func (p *Provider) openStreamBody(ctx context.Context, req modelcall.CompletionR
 	attemptSeq := int(attemptSlot.Load())
 	ct := resp.Header.Get("Content-Type")
 	if !strings.Contains(ct, "text/event-stream") {
-		return p.streamFromJSONResponse(ctx, req, resp, attemptSeq)
+		return p.streamFromJSONResponse(ctx, req, resp)
 	}
 	return p.streamChatCompletionFromResponse(ctx, req, resp, attemptSeq)
 }

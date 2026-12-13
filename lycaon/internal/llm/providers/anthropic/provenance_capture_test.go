@@ -126,3 +126,104 @@ func TestAnthropicCanceledBeforeSendRecordsZeroPhysicalAttempts(t *testing.T) {
 		t.Fatalf("PhysicalAttemptCount = %d, want 0", capture.PhysicalAttemptCount())
 	}
 }
+
+func TestAnthropicStream429RetryBindsStreamedUsageToAttemptTwo(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := hits.Add(1)
+		if n == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(
+			"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"cache_read_input_tokens\":120,\"cache_creation_input_tokens\":30}}}\n\n" +
+				"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"streamed\"}}\n\n" +
+				"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":9}}\n\n" +
+				"data: {\"type\":\"message_stop\"}\n\n",
+		))
+	}))
+	defer srv.Close()
+
+	p := New("anthropic-test", srv.URL, "sk-ant-secret", []modelinfo.Entry{{ID: "claude-sonnet-4-5"}}).
+		WithHTTPRetry(providerretry.ProviderHTTPRetry{
+			MaxRetries: 2,
+			BackoffMs:  []int{1, 2},
+			Statuses:   []int{http.StatusTooManyRequests},
+		})
+	defer p.CloseIdleConnections()
+
+	capture := &modelcall.RequestControlCapture{}
+	ch, err := p.Stream(context.Background(), modelcall.CompletionRequest{
+		Model:          "claude-sonnet-4-5",
+		ControlCapture: capture,
+		Messages:       []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+	})
+	testutil.FailErr(t, "anthropic Stream with 429 retry", err)
+	for range ch {
+	}
+
+	if capture.SerializationCount() != 1 || capture.PhysicalAttemptCount() != 2 {
+		t.Fatalf("counts = (%d, %d), want (1, 2)", capture.SerializationCount(), capture.PhysicalAttemptCount())
+	}
+	attempts := capture.PhysicalAttempts()
+	if attempts[0].StatusCode != http.StatusTooManyRequests || attempts[0].Usage != nil {
+		t.Fatalf("attempt 1 contaminated: %+v", attempts[0])
+	}
+	if attempts[1].Outcome != modelcall.AttemptOutcomeSucceeded || attempts[1].Usage == nil ||
+		attempts[1].Usage.CacheReadInputTokens != 120 || attempts[1].Usage.CacheCreationInputTokens != 30 ||
+		attempts[1].Usage.CompletionTokens != 9 || attempts[1].Usage.Incomplete {
+		t.Fatalf("attempt 2 streamed usage = %+v", attempts[1])
+	}
+}
+
+func TestAnthropicStreamCancelAfterPartialUsageMarksIncomplete(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"cache_read_input_tokens\":100}}}\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+		close(started)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	p := New("anthropic-test", srv.URL, "sk-ant-secret", []modelinfo.Entry{{ID: "claude-sonnet-4-5"}})
+	defer p.CloseIdleConnections()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	capture := &modelcall.RequestControlCapture{}
+	ch, err := p.Stream(ctx, modelcall.CompletionRequest{
+		Model:          "claude-sonnet-4-5",
+		ControlCapture: capture,
+		Messages:       []api.Message{{Role: api.MessageRoleUser, Content: "hello"}},
+	})
+	testutil.FailErr(t, "anthropic Stream open", err)
+	<-started
+	// Read the partial usage chunk, then cancel before message_stop.
+	<-ch
+	cancel()
+	for range ch {
+	}
+
+	attempts := capture.PhysicalAttempts()
+	if len(attempts) != 1 {
+		t.Fatalf("expected 1 physical attempt, got %d", len(attempts))
+	}
+	if attempts[0].Outcome != modelcall.AttemptOutcomeCanceled {
+		t.Fatalf("outcome = %q, want canceled", attempts[0].Outcome)
+	}
+	if attempts[0].Usage == nil || !attempts[0].Usage.Incomplete || attempts[0].Usage.CacheReadInputTokens != 100 {
+		t.Fatalf("partial canceled usage = %+v", attempts[0].Usage)
+	}
+}

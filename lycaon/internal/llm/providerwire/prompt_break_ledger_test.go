@@ -351,7 +351,7 @@ func TestBreakLedgerPerTTLBillingConservation(t *testing.T) {
 	testutil.FailErr(t, "validate mixed TTL conservation", ValidateBreakLedger(obs))
 
 	// Refresh miss and namespace change also conserve 30@1h + 70@5m.
-	base := newBreakBaseline([]modelcall.PromptSourceEntry{{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("s")}}, "ns1", [32]byte{})
+	base := newBreakBaseline([]modelcall.PromptSourceEntry{{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("s")}}, nil, "ns1", [32]byte{})
 	_, refWrites, _ := evaluateBreakLedger(base, true, []modelcall.PromptSourceEntry{{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("s")}}, nil, nil, policy, "ns1", false, true, false, usage)
 	if len(refWrites) != 2 || refWrites[0].Tokens != 30 || refWrites[1].Tokens != 70 || refWrites[0].Cause != observability.BreakCauseRefreshMiss {
 		t.Fatalf("refresh TTL writes = %+v", refWrites)
@@ -401,7 +401,7 @@ func TestBreakLedgerWirePositionOrderingExcludesReadPrefixAndIsReceiptOrderIndep
 	}
 	receiptsRev := []modelcall.PromptChangeReceipt{receiptsFwd[1], receiptsFwd[0]}
 	usage := modelcall.TokenUsage{Present: true, PromptTokens: 10000, CacheReadInputTokens: 9000, CacheCreationInputTokens: 1000}
-	base := newBreakBaseline(baseEntries, "ns1", [32]byte{})
+	base := newBreakBaseline(baseEntries, wireBlocks, "ns1", [32]byte{})
 
 	chFwd, wrFwd, _ := evaluateBreakLedger(base, true, curEntries, receiptsFwd, wireBlocks, policy, "ns1", false, false, false, usage)
 	chRev, wrRev, _ := evaluateBreakLedger(base, true, curEntries, receiptsRev, wireBlocks, policy, "ns1", false, false, false, usage)
@@ -433,4 +433,120 @@ func TestBreakLedgerWirePositionOrderingExcludesReadPrefixAndIsReceiptOrderIndep
 	if string(rawFwd) != string(rawRev) {
 		t.Fatalf("reversing receipt order changed attribution:\nfwd=%s\nrev=%s", rawFwd, rawRev)
 	}
+}
+
+func TestBreakLedgerUnmarkedSuffixBeyondLastCheckpointNotCountedAsRewrite(t *testing.T) {
+	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
+	baseEntries := []modelcall.PromptSourceEntry{
+		{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("sys"), ByteLen: 500, MessageIndex: 0, CacheBreakpoint: api.PromptCacheTierStanding},
+		{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, ContentDigest: digestOf("m1-v1"), ByteLen: 120, MessageIndex: 1},
+		{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 2, OrdThrough: 2, ContentDigest: digestOf("m2"), ByteLen: 200, MessageIndex: 2, CacheBreakpoint: api.PromptCacheTierHistory},
+		// Unmarked history suffix beyond the last written checkpoint (ordinary uncached input).
+		{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, ContentDigest: digestOf("m3"), ByteLen: 9000, MessageIndex: 3},
+	}
+	curEntries := append([]modelcall.PromptSourceEntry(nil), baseEntries...)
+	curEntries[1].ContentDigest = digestOf("m1-v2")
+	receipts := []modelcall.PromptChangeReceipt{
+		{Kind: modelcall.ReceiptToolBodyProjected, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, Reason: "fit"},
+	}
+	usage := modelcall.TokenUsage{Present: true, PromptTokens: 3000, CacheReadInputTokens: 500, CacheCreationInputTokens: 320}
+	base := newBreakBaseline(baseEntries, nil, "ns1", [32]byte{})
+
+	_, writes, _ := evaluateBreakLedger(base, true, curEntries, receipts, nil, policy, "ns1", false, false, false, usage)
+	if len(writes) != 1 ||
+		writes[0].ModeledBoundaryBytes != 120 ||
+		writes[0].ModeledDownstreamBytes != 200 ||
+		writes[0].DownstreamUnchangedBlocks != 1 {
+		t.Fatalf("unmarked suffix beyond last checkpoint leaked into rewrite bytes: %+v", writes)
+	}
+}
+
+func TestBreakLedgerDetectsSwappedSurvivorsDuplicateIDsAndWireRepDrift(t *testing.T) {
+	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
+	usage := modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheReadInputTokens: 400, CacheCreationInputTokens: 600}
+
+	baseEntries := []modelcall.PromptSourceEntry{
+		{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, ContentDigest: digestOf("sys"), ByteLen: 100, MessageIndex: 0},
+		{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, Lineage: "gen:0", ContentDigest: digestOf("m1"), ByteLen: 100, MessageIndex: 1},
+		{SourceID: "history:m2", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 2, OrdThrough: 2, Lineage: "gen:0", ContentDigest: digestOf("m2"), ByteLen: 100, MessageIndex: 2},
+		{SourceID: "history:m3", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 3, OrdThrough: 3, Lineage: "gen:0", ContentDigest: digestOf("m3"), ByteLen: 100, MessageIndex: 3},
+	}
+	baseBlocks := []modelcall.WireBlockProvenance{
+		{Section: modelcall.ModelInputSystem, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "standing:sys"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m1"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 1, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m2"}}},
+		{Section: modelcall.ModelInputMessage, MessageIndex: 2, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m3"}}},
+	}
+	base := newBreakBaseline(baseEntries, baseBlocks, "ns1", [32]byte{})
+
+	t.Run("swapping two unchanged survivors alongside scoped publication is flagged", func(t *testing.T) {
+		curEntries := []modelcall.PromptSourceEntry{
+			baseEntries[0],
+			{SourceID: "history:summary:s1", Tier: modelcall.PromptSourceTierHistory, ContentDigest: digestOf("sum1"), ByteLen: 80, MessageIndex: 1},
+			// m3 and m2 swapped with unchanged individual digests!
+			baseEntries[3],
+			baseEntries[2],
+		}
+		curEntries[2].MessageIndex = 2
+		curEntries[3].MessageIndex = 3
+		receipts := []modelcall.PromptChangeReceipt{
+			{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, OrdFrom: 1, OrdThrough: 1, Reason: "view_changed"},
+			{Kind: modelcall.ReceiptSummaryPublished, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:summary:s1", Reason: "view_changed"},
+		}
+		changes, _, unattributed := evaluateBreakLedger(base, true, curEntries, receipts, nil, policy, "ns1", false, false, false, usage)
+		if unattributed == 0 {
+			t.Fatalf("swapped survivors m3/m2 were not flagged: %+v", changes)
+		}
+		foundReorder := false
+		for _, ch := range changes {
+			if ch.SourceID == "history:m2" && ch.Unattributed && ch.ReceiptReason == "reordered_survivor" {
+				foundReorder = true
+			}
+		}
+		if !foundReorder {
+			t.Fatalf("expected reordered_survivor on history:m2, got %+v", changes)
+		}
+	})
+
+	t.Run("positive append shifts indices without reordering survivors", func(t *testing.T) {
+		curEntries := append(append([]modelcall.PromptSourceEntry(nil), baseEntries...), modelcall.PromptSourceEntry{
+			SourceID: "history:m4", Tier: modelcall.PromptSourceTierHistory, OrdFrom: 4, OrdThrough: 4, Lineage: "gen:0", ContentDigest: digestOf("m4"), ByteLen: 100, MessageIndex: 4,
+		})
+		changes, _, unattributed := evaluateBreakLedger(base, true, curEntries, nil, baseBlocks, policy, "ns1", false, false, false, usage)
+		if unattributed != 0 || len(changes) != 1 || changes[0].Cause != observability.BreakCauseLawfulAppend {
+			t.Fatalf("positive append should have 0 unattributed edits, got unattributed=%d changes=%+v", unattributed, changes)
+		}
+	})
+
+	t.Run("duplicate SourceID is explicitly flagged instead of silent map overwrite", func(t *testing.T) {
+		curEntries := append(append([]modelcall.PromptSourceEntry(nil), baseEntries...), baseEntries[2])
+		changes, _, unattributed := evaluateBreakLedger(base, true, curEntries, nil, nil, policy, "ns1", false, false, false, usage)
+		if unattributed == 0 {
+			t.Fatalf("duplicate SourceID was silently ignored: %+v", changes)
+		}
+		foundDup := false
+		for _, ch := range changes {
+			if ch.SourceID == "history:m2" && ch.Unattributed && ch.ReceiptReason == "duplicate_source_id" {
+				foundDup = true
+			}
+		}
+		if !foundDup {
+			t.Fatalf("expected duplicate_source_id on history:m2, got %+v", changes)
+		}
+	})
+
+	t.Run("merged or split adapter wire-representation drift is detected even with unchanged host digest", func(t *testing.T) {
+		// m2 splits into 2 wire parts (PartCount=2) without changing host ContentDigest.
+		splitBlocks := []modelcall.WireBlockProvenance{
+			{Section: modelcall.ModelInputSystem, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "standing:sys"}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m1"}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 1, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m2", PartIndex: 0, PartCount: 2}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 1, BlockIndex: 1, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m2", PartIndex: 1, PartCount: 2}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 2, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:m3"}}},
+		}
+		changes, _, unattributed := evaluateBreakLedger(base, true, baseEntries, nil, splitBlocks, policy, "ns1", false, false, false, usage)
+		if unattributed == 0 {
+			t.Fatalf("adapter wire-representation split drift on history:m2 was not detected: %+v", changes)
+		}
+	})
 }

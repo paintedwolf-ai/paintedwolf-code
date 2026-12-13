@@ -332,6 +332,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 					}
 				}
 			case "error":
+				streamOutcome = modelcall.AttemptOutcomeFailed
 				modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: fmt.Errorf("anthropic: stream error: %s", payload), Done: true})
 				return
 			case "message_stop":
@@ -339,10 +340,16 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			}
 		}
 		if err := failure.ClassifyStreamEnd(ctx, p.id, model, scanner.Err(), sawTerminal, sawOutput || len(toolAcc) > 0, "stream ended before message_stop", true); err != nil {
+			if ctx.Err() != nil {
+				streamOutcome = modelcall.AttemptOutcomeCanceled
+			} else {
+				streamOutcome = modelcall.AttemptOutcomeFailed
+			}
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{Err: err, Usage: usage, Done: true})
 			return
 		}
 		if !sawOutput {
+			streamOutcome = modelcall.AttemptOutcomeFailed
 			entry, _ := p.ModelEntry(model)
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				Err: modelcall.EmptyOrTruncatedOutputError(
@@ -356,6 +363,7 @@ func (p *Provider) streamFromResponse(ctx context.Context, req modelcall.Complet
 			return
 		}
 		if len(toolAcc) > 0 {
+			streamOutcome = modelcall.AttemptOutcomeSucceeded
 			modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{
 				ToolCalls:        providerwire.CollectToolCalls(toolAcc, stopReason == "max_tokens", true),
 				ReasoningDetails: anthropicReasoningDetails(reasoningBlocks),
