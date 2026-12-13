@@ -691,6 +691,45 @@ func (l *Ledger) Withdraw(sessionID string, names []string, reason WithdrawalRea
 	return append([]string(nil), removed...)
 }
 
+// FailoverModel records a mid-turn provider or model failover (Decision 003).
+// Failover opens a cold cache boundary mid-turn without blocking the switch,
+// promotes any deferred speculative additions that remain loadable, and records
+// a typed StandingChangeFailover event.
+func (l *Ledger) FailoverModel(sessionID, fromProvider, fromModel, toProvider, toModel string) []string {
+	if l == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.session(sessionID)
+	s.turnWarm = false
+	var promoted []string
+	if len(s.deferredSpeculative) > 0 {
+		for tool, p := range s.deferredSpeculative {
+			if s.loadableKnown && !s.loadable[tool] {
+				continue
+			}
+			if _, already := s.standing[tool]; !already {
+				s.standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID}
+				promoted = append(promoted, tool)
+			}
+		}
+		s.deferredSpeculative = nil
+	}
+	if len(promoted) > 0 {
+		sort.Strings(promoted)
+		s.speculativeDecisions++
+		completeFamilies(s.standing, s.loadable, s.openingMessageID)
+	}
+	s.appendChange(StandingChangeEvent{
+		Kind:   StandingChangeFailover,
+		Turn:   s.openingMessageID,
+		Tools:  promoted,
+		Reason: string(ColdModelChanged),
+	})
+	return append([]string(nil), promoted...)
+}
+
 // TurnCounters returns independent Decision 003 counts for the current turn.
 func (l *Ledger) TurnCounters(sessionID string) TurnStandingCounters {
 	if l == nil {

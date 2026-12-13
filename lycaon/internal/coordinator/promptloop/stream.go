@@ -324,6 +324,15 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
+	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
+	if st != nil && (st.lastProviderID != "" || st.lastModel != "") &&
+		(callProvider != "" || callModel != "") &&
+		(callProvider != st.lastProviderID || callModel != st.lastModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, st.lastProviderID, st.lastModel, callProvider, callModel)
+		}
+		st.lastProviderID, st.lastModel = callProvider, callModel
+	}
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
@@ -352,7 +361,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req, surfaceID, transcriptEstimate := turn.Req, turn.SurfaceID, turn.TranscriptEstimate
 	// One id joins usage and completion records.
 	req.Debug.CallID = llmCallID
-	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
 	defer beginTurnCallLedger(ctx, l.Deps.Cost, sess, llmCallID, callProvider, callModel)()
 	proseFinish := st.proseTurn(sess, iterIndex, maxIter)
 	progressIterIndex := currentModelIteration(st, iterIndex) - 1
@@ -375,8 +383,19 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
+	initialProvider, initialModel := callProvider, callModel
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	callProvider, callModel = collected.providerID, collected.model
+	if (initialProvider != "" || initialModel != "") &&
+		(callProvider != "" || callModel != "") &&
+		(callProvider != initialProvider || callModel != initialModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, initialProvider, initialModel, callProvider, callModel)
+		}
+	}
+	if st != nil && (callProvider != "" || callModel != "") {
+		st.lastProviderID, st.lastModel = callProvider, callModel
+	}
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
 		if !overflowRecovered {

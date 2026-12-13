@@ -157,4 +157,49 @@ func TestWarmTurnAbstentionEmptyOpeningAndLastLoadableRevocation(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("mid-turn FailoverModel promotes still-loadable deferred tools and records typed event", func(t *testing.T) {
+		l := NewLedger()
+		all := []string{"command", "edit", "web_search", "policy_tool"}
+		l.BeginTurn("s-fo", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, all...), predict("command"))
+		l.BeginTurn("s-fo", opening("u2", warm, all...), predict("edit"))
+
+		// Defer two speculative tools mid-turn, then revoke one before failover.
+		applied, deferred := l.AddSpeculative("s-fo", map[string]float64{"web_search": 0.9, "policy_tool": 0.8})
+		if len(applied) != 0 || !slices.Equal(deferred, []string{"policy_tool", "web_search"}) {
+			t.Fatalf("expected both deferred, got applied=%v deferred=%v", applied, deferred)
+		}
+		_ = l.Withdraw("s-fo", []string{"policy_tool"}, WithdrawalPolicyRevocation)
+
+		promoted := l.FailoverModel("s-fo", "anthropic", "claude-sonnet", "openai", "gpt-5")
+		if !slices.Equal(promoted, []string{"web_search"}) {
+			t.Fatalf("expected only still-loadable web_search promoted on failover, got %v", promoted)
+		}
+		if !l.Active("s-fo")["web_search"] || l.Active("s-fo")["policy_tool"] {
+			t.Fatalf("unexpected active set after failover: %v", l.Active("s-fo"))
+		}
+		if len(l.DeferredSpeculative("s-fo")) != 0 {
+			t.Fatalf("deferred set should clear on failover, got %v", l.DeferredSpeculative("s-fo"))
+		}
+		events := l.ChangeEvents("s-fo")
+		last := events[len(events)-1]
+		if last.Kind != StandingChangeFailover || last.Reason != string(ColdModelChanged) || !slices.Equal(last.Tools, []string{"web_search"}) {
+			t.Fatalf("unexpected failover event: %+v", last)
+		}
+	})
+
+	t.Run("ReconcileCatalog enforces authoritative empty loadable set and records withdrawal", func(t *testing.T) {
+		l := NewLedger()
+		l.BeginTurn("s-rec", opening("u1", Boundary{Cache: CacheCold, Reason: ColdFirstTurn}, "edit"), predict("edit"))
+		if !l.ReconcileCatalog("s-rec", nil, "") {
+			t.Fatal("expected ReconcileCatalog to report removal of edit")
+		}
+		l.Activate("s-rec", []string{"edit"}, "attempt resurrect")
+		if l.Active("s-rec")["edit"] {
+			t.Fatal("ReconcileCatalog must keep empty loadable set authoritative and deny Activate")
+		}
+		if c := l.TurnCounters("s-rec"); c.MandatoryWithdrawals != 1 {
+			t.Fatalf("expected 1 mandatory withdrawal from ReconcileCatalog, got %+v", c)
+		}
+	})
 }
