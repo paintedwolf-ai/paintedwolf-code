@@ -210,6 +210,7 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing
 	}
 
 	testutil.FailErr(t, "drain stale wake", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after drain", err)
@@ -257,6 +258,7 @@ func TestQuiescenceSettlement_StaleWakeDropsWhilePromptLockHeldBeforeDrain(t *te
 
 	// Stale wake drains and notifies quiescence while prompt lock is still held.
 	h.rt.DrainLoopPending(ctx, h.sess.ID)
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 	if h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
 		t.Fatal("expected stale wake to be drained")
 	}
@@ -271,6 +273,7 @@ func TestQuiescenceSettlement_StaleWakeDropsWhilePromptLockHeldBeforeDrain(t *te
 
 	lock.Unlock()
 	testutil.FailErr(t, "post-unlock Drain settles deferred quiescence entry", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after post-unlock drain", err)
@@ -343,6 +346,7 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterClassificationBeforeRegistratio
 
 	// Normal post-unlock Drain (matching turnadmission/queue_prompt.go) settles exactly once.
 	testutil.FailErr(t, "post-unlock Drain", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	updated, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after Drain", err)
@@ -399,6 +403,7 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 	testutil.FailErr(t, "finish first turn with real wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
 	finishExec()
 	testutil.FailErr(t, "drain real successor wake", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	if promptCalls.Load() != 1 {
 		t.Fatalf("RunPrompt calls = %d, want 1", promptCalls.Load())
@@ -451,6 +456,7 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 	))
 
 	testutil.FailErr(t, "drain after eligibility changed", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after changed eligibility", err)
@@ -492,6 +498,7 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 	}
 
 	testutil.FailErr(t, "drain stale wake with open progress", h.svc.Drain(ctx, h.sess.ID))
+	h.rt.CoordinatorLoop().Turns.WaitForAsyncTurns(ctx)
 
 	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after drain with open progress", err)
