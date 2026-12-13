@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -45,7 +46,12 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 		validReceiptTool := firstKey(vocab.ReceiptTools)
 		validEvidence := firstKey(vocab.EvidenceKinds)
 		validSkill := firstKey(vocab.Skills)
-		validProgram := firstKey(vocab.CommandPrograms)
+		programs := toolcontract.DeclaredCommandPrograms()
+		sort.Strings(programs)
+		if len(programs) == 0 {
+			t.Fatal("expected at least one declared command program")
+		}
+		validProgram := programs[0]
 
 		// 1. profile_has_{tool} (flat bool)
 		profileHasSrc := mustFamilySource(t, bindings, pub, prompts.ReaderFamilyProfileHas.Pattern)
@@ -197,9 +203,10 @@ func mustFamilySource(t *testing.T, bindings *prompts.ReaderBindingSet, pub *pro
 
 func cloneCatalogWithTemplate(base *extpacks.EffectiveCatalog, packID, unitID, content string) *extpacks.EffectiveCatalog {
 	cloned := *base
-	cloned.Loaded = make(map[string]extpacks.LoadedUnit, len(base.Loaded)+1)
+	cloned.Revision = base.Revision + "-tpl-" + unitID + "-" + packID
+	cloned.Loaded = make(map[string]extpacks.UnitEffective, len(base.Loaded)+1)
 	maps.Copy(cloned.Loaded, base.Loaded)
-	cloned.Loaded[unitID] = extpacks.LoadedUnit{
+	cloned.Loaded[unitID] = extpacks.UnitEffective{
 		ID:           unitID,
 		WinnerPackID: packID,
 		Content:      []byte(content),

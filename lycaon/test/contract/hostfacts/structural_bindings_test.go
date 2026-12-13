@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -66,8 +67,8 @@ func TestHostFactStructuralBidirectionalInventory(t *testing.T) {
 				if reg.Name != name {
 					t.Errorf("reader scalar binding name mismatch: got %q, want %q", reg.Name, name)
 				}
-				if reg.ValueType != spec.Type {
-					t.Errorf("reader scalar %q type mismatch: binding=%q, decl=%q", name, reg.ValueType, spec.Type)
+				if reg.Type != spec.Type {
+					t.Errorf("reader scalar %q type mismatch: binding=%q, decl=%q", name, reg.Type, spec.Type)
 				}
 				assertGoSourceSymbolExists(t, lycaonRoot, verifiedSymbols, reg.Source.Symbol, "reader scalar "+name)
 				if reg.Applicability.AllRoles {
@@ -94,8 +95,8 @@ func TestHostFactStructuralBidirectionalInventory(t *testing.T) {
 				continue
 			}
 			for _, reg := range regs {
-				if reg.ValueType != fam.Type {
-					t.Errorf("reader family %q type mismatch: binding=%q, decl=%q", fam.Pattern, reg.ValueType, fam.Type)
+				if reg.Type != fam.Type {
+					t.Errorf("reader family %q type mismatch: binding=%q, decl=%q", fam.Pattern, reg.Type, fam.Type)
 				}
 				assertGoSourceSymbolExists(t, lycaonRoot, verifiedSymbols, reg.Source.Symbol, "reader family "+fam.Pattern)
 			}
@@ -493,7 +494,7 @@ func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
 	case "skills":
 		return len(vocab.Skills)
 	case "command_programs":
-		return len(vocab.CommandPrograms)
+		return len(toolcontract.DeclaredCommandPrograms())
 	default:
 		return 0
 	}

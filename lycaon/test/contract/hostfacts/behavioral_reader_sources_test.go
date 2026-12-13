@@ -54,9 +54,9 @@ func buildControlledObservation(
 			gitPaths[p] = true
 		}
 	}
-	posture := gate.PostureBuild
+	posture := gate.PostureBalanced
 	if exp.reviewsConfinedWrites {
-		posture = gate.PostureReview
+		posture = gate.PostureStrict
 	}
 	mode := api.SessionModeAgent
 	if exp.sessionMode == string(api.SessionModeAsk) {
@@ -298,10 +298,11 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 
 func cloneCatalogWithExtensionSkill(base *extpacks.EffectiveCatalog, packID, skillName string) *extpacks.EffectiveCatalog {
 	cloned := *base
-	cloned.Loaded = make(map[string]extpacks.LoadedUnit, len(base.Loaded)+1)
+	cloned.Revision = base.Revision + "-ext-" + skillName
+	cloned.Loaded = make(map[string]extpacks.UnitEffective, len(base.Loaded)+1)
 	maps.Copy(cloned.Loaded, base.Loaded)
 	unitID := "skills/" + skillName
-	cloned.Loaded[unitID] = extpacks.LoadedUnit{
+	cloned.Loaded[unitID] = extpacks.UnitEffective{
 		ID:           unitID,
 		WinnerPackID: packID,
 		Content:      []byte("---\nname: " + skillName + "\ndescription: Extension skill for isolation check\n---\nBody\n"),
