@@ -34,6 +34,9 @@ var (
 	ErrPreviewModuleShadowed = errors.New("workspace module shadows stdlib http.server")
 	// ErrPreviewDenied is returned when listener admission refuses the preview bind.
 	ErrPreviewDenied = errors.New("preview listener admission refused")
+	// ErrPreviewJobNotFound is returned when a preview handle is unknown or not
+	// owned by the requesting session.
+	ErrPreviewJobNotFound = errors.New("preview job not found")
 )
 
 const defaultPreviewMaxResponseBytes int64 = 16 * 1024 * 1024

@@ -2,6 +2,8 @@ package processcontrol_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
@@ -16,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolhost/configlayout"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 func startPreviewForSession(t *testing.T, svc *portablepython.Service, sessionID, dir string) (string, string) {
@@ -121,4 +126,78 @@ func TestPythonPreviewSessionScopedListOutputStopAndTeardown(t *testing.T) {
 		t.Fatalf("keeper preview status = %d, want 200", keeperResp.StatusCode)
 	}
 	testutil.FailErr(t, "cleanup keeper preview", hostRT.Commands.StopPythonPreviewJobForSession(t.Context(), "sess-keeper", keeperJob))
+}
+
+type failingPreviewStopController struct {
+	stopErr error
+}
+
+func (f failingPreviewStopController) ActivePythonPreviewJobsForSession(string) []pythonadmission.PreviewListenerRecord {
+	return nil
+}
+
+func (f failingPreviewStopController) StopPythonPreviewJobForSession(context.Context, string, string) error {
+	return f.stopErr
+}
+
+func TestPythonPreviewStopPreservesOperationalErrorsAndCommandStopSchema(t *testing.T) {
+	t.Parallel()
+
+	// Operational/cancellation error is preserved instead of falling through.
+	opErr := errors.New("shutdown timed out")
+	ctrl := processcontrol.New(nil, nil, nil, nil, nil)
+	ctrl.SetPythonPreviews(failingPreviewStopController{stopErr: opErr})
+	if _, err := ctrl.StopBackgroundProcess("sess-1", "preview-1"); !errors.Is(err, opErr) {
+		t.Fatalf("StopBackgroundProcess err = %v, want %v", err, opErr)
+	}
+
+	// Real command_stop schema accepts returned preview handle and stops owned preview;
+	// cancelled context preserves context.Canceled without removing the live listener.
+	wsDir := t.TempDir()
+	testutil.FailErr(t, "write index.html", os.WriteFile(filepath.Join(wsDir, "index.html"), []byte("ok"), 0o644))
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{AllowMissingRuntime: true})
+	testutil.FailErr(t, "new portablepython service", err)
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+
+	hostRT, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
+		ConfigRoot: configlayout.FindModuleRoot(),
+		Catalog:    extpackstest.StockCatalog(t),
+	})
+	testutil.FailErr(t, "new toolhost runtime", err)
+	hostRT.Commands.SetPortablePython(svc)
+
+	jobID, addr := startPreviewForSession(t, svc, "sess-cmdstop", wsDir)
+	args := map[string]any{"handle": jobID}
+	schemaCfg, err := toolschema.LoadPackCatalog(extpackstest.StockCatalog(t))
+	testutil.FailErr(t, "load tool schema catalog", err)
+	meta, ok := schemaCfg.ToolMeta("command_stop")
+	if !ok {
+		t.Fatal("command_stop schema missing")
+	}
+	tc := tools.ToolContext{Identity: tools.ToolIdentity{SessionID: "sess-cmdstop"}}
+	if reject := tools.ValidateCallArguments("command_stop", args, meta.ArgsSchema, tc); reject != nil {
+		t.Fatalf("command_stop schema rejected preview handle %q: %v", jobID, reject)
+	}
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := hostRT.Registry.Execute(canceledCtx, "command_stop", args, tc); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled command_stop err = %v, want context.Canceled", err)
+	}
+
+	raw, err := hostRT.Registry.Execute(t.Context(), "command_stop", args, tc)
+	testutil.FailErr(t, "command_stop preview handle", err)
+	var decoded struct {
+		Handle        string `json:"handle"`
+		StopRequested bool   `json:"stop_requested"`
+		Running       bool   `json:"running"`
+	}
+	testutil.FailErr(t, "decode command_stop result", json.Unmarshal([]byte(raw), &decoded))
+	if decoded.Handle != jobID || !decoded.StopRequested || decoded.Running {
+		t.Fatalf("unexpected command_stop result: %+v", decoded)
+	}
+	if staleResp, getErr := http.Get("http://" + addr + "/index.html"); getErr == nil {
+		_ = staleResp.Body.Close()
+		t.Fatalf("expected preview listener on %s closed after command_stop", addr)
+	}
 }

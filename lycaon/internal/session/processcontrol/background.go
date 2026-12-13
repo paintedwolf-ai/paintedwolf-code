@@ -2,12 +2,17 @@ package processcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+const pythonPreviewStopTimeout = 5 * time.Second
 
 // StopBackgroundProcess requests termination through the shared command registry.
 func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.BackgroundProcessStopResult, error) {
@@ -15,8 +20,14 @@ func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.Backgrou
 		return nil, fmt.Errorf("background registry unavailable")
 	}
 	if m.pythonPreviews != nil {
-		if err := m.pythonPreviews.StopPythonPreviewJobForSession(context.Background(), sessionID, handle); err == nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), pythonPreviewStopTimeout)
+		err := m.pythonPreviews.StopPythonPreviewJobForSession(stopCtx, sessionID, handle)
+		cancel()
+		if err == nil {
 			return &api.BackgroundProcessStopResult{ProcessID: handle, StopRequested: true, Running: false}, nil
+		}
+		if !errors.Is(err, pythonadmission.ErrPreviewJobNotFound) {
+			return nil, err
 		}
 	}
 	if m.Background == nil {
