@@ -21,6 +21,10 @@ func (h *ww07StandingHarness) saveTurn(run WatchRun) {
 	testutil.FailErr(h.t, "persist turn", err)
 	_, err = h.db.ExecContext(ctx, `INSERT INTO turn_submissions(turn_id,submission_id,position) VALUES(?,?,0)`, "turn-"+run.RunID, run.RunID)
 	testutil.FailErr(h.t, "bind turn", err)
+	_, err = h.db.ExecContext(ctx, `INSERT INTO turn_attempts(id,turn_id,attempt,status,phase,started_at,updated_at) VALUES(?,?,1,'running','model',?,?)`, "try-"+run.RunID, "turn-"+run.RunID, now, now)
+	testutil.FailErr(h.t, "save attempt", err)
+	_, err = h.db.ExecContext(ctx, "UPDATE turns SET active_attempt_id=? WHERE id=?", "try-"+run.RunID, "turn-"+run.RunID)
+	testutil.FailErr(h.t, "activate attempt", err)
 }
 
 func TestWH07ReopenExecutionBoundaries(t *testing.T) {
@@ -61,6 +65,7 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 	assertState(RunRunning, sid)
 	_, err = h.db.ExecContext(ctx, `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at) VALUES('review',?,?,'tool_approval','pending',?)`, sid, h.projectID, h.clock.Now().Format(time.RFC3339Nano))
 	testutil.FailErr(t, "open checkpoint", err)
+	testutil.FailErr(t, "bind checkpoint", h.engine.MarkWaitingForOwnerByID(ctx, run.RunID, sid, "review"))
 	reopenProgressStore(t, h)
 	assertState(RunWaitingForOwner, sid)
 	testutil.FailErr(t, "delete watch", h.engine.Delete(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision))
@@ -78,6 +83,8 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 	testutil.FailErr(t, "complete turn", err)
 	_, err = h.db.ExecContext(ctx, "UPDATE prompt_submissions SET status='complete' WHERE id=?", run.RunID)
 	testutil.FailErr(t, "complete submission", err)
+	_, err = h.db.ExecContext(ctx, `INSERT INTO checkpoints(id,session_id,project_id,kind,status,created_at) VALUES('other',?,?,'tool_approval','pending',?)`, sid, h.projectID, h.clock.Now().Format(time.RFC3339Nano))
+	testutil.FailErr(t, "unrelated pending checkpoint", err)
 	reopenProgressStore(t, h)
 	assertState(RunCompleted, sid)
 	reopenProgressStore(t, h)
@@ -95,7 +102,7 @@ func TestWH07ReopenExecutionBoundaries(t *testing.T) {
 }
 
 func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
-	for _, status := range []string{"missing", "interrupted", "failed", "canceled", "lost_chat"} {
+	for _, status := range []string{"missing", "orphan", "interrupted", "failed", "canceled", "lost_chat"} {
 		t.Run(status, func(t *testing.T) {
 			ctx := t.Context()
 			h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
@@ -103,7 +110,10 @@ func TestWH07ReopenMissingOrInterruptedSubmission(t *testing.T) {
 			run := manualClaim(t, h, sw)
 			if status != "missing" {
 				h.saveTurn(run)
-				if status == "lost_chat" {
+				if status == "orphan" {
+					_, err := h.db.ExecContext(ctx, "DELETE FROM turn_attempts WHERE turn_id=?", "turn-"+run.RunID)
+					testutil.FailErr(t, "lose attempt", err)
+				} else if status == "lost_chat" {
 					_, err := h.db.ExecContext(ctx, "DELETE FROM sessions WHERE id=?", run.SessionID)
 					testutil.FailErr(t, "delete chat", err)
 				} else {

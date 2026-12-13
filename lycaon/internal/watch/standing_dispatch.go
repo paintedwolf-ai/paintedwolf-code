@@ -233,10 +233,10 @@ func (e *StandingEngine) MarkWaitingForOwner(ctx context.Context, sessionID stri
 	if err != nil {
 		return err
 	}
-	return e.MarkWaitingForOwnerByID(ctx, runID, sessionID)
+	return e.MarkWaitingForOwnerByID(ctx, runID, sessionID, "")
 }
 
-func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, sessionID string) error {
+func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, sessionID, checkpointID string) error {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(runID) == "" {
 		return nil
 	}
@@ -259,10 +259,8 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
 		`UPDATE watch_runs
-		 SET status = 'waiting_for_owner',
-		     session_id = CASE WHEN ? != '' THEN ? ELSE session_id END
-		 WHERE run_id = ? AND status = 'running' AND session_id=?`,
-		sessionID, sessionID, runID, sessionID)
+		 SET status='waiting_for_owner', checkpoint_id=NULLIF(?,'')
+ WHERE run_id=? AND status='running' AND session_id=?`, checkpointID, runID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -318,7 +316,7 @@ func (e *StandingEngine) resumeRun(ctx context.Context, expected, sessionID stri
 	} else if full {
 		return ErrStandingBusy
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE watch_runs SET status = 'running' WHERE run_id = ? AND session_id=? AND status = 'waiting_for_owner'", runID, sessionID)
+	res, err := tx.ExecContext(ctx, "UPDATE watch_runs SET status = 'running',checkpoint_id=NULL WHERE run_id = ? AND session_id=? AND status = 'waiting_for_owner'", runID, sessionID)
 	if err != nil {
 		return err
 	}

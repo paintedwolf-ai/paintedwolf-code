@@ -2496,6 +2496,7 @@ type WatchRuns struct {
 	WatchID             string         `json:"watch_id"`
 	BillingStartNs      sql.NullInt64  `json:"billing_start_ns"`
 	CreatedSessionID    sql.NullString `json:"created_session_id"`
+	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	ProjectID           string         `json:"project_id"`
 	RunKey              string         `json:"run_key"`
 	Status              string         `json:"status"`

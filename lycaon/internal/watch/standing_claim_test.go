@@ -67,7 +67,7 @@ func TestWW07DualDispatchExcludesWaitingTarget(t *testing.T) {
 	if len(h.dispatched) != 1 || h.dispatched[0].RunID != first.RunID {
 		t.Fatalf("dispatches %v", h.dispatched)
 	}
-	testutil.FailErr(t, "release project capacity", h.engine.MarkWaitingForOwnerByID(ctx, first.RunID, "chat-1"))
+	testutil.FailErr(t, "release project capacity", h.engine.MarkWaitingForOwnerByID(ctx, first.RunID, "chat-1", ""))
 	if len(h.dispatched) != 1 {
 		t.Fatal("waiting target reused")
 	}
@@ -90,7 +90,7 @@ func TestWW07ApprovalMustAcquireExecutingSlot(t *testing.T) {
 		runs = append(runs, manualClaim(t, h, createProgressWatch(t, h, fmt.Sprintf("job %d", i), nil)))
 	}
 	held := runs[0]
-	testutil.FailErr(t, "wait for approval", h.engine.MarkWaitingForOwnerByID(ctx, held.RunID, held.SessionID))
+	testutil.FailErr(t, "wait for approval", h.engine.MarkWaitingForOwnerByID(ctx, held.RunID, held.SessionID, ""))
 	if len(h.dispatched) != MaxConcurrentProjectRuns+1 {
 		t.Fatalf("waiting slot was not released: %v", h.dispatched)
 	}

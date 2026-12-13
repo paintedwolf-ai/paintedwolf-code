@@ -195,17 +195,6 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 	}
 }
 
-func sessionHasOpenCheckpoint(b *serveBuilder, ctx context.Context, sessionID string) bool {
-	if b.storage.Database == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	var count int
-	err := b.storage.Database.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND status = 'pending'`,
-		strings.TrimSpace(sessionID)).Scan(&count)
-	return err == nil && count > 0
-}
-
 func standingModelPriceCheck(b *serveBuilder, ctx context.Context, _, modelID string) (bool, error) {
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" || b.providers.Costs == nil {
@@ -321,8 +310,11 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
-	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context) (func(context.Context) error, error) {
-		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID); err != nil {
+	if !sw.AllowUnpriced {
+		runCtx = cost.WithRequiredLedger(runCtx, run.RunID)
+	}
+	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context, checkpointID string) (func(context.Context) error, error) {
+		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID, checkpointID); err != nil {
 			return nil, err
 		}
 		return func(resumeCtx context.Context) error {
@@ -415,8 +407,6 @@ func dispatchStandingWatchRun(
 		case !admitted:
 			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
 			_ = finish(watch.RunFailed)
-		case sessionHasOpenCheckpoint(b, runCtx, sid):
-			_ = finish(watch.RunWaitingForOwner)
 		default:
 			_ = finish(watch.RunCompleted)
 		}
