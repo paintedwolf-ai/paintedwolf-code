@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 func TestMutationTimeoutPreservesFileAndReportsHostCause(t *testing.T) {
