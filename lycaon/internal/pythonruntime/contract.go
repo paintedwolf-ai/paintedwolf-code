@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -308,6 +309,13 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			}
 			if report.PartialFailure != nil {
 				res.CleanCompletion = false
+				if reject := toolrejection.AsToolReject(report.PartialFailure); reject != nil && reject.Code != "" {
+					latch.Trigger(TerminalStop{
+						Code:   StopCode(reject.Code),
+						Reason: reject.Error(),
+					})
+					res.Stop = latch.Stop()
+				}
 				res.Diagnostics = append(res.Diagnostics, fmt.Sprintf("workspace settlement partial failure: %v", report.PartialFailure))
 			}
 		}

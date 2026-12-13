@@ -59,6 +59,11 @@ func pythonTerminalRejectionForTurn(resp *portablepython.ToolResponse, tc tools.
 			data["expected_revision"] = conflict.ExpectedRevision
 			data["observed_revision"] = conflict.ActualRevision
 			data["revision_change_observed"] = true
+		} else if reject := toolrejection.AsToolReject(settlement.PartialFailure); reject != nil && reject.Code == string(stop.Code) {
+			data["stopped_operation"] = "workspace publication"
+			for k, v := range reject.Data {
+				data[k] = v
+			}
 		}
 	}
 	data["prior_completed_effects"] = completedEffects

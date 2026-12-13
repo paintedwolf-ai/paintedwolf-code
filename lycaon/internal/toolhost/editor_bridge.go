@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -24,14 +25,19 @@ type editorDocumentsBridge struct {
 	sessionID string
 	turn      int
 	callID    string
+	operation string
 }
 
 var _ pythondocuments.EditorBridge = (*editorDocumentsBridge)(nil)
 
-func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge {
+func newEditorDocumentsBridge(tc tools.ToolContext, operation string) pythondocuments.EditorBridge {
 	docs, ok := tools.ProjectDocuments(tc)
 	if !ok || docs == nil {
 		return nil
+	}
+	op := strings.TrimSpace(operation)
+	if op == "" {
+		op = "python"
 	}
 	return &editorDocumentsBridge{
 		tc:        tc,
@@ -40,7 +46,15 @@ func newEditorDocumentsBridge(tc tools.ToolContext) pythondocuments.EditorBridge
 		sessionID: tc.Identity.SessionID,
 		turn:      tc.Identity.UserTurn,
 		callID:    tc.Identity.ToolCallID,
+		operation: op,
 	}
+}
+
+func (b *editorDocumentsBridge) operationName() string {
+	if b != nil && strings.TrimSpace(b.operation) != "" {
+		return strings.TrimSpace(b.operation)
+	}
+	return "python"
 }
 
 func (b *editorDocumentsBridge) CaptureDraft(ctx context.Context, rootID, branch, relPath string) (pythondocuments.EditorDraft, bool, error) {
@@ -83,9 +97,25 @@ func (b *editorDocumentsBridge) PublishDraft(
 	}
 
 	expectedRev := doc.Revision
+	hasNumericBase := false
 	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
 		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
 			expectedRev = parsed
+			hasNumericBase = true
+		}
+	}
+
+	// Only evaluate syntax health against doc.Text when the live editor
+	// document still matches the pinned base revision; otherwise let conflict
+	// detection below report COMMAND_REVISION_CONFLICT.
+	revMatches := (!hasNumericBase || expectedRev == doc.Revision) &&
+		(baseRev.DocumentID == "" || baseRev.DocumentID == doc.ID) &&
+		(!doc.Dirty || baseRev.UnsavedDraft) &&
+		(baseRev.DiskSHA256 == "" || doc.BaseSHA256 == "" || baseRev.UnsavedDraft || doc.BaseSHA256 == baseRev.DiskSHA256)
+	if revMatches && rootID != projectroot.VirtualScratchLabel {
+		beforeAbsent := baseRev.Absent || doc.Absent
+		if err := native.ValidateSourcePublicationSyntax(ctx, b.operationName(), relPath, beforeAbsent, []byte(doc.Text), true, data); err != nil {
+			return pythondocuments.DocumentRevision{}, true, err
 		}
 	}
 
@@ -97,7 +127,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
 		ToolCallID:       b.callID,
-		ToolName:         "python",
+		ToolName:         b.operationName(),
 		Pin: &tools.EditorDocumentPin{
 			Revision:   expectedRev,
 			BaseSHA256: baseRev.DiskSHA256,
