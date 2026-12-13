@@ -58,6 +58,7 @@ type registryCore struct {
 	listCache *catalogruntime.SnapshotCache[[]api.ProviderMeta]
 	// outboundSecretScreen is the final provider boundary.
 	outboundSecretScreen  OutboundSecretScreen
+	outboundScreenRev     atomic.Uint64
 	foregroundDecoratorFn func(modelcall.Provider) modelcall.Provider
 }
 
@@ -102,7 +103,17 @@ func (r *Registry) SetOutboundSecretScreen(screen OutboundSecretScreen) {
 	}
 	r.screenMu.Lock()
 	r.outboundSecretScreen = screen
+	r.outboundScreenRev.Add(1)
 	r.screenMu.Unlock()
+}
+
+// OutboundScreenRevision returns the monotonic revision of the installed
+// outbound secret screen so cached refresh scopes invalidate on screen changes.
+func (r *Registry) OutboundScreenRevision() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.outboundScreenRev.Load()
 }
 
 // ScreenOutbound applies the final plaintext screen a provider request passes.

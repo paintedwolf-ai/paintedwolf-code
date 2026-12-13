@@ -138,12 +138,6 @@ func (g *cacheRefreshHeadroomGuard) ReserveHeadroom(sessionID string, missNanoUS
 	}, true
 }
 
-type latchedPrefixBound struct {
-	captureSeq uint64
-	maxOrd     int64
-	sinceSeq   int64
-}
-
 func sessionPolicyDigest(svc *llm.Service, sess *wire.Session) string {
 	var b strings.Builder
 	if sess != nil {
@@ -198,17 +192,13 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 	}
 	headroom := newCacheRefreshHeadroomGuard(sessionReader, limitsReader, tracker)
 
-	var boundMu sync.Mutex
-	latchedBounds := make(map[string]latchedPrefixBound)
-
-	currentScope := func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
-		ctx := context.Background()
+	buildBaseScope := func(ctx context.Context, sessionID, agentID string) (cacherefresh.ScopeFingerprint, *wire.Session, bool) {
 		var sess *wire.Session
 		if sessionReader != nil {
 			var err error
 			sess, err = sessionReader.Get(ctx, strings.TrimSpace(sessionID))
 			if err != nil || sess == nil || sess.ArchivedAt != nil || sess.Status == wire.SessionStatusError {
-				return cacherefresh.ScopeFingerprint{}
+				return cacherefresh.ScopeFingerprint{}, nil, false
 			}
 		}
 		var overrideProvider, overrideModel string
@@ -218,50 +208,71 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		}
 		scope := svc.LiveScopeForRoute(sessionID, agentID, overrideProvider, overrideModel)
 		if scope.ProviderID == "" || scope.Model == "" {
-			return cacherefresh.ScopeFingerprint{}
+			return cacherefresh.ScopeFingerprint{}, nil, false
 		}
 		if sess != nil {
 			scope.Policy = scope.Policy + "|" + sessionPolicyDigest(svc, sess)
+		}
+		return scope, sess, true
+	}
+
+	// currentScope captures the immutable origin proof watermarks directly onto
+	// CandidatePrefix.Scope at foreground completion (zero evictable latch map).
+	currentScope := func(sessionID, agentID string) cacherefresh.ScopeFingerprint {
+		ctx := context.Background()
+		scope, sess, ok := buildBaseScope(ctx, sessionID, agentID)
+		if !ok {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		if sess != nil {
 			if transcriptRepo == nil {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			boundOrd, captureSeq, _ := svc.OriginPrefixBoundary(sessionID, agentID)
-			boundKey := sessionID + "|" + agentID
-			boundMu.Lock()
-			prev, hasLatched := latchedBounds[boundKey]
-			boundMu.Unlock()
-			var q sessionstore.PrefixRevisionQuery
-			if hasLatched && prev.captureSeq == captureSeq {
-				q = sessionstore.PrefixRevisionQuery{
-					BoundOrd:    prev.maxOrd,
-					SinceSeq:    prev.sinceSeq,
-					VerifySince: true,
-				}
-			} else {
-				q = sessionstore.PrefixRevisionQuery{
-					BoundOrd:    boundOrd,
-					VerifySince: false,
-				}
+			boundOrd, _, _ := svc.OriginPrefixBoundary(sessionID, agentID)
+			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
+				BoundOrd:    boundOrd,
+				VerifySince: false,
+			})
+			if err != nil || !proof.PrefixPresent {
+				return cacherefresh.ScopeFingerprint{}
 			}
-			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, q)
+			scope.OriginBoundOrd = proof.BoundOrd
+			scope.OriginSeq = proof.CaptureSeq
+			scope.OriginPinned = true
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
+				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
+				proof.BoundOrd, proof.MinOrd, proof.CaptureSeq, proof.BoundRowDigest)
+		}
+		return scope
+	}
+
+	// verifyScope checks live session, screening policy, and transcript content
+	// against the immutable proof pinned on CandidatePrefix.Scope. It NEVER
+	// rebaselines when pinned proof or route state is missing/evicted.
+	verifyScope := func(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint {
+		ctx := context.Background()
+		scope, sess, ok := buildBaseScope(ctx, sessionID, agentID)
+		if !ok {
+			return cacherefresh.ScopeFingerprint{}
+		}
+		if sess != nil {
+			if transcriptRepo == nil || !pinned.OriginPinned {
+				return cacherefresh.ScopeFingerprint{}
+			}
+			proof, err := transcriptRepo.PrefixRevision(ctx, sessionID, sessionstore.PrefixRevisionQuery{
+				BoundOrd:    pinned.OriginBoundOrd,
+				SinceSeq:    pinned.OriginSeq,
+				VerifySince: true,
+			})
 			if err != nil || !proof.PrefixPresent || proof.OriginMutated {
 				return cacherefresh.ScopeFingerprint{}
 			}
-			if !q.VerifySince {
-				boundMu.Lock()
-				if len(latchedBounds) >= 256 {
-					clear(latchedBounds)
-				}
-				latchedBounds[boundKey] = latchedPrefixBound{
-					captureSeq: captureSeq,
-					maxOrd:     proof.BoundOrd,
-					sinceSeq:   proof.CaptureSeq,
-				}
-				boundMu.Unlock()
-			}
-			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|br:%s",
+			scope.OriginBoundOrd = pinned.OriginBoundOrd
+			scope.OriginSeq = pinned.OriginSeq
+			scope.OriginPinned = true
+			scope.Lineage = fmt.Sprintf("%s|cg:%d|turn:%d|ord:%d|min:%d|seq:%d|br:%s",
 				sessionID, sess.CompactionGeneration, sess.CurrentTurn,
-				proof.BoundOrd, proof.MinOrd, proof.BoundRowDigest)
+				proof.BoundOrd, proof.MinOrd, pinned.OriginSeq, proof.BoundRowDigest)
 		}
 		return scope
 	}
@@ -295,6 +306,7 @@ func (b *serveBuilder) wireCacheRefreshWithClock(clk cacherefresh.Clock, tickCh 
 		SpendSettings:   headroom.SpendSettings,
 		ReserveHeadroom: headroom.ReserveHeadroom,
 		CurrentScope:    currentScope,
+		VerifyScope:     verifyScope,
 		RatesFor:        ratesFor,
 	})
 	if b.server.Coordinator != nil && b.server.Coordinator.CoordinatorLoop() != nil {

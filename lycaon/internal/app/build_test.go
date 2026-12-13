@@ -784,16 +784,34 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("origin prefix truncation while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outD, refreshSends.Load())
 	}
 
-	// Subcase F: Unchanged rescreen retains compaction continuity while policy
-	// invalidation (ResetPlanes) stops refresh; changed redaction invalidates both.
+	// Subcase F: Screening policy revision change (SetOutboundSecretScreen WITHOUT
+	// ResetPlanes) MUST invalidate parked scope via Scope.Policy srev with 0 sends.
 	if _, err := fg.Complete(t.Context(), req); err != nil {
-		t.Fatalf("foreground complete F: %v", err)
+		t.Fatalf("foreground complete F-screen: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-screen-policy",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected park transfer F-screen")
+	}
+	svc.Registry.SetOutboundSecretScreen(llm.NewModelSecretScreen(nil, nil))
+	clk.Advance(4*time.Minute + 35*time.Second)
+	outScreenPolicy := svc.CacheRefresh.Step(t.Context(), sess.ID, "coordinator")
+	if !outScreenPolicy.Suppressed || outScreenPolicy.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("screening policy revision change while parked must invalidate scope with 0 sends, got out=%+v sends=%d", outScreenPolicy, refreshSends.Load())
+	}
+
+	// Subcase G: Policy/route reset (ResetPlanes) while parked fails closed with 0 sends
+	// and never rebaselines.
+	if _, err := fg.Complete(t.Context(), req); err != nil {
+		t.Fatalf("foreground complete G: %v", err)
 	}
 	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
 		SessionID: sess.ID, AgentID: "coordinator", LeaseID: "L-policy-reset",
 		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
-		t.Fatal("expected park transfer F")
+		t.Fatal("expected park transfer G")
 	}
 	svc.ResetPlanes()
 	clk.Advance(4*time.Minute + 35*time.Second)
@@ -802,7 +820,11 @@ func TestAppCacheRefreshScopeInvalidatesOnModelSwitchAndTranscriptEdit(t *testin
 		t.Fatalf("policy reset while parked must suppress refresh with 0 sends, got out=%+v sends=%d", outPolicy, refreshSends.Load())
 	}
 
-	// Subcase G: Empty sessionID fails closed on store PrefixRevision proof.
+	// Subcase H: Unpinned/lost origin proof fails closed (never rebaselines).
+	unpinnedScope := svc.LiveScope(sess.ID, "coordinator")
+	if unpinnedScope.OriginPinned {
+		t.Fatal("expected LiveScope without transcript pin to have OriginPinned=false")
+	}
 	if _, err := st.Transcript.PrefixRevision(t.Context(), "", sessionstore.PrefixRevisionQuery{BoundOrd: 1}); err == nil {
 		t.Fatal("empty sessionID must fail closed on PrefixRevision proof")
 	}

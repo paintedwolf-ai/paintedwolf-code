@@ -104,13 +104,14 @@ func (s *Service) LiveScopeForRoute(sessionID, agentID, overrideProviderID, over
 		route = strings.TrimSpace(entry.BaseURL)
 		trust = strings.TrimSpace(entry.SecretScreenTrust)
 	}
-	var gen uint64
+	var gen, screenRev uint64
 	if s.Registry != nil {
 		g, exists := s.Registry.ProviderGeneration(providerID)
 		if !exists {
 			return cacherefresh.ScopeFingerprint{}
 		}
 		gen = g
+		screenRev = s.Registry.OutboundScreenRevision()
 	}
 	return cacherefresh.ScopeFingerprint{
 		ProviderID:     providerID,
@@ -118,7 +119,7 @@ func (s *Service) LiveScopeForRoute(sessionID, agentID, overrideProviderID, over
 		CacheNamespace: providerID + "|" + model + "|" + rec.cacheMode,
 		Route:          route,
 		Credential:     fmt.Sprintf("gen:%d|trust:%s", gen, trust),
-		Policy:         fmt.Sprintf("rev:%d", s.cacheRefreshPolicyRev.Load()),
+		Policy:         fmt.Sprintf("rev:%d|srev:%d", s.cacheRefreshPolicyRev.Load(), screenRev),
 		Controls:       rec.controls,
 		Lineage:        sessionID,
 	}
@@ -173,7 +174,10 @@ type CacheRefreshWiringConfig struct {
 	SpendSettings   func(sessionID string) (cacherefresh.SpendSettings, int64)
 	ReserveHeadroom func(sessionID string, missNanoUSD int64) (func(), bool)
 	CurrentScope    func(sessionID, agentID string) cacherefresh.ScopeFingerprint
-	RatesFor        func(providerID, model string) cacherefresh.RateSpec
+	// VerifyScope, when non-nil, re-verifies live scope against the pinned
+	// immutable origin ScopeFingerprint without rebaselining on proof loss.
+	VerifyScope func(sessionID, agentID string, pinned cacherefresh.ScopeFingerprint) cacherefresh.ScopeFingerprint
+	RatesFor    func(providerID, model string) cacherefresh.RateSpec
 	// ProviderLookup overrides s.Registry.Get when provided (used in isolated tests).
 	ProviderLookup func(providerID string) (modelcall.Provider, error)
 	// Screen overrides s.Registry.ScreenOutbound when provided.
@@ -350,6 +354,7 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		Horizon:         cfg.Horizon,
 		LeadTime:        cfg.LeadTime,
 		CurrentScope:    currentScope,
+		VerifyScope:     cfg.VerifyScope,
 		SpendSettings:   cfg.SpendSettings,
 		ReserveHeadroom: cfg.ReserveHeadroom,
 		Ledger:          cfg.Ledger,
@@ -433,7 +438,12 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if !hasBinding || binding.provider == nil {
 				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}
-			liveScope := currentScope(req.Debug.SessionID, agentID)
+			var liveScope cacherefresh.ScopeFingerprint
+			if cfg.VerifyScope != nil {
+				liveScope = cfg.VerifyScope(req.Debug.SessionID, agentID, binding.scope)
+			} else {
+				liveScope = currentScope(req.Debug.SessionID, agentID)
+			}
 			if liveScope != binding.scope || liveScope.ProviderID != binding.providerID {
 				return cacherefresh.DispatchResult{Accepted: false, Err: errRefreshProviderRotated}
 			}

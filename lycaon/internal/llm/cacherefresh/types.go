@@ -74,7 +74,8 @@ func (l Lease) IsEligible() bool {
 }
 
 // ScopeFingerprint captures the immutable route, credential, model, controls,
-// policy, and lineage identity of the originating foreground dispatch.
+// policy, and lineage identity of the originating foreground dispatch, plus the
+// pinned origin-prefix proof watermarks so verification never rebaselines on loss.
 type ScopeFingerprint struct {
 	ProviderID     string
 	Model          string
@@ -84,6 +85,9 @@ type ScopeFingerprint struct {
 	Policy         string
 	Controls       string
 	Lineage        string
+	OriginBoundOrd int64
+	OriginSeq      int64
+	OriginPinned   bool
 }
 
 // RateSpec holds known per-token nano-USD rates with separate 1h standing and
@@ -154,8 +158,11 @@ type Hooks struct {
 	// ValidateWirePayload validates the final serialized provider wire payload
 	// and returns its exact byte count against MaxRequestBytes before dispatch.
 	ValidateWirePayload func(req modelcall.CompletionRequest) (int, error)
-	// CurrentScope returns the live ScopeFingerprint for (sessionID, agentID).
+	// CurrentScope returns the live ScopeFingerprint for (sessionID, agentID) at capture.
 	CurrentScope func(sessionID, agentID string) ScopeFingerprint
+	// VerifyScope, when non-nil, verifies live scope against the immutable pinned
+	// origin ScopeFingerprint from CandidatePrefix without rebaselining on proof loss.
+	VerifyScope func(sessionID, agentID string, pinned ScopeFingerprint) ScopeFingerprint
 	// Screen runs outbound secret screening before send.
 	Screen func(ctx context.Context, req modelcall.CompletionRequest) error
 	// TryAdmit attempts non-blocking spare-capacity admission for (providerID, model).

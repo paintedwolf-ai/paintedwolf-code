@@ -434,7 +434,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "lease_ineligible"}
 	}
-	if m.hooks.CurrentScope(sessionID, agentID) != prefix.Scope {
+	if m.verifyLiveScope(sessionID, agentID, prefix.Scope) != prefix.Scope {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "scope_changed"}
 	}
@@ -557,7 +557,7 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "horizon_reached_after_admission"}
 	}
-	if m.hooks.CurrentScope(sessionID, agentID) != prefix.Scope {
+	if m.verifyLiveScope(sessionID, agentID, prefix.Scope) != prefix.Scope {
 		cleanupFlight(true)
 		return RefreshOutcome{Suppressed: true, EndedForPark: true, Reason: "scope_changed_after_admission"}
 	}
@@ -699,6 +699,13 @@ func (m *Manager) Step(ctx context.Context, sessionID, agentID string) RefreshOu
 		Usage:       res.Usage,
 		CostNanoUSD: actualCostNano,
 	}
+}
+
+func (m *Manager) verifyLiveScope(sessionID, agentID string, pinned ScopeFingerprint) ScopeFingerprint {
+	if m.hooks.VerifyScope != nil {
+		return m.hooks.VerifyScope(sessionID, agentID, pinned)
+	}
+	return m.hooks.CurrentScope(sessionID, agentID)
 }
 
 func (m *Manager) stillOwnsFlight(key agentKey, leaseID string, gen uint64) bool {
