@@ -20,10 +20,11 @@ func (e *Approvals) awaitApproval(
 	ctx context.Context,
 	tool string,
 	args map[string]any,
-	tc tools.ToolContext,
+	tcPtr *tools.ToolContext,
 	approvalResult *hitl.ApprovalResult,
 	confReq confine.Request,
 ) (map[string]any, error) {
+	tc := *tcPtr
 	action := hitl.ProposedAction{
 		Mutations: hitl.ActionMutations{
 			AgentPolicy: policyWriteTargets(confReq, tc.ActiveRootPath()),
@@ -87,22 +88,36 @@ func (e *Approvals) awaitApproval(
 	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
 	} else if tool == "python" {
-		if script, _ := args["script"].(string); script != "" {
-			rawCwd, _ := args["cwd"].(string)
-			layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
-			if boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd); cwdErr == nil {
+		rawCwd, _ := args["cwd"].(string)
+		script, _ := args["script"].(string)
+		layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
+		var boundInv projectpaths.PythonBoundInvocation
+		if boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd); cwdErr == nil {
+			boundInv.CWD = boundCwd
+			boundInv.HasCWD = true
+			if script != "" {
 				if boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script); scriptErr == nil && boundScript.GuestPath != "" {
+					boundInv.Script = boundScript
+					boundInv.HasScript = true
 					action.Presentation.Command = boundScript.GuestPath
 				} else {
 					action.Presentation.Command = script
 				}
-			} else if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
+			}
+			tcPtr.Host.BoundPython = &boundInv
+		} else if script != "" {
+			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
 				action.Presentation.Command = abs
 			} else {
 				action.Presentation.Command = script
 			}
 		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
 			action.Presentation.Command = "-m " + mod
+		}
+		if action.Presentation.Command == "" {
+			if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
+				action.Presentation.Command = "-m " + mod
+			}
 		}
 	}
 	if tool == "command_stop" && e.backgroundCommand != nil {

@@ -109,18 +109,34 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 
 	isHelpOrPip := validated.Mode == pythoncatalog.ModeModule &&
 		(strings.TrimSpace(validated.Module) == "pip" || strings.TrimSpace(validated.Module) == "portablepython.help")
+	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
 	var boundCwd projectpaths.PythonBoundTarget
 	if validated.Cwd != "" || !isHelpOrPip {
-		boundCwd, err = projectpaths.BindPythonCWD(ctx, tc, layout, validated.Cwd)
-		if err != nil {
-			return "", err
+		if priorBound != nil && priorBound.HasCWD {
+			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.CWD); err != nil {
+				return "", err
+			}
+			boundCwd = priorBound.CWD
+		} else {
+			boundCwd, err = projectpaths.BindPythonCWD(ctx, tc, layout, validated.Cwd)
+			if err != nil {
+				return "", err
+			}
 		}
 		resolvedArgs["cwd"] = boundCwd.GuestPath
 	}
 	if validated.Script != "" {
-		boundScript, err := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, validated.Script)
-		if err != nil {
-			return "", err
+		var boundScript projectpaths.PythonBoundTarget
+		if priorBound != nil && priorBound.HasScript {
+			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.Script); err != nil {
+				return "", err
+			}
+			boundScript = priorBound.Script
+		} else {
+			boundScript, err = projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, validated.Script)
+			if err != nil {
+				return "", err
+			}
 		}
 		req.SubmittedScript = validated.Script
 		resolvedArgs["script"] = boundScript.GuestPath
