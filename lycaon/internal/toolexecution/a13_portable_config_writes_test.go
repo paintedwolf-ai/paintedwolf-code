@@ -196,6 +196,31 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	executor.Approvals.SetCheckpointManager(t.Context(), h.checkpoints, nil)
 	f.Runtime.Executor = executor
 
+	h.wireProgramOwners(t)
+	return h
+}
+
+func (h *a13Harness) wrapFileSecretResolver(admitted *tools.ToolContext) {
+	if admitted.Effects.ResolveFileSecretWrite == nil {
+		return
+	}
+	orig := admitted.Effects.ResolveFileSecretWrite
+	admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
+		h.resolveCalls.Add(1)
+		if h.onResolve != nil {
+			h.onResolve()
+		}
+		res, err := orig(ctx, tc, rr)
+		if err == nil {
+			h.resolveOK.Add(1)
+		}
+		return res, err
+	}
+}
+
+func (h *a13Harness) wireProgramOwners(t *testing.T) {
+	t.Helper()
+	f := h.fixture
 	writeTool := &native.WriteTool{Boundary: f.Boundary}
 	queryOwners, err := query.NewOwners(native.ExecutionRevisions{Boundary: f.Boundary}, f.Recorder, writeTool)
 	testutil.FailErr(t, "query owners", err)
@@ -242,22 +267,8 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 							Mode: prepared.Mode, Review: prepared.Review, Release: prepared.Close,
 							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
 							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+								h.wrapFileSecretResolver(&admitted)
 								ports.ToolContext = admitted
-								if admitted.Effects.ResolveFileSecretWrite != nil {
-									orig := admitted.Effects.ResolveFileSecretWrite
-									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
-										h.resolveCalls.Add(1)
-										if h.onResolve != nil {
-											h.onResolve()
-										}
-										res, err := orig(ctx, tc, rr)
-										if err == nil {
-											h.resolveOK.Add(1)
-										}
-										return res, err
-									}
-									ports.ToolContext = admitted
-								}
 								return prepared.InvokeOwner(ctx, ports, streams)
 							},
 						}, nil
@@ -277,20 +288,7 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 							Mode: prepared.Mode, Review: prepared.Review,
 							ManagedWrite: prepared.ManagedWrite.ToToolRequest(),
 							Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-								if admitted.Effects.ResolveFileSecretWrite != nil {
-									orig := admitted.Effects.ResolveFileSecretWrite
-									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
-										h.resolveCalls.Add(1)
-										if h.onResolve != nil {
-											h.onResolve()
-										}
-										res, err := orig(ctx, tc, rr)
-										if err == nil {
-											h.resolveOK.Add(1)
-										}
-										return res, err
-									}
-								}
+								h.wrapFileSecretResolver(&admitted)
 								return prepared.InvokeOwner(ctx, admitted, streams)
 							},
 						}, nil
@@ -299,7 +297,6 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 			},
 		}, nil
 	}
-	return h
 }
 
 func (h *a13Harness) run(ctx context.Context, script string) (command.ProgramOutcome, string, error) {
@@ -780,12 +777,19 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		t.Fatalf("sentinel fragments did not survive JSON escaping: %s", string(marshaledControl))
 	}
 
+	assertA13ApprovedPreviews(t, h, envPath, yamlPath)
+	assertA13DeclinedCheckpoints(t, h, declinedEnvPath, declinedYAMLPath, envSeed, yamlSeed)
+	assertA13PostReinitReadsAndReceipts(t, h)
+}
+
+func assertA13ApprovedPreviews(t *testing.T, h *a13Harness, envPath, yamlPath string) {
+	t.Helper()
 	// 1. Approved managed sed: inspect approval request & preview.
 	h.checkpoints.reset(hitl.DecisionStatusApproved)
 	out, raw, err := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
 	testutil.FailErr(t, "approved sed", err)
 	if out.Status != 0 {
-		t.Fatalf("approved sed failed: status=%d raw=%s", out.Status, raw)
+		t.Fatalf("approved sed failed: status=%d program_id=%s", out.Status, out.ProgramID)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for managed sed, got 0")
@@ -798,7 +802,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		t.Fatalf("unexpected sed approval SecretScreen: %+v", sedScreen)
 	}
 	if !strings.Contains(sedReqJSON, "OLD_KEY") || !strings.Contains(sedReqJSON, "NEW_KEY") {
-		t.Fatalf("sed approval request missing managed secret names: %s", sedReqJSON)
+		t.Fatalf("sed approval request missing managed secret names")
 	}
 	h.assertNoSecretExposure(t, sedReqJSON+"\n"+raw)
 
@@ -807,7 +811,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	out, raw, err = h.run(t.Context(), `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.database.password == $old) | .database.password = $v' config.yaml`)
 	testutil.FailErr(t, "approved yq", err)
 	if out.Status != 0 {
-		t.Fatalf("approved yq failed: status=%d raw=%s", out.Status, raw)
+		t.Fatalf("approved yq failed: status=%d program_id=%s", out.Status, out.ProgramID)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for managed yq, got 0")
@@ -820,7 +824,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		t.Fatalf("unexpected yq approval SecretScreen: %+v", yqScreen)
 	}
 	if !strings.Contains(yqReqJSON, "OLD_KEY") || !strings.Contains(yqReqJSON, "NEW_KEY") {
-		t.Fatalf("yq approval request missing managed secret names: %s", yqReqJSON)
+		t.Fatalf("yq approval request missing managed secret names")
 	}
 	h.assertNoSecretExposure(t, yqReqJSON+"\n"+raw)
 
@@ -845,7 +849,10 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	if decodedYAML.Database.Password != h.newVal {
 		t.Fatalf("decoded config.yaml password mismatch (len=%d want=%d)", len(decodedYAML.Database.Password), len(h.newVal))
 	}
+}
 
+func assertA13DeclinedCheckpoints(t *testing.T, h *a13Harness, declinedEnvPath, declinedYAMLPath, envSeed, yamlSeed string) {
+	t.Helper()
 	// 3. Declined checkpoint for managed sed: DeliveryWithheld for OLD and NEW,
 	// zero handoffs to sink, zero writes.
 	countDeliveries := func(ref string) (handedOff, withheld int) {
@@ -870,7 +877,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	h.resolveOK.Store(0)
 	out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" declined.env`)
 	if runErr == nil && out.Status == 0 {
-		t.Fatalf("expected declined sed to fail, got status=0 raw=%s", raw)
+		t.Fatalf("expected declined sed to fail, got status=0")
 	}
 	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
 		t.Fatalf("declined sed calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
@@ -904,7 +911,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	h.resolveOK.Store(0)
 	out, raw, runErr = h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' declined.yaml`)
 	if runErr == nil && out.Status == 0 {
-		t.Fatalf("expected declined yq to fail, got status=0 raw=%s", raw)
+		t.Fatalf("expected declined yq to fail, got status=0")
 	}
 	if h.resolveCalls.Load() != 1 || h.resolveOK.Load() != 0 {
 		t.Fatalf("declined yq calls=%d ok=%d, want calls=1 ok=0 (host screened & withheld)", h.resolveCalls.Load(), h.resolveOK.Load())
@@ -925,7 +932,10 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	declinedYQReq, err := json.Marshal(h.checkpoints.reqs)
 	testutil.FailErr(t, "marshal declined yq reqs", err)
 	h.assertNoSecretExposure(t, string(declinedYQReq)+"\n"+raw)
+}
 
+func assertA13PostReinitReadsAndReceipts(t *testing.T, h *a13Harness) {
+	t.Helper()
 	// 5. Service and executor reinitialization against the same durable DB/vault.
 	reinitSvc := secretcap.NewWithStore(h.secDB, h.secVault, nil)
 	reinitSvc.SetFingerprinter(h.secFP)
@@ -938,15 +948,16 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		}
 	}
 	if handedOff < 2 {
-		t.Fatalf("expected >=2 durable DeliveryHandedOff receipts after reinit, got %d (%+v)", handedOff, uses.Items)
+		t.Fatalf("expected >=2 durable DeliveryHandedOff receipts after reinit, got %d", handedOff)
 	}
 	usesJSON, err := json.Marshal(uses)
 	testutil.FailErr(t, "marshal durable uses", err)
 	h.assertNoSecretExposure(t, string(usesJSON))
 
 	// Reinitialize screening matcher + executor wired to the reinitialized service,
-	// run startup Reconcile to restore durable screening evidence, and verify
-	// actual reads through the executor mask both written files.
+	// run startup Reconcile to restore durable screening evidence, and wire the
+	// production captureprojection.Projector onto ProgramRuntime (same boundary
+	// wired in app/build_tools.go) — zero test-side masking.
 	testutil.FailErr(t, "reconcile after reinit", reinitSvc.Reconcile(t.Context()))
 	if !reinitSvc.Protects("proj-a13", h.newVal) {
 		t.Fatalf("reinitialized service lost protection for written secret")
@@ -976,10 +987,6 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	reinitExec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
 	reinitExec.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
 	h.fixture.Runtime.Executor = reinitExec
-
-	// Wire the production captureprojection.Projector onto ProgramRuntime (same
-	// boundary wired in app/build_tools.go) so ProgramRuntime screens delivered
-	// stdout, retained $output files, and receipts directly — zero test masking.
 	reinitProjector := captureprojection.New(freshMatcher, reinitSvc.RememberProjectValues)
 	reinitProjector.SetManagedSecretGeneration(reinitSvc.ScreeningGeneration)
 	h.fixture.Runtime.Projector = reinitProjector
@@ -997,10 +1004,10 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		{cmd: `sed -n '1p' plain.env`, want: "APP_NAME=painted-wolf-demo\n"},
 		{cmd: `yq -r '.app.name' plain.yaml`, want: "painted-wolf-demo\n"},
 	} {
-		plainOut, plainRaw, plainErr := h.run(t.Context(), tc.cmd)
+		plainOut, _, plainErr := h.run(t.Context(), tc.cmd)
 		testutil.FailErr(t, "positive nonsecret read "+tc.cmd, plainErr)
 		if plainOut.Status != 0 || plainOut.Stdout != tc.want {
-			t.Fatalf("positive nonsecret read %q: status=%d stdout=%q want=%q raw=%s", tc.cmd, plainOut.Status, plainOut.Stdout, tc.want, plainRaw)
+			t.Fatalf("positive nonsecret read %q: status=%d stdout=%q want=%q", tc.cmd, plainOut.Status, plainOut.Stdout, tc.want)
 		}
 	}
 
@@ -1012,83 +1019,88 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		`sed -n '1p' app.env`,
 		`yq -r '.database.password' config.yaml`,
 	} {
-		readOut, readRaw, readErr := h.run(t.Context(), readCmd)
-		testutil.FailErr(t, "post-reinit read "+readCmd, readErr)
-		if readOut.Status != 0 {
-			t.Fatalf("post-reinit read %q failed: status=%d program_id=%s", readCmd, readOut.Status, readOut.ProgramID)
-		}
-		if readOut.ProgramID == "" {
-			t.Fatalf("post-reinit read %q returned empty program_id", readCmd)
-		}
-		if strings.TrimSpace(readOut.Stdout) == "" {
-			t.Fatalf("post-reinit read %q returned empty stdout; expected masked output", readCmd)
-		}
-		h.assertNoSecretExposure(t, readRaw)
-
-		retention, retErr := invocation.NewProgramOutputRetention(
-			t.Context(), h.fixture.Recorder, h.fixture.Runtime.Blobs, h.fixture.Session, a13RetentionResources{},
-		)
-		testutil.FailErr(t, "open retention reader", retErr)
-		testutil.FailErr(t, "restore durable retention refs", retention.Restore(t.Context()))
-
-		stdoutFilesChecked := 0
-		for _, outDesc := range readOut.Outputs {
-			if outDesc.Stream != "stdout" {
-				continue
-			}
-			if !strings.HasPrefix(outDesc.OutputPath, "$output/") {
-				t.Fatalf("post-reinit read %q stdout output_path %q missing $output/ prefix", readCmd, outDesc.OutputPath)
-			}
-			rel := strings.TrimPrefix(outDesc.OutputPath, "$output/")
-			spillPath := filepath.Join(h.fixture.OutputDir, filepath.FromSlash(rel))
-			spillBytes, spillErr := os.ReadFile(spillPath)
-			testutil.FailErr(t, "read retained stdout "+outDesc.OutputPath, spillErr)
-			if len(spillBytes) == 0 {
-				t.Fatalf("retained stdout %s is empty", outDesc.OutputPath)
-			}
-			h.assertNoSecretExposure(t, string(spillBytes))
-
-			if outDesc.Ref == "" {
-				t.Fatalf("post-reinit read %q stdout descriptor missing retention ref", readCmd)
-			}
-			reader, openErr := retention.Open(t.Context(), h.fixture.Session, readOut.ProgramID, outDesc.Ref)
-			testutil.FailErr(t, "open decoded retention stream "+outDesc.Ref, openErr)
-			retainedBytes, readRetErr := io.ReadAll(reader.Reader)
-			closeErr := reader.Reader.Close()
-			testutil.FailErr(t, "read decoded retention stream "+outDesc.Ref, readRetErr)
-			testutil.FailErr(t, "close decoded retention stream "+outDesc.Ref, closeErr)
-			if len(retainedBytes) == 0 {
-				t.Fatalf("decoded retention stream %s is empty", outDesc.Ref)
-			}
-			if string(retainedBytes) != string(spillBytes) {
-				t.Fatalf("decoded retention stream %s diverged from screened stdout file (ret_len=%d file_len=%d)",
-					outDesc.Ref, len(retainedBytes), len(spillBytes))
-			}
-			h.assertNoSecretExposure(t, string(retainedBytes))
-			stdoutFilesChecked++
-		}
-		if stdoutFilesChecked == 0 {
-			t.Fatalf("post-reinit read %q checked 0 stdout output files (outputs=%d)", readCmd, len(readOut.Outputs))
-		}
-
-		// Inspect the newly persisted SQL invocation receipt and page for this read.
-		proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 65536)
-		testutil.FailErr(t, "project persisted read program "+readOut.ProgramID, projErr)
-		if proj.Program.ProgramID != readOut.ProgramID || proj.ExecutedChildren < 1 {
-			t.Fatalf("persisted program projection for %q incomplete: id=%q children=%d",
-				readCmd, proj.Program.ProgramID, proj.ExecutedChildren)
-		}
-		projJSON, marshalErr := json.Marshal(proj)
-		testutil.FailErr(t, "marshal persisted projection", marshalErr)
-		h.assertNoSecretExposure(t, string(projJSON))
-
-		page, pageErr := h.fixture.Recorder.ReadProgramPage(t.Context(), h.fixture.Session, readOut.ProgramID, "", 50)
-		testutil.FailErr(t, "read persisted program page "+readOut.ProgramID, pageErr)
-		if page.Program.ProgramID != readOut.ProgramID {
-			t.Fatalf("persisted program page id=%q want=%q", page.Program.ProgramID, readOut.ProgramID)
-		}
-		pageJSON, marshalErr := json.Marshal(page)
-		testutil.FailErr(t, "marshal persisted page", marshalErr)
-		h.assertNoSecretExposure(t, string(pageJSON))
+		assertA13ScreenedPostReinitRead(t, h, readCmd)
 	}
+}
+
+func assertA13ScreenedPostReinitRead(t *testing.T, h *a13Harness, readCmd string) {
+	t.Helper()
+	readOut, readRaw, readErr := h.run(t.Context(), readCmd)
+	testutil.FailErr(t, "post-reinit read "+readCmd, readErr)
+	if readOut.Status != 0 {
+		t.Fatalf("post-reinit read %q failed: status=%d program_id=%s", readCmd, readOut.Status, readOut.ProgramID)
+	}
+	if readOut.ProgramID == "" {
+		t.Fatalf("post-reinit read %q returned empty program_id", readCmd)
+	}
+	if strings.TrimSpace(readOut.Stdout) == "" {
+		t.Fatalf("post-reinit read %q returned empty stdout; expected masked output", readCmd)
+	}
+	h.assertNoSecretExposure(t, readRaw)
+
+	retention, retErr := invocation.NewProgramOutputRetention(
+		t.Context(), h.fixture.Recorder, h.fixture.Runtime.Blobs, h.fixture.Session, a13RetentionResources{},
+	)
+	testutil.FailErr(t, "open retention reader", retErr)
+	testutil.FailErr(t, "restore durable retention refs", retention.Restore(t.Context()))
+
+	stdoutFilesChecked := 0
+	for _, outDesc := range readOut.Outputs {
+		if outDesc.Stream != "stdout" {
+			continue
+		}
+		if !strings.HasPrefix(outDesc.OutputPath, "$output/") {
+			t.Fatalf("post-reinit read %q stdout output_path %q missing $output/ prefix", readCmd, outDesc.OutputPath)
+		}
+		rel := strings.TrimPrefix(outDesc.OutputPath, "$output/")
+		spillPath := filepath.Join(h.fixture.OutputDir, filepath.FromSlash(rel))
+		spillBytes, spillErr := os.ReadFile(spillPath)
+		testutil.FailErr(t, "read retained stdout "+outDesc.OutputPath, spillErr)
+		if len(spillBytes) == 0 {
+			t.Fatalf("retained stdout %s is empty", outDesc.OutputPath)
+		}
+		h.assertNoSecretExposure(t, string(spillBytes))
+
+		if outDesc.Ref == "" {
+			t.Fatalf("post-reinit read %q stdout descriptor missing retention ref", readCmd)
+		}
+		reader, openErr := retention.Open(t.Context(), h.fixture.Session, readOut.ProgramID, outDesc.Ref)
+		testutil.FailErr(t, "open decoded retention stream "+outDesc.Ref, openErr)
+		retainedBytes, readRetErr := io.ReadAll(reader.Reader)
+		closeErr := reader.Reader.Close()
+		testutil.FailErr(t, "read decoded retention stream "+outDesc.Ref, readRetErr)
+		testutil.FailErr(t, "close decoded retention stream "+outDesc.Ref, closeErr)
+		if len(retainedBytes) == 0 {
+			t.Fatalf("decoded retention stream %s is empty", outDesc.Ref)
+		}
+		if string(retainedBytes) != string(spillBytes) {
+			t.Fatalf("decoded retention stream %s diverged from screened stdout file (ret_len=%d file_len=%d)",
+				outDesc.Ref, len(retainedBytes), len(spillBytes))
+		}
+		h.assertNoSecretExposure(t, string(retainedBytes))
+		stdoutFilesChecked++
+	}
+	if stdoutFilesChecked == 0 {
+		t.Fatalf("post-reinit read %q checked 0 stdout output files (outputs=%d)", readCmd, len(readOut.Outputs))
+	}
+
+	// Inspect the newly persisted SQL invocation receipt and page for this read.
+	proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 65536)
+	testutil.FailErr(t, "project persisted read program "+readOut.ProgramID, projErr)
+	if proj.Program.ID != readOut.ProgramID || proj.ExecutedChildren < 1 {
+		t.Fatalf("persisted program projection for %q incomplete: id=%q children=%d",
+			readCmd, proj.Program.ID, proj.ExecutedChildren)
+	}
+	projJSON, marshalErr := json.Marshal(proj)
+	testutil.FailErr(t, "marshal persisted projection", marshalErr)
+	h.assertNoSecretExposure(t, string(projJSON))
+
+	page, pageErr := h.fixture.Recorder.ReadProgramPage(t.Context(), h.fixture.Session, readOut.ProgramID, "", 50)
+	testutil.FailErr(t, "read persisted program page "+readOut.ProgramID, pageErr)
+	if page.Program.ID != readOut.ProgramID {
+		t.Fatalf("persisted program page id=%q want=%q", page.Program.ID, readOut.ProgramID)
+	}
+	pageJSON, marshalErr := json.Marshal(page)
+	testutil.FailErr(t, "marshal persisted page", marshalErr)
+	h.assertNoSecretExposure(t, string(pageJSON))
 }

@@ -47,6 +47,86 @@ type Result struct {
 	Published bool
 }
 
+type prevalidatedTarget struct {
+	doc           *nativejq.PreservingDocument
+	compiledRegex textsearch.PosixRegex
+	publicLines   []lineRecord
+	matchedLine   int
+}
+
+func prevalidateTarget(ctx context.Context, deps ExecuteDeps, req *Request, displayPath, content string) (prevalidatedTarget, error) {
+	var state prevalidatedTarget
+	var err error
+	switch req.Kind {
+	case KindScalarAssign:
+		if req.ScalarAssign == nil {
+			return state, errors.New("managed scalar assignment details missing")
+		}
+		state.doc, err = nativejq.OpenPreservingDocument(displayPath, req.ScalarAssign.ExplicitFormat, content)
+		if err != nil {
+			return state, err
+		}
+		if state.doc.DocumentCount() != 1 {
+			return state, safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{
+				"path": displayPath, "count": state.doc.DocumentCount(),
+			})
+		}
+		matched, err := state.doc.ValidateScalarTarget(req.ScalarAssign.Path, req.ScalarAssign.OldRefID != "")
+		if err != nil {
+			return state, err
+		}
+		if !matched {
+			return state, safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{
+				"path": displayPath, "query": req.ScalarAssign.Query,
+			})
+		}
+	case KindGuardedLineReplace:
+		if req.GuardedLine == nil {
+			return state, errors.New("managed line replacement details missing")
+		}
+		state.publicLines = splitLinesPreserveEOF(content)
+		if req.GuardedLine.GuardedOldID == "" {
+			state.compiledRegex, err = compilePublicSedRegex(ctx, deps.Regex, req.GuardedLine)
+			if err != nil {
+				return state, err
+			}
+			state.matchedLine, err = findUniquePublicRegexLine(ctx, state.publicLines, displayPath, req.GuardedLine, state.compiledRegex)
+			if err != nil {
+				return state, err
+			}
+		}
+	default:
+		return state, errors.New("unknown managed file write kind")
+	}
+	return state, nil
+}
+
+func selectResolver(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolver {
+	if deps.Resolver != nil {
+		return deps.Resolver
+	}
+	if r := ResolverFrom(ctx); r != nil {
+		return r
+	}
+	if tc.Effects.ResolveFileSecretWrite == nil {
+		return nil
+	}
+	return ResolverFunc(func(ctx context.Context, tc tools.ToolContext, rr ResolveRequest) (*secretcap.Resolution, error) {
+		ids := make([]string, 0, len(rr.Operands))
+		for _, op := range rr.Operands {
+			ids = append(ids, op.ID)
+		}
+		return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
+			Command:           rr.Command,
+			TargetDisplayPath: rr.TargetDisplayPath,
+			TargetAbsPath:     rr.TargetAbsPath,
+			ReferenceIDs:      ids,
+			LineOriented:      rr.LineOriented,
+			LegacyDeniedTools: req.LegacyDeniedTools(),
+		})
+	})
+}
+
 // Execute runs the single auditable host publication path for both native sed
 // and native yq managed-secret file writes. Resolution occurs only after target
 // binding, revision capture, and format/sink validation succeed.
@@ -88,74 +168,12 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 
 	// Perform all non-secret structural, format, and match-count checks before
 	// resolving any managed secret so lossy/invalid targets cause zero lookups.
-	var (
-		doc           *nativejq.PreservingDocument
-		compiledRegex textsearch.PosixRegex
-		publicLines   []lineRecord
-		matchedLine   int
-	)
-	switch req.Kind {
-	case KindScalarAssign:
-		if req.ScalarAssign == nil {
-			return Result{}, errors.New("managed scalar assignment details missing")
-		}
-		doc, err = nativejq.OpenPreservingDocument(displayPath, req.ScalarAssign.ExplicitFormat, source.Content)
-		if err != nil {
-			return Result{}, err
-		}
-		if doc.DocumentCount() != 1 {
-			return Result{}, safecmd.Reject("JQ_EDIT_RESULT_COUNT", map[string]any{
-				"path": displayPath, "count": doc.DocumentCount(),
-			})
-		}
-		matched, err := doc.ValidateScalarTarget(req.ScalarAssign.Path, req.ScalarAssign.OldRefID != "")
-		if err != nil {
-			return Result{}, err
-		}
-		if !matched {
-			return Result{}, safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{
-				"path": displayPath, "query": req.ScalarAssign.Query,
-			})
-		}
-	case KindGuardedLineReplace:
-		if req.GuardedLine == nil {
-			return Result{}, errors.New("managed line replacement details missing")
-		}
-		publicLines = splitLinesPreserveEOF(source.Content)
-		if req.GuardedLine.GuardedOldID == "" {
-			compiledRegex, err = compilePublicSedRegex(ctx, deps.Regex, req.GuardedLine)
-			if err != nil {
-				return Result{}, err
-			}
-			matchedLine, err = findUniquePublicRegexLine(ctx, publicLines, displayPath, req.GuardedLine, compiledRegex)
-			if err != nil {
-				return Result{}, err
-			}
-		}
-	default:
-		return Result{}, errors.New("unknown managed file write kind")
+	validated, err := prevalidateTarget(ctx, deps, req, displayPath, source.Content)
+	if err != nil {
+		return Result{}, err
 	}
 
-	resolver := deps.Resolver
-	if resolver == nil {
-		resolver = ResolverFrom(ctx)
-	}
-	if resolver == nil && tc.Effects.ResolveFileSecretWrite != nil {
-		resolver = ResolverFunc(func(ctx context.Context, tc tools.ToolContext, rr ResolveRequest) (*secretcap.Resolution, error) {
-			ids := make([]string, 0, len(rr.Operands))
-			for _, op := range rr.Operands {
-				ids = append(ids, op.ID)
-			}
-			return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
-				Command:           rr.Command,
-				TargetDisplayPath: rr.TargetDisplayPath,
-				TargetAbsPath:     rr.TargetAbsPath,
-				ReferenceIDs:      ids,
-				LineOriented:      rr.LineOriented,
-				LegacyDeniedTools: req.LegacyDeniedTools(),
-			})
-		})
-	}
+	resolver := selectResolver(ctx, deps, tc, req)
 	if resolver == nil {
 		return Result{}, &toolrejection.ToolReject{Code: "SECRET_REFERENCE_UNAVAILABLE"}
 	}
@@ -174,9 +192,9 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	var newText string
 	switch req.Kind {
 	case KindScalarAssign:
-		newText, err = applyScalarAssign(doc, displayPath, req.ScalarAssign, resolution)
+		newText, err = applyScalarAssign(validated.doc, displayPath, req.ScalarAssign, resolution)
 	case KindGuardedLineReplace:
-		newText, err = applyGuardedLineReplace(ctx, publicLines, displayPath, req.GuardedLine, compiledRegex, matchedLine, resolution)
+		newText, err = applyGuardedLineReplace(ctx, validated.publicLines, displayPath, req.GuardedLine, validated.compiledRegex, validated.matchedLine, resolution)
 	}
 	if err != nil {
 		resolution.Withhold(ctx)

@@ -159,29 +159,42 @@ func TestYqSecretSinkParserRejectsDisallowedForms(t *testing.T) {
 	}
 }
 
-func TestManagedWriteExecuteSedAndYqGuardedRotationAndInvariants(t *testing.T) {
-	const (
-		oldSecret = `old^$.*+?[](){}|\&/"'🔐`
-		newSecret = `new/\|&"'$1\U🔐日本語`
-		multiLine = "-----BEGIN SYNTHETIC-----\nline-one-abc\nline-two-xyz\n-----END SYNTHETIC-----"
-	)
+type managedWriteTestEnv struct {
+	root         string
+	tc           tools.ToolContext
+	deps         managedwrite.ExecuteDeps
+	resolveCalls *atomic.Int64
+	oldSecret    string
+	newSecret    string
+	multiLine    string
+	oldRef       string
+	newRef       string
+	multiRef     string
+}
 
-	root := t.TempDir()
+func newManagedWriteTestEnv(t *testing.T) *managedWriteTestEnv {
+	t.Helper()
+	env := &managedWriteTestEnv{
+		root:         t.TempDir(),
+		resolveCalls: &atomic.Int64{},
+		oldSecret:    `old^$.*+?[](){}|\&/"'🔐`,
+		newSecret:    `new/\|&"'$1\U🔐日本語`,
+		multiLine:    "-----BEGIN SYNTHETIC-----\nline-one-abc\nline-two-xyz\n-----END SYNTHETIC-----",
+	}
 	boundary := nativefixture.Boundary(t)
-	tc := nativefixture.Context(root)
-	tc.Identity.ProjectID = "proj-1"
-	tc.Identity.SessionID = "sess-1"
-	tc.Identity.ParentSessionID = "root-1"
-	tc.Identity.ToolCallID = "call-1"
+	env.tc = nativefixture.Context(env.root)
+	env.tc.Identity.ProjectID = "proj-1"
+	env.tc.Identity.SessionID = "sess-1"
+	env.tc.Identity.ParentSessionID = "root-1"
+	env.tc.Identity.ToolCallID = "call-1"
 
 	secFixture := testsecret.New(t, "proj-1", "root-1", "sess-1")
-	oldRef := secFixture.Put(t, "old key", oldSecret, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
-	newRef := secFixture.Put(t, "new key", newSecret, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
-	multiRef := secFixture.Put(t, "multiline pem", multiLine, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	env.oldRef = secFixture.Put(t, "old key", env.oldSecret, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	env.newRef = secFixture.Put(t, "new key", env.newSecret, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
+	env.multiRef = secFixture.Put(t, "multiline pem", env.multiLine, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 
-	var resolveCalls atomic.Int64
 	resolver := managedwrite.ResolverFunc(func(ctx context.Context, tc tools.ToolContext, req managedwrite.ResolveRequest) (*secretcap.Resolution, error) {
-		resolveCalls.Add(1)
+		env.resolveCalls.Add(1)
 		args := map[string]any{}
 		for i, op := range req.Operands {
 			args[string(op.Role)+"_"+string(rune('0'+i))] = secretmatch.ReferenceToken(op.ID)
@@ -207,9 +220,9 @@ func TestManagedWriteExecuteSedAndYqGuardedRotationAndInvariants(t *testing.T) {
 	regexEngine, err := textsearch.NewPOSIXEngine()
 	testutil.FailErr(t, "posix engine", err)
 	writeTool := &native.WriteTool{Boundary: boundary}
-	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, tc, "")
+	paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, env.tc, "")
 	testutil.FailErr(t, "program paths", err)
-	deps := managedwrite.ExecuteDeps{
+	env.deps = managedwrite.ExecuteDeps{
 		Revisions:    native.ExecutionRevisions{Boundary: boundary},
 		Pins:         &stubPins{},
 		Write:        writeTool,
@@ -219,60 +232,69 @@ func TestManagedWriteExecuteSedAndYqGuardedRotationAndInvariants(t *testing.T) {
 		Regex:        regexEngine,
 		Resolver:     resolver,
 	}
+	return env
+}
+
+func TestManagedWriteExecuteSedGuardedRotationAndInvariants(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
 
 	// 1. Sed guarded rotation with punctuation, regex metacharacters, Unicode, and no final newline.
-	envPath := filepath.Join(root, "dir with spaces", ".env")
+	envPath := filepath.Join(env.root, "dir with spaces", ".env")
 	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(envPath), 0o755))
-	envBefore := "HOST=localhost\nAPI_KEY=" + oldSecret + "\nPORT=5432"
+	envBefore := "HOST=localhost\nAPI_KEY=" + env.oldSecret + "\nPORT=5432"
 	testutil.FailErr(t, "write .env", os.WriteFile(envPath, []byte(envBefore), 0o600))
 
-	bound, fields := bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+oldRef+"$|API_KEY="+newRef+"|", "dir with spaces/.env")
+	bound, fields := bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dir with spaces/.env")
 	req, err := managedwrite.ParseSedRequest(bound, fields)
 	testutil.FailErr(t, "parse sed rotation", err)
-	res, err := managedwrite.Execute(t.Context(), deps, tc, req)
+	res, err := managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute sed rotation", err)
 	if !res.Published {
 		t.Fatal("expected sed rotation to publish")
 	}
 	gotEnv, err := os.ReadFile(envPath)
 	testutil.FailErr(t, "read .env", err)
-	wantEnv := "HOST=localhost\nAPI_KEY=" + newSecret + "\nPORT=5432"
+	wantEnv := "HOST=localhost\nAPI_KEY=" + env.newSecret + "\nPORT=5432"
 	if string(gotEnv) != wantEnv {
-		t.Fatalf(".env = %q, want %q", string(gotEnv), wantEnv)
+		t.Fatalf(".env mismatch (len=%d want=%d)", len(gotEnv), len(wantEnv))
 	}
 
 	// 2. Sed rejects NUL/newline in resolved secret with SECRET_REFERENCE_VALUE_UNSAFE and no mutation.
-	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+newRef+"$|API_KEY="+multiRef+"|", "dir with spaces/.env")
+	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.newRef+"$|API_KEY="+env.multiRef+"|", "dir with spaces/.env")
 	req, err = managedwrite.ParseSedRequest(bound, fields)
 	testutil.FailErr(t, "parse sed multiline", err)
-	_, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SECRET_REFERENCE_VALUE_UNSAFE" {
 		t.Fatalf("sed multiline err = %v, want SECRET_REFERENCE_VALUE_UNSAFE", err)
 	}
-	exposure.Absent(t, err.Error(), multiLine)
+	exposure.Absent(t, err.Error(), env.multiLine)
 
 	// 3. Sed rejects ambiguous multiple matches without leaking secret bytes.
-	dupPath := filepath.Join(root, "dup.env")
-	testutil.FailErr(t, "write dup.env", os.WriteFile(dupPath, []byte("API_KEY="+oldSecret+"\nAPI_KEY="+oldSecret+"\n"), 0o600))
-	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+oldRef+"$|API_KEY="+newRef+"|", "dup.env")
+	dupPath := filepath.Join(env.root, "dup.env")
+	testutil.FailErr(t, "write dup.env", os.WriteFile(dupPath, []byte("API_KEY="+env.oldSecret+"\nAPI_KEY="+env.oldSecret+"\n"), 0o600))
+	bound, fields = bindCommand(t, "sed", "sed", "-i", "s|^API_KEY="+env.oldRef+"$|API_KEY="+env.newRef+"|", "dup.env")
 	req, err = managedwrite.ParseSedRequest(bound, fields)
 	testutil.FailErr(t, "parse sed dup", err)
-	_, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "EDIT_OLD_STRING_AMBIGUOUS" {
 		t.Fatalf("sed ambiguous err = %v, want EDIT_OLD_STRING_AMBIGUOUS", err)
 	}
-	exposure.Absent(t, err.Error(), oldSecret)
-	exposure.Absent(t, err.Error(), newSecret)
+	exposure.Absent(t, err.Error(), env.oldSecret)
+	exposure.Absent(t, err.Error(), env.newSecret)
+}
 
-	// 4. Yq guarded rotation across YAML, JSON, and TOML including multiline values and comment preservation.
-	yamlPath := filepath.Join(root, "config.yaml")
-	yamlBefore := "# database config\ndatabase:\n  host: localhost\n  password: " + `"` + strings.ReplaceAll(strings.ReplaceAll(oldSecret, `\`, `\\`), `"`, `\"`) + `"` + " # secret\n"
+func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
+	env := newManagedWriteTestEnv(t)
+
+	// YAML guarded rotation including multiline values and comment preservation.
+	yamlPath := filepath.Join(env.root, "config.yaml")
+	yamlBefore := "# database config\ndatabase:\n  host: localhost\n  password: " + `"` + strings.ReplaceAll(strings.ReplaceAll(env.oldSecret, `\`, `\\`), `"`, `\"`) + `"` + " # secret\n"
 	testutil.FailErr(t, "write config.yaml", os.WriteFile(yamlPath, []byte(yamlBefore), 0o600))
 
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "old", oldRef, "--arg", "v", multiRef, "select(.database.password == $old) | .database.password = $v", "config.yaml")
-	req, err = managedwrite.ParseYqRequest(bound, fields)
+	bound, fields := bindCommand(t, "yq", "yq", "-i", "--arg", "old", env.oldRef, "--arg", "v", env.multiRef, "select(.database.password == $old) | .database.password = $v", "config.yaml")
+	req, err := managedwrite.ParseYqRequest(bound, fields)
 	testutil.FailErr(t, "parse yq rotation", err)
-	res, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	res, err := managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute yq yaml rotation", err)
 	if !res.Published {
 		t.Fatal("expected yq yaml rotation to publish")
@@ -280,64 +302,64 @@ func TestManagedWriteExecuteSedAndYqGuardedRotationAndInvariants(t *testing.T) {
 	gotYAML, err := os.ReadFile(yamlPath)
 	testutil.FailErr(t, "read config.yaml", err)
 	if !strings.Contains(string(gotYAML), "# database config") || !strings.Contains(string(gotYAML), "BEGIN SYNTHETIC") {
-		t.Fatalf("config.yaml lost comment or multiline value: %q", string(gotYAML))
+		t.Fatalf("config.yaml lost comment or multiline value (len=%d)", len(gotYAML))
 	}
 
 	// JSON multiline + compact layout preservation.
-	jsonPath := filepath.Join(root, "config.json")
+	jsonPath := filepath.Join(env.root, "config.json")
 	testutil.FailErr(t, "write config.json", os.WriteFile(jsonPath, []byte(`{"n":1.50,"secret":"placeholder"}`+"\n"), 0o600))
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", multiRef, ".secret = $v", "config.json")
+	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.multiRef, ".secret = $v", "config.json")
 	req, err = managedwrite.ParseYqRequest(bound, fields)
 	testutil.FailErr(t, "parse yq json", err)
-	res, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	res, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute yq json", err)
 	gotJSON, err := os.ReadFile(jsonPath)
 	testutil.FailErr(t, "read config.json", err)
 	if !strings.Contains(string(gotJSON), `"n":1.50`) || !strings.Contains(string(gotJSON), `\nline-one-abc\n`) {
-		t.Fatalf("config.json = %q", string(gotJSON))
+		t.Fatalf("config.json did not preserve layout or multiline value (len=%d)", len(gotJSON))
 	}
 
-	// TOML plain assignment + commented TOML refusal with ZERO secret resolutions!
-	tomlPath := filepath.Join(root, "config.toml")
+	// TOML plain assignment + commented TOML refusal with ZERO secret resolutions.
+	tomlPath := filepath.Join(env.root, "config.toml")
 	testutil.FailErr(t, "write config.toml", os.WriteFile(tomlPath, []byte("[db]\npassword = \"old\"\n"), 0o600))
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", multiRef, ".db.password = $v", "config.toml")
+	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.multiRef, ".db.password = $v", "config.toml")
 	req, err = managedwrite.ParseYqRequest(bound, fields)
 	testutil.FailErr(t, "parse yq toml", err)
-	res, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	res, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute yq toml", err)
 	gotTOML, err := os.ReadFile(tomlPath)
 	testutil.FailErr(t, "read config.toml", err)
 	if !strings.Contains(string(gotTOML), `\nline-one-abc\n`) {
-		t.Fatalf("config.toml = %q", string(gotTOML))
+		t.Fatalf("config.toml missing multiline value (len=%d)", len(gotTOML))
 	}
 
-	commentedTOML := filepath.Join(root, "commented.toml")
+	commentedTOML := filepath.Join(env.root, "commented.toml")
 	testutil.FailErr(t, "write commented.toml", os.WriteFile(commentedTOML, []byte("[db]\n# keep\npassword = \"old\"\n"), 0o600))
-	callsBefore := resolveCalls.Load()
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", newRef, ".db.password = $v", "commented.toml")
+	callsBefore := env.resolveCalls.Load()
+	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".db.password = $v", "commented.toml")
 	req, err = managedwrite.ParseYqRequest(bound, fields)
 	testutil.FailErr(t, "parse commented toml", err)
-	_, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "JQ_EDIT_LOSSY" {
 		t.Fatalf("commented.toml err = %v, want JQ_EDIT_LOSSY", err)
 	}
-	if resolveCalls.Load() != callsBefore {
-		t.Fatalf("commented.toml triggered %d secret resolution(s), want 0", resolveCalls.Load()-callsBefore)
+	if env.resolveCalls.Load() != callsBefore {
+		t.Fatalf("commented.toml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
 	}
 
-	// Multi-document YAML refuses BEFORE secret resolution!
-	multiDocYAML := filepath.Join(root, "multi.yaml")
+	// Multi-document YAML refuses BEFORE secret resolution.
+	multiDocYAML := filepath.Join(env.root, "multi.yaml")
 	testutil.FailErr(t, "write multi.yaml", os.WriteFile(multiDocYAML, []byte("a: 1\n---\na: 2\n"), 0o600))
-	callsBefore = resolveCalls.Load()
-	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", newRef, ".a = $v", "multi.yaml")
+	callsBefore = env.resolveCalls.Load()
+	bound, fields = bindCommand(t, "yq", "yq", "-i", "--arg", "v", env.newRef, ".a = $v", "multi.yaml")
 	req, err = managedwrite.ParseYqRequest(bound, fields)
 	testutil.FailErr(t, "parse multi.yaml", err)
-	_, err = managedwrite.Execute(t.Context(), deps, tc, req)
+	_, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "JQ_EDIT_RESULT_COUNT" {
 		t.Fatalf("multi.yaml err = %v, want JQ_EDIT_RESULT_COUNT", err)
 	}
-	if resolveCalls.Load() != callsBefore {
-		t.Fatalf("multi.yaml triggered %d secret resolution(s), want 0", resolveCalls.Load()-callsBefore)
+	if env.resolveCalls.Load() != callsBefore {
+		t.Fatalf("multi.yaml triggered %d secret resolution(s), want 0", env.resolveCalls.Load()-callsBefore)
 	}
 }
 
