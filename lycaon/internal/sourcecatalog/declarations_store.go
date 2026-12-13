@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS decl_meta (
 	catalog_revision INTEGER NOT NULL DEFAULT 0,
 	verified_seq INTEGER NOT NULL DEFAULT 0,
 	verified_scope INTEGER NOT NULL DEFAULT 0,
-	complete_snapshot INTEGER NOT NULL DEFAULT 0
+	complete_snapshot INTEGER NOT NULL DEFAULT 0,
+	total_files INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS decl_files (
 	path TEXT PRIMARY KEY,
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS decl_files (
 	verified_seq INTEGER NOT NULL DEFAULT 0,
 	write_gen INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS decl_files_issues ON decl_files(path) WHERE state IN ('error','oversized');
 CREATE TABLE IF NOT EXISTS decl_rows (
 	name TEXT NOT NULL,
 	fold_key TEXT NOT NULL,
@@ -183,6 +185,7 @@ type declMetaRecord struct {
 	verifiedSeq      uint64
 	verifiedScope    int
 	completeSnapshot bool
+	totalFiles       int
 }
 
 type declFileRecord struct {
@@ -490,12 +493,12 @@ func ensureDeclarationParserVersion(ctx context.Context, db *sql.DB, parserVersi
 	var meta declMetaRecord
 	var completeInt int
 	err = tx.QueryRowContext(ctx,
-		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot FROM decl_meta WHERE id=1",
-	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt)
+		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt, &meta.totalFiles)
 	if errors.Is(err, sql.ErrNoRows) {
 		now := time.Now().UnixNano()
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO decl_meta(id, parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot) VALUES(1, ?, 1, ?, 0, 0, 0, 0, 0)",
+			"INSERT INTO decl_meta(id, parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files) VALUES(1, ?, 1, ?, 0, 0, 0, 0, 0, 0)",
 			parserVersion, now,
 		); err != nil {
 			return declMetaRecord{}, false, err
@@ -523,7 +526,7 @@ func ensureDeclarationParserVersion(ctx context.Context, db *sql.DB, parserVersi
 	now := time.Now().UnixNano()
 	newRev := meta.revision + 1
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=?, catalog_instance=0, catalog_revision=0, verified_seq=0, verified_scope=0, complete_snapshot=0 WHERE id=1",
+		"UPDATE decl_meta SET parser_version=?, revision=?, updated_at=?, catalog_instance=0, catalog_revision=0, verified_seq=0, verified_scope=0, complete_snapshot=0, total_files=0 WHERE id=1",
 		parserVersion, newRev, now,
 	); err != nil {
 		return declMetaRecord{}, false, err
@@ -661,7 +664,7 @@ func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, sca
 	var revision uint64
 	now := time.Now().UnixNano()
 	if err := tx.QueryRowContext(ctx,
-		`UPDATE decl_meta SET revision=revision+1, updated_at=? WHERE id=1 RETURNING revision`, now,
+		`UPDATE decl_meta SET revision=revision+1, updated_at=?, total_files=(SELECT COUNT(*) FROM decl_files) WHERE id=1 RETURNING revision`, now,
 	).Scan(&revision); err != nil {
 		return 0, nil, err
 	}
@@ -669,6 +672,35 @@ func applyDeclUpdates(ctx context.Context, db *sql.DB, parserVersion string, sca
 		return 0, nil, err
 	}
 	return revision, publishedPaths, nil
+}
+
+type declFileIssue struct {
+	path     string
+	state    DeclarationState
+	errorMsg string
+}
+
+// loadDeclFileIssues scans ONLY errored or oversized files via the partial
+// decl_files_issues index (0 rows on a healthy repository), avoiding an O(N)
+// full decl_files load on the warm selective fast path.
+func loadDeclFileIssues(ctx context.Context, db *sql.DB) ([]declFileIssue, error) {
+	rows, err := db.QueryContext(ctx,
+		"SELECT path, state, error_msg FROM decl_files INDEXED BY decl_files_issues WHERE state IN ('error','oversized') ORDER BY path")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []declFileIssue
+	for rows.Next() {
+		var item declFileIssue
+		var state string
+		if err := rows.Scan(&item.path, &state, &item.errorMsg); err != nil {
+			return nil, err
+		}
+		item.state = DeclarationState(state)
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 func declScopeMask(scope FileScope) int {

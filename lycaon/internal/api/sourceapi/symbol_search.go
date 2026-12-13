@@ -176,8 +176,13 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		outlineLeft = max(outlineLeft-time.Since(started), time.Nanosecond)
 	}
 	var indexedLookup symbolsearch.IndexedDeclarationLookup
+	var pendingWarm []sourcecatalog.Root
 	if !leg.IncludeDependencies {
-		indexedLookup = indexedDeclarationsForProject(p.ID, leg.ExcludeDirs)
+		indexedLookup = indexedDeclarationsForProject(p.ID, leg.ExcludeDirs, func(r sourcecatalog.Root) {
+			if target.retainProgress {
+				pendingWarm = append(pendingWarm, r)
+			}
+		})
 	}
 	result, err := symbolsearch.Run(ctx, p, symbolsearch.Request{
 		Query:               leg.Name,
@@ -207,6 +212,14 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	if !symbolEpochsCurrent(entry.stamp) {
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
+	}
+	if len(pendingWarm) > 0 {
+		if trees := sourcecatalog.Process().Trees; trees != nil {
+			ext := projectsource.DefaultDeclarationExtractor()
+			for _, catRoot := range pendingWarm {
+				trees.WarmDeclarations(ctx, p.ID, catRoot, sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true}, ext)
+			}
+		}
 	}
 	if e.beforeRetain != nil {
 		e.beforeRetain()
@@ -286,7 +299,7 @@ func logSymbolSearchDone(projectID string, result symbolsearch.Result, started t
 	)
 }
 
-func indexedDeclarationsForProject(projectID string, excludeDirs []string) symbolsearch.IndexedDeclarationLookup {
+func indexedDeclarationsForProject(projectID string, excludeDirs []string, onColdRoot func(sourcecatalog.Root)) symbolsearch.IndexedDeclarationLookup {
 	extractor := projectsource.DefaultDeclarationExtractor()
 	scope := sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience}
 	var admits func(string) bool
@@ -334,6 +347,9 @@ func indexedDeclarationsForProject(projectID string, excludeDirs []string) symbo
 				return nil, false, err
 			}
 			if res.Incomplete {
+				if onColdRoot != nil {
+					onColdRoot(catRoot)
+				}
 				return nil, false, nil
 			}
 			for _, row := range res.Rows {

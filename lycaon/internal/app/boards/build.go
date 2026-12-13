@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repoinfo"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -76,6 +77,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 	provider := r.RepoProvider
 	r.deps.Resources.Track("repo-provider", 70, func(context.Context) error { return provider.Close() })
 	r.deps.Resources.Track("source-catalog", 86, sourcecatalog.Process().Drain)
+	sourcecatalog.Process().Trees.SetDeclarationExtractor(projectsource.DefaultDeclarationExtractor())
 	r.deps.Sessions.Manager.SetRepoProvider(r.RepoProvider)
 	r.deps.Workers.SetRepoProvider(r.RepoProvider)
 

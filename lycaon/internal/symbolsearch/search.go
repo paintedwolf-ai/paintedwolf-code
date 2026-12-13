@@ -427,13 +427,20 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 				Path:   key.Path,
 			})
 			filesRead++
-			if readErr == nil {
-				content = read.Content
+			if readErr != nil {
+				// File vanished or became unreadable after indexed snapshot: fall back to live discovery.
+				return Result{}, false
 			}
+			content = read.Content
 			contentCache[key] = content
 		}
 		if content != "" {
-			matches[i].Signature = symbolSignature(content, matches[i].Line)
+			sig := symbolSignature(content, matches[i].Line)
+			if !strings.Contains(sig, matches[i].Name) {
+				// Live file content diverged from cached declaration before watcher settled: fall back to live outline.
+				return Result{}, false
+			}
+			matches[i].Signature = sig
 		}
 	}
 

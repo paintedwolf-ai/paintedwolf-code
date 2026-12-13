@@ -211,14 +211,14 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	// Fast Warm Path: pinned catalog proves complete, fresh, watched coverage AND
 	// our persisted snapshot already verified this exact catalog generation for a
 	// superset of req.Scope with no newer invalidations -> ZERO tree walks, ZERO
-	// file opens, ZERO stat calls!
+	// file opens, ZERO stat calls, ZERO full decl_files loads!
 	reqScopeMask := declScopeMask(req.Scope)
 	if catalogClean && meta.completeSnapshot &&
 		meta.catalogInstance == proof.Instance &&
 		meta.catalogRevision == proof.Revision &&
 		(reqScopeMask&^meta.verifiedScope) == 0 &&
 		!dirty.hasAnyAfter(meta.verifiedSeq) {
-		return finalizeDeclarationResult(ctx, db, store, req, extractor, parserVersion, meta.revision, subtree, policy, drafts, draftPaths, nil, nil, false, nil, 0, 0, true)
+		return finalizeDeclarationResult(ctx, db, store, req, extractor, parserVersion, meta.revision, meta.totalFiles, subtree, policy, drafts, draftPaths, nil, nil, false, nil, 0, 0, true)
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -256,8 +256,8 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
+	broadScope := FileScope{Audience: HumanAudience, IncludeHidden: true}
 	broadSet := make(map[string]struct{}, len(broadFiles))
-	admittedFiles := make([]declDiscoveredFile, 0, len(broadFiles))
 	admittedSet := make(map[string]struct{}, len(broadFiles))
 	for _, f := range broadFiles {
 		broadSet[f.path] = struct{}{}
@@ -267,7 +267,6 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		if req.Admits != nil && !req.Admits(f.path) {
 			continue
 		}
-		admittedFiles = append(admittedFiles, f)
 		admittedSet[f.path] = struct{}{}
 	}
 
@@ -318,10 +317,12 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
-	// Partition admitted disk files into reused vs stale/missing.
+	// Partition root-authorized disk files into reused vs stale/missing so the
+	// shared root store warms independently of per-request Admits or narrower Scope.
+	// Per-request Admits and Scope filter all returned rows and errors at delivery.
 	var stale []declDiscoveredFile
 	reused := 0
-	for _, f := range admittedFiles {
+	for _, f := range broadFiles {
 		if _, shadowed := draftPaths[f.path]; shadowed {
 			continue
 		}
@@ -331,7 +332,9 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 			rec.parserVersion == parserVersion &&
 			rec.verifiedSeq >= reqSeq &&
 			declRevisionMatches(rec.revisionKey, f) {
-			reused++
+			if _, inCallerScope := admittedSet[f.path]; inCallerScope {
+				reused++
+			}
 			continue
 		}
 		stale = append(stale, f)
@@ -345,7 +348,16 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	filesScanned := 0
 	var prePublishErrors []DeclarationFileError
 	if req.WarmOnly {
-		if len(stale) > 0 || len(tombstones) > 0 {
+		// In WarmOnly mode, report incomplete only if any caller-admitted file is
+		// uncovered or tombstoned.
+		for _, f := range stale {
+			if _, inCallerScope := admittedSet[f.path]; inCallerScope {
+				discoveryIncomplete = true
+				incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
+				break
+			}
+		}
+		if len(tombstones) > 0 {
 			discoveryIncomplete = true
 			incompleteReasons = appendUniqueReason(incompleteReasons, "warm_only_uncovered")
 		}
@@ -356,18 +368,22 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanDeclarationBatches(
 			ctx, c, store, osRoot, db, parserVersion, scanGen, dirty.seq,
-			policy, req.Scope, req.Admits, extractor, stale, batchSize, maxBytes,
+			policy, broadScope, nil, extractor, stale, batchSize, maxBytes,
 		)
 		filesScanned = scanned
 		if rev > 0 {
 			revision = rev
 		}
-		prePublishErrors = append(prePublishErrors, pubErrs...)
-		for _, r := range pubReasons {
-			incompleteReasons = appendUniqueReason(incompleteReasons, r)
+		for _, pe := range pubErrs {
+			if _, inCallerScope := admittedSet[pe.Path]; inCallerScope {
+				prePublishErrors = append(prePublishErrors, pe)
+			}
 		}
-		if len(pubErrs) > 0 {
+		if len(prePublishErrors) > 0 {
 			discoveryIncomplete = true
+			for _, r := range pubReasons {
+				incompleteReasons = appendUniqueReason(incompleteReasons, r)
+			}
 		}
 		if scanErr != nil {
 			return DeclarationResult{
@@ -382,19 +398,20 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		}
 	}
 
-	// If this was a clean, unfiltered, full-root catalog sync with no errors and no
-	// drafts shadowing disk files, record the verified catalog generation & scope
-	// in decl_meta so subsequent warm selective lookups take the zero-walk fast path.
+	// If this was a clean, full-root catalog sync with no errors and no drafts
+	// shadowing disk files, record the verified catalog generation & full root
+	// scope in decl_meta so subsequent warm selective lookups (including callers
+	// with Admits != nil or narrower scopes) take the zero-walk fast path.
 	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
-		subtree == "." && req.Admits == nil && len(drafts) == 0 {
+		subtree == "." && len(drafts) == 0 {
 		store.writeMu.Lock()
-		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, reqScopeMask, true)
+		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, declScopeMask(broadScope), true)
 		store.writeMu.Unlock()
 	}
 
 	allDiscErrors := append(discoveryErrors, prePublishErrors...)
 	res, err := finalizeDeclarationResult(
-		ctx, db, store, req, extractor, parserVersion, revision,
+		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
 		subtree, policy, drafts, draftPaths, admittedSet, allDiscErrors,
 		discoveryIncomplete, incompleteReasons, filesScanned, reused, false,
 	)
@@ -410,6 +427,7 @@ func finalizeDeclarationResult(
 	extractor DeclarationExtractor,
 	parserVersion string,
 	revision uint64,
+	metaTotalFiles int,
 	subtree string,
 	policy walkPolicy,
 	drafts map[string][]byte,
@@ -422,11 +440,6 @@ func finalizeDeclarationResult(
 	filesReused int,
 	fastWarmPath bool,
 ) (DeclarationResult, error) {
-	existing, _, err := loadDeclFiles(ctx, db)
-	if err != nil {
-		return DeclarationResult{}, err
-	}
-
 	result := DeclarationResult{
 		FilesScanned:      filesScanned,
 		FilesReused:       filesReused,
@@ -442,32 +455,41 @@ func finalizeDeclarationResult(
 	}
 
 	if fastWarmPath {
-		// Count reused files in scope and collect any persisted error/oversized states.
-		for p, rec := range existing {
-			if _, shadowed := draftPaths[p]; shadowed {
+		// O(1) file count from decl_meta + partial-index scan of ONLY errored/oversized
+		// files (0 rows on a healthy repository). Never loads full decl_files map!
+		result.FilesReused = max(0, metaTotalFiles-len(draftPaths))
+		issues, err := loadDeclFileIssues(ctx, db)
+		if err != nil {
+			return DeclarationResult{}, err
+		}
+		for _, item := range issues {
+			if _, shadowed := draftPaths[item.path]; shadowed {
 				continue
 			}
-			if !pathInSubtree(p, subtree) || !declarationPathAdmitted(p, req.Scope, policy) {
+			if !pathInSubtree(item.path, subtree) || !declarationPathAdmitted(item.path, req.Scope, policy) {
 				continue
 			}
-			if req.Admits != nil && !req.Admits(p) {
+			if req.Admits != nil && !req.Admits(item.path) {
 				continue
 			}
-			result.FilesReused++
-			switch rec.state {
+			switch item.state {
 			case DeclarationStateError:
 				result.Incomplete = true
 				result.FilesErrored++
 				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "parse_or_read_error")
-				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+				result.Errors = append(result.Errors, DeclarationFileError{Path: item.path, Error: item.errorMsg})
 			case DeclarationStateOversized:
 				result.Incomplete = true
 				result.FilesErrored++
 				result.IncompleteReasons = appendUniqueReason(result.IncompleteReasons, "file_oversized")
-				result.Errors = append(result.Errors, DeclarationFileError{Path: p, Error: rec.errorMsg})
+				result.Errors = append(result.Errors, DeclarationFileError{Path: item.path, Error: item.errorMsg})
 			}
 		}
 	} else {
+		existing, _, err := loadDeclFiles(ctx, db)
+		if err != nil {
+			return DeclarationResult{}, err
+		}
 		for p := range admittedSet {
 			if _, shadowed := draftPaths[p]; shadowed {
 				continue

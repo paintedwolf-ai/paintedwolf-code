@@ -3,10 +3,12 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -512,5 +514,251 @@ func TestDeclarationsOlderScanFinishingLastCannotOverwriteNewerGeneration(t *tes
 	testutil.FailErr(t, "final after older finishes", err)
 	if len(finalRes.Rows) != 1 || finalRes.Rows[0].Name != "LiveLatest" {
 		t.Fatalf("final rows = %+v, want [LiveLatest] (older scan must never overwrite)", finalRes.Rows)
+	}
+}
+
+func TestDeclarationsAttachedRootAutoWarmsAndReadtagsAdmitsEstablishesWarmSnapshot(t *testing.T) {
+	// Part A: Attached root index completion automatically triggers coalesced
+	// background declaration warming when a default extractor is configured.
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-auto")
+	writeDeclFile(t, root.Path, "allowed/a.go", "DECL function AllowedSym\n")
+	writeDeclFile(t, root.Path, "denied/secret.go", "DECL function DeniedSym\n")
+	startWatch()
+
+	ext := &stubDeclExtractor{version: "test-v1"}
+	cat.Trees.SetDeclarationExtractor(ext)
+	releaseAttach := cat.Trees.SetAttachments(func(_ context.Context, r string) (bool, error) {
+		return r == root.Path, nil
+	})
+	t.Cleanup(releaseAttach)
+
+	ctx := context.Background()
+	// Trigger normal catalog index discovery (no manual WarmDeclarations call!).
+	r, _, err := cat.Trees.OpenIndex(ctx, "p-auto", root, 5*time.Second)
+	testutil.FailErr(t, "open index", err)
+	if r != nil {
+		_ = r.Close()
+	}
+
+	// Background warming triggered by publishFinal should make WarmOnly succeed!
+	testutil.WaitFor(t, "attached root auto-warmed declarations", func() bool {
+		res, wErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p-auto",
+			Root:      root,
+			Name:      "AllowedSym",
+			WarmOnly:  true,
+		})
+		return wErr == nil && !res.Incomplete && res.TreeWalks == 0 && res.FilesScanned == 0 && len(res.Rows) == 1
+	})
+
+	// Part B: A cold readtags-style caller with Admits != nil establishes the warm
+	// snapshot on a fresh root without leaking unauthorized rows!
+	cat2, root2, startWatch2 := newTestCatalogWithWatch(t, "r-admits")
+	writeDeclFile(t, root2.Path, "allowed/a.go", "DECL function AllowedSym\n")
+	writeDeclFile(t, root2.Path, "denied/secret.go", "DECL function DeniedSym\n")
+	startWatch2()
+
+	testutil.WaitFor(t, "clean watched index for admits test", func() bool {
+		idx, _, oErr := cat2.Trees.OpenIndex(ctx, "p-admits", root2, 2*time.Second)
+		if oErr != nil || idx == nil {
+			return false
+		}
+		proof, frontier, pErr := idx.ValidateScopeCoverage(ctx, ".")
+		_ = idx.Close()
+		return pErr == nil && proof.Clean() && len(frontier) == 0
+	})
+
+	ext2 := &stubDeclExtractor{version: "test-v1"}
+	admits := func(rel string) bool { return strings.HasPrefix(rel, "allowed/") }
+
+	// Cold readtags-style query with Admits != nil.
+	cold, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-admits",
+		Root:      root2,
+		Extractor: ext2,
+		Admits:    admits,
+	})
+	testutil.FailErr(t, "cold admits enumerate", err)
+	if cold.Incomplete || len(cold.Rows) != 1 || cold.Rows[0].Name != "AllowedSym" {
+		t.Fatalf("cold admits = incomplete=%v rows=%+v, want only AllowedSym", cold.Incomplete, cold.Rows)
+	}
+
+	// Subsequent selective query with Admits != nil MUST take the zero-walk, zero-open fast path!
+	callsBefore := ext2.calls.Load()
+	warm, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-admits",
+		Root:      root2,
+		Name:      "AllowedSym",
+		Extractor: ext2,
+		Admits:    admits,
+	})
+	testutil.FailErr(t, "warm admits selective", err)
+	if warm.Incomplete || warm.TreeWalks != 0 || warm.FilesScanned != 0 || ext2.calls.Load() != callsBefore {
+		t.Fatalf("warm admits = incomplete=%v walks=%d scanned=%d callsDelta=%d",
+			warm.Incomplete, warm.TreeWalks, warm.FilesScanned, ext2.calls.Load()-callsBefore)
+	}
+	if len(warm.Rows) != 1 || warm.Rows[0].Name != "AllowedSym" {
+		t.Fatalf("warm admits rows = %+v, want [AllowedSym]", warm.Rows)
+	}
+	// Denied symbol must never leak even though the shared root store holds it.
+	denied, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-admits",
+		Root:      root2,
+		Name:      "DeniedSym",
+		Extractor: ext2,
+		Admits:    admits,
+	})
+	testutil.FailErr(t, "warm denied lookup", err)
+	if len(denied.Rows) != 0 || denied.TreeWalks != 0 || denied.FilesScanned != 0 {
+		t.Fatalf("denied lookup leaked or walked: rows=%+v walks=%d scanned=%d", denied.Rows, denied.TreeWalks, denied.FilesScanned)
+	}
+}
+
+// TestDeclarationsWarmSelective100kScaleAndLatency seeds a 100,000-file persisted
+// declaration inventory bound to a clean watched catalog and verifies O(log N + K)
+// SQL work (zero full decl_files load, zero tree walks, zero file opens), p95 < 100ms,
+// 250-hit complete delivery, and session draft overlay without mutating shared state.
+func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
+	cat, root, startWatch := newTestCatalogWithWatch(t, "r-100k")
+	writeDeclFile(t, root.Path, "seed.go", "DECL function Seed\n")
+	startWatch()
+
+	ctx := context.Background()
+	var proof ScopeCoverageProof
+	testutil.WaitFor(t, "clean watched index 100k", func() bool {
+		idx, _, oErr := cat.Trees.OpenIndex(ctx, "p-100k", root, 2*time.Second)
+		if oErr != nil || idx == nil {
+			return false
+		}
+		p, frontier, pErr := idx.ValidateScopeCoverage(ctx, ".")
+		_ = idx.Close()
+		if pErr == nil && p.Clean() && len(frontier) == 0 {
+			proof = p
+			return true
+		}
+		return false
+	})
+
+	store, err := cat.Trees.declarationStoreFor("p-100k", root)
+	testutil.FailErr(t, "declarationStoreFor", err)
+	db, err := openDeclarationDB(ctx, store.file)
+	testutil.FailErr(t, "openDeclarationDB", err)
+	_, _, err = ensureDeclarationParserVersion(ctx, db, "scale-v1")
+	testutil.FailErr(t, "ensureDeclarationParserVersion", err)
+
+	// Bulk-insert 100,000 files and 100,000 declarations in one SQLite transaction:
+	// - 10 files with prefix "TargetTen_"
+	// - 250 files with prefix "Prefix250_"
+	// - 99,740 ordinary files with "OrdinarySym_XXXXXX"
+	const totalFiles = 100_000
+	tx, err := db.BeginTx(ctx, nil)
+	testutil.FailErr(t, "begin bulk tx", err)
+	insFile, err := tx.PrepareContext(ctx,
+		`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
+		 VALUES(?, 'rev1', '', 'scale-v1', 'complete', '', 0, 1)`)
+	testutil.FailErr(t, "prepare insFile", err)
+	insRow, err := tx.PrepareContext(ctx,
+		`INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key)
+		 VALUES(?, ?, 'function', ?, 3, 0, 'rev1')`)
+	testutil.FailErr(t, "prepare insRow", err)
+
+	for i := range totalFiles {
+		rel := fmt.Sprintf("d%03d/f%06d.go", i/100, i)
+		var name string
+		switch {
+		case i < 10:
+			name = fmt.Sprintf("TargetTen_%02d", i)
+		case i < 260:
+			name = fmt.Sprintf("Prefix250_%03d", i-10)
+		default:
+			name = fmt.Sprintf("OrdinarySym_%06d", i)
+		}
+		if _, err := insFile.ExecContext(ctx, rel); err != nil {
+			testutil.FailErr(t, "exec insFile", err)
+		}
+		if _, err := insRow.ExecContext(ctx, name, strings.ToLower(name), rel); err != nil {
+			testutil.FailErr(t, "exec insRow", err)
+		}
+	}
+	_ = insFile.Close()
+	_ = insRow.Close()
+	_, err = tx.ExecContext(ctx,
+		`UPDATE decl_meta SET revision=2, catalog_instance=?, catalog_revision=?, verified_seq=0, verified_scope=3, complete_snapshot=1, total_files=?, updated_at=? WHERE id=1`,
+		proof.Instance, proof.Revision, totalFiles, time.Now().UnixNano(),
+	)
+	testutil.FailErr(t, "update decl_meta 100k", err)
+	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
+	_ = db.Close()
+
+	ext := &stubDeclExtractor{version: "scale-v1"}
+
+	// Measure 30 warm selective 10-hit prefix lookups.
+	const samples = 30
+	latencies := make([]time.Duration, 0, samples)
+	for range samples {
+		start := time.Now()
+		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p-100k",
+			Root:      root,
+			Prefix:    "TargetTen_",
+			Extractor: ext,
+		})
+		elapsed := time.Since(start)
+		testutil.FailErr(t, "warm 100k 10-hit", qErr)
+		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || ext.calls.Load() != 0 {
+			t.Fatalf("warm 100k opened files or walked: incomplete=%v walks=%d scanned=%d extCalls=%d",
+				res.Incomplete, res.TreeWalks, res.FilesScanned, ext.calls.Load())
+		}
+		if len(res.Rows) != 10 || res.RowsExamined != 10 {
+			t.Fatalf("10-hit query returned %d rows (examined=%d), want 10 and 10", len(res.Rows), res.RowsExamined)
+		}
+		latencies = append(latencies, elapsed)
+	}
+	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	p50 := latencies[len(latencies)/2]
+	p95 := latencies[(len(latencies)*95)/100]
+	t.Logf("100k warm 10-hit selective lookup: p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0", p50, p95)
+	if p95 > 100*time.Millisecond {
+		t.Fatalf("100k warm 10-hit p95=%v exceeds 100ms gate", p95)
+	}
+
+	// Verify 250-hit prefix query delivers ALL 250 rows with O(250) rows examined.
+	res250, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-100k",
+		Root:      root,
+		Prefix:    "Prefix250_",
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "warm 100k 250-hit", err)
+	if len(res250.Rows) != 250 || res250.RowsExamined != 250 || res250.TreeWalks != 0 || res250.FilesScanned != 0 {
+		t.Fatalf("250-hit = rows=%d examined=%d walks=%d scanned=%d",
+			len(res250.Rows), res250.RowsExamined, res250.TreeWalks, res250.FilesScanned)
+	}
+
+	// Verify session draft overlay on top of 100k warm store without mutating it.
+	draftRes, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p-100k",
+		Root:      root,
+		Prefix:    "TargetTen_",
+		Extractor: ext,
+		Drafts: DeclarationDraftOverlay{
+			"d000/f000000.go": []byte("DECL function TargetTen_Drafted\n"),
+		},
+	})
+	testutil.FailErr(t, "warm 100k draft overlay", err)
+	if len(draftRes.Rows) != 10 || draftRes.TreeWalks != 0 || draftRes.FilesScanned != 0 {
+		t.Fatalf("draft 100k = rows=%d walks=%d scanned=%d", len(draftRes.Rows), draftRes.TreeWalks, draftRes.FilesScanned)
+	}
+	foundDraft := false
+	for _, r := range draftRes.Rows {
+		if r.Name == "TargetTen_00" {
+			t.Fatalf("disk row TargetTen_00 was not shadowed by draft")
+		}
+		if r.Name == "TargetTen_Drafted" && r.FromDraft {
+			foundDraft = true
+		}
+	}
+	if !foundDraft {
+		t.Fatalf("TargetTen_Drafted missing from draft overlay result")
 	}
 }
