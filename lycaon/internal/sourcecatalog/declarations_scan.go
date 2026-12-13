@@ -394,7 +394,7 @@ func (c *TreeStores) reconcileDeclarationStore(
 	}
 
 	if catalogClean && !req.WarmOnly && !discoveryIncomplete && len(prePublishErrors) == 0 &&
-		subtree == "." && len(drafts) == 0 && req.Admits == nil && req.AdmitsDir == nil {
+		subtree == "." && len(drafts) == 0 && ((req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)) {
 		store.writeMu.Lock()
 		_ = recordDeclCatalogSnapshot(ctx, db, proof.Instance, proof.Revision, dirty.seq, declScopeMask(req.Scope), true)
 		store.writeMu.Unlock()
