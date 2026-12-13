@@ -135,17 +135,20 @@ func TestA11ScanViewsParityTwoProjectsBaselinesAndPacks(t *testing.T) {
 	// Seed a second scanner in Project A with coverage warnings for multi-engine pack + coverage view.
 	canonA, err := scanbase.CanonicalPath(projectA)
 	testutil.FailErr(t, "canonA", err)
+	newARec, err := store.Reads.Get(ctx, newA)
+	testutil.FailErr(t, "get newA", err)
 	scaScanID := "scan-sca-pack-1"
 	scaFinding := findingstest.Finding("CVE-2026-0001", wire.FindingLevelHigh, "", "go.mod", 1)
 	testutil.FailErr(t, "insert sca scan", store.Runs.Insert(ctx, wire.CodeScan{
-		ID:              scaScanID,
-		CanonicalPath:   canonA,
-		ScannerID:       "lycaon-sca",
-		Categories:      []wire.ScanCategory{wire.ScanCategorySCA},
-		Status:          wire.CodeScanStatusComplete,
-		FindingsCount:   1,
-		FindingsByLevel: map[string]int{"high": 1},
-		Findings:        []wire.SecurityFinding{scaFinding},
+		ID:               scaScanID,
+		CanonicalPath:    canonA,
+		SourceSnapshotID: newARec.SourceSnapshotID,
+		ScannerID:        "lycaon-sca",
+		Categories:       []wire.ScanCategory{wire.ScanCategorySCA},
+		Status:           wire.CodeScanStatusComplete,
+		FindingsCount:    1,
+		FindingsByLevel:  map[string]int{"high": 1},
+		Findings:         []wire.SecurityFinding{scaFinding},
 		Warnings: []wire.ScanWarning{
 			{Kind: "file_partial_semantics", File: "pkg/broken.go", StartLine: 12, Construct: "indirect", Message: "partial semantics"},
 		},
