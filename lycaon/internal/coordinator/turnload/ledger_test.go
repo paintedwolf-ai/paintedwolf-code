@@ -234,6 +234,14 @@ func TestRestoreReadsAStandingRecordThatCarriesOmittedUnits(t *testing.T) {
 	}
 }
 
+func (s Source) declared() bool {
+	switch s {
+	case SourcePredicted, SourceRequested, SourceFallback, SourceCompanion:
+		return true
+	}
+	return false
+}
+
 func TestSourcesAreTheDeclaredSources(t *testing.T) {
 	seen := map[Source]bool{}
 	for _, source := range Sources() {

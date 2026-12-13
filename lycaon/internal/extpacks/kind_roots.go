@@ -58,18 +58,6 @@ var kindRootByName = func() map[string]kindRootSpec {
 	return out
 }()
 
-// ReaderTemplateRoots returns the kind roots whose Markdown units are prompt
-// templates rendered with reader facts.
-func ReaderTemplateRoots() []string {
-	var out []string
-	for _, spec := range kindRoots {
-		if spec.ReaderTemplates {
-			out = append(out, spec.Root)
-		}
-	}
-	return out
-}
-
 // IsReaderTemplateUnit reports whether unitID sits under a reader-template
 // kind root.
 func IsReaderTemplateUnit(unitID string) bool {

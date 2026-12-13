@@ -29,15 +29,6 @@ var workerEvents = map[WorkerEvent]workerEventProperties{
 	WorkerEventMessage:  {settlesNextWorkerDone: true},
 }
 
-// WorkerEvents returns every declared worker event kind.
-func WorkerEvents() []WorkerEvent {
-	out := make([]WorkerEvent, 0, len(workerEvents))
-	for k := range workerEvents {
-		out = append(out, k)
-	}
-	return out
-}
-
 // SettlesNextWorkerDone reports whether the event can satisfy next_worker_done.
 // An undeclared kind settles nothing.
 func (k WorkerEvent) SettlesNextWorkerDone() bool { return workerEvents[k].settlesNextWorkerDone }

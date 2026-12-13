@@ -317,15 +317,15 @@ func validateAction(a Action, stock bool) error {
 		value string
 		want  bool
 	}
-	need := func(kind api.ContributionActionKind, field string) bool { return a.Kind == kind }
+	need := func(kind api.ContributionActionKind) bool { return a.Kind == kind }
 	rules := []fieldRule{
 		{"ref", a.Ref, a.Kind == api.ContributionActionEditorAction || a.Kind == api.ContributionActionOperation},
-		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart, "workflow")},
-		{"requirement", a.Requirement, need(api.ContributionActionMCPTool, "requirement")},
-		{"tool", a.Tool, need(api.ContributionActionMCPTool, "tool")},
-		{"text", a.Text, need(api.ContributionActionComposerPrefill, "text")},
-		{"destination", a.Destination, need(api.ContributionActionNavigate, "destination")},
-		{"url", a.URL, need(api.ContributionActionExternalLink, "url")},
+		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart)},
+		{"requirement", a.Requirement, need(api.ContributionActionMCPTool)},
+		{"tool", a.Tool, need(api.ContributionActionMCPTool)},
+		{"text", a.Text, need(api.ContributionActionComposerPrefill)},
+		{"destination", a.Destination, need(api.ContributionActionNavigate)},
+		{"url", a.URL, need(api.ContributionActionExternalLink)},
 		{"handler", a.Handler, a.Kind == api.ContributionActionNativeUI},
 	}
 	for _, rule := range rules {

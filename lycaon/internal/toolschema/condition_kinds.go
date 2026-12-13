@@ -83,6 +83,12 @@ func validateConditionKinds(entry Entry) error {
 		if decl.SourceBacked && !slices.Contains(decl.Arguments, sourceRootArgument) {
 			return fmt.Errorf("condition kind %q is source_backed but does not accept %s", kind, sourceRootArgument)
 		}
+		if decl.Scheduled && !decl.Standing {
+			return fmt.Errorf("condition kind %q is scheduled but not standing", kind)
+		}
+		if decl.WorkerDecision && !decl.CoordinatorSnapshot {
+			return fmt.Errorf("condition kind %q is worker_decision but not coordinator_snapshot", kind)
+		}
 	}
 	return nil
 }

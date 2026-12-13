@@ -33,9 +33,10 @@ func cloneToolProfiles(in []ToolProfile) []ToolProfile {
 			MCPDeny:         slices.Clone(p.MCPDeny),
 			ReadGlobs:       slices.Clone(p.ReadGlobs),
 			WriteGlobs:      slices.Clone(p.WriteGlobs),
-			WaitConditions:  slices.Clone(p.WaitConditions),
-			WatchConditions: slices.Clone(p.WatchConditions),
-			CommandEffects:  p.CommandEffects,
+			WaitConditions:       slices.Clone(p.WaitConditions),
+			WatchConditions:      slices.Clone(p.WatchConditions),
+			CommandEffects:       p.CommandEffects,
+			MergeReconcileWrites: p.MergeReconcileWrites,
 		}
 	}
 	return out

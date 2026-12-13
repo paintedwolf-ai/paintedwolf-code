@@ -6,6 +6,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,7 +15,9 @@ import (
 // its declared properties say.
 func TestWorkerEventKindsSettleWorkerConditionsByDeclaredProperties(t *testing.T) {
 	base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-	for _, kind := range watchkind.WorkerEvents() {
+	events, err := enumvalues.Of[watchkind.WorkerEvent]()
+	testutil.FailErr(t, "enumerate WorkerEvent", err)
+	for _, kind := range events {
 		for _, cond := range []string{"next_worker_done", "worker_failed"} {
 			t.Run(string(kind)+"/"+cond, func(t *testing.T) {
 				store, _, owner := openWW04ManualStore(t, base)

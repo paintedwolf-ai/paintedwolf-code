@@ -2,9 +2,7 @@ package projectsource
 
 import (
 	"context"
-	"maps"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -197,11 +195,6 @@ var declarationGapRetryable = map[DeclarationGapReason]bool{
 // reason is not retried.
 func (r DeclarationGapReason) Retryable() bool {
 	return declarationGapRetryable[r]
-}
-
-// DeclarationGapReasons lists every declared gap reason in a stable order.
-func DeclarationGapReasons() []DeclarationGapReason {
-	return slices.Sorted(maps.Keys(declarationGapRetryable))
 }
 
 // DeclarationGap preserves a discovery failure without interpreting diagnostic prose.
