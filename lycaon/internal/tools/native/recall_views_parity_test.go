@@ -762,6 +762,35 @@ func (s *parityLiveOutputSink) RetainEndedFiles(context.Context, bgprocess.LiveE
 
 func (s *parityLiveOutputSink) MaxSessionBytes() int64 { return 1 << 20 }
 
+func decodeRecallRecordEnvelope(t *testing.T, raw, wantView string) *recall.RecordResult {
+	t.Helper()
+	var wrap recall.Result
+	testutil.FailErr(t, "unmarshal recall.Result", json.Unmarshal([]byte(raw), &wrap))
+	if wrap.Record == nil {
+		t.Fatalf("recall result missing record envelope: %s", raw)
+	}
+	if wrap.Record.View != wantView {
+		t.Fatalf("record view = %q, want %q (raw=%s)", wrap.Record.View, wantView, raw)
+	}
+	if wantView != recall.RecordViewHelp && wrap.Record.Status != "ok" {
+		t.Fatalf("record status = %q, want ok (raw=%s)", wrap.Record.Status, raw)
+	}
+	if wrap.Record.Data == nil {
+		t.Fatalf("record data is nil for view %q (raw=%s)", wantView, raw)
+	}
+	return wrap.Record
+}
+
+func decodeTerminalReadRecord(t *testing.T, raw string) (terminal.TerminalReadResult, *recall.RecordResult) {
+	t.Helper()
+	rec := decodeRecallRecordEnvelope(t, raw, "terminal.output")
+	payload, err := json.Marshal(rec.Data)
+	testutil.FailErr(t, "marshal terminal.output data", err)
+	var out terminal.TerminalReadResult
+	testutil.FailErr(t, "unmarshal terminal.output payload", json.Unmarshal(payload, &out))
+	return out, rec
+}
+
 func waitForLiveOutputContains(t *testing.T, outDir, subdir, handle, leaf, want string) ([]byte, bgprocess.LiveOutputStatus) {
 	t.Helper()
 	dataPath := filepath.Join(outDir, subdir, handle, leaf)
@@ -827,25 +856,29 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 
 	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
-	makeCtx := func(sid, parent string) (context.Context, tools.ToolContext) {
+	makeCtx := func(sid, parent string, offer []string, p *toolsurface.TurnToolPlan) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offered, TurnToolPlan: plan},
+			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offer, TurnToolPlan: p},
 		}
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
 	}
 
-	legacyCtx, legacyTC := makeCtx(legacySess, "")
-	recallCtx, recallTC := makeCtx(recallSess, "")
-	workerCtx, workerTC := makeCtx(workerSess, recallSess)
+	deniedOffered := []string{"recall"}
+	deniedPlan := toolsurface.Compile(deniedOffered, nil)
+
+	legacyCtx, legacyTC := makeCtx(legacySess, "", offered, plan)
+	recallCtx, recallTC := makeCtx(recallSess, "", offered, plan)
+	deniedCtx, deniedTC := makeCtx(recallSess, "", deniedOffered, deniedPlan)
+	workerCtx, workerTC := makeCtx(workerSess, recallSess, offered, plan)
 
 	t.Run("job", func(t *testing.T) {
-		runRealJobPreRemovalParity(t, ctx, bg, reg, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, workerCtx, workerTC)
+		runRealJobPreRemovalParity(t, ctx, bg, reg, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
 	})
 	t.Run("pty", func(t *testing.T) {
-		runRealPTYPreRemovalParity(t, dir, reg, outRecall, legacyCtx, legacyTC, recallCtx, recallTC, workerCtx, workerTC)
+		runRealPTYPreRemovalParity(t, dir, reg, outRecall, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
 	})
 }
 
@@ -857,6 +890,7 @@ func runRealJobPreRemovalParity(
 	outRecall, legacySess, recallSess string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
+	deniedCtx context.Context, deniedTC tools.ToolContext,
 	workerCtx context.Context, workerTC tools.ToolContext,
 ) {
 	t.Helper()
@@ -922,11 +956,21 @@ func runRealJobPreRemovalParity(
 		t.Fatalf("job.output replay diverged:\nfirst:  %s\nreplay: %s", rawRec1, rawRec1Replay)
 	}
 
+	// Refusal control: turn without command_output reach is explicitly refused.
+	_, denyErr := reg.Run(deniedCtx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": 0}},
+	}, deniedTC)
+	if rej := toolrejection.AsToolReject(denyErr); rej == nil {
+		t.Fatalf("expected structured refusal when command_output is not offered, got %v", denyErr)
+	}
+
 	var legObj1 map[string]any
 	testutil.FailErr(t, "unmarshal leg1", json.Unmarshal([]byte(rawLeg1), &legObj1))
-	var recRes1 recall.RecordResult
-	testutil.FailErr(t, "unmarshal rec1", json.Unmarshal([]byte(rawRec1), &recRes1))
-	recObj1 := recRes1.Data.(map[string]any)
+	recRes1 := decodeRecallRecordEnvelope(t, rawRec1, "job.output")
+	recObj1, ok := recRes1.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("job.output phase 1 data type = %T, want map[string]any", recRes1.Data)
+	}
 
 	if legObj1["awaiting_approval"] != true || recObj1["awaiting_approval"] != true {
 		t.Fatalf("awaiting_approval mismatch: leg=%v rec=%v", legObj1["awaiting_approval"], recObj1["awaiting_approval"])
@@ -963,10 +1007,12 @@ func runRealJobPreRemovalParity(
 
 	var legObj2 map[string]any
 	testutil.FailErr(t, "unmarshal leg2", json.Unmarshal([]byte(rawLeg2), &legObj2))
-	var recRes2 recall.RecordResult
-	testutil.FailErr(t, "unmarshal rec2", json.Unmarshal([]byte(rawRec2), &recRes2))
-	recObj2 := recRes2.Data.(map[string]any)
-	if legObj2["running"] != false || recObj2["running"] != false || legObj2["exit_code"] != recObj2["exit_code"] {
+	recRes2 := decodeRecallRecordEnvelope(t, rawRec2, "job.output")
+	recObj2, ok := recRes2.Data.(map[string]any)
+	if !ok {
+		t.Fatalf("job.output phase 2 data type = %T, want map[string]any", recRes2.Data)
+	}
+	if legObj2["running"] != false || recObj2["running"] != false || legObj2["exit_code"] != recObj2["exit_code"] || legObj2["exit_code"] != float64(0) {
 		t.Fatalf("phase 2 exit parity mismatch:\nleg=%#v\nrec=%#v", legObj2, recObj2)
 	}
 }
@@ -978,6 +1024,7 @@ func runRealPTYPreRemovalParity(
 	outRecall string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
+	deniedCtx context.Context, deniedTC tools.ToolContext,
 	workerCtx context.Context, workerTC tools.ToolContext,
 ) {
 	t.Helper()
@@ -1019,6 +1066,11 @@ func runRealPTYPreRemovalParity(
 	testutil.FailErr(t, "recall help terminal.output", err)
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
 	testutil.FailErr(t, "generic recall query pty", err)
+	// Refusal control: unauthorized terminal.output call is refused and must not consume PTY bytes.
+	_, denyErr := reg.Run(deniedCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID}}}, deniedTC)
+	if rej := toolrejection.AsToolReject(denyErr); rej == nil {
+		t.Fatalf("expected structured refusal when terminal_read is not offered, got %v", denyErr)
+	}
 
 	// Paginated first read (max_bytes=1024) on both independent PTYs.
 	rawTLeg1, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}, legacyTC)
@@ -1030,14 +1082,10 @@ func runRealPTYPreRemovalParity(
 
 	var tLeg1 terminal.TerminalReadResult
 	testutil.FailErr(t, "decode tLeg1", json.Unmarshal([]byte(rawTLeg1), &tLeg1))
-	var tRecWrap1 recall.RecordResult
-	testutil.FailErr(t, "decode tRecWrap1", json.Unmarshal([]byte(rawTRec1), &tRecWrap1))
-	tRecBytes1, _ := json.Marshal(tRecWrap1.Data)
-	var tRec1 terminal.TerminalReadResult
-	testutil.FailErr(t, "decode tRec1", json.Unmarshal(tRecBytes1, &tRec1))
+	tRec1, _ := decodeTerminalReadRecord(t, rawTRec1)
 
 	if tLeg1.StartCursor != 0 || tRec1.StartCursor != 0 {
-		t.Fatalf("passive opens/help/query advanced PTY start_cursor: leg=%d rec=%d", tLeg1.StartCursor, tRec1.StartCursor)
+		t.Fatalf("passive opens/help/query/refusal advanced PTY start_cursor: leg=%d rec=%d", tLeg1.StartCursor, tRec1.StartCursor)
 	}
 	if !tLeg1.PageContinuation || !tRec1.PageContinuation || tLeg1.BytesReturned != tRec1.BytesReturned {
 		t.Fatalf("PTY pagination parity mismatch: leg=(cont=%v bytes=%d) rec=(cont=%v bytes=%d)",
@@ -1052,11 +1100,7 @@ func runRealPTYPreRemovalParity(
 	testutil.FailErr(t, "recall drain", err)
 	var tLeg2 terminal.TerminalReadResult
 	testutil.FailErr(t, "decode tLeg2", json.Unmarshal([]byte(rawTLeg2), &tLeg2))
-	var tRecWrap2 recall.RecordResult
-	testutil.FailErr(t, "decode tRecWrap2", json.Unmarshal([]byte(rawTRec2), &tRecWrap2))
-	tRecBytes2, _ := json.Marshal(tRecWrap2.Data)
-	var tRec2 terminal.TerminalReadResult
-	testutil.FailErr(t, "decode tRec2", json.Unmarshal(tRecBytes2, &tRec2))
+	tRec2, _ := decodeTerminalReadRecord(t, rawTRec2)
 	if tLeg2.StartCursor != tLeg1.NextCursor || tRec2.StartCursor != tRec1.NextCursor {
 		t.Fatalf("PTY cursor did not advance exactly once: leg=(%d->%d) rec=(%d->%d)",
 			tLeg1.NextCursor, tLeg2.StartCursor, tRec1.NextCursor, tRec2.StartCursor)
@@ -1068,16 +1112,12 @@ func runRealPTYPreRemovalParity(
 	testutil.FailErr(t, "recall quiet timeout", err)
 	var ttLeg terminal.TerminalReadResult
 	testutil.FailErr(t, "decode ttLeg", json.Unmarshal([]byte(rawTTimeoutLeg), &ttLeg))
-	var ttRecWrap recall.RecordResult
-	testutil.FailErr(t, "decode ttRecWrap", json.Unmarshal([]byte(rawTTimeoutRec), &ttRecWrap))
-	ttRecBytes, _ := json.Marshal(ttRecWrap.Data)
-	var ttRec terminal.TerminalReadResult
-	testutil.FailErr(t, "decode ttRec", json.Unmarshal(ttRecBytes, &ttRec))
+	ttRec, _ := decodeTerminalReadRecord(t, rawTTimeoutRec)
 	if !ttLeg.Running || !ttRec.Running || ttLeg.BytesReturned != 0 || ttRec.BytesReturned != 0 {
 		t.Fatalf("PTY quiet timeout parity mismatch: leg=%+v rec=%+v", ttLeg, ttRec)
 	}
 
-	// Send input -> verify ECHO + exit delivery parity.
+	// Send input -> verify ECHO + explicit exit delivery parity.
 	_, err = reg.Run(legacyCtx, terminal.SendToolName, map[string]any{"id": ptyLeg.ID, "input": "bye{Enter}"}, legacyTC)
 	testutil.FailErr(t, "legacy send", err)
 	_, err = reg.Run(recallCtx, terminal.SendToolName, map[string]any{"id": ptyRec.ID, "input": "bye{Enter}"}, recallTC)
@@ -1087,8 +1127,14 @@ func runRealPTYPreRemovalParity(
 	testutil.FailErr(t, "legacy exit read", err)
 	rawTExitRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000}}}, recallTC)
 	testutil.FailErr(t, "recall exit read", err)
-	if !strings.Contains(rawTExitLeg, "ECHO:bye") || !strings.Contains(rawTExitRec, "ECHO:bye") {
-		t.Fatalf("PTY exit output mismatch:\nleg=%s\nrec=%s", rawTExitLeg, rawTExitRec)
+	var tExitLeg terminal.TerminalReadResult
+	testutil.FailErr(t, "decode tExitLeg", json.Unmarshal([]byte(rawTExitLeg), &tExitLeg))
+	tExitRec, _ := decodeTerminalReadRecord(t, rawTExitRec)
+	if tExitLeg.Running || tExitRec.Running || tExitLeg.ExitCode == nil || tExitRec.ExitCode == nil || *tExitLeg.ExitCode != 0 || *tExitRec.ExitCode != 0 {
+		t.Fatalf("PTY exit status parity mismatch: leg=%+v rec=%+v", tExitLeg, tExitRec)
+	}
+	if !strings.Contains(tExitLeg.Output, "ECHO:bye") || !strings.Contains(tExitRec.Output, "ECHO:bye") {
+		t.Fatalf("PTY exit output mismatch:\nleg=%q\nrec=%q", tExitLeg.Output, tExitRec.Output)
 	}
 
 	// Stale / worker-isolated PTY handle returns TERMINAL_NOT_FOUND on both.
