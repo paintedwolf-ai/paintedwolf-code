@@ -182,18 +182,19 @@ func invokeStandingDispatcher(ctx context.Context, e *StandingEngine, sw Standin
 	}
 	auth, err := ProjectAuthority(ctx, e.store.db, sw.ProjectID)
 	if err != nil {
-		return err
+		return errors.Join(err, settleStandingRunByID(ctx, e, run.RunID, run.SessionID, RunFailed, now))
 	}
-	sw.Authority = auth
+	resolved := sw
+	resolved.Authority = auth
 	_, defModel, _ := lookupProjectDefaults(ctx, e, auth.RootPaths)
-	sw, err = resolveStandingExecution(ctx, e, sw, defModel)
+	resolved, err = resolveStandingExecution(ctx, e, resolved, defModel)
 	if err != nil {
-		if settleErr := settleStandingRunByID(ctx, e, run.RunID, run.SessionID, RunFailed, now); settleErr != nil {
-			return settleErr
-		}
-		return err
+		return errors.Join(err, settleStandingRunByID(ctx, e, run.RunID, run.SessionID, RunFailed, now))
 	}
-	out, err := dispatcher(ctx, sw, run, BuildStandingRunPrompt(sw, run))
+	if ok, err := authorizeStandingUse(ctx, e, sw); !ok || err != nil {
+		return errors.Join(err, settleStandingRunByID(ctx, e, run.RunID, run.SessionID, RunCanceled, now))
+	}
+	out, err := dispatcher(ctx, resolved, run, BuildStandingRunPrompt(resolved, run))
 	if out.BusyRetry {
 		return e.RequeueBusyRunByID(ctx, run.RunID)
 	}
@@ -207,7 +208,12 @@ func invokeStandingDispatcher(ctx context.Context, e *StandingEngine, sw Standin
 		if sid == "" {
 			sid = run.SessionID
 		}
-		return settleStandingRunByID(ctx, e, run.RunID, sid, RunFailed, now)
+		settled := settleStandingRunByID(ctx, e, run.RunID, sid, RunFailed, now)
+		var invalid *ValidationError
+		if errors.As(err, &invalid) {
+			return errors.Join(err, settled)
+		}
+		return settled
 	}
 	return nil
 }

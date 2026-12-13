@@ -111,3 +111,46 @@ func TestWW07KeepSingleZoneAndCompetingEnd(t *testing.T) {
 		t.Fatalf("consumed stale proposals: %+v", list)
 	}
 }
+
+func TestWW07ExecutionChoiceAtAdmission(t *testing.T) {
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	ctx := t.Context()
+	model := "mock:priced"
+	callbacks := h.engine.callbacks()
+	callbacks.ProjectDefaults = func(context.Context, []string) (string, string, string) { return "default", model, "UTC" }
+	callbacks.ResolveExecution = func(_ context.Context, sw StandingWatch) (string, error) {
+		if sw.WorkflowID != "default" && sw.WorkflowID != "review" {
+			return "", invalidField("workflow_id", "unknown workflow")
+		}
+		if sw.ModelID == "mock:missing" {
+			return "", invalidField("model_id", "unavailable model")
+		}
+		return sw.ModelID, nil
+	}
+	h.engine.SetCallbacks(callbacks)
+	input := StandingWatchInput{ProjectID: h.projectID, Name: "Dynamic", Prompt: "Review", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 30}}}
+	sw, err := h.engine.Create(ctx, h.ownerID, input)
+	testutil.FailErr(t, "save dynamic model", err)
+	if sw.ModelID != "" {
+		t.Fatalf("project model persisted as override: %q", sw.ModelID)
+	}
+	for _, unavailable := range []string{"mock:missing", "custom:unpriced"} {
+		model = unavailable
+		if _, err = h.engine.RunNow(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision); err == nil || len(h.dispatched) > 0 {
+			t.Fatalf("invalid model %q dispatched, err=%v", model, err)
+		}
+	}
+	model = "mock:priced"
+	for _, patch := range []StandingWatchPatch{{WorkflowID: new("missing")}, {Target: &StandingTarget{Kind: "existing_chat", SessionID: "chat-1"}, ModelID: new("mock:other")}, {Target: &StandingTarget{Kind: "existing_chat", SessionID: "chat-1"}, WorkflowID: new("review")}} {
+		if _, err = h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, patch); err == nil {
+			t.Fatalf("accepted conflicting patch: %+v", patch)
+		}
+	}
+	changed, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{ModelID: new("mock:override"), WorkflowID: new("review")})
+	testutil.FailErr(t, "select model and workflow", err)
+	chat, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, changed.Revision, StandingWatchPatch{Target: &StandingTarget{Kind: "existing_chat", SessionID: "chat-1"}})
+	testutil.FailErr(t, "switch target", err)
+	if chat.ModelID != "" || chat.WorkflowID != "default" || chat.Target.SessionID != "chat-1" {
+		t.Fatalf("existing chat retained overrides: %+v", chat)
+	}
+}
