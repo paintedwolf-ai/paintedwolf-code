@@ -47,7 +47,7 @@ async function expand(page: Page, project: string): Promise<SourceTreeView> {
   return response.json();
 }
 function observeFrames(page: Page, project: string) {
-  const frames: { bytes: number; rows: number; extent: number; latencyMs: number; start: number; revision: string; presentation: string }[] = [];
+  const frames: { bytes: number; rows: number; extent: number; latencyMs: number; start: number; intent: string; revision: string; presentation: string }[] = [];
   let rowRequests = 0;
   const count = (request: Request) => {
     if (request.url().includes(`/projects/${project}/source/views/`) && new URL(request.url()).pathname.endsWith("/rows")) rowRequests++;
@@ -61,7 +61,7 @@ function observeFrames(page: Page, project: string) {
       const text = await response.text();
       const frame = JSON.parse(text) as SourceTreeFrame;
       frames.push({ bytes: new TextEncoder().encode(text).length, rows: frame.rows.length, extent: frame.extent.rows, latencyMs: request.timing().responseEnd,
-        start: frame.span.start, revision: frame.projection_revision, presentation: new URL(request.url()).pathname.split("/presentations/")[1]!.split("/")[0]! });
+        start: frame.span.start, intent: frame.intent_revision, revision: frame.projection_revision, presentation: new URL(request.url()).pathname.split("/presentations/")[1]!.split("/")[0]! });
     })().catch(error => { errors.push(error); });
     pending.add(capture);
     void capture.finally(() => pending.delete(capture));
@@ -210,9 +210,15 @@ test("expands a generated repository beyond the directory and child cache limits
     const idleSamples = { ...idle, requests: capture.requests() - idleRequests, frames: idleFrames };
     writeFileSync(info.outputPath("cold-tree-idle.json"), JSON.stringify(idleSamples, null, 2));
     expect(idle.missing).toBe(0);
-    // Idle reads answer only what the host published: each frame once, one presentation per projection revision.
+    // Chat selection can advance the intent without changing the projected rows.
     expect(new Set(idleFrames.map(frame => `${frame.presentation}:${frame.start}`)).size, "an idle tree reads each frame once").toBe(idleFrames.length);
-    expect(new Set(idleFrames.map(frame => frame.presentation)).size).toBeLessThanOrEqual(new Set(idleFrames.map(frame => frame.revision)).size);
+    const presentations = new Map<string, string>();
+    for (const frame of idleFrames) {
+      const basis = JSON.stringify([frame.intent, frame.revision]);
+      const existing = presentations.get(basis);
+      if (existing === undefined) presentations.set(basis, frame.presentation);
+      else expect(frame.presentation, "one presentation per intent and projection").toBe(existing);
+    }
     await page.getByTestId("files-tree").locator('.den-files-tree__label--dir[data-path="."]').press("End");
     await expect(page.locator('.den-files-tree__label--file[data-path="z-last.ts"]')).toBeVisible();
     await expect.poll(() => page.getByTestId("files-tree-scroll").evaluate(element => {
