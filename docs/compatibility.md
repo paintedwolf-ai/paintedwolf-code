@@ -60,15 +60,6 @@ Deleting bytes must produce an explainable unavailable state, not make a durable
 
 Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar/occurrence_facts.go` and the command catalog.
 
-### Portable Python outside-path advisory
-
-`PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`, `x-paintedwolf-category: advisory`, `x-paintedwolf-emit: guard:python`) is an additive `agent-public` advisory emitted for both direct `python` and managed `command` invocations whenever Portable Python refuses one or more post-activation filesystem operations against paths outside its mounted folders (never emitted when a slash attachment is mounted or on ordinary commands without Python runs). Its four host occurrence facts are:
-
-- `paintedwolf.python_outside_attempts` (`int`): saturating 32-bit positive count of refused outside-path operations across all Python runs in the tool call (ceiling `2,147,483,647`).
-- `paintedwolf.python_outside_paths_display` (`string`): screened, quoted, control-escaped display of up to 8 distinct first-seen refused paths, truncated on valid UTF-8 boundaries with an omission marker within 128 UTF-8 bytes.
-- `paintedwolf.python_folders_display` (`string`): usable document folder variables for the invocation with the active folder first, within 80 UTF-8 bytes including any omission marker, or `"its mounted folders"` when none apply.
-- `paintedwolf.python_outside_read_route` (`string`): recovery route enum (`"command"` when `command` with native `cat` is offered, `"read"` when `read` is offered, otherwise `"attach"`). OAR projection derives the read-only copy flags `paintedwolf.python_outside_route_command` and `paintedwolf.python_outside_route_read` (`bool`) strictly from this value.
-
 ## Layered worker workspaces, checkpoints, and retention
 
 A worker's private changes are published as immutable checkpoints: a change set with its bases, repository state and retention references, published only after the worker's writes are quiesced and flushed, so later writes cannot alter a published result. Checkpoints and the transition journals for publication and promotion are persistent recovery state; startup recovery loads the last fully published checkpoint, and releasing a mount, changing adapters or failing a promotion never deletes the only copy of a worker's result. Runtime mounts (Linux FUSE, macOS loopback NFS), connections, handles and disposable caches are ephemeral and are reconstructed from validated metadata and retained checkpoints. The machine sources are `lycaon/internal/layeredfs` (including its `recovery` package), `lycaon/internal/workspace` and `lycaon/internal/workspacebaseline`.
@@ -143,6 +134,8 @@ Path addressing is agent-public too. Structured fields and `cwd` use `@<label>/p
 
 Python receipts add metadata-only `set_times` (zero bytes) and root-qualified preview directories; the host executes the resolved script target separately while the ledger hashes submitted `script` spelling before screening it for display. Historical receipts remain readable without remapping.
 
+`PYTHON_PATH_OUTSIDE_FOLDERS` is an additive `agent-public` post-invoke advisory with host facts `python_outside_attempts`, `python_outside_paths_display`, `python_folders_display`, and `python_outside_read_route` (`command|read|attach`; OAR derives `python_outside_route_command` and `python_outside_route_read`). See [Agent tool feedback](agent-tool-feedback.md#portable-python-outside-path-advisory).
+
 - do not reuse a retired id for a different meaning;
 - mark it deprecated and name a successor;
 - keep the transition explicit in the defining catalog or schema;
@@ -158,7 +151,7 @@ Approvals are one grant store for paths, ports, sockets, direct network and host
 
 Local model activation and trust are device configuration; model payloads are reacquirable, signed content ([providers](providers.md)). Device-only paths, such as worker branch folders on other volumes, never travel in backups.
 
-An unknown format, an incompatible entry or an unknown `approval_posture` stops startup with the file unchanged, and the error names the file and the entry. A posture is never read as the default, which would quietly lower an ask-line someone chose. To recover, make a private copy of the file, correct or remove only the reported entry (for an incompatible secret lease, remove only that grant and approve its next request), and restart. Do not delete the approvals file or the database to recover.
+An unknown format, incompatible entry, or unknown `approval_posture` stops startup unchanged and names the file and entry; postures never default. Recover by fixing or removing only that entry (or incompatible secret lease) in a private copy and restarting, without deleting the approvals file or database.
 
 ## Ephemeral data
 
