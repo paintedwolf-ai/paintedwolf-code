@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -88,10 +89,23 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("expected *pythonevidence.HostSecretScreener in app composition, got %T", svc.SecretScreener())
 	}
 
+	wsDir := t.TempDir()
+	wsSource := tools.InvocationSource{
+		ActiveRootID: "ws",
+		Roots: []projectroot.RootRef{{
+			ID:        "ws",
+			Label:     "ws",
+			Variable:  "ws",
+			Path:      wsDir,
+			IsPrimary: true,
+		}},
+	}
+
 	// 1. Basic print(1) through the normal registered session tool.
 	raw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": "print(1)",
 	}, tools.ToolContext{
+		Source: wsSource,
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-1",
 			Agent:      "implement",
@@ -109,7 +123,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
 	}
 
-	checkInstalledRetainedStdout(t, rt, svc)
+	checkInstalledRetainedStdout(t, rt, svc, wsSource)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through the native HTTP authority.
@@ -158,7 +172,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`,
 		"args": []any{allowedSrv.URL + "/submit"},
 	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
+		Source: wsSource,
+		Local:  fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-ok",
@@ -182,7 +197,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
 		"args": []any{deniedSrv.URL + "/blocked"},
 	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
+		Source: wsSource,
+		Local:  fixture.Tool.Local, Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-http",
 			Agent:      "implement",
 			ToolCallID: "call-installed-post-deny",
@@ -199,12 +215,13 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 }
 
-func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service) {
+func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service, wsSource tools.InvocationSource) {
 	t.Helper()
 	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
 	bigRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
 		"code": `print("B" * 80000)`,
 	}, tools.ToolContext{
+		Source: wsSource,
 		Identity: tools.InvocationIdentity{
 			SessionID:  "sess-installed-1",
 			Agent:      "implement",

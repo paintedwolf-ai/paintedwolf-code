@@ -111,7 +111,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		(strings.TrimSpace(validated.Module) == "pip" || strings.TrimSpace(validated.Module) == "portablepython.help")
 	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
 	var boundCwd projectpaths.PythonBoundTarget
-	needsCWD := projectpaths.PythonRequiresCWDBinding(tc, layout, validated.Cwd, validated.Script, isHelpOrPip)
+	needsCWD := projectpaths.PythonRequiresCWDBinding(validated.Cwd, validated.Script, isHelpOrPip)
 	if (priorBound != nil && priorBound.HasCWD) || needsCWD {
 		if priorBound != nil {
 			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {

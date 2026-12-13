@@ -94,7 +94,7 @@ func (e *Approvals) awaitApproval(
 		isHelpOrPip := strings.TrimSpace(mod) == "pip" || strings.TrimSpace(mod) == "portablepython.help"
 		layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
 		var boundInv projectpaths.PythonBoundInvocation
-		if projectpaths.PythonRequiresCWDBinding(tc, layout, rawCwd, script, isHelpOrPip) {
+		if projectpaths.PythonRequiresCWDBinding(rawCwd, script, isHelpOrPip) {
 			boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd)
 			if cwdErr != nil {
 				return nil, cwdErr

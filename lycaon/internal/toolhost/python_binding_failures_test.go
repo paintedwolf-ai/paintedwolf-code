@@ -214,8 +214,8 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 		},
 	}
 	layoutWithRoot := projectpaths.BuildPythonLayout(tcWithRoot, false)
-	if !projectpaths.PythonRequiresCWDBinding(tcWithRoot, layoutWithRoot, "", "", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=true when a project root is configured")
+	if !projectpaths.PythonRequiresCWDBinding("", "", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=true for ordinary code invocation")
 	}
 	boundCWD, err := projectpaths.BindPythonCWD(ctx, tcWithRoot, layoutWithRoot, "")
 	testutil.FailErr(t, "bind default cwd before approval", err)
@@ -233,25 +233,29 @@ func TestPythonRootlessAndSoleRootRemovalAfterApproval(t *testing.T) {
 		t.Fatalf("sole root removed after approval: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, reject)
 	}
 
-	// 2. Truly rootless invocation (no roots, no cwd, no script) does not require cwd binding,
-	//    while explicit cwd or script still requires binding and rejects CWD_OUT_OF_SCOPE.
-	tcRootless := tools.ToolContext{}
-	rootlessLayout := projectpaths.BuildPythonLayout(tcRootless, false)
-	if projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, "", "", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=false for truly rootless code invocation")
+	// 2. Detached-root context (no admitted folders) refuses ordinary code, explicit cwd,
+	//    and script runs with CWD_OUT_OF_SCOPE; only omitted-cwd help/pip skips cwd binding.
+	tcDetached := tools.ToolContext{}
+	if projectpaths.PythonRequiresCWDBinding("", "", true) {
+		t.Fatal("expected PythonRequiresCWDBinding=false for omitted-cwd help/pip")
 	}
-	if !projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, ".", "", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=true for explicit cwd on rootless context")
+	if !projectpaths.PythonRequiresCWDBinding(".", "", true) {
+		t.Fatal("expected PythonRequiresCWDBinding=true for explicit cwd on help/pip")
 	}
-	if !projectpaths.PythonRequiresCWDBinding(tcRootless, rootlessLayout, "", "run.py", false) {
-		t.Fatal("expected PythonRequiresCWDBinding=true for script on rootless context")
+	if !projectpaths.PythonRequiresCWDBinding("", "run.py", false) {
+		t.Fatal("expected PythonRequiresCWDBinding=true for script")
 	}
-	_, err = runner.Run(ctx, map[string]any{"code": "print(1)", "cwd": "."}, tcRootless)
-	if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
-		t.Fatalf("rootless explicit cwd: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, r)
-	}
-	_, err = runner.Run(ctx, map[string]any{"script": "run.py"}, tcRootless)
-	if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
-		t.Fatalf("rootless script: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", err, r)
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"detached_code", map[string]any{"code": "print(1)"}},
+		{"detached_explicit_cwd", map[string]any{"code": "print(1)", "cwd": "."}},
+		{"detached_script", map[string]any{"script": "run.py"}},
+	} {
+		_, err = runner.Run(ctx, call.args, tcDetached)
+		if r := toolrejection.AsToolReject(err); r == nil || r.Code != "CWD_OUT_OF_SCOPE" {
+			t.Fatalf("%s: err=%v (reject=%+v), want CWD_OUT_OF_SCOPE", call.name, err, r)
+		}
 	}
 }
