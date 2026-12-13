@@ -138,6 +138,22 @@ func (h *overlayRecallHarness) runWorkerCall(
 	call api.ToolCall,
 ) (api.InvocationStatus, *api.InvocationFailure, string, []tools.ToolMeta) {
 	t.Helper()
+	rec, res, offered := h.executeWorkerCall(t, sess, profileID, call)
+	_, settlement := rec.only(t)
+	var toolOutput string
+	if res != nil {
+		toolOutput = res.Content
+	}
+	return settlement.Status, settlement.Failure, toolOutput, offered
+}
+
+func (h *overlayRecallHarness) executeWorkerCall(
+	t *testing.T,
+	sess *api.Session,
+	profileID string,
+	call api.ToolCall,
+) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
+	t.Helper()
 	rec := newRecordingRecorder()
 	llmClient := &sequentialLLMClient{
 		completions: []*modelcall.Completion{
@@ -164,20 +180,19 @@ func (h *overlayRecallHarness) runWorkerCall(
 		},
 	})
 	testutil.FailErr(t, "run prompt loop", err)
-	_, settlement := rec.only(t)
 	var offered []tools.ToolMeta
-	var toolOutput string
+	var toolRes *api.ToolResult
 	if len(llmClient.requests) > 0 {
 		offered = llmClient.requests[0].Tools
 	}
 	if len(llmClient.requests) > 1 {
 		for _, m := range llmClient.requests[1].Messages {
 			if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == call.ID {
-				toolOutput = m.ToolResult.Content
+				toolRes = m.ToolResult
 			}
 		}
 	}
-	return settlement.Status, settlement.Failure, toolOutput, offered
+	return rec, toolRes, offered
 }
 
 func findOfferedTool(metas []tools.ToolMeta, name string) (tools.ToolMeta, bool) {
@@ -343,16 +358,19 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 		t.Fatalf("allowed retired.findings handler calls = %d, want %d", h.scanFindingCalls, wantDispatches)
 	}
 
-	// 4. Whole-successor denial omits recall and blocks forced record calls pre-handler.
-	stDen, failDen, _, offeredDen := h.runWorkerCall(t, sess, "legacy_recall_denied", api.ToolCall{
+	// 4. Whole-successor denial omits recall and rejects forced record calls pre-ledger.
+	recDen, resDen, offeredDen := h.executeWorkerCall(t, sess, "legacy_recall_denied", api.ToolCall{
 		ID: "call-whole-deny", Name: recall.ToolName,
 		Args: map[string]any{"record": map[string]any{"view": "retired.summary"}},
 	})
 	if _, hasRecall := findOfferedTool(offeredDen, recall.ToolName); hasRecall {
 		t.Fatal("whole-successor deny must not offer recall")
 	}
-	if stDen != api.InvocationStatusRejected || failDen == nil || failDen.Code != "TOOL_NOT_OFFERED" {
-		t.Fatalf("forced call under whole-successor deny expected rejected/TOOL_NOT_OFFERED, got status=%s fail=%+v", stDen, failDen)
+	if len(recDen.opened) != 0 {
+		t.Fatalf("whole-successor deny must reject before opening ledger receipt, opened=%d", len(recDen.opened))
+	}
+	if resDen == nil || resDen.Outcome != api.ToolResultOutcomeRejected || len(resDen.Codes) == 0 || resDen.Codes[0] != "TOOL_NOT_OFFERED" {
+		t.Fatalf("forced call under whole-successor deny expected rejected/TOOL_NOT_OFFERED, got %+v", resDen)
 	}
 	if h.scanSummaryCalls != 1 {
 		t.Fatalf("whole-successor deny must not invoke retired.summary, calls=%d", h.scanSummaryCalls)
