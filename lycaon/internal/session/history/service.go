@@ -51,6 +51,7 @@ type Service struct {
 	calibration       scopedstore.LRU[tokenCalibration]
 	synthesisAttempts scopedstore.LRU[synthesisSource]
 	cutoffs           cutoffTracker
+	continuity        continuityTracker
 	recallAvailable   func(context.Context, *api.Session) bool
 }
 
@@ -68,6 +69,7 @@ func (m *Service) ForgetSessionState(sessionID string) {
 	m.calibration.Delete(sessionID)
 	m.synthesisAttempts.Delete(sessionID)
 	m.cutoffs.sessions.Delete(sessionID)
+	m.continuity.forget(sessionID)
 	if m.Runner != nil {
 		m.Runner.attempts.forget(sessionID)
 	}

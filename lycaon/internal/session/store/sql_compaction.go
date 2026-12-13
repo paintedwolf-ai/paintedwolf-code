@@ -115,7 +115,11 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	row, err := s.core.queries.GetCompactionView(ctx, sessionID)
+	return readCompactionView(ctx, s.core.queries, sessionID)
+}
+
+func readCompactionView(ctx context.Context, queries *db.Queries, sessionID string) (*CompactionView, bool, error) {
+	row, err := queries.GetCompactionView(ctx, sessionID)
 	if db.IsNoRows(err) {
 		return nil, false, nil
 	}
@@ -149,6 +153,55 @@ func (s *sqlCompaction) GetCompactionView(ctx context.Context, sessionID string)
 		view.CreatedAt = t
 	}
 	return &view, true, nil
+}
+
+// ReadHistorySnapshot reads the transcript sequence clock, active compaction
+// view, covered-watermark validity, and canonical messages in one read
+// transaction so projection never splices two store revisions.
+func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string) (HistorySnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	tx, err := s.core.db.BeginReadTx(ctx)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.core.queries.WithTx(tx)
+	seq, err := qtx.GetSessionTranscriptSeq(ctx, sessionID)
+	if err != nil {
+		if db.IsNoRows(err) {
+			return HistorySnapshot{}, ErrSessionNotFound
+		}
+		return HistorySnapshot{}, err
+	}
+	view, ok, err := readCompactionView(ctx, qtx, sessionID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	var viewCurrent bool
+	if ok && view != nil {
+		vErr := validateCompactionSource(ctx, qtx, sessionID, *view)
+		if vErr != nil && !errors.Is(vErr, errCompactionSourceChanged) {
+			return HistorySnapshot{}, vErr
+		}
+		viewCurrent = vErr == nil
+	} else {
+		view = nil
+	}
+	canonical, err := ReadMessages(ctx, qtx, sessionID)
+	if err != nil {
+		return HistorySnapshot{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return HistorySnapshot{}, err
+	}
+	return HistorySnapshot{
+		TranscriptSeq: seq,
+		View:          view,
+		ViewCurrent:   viewCurrent,
+		Canonical:     canonical,
+	}, nil
 }
 
 // CompactionViewCurrent detects mutations at or below the view watermark.

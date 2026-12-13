@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -23,4 +24,19 @@ type CompactionView struct {
 	TokensBefore      int
 	TokensAfter       int
 	CreatedAt         time.Time
+}
+
+// HistorySnapshot captures one read-transaction snapshot of the session's
+// transcript sequence clock, active compaction view, its covered-watermark
+// validity at that sequence, and the canonical transcript rows.
+type HistorySnapshot struct {
+	TranscriptSeq int64
+	View          *CompactionView
+	ViewCurrent   bool
+	Canonical     []api.Message
+}
+
+// HistorySnapshotReader reads one consistent history snapshot for a session.
+type HistorySnapshotReader interface {
+	ReadHistorySnapshot(ctx context.Context, sessionID string) (HistorySnapshot, error)
 }

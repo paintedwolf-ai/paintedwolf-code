@@ -23,17 +23,37 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, err := m.project(ctx, sess, false)
+	rows, snap, hasSnap, err := m.projectSnapshot(ctx, sess, false)
 	if err != nil {
 		return nil, err
+	}
+	if hasSnap {
+		return m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent), nil
 	}
 	return m.ApplyView(ctx, sess, rows), nil
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
+	rows, _, _, err := m.projectSnapshot(ctx, sess, refresh)
+	return rows, err
+}
+
+func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, bool, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil, fmt.Errorf("session store and session are required")
+		return nil, store.HistorySnapshot{}, false, fmt.Errorf("session store and session are required")
 	}
+	snap, hasSnap, err := m.readHistorySnapshot(ctx, sess)
+	if err != nil {
+		return nil, store.HistorySnapshot{}, false, err
+	}
+	if hasSnap {
+		return m.projectFromConsistentSnapshot(ctx, sess, snap, refresh)
+	}
+	rows, err := m.projectFallbackRevalidated(ctx, sess, refresh)
+	return rows, store.HistorySnapshot{}, false, err
+}
+
+func (m *Service) projectFallbackRevalidated(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, err
@@ -59,7 +79,23 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 	} else if ok {
 		return restored, nil
 	}
-	return m.loadViewHistory(ctx, sess, view, cfg, refresh)
+	rows, err := m.loadViewHistory(ctx, sess, view, cfg, refresh)
+	if err != nil {
+		return nil, err
+	}
+	// Bounded revalidation: if a concurrent edit invalidated the view while
+	// reading the tail, fall back immediately to canonical history.
+	stillCurrent, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
+	if err != nil {
+		return nil, err
+	}
+	if !stillCurrent {
+		if refresh {
+			m.Schedule(ctx, sess)
+		}
+		return m.loadBoundedCanonicalPromptHistory(ctx, sess, refresh)
+	}
+	return rows, nil
 }
 
 // loadViewHistory reads the canonical rows a valid view does not replace, plus
@@ -163,6 +199,13 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	}
 	current, currentErr := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, view.CoveredThroughOrd, view.CoveredThroughID, view.SourceSeq)
 	if currentErr != nil || !current {
+		return history
+	}
+	return m.applyViewWithSnapshot(ctx, sess, history, view, true)
+}
+
+func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent bool) []api.Message {
+	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
 		return history
 	}
 	sess.CompactionGeneration = view.Generation
