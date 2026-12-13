@@ -1575,3 +1575,79 @@ func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
 		}
 	})
 }
+
+type fallbackCompactionOnly struct {
+	Compaction
+}
+
+func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
+	ctx := t.Context()
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
+
+	for _, mode := range []string{"snapshot", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, st := newCompactionManager(t, tightCfg)
+			if mode == "fallback" {
+				// Hide HistorySnapshotReader so projection runs loadBoundedCanonicalPromptHistory.
+				svc.compactionStore = fallbackCompactionOnly{Compaction: st.Compaction}
+			}
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			block := strings.Repeat("detail ", 35)
+			seed := make([]api.Message, 0, 30)
+			seed = append(seed, api.Message{
+				ID:      "opener-intent",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "primary user intent at ord 1",
+			})
+			for i := 2; i <= 30; i++ {
+				seed = append(seed, api.Message{
+					ID:      fmt.Sprintf("obs-%d", i),
+					Role:    api.MessageRoleAssistant,
+					Content: fmt.Sprintf("observation %d %s", i, block),
+				})
+			}
+			appendAndReload(t, st, sess.ID, seed...)
+
+			checkOrder := func(rows []api.Message, label string) int64 {
+				t.Helper()
+				if len(rows) < 3 {
+					t.Fatalf("%s: expected opener, notice, and tail, got %d rows", label, len(rows))
+				}
+				if rows[0].ID != "opener-intent" || rows[0].Ord != 1 {
+					t.Fatalf("%s: expected opener-intent at index 0, got %+v", label, rows[0])
+				}
+				if rows[1].ID != historyCoverageNoticeID {
+					t.Fatalf("%s: expected %s at index 1 after opener, got %+v", label, historyCoverageNoticeID, rows[1])
+				}
+				firstTailOrd := rows[2].Ord
+				from, through, ok := parseOmissionSignal(rows[1].HostSignalID)
+				if !ok || from != 1 || through != firstTailOrd-1 {
+					t.Fatalf("%s: omission signal (%q) = (%d..%d, ok=%v), want 1..%d",
+						label, rows[1].HostSignalID, from, through, ok, firstTailOrd-1)
+				}
+				return firstTailOrd
+			}
+
+			proj1, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "initial project", err)
+			firstTail1 := checkOrder(proj1, "initial")
+
+			// Warm append must never flip opener-intent and host-history-coverage.
+			testutil.FailErr(t, "warm append", st.Transcript.AppendMessages(ctx, sess.ID,
+				api.Message{ID: "obs-31", Role: api.MessageRoleAssistant, Content: "warm follow-up"},
+			))
+			proj2, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "post-append project", err)
+			firstTail2 := checkOrder(proj2, "post-append")
+			if firstTail2 < firstTail1 {
+				t.Fatalf("tail start regressed from %d to %d", firstTail1, firstTail2)
+			}
+		})
+	}
+}
