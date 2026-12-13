@@ -67,7 +67,7 @@ Command vocabulary, operation names, limit identifiers and refusal codes are `ag
 - `paintedwolf.python_outside_attempts` (`int`): saturating 32-bit positive count of refused outside-path operations across all Python runs in the tool call (ceiling `2,147,483,647`).
 - `paintedwolf.python_outside_paths_display` (`string`): screened, quoted, control-escaped display of up to 8 distinct first-seen refused paths, truncated on valid UTF-8 boundaries with an omission marker within 128 UTF-8 bytes.
 - `paintedwolf.python_folders_display` (`string`): usable document folder variables for the invocation with the active folder first, within 80 UTF-8 bytes including any omission marker, or `"its mounted folders"` when none apply.
-- `paintedwolf.python_outside_read_route` (`string`): recovery route enum (`"command"` when `command` with native `cat` is offered, `"read"` when `read` is offered, otherwise `"attach"`).
+- `paintedwolf.python_outside_read_route` (`string`): recovery route enum (`"command"` when `command` with native `cat` is offered, `"read"` when `read` is offered, otherwise `"attach"`). OAR projection derives the read-only copy flags `paintedwolf.python_outside_route_command` and `paintedwolf.python_outside_route_read` (`bool`) strictly from this value.
 
 ## Layered worker workspaces, checkpoints, and retention
 

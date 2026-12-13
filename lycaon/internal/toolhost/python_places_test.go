@@ -68,14 +68,14 @@ func TestDirectAndManagedPythonOutsidePathsReachInvocationFacts(t *testing.T) {
 	baseTC := func(out *tools.ToolInvocationOut) tools.ToolContext {
 		return tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess-toolhost-outside", ProjectID: "proj-1", ToolCallID: "call-1"},
-			Source: tools.SourceAccess{
+			Source: tools.InvocationSource{
 				ActiveRootID: "r-api",
 				Roots: []projectroot.RootRef{
 					{ID: "r-repo", Label: "repo", Variable: "repo", Path: repoDir},
 					{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
 				},
 			},
-			Host:    tools.HostResources{SessionScratchDir: scratchDir},
+			Host:    tools.InvocationHost{SessionScratchDir: scratchDir},
 			Effects: tools.InvocationEffects{Out: out},
 		}
 	}

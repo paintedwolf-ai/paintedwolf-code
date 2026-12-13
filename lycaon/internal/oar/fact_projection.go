@@ -67,6 +67,13 @@ func activation(gc *GuardContext) map[string]any {
 		oarcopy.PublishInvocationRecovery(out, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
 		narrowCapabilityRecoveryByProjectedSchema(out, gc.Reach, gc.Invocation.Tool)
 		oarcopy.PublishDiagnosticKnowledge(out, gc.ObservationData)
+		if route, ok := out["paintedwolf.python_outside_read_route"].(string); ok && route != "" {
+			out["paintedwolf.python_outside_route_command"] = route == "command"
+			out["paintedwolf.python_outside_route_read"] = route == "read"
+		} else {
+			delete(out, "paintedwolf.python_outside_route_command")
+			delete(out, "paintedwolf.python_outside_route_read")
+		}
 		// A sandbox refusal names its sockets outside the observation data.
 		if len(gc.Refusals.RefusedSocketPaths) > 0 {
 			oarcopy.PublishSocketReferences(out, gc.Refusals.RefusedSocketPaths)
