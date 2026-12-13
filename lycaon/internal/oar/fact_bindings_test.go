@@ -93,6 +93,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	}
 
 	t.Run("closed_contract_accepts_complete_custom_environment", func(t *testing.T) {
+		t.Parallel()
 		bindings, err := AssembleBindings(env, completeCustomBindings(env), AssemblyOptions{RequireComplete: true})
 		if err != nil {
 			t.Fatalf("complete custom binding assembly failed: %v", err)
@@ -104,6 +105,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	})
 
 	t.Run("rejects_missing_fact_in_closed_mode", func(t *testing.T) {
+		t.Parallel()
 		regs := completeCustomBindings(env)
 		filtered := make([]BindingRegistration, 0, len(regs)-1)
 		for _, r := range regs {
@@ -118,6 +120,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	})
 
 	t.Run("rejects_missing_function_in_closed_mode", func(t *testing.T) {
+		t.Parallel()
 		regs := completeCustomBindings(env)
 		filtered := make([]BindingRegistration, 0, len(regs)-1)
 		for _, r := range regs {
@@ -132,6 +135,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	})
 
 	t.Run("rejects_uncovered_applicable_anchor", func(t *testing.T) {
+		t.Parallel()
 		regs := completeCustomBindings(env)
 		for i := range regs {
 			if regs[i].Name == "acme.note" {
@@ -145,6 +149,7 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 	})
 
 	t.Run("rejects_uncovered_session_role", func(t *testing.T) {
+		t.Parallel()
 		regs := completeCustomBindings(env)
 		for i := range regs {
 			if regs[i].Name == "acme.note" {
@@ -170,6 +175,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 	}
 
 	t.Run("rejects_duplicate_and_overlapping_bindings", func(t *testing.T) {
+		t.Parallel()
 		key := NewFactKey[string]("acme.note", oarcore.TypeString)
 		regA := ScalarBinding(key, FactSource{Symbol: "acme.a", Kind: SourceTypedEvent},
 			FactApplicability{Anchors: []string{"acme.pre", "acme.post"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative)
@@ -182,6 +188,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 	})
 
 	t.Run("accepts_disjoint_event_kinds_for_same_fact_and_anchor", func(t *testing.T) {
+		t.Parallel()
 		key := NewFactKey[string]("acme.note", oarcore.TypeString)
 		regA := ScalarBinding(key, FactSource{Symbol: "acme.eventA", Kind: SourceTypedEvent},
 			FactApplicability{Anchors: []string{"acme.rejected"}, EventKinds: []string{"ev_a"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative)
@@ -216,6 +223,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 	})
 
 	t.Run("rejects_extra_undeclared_fact_and_anchor", func(t *testing.T) {
+		t.Parallel()
 		extraKey := NewFactKey[string]("acme.undeclared", oarcore.TypeString)
 		_, err := AssembleBindings(env, []BindingRegistration{
 			ScalarBinding(extraKey, FactSource{Symbol: "acme.extra", Kind: SourceTypedEvent},
@@ -236,6 +244,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 	})
 
 	t.Run("rejects_type_and_signature_mismatches", func(t *testing.T) {
+		t.Parallel()
 		wrongTypeKey := NewFactKey[int]("acme.note", oarcore.TypeInt)
 		_, err := AssembleBindings(env, []BindingRegistration{
 			ScalarBinding(wrongTypeKey, FactSource{Symbol: "acme.bad_type", Kind: SourceTypedEvent},
@@ -425,6 +434,7 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 	}
 	for _, tc := range omissions {
 		t.Run("omitted_"+tc.domain, func(t *testing.T) {
+			t.Parallel()
 			pruned := make([]BindingRegistration, 0, len(fullRegs)-1)
 			for _, r := range fullRegs {
 				if r.Name != tc.name {

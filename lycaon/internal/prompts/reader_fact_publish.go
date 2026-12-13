@@ -58,6 +58,7 @@ func publishAllReaderFamilies(
 	webSearch bool,
 	offeredSet, rawCanRequest, reachHeld map[string]bool,
 ) error {
+	pub.allowOfferedTools(offeredSet)
 	profileHasPub, err := pub.ForSource(readerSourceProfileHas)
 	if err != nil {
 		return err
@@ -125,9 +126,6 @@ func publishProfileHasFamily(
 			continue
 		}
 		if _, isScalar := declaredReaderFactScalars["profile_has_"+name]; isScalar {
-			continue
-		}
-		if !vocab.Tools[name] {
 			continue
 		}
 		offered := true
