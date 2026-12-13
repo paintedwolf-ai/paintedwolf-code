@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -320,22 +321,51 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 		sc.workersInFlight, sc.resultsPending, sc.directReturns)
 
 	if livePython {
-		assertBR09LivePythonOnCoordinatingSurface(t, rt, sc.id, wsDir, baseTC, receipt)
+		assertBR09LivePythonOnCoordinatingSurface(t, rt, sc, wsDir, baseTC, receipt)
 	}
+}
+
+func assertBR09TypedCommandRefusal(t *testing.T, label string, sc br09PythonSurfaceCase, raw string, err error) string {
+	t.Helper()
+	var reject *toolrejection.ToolReject
+	if errors.As(err, &reject) {
+		if reject.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			t.Fatalf("%s %s reject.Code = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", sc.id, label, reject.Code)
+		}
+		if reject.Data["turn_surface"] != sc.id ||
+			reject.Data["workers_in_flight"] != sc.workersInFlight ||
+			reject.Data["results_pending"] != sc.resultsPending ||
+			reject.Data["direct_work_returns"] != sc.directReturns {
+			t.Fatalf("%s %s reject.Data = %+v, want surface=%q workers=%d results=%d direct=%v",
+				sc.id, label, reject.Data, sc.id, sc.workersInFlight, sc.resultsPending, sc.directReturns)
+		}
+		return reject.Code
+	}
+	if err == nil && strings.TrimSpace(raw) != "" {
+		var outcome command.ProgramOutcome
+		if decodeErr := json.Unmarshal([]byte(raw), &outcome); decodeErr == nil && outcome.ProgramStopCode == "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			return outcome.ProgramStopCode
+		}
+	}
+	t.Fatalf("%s %s expected typed COORDINATOR_ORCHESTRATE_WRITE_DENIED refusal, got raw=%q err=%T (%v)", sc.id, label, raw, err, err)
+	return ""
 }
 
 func assertBR09LivePythonOnCoordinatingSurface(
 	t *testing.T,
 	rt *Runtime,
-	surfaceID, wsDir string,
+	sc br09PythonSurfaceCase,
+	wsDir string,
 	baseTC tools.ToolContext,
 	receipt *strings.Builder,
 ) {
 	t.Helper()
 	ctx := t.Context()
+	surfaceID := sc.id
 
 	// 1. Read-only bundled python stage admitted through full Executor.Invoke boundary.
 	readTC := baseTC
+	readTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-read"
 	readTC.Effects.Out = &tools.ToolInvocationOut{}
 	rawRead, err := rt.Executor.Invoke(ctx, "command", map[string]any{
 		"command":        `python3 -c 'with open("input.txt") as f: print(f.read().strip())'`,
@@ -351,34 +381,26 @@ func assertBR09LivePythonOnCoordinatingSurface(
 
 	// 2. Mutating bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	mutTC := baseTC
+	mutTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-mut"
 	mutTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, mutErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+	mutRaw, mutErr := rt.Executor.Invoke(ctx, "command", map[string]any{
 		"command":        `python3 -c 'open("blocked.txt", "w").write("should-not-write")'`,
 		"python_runtime": "bundled",
 	}, mutTC)
-	if mutErr == nil {
-		t.Fatalf("%s mutating python must be refused", surfaceID)
-	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("%s blocked.txt must not exist after refusal, statErr=%v", surfaceID, statErr)
 	}
-	if !strings.Contains(mutErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
-		t.Fatalf("%s mutating python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, mutErr.Error())
-	}
-	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(mutErr.Error()))
+	mutCode := assertBR09TypedCommandRefusal(t, "mutating python", sc, mutRaw, mutErr)
+	fmt.Fprintf(receipt, "### Mutating python (refused)\n\n```text\ncode=%s blocked.txt=absent\n```\n\n", mutCode)
 
 	// 3. Network-egress bundled python stage refused with COORDINATOR_ORCHESTRATE_WRITE_DENIED + live facts.
 	egressTC := baseTC
+	egressTC.Identity.ToolCallID = baseTC.Identity.ToolCallID + "-egress"
 	egressTC.Effects.Out = &tools.ToolInvocationOut{}
-	_, egressErr := rt.Executor.Invoke(ctx, "command", map[string]any{
+	egressRaw, egressErr := rt.Executor.Invoke(ctx, "command", map[string]any{
 		"command":        `python3 -c 'import requests; requests.get("https://example.invalid/")'`,
 		"python_runtime": "bundled",
 	}, egressTC)
-	if egressErr == nil {
-		t.Fatalf("%s egress python must be refused", surfaceID)
-	}
-	if !strings.Contains(egressErr.Error(), "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
-		t.Fatalf("%s egress python error = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surfaceID, egressErr.Error())
-	}
-	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\n%s\n```\n\n", strings.TrimSpace(egressErr.Error()))
+	egressCode := assertBR09TypedCommandRefusal(t, "egress python", sc, egressRaw, egressErr)
+	fmt.Fprintf(receipt, "### Network-egress python (refused)\n\n```text\ncode=%s\n```\n\n", egressCode)
 }
