@@ -80,6 +80,12 @@ func TestWH07IndependentRunSpendAndDurableWorkerReceipts(t *testing.T) {
 	if err != nil || st.SpentUSD != 0 || st.CeilingUSD != 2 || st.Reached {
 		t.Fatalf("second run %+v: %+v, %v", second, st, err)
 	}
+	if err := tracker.BeginCall(cost.WithRequiredLedger(ctx, second.RunID), call("parent", 1)); !errors.Is(err, cost.ErrWatchAccounting) {
+		t.Fatalf("previous run receipt reused: %v", err)
+	}
+	if err := tracker.BeginCall(cost.WithRequiredLedger(ctx, run.RunID), call("late", 1)); !errors.Is(err, cost.ErrWatchAccounting) {
+		t.Fatalf("late call rebound to the current run: %v", err)
+	}
 	limits.limit = 7
 	if err := guard.Check(ctx, root.ID, root); !errors.Is(err, spendguard.ErrCeiling) {
 		t.Fatalf("stricter cumulative session limit not enforced: %v", err)
