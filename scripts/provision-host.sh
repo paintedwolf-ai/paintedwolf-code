@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 # Prepare a fresh macOS Apple Silicon host for ./task development runs.
 #
-# Operator prerequisites: GitHub SSH access, passwordless sudo, and gh
-# authentication (gh auth login). Everything else is handled here.
+# Requires Xcode and passwordless sudo for Homebrew. Only cloning requires gh login.
 #
 # Idempotent: safe to rerun; each step skips work that is already done.
 # Overrides: REPO_SLUG (default paintedwolf-ai/paintedwolf-code) and
 # REPO_DIR (default ~/git/github/paintedwolf-code).
 set -euo pipefail
+
+runner=false
+if [[ $# == 1 && "$1" == --runner ]]; then
+	runner=true
+elif [[ $# != 0 ]]; then
+	echo "usage: scripts/provision-host.sh [--runner]" >&2
+	exit 2
+fi
 
 REPO_SLUG="${REPO_SLUG:-paintedwolf-ai/paintedwolf-code}"
 REPO_DIR="${REPO_DIR:-${HOME}/git/github/paintedwolf-code}"
@@ -26,7 +33,8 @@ else
 		exit 1
 	fi
 	echo "==> Installing Homebrew"
-	/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+	installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+	NONINTERACTIVE=1 /bin/bash -c "$installer"
 fi
 
 eval "$(/opt/homebrew/bin/brew shellenv zsh)"
@@ -45,6 +53,9 @@ grep -qxF "${brew_line}" "${zshenv}" || printf '%s\n' "${brew_line}" >> "${zshen
 grep -qxF "${rustup_line}" "${zshenv}" || printf '%s\n' "${rustup_line}" >> "${zshenv}"
 
 formulae=(go node bun rustup direnv python gh cmake)
+if "$runner"; then
+	formulae+=(coreutils findutils gnu-sed gnupg minisign ripgrep shellcheck tmux uv lld docker colima postgresql@17 ollama)
+fi
 missing=()
 for formula in "${formulae[@]}"; do
 	brew list --formula "${formula}" >/dev/null 2>&1 || missing+=("${formula}")
@@ -56,44 +67,21 @@ else
 	echo "==> Homebrew formulae already installed"
 fi
 
-# -version also fails when Xcode is absent or its license is unaccepted.
-if xcodebuild -version >/dev/null 2>&1; then
-	if xcrun -f metal >/dev/null 2>&1; then
-		echo "==> Metal toolchain already installed"
-	else
-		echo "==> Downloading the Xcode Metal toolchain (needed by the decide build)"
-		xcodebuild -downloadComponent MetalToolchain
-	fi
-else
-	echo "==> xcodebuild unavailable; skipping the Metal toolchain (install Xcode, then re-run this script)"
+# xcrun -f finds the Xcode shim even without the Metal component.
+xcodebuild -version
+if ! xcrun metal --version >/dev/null 2>&1; then
+	echo "==> Downloading the Xcode Metal toolchain"
+	xcodebuild -downloadComponent MetalToolchain
+	xcrun metal --version
 fi
 
-echo "==> Preparing GitHub access"
-mkdir -p "${HOME}/.ssh"
-chmod 700 "${HOME}/.ssh"
-touch "${HOME}/.ssh/known_hosts"
-if ! ssh-keygen -F github.com -f "${HOME}/.ssh/known_hosts" >/dev/null 2>&1; then
-	ssh-keyscan -t ed25519 github.com >> "${HOME}/.ssh/known_hosts" || {
-		echo "error: could not record github.com's host key; check network access" >&2
-		exit 1
-	}
-fi
-if ! gh auth status >/dev/null 2>&1; then
-	echo "error: gh is not authenticated — run: gh auth login, then re-run this script" >&2
-	exit 1
-fi
-# GitHub's sshd exits 1 on successful `ssh -T` authentication; 255 means the
-# SSH key prerequisite is missing.
-ssh_rc=0
-# -n keeps the probe from consuming the script's own stdin under `bash -s`.
-ssh -n -o BatchMode=yes -o ConnectTimeout=10 -T git@github.com >/dev/null 2>&1 || ssh_rc=$?
-if [[ "${ssh_rc}" != 0 && "${ssh_rc}" != 1 ]]; then
-	echo "error: SSH authentication to github.com failed — set up GitHub SSH access, then re-run this script" >&2
-	exit 1
-fi
 if [[ -d "${REPO_DIR}" ]]; then
 	echo "==> Repository already present at ${REPO_DIR}"
 else
+	gh auth status >/dev/null 2>&1 || {
+		echo "error: run gh auth login before cloning" >&2
+		exit 1
+	}
 	echo "==> Cloning ${REPO_SLUG} into ${REPO_DIR}"
 	gh repo clone "${REPO_SLUG}" "${REPO_DIR}" || {
 		echo "error: cloning ${REPO_SLUG} failed — check GitHub SSH access and gh authentication, then re-run this script" >&2
@@ -106,21 +94,44 @@ if [[ -z "${channel}" ]]; then
 	echo "error: could not parse channel from ${REPO_DIR}/rust-toolchain.toml" >&2
 	exit 1
 fi
-if rustup toolchain list | grep -q "^${channel}"; then
+if rustup toolchain list | grep -qF "${channel}-"; then
 	echo "==> Rust ${channel} already installed"
 else
 	echo "==> Installing Rust ${channel}"
 	rustup toolchain install "${channel}" --profile minimal
 fi
 
-# setup-dev's golangci bootstrap validates workflows through the Python tools,
-# which only the --ci-inputs provision prepares; plain setup-dev fails on a
-# fresh machine until that provision has run.
+cd "${REPO_DIR}"
+if "$runner"; then
+	# An existing release may be in use by another checkout.
+	heads="$(python3 scripts/artifact_paths.py bin "$PWD")/decide-heads"
+	source_heads="${BIALY_HEADS_DIR:-$heads}"
+	destination="$heads"
+	if [[ -e "$heads" ]]; then
+		source_heads="$heads"
+		destination="$(python3 scripts/artifact_paths.py artifacts "$PWD")/verified-heads"
+	fi
+	python3 scripts/stage-decide-heads.py \
+		--manifest lycaon/config/packs/painted-wolf/platform/host/decision-release.json \
+		--source "$source_heads" --destination "$destination"
+	export BIALY_HEADS_DIR="$heads"
+	./task setup-dev -- --ci-inputs analysis
+fi
 echo "==> Preparing pinned verification inputs"
-(cd "${REPO_DIR}" && ./task setup-dev -- --ci-inputs)
+./task setup-dev -- --ci-inputs
 
 echo "==> Running setup-dev"
-(cd "${REPO_DIR}" && ./task setup-dev)
+./task setup-dev
+
+if "$runner"; then
+	# setup-dev permits these components to fail on offline developer machines.
+	test -x lycaon-den/src-tauri/engine-root/gitengine/bin/git
+	LYCAON_DEV=1 "$(python3 scripts/artifact_paths.py build "$PWD")/lycaon-dev" browser ensure
+	(cd lycaon-den && ./node_modules/.bin/playwright install chromium webkit)
+	./task test:digest -- ./internal/sourceblob
+	./task test:runner -- -k test_shell_resources_execution
+	./task test:status
+fi
 
 echo ""
 echo "Host provisioning complete."
