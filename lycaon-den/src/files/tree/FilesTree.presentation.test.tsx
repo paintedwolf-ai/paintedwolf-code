@@ -389,7 +389,12 @@ it("mounts row affordances only while a row is hovered or focused", async () => 
   fireEvent.mouseOver(fileRow);
   flush();
   expect(assertNamedControl(fileRow.querySelector<HTMLButtonElement>('[data-testid="files-tree-more-actions"]')!, "button")).toBeTruthy();
+  const action = screen.getByTestId("files-tree-more-actions");
+  fireEvent.focusIn(file);
   fireEvent.mouseOut(fileRow, { relatedTarget: document.body });
+  flush();
+  expect(screen.getByTestId("files-tree-more-actions")).toBe(action);
+  fireEvent.focusOut(file, { relatedTarget: document.body });
   flush();
   expect(screen.queryByTestId("files-tree-more-actions")).toBeNull();
   const dirRow = button("src").closest<HTMLElement>("[data-files-ctx='tree-row']")!;
@@ -399,7 +404,11 @@ it("mounts row affordances only while a row is hovered or focused", async () => 
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeTruthy();
   expect(dirRow.querySelector('[data-testid="files-tree-new-folder"]')).toBeTruthy();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeTruthy();
+  fireEvent.mouseOver(dirRow);
   fireEvent.focusOut(button("src"), { relatedTarget: button("README.md") });
+  flush();
+  expect(dirRow.querySelector(".den-files-tree__more")).toBeTruthy();
+  fireEvent.mouseOut(dirRow, { relatedTarget: document.body });
   flush();
   expect(dirRow.querySelector('[data-testid="files-tree-new-file"]')).toBeNull();
   expect(dirRow.querySelector(".den-files-tree__more")).toBeNull();

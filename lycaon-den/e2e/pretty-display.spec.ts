@@ -21,6 +21,13 @@ type Probe = { content: Locator; scroller: Locator };
 
 type Source = number | { name: string; text: string; alongside?: Record<string, string> };
 
+async function editableContent(page: Page) {
+  await page.locator('.den-files-editor__status[data-editor-identity="editing"]').waitFor({ state: "visible" });
+  const content = page.getByTestId("files-editor-host").locator(".cm-content");
+  await expect(content).toBeEditable();
+  return content;
+}
+
 async function openPretty(page: Page, request: Parameters<typeof openProjectFilesFixture>[1], source: Source): Promise<Probe> {
   const { name, text, alongside = {} } = typeof source === "number" ? { name: `one-line-${source}.json`, text: oneLineJson(source) } : source;
   const { project } = await openProjectFilesFixture(page, request, {
@@ -33,8 +40,7 @@ async function openPretty(page: Page, request: Parameters<typeof openProjectFile
   });
   await page.getByTestId("files-tree-file").filter({ hasText: name }).click();
   const host = page.getByTestId("files-editor-host");
-  const content = host.locator(".cm-content");
-  await expect(content).toBeEditable();
+  const content = await editableContent(page);
   await page.evaluate(async (projectId) => {
     const host = await import(/* @vite-ignore */ String("/src/files/editor/files-editor-host.ts")) as typeof import("../src/files/editor/files-editor-host.ts");
     const buffers = await import(/* @vite-ignore */ String("/src/files/documents/files-buffer-state.ts")) as typeof import("../src/files/documents/files-buffer-state.ts");
@@ -531,7 +537,7 @@ modelIndependentWebE2e("stays in Pretty and wraps a file it cannot lay out", asy
   });
   await page.getByTestId("files-tree-file").filter({ hasText: "serve.sh" }).click();
   const host = page.getByTestId("files-editor-host");
-  await expect(host.locator(".cm-content")).toBeEditable();
+  await editableContent(page);
   const status = page.locator(".den-files-editor__status").filter({ visible: true });
   const before = await status.innerText();
   await page.getByTestId("files-editor-layout-pretty").click();
