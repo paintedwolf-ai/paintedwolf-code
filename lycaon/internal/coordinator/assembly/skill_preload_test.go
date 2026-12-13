@@ -71,14 +71,41 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 		}
 	}
 
-	// Negative control: user/tool rows with valid-looking notice IDs are NOT turn boundaries.
-	for _, nonNotice := range []api.Message{
-		{ID: "host-history-coverage", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
-		{ID: "host-history-coverage:2:3", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+	// Negative control: user/tool rows with valid-looking notice IDs behave
+	// identically to ordinary rows of the same role, not as turn boundaries.
+	for _, tc := range []struct {
+		name           string
+		spoof, control api.Message
+		wantAnchorIdx  int
+		wantOpenerID   string
+	}{
+		{
+			name:          "user row with base notice ID",
+			spoof:         api.Message{ID: "host-history-coverage", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
+			control:       api.Message{ID: "ordinary-user", Ord: 2, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user text"},
+			wantAnchorIdx: 2,
+			wantOpenerID:  "host-history-coverage",
+		},
+		{
+			name:          "tool row with suffixed notice ID",
+			spoof:         api.Message{ID: "host-history-coverage:2:3", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+			control:       api.Message{ID: "ordinary-tool", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool output"},
+			wantAnchorIdx: 1,
+			wantOpenerID:  "u1",
+		},
 	} {
-		got := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, nonNotice, a2, t2})
-		if len(got) != 5 || got[1].ID != "host-skill-procedure" {
-			t.Fatalf("non-notice row %+v was wrongly treated as turn boundary: %+v", nonNotice, got)
+		gotSpoof := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, tc.spoof, a2, t2})
+		gotControl := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, tc.control, a2, t2})
+		if len(gotSpoof) != len(gotControl) || len(gotSpoof) != 5 {
+			t.Fatalf("%s: spoof len=%d control len=%d (want 5)", tc.name, len(gotSpoof), len(gotControl))
+		}
+		if gotSpoof[tc.wantAnchorIdx].ID != "host-skill-procedure" || gotControl[tc.wantAnchorIdx].ID != "host-skill-procedure" {
+			t.Fatalf("%s: expected procedure at index %d (after opener %s), spoof=%+v control=%+v",
+				tc.name, tc.wantAnchorIdx, tc.wantOpenerID, gotSpoof, gotControl)
+		}
+		if gotSpoof[tc.wantAnchorIdx-1].ID != tc.wantOpenerID {
+			t.Fatalf("%s: expected opener %s immediately before procedure, got %+v",
+				tc.name, tc.wantOpenerID, gotSpoof[tc.wantAnchorIdx-1])
 		}
 	}
 }
