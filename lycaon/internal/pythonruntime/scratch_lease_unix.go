@@ -67,27 +67,40 @@ func createLeasedScratchDir(scratchRoot string, entropy Entropy) (*scratchLease,
 	}
 	defer unlockScratchParent(parentLock)
 
-	invScratch, err := createFixedWidthScratchDir(scratchRoot, entropy)
+	seed, err := scratchDirSeed(entropy)
 	if err != nil {
-		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		return nil, fmt.Errorf("seed per-invocation scratch dir: %w", err)
 	}
-	leasePath := invScratch + scratchLeaseSuffix
-	lf, err := os.OpenFile(leasePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
-	if err != nil {
-		_ = os.RemoveAll(invScratch)
-		return nil, fmt.Errorf("create sibling scratch lease: %w", err)
+	for attempt := uint64(0); attempt < maxScratchDirAttempts; attempt++ {
+		invScratch := scratchCandidatePath(scratchRoot, seed, attempt)
+		if err := os.Mkdir(invScratch, 0o700); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		}
+		leasePath := invScratch + scratchLeaseSuffix
+		lf, err := os.OpenFile(leasePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+		if err != nil {
+			_ = os.Remove(invScratch)
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return nil, fmt.Errorf("create sibling scratch lease: %w", err)
+		}
+		if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = lf.Close()
+			_ = os.Remove(leasePath)
+			_ = os.RemoveAll(invScratch)
+			return nil, fmt.Errorf("lock sibling scratch lease: %w", err)
+		}
+		return &scratchLease{
+			dirPath:   invScratch,
+			leasePath: leasePath,
+			file:      lf,
+		}, nil
 	}
-	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lf.Close()
-		_ = os.Remove(leasePath)
-		_ = os.RemoveAll(invScratch)
-		return nil, fmt.Errorf("lock sibling scratch lease: %w", err)
-	}
-	return &scratchLease{
-		dirPath:   invScratch,
-		leasePath: leasePath,
-		file:      lf,
-	}, nil
+	return nil, fmt.Errorf("create per-invocation scratch dir: exhausted candidates in %s", scratchRoot)
 }
 
 func (l *scratchLease) Dir() string {

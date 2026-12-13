@@ -2,6 +2,7 @@ package pythonruntime
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -387,4 +388,86 @@ func TestSharedAccountingSpansMultiRootMountsForBudgetAndUnclosedWriters(t *test
 		}
 		_ = fb.Close()
 	})
+}
+
+type countingDeterministicEntropy struct {
+	reads int
+}
+
+func (e *countingDeterministicEntropy) Reader() io.Reader {
+	e.reads++
+	return zeroReader{}
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestDeterministicScratchCollisionsIsolationAndDisposal(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	ent := &countingDeterministicEntropy{}
+
+	// 1. Seed a lease-only orphan at slot 0 (no directory, only sibling .lease file).
+	slot0 := scratchCandidatePath(root, 0, 0)
+	orphanLease := slot0 + scratchLeaseSuffix
+	if err := os.WriteFile(orphanLease, []byte("orphan-sentinel"), 0o600); err != nil {
+		t.Fatalf("seed orphan lease: %v", err)
+	}
+
+	// Allocator skips slot 0 without touching the orphan lease, removes the empty
+	// directory it tried at slot 0, and lands cleanly on slot 1.
+	lease1, err := createLeasedScratchDir(root, ent)
+	if err != nil {
+		t.Fatalf("createLeasedScratchDir (slot 1): %v", err)
+	}
+	if lease1.Dir() != scratchCandidatePath(root, 0, 1) {
+		t.Fatalf("lease1.Dir() = %q, want slot 1", lease1.Dir())
+	}
+	if _, statErr := os.Stat(slot0); !os.IsNotExist(statErr) {
+		t.Fatalf("expected failed slot 0 dir to be removed, stat err=%v", statErr)
+	}
+	gotOrphan, err := os.ReadFile(orphanLease)
+	if err != nil || string(gotOrphan) != "orphan-sentinel" {
+		t.Fatalf("orphan lease altered: %q, %v", string(gotOrphan), err)
+	}
+
+	// 2. Occupied directory collision: concurrent deterministic allocation lands on slot 2.
+	lease2, err := createLeasedScratchDir(root, ent)
+	if err != nil {
+		t.Fatalf("createLeasedScratchDir (slot 2): %v", err)
+	}
+	if lease2.Dir() != scratchCandidatePath(root, 0, 2) {
+		t.Fatalf("lease2.Dir() = %q, want slot 2", lease2.Dir())
+	}
+
+	// Isolation: files in lease1 and lease2 are independent.
+	if err := os.WriteFile(filepath.Join(lease1.Dir(), "marker.txt"), []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lease2.Dir(), "marker.txt"), []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Independent disposal: releasing lease1 leaves lease2 and orphan lease intact.
+	lease1.Release()
+	if _, statErr := os.Stat(lease1.Dir()); !os.IsNotExist(statErr) {
+		t.Fatalf("lease1 dir still exists after Release: %v", statErr)
+	}
+	got2, err := os.ReadFile(filepath.Join(lease2.Dir(), "marker.txt"))
+	if err != nil || string(got2) != "two" {
+		t.Fatalf("lease2 affected by lease1 Release: %q, %v", string(got2), err)
+	}
+	lease2.Release()
+	if _, statErr := os.Stat(lease2.Dir()); !os.IsNotExist(statErr) {
+		t.Fatalf("lease2 dir still exists after Release: %v", statErr)
+	}
+
+	// No guest WASI random_get bytes were consumed by scratch naming.
+	if ent.reads != 0 {
+		t.Fatalf("deterministic scratch naming consumed %d Entropy.Reader() calls, want 0", ent.reads)
+	}
 }
