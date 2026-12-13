@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -33,8 +32,8 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 		mutatedMsgs[3].Content = "jobs v2"
 		mutatedMsgs[4].Content = "turn v2"
 
-		baseProv := assembly.BuildPromptProvenance(baseMsgs, nil, "s1", "coord", "rev1")
-		mutProv := assembly.BuildPromptProvenance(mutatedMsgs, nil, "s1", "coord", "rev2")
+		baseProv := modelcall.BuildPromptProvenance(baseMsgs, nil, "s1", "coord", "rev1")
+		mutProv := modelcall.BuildPromptProvenance(mutatedMsgs, nil, "s1", "coord", "rev2")
 		exercised := map[string]bool{
 			"standing:system_prompt":   true,
 			"tail:command_jobs_inject": true,
@@ -48,7 +47,7 @@ func TestDynamicRegistryDiscoveryAndEmissionCoverage(t *testing.T) {
 			Role:    api.MessageRoleSystem,
 			Content: "unclassified dynamic block",
 		})
-		undeclaredProv := assembly.BuildPromptProvenance(undeclaredMsgs, nil, "s1", "coord", "rev3")
+		undeclaredProv := modelcall.BuildPromptProvenance(undeclaredMsgs, nil, "s1", "coord", "rev3")
 		err := VerifyEmittedAssemblySources(baseProv, undeclaredProv, exercised)
 		if err == nil || !strings.Contains(err.Error(), "tail:sneaky_unclassified_tail") {
 			t.Fatalf("undeclared emission must fail by name, got: %v", err)

@@ -98,3 +98,89 @@ func TestAllowanceMatrixCompletenessAndIndependence(t *testing.T) {
 		t.Fatal("window sweep must include at least one legal explicit cell above maxLive = 196608")
 	}
 }
+
+func TestLoadConfigBudgetSnapshotRejectsMissingRequiredKeysAndToleratesExtraFields(t *testing.T) {
+	validPB := []byte(`
+version: 2
+exceptions: []
+absolute_maximums: {max_bytes: 999999}
+prompt_attachments: {enabled: true}
+sizes:
+  limits:
+    coordinator_tripartite: {warn: 1000, limit: 2000}
+    coordinator_injects: {warn: 500, limit: 1000}
+    coordinator_tool_surfaces: {warn: 500, limit: 1000}
+    worker_personas: {warn: 500, limit: 1000}
+    worker_tool_surfaces: {warn: 500, limit: 1000}
+    kicks: {warn: 100, limit: 200}
+agents_md_inject:
+  max_body_bytes: 4096
+`)
+	validComp := []byte(`
+live_budget_pct: 60
+max_live_budget_tokens: 196608
+budget_trigger_pct: 80
+target_tokens_pct: 50
+summary_input_tokens: 12000
+summary_retry_input_tokens: 8000
+summary_output_tokens: 2000
+chunk_token_threshold: 16000
+chunk_target_tokens: 4000
+chunk_max_per_pass: 4
+`)
+	validFB := []byte(`
+material:
+  prompt_budget_tokens: 6000
+generation:
+  max_output_tokens: 1000
+`)
+	validSum := []byte(`
+pack:
+  input_budget_tokens: 4000
+  wire_budget_tokens: 2000
+`)
+
+	// Unrelated fields (version, exceptions, absolute_maximums, prompt_attachments) must be tolerated.
+	snap, err := loadConfigBudgetSnapshotFromBytes(validPB, validComp, validFB, validSum)
+	if err != nil {
+		t.Fatalf("valid snapshot with unrelated extra fields should succeed: %v", err)
+	}
+	if snap.MaxLiveBudgetTokens != 196608 || snap.FileBriefingPromptBudgetTokens != 6000 {
+		t.Fatalf("unexpected decoded snapshot: %+v", snap)
+	}
+
+	// Missing required size limit key ("kicks") must fail explicitly (never become 0).
+	missingPB := []byte(`
+sizes:
+  limits:
+    coordinator_tripartite: {limit: 2000}
+    coordinator_injects: {limit: 1000}
+    coordinator_tool_surfaces: {limit: 1000}
+    worker_personas: {limit: 1000}
+    worker_tool_surfaces: {limit: 1000}
+agents_md_inject:
+  max_body_bytes: 4096
+`)
+	if _, err := loadConfigBudgetSnapshotFromBytes(missingPB, validComp, validFB, validSum); err == nil {
+		t.Fatal("expected error when sizes.limits.kicks is missing")
+	}
+
+	// Missing file-briefing prompt_budget_tokens must fail explicitly rather than silently triggering residual fallback.
+	missingFB := []byte(`
+material: {}
+generation:
+  max_output_tokens: 1000
+`)
+	if _, err := loadConfigBudgetSnapshotFromBytes(validPB, validComp, missingFB, validSum); err == nil {
+		t.Fatal("expected error when file-briefing material.prompt_budget_tokens is missing")
+	}
+
+	// Missing summarize input_budget_tokens must fail explicitly.
+	missingSum := []byte(`
+pack:
+  wire_budget_tokens: 2000
+`)
+	if _, err := loadConfigBudgetSnapshotFromBytes(validPB, validComp, validFB, missingSum); err == nil {
+		t.Fatal("expected error when summarize pack.input_budget_tokens is missing")
+	}
+}
