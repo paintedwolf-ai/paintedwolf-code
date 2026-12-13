@@ -213,7 +213,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 
 	makeTurn1 := func(sess, agentID, cacheNS, model string) modelcall.CompletionRequest {
 		cc := &modelcall.RequestControlCapture{}
-		cc.RecordEmittedHistoryBoundary(2, "h2")
+		cc.RecordEmittedHistoryBoundary(2, "h2", 1)
 		return modelcall.CompletionRequest{
 			Model:          model,
 			ControlCapture: cc,
@@ -447,6 +447,57 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 		}, time.Now().UTC())
 		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqMixedPartial, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
 			t.Fatalf("mixed read+write leaving final target uncached must not seed a bridge, got %+v", proj)
+		}
+
+		// 6. Short uncovered suffix with a nonempty volatile tail + earlier bridge marker
+		// (2000 read + 100 created at earlier bridge, 10 uncached history + 20 uncached tail = 2130 total):
+		// must decline to advance rather than using a byte-length heuristic!
+		reqBridgeWithTail := makeTurn1("s-bridge-tail", "w1", "ns1", "claude-sonnet-4-6")
+		reqBridgeWithTail.Messages = append(reqBridgeWithTail.Messages, api.Message{
+			ID:      "tail-1",
+			Role:    api.MessageRoleSystem,
+			Content: strings.Repeat("volatile tail context ", 20),
+		})
+		ccBridgeTail := &modelcall.RequestControlCapture{}
+		ccBridgeTail.RecordEmittedHistoryBoundary(2, "h2", 2) // 2 history markers (bridge + target)
+		reqBridgeWithTail.ControlCapture = ccBridgeTail
+		recordCommittedHistoryBoundary("anthropic-a", reqBridgeWithTail, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             2130,
+			CacheReadInputTokens:     2000,
+			CacheCreationInputTokens: 100,
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqBridgeWithTail, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("ambiguous bridge+tail partial coverage must decline to advance, got %+v", proj)
+		}
+
+		// 7. Missing PromptTokens (0) must never bypass coverage verification!
+		reqMissingTotal := makeTurn1("s-missing-total", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqMissingTotal, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             0,
+			CacheCreationInputTokens: 3500,
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqMissingTotal, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("missing PromptTokens total must not seed a bridge, got %+v", proj)
+		}
+
+		// 8. Positive dual-TTL single-history-marker with nonempty tail DOES unambiguously seed!
+		reqDualTailOK := makeTurn1("s-dual-tail-ok", "w1", "ns1", "claude-sonnet-4-6")
+		reqDualTailOK.Messages = append(reqDualTailOK.Messages, api.Message{
+			ID:      "tail-1",
+			Role:    api.MessageRoleSystem,
+			Content: "volatile tail",
+		})
+		recordCommittedHistoryBoundary("anthropic-a", reqDualTailOK, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:               4100,
+			CacheReadInputTokens:       2000,
+			CacheCreationInputTokens:   2000,
+			CacheCreation1HInputTokens: 0, // all 2000 creation tokens are 5m history on the sole 5m marker!
+			Present:                    true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(makeTurn1("s-dual-tail-ok", "w1", "ns1", "claude-sonnet-4-6"), 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeConstraint != BridgeApplied || proj.BridgeIndex != 2 {
+			t.Fatalf("unambiguous dual-TTL sole 5m marker with nonempty tail should seed bridge, got %+v", proj)
 		}
 	})
 

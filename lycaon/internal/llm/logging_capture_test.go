@@ -760,7 +760,7 @@ func TestPC07LiveUnseededSecondSendAndSimulatorReadWriteBins(t *testing.T) {
 		reqStream := req1
 		reqStream.Debug.SessionID = "sess-stream-bridge"
 		ccStream := &modelcall.RequestControlCapture{}
-		ccStream.RecordEmittedHistoryBoundary(1, "h-1")
+		ccStream.RecordEmittedHistoryBoundary(1, "h-1", 1)
 		reqStream.ControlCapture = ccStream
 
 		// Failed stream must NOT seed boundary.

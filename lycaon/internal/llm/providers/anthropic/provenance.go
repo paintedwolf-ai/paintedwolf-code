@@ -71,11 +71,13 @@ func nonsecretCredentialDigest(apiKey string) string {
 }
 
 // lastMarkedMessageSourceIndex inspects the serialized message content blocks
-// against msgOrigins and returns the source index whose wire block actually
-// carries a non-nil CacheControl marker (handling thinking-only fallback and
-// omitted markers accurately).
-func lastMarkedMessageSourceIndex(messages []anthropicMessage, msgOrigins []anthropicBlockOrigin) (int, bool) {
-	for i := len(msgOrigins) - 1; i >= 0; i-- {
+// against msgOrigins and returns the last source index whose wire block actually
+// carries a non-nil CacheControl marker, plus the total number of distinct
+// marked message blocks (handling thinking-only fallback and bridge markers).
+func lastMarkedMessageSourceIndex(messages []anthropicMessage, msgOrigins []anthropicBlockOrigin) (int, int, bool) {
+	lastIdx := -1
+	markedCount := 0
+	for i := range msgOrigins {
 		o := msgOrigins[i]
 		if o.MsgIndex < 0 || o.MsgIndex >= len(messages) {
 			continue
@@ -85,8 +87,12 @@ func lastMarkedMessageSourceIndex(messages []anthropicMessage, msgOrigins []anth
 			continue
 		}
 		if blocks[o.BlockIndex].CacheControl != nil {
-			return o.SourceIndex, true
+			lastIdx = o.SourceIndex
+			markedCount++
 		}
 	}
-	return -1, false
+	if lastIdx < 0 {
+		return -1, 0, false
+	}
+	return lastIdx, markedCount, true
 }

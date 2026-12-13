@@ -196,81 +196,75 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 	return string(raw)
 }
 
-func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
+func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) (int, int) {
 	// Fail closed when adapter capture is unavailable: without adapter-confirmed
 	// wire marker placement, never record a committed history boundary.
 	if req.ControlCapture == nil {
-		return -1
+		return -1, 0
 	}
-	idx, id, ok := req.ControlCapture.LastEmittedHistoryBoundary()
+	idx, id, count, ok := req.ControlCapture.LastEmittedHistoryBoundary()
 	if !ok || idx < 0 || idx >= len(req.Messages) || req.Messages[idx].ID != id {
-		return -1
+		return -1, 0
 	}
-	return idx
+	return idx, count
 }
 
-func tailByteUpperBound(messages []api.Message, histIdx int) int {
-	if histIdx < 0 || histIdx >= len(messages)-1 {
-		return 0
-	}
-	raw, err := json.Marshal(messages[histIdx+1:])
-	if err != nil {
-		return 0
-	}
-	return len(raw)
-}
-
+// confirmedHistoryCacheTokens verifies from unambiguous marker and provider
+// usage evidence (never byte-length heuristics) that the targeted history
+// boundary histIdx was actually cached. Ambiguous coverage declines to advance.
 func confirmedHistoryCacheTokens(
 	req modelcall.CompletionRequest,
 	histIdx int,
+	emittedHistoryMarkers int,
 	policy providerprofile.PromptCachePolicy,
 	usage modelcall.TokenUsage,
 	prior PriorBoundaryRecord,
 	hasPrior bool,
 	curDigest [sha256.Size]byte,
 ) (int, bool) {
-	// Never fall back to total PromptTokens (which includes unmarked volatile
-	// tails): only confirmed provider cache read/creation tokens count.
+	// Require complete total PromptTokens and confirmed cached tokens. Missing
+	// totals must never bypass coverage verification.
 	cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
-	if cached <= 0 {
+	if usage.PromptTokens <= 0 || cached <= 0 {
 		return 0, false
 	}
-	// On Anthropic and Bedrock, PromptTokens = uncachedInput + CacheRead + CacheCreation.
-	// Any uncached tokens beyond the unmarked volatile tail prove the provider
-	// stopped caching at an earlier checkpoint (e.g. standing or bridge) and did
-	// not cover the targeted history checkpoint.
-	if usage.PromptTokens > 0 {
-		uncached := usage.PromptTokens - cached
-		if uncached < 0 {
-			return 0, false
-		}
-		if histIdx == len(req.Messages)-1 {
-			if uncached > 0 {
-				return 0, false
-			}
-		} else if tailMax := tailByteUpperBound(req.Messages, histIdx); uncached > tailMax {
-			return 0, false
-		}
+	uncached := usage.PromptTokens - cached
+	if uncached < 0 {
+		return 0, false
 	}
+
+	standingTTL := policy.Lifetime.Standing.Duration()
+	historyTTL := policy.Lifetime.History.Duration()
+	dualTTL := standingTTL > historyTTL && historyTTL > 0
+	has5MWrite := usage.CacheCreationInputTokens > 0 && (!dualTTL || usage.CacheCreationInputTokens > usage.CacheCreation1HInputTokens)
 	sameAsPrior := hasPrior && prior.BoundaryID == req.Messages[histIdx].ID && prior.PrefixDigest == curDigest
-	if !sameAsPrior {
-		// A brand-new history boundary cannot be covered with zero cache writes
-		// (a read-only response with 0 writes is at most a standing/prior-bridge hit).
-		if usage.CacheCreationInputTokens <= 0 {
+
+	// Case A: No unmarked volatile tail after histIdx.
+	// uncached == 0 proves 100% of messages through histIdx were cached.
+	if histIdx == len(req.Messages)-1 {
+		if uncached != 0 {
 			return 0, false
 		}
-		// On dual-TTL routes (e.g. 1h standing + 5m history), a brand-new history
-		// boundary must produce strictly positive 5m cache creation tokens; if all
-		// writes went to 1h standing, history was not covered.
-		standingTTL := policy.Lifetime.Standing.Duration()
-		historyTTL := policy.Lifetime.History.Duration()
-		if standingTTL > historyTTL && historyTTL > 0 {
-			if usage.CacheCreation1HInputTokens >= usage.CacheCreationInputTokens {
-				return 0, false
-			}
+		if sameAsPrior {
+			return cached, true
 		}
+		if !has5MWrite {
+			return 0, false
+		}
+		return cached, true
 	}
-	return cached, true
+
+	// Case B: Nonempty volatile tail after histIdx.
+	// Provider usage reports a single uncached input_tokens total covering both
+	// any uncached history suffix and the volatile tail. Only when histIdx is
+	// the SOLE 5m history checkpoint on a dual-TTL route AND strictly positive
+	// 5m cache creation occurred can we prove unambiguously that histIdx itself
+	// was written (because 1h standing writes land in CacheCreation1HInputTokens
+	// and no earlier 5m bridge marker exists).
+	if dualTTL && emittedHistoryMarkers == 1 && has5MWrite {
+		return cached, true
+	}
+	return 0, false
 }
 
 func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage, finished time.Time) {
@@ -279,13 +273,13 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if key == "" {
 		return
 	}
-	histIdx := resolveCommittedHistoryIndex(req)
+	histIdx, emittedHistoryMarkers := resolveCommittedHistoryIndex(req)
 	if histIdx < 0 {
 		return
 	}
 	curDigest := projectedRequestPrefixDigest(req, policy, histIdx)
 	prior, hasPrior := globalPriorBoundaryStore.lookup(key, priorBoundaryNow())
-	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, policy, usage, prior, hasPrior, curDigest)
+	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, emittedHistoryMarkers, policy, usage, prior, hasPrior, curDigest)
 	if !ok {
 		return
 	}

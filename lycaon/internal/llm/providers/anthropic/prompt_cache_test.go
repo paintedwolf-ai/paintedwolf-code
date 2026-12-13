@@ -155,7 +155,7 @@ func TestAnthropicControlCaptureRecordsActualMarkedSourceOnThinkingOnlyFallback(
 		},
 	}
 	_ = p.Prepare(req, false)
-	idx, id, ok := cc.LastEmittedHistoryBoundary()
+	idx, id, _, ok := cc.LastEmittedHistoryBoundary()
 	if !ok {
 		t.Fatal("expected fallback history marker to be recorded on earlier cacheable message")
 	}

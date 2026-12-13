@@ -31,6 +31,7 @@ type RequestControlCapture struct {
 	provenance       *PromptProvenance
 	emittedHistIdx   int
 	emittedHistID    string
+	emittedHistCount int
 	hasEmittedHist   bool
 	credentialGen    string
 	// Wire receives serialized adapter requests only for an opted-in collection.
@@ -57,30 +58,35 @@ func (c *RequestControlCapture) RecordDispatchWithDialect(req CompletionRequest,
 }
 
 // RecordEmittedHistoryBoundary records the actual history-tier cache checkpoint
-// emitted by the provider adapter on the final wire payload.
-func (c *RequestControlCapture) RecordEmittedHistoryBoundary(msgIdx int, msgID string) {
+// emitted by the provider adapter on the final wire payload, along with how
+// many history-tier message checkpoints were emitted on that request.
+func (c *RequestControlCapture) RecordEmittedHistoryBoundary(msgIdx int, msgID string, historyMarkerCount int) {
 	if c == nil || msgIdx < 0 || strings.TrimSpace(msgID) == "" {
 		return
+	}
+	if historyMarkerCount < 1 {
+		historyMarkerCount = 1
 	}
 	c.mu.Lock()
 	c.emittedHistIdx = msgIdx
 	c.emittedHistID = strings.TrimSpace(msgID)
+	c.emittedHistCount = historyMarkerCount
 	c.hasEmittedHist = true
 	c.mu.Unlock()
 }
 
 // LastEmittedHistoryBoundary returns the adapter-confirmed history-tier cache
-// checkpoint emitted on the wire, if any.
-func (c *RequestControlCapture) LastEmittedHistoryBoundary() (int, string, bool) {
+// checkpoint emitted on the wire and how many history-tier markers were emitted.
+func (c *RequestControlCapture) LastEmittedHistoryBoundary() (int, string, int, bool) {
 	if c == nil {
-		return -1, "", false
+		return -1, "", 0, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.hasEmittedHist {
-		return -1, "", false
+		return -1, "", 0, false
 	}
-	return c.emittedHistIdx, c.emittedHistID, true
+	return c.emittedHistIdx, c.emittedHistID, c.emittedHistCount, true
 }
 
 // RecordCredentialGeneration stores a nonsecret credential/route generation

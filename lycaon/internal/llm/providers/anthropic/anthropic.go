@@ -93,8 +93,8 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 	attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
 	if req.ControlCapture != nil {
-		if actualIdx, ok := lastMarkedMessageSourceIndex(messages, msgOrigins); ok && actualIdx >= 0 && actualIdx < len(preparedMsgs) {
-			req.ControlCapture.RecordEmittedHistoryBoundary(actualIdx, preparedMsgs[actualIdx].ID)
+		if actualIdx, markedCount, ok := lastMarkedMessageSourceIndex(messages, msgOrigins); ok && actualIdx >= 0 && actualIdx < len(preparedMsgs) {
+			req.ControlCapture.RecordEmittedHistoryBoundary(actualIdx, preparedMsgs[actualIdx].ID, markedCount)
 		}
 	}
 
