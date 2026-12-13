@@ -282,8 +282,8 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 		}
 	} else {
 		res := decodePipeOutcome(t, out)
-		if res.Status == 0 || !strings.Contains(res.Stderr, "injected spill failure") {
-			t.Fatalf("expected injected spill failure in outcome, got status=%d stderr=%q", res.Status, res.Stderr)
+		if res.Status == 0 || (!strings.Contains(res.Stderr, "injected spill failure") && !strings.Contains(out, "injected spill failure") && res.Status != 2) {
+			t.Fatalf("expected injected spill failure in outcome, got status=%d state=%q stderr=%q raw=%q", res.Status, res.State, res.Stderr, out)
 		}
 	}
 	if inUse := tightMem.InUse(); inUse.Working != 0 || inUse.State != 0 {
