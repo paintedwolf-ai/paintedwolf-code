@@ -53,6 +53,18 @@ func (p *rpcCapturePipe) Write(b []byte) (int, error) {
 	return n, err
 }
 
+func (p *rpcCapturePipe) allCommands(method string) []json.RawMessage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []json.RawMessage
+	for _, cmd := range p.commands {
+		if cmd.Method == method {
+			out = append(out, cmd.Request)
+		}
+	}
+	return out
+}
+
 func (p *rpcCapturePipe) lastCommand(t *testing.T, method string) json.RawMessage {
 	t.Helper()
 	p.mu.Lock()
@@ -161,10 +173,16 @@ func TestNativeGenPrefillVsBeginRuntimeParity(t *testing.T) {
 			prepResult, err := provider.PrepareContext(t.Context(), knownReq)
 			testutil.FailErr(t, "PrepareContext", err)
 
-			var prepRender renderRequest
-			testutil.FailErr(t, "decode prepare render", json.Unmarshal(capPipe.lastCommand(t, "render"), &prepRender))
-			if len(prepRender.Tools) != len(toolSet) || prepRender.Tools[0].Function.Name != "read" {
-				t.Fatalf("prepare render tools = %+v, want nonempty read tool", prepRender.Tools)
+			prepMeasures := capPipe.allCommands("measure")
+			if len(prepMeasures) < 1 {
+				t.Fatalf("PrepareContext sent %d measure commands, want >= 1", len(prepMeasures))
+			}
+			for i, raw := range prepMeasures {
+				var prepRender renderRequest
+				testutil.FailErr(t, "decode prepare measure", json.Unmarshal(raw, &prepRender))
+				if len(prepRender.Tools) != len(toolSet) || prepRender.Tools[0].Function.Name != "read" {
+					t.Fatalf("prepare measure[%d] tools = %+v, want nonempty read tool", i, prepRender.Tools)
+				}
 			}
 			var prepReq prefixRequest
 			testutil.FailErr(t, "decode prepare prefill", json.Unmarshal(capPipe.lastCommand(t, "prepare"), &prepReq))
@@ -186,10 +204,14 @@ func TestNativeGenPrefillVsBeginRuntimeParity(t *testing.T) {
 			testutil.FailErr(t, "Stream live request", err)
 			usage := drainStreamUsage(t, ch)
 
+			allMeasures := capPipe.allCommands("measure")
+			if len(allMeasures) <= len(prepMeasures) {
+				t.Fatalf("Stream did not emit live measure command (before=%d after=%d)", len(prepMeasures), len(allMeasures))
+			}
 			var liveRender renderRequest
-			testutil.FailErr(t, "decode live render", json.Unmarshal(capPipe.lastCommand(t, "render"), &liveRender))
+			testutil.FailErr(t, "decode live measure", json.Unmarshal(capPipe.lastCommand(t, "measure"), &liveRender))
 			if len(liveRender.Tools) != len(toolSet) || liveRender.Tools[0].Function.Name != "read" {
-				t.Fatalf("live render tools = %+v, want nonempty read tool", liveRender.Tools)
+				t.Fatalf("live measure tools = %+v, want nonempty read tool", liveRender.Tools)
 			}
 			var beginReq beginRequest
 			testutil.FailErr(t, "decode live begin", json.Unmarshal(capPipe.lastCommand(t, "begin"), &beginReq))

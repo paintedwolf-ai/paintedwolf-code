@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -173,6 +174,12 @@ func TestKnownPrefixMatchesLiveSharedPrefixAcrossAdapters(t *testing.T) {
 		{name: "vertex-express", kind: "vertex-express", profile: "implicit", model: "gemini-2.5-pro"},
 		{name: "ollama", kind: "ollama", profile: "ollama", model: "qwen3:8b"},
 	}
+
+	reg, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	previous := anchor.DefaultRegistry()
+	anchor.SetDefaultRegistry(reg)
+	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
 
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
