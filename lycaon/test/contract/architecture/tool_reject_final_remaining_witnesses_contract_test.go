@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -298,6 +299,20 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	witnesses.record(t, "combined invocation capability human refusal", err, isolation.CodeSocketPathDenied,
 		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
+
+	execPkgEgress := newBatch7Executor(t)
+	execPkgEgress.Approvals.SetCheckpointManager(
+		ctx,
+		batch7StubCheckpointManager{},
+		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
+	)
+	t.Cleanup(func() { _ = execPkgEgress.Approvals.ReleaseEgressResolver(context.Background()) })
+	pkgTC := baseTC
+	pkgTC.Files.PackageExecution = confine.NewRemotePackageExecutionBoundary([]string{"registry.example"}, nil)
+	_, err = execPkgEgress.Invoke(ctx, "command", directIPArgs, pkgTC)
+	witnesses.record(t, "pre-run egress package destination undeclared", err, isolation.CodeRemotePackageCapabilityDenied,
+		"field github.com/lycaon/lycaon/internal/confine.EgressPreDialDecision.Rule",
+		rejectinventory.Source{Function: executionPackage + ".preRunEgressDenial", Target: rejectCarrier})
 
 	return witnesses
 }
