@@ -21,13 +21,14 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 	if len(messages) == 0 {
 		return messages
 	}
-	lastBoundary := lastHistoricalSignalBoundary(messages)
-	if lastBoundary <= 0 {
+	waitBoundary := lastHistoricalSignalBoundary(messages)
+	kickBoundary := lastHistoricalKickBoundary(messages)
+	if waitBoundary <= 0 && kickBoundary <= 0 {
 		return messages
 	}
 	changed := false
-	for i := 0; i < lastBoundary; i++ {
-		if needsHistoricalSignalProjection(messages[i]) {
+	for i, msg := range messages {
+		if i < historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) && needsHistoricalSignalProjection(msg) {
 			changed = true
 			break
 		}
@@ -37,7 +38,7 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 	}
 	out := make([]Message, 0, len(messages))
 	for i, msg := range messages {
-		if i >= lastBoundary || !needsHistoricalSignalProjection(msg) {
+		if i >= historicalSignalBoundaryFor(msg, waitBoundary, kickBoundary) || !needsHistoricalSignalProjection(msg) {
 			out = append(out, msg)
 			continue
 		}
@@ -48,8 +49,34 @@ func projectHistoricalHostSignals(messages []Message) []Message {
 	return out
 }
 
+func historicalSignalBoundaryFor(msg Message, waitBoundary, kickBoundary int) int {
+	if msg.Kind == MessageKindHostKick {
+		return kickBoundary
+	}
+	return waitBoundary
+}
+
 func lastHistoricalSignalBoundary(messages []Message) int {
 	for i := len(messages) - 1; i >= 0; i-- {
+		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
+		if isAssistant || IsUserIntentMessage(messages[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastHistoricalKickBoundary distinguishes host kicks delivered immediately
+// before the triggering user intent of the current Prompt() turn from prior
+// consumed kicks. When the trailing message is a user intent, kicks appended
+// after the preceding assistant or earlier user-intent boundary stay live for
+// first use and expire once the assistant responds or a later user turn arrives.
+func lastHistoricalKickBoundary(messages []Message) int {
+	start := len(messages) - 1
+	if start >= 0 && IsUserIntentMessage(messages[start]) {
+		start--
+	}
+	for i := start; i >= 0; i-- {
 		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
 		if isAssistant || IsUserIntentMessage(messages[i]) {
 			return i
