@@ -128,6 +128,46 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 	}
 }
 
+type t2RefusalKind uint8
+
+const (
+	t2RefusalRejectCode t2RefusalKind = iota
+	t2RefusalNULByte
+	t2RefusalNameTooLong
+)
+
+type t2ExpectedRefusal struct {
+	kind t2RefusalKind
+	code string
+}
+
+func expectedT2Refusal(op, badName string) t2ExpectedRefusal {
+	if badName == "absolute_outside" || badName == "symlink_escape" {
+		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+	}
+	switch op {
+	case "delete_file":
+		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "DELETE_PATH_DENIED"}
+	case "move_file_src", "move_file_dst":
+		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "MOVE_PATH_DENIED"}
+	case "copy_file_src", "copy_file_dst":
+		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "COPY_PATH_DENIED"}
+	case "mkdir":
+		return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "MKDIR_PATH_DENIED"}
+	default:
+		switch badName {
+		case "traversal":
+			return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+		case "nul_byte":
+			return t2ExpectedRefusal{kind: t2RefusalNULByte}
+		case "overlong_path":
+			return t2ExpectedRefusal{kind: t2RefusalNameTooLong}
+		default:
+			return t2ExpectedRefusal{kind: t2RefusalRejectCode, code: "SURVEY_PATH_ESCAPE"}
+		}
+	}
+}
+
 func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
 	t.Helper()
 	sentinel := strings.TrimSpace(t2OutsideSentinel)
@@ -140,22 +180,22 @@ func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
 	if strings.Contains(err.Error(), sentinel) {
 		t.Fatalf("%s[%s] disclosed outside sentinel in error text: %q", op, badName, err.Error())
 	}
-	if rej := toolrejection.AsToolReject(err); rej != nil && rej.Code != "" {
-		return
-	}
-	if badName == "nul_byte" && strings.Contains(err.Error(), "NUL byte") {
-		return
-	}
-	if badName == "nul_byte" || badName == "overlong_path" {
-		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) {
-			return
+	want := expectedT2Refusal(op, badName)
+	switch want.kind {
+	case t2RefusalRejectCode:
+		rej := toolrejection.AsToolReject(err)
+		if rej == nil || rej.Code != want.code {
+			t.Fatalf("%s[%s] got err=%v (%T), want ToolReject code %q", op, badName, err, err, want.code)
 		}
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) {
-			return
+	case t2RefusalNULByte:
+		if !strings.Contains(err.Error(), "path contains NUL byte") && !errors.Is(err, syscall.EINVAL) {
+			t.Fatalf("%s[%s] got err=%v (%T), want NUL-byte refusal", op, badName, err, err)
+		}
+	case t2RefusalNameTooLong:
+		if !errors.Is(err, syscall.ENAMETOOLONG) {
+			t.Fatalf("%s[%s] got err=%v (%T), want syscall.ENAMETOOLONG", op, badName, err, err)
 		}
 	}
-	t.Fatalf("%s[%s] returned unexpected non-refusal error (%T): %v", op, badName, err, err)
 }
 
 func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase string) {
