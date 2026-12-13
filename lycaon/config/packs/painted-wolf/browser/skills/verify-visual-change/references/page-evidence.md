@@ -1,6 +1,6 @@
 # Page evidence reference
 
-Host rules: `docs/den.md` (visual evidence), `docs/tools.md` (page tools).
+Host rules: `docs/den.md` (visual evidence), `docs/visual-surface.md` (page tools).
 
 ## Capture binding
 

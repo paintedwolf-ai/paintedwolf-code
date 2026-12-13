@@ -35,8 +35,9 @@ type busConnector func(context.Context) (*dbus.Conn, error)
 var linuxLayers = sleepLayers{
 	system: login1Provider{connect: linuxbus.ConnectSystem, semantics: &lockSemantics{}},
 	session: sessionProviderChain{
-		primary:  portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
-		fallback: gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		primary:               portalProvider{connect: linuxbus.ConnectSession, appID: version.BundleID, unitAppID: ownUnitAppID},
+		fallback:              gnomeSessionProvider{connect: linuxbus.ConnectSession, appID: version.BundleID},
+		portalCannotAttribute: processNonDumpable,
 	},
 }
 
@@ -182,11 +183,11 @@ func reasonFor(candidate provider, err error) ProviderReason {
 		code = classified.code
 	}
 	switch callErrorName(err) {
-	case "org.freedesktop.DBus.Error.AccessDenied", "org.freedesktop.DBus.Error.AuthFailed", "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
+	case linuxbus.ErrorAccessDenied, linuxbus.ErrorAuthFailed, linuxbus.ErrorInteractiveAuthorizationRequired:
 		code = ReasonPermissionDenied
-	case "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownInterface", "org.freedesktop.DBus.Error.NotSupported":
+	case linuxbus.ErrorUnknownMethod, linuxbus.ErrorUnknownInterface, linuxbus.ErrorNotSupported:
 		code = ReasonUnsupportedOperation
-	case "org.freedesktop.DBus.Error.Disconnected", "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.ServiceUnknown":
+	case linuxbus.ErrorDisconnected, linuxbus.ErrorNameHasNoOwner, linuxbus.ErrorServiceUnknown:
 		code = ReasonDisconnected
 	}
 	if errors.Is(err, dbus.ErrClosed) || errors.Is(err, net.ErrClosed) {

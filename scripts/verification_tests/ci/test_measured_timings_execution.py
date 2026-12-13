@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from ci_policy import hosted_plan, timings
+from ci_policy import hosted_plan, hosted_schedule, timings
 import verification_plan as planning
 from verification_tests.ci.fixture_plan import live
 
@@ -230,7 +230,7 @@ class MeasuredTimingsTests(unittest.TestCase):
         with patch.object(hosted_plan, "catalog", return_value=data):
             rows = hosted_plan.matrix("check", timings={})["include"]
         lanes = hosted_plan.lanes()
-        order = [(hosted_plan.PRIORITIES[row["priority"]], -row["minutes"])
+        order = [(hosted_schedule.PRIORITIES[row["priority"]], -row["minutes"])
                  for row in rows if row["priority"] != "compile"]
         self.assertEqual(order, sorted(order))
 

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -207,12 +208,15 @@ func (w *refusalWatchT) stream(ctx context.Context, source refusalSource) (wentL
 func (w *refusalWatchT) announceReady(ctx context.Context, source refusalSource, nonce string) {
 	ticker := time.NewTicker(refusalReadyInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("confine.refusalWatchT.announceReady", refusalReadyInterval)
+	defer tick.Stop()
 	for {
 		source.mark(refusalMarkPrefix + nonce)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

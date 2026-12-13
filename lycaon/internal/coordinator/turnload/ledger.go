@@ -23,6 +23,13 @@ const (
 	SourceCompanion Source = "companion"
 )
 
+// OptionalForBudget reports whether a load is speculative or a fallback
+// exposure that a tight context budget may omit when request_tools is offered.
+// Explicit requests, family companions, and any unknown source return false.
+func (s Source) OptionalForBudget() bool {
+	return s == SourcePredicted || s == SourceFallback
+}
+
 // Load is one tool in a chat's standing set and why it is there.
 type Load struct {
 	Tool   string  `json:"tool"`
@@ -114,6 +121,36 @@ func (l *Ledger) Active(sessionID string) map[string]bool {
 	}
 	out := make(map[string]bool, len(s.standing))
 	for name := range s.standing {
+		out[name] = true
+	}
+	return out
+}
+
+// RequiredActive returns the non-optional standing tool names for a session
+// plus any loadable family companions required by those retained tools,
+// without mutating durable standing state or fullCatalog visibility.
+func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil || len(s.standing) == 0 {
+		return nil
+	}
+	kept := make(map[string]Load, len(s.standing))
+	for name, load := range s.standing {
+		if !load.Source.OptionalForBudget() && load.Source != SourceCompanion {
+			kept[name] = load
+		}
+	}
+	completeFamilies(kept, s.loadable, s.openingMessageID)
+	if len(kept) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(kept))
+	for name := range kept {
 		out[name] = true
 	}
 	return out

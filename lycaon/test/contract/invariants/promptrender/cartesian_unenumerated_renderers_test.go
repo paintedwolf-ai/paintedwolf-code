@@ -258,8 +258,7 @@ func TestPythonCatalogRenderersCartesianWitness(t *testing.T) {
 		if len(ex.TaskPhrases) == 0 {
 			continue
 		}
-		rendered := pythoncatalog.RenderPackageExamples(manifest, ex.TaskPhrases[0])
-		if strings.HasPrefix(rendered, "No matching on-demand examples") {
+		if _, matched := pythoncatalog.RenderPackageExamples(manifest, ex.TaskPhrases[0]); matched == 0 {
 			t.Errorf("example %q not discoverable via task phrase %q", ex.ID, ex.TaskPhrases[0])
 		}
 	}

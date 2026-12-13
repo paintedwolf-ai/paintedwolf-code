@@ -135,7 +135,8 @@ class Custody:
                         patch.object(runtime, 'file_identity', return_value=self.identity),
                         patch.object(runtime, 'command', side_effect=self.fields),
                         patch.object(runtime, 'requirements', return_value=self.variants),
-                        patch.object(runtime.secrets, 'token_hex', return_value='9' * 32)]
+                        patch.object(runtime.secrets, 'token_hex', return_value='9' * 32),
+                        patch.object(runtime.update_source, 'prepare')]
         self.mocks = [item.start() for item in self.patches]
         return self
 
@@ -150,6 +151,7 @@ class PrepareTests(unittest.TestCase):
         with Custody() as custody:
             contract = runtime.prepare(selected(), Path('/controller'), custody.source.parent.parent, facts())
             target = custody.root / 'packages' / ARTIFACT['id']
+            custody.mocks[-1].assert_called_once_with(custody.root, target, 'arm64', runtime.command)
             self.assertEqual(target.read_bytes(), b'deb')
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o444)
             self.assertEqual([call.args[0][1:] for call in custody.mocks[7].call_args_list],

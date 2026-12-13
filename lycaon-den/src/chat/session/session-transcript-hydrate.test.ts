@@ -175,6 +175,7 @@ describe("applySessionTranscriptSnapshot", () => {
             status: "enqueued",
           }),
           dispatch: {
+            label: "Build team",
             worker_id: "job-1",
             child_session_id: "child-1",
           },
@@ -206,6 +207,7 @@ describe("applySessionTranscriptSnapshot", () => {
     expect(appStore.state.workers).toEqual([
       expect.objectContaining({
         id: "job-1",
+        label: "Build team",
         parent_session_id: "sess-1",
         agent_type: "implementer",
         brief: "build game",

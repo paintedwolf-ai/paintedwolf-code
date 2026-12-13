@@ -122,8 +122,9 @@ describe("projection store", () => {
     const record = createProjectionStore<string[]>().get("a");
     record.publish(["kept"]);
     record.invalidate();
-    await record.read(() => Promise.reject(new Error("Disconnected")));
-    expect(record.state()).toEqual({ state: "error", previous: ["kept"], message: "Disconnected" });
+    const error = new Error("Disconnected");
+    await record.read(() => Promise.reject(error));
+    expect(record.state()).toEqual({ state: "error", previous: ["kept"], message: "Disconnected", cause: error });
   });
 
   it("evicts unused records while retaining mounted consumers", () => {

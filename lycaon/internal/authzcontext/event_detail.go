@@ -11,30 +11,32 @@ import (
 
 // EventDetail is the redacted detail_json payload.
 type EventDetail struct {
-	ToolCallID          string                 `json:"tool_call_id,omitempty"`
-	ToolName            string                 `json:"tool_name,omitempty"`
-	RejectCode          string                 `json:"reject_code,omitempty"`
-	Tier                string                 `json:"tier,omitempty"`
-	Path                string                 `json:"path,omitempty"`
-	GrantScope          string                 `json:"grant_scope,omitempty"`
-	RawArgv             string                 `json:"raw_argv,omitempty"`
-	AuthorizationSource string                 `json:"authorization_source,omitempty"`
-	SuppressionCause    string                 `json:"suppression_cause,omitempty"`
-	AskFamily           string                 `json:"ask_family,omitempty"`
-	ContentDecision     string                 `json:"content_decision,omitempty"`
-	BlueprintDigest     string                 `json:"blueprint_digest,omitempty"`
-	CheckpointID        string                 `json:"checkpoint_id,omitempty"`
-	PlanID              string                 `json:"plan_id,omitempty"`
-	ActionDigest        string                 `json:"action_digest,omitempty"`
-	SelectedOptionID    string                 `json:"selected_option_id,omitempty"`
-	GrantIDs            []string               `json:"grant_ids,omitempty"`
-	SubjectKind         string                 `json:"subject_kind,omitempty"`
-	SubjectTitle        string                 `json:"subject_title,omitempty"`
-	Gate                string                 `json:"gate,omitempty"`
-	Reasons             []string               `json:"reasons,omitempty"`
-	ExternalAccess      *api.ExternalAccess    `json:"external_access,omitempty"`
-	ApprovalRules       []ApprovalRuleCitation `json:"approval_rules,omitempty"`
-	ResolverPolicy      *ResolverPolicy        `json:"resolver_policy,omitempty"`
+	ToolCallID          string   `json:"tool_call_id,omitempty"`
+	ToolName            string   `json:"tool_name,omitempty"`
+	RejectCode          string   `json:"reject_code,omitempty"`
+	Tier                string   `json:"tier,omitempty"`
+	Path                string   `json:"path,omitempty"`
+	GrantScope          string   `json:"grant_scope,omitempty"`
+	RawArgv             string   `json:"raw_argv,omitempty"`
+	AuthorizationSource string   `json:"authorization_source,omitempty"`
+	SuppressionCause    string   `json:"suppression_cause,omitempty"`
+	AskFamily           string   `json:"ask_family,omitempty"`
+	ContentDecision     string   `json:"content_decision,omitempty"`
+	BlueprintDigest     string   `json:"blueprint_digest,omitempty"`
+	CheckpointID        string   `json:"checkpoint_id,omitempty"`
+	PlanID              string   `json:"plan_id,omitempty"`
+	ActionDigest        string   `json:"action_digest,omitempty"`
+	SelectedOptionID    string   `json:"selected_option_id,omitempty"`
+	GrantIDs            []string `json:"grant_ids,omitempty"`
+	SubjectKind         string   `json:"subject_kind,omitempty"`
+	SubjectTitle        string   `json:"subject_title,omitempty"`
+	// HostPattern is the host grant pattern a network decision would widen to.
+	HostPattern    string                 `json:"host_pattern,omitempty"`
+	Gate           string                 `json:"gate,omitempty"`
+	Reasons        []string               `json:"reasons,omitempty"`
+	ExternalAccess *api.ExternalAccess    `json:"external_access,omitempty"`
+	ApprovalRules  []ApprovalRuleCitation `json:"approval_rules,omitempty"`
+	ResolverPolicy *ResolverPolicy        `json:"resolver_policy,omitempty"`
 }
 
 // ResolverPolicy names the standing policy rule that settled a policy-resolved decision.
@@ -76,6 +78,7 @@ type DetailInput struct {
 	GrantIDs            []string
 	SubjectKind         string
 	SubjectTitle        string
+	HostPattern         string
 	Gate                string
 	Reasons             []string
 	ExternalAccess      *api.ExternalAccess
@@ -103,6 +106,7 @@ func BuildEventDetail(in DetailInput) EventDetail {
 		GrantIDs:            append([]string(nil), in.GrantIDs...),
 		SubjectKind:         strings.TrimSpace(in.SubjectKind),
 		SubjectTitle:        strings.TrimSpace(in.SubjectTitle),
+		HostPattern:         strings.TrimSpace(in.HostPattern),
 		Gate:                strings.TrimSpace(in.Gate),
 		Reasons:             append([]string(nil), in.Reasons...),
 	}

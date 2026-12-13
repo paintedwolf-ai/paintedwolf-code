@@ -7,12 +7,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const configPath = "config/packs/painted-wolf/platform/tools/tool-presentation.yaml"
@@ -42,7 +45,6 @@ const (
 	KindRead    Kind = "read"
 	KindWrite   Kind = "write"
 	KindCommand Kind = "command"
-	KindTask    Kind = "task"
 	KindSkill   Kind = "skill"
 )
 
@@ -51,21 +53,32 @@ var validKind = map[Kind]bool{
 	KindRead:    true,
 	KindWrite:   true,
 	KindCommand: true,
-	KindTask:    true,
 	KindSkill:   true,
 }
 
-// PathEntry names what a tool's `path` argument addresses.
-type PathEntry string
+// ChatItem is how a coordination tool's call reads in the chat: a note keeps
+// the sender working, a question stops it until it is answered. An entry's
+// chat_item is the only definition of which tools reach the coordinator.
+type ChatItem string
 
 const (
-	PathEntryFile   PathEntry = "file"
-	PathEntryFolder PathEntry = "folder"
+	ChatItemNote     ChatItem = "note"
+	ChatItemQuestion ChatItem = "question"
 )
 
-var validPathEntry = map[PathEntry]bool{
-	PathEntryFile:   true,
-	PathEntryFolder: true,
+var validChatItem = map[ChatItem]bool{
+	ChatItemNote:     true,
+	ChatItemQuestion: true,
+}
+
+// ChatItemValues lists every chat item, sorted.
+func ChatItemValues() []ChatItem {
+	out := make([]ChatItem, 0, len(validChatItem))
+	for item := range validChatItem {
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 // ActivitySalience weights a tool's headline vote.
@@ -146,21 +159,23 @@ type ActivityPresentation struct {
 
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
-	// Label is the action card's verb-first name; worker cards keep their own.
-	Label         string               `yaml:"label"`
-	Kind          Kind                 `yaml:"kind"`
-	TitleKeys     []string             `yaml:"title_keys"`
-	TitleFallback string               `yaml:"title_fallback"`
-	RunningLabel  string               `yaml:"running_label"`
-	Visibility    Visibility           `yaml:"visibility"`
-	PathEntry     PathEntry            `yaml:"path_entry"`
-	Activity      ActivityPresentation `yaml:"activity"`
+	// Label is the action card's verb-first name.
+	Label         string                  `yaml:"label"`
+	Kind          Kind                    `yaml:"kind"`
+	TitleKeys     []string                `yaml:"title_keys"`
+	TitleFallback string                  `yaml:"title_fallback"`
+	RunningLabel  string                  `yaml:"running_label"`
+	Visibility    Visibility              `yaml:"visibility"`
+	PathEntry     api.NavigationEntryKind `yaml:"path_entry"`
+	ChatItem      ChatItem                `yaml:"chat_item"`
+	Activity      ActivityPresentation    `yaml:"activity"`
 }
 
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
-	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
-	Tools             map[string]Entry `yaml:"tools"`
+	FallbackTitleKeys  []string          `yaml:"fallback_title_keys"`
+	RetiredPresentedAs map[string]string `yaml:"retired_presented_as"`
+	Tools              map[string]Entry  `yaml:"tools"`
 }
 
 // Load reads and parses the presentation catalog at path.
@@ -226,20 +241,8 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 		if !validKind[kind] {
 			problems = append(problems, fmt.Sprintf("tool %q: unknown kind %q", name, kind))
 		}
-		if kind == KindTask && len(entry.TitleKeys) > 0 {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: kind task routes through TaskCard, so title_keys is dead data — remove it", name))
-		}
-		// Task visibility follows its settled result.
-		if kind == KindTask && vis == VisibilityLongRunning {
-			problems = append(problems, fmt.Sprintf(
-				"tool %q: kind task settles on ui_visibility, so it cannot be long_running — a refused dispatch would render and then vanish",
-				name))
-		}
 		switch {
-		case kind == KindTask && entry.Label != "":
-			problems = append(problems, fmt.Sprintf("tool %q: kind task keeps its worker card, so label is dead data — remove it", name))
-		case kind != KindTask && strings.TrimSpace(entry.Label) == "":
+		case strings.TrimSpace(entry.Label) == "":
 			problems = append(problems, fmt.Sprintf("tool %q: label is required", name))
 		case entry.Label != strings.TrimSpace(entry.Label):
 			problems = append(problems, fmt.Sprintf("tool %q: label %q has surrounding whitespace", name, entry.Label))
@@ -262,9 +265,18 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 				"tool %q: unknown activity.role %q", name, entry.Activity.Role))
 		}
 
+		if entry.ChatItem != "" {
+			if !validChatItem[entry.ChatItem] {
+				problems = append(problems, fmt.Sprintf("tool %q: unknown chat_item %q", name, entry.ChatItem))
+			} else if entry.Activity.Role != RoleCoordination {
+				problems = append(problems, fmt.Sprintf(
+					"tool %q: chat_item is declared but activity.role is %q, not coordination", name, entry.Activity.Role))
+			}
+		}
+
 		args := argNames(schema)
 		if entry.PathEntry != "" {
-			if !validPathEntry[entry.PathEntry] {
+			if !slices.Contains(api.AllNavigationEntryKindValues(), entry.PathEntry) {
 				problems = append(problems, fmt.Sprintf("tool %q: unknown path_entry %q", name, entry.PathEntry))
 			} else if _, ok := titleKeyProperty(schema, "path"); !ok {
 				problems = append(problems, fmt.Sprintf(
@@ -292,6 +304,21 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 					"tool %q: title key %q is %s — Den prints a string, an array of strings, or an array of {from,to}; this key always resolves to no subtitle. Name a string property or set title_keys: []",
 					name, key, described))
 			}
+		}
+	}
+
+	for _, name := range sortedKeys(c.RetiredPresentedAs) {
+		successor := c.RetiredPresentedAs[name]
+		if _, ok := c.Tools[name]; ok {
+			problems = append(problems, fmt.Sprintf("retired_presented_as: %q is a current tool", name))
+		}
+		if _, ok := c.Tools[successor]; !ok {
+			problems = append(problems, fmt.Sprintf("retired_presented_as: %q successor %q has no tools entry", name, successor))
+		}
+		retirement, retired := toolcontract.Retired(name)
+		if !retired || !slices.Equal(retirement.Successors, []string{successor}) {
+			problems = append(problems, fmt.Sprintf(
+				"retired_presented_as: %q must be retired with the single successor %q in schemas/agent-public-retirements.json", name, successor))
 		}
 	}
 
@@ -453,11 +480,22 @@ func (c Config) Kinds() map[string]Kind {
 }
 
 // PathEntries is tool → the entry kind its path argument addresses.
-func (c Config) PathEntries() map[string]PathEntry {
-	out := map[string]PathEntry{}
+func (c Config) PathEntries() map[string]api.NavigationEntryKind {
+	out := map[string]api.NavigationEntryKind{}
 	for name, entry := range c.Tools {
 		if entry.PathEntry != "" {
 			out[name] = entry.PathEntry
+		}
+	}
+	return out
+}
+
+// ChatItems is tool → chat item for coordination tools that declare one.
+func (c Config) ChatItems() map[string]ChatItem {
+	out := map[string]ChatItem{}
+	for name, entry := range c.Tools {
+		if entry.ChatItem != "" {
+			out[name] = entry.ChatItem
 		}
 	}
 	return out

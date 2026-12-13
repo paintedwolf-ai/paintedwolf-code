@@ -30,7 +30,8 @@ var (
 	}
 )
 
-func folderVariablesPart() Part {
+// FolderVariables adds a stored shell variable name to each project root.
+func FolderVariables() Part {
 	return Part{
 		Source:   append(append([]byte{}, folderVariablesImplementation...), folderVariablesSQL...),
 		Apply:    migrateFolderVariables,

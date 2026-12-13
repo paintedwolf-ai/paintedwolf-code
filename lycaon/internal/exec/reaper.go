@@ -3,6 +3,7 @@ package exec
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/osprocess"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ReaperCommand is the argument that runs the engine binary as the companion
@@ -54,16 +56,43 @@ func trackPID(kind byte, id int) func() {
 	if id <= 0 {
 		return func() {}
 	}
-	if inc, ok := osprocess.IncarnationOf(id); ok {
-		return trackIncarnation(kind, inc)
+	inc, ok := osprocess.IncarnationOf(id)
+	if !ok {
+		inc = osprocess.Incarnation{PID: id}
 	}
-	return track(kind, strconv.Itoa(id))
+	return trackIncarnation(kind, inc)
+}
+
+// processLaunches counts each child registered with the reaper; every launch
+// registers its process or group as it starts.
+var processLaunches = workcount.For("process")
+
+// programLaunches counts launched programs by executable base name.
+var programLaunches = workcount.For("process_launches_by_program")
+
+// kindLaunches counts prepared launches by their plan's launch kind.
+var kindLaunches = workcount.For("process_launches_by_kind")
+
+func countProgramLaunch(path string) { programLaunches.Inc(filepath.Base(path)) }
+
+// countLaunch attributes a started command: a prepared command runs its
+// recorded executable through the launch helper, so the helper path names
+// nothing about it.
+func countLaunch(cmd *exec.Cmd) {
+	if value, ok := preparedLifecycles.Load(cmd); ok {
+		state := value.(*preparedLifecycle)
+		kindLaunches.Inc(string(state.kind))
+		countProgramLaunch(state.executablePath)
+		return
+	}
+	countProgramLaunch(launchTarget(cmd))
 }
 
 func trackIncarnation(kind byte, inc osprocess.Incarnation) func() {
 	if inc.PID <= 0 {
 		return func() {}
 	}
+	processLaunches.Inc("launches")
 	addPayload := strconv.Itoa(inc.PID)
 	if inc.Start > 0 {
 		addPayload = fmt.Sprintf("%d:%d", inc.PID, inc.Start)

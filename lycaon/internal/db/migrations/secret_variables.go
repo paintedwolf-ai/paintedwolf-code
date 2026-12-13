@@ -2,7 +2,6 @@ package migrations
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"fmt"
@@ -21,38 +20,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_managed_secrets_variable_chat
     WHERE scope = 'chat' AND variable <> '';
 `
 
-const secretVariablesShape = "44499f5760a2548dfa57b5c1c50735ecc55d764a11f2d22cd59021f9741e3f98"
-
-var secretVariablesStep = Step{
-	ID:       "secret-variables",
-	From:     Baseline{Revision: 5, Shape: progressVerificationShape},
-	To:       Baseline{Revision: 5, Shape: secretVariablesShape},
-	Checksum: "443f419ab37484c319604e3464a443ec441b296eb2ea95dfd948e6036fadcf7d",
-}
-
 func secretVariablesSource() []byte {
 	out := make([]byte, 0, len(secretVariablesSQL)+len(secretVariablesIndexesSQL))
 	out = append(out, secretVariablesSQL...)
 	out = append(out, []byte(secretVariablesIndexesSQL)...)
 	return out
-}
-
-// WithSecretVariables extends every registered format from the sealed
-// progress-verification main shape to the secret-variables shape without
-// altering historical Revision5 checksums or routes.
-func (r *Registry) WithSecretVariables(target Baseline) (*Registry, error) {
-	previous := secretVariablesStep.From
-	sealed, err := r.WithProgressVerification(previous)
-	if err != nil {
-		return nil, err
-	}
-	part := SecretVariables()
-	if target != secretVariablesStep.To || fmt.Sprintf("%x", sha256.Sum256(part.Source)) != secretVariablesStep.Checksum {
-		return nil, fmt.Errorf("unrecognized secret variables storage format")
-	}
-	sealed.formatSteps[previous] = composeStep(secretVariablesStep, part)
-	sealed.current = target
-	return sealed, nil
 }
 
 // SecretVariables adds durable shell variable names to managed secrets,

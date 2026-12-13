@@ -33,6 +33,10 @@ type Adapter struct {
 	Command Enforcement
 	Native  Enforcement
 	Service Enforcement
+	// CommandEndpoint is true where a confined command reaches a retained
+	// socket through a host-served endpoint path, because the boundary's
+	// rules match paths rather than retained objects.
+	CommandEndpoint bool
 }
 
 // Mode preserves the interpretation of saved intent, including older macOS

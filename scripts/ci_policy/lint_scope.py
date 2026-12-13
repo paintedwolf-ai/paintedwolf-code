@@ -19,12 +19,12 @@ def commands(mode, binary, arguments):
     validate_selection(['test:digest'], packages)
     if mode not in {'fast', 'full'}:
         raise ValueError('Go lint mode must be fast or full')
-    lint = [binary, 'run', *(['--fast-only'] if mode == 'fast' else []),
-            *flags, *packages]
-    # Full analysis includes govet over a wider build-tag set; fast-only analysis leaves it out.
+    # Fast-only analysis leaves govet out, so fast mode runs it on its own
+    # through the same configuration, which keeps its nolint directives.
     if mode == 'fast':
-        return [['go', 'vet', *packages], lint]
-    return [lint]
+        return [[binary, 'run', '--enable-only', 'govet', *flags, *packages],
+                [binary, 'run', '--fast-only', *flags, *packages]]
+    return [[binary, 'run', *flags, *packages]]
 
 
 def main(arguments):

@@ -79,13 +79,9 @@ func reclaimEvictedRecovery(ctx context.Context, s *SourceMutationService) {
 		}
 		return
 	}
-	if err := reclaimMovedAsideRecovery(ctx, s); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrConnDone) && !isClosedDBErr(err) {
+	if err := reclaimMovedAsideRecovery(ctx, s); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, sql.ErrConnDone) && !db.IsDatabaseClosed(err) {
 		slog.WarnContext(ctx, "source recovery reclamation", "error", err)
 	}
-}
-
-func isClosedDBErr(err error) bool {
-	return err != nil && err.Error() == "sql: database is closed"
 }
 
 func (s *SourceHistory) commitSourceHistoryMemory(plan sourceMutationPlan, entry *sourceHistoryEntry) error {

@@ -183,8 +183,9 @@ func (s *indexStore) installPreparedStructure(ctx context.Context, next *structu
 		return false, err
 	}
 	// Newer invalidations remain queued; this generation records what was read.
-	s.installStructureLocked(next)
+	releases := s.installStructureLocked(next)
 	s.mu.Unlock()
+	releases.run()
 	s.recordPublication(next.complete)
 	return true, nil
 }

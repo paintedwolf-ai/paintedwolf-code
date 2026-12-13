@@ -80,6 +80,13 @@ func TestRelayedSupervisorsStaySupervised(t *testing.T) {
 	}
 }
 
+func TestRelayedLaunchNamesItsTarget(t *testing.T) {
+	relayed := &exec.Cmd{Path: "/opt/painted-wolf-code/bin/pw", Args: []string{"/opt/painted-wolf-code/bin/pw", relayCommand, "", "/usr/bin/git", "git", "status"}}
+	if got := launchTarget(relayed); got != "/usr/bin/git" {
+		t.Fatalf("relayed launch target = %q", got)
+	}
+}
+
 func TestOutsideTheProtectedLaunchCommandsAreNotRelayed(t *testing.T) {
 	cmd := &exec.Cmd{Path: "/bin/sh", Args: []string{"/bin/sh", supervisorCommand}}
 	if protectedState().protected {

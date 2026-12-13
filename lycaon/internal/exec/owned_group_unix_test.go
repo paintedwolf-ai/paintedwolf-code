@@ -138,3 +138,19 @@ func TestPreparedGroupRefusesRemovedCaptureAfterOwnerRegistration(t *testing.T) 
 		t.Fatal("removed capture released payload")
 	}
 }
+
+func TestPreparedLaunchCountsItsProgramAndKind(t *testing.T) {
+	cmd, cleanup, err := PrepareCommand(t.Context(), "/bin/sh", []string{"-c", "exit 0"}, ExecOpts{Launch: HostLaunch("counted prepared launch"), Dir: t.TempDir()})
+	testutil.FailErr(t, "prepare counted launch", err)
+	defer cleanup()
+	programs, kinds := programLaunches.Count("sh"), kindLaunches.Count(string(LaunchHostInternal))
+	group, err := StartInOwnGroup(t.Context(), cmd)
+	testutil.FailErr(t, "start counted launch", err)
+	_ = group.Wait()
+	if got := programLaunches.Count("sh") - programs; got != 1 {
+		t.Fatalf("one prepared sh launch counted %d", got)
+	}
+	if got := kindLaunches.Count(string(LaunchHostInternal)) - kinds; got != 1 {
+		t.Fatalf("one host-internal launch counted %d", got)
+	}
+}

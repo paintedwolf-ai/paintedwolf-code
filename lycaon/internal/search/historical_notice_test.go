@@ -22,7 +22,7 @@ func TestHistoricalNoticeSearchRepairsOnlyTheHostProjection(t *testing.T) {
 		testdbseed.InsertSessionWithRoot(t, store, session, testdbseed.DefaultProjectID, dir)
 		for i, origin := range []string{"host", "model"} {
 			id := "notice-" + origin
-			testdbseed.InsertSessionEntry(t, store, "entry-"+id, session, "model_output", id, int64(i+1))
+			testdbseed.InsertSessionEntry(t, store, "entry-"+id, session, int64(i+1))
 			_, err := store.ExecContext(ctx, `INSERT INTO messages(id,entry_id,session_id,role,origin,authority,trust_tier,content,content_parts_json,visibility,ord,ts)
 			VALUES(?,?,?,'assistant',?,'none','trusted',?,?,'transcript',?,'2026-01-01T00:00:00Z')`, id, "entry-"+id, session, origin, raw, part, i+1)
 			testutil.FailErr(t, "seed canonical message", err)

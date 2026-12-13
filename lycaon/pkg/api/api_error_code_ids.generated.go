@@ -499,13 +499,14 @@ const (
 	// ApiErrorCodeSourceRecoveryFailed recovery content could not be preserved or
 	// restored
 	ApiErrorCodeSourceRecoveryFailed ApiErrorCode = "source_recovery_failed"
-	// ApiErrorCodeSourceNotFound file not found under project roots
+	// ApiErrorCodeSourceNotFound file not found under project or worker workspace
+	// roots
 	ApiErrorCodeSourceNotFound ApiErrorCode = "source_not_found"
 	// ApiErrorCodeSourceBinaryDenied binary content refused on PUT /source (reads
 	// return metadata)
 	ApiErrorCodeSourceBinaryDenied ApiErrorCode = "source_binary_denied"
-	// ApiErrorCodeSourceReadOnly editor document admission requires a writable
-	// source file
+	// ApiErrorCodeSourceReadOnly source mutations and editor document admission
+	// require a writable project file; worker workspaces are read-only
 	ApiErrorCodeSourceReadOnly ApiErrorCode = "source_read_only"
 	// ApiErrorCodeSourceBinary editor document requires editable text
 	ApiErrorCodeSourceBinary ApiErrorCode = "source_binary"
@@ -558,6 +559,21 @@ const (
 	ApiErrorCodeSourceTrashFailed ApiErrorCode = "source_trash_failed"
 	// ApiErrorCodeSourceUnavailable a source root cannot be read right now
 	ApiErrorCodeSourceUnavailable ApiErrorCode = "source_unavailable"
+	// ApiErrorCodeWorkerWorkspaceNotFound unknown worker workspace key, or outside
+	// the session family or project
+	ApiErrorCodeWorkerWorkspaceNotFound ApiErrorCode = "worker_workspace_not_found"
+	// ApiErrorCodeWorkerWorkspaceReplaced worker workspace incarnation changed
+	// since the view or document was issued
+	ApiErrorCodeWorkerWorkspaceReplaced ApiErrorCode = "worker_workspace_replaced"
+	// ApiErrorCodeWorkerWorkspaceCleared worker workspace tree was cleared by
+	// retention and can be restored
+	ApiErrorCodeWorkerWorkspaceCleared ApiErrorCode = "worker_workspace_cleared"
+	// ApiErrorCodeWorkerWorkspaceGone worker workspace tree is gone and cannot be
+	// restored
+	ApiErrorCodeWorkerWorkspaceGone ApiErrorCode = "worker_workspace_gone"
+	// ApiErrorCodeWorkerWorkspaceVolumeUnavailable backing volume for the worker
+	// workspace is not connected
+	ApiErrorCodeWorkerWorkspaceVolumeUnavailable ApiErrorCode = "worker_workspace_volume_unavailable"
 	// ApiErrorCodeProviderNotFound LLM provider id not registered
 	ApiErrorCodeProviderNotFound ApiErrorCode = "provider_not_found"
 	// ApiErrorCodeProviderInUse provider is referenced by saved model policy
@@ -1220,6 +1236,11 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeSourceInventoryPending,
 	ApiErrorCodeSourceTrashFailed,
 	ApiErrorCodeSourceUnavailable,
+	ApiErrorCodeWorkerWorkspaceNotFound,
+	ApiErrorCodeWorkerWorkspaceReplaced,
+	ApiErrorCodeWorkerWorkspaceCleared,
+	ApiErrorCodeWorkerWorkspaceGone,
+	ApiErrorCodeWorkerWorkspaceVolumeUnavailable,
 	ApiErrorCodeProviderNotFound,
 	ApiErrorCodeProviderInUse,
 	ApiErrorCodeProviderNotConfigured,
@@ -1505,6 +1526,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeCommandNotFound,
 		ApiErrorCodeArtifactNotFound,
 		ApiErrorCodeSourceNotFound,
+		ApiErrorCodeWorkerWorkspaceNotFound,
 		ApiErrorCodeProviderNotFound,
 		ApiErrorCodeMcpProviderNotFound,
 		ApiErrorCodeMcpRecipeNotFound,
@@ -1630,6 +1652,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeSourceAlreadyExists,
 		ApiErrorCodeSourceNotEmpty,
 		ApiErrorCodeSourceInventoryPending,
+		ApiErrorCodeWorkerWorkspaceReplaced,
 		ApiErrorCodeProviderInUse,
 		ApiErrorCodeProviderNotConfigured,
 		ApiErrorCodeProviderConfigurationChanged,
@@ -1684,7 +1707,9 @@ func (c ApiErrorCode) HTTPStatus() int {
 		return 409
 	case ApiErrorCodeArtifactUnavailable,
 		ApiErrorCodeArtifactDeleted,
-		ApiErrorCodeSourceTrashRecoveryUnavailable:
+		ApiErrorCodeSourceTrashRecoveryUnavailable,
+		ApiErrorCodeWorkerWorkspaceCleared,
+		ApiErrorCodeWorkerWorkspaceGone:
 		return 410
 	case ApiErrorCodeSourceViewFrameTooLarge,
 		ApiErrorCodeBodyTooLarge,
@@ -1776,6 +1801,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeContributionsUnavailable,
 		ApiErrorCodeAttachmentUnavailable,
 		ApiErrorCodeSourceUnavailable,
+		ApiErrorCodeWorkerWorkspaceVolumeUnavailable,
 		ApiErrorCodeProviderRateLimited,
 		ApiErrorCodeProviderOverloaded,
 		ApiErrorCodeModelCatalogUnreachable,

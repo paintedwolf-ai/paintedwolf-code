@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -38,7 +39,7 @@ func TestSQLDecisionResolverRollsBackEveryWrite(t *testing.T) {
 
 	messages := sessionstore.NewSQL(database)
 	outbox := eventoutbox.New(database, nil)
-	messages.SetEventOutbox(outbox)
+	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue := NewSQLServices(database, 1).Queue
 	queue.SetEventOutbox(outbox)
 	resolver := NewSQLDecisionResolver(messages, queue)
@@ -102,7 +103,7 @@ func TestSQLDecisionResolverRequeuesSameWorkerWithBranchContinuity(t *testing.T)
 	}
 	messages := sessionstore.NewSQL(database)
 	outbox := eventoutbox.New(database, nil)
-	messages.SetEventOutbox(outbox)
+	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
 	testutil.FailErr(t, "ack decision checkpoint", db.New(database).MarkWorkerOutcomeDelivered(
 		t.Context(), db.MarkWorkerOutcomeDeliveredParams{

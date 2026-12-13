@@ -9,7 +9,7 @@
 - **Security by construction** — attached roots define read/write scope, egress is mediated, approvals are requested when an effect needs authority. See [security](docs/security.md).
 - **Extensible** — first-party Go tools, confined MCP providers, detection packs, and extension packs; composition is data, not runtime branches. See [extend](docs/extend.md).
 
-Releases target **macOS 14 (Sonoma) or later on Apple Silicon** and **Linux on x86_64 and aarch64** (`.deb`, `.rpm` and pacman packages). Windows x86_64 is a candidate catalog entry that release runs do not build. Platform and publication-state SSOT: [`packaging/release-platforms.json`](packaging/release-platforms.json); release details: [`docs/dev-tasks.md`](docs/dev-tasks.md#release--versioning).
+Releases target **macOS 14 (Sonoma) or later on Apple Silicon** and **Linux on x86_64 and aarch64** (`.deb`, `.rpm` and pacman packages). Windows x86_64 is a candidate catalog entry that release runs do not build. Platform and publication-state SSOT: [`packaging/release-platforms.json`](packaging/release-platforms.json); release details: [`docs/dev-tasks.md`](docs/operations/release.md#versions).
 
 ## Features
 
@@ -25,9 +25,9 @@ Releases target **macOS 14 (Sonoma) or later on Apple Silicon** and **Linux on x
 
 Painted Wolf Code ships as a desktop app. Releases are published on the [Releases](https://github.com/paintedwolf-ai/paintedwolf-code/releases) page.
 
-Linux packages (`.deb`, `.rpm` and pacman) are published with signed apt, dnf and pacman repositories at `downloads.paintedwolf.dev`; a package installed from a file receives updates through the package manager once its repository is configured. The app never installs anything itself. It reports a newer release from its channel, and says whether the configured package source offers that release, rather than printing an upgrade command. Supported distribution releases are listed in the [Linux capability contract](docs/den.md#linux-capability-contract).
+Linux packages (`.deb`, `.rpm` and pacman) are published with signed apt, dnf and pacman repositories at `downloads.paintedwolf.dev`; a package installed from a file receives updates through the package manager once its repository is configured. The app never installs anything itself. It reports a newer release from its channel, and says whether the configured package source offers that release, rather than printing an upgrade command. Supported distribution releases are listed in the [Linux support matrix](packaging/linux/support-matrix.json).
 
-The package installs the engine under `/opt/painted-wolf-code`, the `pw` and `pw-logs` commands in `/usr/bin`, and a desktop entry; it needs kernel 6.2+, glibc 2.39+, and WebKitGTK 4.1 (2.44+). See [Linux packages](docs/dev-tasks.md#linux-packages).
+The package installs the engine under `/opt/painted-wolf-code`, the `pw` and `pw-logs` commands in `/usr/bin`, and a desktop entry; it needs kernel 6.2+, glibc 2.39+, and WebKitGTK 4.1 (2.44+). See [Linux packages](docs/operations/release.md#linux-packages).
 
 1. Download the release for your platform from the [Releases](https://github.com/paintedwolf-ai/paintedwolf-code/releases) page.
 2. Launch the app. The Go sidecar starts with it — no separate service to run.

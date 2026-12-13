@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -186,9 +188,19 @@ func (c *changeConverger) fire(ctx context.Context, generation uint64) {
 	changes := c.takeLocked()
 	c.mu.Unlock()
 	defer c.finish()
-	if (len(changes.changes) > 0 || changes.resync || changes.headMoved) && c.flush != nil {
-		c.flush(ctx, changes)
+	c.publish(ctx, changes)
+}
+
+// feedWork counts batched flushes of external changes and the paths they carried.
+var feedWork = workcount.For("source_feed")
+
+func (c *changeConverger) publish(ctx context.Context, changes pendingExternalBatch) {
+	if (len(changes.changes) == 0 && !changes.resync && !changes.headMoved) || c.flush == nil {
+		return
 	}
+	feedWork.Inc("change_flushes")
+	feedWork.Add("changes_flushed", int64(len(changes.changes)))
+	c.flush(ctx, changes)
 }
 
 func (c *changeConverger) close(ctx context.Context) {
@@ -204,9 +216,7 @@ func (c *changeConverger) close(ctx context.Context) {
 	if pending {
 		defer c.finish()
 	}
-	if (len(changes.changes) > 0 || changes.resync || changes.headMoved) && c.flush != nil {
-		c.flush(ctx, changes)
-	}
+	c.publish(ctx, changes)
 }
 
 // wait joins admitted batches through their synchronous publication.

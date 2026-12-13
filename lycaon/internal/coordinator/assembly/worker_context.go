@@ -9,13 +9,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *api.Session, rendered string, turn *TurnAssemblyScratch) ([]api.Message, error) {
+func (e *turnContextAssembler) appendWorkerLegInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]api.Message, error) {
 	deps := e.deps
 	legCtx, err := deps.Workers.Leg.BuildWorkerPromptContext(ctx, sess.ID, sess)
 	if err != nil {
 		return nil, err
 	}
-	legCtx.Checklist = FilterChecklistDedup(legCtx.Checklist, ExtractProcessBullets(rendered))
+	legCtx.Checklist = FilterChecklistDedup(legCtx.Checklist, turn.ProcessSteps)
 	if deps.Deliveries.SiblingNotes != nil {
 		page, err := deps.Deliveries.SiblingNotes.PrepareSiblingNotes(ctx, sess.ID, siblingNoteInjectCap)
 		if err != nil {

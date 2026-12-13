@@ -37,6 +37,7 @@ type options struct {
 	changeDebounce          time.Duration
 	fileOperationHold       func(context.Context, fileops.Request)
 	programClock            commandprogram.Clock
+	presenceClock           commandprogram.Clock
 	storeCommitObserver     db.CommitObserver
 	globalApprovalPosture   gate.Posture
 	configRoot              *string
@@ -105,6 +106,11 @@ func WithFileOperationHold(hold func(context.Context, fileops.Request)) Option {
 // WithProgramClock overrides the clock used for program inline wait budgets.
 func WithProgramClock(clock commandprogram.Clock) Option {
 	return func(o *options) { o.programClock = clock }
+}
+
+// WithPresenceClock overrides the clock editor presence expires on.
+func WithPresenceClock(clock commandprogram.Clock) Option {
+	return func(o *options) { o.presenceClock = clock }
 }
 
 // WithStoreCommitObserver hands each store write transaction to observe as it

@@ -13,12 +13,11 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request wire.SourceTreeViewCreate, locations chatLocationProjection) *sourceView {
+func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request wire.SourceTreeViewCreate, locations chatLocationProjection, workers workerWorkspaceProjection) *sourceView {
 	ctx, cancel := context.WithCancel(s.background.Context())
 	view := &sourceView{scope: scope, clientID: request.ClientID, sessionID: request.SessionID, worktreeIDs: append([]string(nil), request.WorktreeIds...), workspaceID: p.WorkspaceID(),
 		ctx: ctx, cancel: cancel, state: "preparing", commands: pagedview.NewCommands[string](&s.sourceViews.receipts), expires: time.Now().Add(sourceViewLifetime), projectionRevision: uuid.NewString(), navigation: sourceViewNavigation{
-			treeIntent: request.Intent, roots: project.ToAPI(p).Roots}, filtering: sourceViewFiltering{
-			filterGeneration: uuid.NewString()}, reviewing: sourceViewReviewing{reviewGeneration: uuid.NewString(), reviewPreparing: true, reviewDirty: true}}
+			treeIntent: request.Intent, roots: project.ToAPI(p).Roots}, reviewing: sourceViewReviewing{reviewGeneration: uuid.NewString(), reviewPreparing: true, reviewDirty: true}}
 	roots := make([]sourcetree.Root, 0, len(p.Roots))
 	for _, root := range p.Roots {
 		roots = append(roots, sourcetree.Root{Root: sourcecatalog.Root{ID: root.ID, Path: root.Path}, Label: root.Label})
@@ -30,9 +29,23 @@ func (s *Trees) newTreeView(scope pagedview.Scope, p *project.Project, request w
 		}
 	}
 	view.navigation.outside = locations.details
+	view.navigation.workers = workers.details
+	view.navigation.workerBranchRoots = workers.branchRoots
+	view.navigation.workerFamilySessions = workers.familySessions
+	view.navigation.workersUnavailable = false
 	roots = append(roots, locations.roots...)
 	view.navigation.tree = sourcetree.New(ctx, scope, roots, sourcecatalog.Process(), func() { s.treeViewChanged(view) })
+	if request.Intent.IncludeWorkers && s.Views != nil && s.Views.Workspace != nil && s.Views.Workspace.WorkerWorkspaces != nil {
+		view.navigation.tree.SetWorkerWorkspaceResolver(&treeWorkerResolver{
+			service: s.Views.Workspace.WorkerWorkspaces,
+			view:    view,
+		})
+	}
+	if len(workers.tree) > 0 {
+		_, _ = view.navigation.tree.ReplaceWorkerWorkspaces(ctx, workers.tree)
+	}
 	s.watchTreeView(view, p)
+	s.watchTreeWorkers(view)
 	return view
 }
 
@@ -74,9 +87,12 @@ func (s *Trees) retainSourceWork(view *sourceView, done <-chan struct{}) {
 		case <-view.ctx.Done():
 			return
 		}
-		s.refreshTreeFilter(view)
 		view.notifier.Notify(true)
 	})
+}
+
+func (s *Trees) treeViewChanged(view *sourceView) {
+	view.notifier.Notify(false)
 }
 
 func treeDisclosures(disclosures []wire.SourceTreeDisclosure) []sourcetree.IntentEntry {

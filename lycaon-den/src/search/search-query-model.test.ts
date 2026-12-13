@@ -15,6 +15,7 @@ import {
   fieldSuggestionsAtCursor,
   groupHitsByProject,
   insertTextAtFilterBoundary,
+  isFilterBoundaryAtCursor,
   lintSearchQuery,
   projectScopeIsCurrent,
   projectScopedCodeQuery,
@@ -125,6 +126,20 @@ describe("search-query-model", () => {
       query: "kind:code x auth",
       cursor: 11,
     });
+  });
+
+  it("continues a filter value that typing can still complete", () => {
+    expect(insertTextAtFilterBoundary("kind:f", 6, 6, "i")).toBeNull();
+    expect(insertTextAtFilterBoundary("kind:fil", 8, 8, "e")).toBeNull();
+    expect(insertTextAtFilterBoundary("kind:Fi", 7, 7, "L")).toBeNull();
+    expect(insertTextAtFilterBoundary("path:src", 8, 8, "/")).toBeNull();
+    expect(insertTextAtFilterBoundary("kind:file", 9, 9, "x")).toEqual({
+      query: "kind:file x",
+      cursor: 11,
+    });
+    expect(isFilterBoundaryAtCursor("kind:code", 9, 9)).toBe(true);
+    expect(isFilterBoundaryAtCursor("kind:co", 7, 7)).toBe(false);
+    expect(isFilterBoundaryAtCursor("path:src", 8, 8)).toBe(false);
   });
 
   it("leaves ordinary query edits alone", () => {

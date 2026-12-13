@@ -3,6 +3,8 @@ package oar
 import (
 	"context"
 	"fmt"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // PipelineResult is the outcome of one GuardPipeline.Evaluate call.
@@ -213,15 +215,15 @@ func (p *GuardPipeline) evaluateMatched(ctx context.Context, holder *evalHolder,
 			}
 		}
 		switch r.Effect {
-		case EffectBlock:
+		case oarcore.EffectBlock:
 			// [OAR-EVAL-3] the first enforced block short-circuits.
 			res.Decision = resolve([]Decision{d}, nil, nil)
 			return nil
-		case EffectNudge:
+		case oarcore.EffectNudge:
 			nudges = append(nudges, d)
-		case EffectWarn:
+		case oarcore.EffectWarn:
 			warns = append(warns, d)
-		case EffectAllow:
+		case oarcore.EffectAllow:
 		}
 	}
 	res.Decision = resolve(blocks, nudges, warns)
@@ -353,7 +355,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 		// [OAR-OPS-2] fired block.
 		data := map[string]any{"error": evalErr.Error()}
 		dec := decisionFromRule(ctx, r, gc, data)
-		dec.Effect = EffectBlock
+		dec.Effect = oarcore.EffectBlock
 		return &dec, true, nil
 	default:
 		// [OAR-OPS-4] block under the substitute rule's identifier and copy; the
@@ -363,7 +365,7 @@ func (p *GuardPipeline) applyOnError(ctx context.Context, r *Rule, gc *GuardCont
 			return nil, false, fmt.Errorf("[OAR-OPS-4] rule %s on_error names %s, which is not loaded", r.Qualified(), r.OnError)
 		}
 		dec := decisionFromRule(ctx, r.errorTarget, gc, data)
-		dec.Effect = EffectBlock
+		dec.Effect = oarcore.EffectBlock
 		dec.OnFire = nil
 		return &dec, true, nil
 	}

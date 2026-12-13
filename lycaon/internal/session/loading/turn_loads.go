@@ -46,6 +46,16 @@ func (m *Service) LoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.Active(sessionID)
 }
 
+// RequiredLoadedTools returns the non-optional loaded tools (plus their
+// loadable family companions) for a request-local budget projection without
+// mutating durable standing state.
+func (m *Service) RequiredLoadedTools(sessionID string) map[string]bool {
+	if m == nil {
+		return nil
+	}
+	return m.Ledger.RequiredActive(sessionID)
+}
+
 func (m *Service) Decider() decide.Decider {
 	if m == nil || m.decider == nil {
 		return decide.Absent{}

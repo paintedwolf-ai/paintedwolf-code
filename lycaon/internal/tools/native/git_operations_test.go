@@ -120,7 +120,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	testutil.FailErr(t, "seed wtDoubleDir README.md", os.WriteFile(filepath.Join(wtDoubleDir, "README.md"), readmeBytes, 0o644))
 	testutil.FailErr(t, "MountedClaimWithBinding", mgr.MountedClaimWithBinding(privategit.MountedViewBinding{
 		ViewID: viewID, WorkerID: workerID, RootID: "primary",
-		TrunkDir: trunkDir, MountPath: wtDoubleDir, AdapterID: adapter,
+		TrunkDir: trunkDir, MountPath: wtDoubleDir, Mounted: true,
 		Core: core, MountID: "unit-mount-" + adapter, Active: true,
 	}))
 	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)

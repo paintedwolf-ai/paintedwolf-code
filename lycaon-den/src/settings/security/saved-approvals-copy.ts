@@ -6,7 +6,6 @@ export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
   mcp: "MCP",
   path: "File",
   host: "Network host",
-  write_root: "Write access",
   action_set: "Commands",
   socket_path: "Local service",
   host_resource: "Host access",
@@ -14,8 +13,7 @@ export const GRANT_KIND_LABELS: Record<ApprovalGrantCategory, string> = {
   secret_redact: "Always redacted",
   execution_capability: "Process and host access",
   direct_ip: "Direct network",
-  local_listen: "Local server",
-  loopback_connect: "Local connection",
+  local_port: "Local port",
   egress_command: "Command network",
   agent_policy: "Instructions and settings",
   package_coordinate: "Package execution",
@@ -93,6 +91,8 @@ export const SAVED_APPROVALS_COPY = {
 
   actionSetSummary: (n: number) =>
     n === 1 ? "1 approved command" : `${n} approved commands`,
+  pathReadAccess: "Read",
+  pathWriteAccess: "Write",
   resourceIdsHint: "Named host resources",
   socketDetailPrefix: "Runs outside the sandbox",
   directIPDetail: "Destinations not observed — any command in this chat",

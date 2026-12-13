@@ -2,7 +2,7 @@
 
 Bundled Sigma rules that may raise an **extra** approval ask (or hold a mediated CONNECT) on top of containment and approval posture. They are an overlay, not the safety floor.
 
-Product SSOT: [`docs/security.md`](../../../../../../../docs/security.md) § Detection packs. Field vocabulary SSOT: [`internal/detectionpack/event.go`](../../../../../../internal/detectionpack/event.go). Authoring skill: [`write-detection-pack`](../../skills/write-detection-pack/SKILL.md) and its [`sigma-subset.md`](../../skills/write-detection-pack/references/sigma-subset.md).
+Product SSOT: [`docs/detection-packs.md`](../../../../../../../docs/detection-packs.md); the floor they feed is [`docs/security.md` § Credentials the agent drives](../../../../../../../docs/security.md#credentials-the-agent-drives). Field vocabulary SSOT: [`internal/detectionpack/event.go`](../../../../../../internal/detectionpack/event.go). Authoring skill: [`write-detection-pack`](../../skills/write-detection-pack/SKILL.md) and its [`sigma-subset.md`](../../skills/write-detection-pack/references/sigma-subset.md).
 
 ## Layout
 
@@ -19,7 +19,7 @@ Each stable rule needs a fresh RFC 4122 UUID `id`, `title`, `level`, `logsource`
 
 | Layer | Handles |
 |-------|------|
-| Floor | Containment (`Contained`), write roots, egress host rules, approval posture |
+| Floor | Containment (`Contained`), path grants, egress host rules, approval posture |
 | Overlay | These packs — match → ask or hold CONNECT |
 
 A pack never auto-allows, never clears a boundary ask, and never invents a deny. A miss is not proof of safety; the floor still applies.
@@ -28,10 +28,10 @@ Two packs are read a second time, as **data the floor consults** rather than as 
 
 | Pack | Read by | Answers |
 |------|---------|---------|
-| `credential-stores` | `confine` | Which files earn a file-precise grant card instead of a directory one, and which directories may not be attached as a project root |
-| `key-material` | `confine` | Which paths are refused with no grant offered at all, and may not be attached as a project root |
+| `credential-stores` | `confine` | Which paths open only by exact-path approval, never through a folder grant, and which directories may not be attached as a project root |
+| `key-material` | `confine` | Which paths open only by exact-path approval, never through a folder grant, and may not be attached as a project root |
 
-Both are loaded fail-closed at boot (`app.wireCredentialFloors`): a pack that fails to parse fails the boot rather than quietly making `~/.ssh` writable. User and project overlays extend the credential-store *asks* through the matcher; neither can extend or shrink the `key-material` floor, because taking the ladder away from a path is a decision the shipped pack makes.
+Both are loaded fail-closed at boot (`app.wireCredentialFloors`): a pack that fails to parse fails the boot rather than quietly making `~/.ssh` writable. User and project overlays extend the credential-store *asks* through the matcher; neither can extend or shrink the `key-material` floor, because which paths are exact-only is a decision the shipped pack makes.
 
 ## Tiers
 
@@ -138,8 +138,8 @@ Local host-integrity and credential-store rules may intentionally omit that filt
 - npm/pip/uv registry redirect flags (`--registry`, `--index-url`, `config set registry`, …) to loopback
 - `GOPROXY=…` to loopback
 - every path operand of `rm`, `rmdir`, `unlink`, `shred`, `truncate`, `find`,
-  `chmod`, `chown` and `chgrp` resolving inside the write roots
-- a `git clean` / `reset` / `checkout` / `restore` whose work tree is inside them
+  `chmod`, `chown` and `chgrp` resolving inside the action's writable boundary
+- a `git clean` / `reset` / `checkout` / `restore` whose work tree is inside it
 - Container image push to `localhost` / `127.0.0.1` registries
 
 Grow the resolver before inventing new argv denylists. Do not reintroduce LocalStack-only `CommandLine|contains` filters in rule YAML.

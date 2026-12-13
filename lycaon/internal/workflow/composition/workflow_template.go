@@ -3,7 +3,6 @@ package composition
 import (
 	"context"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 
@@ -33,32 +32,6 @@ type WorkflowTemplateParameter struct {
 
 // TemplateCatalog is a loaded workflow template library.
 type TemplateCatalog map[string]*WorkflowTemplate
-
-// LoadTemplatesFromDir loads templates from one source without pack unit gating.
-func LoadTemplatesFromDir(dir extpacks.Source) (TemplateCatalog, error) {
-	out := TemplateCatalog{}
-	entries, err := dir.List()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return out, nil
-		}
-		return nil, err
-	}
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".yaml") {
-			continue
-		}
-		at := dir.Join(ent.Name())
-		data, err := at.Read()
-		if err != nil {
-			return nil, err
-		}
-		if err := addWorkflowTemplate(out, ent.Name(), data); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
 
 // LoadTemplatesEffective compiles workflows/_templates units from the resolved
 // winners' captured bytes; the view never rereads pack files after resolve.

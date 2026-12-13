@@ -1,5 +1,6 @@
 // Exercise the shipped Yjs and CodeMirror codecs in retained upgrade fixtures.
 import fs from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -26,7 +27,9 @@ const encode = (value) => Buffer.from(value).toString("base64");
 const decode = (value) => new Uint8Array(Buffer.from(value, "base64"));
 const [mode, base, configDir, manifestPath, projectRoot] = process.argv.slice(2);
 const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8"));
-const token = (await fs.readFile(path.join(configDir, "api.token"), "utf8")).trim();
+const token = (mode === "verify" && projectRoot === "--token-stdin"
+  ? readFileSync(0, "utf8")
+  : await fs.readFile(path.join(configDir, "api.token"), "utf8")).trim();
 const projectPath = `/v1/projects/${manifest.project_id}`;
 function requestResponse(suffix, body) {
   return fetch(base + projectPath + suffix, { method: body === undefined ? "GET" : "POST",
