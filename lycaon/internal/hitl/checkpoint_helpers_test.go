@@ -184,6 +184,12 @@ func TestApprovalPlanFromMapPathSubjectsStrictStructureAndLiveDrift(t *testing.T
 	}
 }
 
+func withPathIdentityInspector(inspector pathIdentityInspector) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.identityInspector = &inspector
+	}
+}
+
 func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve base", err)

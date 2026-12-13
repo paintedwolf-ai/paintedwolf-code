@@ -135,12 +135,6 @@ func WithPathQuietOptions(options []ApprovalOption) PathAccessPlanOption {
 	}
 }
 
-func withPathIdentityInspector(inspector pathIdentityInspector) PathAccessPlanOption {
-	return func(cfg *pathAccessPlanConfig) {
-		cfg.identityInspector = &inspector
-	}
-}
-
 // PathAccessPlan builds the single unified file access approval plan (D9).
 // It mints one option per duration (once, chat, day, project, device), each
 // bound to an authority template whose path is resolved from path_rungs at
