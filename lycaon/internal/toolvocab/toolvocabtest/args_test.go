@@ -23,7 +23,7 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	// source_history's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"source_history": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
+		"source_history": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string", "enum": []any{"diff", "log"}}}},
 	}
 	schema := func(tool string) (map[string]any, bool) {
 		s, ok := schemas[tool]
@@ -48,6 +48,10 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "timeout_ms"}},
 		},
 		"own argument":                   {text: "Call `source_history(mode=diff)`."},
+		"rejected enum value": {
+			text: "Call `source_history(mode=\"bogus\")`.",
+			want: []toolvocabtest.ArgClaim{{Tool: "source_history", Arg: "mode=bogus"}},
+		},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
 		"prose parentheses":              {text: "The history (see source_history) has no arguments here."},
 	} {

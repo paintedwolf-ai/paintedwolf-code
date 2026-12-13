@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -14,16 +15,28 @@ func TestKickDrivenMockDispatchesByKickID(t *testing.T) {
 	called := map[string]bool{}
 	mock := NewKickDrivenMock(KickDrivenConfig{
 		OnPhaseAdvanced: func(_ context.Context, _ Snapshot) modelcall.Completion {
-			called["phase-advanced"] = true
+			called[string(anchor.PhaseAdvanced)] = true
 			return modelcall.Completion{Content: "ack-phase-advanced"}
 		},
 		OnLegFinished: func(_ context.Context, _ Snapshot) modelcall.Completion {
-			called["leg-finished"] = true
+			called[string(anchor.LegFinished)] = true
 			return modelcall.Completion{Content: "ack-leg"}
 		},
 		OnWorkerTaskFinished: func(_ context.Context, _ Snapshot) modelcall.Completion {
-			called["worker-task-finished"] = true
+			called[string(anchor.WorkerTaskFinished)] = true
 			return modelcall.Completion{Content: "ack-worker"}
+		},
+		OnGateBlocked: func(_ context.Context, _ Snapshot) modelcall.Completion {
+			called[string(anchor.GateBlocked)] = true
+			return modelcall.Completion{Content: "ack-gate"}
+		},
+		OnFeedbackPending: func(_ context.Context, _ Snapshot) modelcall.Completion {
+			called[string(anchor.FeedbackPending)] = true
+			return modelcall.Completion{Content: "ack-feedback"}
+		},
+		OnComposeDone: func(_ context.Context, _ Snapshot) modelcall.Completion {
+			called[string(anchor.ComposeDone)] = true
+			return modelcall.Completion{Content: "ack-compose"}
 		},
 		Fallback: func(_ context.Context, _ Snapshot) modelcall.Completion {
 			called["fallback"] = true
@@ -32,22 +45,59 @@ func TestKickDrivenMockDispatchesByKickID(t *testing.T) {
 	})
 
 	cases := []struct {
-		userMsg string
-		want    string
+		name string
+		msg  api.Message
+		want string
 	}{
-		{"Phase advanced — review updated run context", "phase-advanced"},
-		{"Leg finished — review the latest tagged worker summary", "leg-finished"},
-		{"Worker task finished — review the tagged worker summary", "worker-task-finished"},
-		{"random unrelated text", "fallback"},
+		{
+			name: "phase-advanced",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.PhaseAdvanced.String(), Content: "arbitrary body"},
+			want: string(anchor.PhaseAdvanced),
+		},
+		{
+			name: "leg-finished",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.LegFinished.String(), Content: "arbitrary body"},
+			want: string(anchor.LegFinished),
+		},
+		{
+			name: "worker-task-finished",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.WorkerTaskFinished.String(), Content: "arbitrary body"},
+			want: string(anchor.WorkerTaskFinished),
+		},
+		{
+			name: "gate-blocked",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.GateBlocked.String(), Content: "arbitrary body"},
+			want: string(anchor.GateBlocked),
+		},
+		{
+			name: "feedback-pending",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.FeedbackPending.String(), Content: "arbitrary body"},
+			want: string(anchor.FeedbackPending),
+		},
+		{
+			name: "compose-done",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.ComposeDone.String(), Content: "arbitrary body"},
+			want: string(anchor.ComposeDone),
+		},
+		{
+			name: "unhandled-kick-uses-fallback",
+			msg:  api.Message{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.ScanFinished.String(), Content: "arbitrary body"},
+			want: "fallback",
+		},
+		{
+			name: "prose-without-kick-metadata-uses-fallback",
+			msg:  api.Message{Role: api.MessageRoleUser, Content: "Phase advanced — plain user text without host kick metadata"},
+			want: "fallback",
+		},
 	}
 	for _, c := range cases {
-		t.Run(c.want, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			out, err := mock.Complete(context.Background(), modelcall.CompletionRequest{
-				Messages: []api.Message{{Role: api.MessageRoleUser, Content: c.userMsg}},
+				Messages: []api.Message{c.msg},
 			})
 			testutil.FailErr(t, "Complete", err)
 			if !called[c.want] {
-				t.Fatalf("handler %q not called for %q (out=%+v)", c.want, c.userMsg, out)
+				t.Fatalf("handler %q not called for %s (out=%+v)", c.want, c.name, out)
 			}
 			called[c.want] = false // reset for next iteration
 		})
@@ -67,7 +117,7 @@ func TestKickDrivenMockPicksUpWorkerSummary(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: []api.Message{
 		{Role: api.MessageRoleAssistant, Content: "<worker-summary>did the thing</worker-summary>",
 			WorkerSummary: &api.WorkerSummaryMeta{WorkerID: "j1", Status: "complete"}},
-		{Role: api.MessageRoleUser, Content: "Worker task finished — review the tagged worker summary"},
+		{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.WorkerTaskFinished.String(), Content: "kick body"},
 	}}
 	_, err := mock.Complete(context.Background(), req)
 	testutil.FailErr(t, "Complete", err)
@@ -86,7 +136,7 @@ func TestKickDrivenMockStreamingReturnsContentAndToolCalls(t *testing.T) {
 		},
 	})
 	ch, err := mock.Stream(context.Background(), modelcall.CompletionRequest{
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Phase advanced — review"}},
+		Messages: []api.Message{{Role: api.MessageRoleUser, Kind: api.MessageKindHostKick, HostSignalID: anchor.PhaseAdvanced.String(), Content: "kick body"}},
 	})
 	testutil.FailErr(t, "Stream", err)
 	var got modelcall.StreamChunk

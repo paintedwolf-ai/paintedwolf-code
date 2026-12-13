@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -36,8 +37,8 @@ type Snapshot struct {
 	LastWorkerSummary string
 	// Durable identity lets fixtures consume each worker outcome once across wake types.
 	LastWorkerJobID string
-	// KickID identifies the latest rendered fixture kick.
-	KickID string
+	// KickID identifies the latest host kick from structured message metadata.
+	KickID anchor.ID
 }
 
 // NewKickDrivenMock builds a kick-driven mock client.
@@ -78,29 +79,29 @@ func (m *KickDrivenMock) Stream(ctx context.Context, req modelcall.CompletionReq
 	return ch, nil
 }
 
-func (m *KickDrivenMock) selectHandler(kickID string) KickHandler {
+func (m *KickDrivenMock) selectHandler(kickID anchor.ID) KickHandler {
 	switch kickID {
-	case "phase-advanced":
+	case anchor.PhaseAdvanced:
 		if m.cfg.OnPhaseAdvanced != nil {
 			return m.cfg.OnPhaseAdvanced
 		}
-	case "leg-finished":
+	case anchor.LegFinished:
 		if m.cfg.OnLegFinished != nil {
 			return m.cfg.OnLegFinished
 		}
-	case "worker-task-finished":
+	case anchor.WorkerTaskFinished:
 		if m.cfg.OnWorkerTaskFinished != nil {
 			return m.cfg.OnWorkerTaskFinished
 		}
-	case "gate-blocked":
+	case anchor.GateBlocked:
 		if m.cfg.OnGateBlocked != nil {
 			return m.cfg.OnGateBlocked
 		}
-	case "feedback-pending":
+	case anchor.FeedbackPending:
 		if m.cfg.OnFeedbackPending != nil {
 			return m.cfg.OnFeedbackPending
 		}
-	case "compose-done":
+	case anchor.ComposeDone:
 		if m.cfg.OnComposeDone != nil {
 			return m.cfg.OnComposeDone
 		}
@@ -108,7 +109,7 @@ func (m *KickDrivenMock) selectHandler(kickID string) KickHandler {
 	return m.cfg.Fallback
 }
 
-// The snapshot retains the latest summary, user message, and rendered kick.
+// The snapshot retains the latest summary, user message, and structured host kick.
 func buildSnapshot(messages []api.Message) Snapshot {
 	snap := Snapshot{}
 	for i := len(messages) - 1; i >= 0; i-- {
@@ -120,35 +121,12 @@ func buildSnapshot(messages []api.Message) Snapshot {
 		if snap.LastUserMessage == "" && msg.Role == api.MessageRoleUser {
 			snap.LastUserMessage = msg.Content
 		}
-		if snap.KickID == "" {
-			snap.KickID = detectKickID(msg.Content)
+		if snap.KickID == "" && msg.Kind == api.MessageKindHostKick && msg.HostSignalID != "" {
+			snap.KickID = anchor.ID(strings.TrimSpace(msg.HostSignalID))
 		}
 		if snap.KickID != "" && snap.LastWorkerJobID != "" && snap.LastUserMessage != "" {
 			break
 		}
 	}
 	return snap
-}
-
-// Fixture kicks use their rendered template prefixes.
-func detectKickID(body string) string {
-	t := strings.TrimSpace(body)
-	switch {
-	case strings.HasPrefix(t, "Phase advanced"):
-		return "phase-advanced"
-	case strings.HasPrefix(t, "Leg finished"):
-		return "leg-finished"
-	case strings.HasPrefix(t, "Worker task finished"):
-		return "worker-task-finished"
-	case strings.HasPrefix(t, "Gate blocked"):
-		return "gate-blocked"
-	case strings.HasPrefix(t, "User feedback is pending"):
-		return "feedback-pending"
-	case strings.HasPrefix(t, "Compose succeeded"):
-		return "compose-done"
-	case strings.HasPrefix(t, "Security scan finished"):
-		return "scan-finished"
-	default:
-		return ""
-	}
 }
