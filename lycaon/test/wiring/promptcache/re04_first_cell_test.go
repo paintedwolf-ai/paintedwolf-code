@@ -783,10 +783,120 @@ func extractRecallToolTarget(raw []byte) (string, int64, error) {
 	return matches[0].id, matches[0].seq, nil
 }
 
+// verifyLastWireToolCallPairing independently decodes an outbound OpenAI-compat
+// request's messages array and verifies that the LATEST assistant tool_call for
+// expectedToolName (e.g., step-2 recall rather than step-1) is paired by exact
+// wire ID with a role="tool" message whose content contains expectedAnchor.
+func verifyLastWireToolCallPairing(raw []byte, expectedToolName, expectedAnchor string) (string, bool) {
+	var wire struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return "", false
+	}
+	var lastCallID string
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		if wire.Messages[i].Role != "assistant" {
+			continue
+		}
+		for j := len(wire.Messages[i].ToolCalls) - 1; j >= 0; j-- {
+			tc := wire.Messages[i].ToolCalls[j]
+			if tc.Function.Name == expectedToolName && tc.ID != "" {
+				lastCallID = tc.ID
+				break
+			}
+		}
+		if lastCallID != "" {
+			break
+		}
+	}
+	if lastCallID == "" {
+		return "", false
+	}
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		msg := wire.Messages[i]
+		if msg.Role != "tool" || msg.ToolCallID != lastCallID {
+			continue
+		}
+		var textContent string
+		if err := json.Unmarshal(msg.Content, &textContent); err != nil {
+			textContent = string(msg.Content)
+		}
+		if strings.Contains(textContent, expectedAnchor) {
+			return lastCallID, true
+		}
+		return lastCallID, false
+	}
+	return lastCallID, false
+}
+
+// extractPairedWireToolResultContent decodes an outbound OpenAI-compat request
+// and returns the decoded content of the role="tool" message paired with the
+// latest assistant tool_call for expectedToolName.
+func extractPairedWireToolResultContent(raw []byte, expectedToolName string) (string, bool) {
+	var wire struct {
+		Messages []struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			ToolCallID string          `json:"tool_call_id"`
+			ToolCalls  []struct {
+				ID       string `json:"id"`
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return "", false
+	}
+	var callID string
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		if wire.Messages[i].Role != "assistant" {
+			continue
+		}
+		for j := len(wire.Messages[i].ToolCalls) - 1; j >= 0; j-- {
+			tc := wire.Messages[i].ToolCalls[j]
+			if tc.Function.Name == expectedToolName && tc.ID != "" {
+				callID = tc.ID
+				break
+			}
+		}
+		if callID != "" {
+			break
+		}
+	}
+	if callID == "" {
+		return "", false
+	}
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		m := wire.Messages[i]
+		if m.Role != "tool" || m.ToolCallID != callID {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(m.Content, &text); err != nil {
+			text = string(m.Content)
+		}
+		return text, true
+	}
+	return "", false
+}
+
 // verifyTwoStepRecallRecovery traces the two-step recall flow by host tool call
-// ID through emitted arguments, durable SQLite outcome, and the next
-// coordinator wire request, distinguishing missing/denied calls from records
-// lacking the hidden sentinel or source hint.
+// ID through emitted arguments (matching step-1's index record_request),
+// durable SQLite entry.content/next_offset, and the next coordinator wire
+// request for that exact step-2 call ID.
 func verifyTwoStepRecallRecovery(
 	t *testing.T,
 	label string,
@@ -812,14 +922,61 @@ func verifyTwoStepRecallRecovery(
 	if len(recallCalls) < 2 {
 		t.Fatalf("%s missing step-2 recall call: observed %d recall assistant call(s) (want >= 2)", label, len(recallCalls))
 	}
+	step1Call := recallCalls[len(recallCalls)-2]
 	step2Call := recallCalls[len(recallCalls)-1]
+
+	// Parse step-1 durable index result to verify step-2 used its exact record_request.
+	var step1Body string
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == step1Call.ID {
+			step1Body = m.Content + "\n" + m.ToolResult.Content
+			break
+		}
+	}
+	wantMsgID, wantSeq := "", int64(0)
+	if idxStart := strings.Index(step1Body, "{"); idxStart >= 0 {
+		var idxPayload struct {
+			History *struct {
+				Entries []struct {
+					Role   string `json:"role"`
+					Record *struct {
+						MessageID string `json:"message_id"`
+						SourceSeq int64  `json:"source_seq"`
+					} `json:"record_request"`
+				} `json:"entries"`
+			} `json:"history"`
+		}
+		if err := json.NewDecoder(strings.NewReader(step1Body[idxStart:])).Decode(&idxPayload); err == nil && idxPayload.History != nil {
+			for _, e := range idxPayload.History.Entries {
+				if e.Role == "tool" && e.Record != nil && e.Record.MessageID != "" && e.Record.SourceSeq > 0 {
+					wantMsgID = e.Record.MessageID
+					wantSeq = e.Record.SourceSeq
+					break
+				}
+			}
+		}
+	}
 	histArgs, _ := step2Call.Args["history"].(map[string]any)
 	msgIDArg, _ := histArgs["message_id"].(string)
 	searchArg, _ := histArgs["search"].(string)
+	var seqArg int64
+	switch v := histArgs["source_seq"].(type) {
+	case float64:
+		seqArg = int64(v)
+	case int64:
+		seqArg = v
+	case int:
+		seqArg = int64(v)
+	}
 	if strings.TrimSpace(msgIDArg) == "" || strings.TrimSpace(searchArg) != "" {
 		t.Fatalf("%s step-2 recall call %q invalid args: message_id=%q search=%q args=%v",
 			label, step2Call.ID, msgIDArg, searchArg, step2Call.Args)
 	}
+	if wantMsgID != "" && (msgIDArg != wantMsgID || seqArg != wantSeq) {
+		t.Fatalf("%s step-2 recall call %q coordinates (%q, seq=%d) != step-1 index record_request (%q, seq=%d)",
+			label, step2Call.ID, msgIDArg, seqArg, wantMsgID, wantSeq)
+	}
+
 	var step2Result *api.ToolResult
 	var step2Body string
 	for _, m := range msgs {
@@ -840,13 +997,34 @@ func verifyTwoStepRecallRecovery(
 		t.Fatalf("%s step-2 recall call %q did not complete: outcome=%q codes=%v body=%q",
 			label, step2Call.ID, step2Result.Outcome, step2Result.Codes, preview)
 	}
-	if !strings.Contains(step2Body, hiddenSentinel) || !strings.Contains(step2Body, sourceHint) {
-		t.Fatalf("%s step-2 recall record %q missing expected hidden sentinel %q or source %q: body=%q",
-			label, step2Call.ID, hiddenSentinel, sourceHint, preview)
+
+	var entryContent string
+	var nextOffset *int
+	if recStart := strings.Index(step2Body, "{"); recStart >= 0 {
+		var recPayload struct {
+			History *struct {
+				Format     string `json:"format"`
+				NextOffset *int   `json:"next_offset"`
+				Entries    []struct {
+					Content string `json:"content"`
+				} `json:"entries"`
+			} `json:"history"`
+		}
+		if err := json.NewDecoder(strings.NewReader(step2Body[recStart:])).Decode(&recPayload); err == nil &&
+			recPayload.History != nil && len(recPayload.History.Entries) > 0 {
+			entryContent = recPayload.History.Entries[0].Content
+			nextOffset = recPayload.History.NextOffset
+		}
 	}
-	if _, ok := verifyOpenAIWireToolPairing(finalTurnWire, "recall", hiddenSentinel); !ok {
-		t.Fatalf("%s final coordinator wire request did not carry paired recall result with %q (step2=%q)",
-			label, hiddenSentinel, step2Call.ID)
+	sawSentinel := strings.Contains(entryContent, hiddenSentinel)
+	sawSource := strings.Contains(entryContent, sourceHint)
+	if !sawSentinel || !sawSource {
+		t.Fatalf("%s step-2 recall record %q entry.content check failed: sawSentinel=%v sawSource=%v entryLen=%d nextOffset=%v preview=%q",
+			label, step2Call.ID, sawSentinel, sawSource, len(entryContent), nextOffset, preview)
+	}
+	if wireID, ok := verifyLastWireToolCallPairing(finalTurnWire, "recall", hiddenSentinel); !ok {
+		t.Fatalf("%s final coordinator wire request did not carry paired step-2 recall result with %q (step2=%q wireID=%q)",
+			label, hiddenSentinel, step2Call.ID, wireID)
 	}
 }
 
@@ -1182,7 +1360,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 					"message_id":  msgID,
 					"source_seq":  sourceSeq,
 					"format":      "record",
-					"body_runes":  2000,
+					"body_runes":  4096,
 				},
 			}, "")
 		} else {

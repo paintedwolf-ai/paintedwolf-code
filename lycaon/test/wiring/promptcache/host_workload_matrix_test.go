@@ -445,7 +445,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 							"message_id":  msgID,
 							"source_seq":  sourceSeq,
 							"format":      "record",
-							"body_runes":  2000,
+							"body_runes":  4096,
 						},
 					},
 				}}, "")
@@ -655,7 +655,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 							"message_id":  msgID,
 							"source_seq":  sourceSeq,
 							"format":      "record",
-							"body_runes":  2000,
+							"body_runes":  4096,
 						},
 					},
 				}}, "")
@@ -845,7 +845,6 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				return
 			}
 			sum := sha256.Sum256(raw)
-			rawStr := string(raw)
 
 			if prod == modelcall.ProducerWorker {
 				if workerSessionID == "" {
@@ -941,8 +940,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				mu.Lock()
 				jobSends[jobID]++
 				sendsForJob := jobSends[jobID]
-				if strings.Contains(rawStr, `"role":"tool"`) {
-					jobPayloads[jobID] = rawStr
+				if cmdOut, ok := extractPairedWireToolResultContent(raw, "command"); ok {
+					jobPayloads[jobID] = cmdOut
 				}
 				mu.Unlock()
 
@@ -964,8 +963,16 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 						Args: map[string]any{"command": "cat worker_extra.go"},
 					}}, "")
 				} else {
-					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
-						wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
+					brief := fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor)
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_w_%s_done_%d", jobID, stepIdx),
+						Name: "complete_leg",
+						Args: map[string]any{
+							"leg_status":     "complete",
+							"brief":          brief,
+							"objectives_met": []string{"inspect " + filePath},
+						},
+					}}, "")
 				}
 			default:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
@@ -1073,6 +1080,12 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		peak := peakDistinctWorkers
 		mu.Unlock()
 		if faultMode == "" {
+			var completedJobs, totalJobs int
+			_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ?", sess.ID).Scan(&totalJobs)
+			_ = h.DB.QueryRowContext(ctx, "SELECT count(*) FROM worker_jobs WHERE parent_session_id = ? AND status = 'complete'", sess.ID).Scan(&completedJobs)
+			if totalJobs != 3 || completedJobs != 3 {
+				t.Fatalf("worker_fanout durable worker_jobs = %d/%d complete, want 3/3", completedJobs, totalJobs)
+			}
 			select {
 			case <-overlapAchieved:
 			default:
@@ -1249,7 +1262,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 						"message_id":  msgID,
 						"source_seq":  sourceSeq,
 						"format":      "record",
-						"body_runes":  2000,
+						"body_runes":  4096,
 					},
 				},
 			}}, "")
