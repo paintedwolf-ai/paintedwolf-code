@@ -67,8 +67,7 @@ func ApplyTaskDispatchMetadata(toolName string, tr *api.ToolResult, dispatch *ap
 
 // UiVisibilityForCode classifies a raised code for quiet mode.
 func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibility {
-	switch code {
-	case "", approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled:
+	if code == "" || approvaloutcome.IsCode(code) {
 		return api.ToolResultUiVisibilityNormal
 	}
 	if hints != nil {

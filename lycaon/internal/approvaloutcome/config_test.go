@@ -49,6 +49,14 @@ func TestUnknownCodeFallsBackToCode(t *testing.T) {
 	if got := cat.Message("no_such_code", nil); got != "no_such_code" {
 		t.Fatalf("unknown code = %q want identifier passthrough", got)
 	}
+	for _, code := range []string{approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled} {
+		if !approvaloutcome.IsCode(code) {
+			t.Fatalf("IsCode(%q) = false, want true", code)
+		}
+	}
+	if approvaloutcome.IsCode("no_such_code") {
+		t.Fatal("IsCode(no_such_code) = true, want false")
+	}
 }
 
 func TestRenderFailureFallsBackToStableCodeNotTemplateSource(t *testing.T) {
