@@ -2,9 +2,18 @@ package modelcall
 
 import (
 	"bytes"
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func modelInputSegmentsForDialect(body []byte, dialect WireDialect) []ModelInputSegment {
+	var wire map[string]json.RawMessage
+	if json.Unmarshal(body, &wire) != nil {
+		return nil
+	}
+	return modelInputSegments(wire, dialect)
+}
 
 func TestWireNormalizePreservesNestedMarkerNamedProperties(t *testing.T) {
 	t.Run("anthropic strips transport cache_control but preserves input_schema and tool_use.input", func(t *testing.T) {
