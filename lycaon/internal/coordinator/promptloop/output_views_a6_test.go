@@ -28,6 +28,7 @@ func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
 	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dataDir)
 	sqlStore := storepkg.NewSQL(sqlDB)
+	sqlStore.SetDataDir(dataDir)
 	sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
 		Posture:   api.SessionPostureBuild,
 		ProjectID: testdbseed.DefaultProjectID,
@@ -144,7 +145,7 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	recallOnlyCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
 
 	// 5a. Committed complete evidence record matching retained bytes -> advertises full handle recovery.
-	smallRaw := `{"path":"a.go","content":"` + strings.Repeat("x", 1024) + `"}`
+	smallRaw := strings.Repeat("x", 1024)
 	handleFull, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "a.go"}, smallRaw)
 	testutil.FailErr(t, "commit complete evidence record", err)
 	patchedFull := "[" + handleFull + "]\n" + smallRaw
