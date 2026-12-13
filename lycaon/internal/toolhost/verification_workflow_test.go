@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -90,6 +90,9 @@ func TestFailedCheckerSupersededByBrowserForSameGameAndSource(t *testing.T) {
 func TestVerifyReportsExecutedGoSuiteOnCurrentSource(t *testing.T) {
 	ctx := t.Context()
 	f := newComposedProgramFixture(t)
+	// Keep the foreground park clock deterministic under cold-GOCACHE CI load
+	// so the single suite execution settles inline without parking mid-compile.
+	f.Runtime.Clock = programtest.NewManualClock()
 	for name, contents := range map[string]string{"go.mod": "module example.test/game\n\ngo 1.22\n", "game_test.go": "package game\nimport \"testing\"\nfunc TestMove(t *testing.T){}\n"} {
 		testutil.FailErr(t, "seed Go suite", os.WriteFile(filepath.Join(f.Dir, name), []byte(contents), 0600))
 	}

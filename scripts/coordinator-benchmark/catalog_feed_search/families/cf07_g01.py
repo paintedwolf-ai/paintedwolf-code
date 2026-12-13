@@ -14,13 +14,17 @@ from ..live_controls import wait_catalog_settled
 from ..references import reference_walk
 from ..seeds import ReplaySelector, seed_rng
 from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess
+from .is01_oracle_cases import cf07_indexed_search_commands
 
-G01_COMMANDS = ("find", "grep", "wc", "summarize")
+G01_COMMANDS = ("find", "rg_files", "grep", "wc", "summarize")
+G01_INDEXED_SEARCH_COMMANDS = cf07_indexed_search_commands()
 
 
 def _command_for_route(route: str, sample_file: str) -> str:
     if route == "find":
         return "find . -type f"
+    if route == "rg_files":
+        return "rg --files"
     if route == "grep":
         return "rg --no-heading -n -H alpha ."
     if route == "wc":
@@ -137,11 +141,13 @@ def evaluate_g01_observation(
         issues.append(f"{route} failed unexpectedly: outcome={call.outcome}, code={call.rejection_code}")
     else:
         union_ref = (ref_files_before or set()) | (ref_files_after or set())
-        if route == "find" and (ref_files_before is not None or ref_files_after is not None):
+        if route in ("find", "rg_files") and (ref_files_before is not None or ref_files_after is not None):
             observed = _parse_find_paths(call.stdout)
             extra = sorted(observed - union_ref)
             if extra:
-                issues.append(f"find claimed paths absent from reference window: {extra[:5]}")
+                issues.append(f"{route} claimed paths absent from reference window: {extra[:5]}")
+            if not observed and union_ref and not call.declared_gaps:
+                issues.append(f"{route} returned empty output on non-empty reference tree without declared gap")
             if ref_files_after is not None and observed != ref_files_after:
                 answer_matches_after = False
                 if ref_files_before is not None and observed != ref_files_before and not call.declared_gaps:
@@ -150,7 +156,7 @@ def evaluate_g01_observation(
                     always_present = ref_files_before & ref_files_after
                     missing_stable = sorted(always_present - observed)
                     if missing_stable:
-                        issues.append(f"find omitted stable files without declared gap: {missing_stable[:5]}")
+                        issues.append(f"{route} omitted stable files without declared gap: {missing_stable[:5]}")
         elif route == "grep" and (ref_files_before is not None or ref_files_after is not None):
             observed = _parse_grep_files(call.stdout)
             extra = sorted(observed - union_ref)
