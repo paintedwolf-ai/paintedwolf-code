@@ -325,6 +325,9 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
 	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
+	if callProvider == "" && callModel == "" && sess != nil {
+		callProvider, callModel = strings.TrimSpace(sess.ProviderID), strings.TrimSpace(sess.Model)
+	}
 	if st != nil && (st.lastProviderID != "" || st.lastModel != "") &&
 		(callProvider != "" || callModel != "") &&
 		(callProvider != st.lastProviderID || callModel != st.lastModel) {

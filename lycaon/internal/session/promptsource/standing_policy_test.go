@@ -1,0 +1,381 @@
+package promptsource
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/session/loading"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type prodTestRegistry struct {
+	mu      sync.RWMutex
+	base    tools.ToolRegistry
+	removed map[string]bool
+}
+
+func newProdTestRegistry() *prodTestRegistry {
+	return &prodTestRegistry{base: tools.NewDefaultRegistry(), removed: map[string]bool{}}
+}
+
+func (r *prodTestRegistry) remove(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.removed[name] = true
+}
+
+func (r *prodTestRegistry) Register(name string, handler tools.ToolHandler) error {
+	return r.base.Register(name, handler)
+}
+
+func (r *prodTestRegistry) RegisterDefinition(def tools.Definition) error {
+	return r.base.RegisterDefinition(def)
+}
+
+func (r *prodTestRegistry) Definition(name string) (tools.Definition, bool) {
+	r.mu.RLock()
+	if r.removed[name] {
+		r.mu.RUnlock()
+		return tools.Definition{}, false
+	}
+	r.mu.RUnlock()
+	return r.base.Definition(name)
+}
+
+func (r *prodTestRegistry) Run(ctx context.Context, name string, args map[string]any, tctx tools.ToolContext) (string, error) {
+	r.mu.RLock()
+	if r.removed[name] {
+		r.mu.RUnlock()
+		return "", context.Canceled
+	}
+	r.mu.RUnlock()
+	return r.base.Run(ctx, name, args, tctx)
+}
+
+func (r *prodTestRegistry) List() []tools.ToolMeta {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	all := r.base.List()
+	out := make([]tools.ToolMeta, 0, len(all))
+	for _, meta := range all {
+		if !r.removed[meta.Name] {
+			out = append(out, meta)
+		}
+	}
+	return out
+}
+
+type prodPolicyLister struct {
+	mu      sync.RWMutex
+	reg     tools.ToolRegistry
+	revoked map[string]bool
+}
+
+func (l *prodPolicyLister) revoke(names ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, n := range names {
+		l.revoked[n] = true
+	}
+}
+
+func (l *prodPolicyLister) List(_ context.Context, _ platform.ToolFilter) ([]tools.ToolMeta, error) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	all := l.reg.List()
+	out := make([]tools.ToolMeta, 0, len(all))
+	for _, meta := range all {
+		if l.revoked[meta.Name] {
+			continue
+		}
+		out = append(out, meta)
+	}
+	return out, nil
+}
+
+func (l *prodPolicyLister) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.revoked[eval.ToolName] {
+		return &rules.RuleOutcome{Allowed: false, Code: "POLICY_REVOKED"}, nil
+	}
+	return &rules.RuleOutcome{Allowed: true}, nil
+}
+
+type scriptedStandingClient struct {
+	mu      sync.Mutex
+	round   int
+	offered [][]string
+	onRound func(round int, req modelcall.CompletionRequest) (modelcall.Completion, error)
+}
+
+func (c *scriptedStandingClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	comp, err := c.next(req)
+	return &comp, err
+}
+
+func (c *scriptedStandingClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	comp, err := c.next(req)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{
+		Content:    comp.Content,
+		ToolCalls:  comp.ToolCalls,
+		ProviderID: comp.ProviderID,
+		Model:      comp.Model,
+	}
+	ch <- modelcall.StreamChunk{
+		Done:         true,
+		FinishReason: "stop",
+		ProviderID:   comp.ProviderID,
+		Model:        comp.Model,
+	}
+	close(ch)
+	return ch, nil
+}
+
+func (c *scriptedStandingClient) next(req modelcall.CompletionRequest) (modelcall.Completion, error) {
+	c.mu.Lock()
+	r := c.round
+	c.round++
+	names := make([]string, len(req.Tools))
+	for i, meta := range req.Tools {
+		names[i] = meta.Name
+	}
+	sort.Strings(names)
+	c.offered = append(c.offered, names)
+	cb := c.onRound
+	c.mu.Unlock()
+	return cb(r, req)
+}
+
+func contractForProdTest(name string) toolcontract.Contract {
+	if c, ok := toolcontract.Lookup(name); ok {
+		return c
+	}
+	return toolcontract.External("mcp:" + name)
+}
+
+// TestProductionPromptLoopStandingPolicyReconciliationAndDenials runs a real
+// PromptLoop.Run wired through production loading.Service.ReconcileStandingTools,
+// loading.Service.ProposeSpeculativeTools, loading.Service.RecordModelFailover,
+// and production toolpolicy.NewEngine to prove warm deferral, immediate withdrawal
+// on unavailability and policy revocation, denied execution, and failover promotion.
+func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T) {
+	ctx := context.Background()
+	ledger := turnload.NewLedger()
+	loadingSvc := &loading.Service{Ledger: ledger}
+	reg := newProdTestRegistry()
+
+	invoked := map[string]int{}
+	register := func(meta tools.ToolMeta) {
+		meta.ArgsSchema = map[string]any{"type": "object"}
+		name := meta.Name
+		testutil.FailErr(t, "register "+name, reg.RegisterDefinition(tools.Definition{
+			Meta:     meta,
+			Contract: contractForProdTest(name),
+			Handler: func(_ context.Context, _ map[string]any, out tools.ToolContext) (string, error) {
+				invoked[name]++
+				if out.Effects.Out != nil {
+					out.Effects.Out.OwnerInvoked = true
+				}
+				return "ran:" + name, nil
+			},
+		}))
+	}
+
+	for _, meta := range []tools.ToolMeta{
+		{Name: "command", Description: "Run command"},
+		{Name: "request_tools", Description: "Request tools"},
+		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
+		{Name: "verify", Deferred: true, Description: "Verify"},
+		{Name: "web_search", Deferred: true, Description: "Web search"},
+		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
+		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
+	} {
+		register(meta)
+	}
+
+	lister := &prodPolicyLister{reg: reg, revoked: map[string]bool{}}
+	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
+		ToolLister: lister,
+		Rules:      lister,
+	})
+
+	sess := &api.Session{
+		ID:            "sess-prod-standing",
+		WorkspacePath: t.TempDir(),
+		Mode:          api.SessionModeAgent,
+		ProviderID:    "anthropic-primary",
+		Model:         "claude-sonnet-4-6",
+	}
+	loadable := []string{"survey_repo", "verify", "web_search", "mcp_alpha", "mcp_beta"}
+	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u1",
+		Loadable:         loadable,
+		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
+	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u2",
+		Loadable:         loadable,
+		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
+	}, turnload.Decision{})
+
+	var loop *promptloop.PromptLoop
+	var transcript []api.Message
+	client := &scriptedStandingClient{}
+	client.onRound = func(round int, _ modelcall.CompletionRequest) (modelcall.Completion, error) {
+		switch round {
+		case 0:
+			// Round 1: propose speculative web_search (must defer), unregister mcp_alpha
+			// (unavailable), and revoke still-registered verify + mcp_beta via policy.
+			applied, deferred := loop.ProposeSpeculativeTools(ctx, sess, map[string]float64{"web_search": 0.95})
+			if len(applied) != 0 || !slices.Equal(deferred, []string{"web_search"}) {
+				t.Errorf("round 0: expected web_search deferred, got applied=%v deferred=%v", applied, deferred)
+			}
+			reg.remove("mcp_alpha")
+			lister.revoke("verify", "mcp_beta")
+			return modelcall.Completion{
+				ProviderID: "anthropic-primary",
+				Model:      "claude-sonnet-4-6",
+				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "survey_repo", Args: map[string]any{}}},
+			}, nil
+		case 1:
+			// Round 2: attempt to invoke revoked verify and mcp_beta while provider fails over.
+			return modelcall.Completion{
+				ProviderID: "openai-backup",
+				Model:      "gpt-5",
+				ToolCalls: []api.ToolCall{
+					{ID: "c2", Name: "verify", Args: map[string]any{}},
+					{ID: "c3", Name: "mcp_beta", Args: map[string]any{}},
+				},
+			}, nil
+		default:
+			// Round 3: settle with prose after failover promoted web_search.
+			return modelcall.Completion{
+				ProviderID: "openai-backup",
+				Model:      "gpt-5",
+				Content:    "Completed after failover.",
+			}, nil
+		}
+	}
+
+	loop = promptloop.NewPromptLoopForTest(promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			Tools:  reg,
+			Policy: policyEngine,
+			ResolveEffectiveMode: func(context.Context, string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: sess.ID, Mode: api.SessionModeAgent}, nil
+			},
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return history, nil
+			},
+			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			LoadedTools:      loadingSvc.LoadedTools,
+			ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
+				WebSearchEnabled: func() bool { return true },
+				ReconcileStandingTools: func(ctx context.Context, s *api.Session, permitted []tools.ToolMeta) []string {
+					return loadingSvc.ReconcileStandingTools(ctx, s, permitted, reg)
+				},
+				ProposeSpeculativeTools: loadingSvc.ProposeSpeculativeTools,
+				OnModelFailover:         loadingSvc.RecordModelFailover,
+			},
+		},
+		Model: promptloop.ModelDeps{
+			LLM: client,
+		},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
+				transcript = append(transcript, msgs...)
+				return nil
+			},
+			UpdateMessage: func(context.Context, string, string, api.Message) error { return nil },
+		},
+	})
+
+	_, err := loop.Run(ctx, promptloop.PromptRunInput{
+		SessionID:  sess.ID,
+		Session:    sess,
+		ProfileID:  prompts.CoordinatorProfileID,
+		UserPrompt: "Inspect and verify",
+		History:    []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Inspect and verify"}},
+		ToolCtx: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+		},
+	})
+	testutil.FailErr(t, "PromptLoop.Run", err)
+
+	if len(client.offered) != 3 {
+		t.Fatalf("expected 3 model rounds, got %d: %v", len(client.offered), client.offered)
+	}
+	// Round 0 offered standing tools before revocation/deferral.
+	for _, want := range []string{"survey_repo", "verify", "mcp_alpha", "mcp_beta"} {
+		if !slices.Contains(client.offered[0], want) {
+			t.Fatalf("round 0 missing %q: %v", want, client.offered[0])
+		}
+	}
+	if slices.Contains(client.offered[0], "web_search") {
+		t.Fatalf("round 0 should not offer web_search: %v", client.offered[0])
+	}
+	// Round 1: unavailable mcp_alpha, policy-revoked verify + mcp_beta, and deferred web_search MUST ALL be absent.
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify", "web_search"} {
+		if slices.Contains(client.offered[1], absent) {
+			t.Fatalf("round 1 leaked %q into req.Tools: %v", absent, client.offered[1])
+		}
+	}
+	// Round 2 (after mid-turn failover): deferred web_search MUST be promoted; revoked tools MUST stay absent.
+	if !slices.Contains(client.offered[2], "web_search") {
+		t.Fatalf("round 2 after failover missing promoted web_search: %v", client.offered[2])
+	}
+	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify"} {
+		if slices.Contains(client.offered[2], absent) {
+			t.Fatalf("round 2 after failover leaked revoked %q: %v", absent, client.offered[2])
+		}
+	}
+	// Execution verification: survey_repo ran once; revoked verify and mcp_beta NEVER ran!
+	if invoked["survey_repo"] != 1 {
+		t.Fatalf("expected survey_repo invoked once, got %d", invoked["survey_repo"])
+	}
+	if invoked["verify"] != 0 || invoked["mcp_beta"] != 0 || invoked["mcp_alpha"] != 0 {
+		t.Fatalf("revoked/unavailable tools must never execute: %v", invoked)
+	}
+	// Genuine policy engine EvaluateInvoke also denies verify and mcp_beta.
+	if err := policyEngine.EvaluateInvoke(ctx, sess, "verify", nil); err == nil {
+		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked verify")
+	}
+	if err := policyEngine.EvaluateInvoke(ctx, sess, "mcp_beta", nil); err == nil {
+		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked mcp_beta")
+	}
+	// Ledger records independent mandatory withdrawals and typed failover event.
+	if c := ledger.TurnCounters(sess.ID); c.MandatoryWithdrawals < 2 {
+		t.Fatalf("expected >=2 mandatory withdrawals (unavailability + policy revocation), got %+v", c)
+	}
+	sawFailover := false
+	for _, ev := range ledger.ChangeEvents(sess.ID) {
+		if ev.Kind == turnload.StandingChangeFailover && ev.Reason == string(turnload.ColdModelChanged) {
+			sawFailover = true
+		}
+	}
+	if !sawFailover {
+		t.Fatalf("expected typed StandingChangeFailover event, got %+v", ledger.ChangeEvents(sess.ID))
+	}
+}

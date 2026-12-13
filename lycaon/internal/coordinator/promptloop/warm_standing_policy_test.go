@@ -212,11 +212,11 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	}
 
 	metas := []tools.ToolMeta{
-		{Name: "read", Description: "Read file"},
+		{Name: "command", Description: "Run command"},
 		{Name: "request_tools", Description: "Request deferred tools"},
-		{Name: "command", Deferred: true, Description: "Run command"},
-		{Name: "edit", Deferred: true, Description: "Edit file"},
-		{Name: "git_diff", Deferred: true, Description: "Git diff"},
+		{Name: "survey_repo", Deferred: true, Description: "Survey repository"},
+		{Name: "verify", Deferred: true, Description: "Run verification"},
+		{Name: "code_rewrite", Deferred: true, Description: "Rewrite code"},
 		{Name: "web_search", Deferred: true, Description: "Web search"},
 		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
 		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
@@ -249,28 +249,28 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	})
 
 	sess := &api.Session{ID: "sess-e2e-warm", WorkspacePath: t.TempDir(), Mode: api.SessionModeAgent}
-	loadable := []string{"command", "edit", "git_diff", "web_search", "mcp_alpha", "mcp_beta"}
+	loadable := []string{"survey_repo", "verify", "code_rewrite", "web_search", "mcp_alpha", "mcp_beta"}
 
-	// Cold turn 1 opens with command, edit, mcp_alpha, mcp_beta.
+	// Cold turn 1 opens with survey_repo, verify, mcp_alpha, mcp_beta.
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
-	}, turnload.Decision{Tools: map[string]float64{"command": 0.9, "edit": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
+	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9, "mcp_alpha": 0.8, "mcp_beta": 0.8}})
 
-	// Warm turn 2 opens with one turn-open speculative prediction (git_diff).
+	// Warm turn 2 opens with one turn-open speculative prediction (code_rewrite).
 	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u2",
 		Loadable:         loadable,
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
-	}, turnload.Decision{Tools: map[string]float64{"git_diff": 0.9}})
+	}, turnload.Decision{Tools: map[string]float64{"code_rewrite": 0.9}})
 
 	st := &promptLoopTurnState{}
 	turn1, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
 	testutil.FailErr(t, "buildTurnRequest 1", err)
 	raw1, err := json.Marshal(turn1.Req.Tools)
 	testutil.FailErr(t, "marshal tools 1", err)
-	for _, want := range []string{"command", "edit", "git_diff", "mcp_alpha", "mcp_beta"} {
+	for _, want := range []string{"command", "survey_repo", "verify", "code_rewrite", "mcp_alpha", "mcp_beta"} {
 		if !slices.Contains(offeredNames(turn1.Req.Tools), want) {
 			t.Fatalf("turn1 missing standing tool %q: %v", want, offeredNames(turn1.Req.Tools))
 		}
@@ -310,11 +310,11 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		t.Fatalf("unavailable mcp_beta still offered: %v", offeredNames(turn4.Req.Tools))
 	}
 
-	policy.revoke("edit")
+	policy.revoke("verify")
 	turn5, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 4, 8, false, st)
-	testutil.FailErr(t, "buildTurnRequest after edit policy revocation", err)
-	if slices.Contains(offeredNames(turn5.Req.Tools), "edit") {
-		t.Fatalf("policy-revoked edit still offered: %v", offeredNames(turn5.Req.Tools))
+	testutil.FailErr(t, "buildTurnRequest after verify policy revocation", err)
+	if slices.Contains(offeredNames(turn5.Req.Tools), "verify") {
+		t.Fatalf("policy-revoked verify still offered: %v", offeredNames(turn5.Req.Tools))
 	}
 	if c := ledger.TurnCounters(sess.ID); c.SpeculativeDecisions != 1 || c.MandatoryWithdrawals != 3 {
 		t.Fatalf("withdrawals must be counted independently of speculative decisions: %+v", c)
@@ -329,7 +329,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
 		},
 	}
-	for _, denied := range []string{"edit", "mcp_alpha", "mcp_beta"} {
+	for _, denied := range []string{"verify", "mcp_alpha", "mcp_beta"} {
 		res := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-" + denied, Name: denied, Args: map[string]any{}}, tctx, nil, 0, "a1", api.CoordinatorRunContext{})
 		if res.succeeded() || res.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
 			t.Fatalf("revoked tool %q must be denied with TOOL_NOT_OFFERED, got outcome=%s code=%q", denied, res.facts.Outcome, res.facts.PrimaryCode())
@@ -339,15 +339,15 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		}
 	}
 
-	// Explicit request_tools grant (web_search) takes effect immediately, while revoked edit is refused.
-	ledger.Activate(sess.ID, []string{"web_search", "edit"}, "need web lookup")
+	// Explicit request_tools grant (web_search) takes effect immediately, while revoked verify is refused.
+	ledger.Activate(sess.ID, []string{"web_search", "verify"}, "need web lookup")
 	turn6, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 5, 8, false, st)
 	testutil.FailErr(t, "buildTurnRequest after request_tools", err)
 	if !slices.Contains(offeredNames(turn6.Req.Tools), "web_search") {
 		t.Fatalf("explicitly requested web_search must be offered on next send: %v", offeredNames(turn6.Req.Tools))
 	}
-	if slices.Contains(offeredNames(turn6.Req.Tools), "edit") {
-		t.Fatalf("policy-revoked edit must never be resurrected by request_tools: %v", offeredNames(turn6.Req.Tools))
+	if slices.Contains(offeredNames(turn6.Req.Tools), "verify") {
+		t.Fatalf("policy-revoked verify must never be resurrected by request_tools: %v", offeredNames(turn6.Req.Tools))
 	}
 	tctx6 := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
@@ -364,13 +364,13 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 
 	// Revoking the LAST loadable tool keeps loadable set authoritatively empty, omits from offer,
 	// blocks Activate resurrection, and denies execution.
-	policy.revoke("command", "git_diff", "web_search")
+	policy.revoke("survey_repo", "code_rewrite", "web_search")
 	turn7, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 6, 8, false, st)
 	testutil.FailErr(t, "buildTurnRequest after revoking last loadable tool", err)
 	ledger.Activate(sess.ID, []string{"web_search"}, "try resurrect last tool")
 	turn8, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 7, 8, false, st)
 	testutil.FailErr(t, "buildTurnRequest after resurrect attempt", err)
-	for _, gone := range []string{"command", "git_diff", "web_search"} {
+	for _, gone := range []string{"survey_repo", "code_rewrite", "web_search"} {
 		if slices.Contains(offeredNames(turn7.Req.Tools), gone) || slices.Contains(offeredNames(turn8.Req.Tools), gone) {
 			t.Fatalf("revoked last loadable tool %q must stay absent from offered tools", gone)
 		}
