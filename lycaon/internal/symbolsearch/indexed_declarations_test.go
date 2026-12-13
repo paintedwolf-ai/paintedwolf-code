@@ -287,13 +287,22 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 			{RootID: root2.ID, Path: "b.go", Line: 3, Name: "WallHitStaleTwo", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-b-stale"},
 		}, true, nil
 	}
+	fakeNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	origNow := nowFunc
+	nowFunc = func() time.Time { return fakeNow }
+	t.Cleanup(func() { nowFunc = origNow })
+
 	exhaustRes, err := Run(context.Background(), p2, Request{
 		Query:               "WallHit",
-		OutlineWall:         time.Nanosecond,
+		OutlineWall:         25 * time.Millisecond,
 		IndexedDeclarations: wallTwoLookup,
 		VerifyIndexedRevision: func(_, rel, _ string) bool {
 			verifyCalls++
-			return rel == "a.go"
+			if rel == "a.go" {
+				fakeNow = fakeNow.Add(40 * time.Millisecond) // deterministically exhaust OutlineWall before second hit
+				return true
+			}
+			return false
 		},
 	}, testDeclarationSearch)
 	testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
