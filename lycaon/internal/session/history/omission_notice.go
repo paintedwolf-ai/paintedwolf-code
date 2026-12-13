@@ -58,59 +58,63 @@ func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
 	return toolreach.Offered(nil)
 }
 
-// omittedIntervalsInRange computes the exact contiguous omitted ordinal
-// intervals strictly inside (covered, oldest) that are absent from retained.
+func isHistoryCoverageNoticeID(id string) bool {
+	return id == historyCoverageNoticeID || strings.HasPrefix(id, historyCoverageNoticeID+":")
+}
+
+func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {
+	if isLast {
+		return historyCoverageNoticeID
+	}
+	return historyCoverageNoticeID + ":" + strconv.FormatInt(iv.From, 10) + ":" + strconv.FormatInt(iv.Through, 10)
+}
+
+// omittedIntervalsInRange computes exact contiguous omitted ordinal intervals
+// strictly inside (covered, oldest) by walking only the sorted distinct
+// retained ordinals in that span (O(k log k), never looping over missing rows).
 func omittedIntervalsInRange(covered, oldest int64, retained []api.Message) []modelcall.HistoryOmissionInterval {
 	if oldest <= covered+1 {
 		return nil
 	}
-	kept := make(map[int64]bool, len(retained))
+	var kept []int64
 	for _, row := range retained {
 		if row.Ord > covered && row.Ord < oldest {
-			kept[row.Ord] = true
+			kept = append(kept, row.Ord)
 		}
 	}
+	slices.Sort(kept)
+	kept = slices.Compact(kept)
 	var intervals []modelcall.HistoryOmissionInterval
-	var start int64
-	for ord := covered + 1; ord < oldest; ord++ {
-		if kept[ord] {
-			if start > 0 {
-				intervals = append(intervals, modelcall.HistoryOmissionInterval{From: start, Through: ord - 1})
-				start = 0
-			}
-			continue
+	cur := covered + 1
+	for _, ord := range kept {
+		if ord > cur {
+			intervals = append(intervals, modelcall.HistoryOmissionInterval{From: cur, Through: ord - 1})
 		}
-		if start == 0 {
-			start = ord
-		}
+		cur = ord + 1
 	}
-	if start > 0 {
-		intervals = append(intervals, modelcall.HistoryOmissionInterval{From: start, Through: oldest - 1})
+	if cur < oldest {
+		intervals = append(intervals, modelcall.HistoryOmissionInterval{From: cur, Through: oldest - 1})
 	}
 	return intervals
 }
 
-// tailOmissionNotice names rows between coverage and the canonical tail that hard
-// limits left out, excluding any retained rows in that span.
-func tailOmissionNotice(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, tail []api.Message) (*api.Message, error) {
-	intervals := omittedIntervalsInRange(covered, oldest, tail)
-	if len(intervals) == 0 {
-		return nil, nil
-	}
-	last := intervals[len(intervals)-1]
-	return omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, last.From, last.Through)
-}
-
 // tailOmissionNotices renders one coverage notice per disjoint omitted ordinal
 // interval strictly inside (covered, oldest), excluding every retained row.
+// When multiple disjoint gaps exist, earlier notices carry distinct bounded
+// IDs so provenance SourceIDs never collide.
 func tailOmissionNotices(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
+	return omissionNoticesForRecallInRange(ctx, recallAvailable != nil && recallAvailable(ctx, sess), covered, oldest, retained)
+}
+
+func omissionNoticesForRecallInRange(ctx context.Context, recall bool, covered, oldest int64, retained []api.Message) ([]api.Message, error) {
 	intervals := omittedIntervalsInRange(covered, oldest, retained)
 	if len(intervals) == 0 {
 		return nil, nil
 	}
 	out := make([]api.Message, 0, len(intervals))
-	for _, iv := range intervals {
-		notice, err := omissionNotice(ctx, recallAvailable, sess, historyCoverageNoticeID, iv.From, iv.Through)
+	for i, iv := range intervals {
+		id := historyCoverageNoticeIDForInterval(iv, i == len(intervals)-1)
+		notice, err := omissionNoticeForRecall(ctx, recall, id, iv.From, iv.Through)
 		if err != nil {
 			return nil, err
 		}
