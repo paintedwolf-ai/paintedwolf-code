@@ -52,12 +52,12 @@ describe("subscribeEvents integration", () => {
         topic: "worker",
         published_at: "2026-01-01T00:00:00Z",
         scope: { kind: "project", project_id: "proj-1" },
-        data: { worker_id: "task-1", status: "complete" },
+        data: { worker_id: "task-1", label: "implementer", parent_session_id: "parent", status: "complete" },
       }),
     });
 
     await vi.waitFor(() => {
-      expect(appStore.state.workers[0]?.status).toBe("complete");
+      expect(appStore.state.workers[0]).toMatchObject({ project_id: "proj-1", parent_session_id: "parent", status: "complete" });
     });
 
     // The stream ends: the subscription reports a reconnect attempt.

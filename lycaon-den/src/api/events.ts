@@ -262,12 +262,7 @@ function dispatchTopic(
       break;
     }
     case "worker":
-      storeActions.updateWorker(
-        normalizeWorkerEvent(
-          envelope.data,
-          appStore?.state.currentSession?.id,
-        ),
-      );
+      storeActions.updateWorker(normalizeWorkerEvent(envelope.data, envelope.scope));
       break;
     case "scan":
       storeActions.addCodeScan(envelope.data);
