@@ -143,9 +143,7 @@ func TestResolveAnchorThroughProfile(t *testing.T) {
 	ensureCatalog(t)
 	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	got, err := p.ResolveAnchor(CoreAnchorAgentPostTurn)
 	testutil.FailErr(t, "resolve agent.post_turn", err)
@@ -182,9 +180,7 @@ func TestShippedRuleAnchorsResolveThroughTheCapabilityDocument(t *testing.T) {
 
 	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load capability document", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	rs, err := l.LoadEffectivePolicy()
 	testutil.FailErr(t, "load stock", err)

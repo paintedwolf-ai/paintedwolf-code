@@ -41,26 +41,6 @@ type BindingSet struct {
 	sources       map[string]bool
 }
 
-// ResolvedBindingEnvironment pairs a closed OAR environment with its validated binding set.
-type ResolvedBindingEnvironment struct {
-	Env      *oarcore.Environment
-	Bindings *BindingSet
-}
-
-// ResolveBindingEnvironment resolves d.Environment() and validates regs against it.
-// Custom conformance declarations can call this directly without touching InstalledEngineDeclaration.
-func (d *EngineDeclaration) ResolveBindingEnvironment(regs []BindingRegistration, opts AssemblyOptions) (*ResolvedBindingEnvironment, error) {
-	env, err := d.Environment()
-	if err != nil {
-		return nil, err
-	}
-	bindings, err := AssembleBindings(env, regs, opts)
-	if err != nil {
-		return nil, err
-	}
-	return &ResolvedBindingEnvironment{Env: env, Bindings: bindings}, nil
-}
-
 // AssembleBindings validates and indexes typed host-fact and observation-function bindings
 // against env. It never reads process-global installed declarations.
 func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts AssemblyOptions) (*BindingSet, error) {
@@ -505,6 +485,15 @@ func selectMatchingBinding(name string, regs []BindingRegistration, evalCtx Eval
 }
 
 func matchesEvaluationContext(app FactApplicability, evalCtx EvaluationContext) bool {
+	if evalCtx.Anchor == "" {
+		if !app.AllApplicableAnchors || len(app.Anchors) > 0 || len(app.EventKinds) > 0 {
+			return false
+		}
+		if len(app.SessionRoles) > 0 {
+			return evalCtx.SessionRole != "" && slices.Contains(app.SessionRoles, evalCtx.SessionRole)
+		}
+		return true
+	}
 	if !app.AllApplicableAnchors && !slices.Contains(app.Anchors, evalCtx.Anchor) {
 		return false
 	}

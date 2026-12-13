@@ -51,7 +51,7 @@ func TestFact21RejectionMetadataCannotReplaceOccurrenceIdentity(t *testing.T) {
 	gc.PutRejectData(policycode.WritePathDenied.String(), map[string]any{
 		"tool": "spoofed", "principal": "spoofed", "profile": "spoofed", "rejection_code": "spoofed",
 	})
-	facts := activation(gc)
+	facts := mustActivation(t, gc)
 	for name, want := range map[string]string{
 		"tool": "mcp_provider_action", "paintedwolf.principal": "person", "paintedwolf.tool_profile": "restricted", "paintedwolf.rejection_code": "WRITE_PATH_DENIED",
 	} {

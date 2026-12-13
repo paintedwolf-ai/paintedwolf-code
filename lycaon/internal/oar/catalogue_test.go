@@ -81,9 +81,10 @@ func TestFactCatalogueCountersFollowEngineCounts(t *testing.T) {
 			counts.Field(i).SetInt(int64(i + 1))
 		}
 	}
-	zero, moved := bareActivation(NewGuardContext()), bareActivation(counted)
+	zero, moved := mustActivation(t, NewGuardContext()), mustActivation(t, counted)
 	for _, f := range FactCatalogue() {
-		follows := !reflect.DeepEqual(zero[f.Name], moved[f.Name])
+		name := PublishedFactName(f.Name)
+		follows := !reflect.DeepEqual(zero[name], moved[name])
 		if follows != (f.Class == FactClassEngineCounter) {
 			t.Errorf("fact %q has class %q; follows engine counts = %v", f.Name, f.Class, follows)
 		}

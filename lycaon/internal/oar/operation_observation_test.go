@@ -30,7 +30,7 @@ func TestNativeOperationObservationKeepsTheRealTool(t *testing.T) {
 	gc.ObserveToolCall("command", args)
 	testutil.FailErr(t, "observe reached operation", gc.ObserveNativeOperation(operation))
 	gc.PutRejectData("READ_PATH_DENIED", map[string]any{"tool": "read", "native_operation": "write"})
-	facts := activation(gc)
+	facts := mustActivation(t, gc)
 	if facts["tool"] != "command" || facts["paintedwolf.native_operation"] != "read" || facts["tool_args"].(map[string]any)["command"] != "cat input" {
 		t.Fatalf("presentation data replaced actual call or operation: %+v", facts)
 	}
@@ -42,12 +42,12 @@ func TestNativeOperationObservationKeepsTheRealTool(t *testing.T) {
 	}
 	gc.ObserveToolCall("verify", args)
 	testutil.FailErr(t, "observe verification operation", gc.ObserveNativeOperation(operation))
-	facts = activation(gc)
+	facts = mustActivation(t, gc)
 	if facts["tool"] != "verify" || facts["paintedwolf.native_operation"] != "read" || !holds(gc, `tool == "verify" && paintedwolf.native_operation == "read"`) {
 		t.Fatalf("verification operation attribution changed: %+v", facts)
 	}
 	gc.ObserveToolCall("read", map[string]any{"path": "input"})
-	if activation(gc)["paintedwolf.native_operation"] != "" {
+	if mustActivation(t, gc)["paintedwolf.native_operation"] != "" {
 		t.Fatal("subsequent actual structured call inherited a native operation")
 	}
 	if err := gc.ObserveNativeOperation(operation); err == nil {

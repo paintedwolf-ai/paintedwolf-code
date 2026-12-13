@@ -55,7 +55,8 @@ func TestHostPresentationPreservesOmittedAndEmptyCopyMembers(t *testing.T) {
 func TestEvaluatedRuleWithoutCopyDoesNotConsultFallbackCatalog(t *testing.T) {
 	setupAuthorCheckRenderer(t)
 	rule := &Rule{ID: "FIXTURE", Code: policycodetest.Declare(t, "FIXTURE"), Effect: oarcore.EffectBlock}
-	decision := decisionFromRule(t.Context(), rule, NewGuardContext(), nil)
+	decision, err := decisionFromRule(t.Context(), rule, NewGuardContext(), nil)
+	testutil.FailErr(t, "decisionFromRule", err)
 	if decision.Copy == nil || len(decision.Copy) != 0 {
 		t.Fatalf("omitted rule copy was not frozen: %#v", decision.Copy)
 	}

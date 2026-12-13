@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -43,12 +44,14 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	vocab := testReaderVocab(t)
 
 	t.Run("closed_contract_accepts_complete_vocab", func(t *testing.T) {
+		t.Parallel()
 		if _, err := AssembleReaderBindings(vocab, completeTestReaderRegs(), ReaderAssemblyOptions{RequireComplete: true}); err != nil {
 			t.Fatalf("complete reader bindings failed: %v", err)
 		}
 	})
 
 	t.Run("rejects_missing_scalar_in_closed_mode", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()[1:] // omits web_search_enabled
 		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
 		if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), "web_search_enabled") {
@@ -57,6 +60,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_uncovered_role", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()
 		regs[0].Applicability = ReaderApplicability{Roles: []string{ReaderRoleCoordinator}}
 		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
@@ -66,6 +70,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_duplicate_or_overlapping_roles", func(t *testing.T) {
+		t.Parallel()
 		regs := completeTestReaderRegs()
 		dup := regs[0]
 		dup.Source.Symbol = "test.reader.duplicate"
@@ -77,6 +82,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_extra_undeclared_scalar_and_family", func(t *testing.T) {
+		t.Parallel()
 		extra := NewReaderScalarBinding(ReaderScalarKey[bool]{Name: "undeclared_flag", Type: "bool"},
 			ReaderFactSource{Symbol: "test.extra", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -95,6 +101,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_type_and_domain_mismatches", func(t *testing.T) {
+		t.Parallel()
 		badType := NewReaderScalarBinding(ReaderScalarKey[string]{Name: "web_search_enabled", Type: "string"},
 			ReaderFactSource{Symbol: "test.bad_type", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -113,6 +120,7 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	})
 
 	t.Run("rejects_wrong_context_impersonation_and_out_of_domain_family_member", func(t *testing.T) {
+		t.Parallel()
 		workerOnly := NewReaderScalarBinding(ReaderFactHasGit,
 			ReaderFactSource{Symbol: "test.worker_only", Kind: ReaderSourceSession},
 			ReaderApplicability{Roles: []string{ReaderRoleWorker}}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -153,9 +161,11 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "read_file", true); err != nil {
 			t.Fatalf("valid family member write failed: %v", err)
 		}
-		got, ok := ReaderFamilyProfileHas.ReadMember(coordPub.Project(), "read_file")
+		projected := map[string]any{}
+		coordPub.ApplyTo(projected)
+		got, ok := readReaderFamilyMember(projected, ReaderFamilyProfileHas, "read_file")
 		if !ok || !got {
-			t.Fatalf("ReadMember(read_file) = (%v, %v), want (true, true)", got, ok)
+			t.Fatalf("readReaderFamilyMember(read_file) = (%v, %v), want (true, true)", got, ok)
 		}
 	})
 }
@@ -344,7 +354,7 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	assertReaderScalar(t, varsB, ReaderFactMultiRoot, false)
 
 	// Verify profile_has family reacts to WebSearch gating through the typed family accessor.
-	if hasWebA, ok := ReaderFamilyProfileHas.ReadMember(varsA, "web_search"); !ok || hasWebA {
+	if hasWebA, ok := readReaderFamilyMember(varsA, ReaderFamilyProfileHas, "web_search"); !ok || hasWebA {
 		t.Fatalf("session A profile_has_web_search = (%v, %v), want (false, true)", hasWebA, ok)
 	}
 	if _, err := Vars(readerA, map[string]any{"web_search_enabled": true}); err == nil {
@@ -352,13 +362,109 @@ func TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage(t *tes
 	}
 }
 
+func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
+	t.Parallel()
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	vocab, err := BuildReaderFactVocabulary(eff)
+	if err != nil {
+		t.Fatalf("BuildReaderFactVocabulary: %v", err)
+	}
+	const extraOffer = "custom_extra_tool"
+	if vocab.Tools[extraOffer] || vocab.ReceiptTools[extraOffer] {
+		t.Fatalf("test fixture precondition: %s must be outside stock vocab.Tools and vocab.ReceiptTools", extraOffer)
+	}
+	regs := []ReaderBindingRegistration{
+		NewReaderFamilyBinding(ReaderFamilyProfileHas,
+			ReaderFactSource{Symbol: "test.profile_has", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+		NewReaderFamilyBinding(ReaderFamilyProfileCanRequest,
+			ReaderFactSource{Symbol: "test.profile_can_request", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+		NewReaderFamilyBinding(ReaderFamilyReceiptKind,
+			ReaderFactSource{Symbol: "test.receipt_kind", Kind: ReaderSourceCatalog},
+			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
+	}
+	set, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: false})
+	if err != nil {
+		t.Fatalf("AssembleReaderBindings: %v", err)
+	}
+
+	// Publisher with offered extra tool: admitted ONLY for ReaderFamilyProfileHas.
+	pub, err := set.NewPublisher(ReaderRoleWorker)
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	pub.allowOfferedTools(map[string]bool{extraOffer: true})
+
+	hasSrc, err := pub.ForSource("test.profile_has")
+	if err != nil {
+		t.Fatalf("ForSource(profile_has): %v", err)
+	}
+	if err := PublishReaderFamilyMember(hasSrc, ReaderFamilyProfileHas, extraOffer, true); err != nil {
+		t.Fatalf("expected valid offered extra tool %s to be accepted for profile_has: %v", extraOffer, err)
+	}
+
+	canReqSrc, err := pub.ForSource("test.profile_can_request")
+	if err != nil {
+		t.Fatalf("ForSource(profile_can_request): %v", err)
+	}
+	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for profile_can_request, got %v", extraOffer, err)
+	}
+
+	receiptSrc, err := pub.ForSource("test.receipt_kind")
+	if err != nil {
+		t.Fatalf("ForSource(receipt_kind): %v", err)
+	}
+	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, extraOffer, "survey"); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for receipt_kind, got %v", extraOffer, err)
+	}
+
+	// Fresh publisher without allowOfferedTools must refuse the same out-of-catalog offer.
+	freshPub, err := set.NewPublisher(ReaderRoleWorker)
+	if err != nil {
+		t.Fatalf("NewPublisher(fresh): %v", err)
+	}
+	freshHasSrc, err := freshPub.ForSource("test.profile_has")
+	if err != nil {
+		t.Fatalf("ForSource(fresh profile_has): %v", err)
+	}
+	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer %s for profile_has, got %v", extraOffer, err)
+	}
+}
+
 func assertReaderScalar[T comparable](t *testing.T, vars map[string]any, key ReaderScalarKey[T], want T) {
 	t.Helper()
-	got, ok := key.Read(vars)
+	raw, ok := conditions.DotPathGet(vars, key.Name)
 	if !ok {
-		t.Fatalf("scalar %s missing or wrong type in vars", key.Name)
+		t.Fatalf("scalar %s missing in vars", key.Name)
+	}
+	got, ok := raw.(T)
+	if !ok {
+		t.Fatalf("scalar %s has type %T, want %T", key.Name, raw, want)
 	}
 	if got != want {
 		t.Fatalf("scalar %s = %v, want %v", key.Name, got, want)
 	}
+}
+
+func readReaderFamilyMember[T any](vars map[string]any, fam ReaderFamilyKey[T], member string) (T, bool) {
+	var zero T
+	if fam.Nested {
+		if m, ok := vars[fam.Prefix].(map[string]T); ok {
+			v, exists := m[member]
+			return v, exists
+		}
+		if m, ok := vars[fam.Prefix].(map[string]any); ok {
+			v, exists := m[member].(T)
+			return v, exists
+		}
+		return zero, false
+	}
+	v, ok := vars[fam.Prefix+member].(T)
+	return v, ok
 }

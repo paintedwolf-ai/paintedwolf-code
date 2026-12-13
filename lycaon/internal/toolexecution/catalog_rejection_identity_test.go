@@ -198,7 +198,7 @@ func TestCatalogEveryIntrinsicRejectionResolvesBeforeFallback(t *testing.T) {
 							gc := oar.NewGuardContext()
 							gc.Session.SessionID = t.Name()
 							gc.ObserveToolCall(tool, nil)
-							gc.Published["paintedwolf.native_operation"] = operation
+							gc.Invocation.NativeOperation = operation
 							toolfeedback.ApplyToolRejectObservations(gc, &toolrejection.ToolReject{Code: policycodetest.Resolve(t, rule.ID), Data: scenario.Vars})
 							result, err := bp.Pipeline.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc)
 							testutil.FailErr(t, "evaluate intrinsic rejection", err)

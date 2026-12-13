@@ -88,7 +88,7 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 		if m.scratchAvailable != nil {
 			gc.Session.ScratchAvailable = m.scratchAvailable(ctx, sess)
 		}
-		gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
+		gc.RegisterProvider("paintedwolf.tool_profile", func(gc *oar.GuardContext) error {
 			profile, err := m.profiles.PromptToolProfile(ctx, sess)
 			if err != nil {
 				return err
