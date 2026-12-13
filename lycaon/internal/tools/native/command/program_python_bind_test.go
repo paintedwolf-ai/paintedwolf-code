@@ -258,7 +258,7 @@ func TestPythonStageEarlyConsumerCloseHeadAndBinaryRedirectAndSubstitution(t *te
 			},
 		}
 
-		out, err := fix.Call(t, t.Context(), `v=$(markdown-it in.md); printf '[%s]' "$v"`)
+		out, err := fix.Call(t, t.Context(), `v=$(markdown-it in.md); echo "[$v]"`)
 		testutil.FailErr(t, "substitution should succeed", err)
 		if !strings.Contains(out, "[value]") {
 			t.Fatalf("expected newline-stripped substitution [value], got %q", out)
