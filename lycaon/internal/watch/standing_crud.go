@@ -349,7 +349,7 @@ func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAge
 	if err := insertTerminalOutcomeMatchTx(ctx, tx, liveAgent.WatchID, MatchInput{
 		SourceKind:   "standing_keep",
 		OccurrenceID: "kept:" + standingID,
-		Outcome:      string(OutcomeKept),
+		Outcome:      awaitstore.OutcomeKept,
 		RetainedRef:  finalReceipt.ReceiptID,
 		Evidence: map[string]any{
 			"kind": "standing_keep", "outcome": string(OutcomeKept),
@@ -416,7 +416,7 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	if wasLive && outcome == OutcomeDismissed {
 		_ = insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
 			SourceKind: "standing_dismiss", OccurrenceID: "dismissed:" + reg.WatchID,
-			Outcome: string(OutcomeDismissed), RetainedRef: receipt.ReceiptID,
+			Outcome: awaitstore.OutcomeDismissed, RetainedRef: receipt.ReceiptID,
 			Evidence: map[string]any{"kind": "standing_dismiss", "outcome": string(OutcomeDismissed), "reason": "person declined standing watch proposal"},
 		}, now)
 	}

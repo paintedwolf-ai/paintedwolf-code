@@ -9,7 +9,8 @@ components:
         path: {type: string}
         sha256: {type: string, x-go-name: SHA256}
         lines: {type: integer, minimum: 0}
-        availability: {type: string}
+        availability:
+          $ref: ./source-content-availability.generated.yaml#/components/schemas/SourceContentAvailability
     SourceReaderChangeArea:
       x-go-generate: true
       type: object
@@ -112,13 +113,11 @@ components:
         root_id: {type: string, format: uuid}
         path: {type: string}
         state:
-          type: string
-          enum: [content, directory, absent, unresolved]
+          $ref: source-version-state.generated.yaml#/components/schemas/SourceVersionState
         sha256: { x-go-name: "Sha256", type: string}
         size_bytes: {type: integer, format: int64, minimum: 0}
         availability:
-          type: string
-          enum: [available, absent, directory, unavailable, not_captured, binary, unresolved]
+          $ref: source-content-availability.generated.yaml#/components/schemas/SourceContentAvailability
         reason: {type: string}
         secret_screen:
           x-go-type: "*SecretScreen"

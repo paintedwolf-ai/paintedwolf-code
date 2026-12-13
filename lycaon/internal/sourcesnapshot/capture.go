@@ -380,7 +380,7 @@ func (s *Store) publishCandidates(ctx context.Context, req Request, captures []r
 		root := publishedRoot{root: c.root, manifest: manifest}
 		for _, b := range c.boundaries {
 			root.boundaries = append(root.boundaries, b)
-			if b.Reason == string(sandbox.BoundaryUnreadable) {
+			if b.Reason == sandbox.BoundaryUnreadable {
 				quality = CaptureObserved
 			}
 			if b.Budgeted() {

@@ -99,7 +99,7 @@ func (j *Journal) Rollback() error {
 	return j.sourceRollback()
 }
 func (j *Journal) VerifyTargets() error {
-	if j.Source.Phase == "files_applied" {
+	if j.Source.Phase == sourcerewind.PhaseFilesApplied {
 		return nil
 	}
 	return j.Source.Verify()
@@ -146,12 +146,14 @@ func (j *Journal) Bind(ctx context.Context, service *sourcerewind.Service, p *pr
 	}
 	save := func() error {
 		switch j.Source.Phase {
-		case "files_applied":
+		case sourcerewind.PhaseFilesApplied:
 			j.Phase = PhaseFilesApplied
-		case "rolled_back":
+		case sourcerewind.PhaseRolledBack:
 			j.Phase = PhaseRolledBack
-		default:
+		case sourcerewind.PhasePrepared, sourcerewind.PhaseApplying, sourcerewind.PhaseRollingBack:
 			j.Phase = PhaseApplying
+		default:
+			return fmt.Errorf("unknown rewind phase %q", j.Source.Phase)
 		}
 		return j.Write()
 	}

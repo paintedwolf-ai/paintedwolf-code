@@ -23,6 +23,14 @@ var (
 	ErrCheckoutUnavailable = errors.New("checkout directory unavailable")
 )
 
+// CheckoutState is whether a registered checkout is still in use.
+type CheckoutState string
+
+const (
+	CheckoutActive  CheckoutState = "active"
+	CheckoutRetired CheckoutState = "retired"
+)
+
 // Checkout is one durable checkout registration incarnation for a project repository.
 type Checkout struct {
 	ID               string
@@ -32,7 +40,7 @@ type Checkout struct {
 	WorktreePath     string
 	Branch           string
 	BaseBranch       string
-	State            string
+	State            CheckoutState
 	Kind             gitrepo.CheckoutKind
 	Available        bool
 	Managed          bool
@@ -264,7 +272,7 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 		return Checkout{}, err
 	}
 	c := checkoutFromRow(row)
-	if c.State != "active" {
+	if c.State != CheckoutActive {
 		return c, ErrCheckoutRetired
 	}
 	if !c.Available {
@@ -318,7 +326,7 @@ func checkoutFromRow(row db.SourceWorktrees) Checkout {
 		WorktreePath:     row.WorktreePath,
 		Branch:           row.Branch,
 		BaseBranch:       row.BaseBranch,
-		State:            row.State,
+		State:            CheckoutState(row.State),
 		Kind:             kind,
 		Available:        row.Available != 0,
 		Managed:          row.Managed != 0,

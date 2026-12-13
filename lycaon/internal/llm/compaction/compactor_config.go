@@ -209,8 +209,12 @@ func NormalizeConfig(cfg CompactionConfig) (CompactionConfig, error) {
 	if cfg.SummaryOutputTokens < 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: summary_output_tokens must be positive")
 	}
-	if cfg.ChunkStrategyDefault == "" {
-		cfg.ChunkStrategyDefault = "summarize"
+	switch ChunkStrategy(cfg.ChunkStrategyDefault) {
+	case "":
+		cfg.ChunkStrategyDefault = string(ChunkStrategySummarize)
+	case ChunkStrategySummarize, ChunkStrategyTruncate:
+	default:
+		return CompactionConfig{}, fmt.Errorf("compaction config: chunk_strategy_default must be summarize or truncate")
 	}
 	// ApplyLiveBudget fills an omitted worker summary cap from the live window.
 	if cfg.MaxCitationGroundingRetries <= 0 {

@@ -4,6 +4,7 @@ import (
 	"path"
 	"sort"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 )
@@ -56,10 +57,10 @@ func (c outsideComparison) boundaries() []sourcesnapshot.Boundary {
 	var out []sourcesnapshot.Boundary
 	for _, side := range [][]sourcesnapshot.Boundary{c.start.Boundaries, c.end.Boundaries} {
 		for _, boundary := range side {
-			if boundary.Reason == "scope" && boundary.Detail == sourcescope.ReasonOmitted {
+			if boundary.Reason == sandbox.BoundaryScope && boundary.Detail == sourcescope.ReasonOmitted {
 				continue
 			}
-			key := [2]string{boundary.Path, boundary.Reason}
+			key := [2]string{boundary.Path, string(boundary.Reason)}
 			if !unique[key] {
 				unique[key] = true
 				out = append(out, boundary)

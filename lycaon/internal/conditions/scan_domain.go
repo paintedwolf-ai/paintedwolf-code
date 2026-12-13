@@ -190,7 +190,7 @@ func scanHasBlockingError(scan *api.CodeScan) bool {
 		return false
 	}
 	for _, g := range scan.Guidance {
-		if strings.EqualFold(strings.TrimSpace(g.Severity), "error") {
+		if g.Severity == api.ScanGuidanceSeverityError {
 			return true
 		}
 	}

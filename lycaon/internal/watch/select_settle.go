@@ -431,10 +431,10 @@ type watchWinnerReport struct {
 func buildWatchWinner(matches []RecordedMatch, term *TerminalSelection, active []string, receiptID string, overflow *OverflowSummary) awaitstore.Condition {
 	handles := make([]string, 0, len(matches)+1)
 	seen := map[string]bool{}
-	outcome := "matched"
+	outcome := awaitstore.OutcomeMatched
 	if term != nil {
 		handles = append(handles, term.Handle)
-		outcome = string(term.Outcome)
+		outcome = awaitstore.Outcome(term.Outcome)
 	}
 	for _, m := range matches {
 		if m.Handle != "" && !seen[m.Handle] {

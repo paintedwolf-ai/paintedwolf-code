@@ -35,7 +35,7 @@ type Row struct {
 	Name               string
 	Agent              string
 	ScopeMode          string
-	WorkspaceState     string
+	WorkspaceState     api.WorkerRosterWorkspaceState
 	State              workerstate.State
 	Reason             workerstate.Reason
 	StateLabel         string
@@ -277,12 +277,12 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	return row, nil
 }
 
-func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (string, error) {
+func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (api.WorkerRosterWorkspaceState, error) {
 	if snap.Facts.Recovery || snap.View.State == workerstate.Recovering {
-		return "recovering", nil
+		return api.WorkerRosterWorkspaceStateRecovering, nil
 	}
-	if snap.Worker.ScopeMode != "write" {
-		return "shared", nil
+	if snap.Worker.ScopeMode != workerrecords.ScopeWrite {
+		return api.WorkerRosterWorkspaceStateShared, nil
 	}
 	prep, hadPrep, err := s.Reader.Records.LatestPreparation(ctx, actor, snap.Worker.ID)
 	if err != nil {
@@ -290,26 +290,26 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	}
 	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" && s.Reader.Jobs != nil {
 		if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil && job.WorkspacePreparation != nil {
-			return "preparing", nil
+			return api.WorkerRosterWorkspaceStatePreparing, nil
 		}
 	}
 	if !hadPrep && len(snap.Rounds) == 0 {
-		return "preparing", nil
+		return api.WorkerRosterWorkspaceStatePreparing, nil
 	}
 	if prior, ok := snap.LatestChanged(); ok && prior.ResultID != "" {
 		change := snap.Dispositions[prior.ResultID].ChangeState
 		if hadPrep && (prep.SourceResultID == prior.ResultID || (prior.SettledAt != "" && prep.CreatedAt >= prior.SettledAt)) {
 			switch change {
 			case workerrecords.ChangeLanded:
-				return "refreshed", nil
+				return api.WorkerRosterWorkspaceStateRefreshed, nil
 			case workerrecords.ChangeRejected:
-				return "reset", nil
+				return api.WorkerRosterWorkspaceStateReset, nil
 			}
 		} else if !hadPrep && change == workerrecords.ChangeRejected {
-			return "reset", nil
+			return api.WorkerRosterWorkspaceStateReset, nil
 		}
 	}
-	return "retained", nil
+	return api.WorkerRosterWorkspaceStateRetained, nil
 }
 
 func latestActivityAt(snap workerops.Snapshot) string {
@@ -352,22 +352,22 @@ func dispositionLabel(disp string) string {
 	}
 }
 
-func workspaceLabel(ws string) string {
+func workspaceLabel(ws api.WorkerRosterWorkspaceState) string {
 	switch ws {
-	case "shared":
+	case api.WorkerRosterWorkspaceStateShared:
 		return "shared read view"
-	case "retained":
+	case api.WorkerRosterWorkspaceStateRetained:
 		return "workspace retained"
-	case "preparing":
+	case api.WorkerRosterWorkspaceStatePreparing:
 		return "preparing workspace"
-	case "refreshed":
+	case api.WorkerRosterWorkspaceStateRefreshed:
 		return "workspace refreshed"
-	case "reset":
+	case api.WorkerRosterWorkspaceStateReset:
 		return "workspace reset"
-	case "recovering":
+	case api.WorkerRosterWorkspaceStateRecovering:
 		return "workspace recovering"
 	default:
-		return ws
+		return string(ws)
 	}
 }
 
@@ -430,7 +430,7 @@ func (r Roster) Vars() []map[string]any {
 	for _, row := range r.Rows {
 		m := map[string]any{
 			"name": row.Name, "agent": row.Agent, "scope_mode": row.ScopeMode,
-			"workspace_state": row.WorkspaceState, "workspace_label": row.WorkspaceLabel,
+			"workspace_state": string(row.WorkspaceState), "workspace_label": row.WorkspaceLabel,
 			"state": string(row.State), "reason": strings.ReplaceAll(string(row.Reason), "_", " "),
 			"state_label": row.StateLabel, "updated_at": row.UpdatedAt, "about": row.About,
 			"question": row.Question, "parked_reason": row.ParkedReason, "shelve_reason": row.ShelveReason,

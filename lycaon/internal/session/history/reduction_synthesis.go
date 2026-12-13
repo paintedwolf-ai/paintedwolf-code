@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -12,7 +13,7 @@ import (
 func (m *Service) scheduleProjectionSynthesis(ctx context.Context, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, prepared []compaction.ContextMessage, report compaction.CompactionReport, snapshot store.CompactionView, attempt attemptPass) {
 	if report.SessionCompacted {
 		m.scheduleSynthesis(ctx, sc, info, compaction.ContextMessagesToAPI(report.SynthesisSources, originals), snapshot)
-	} else if report.Reason == "insufficient_savings" {
+	} else if report.Reason == messageview.CompactionInsufficientSavings {
 		m.scheduleReductionSynthesis(ctx, sc, info, reductionInput{originals: originals, prepared: prepared, snapshot: snapshot, target: report.TargetTokens}, attempt)
 	}
 }

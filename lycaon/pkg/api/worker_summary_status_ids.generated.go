@@ -30,3 +30,79 @@ var allWorkerSummaryStatusValues = []WorkerSummaryStatus{
 func AllWorkerSummaryStatusValues() []WorkerSummaryStatus {
 	return append([]WorkerSummaryStatus(nil), allWorkerSummaryStatusValues...)
 }
+
+// IsFinished reports whether the value is in the finished group: The worker
+// ended its leg, with all or part of the work done.
+func (v WorkerSummaryStatus) IsFinished() bool {
+	switch v {
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusPartial:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusFinishedValues returns the finished group in vocab order.
+func WorkerSummaryStatusFinishedValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial}
+}
+
+// IsReactable reports whether the value is in the reactable group: A result in
+// this state wakes the coordinator.
+func (v WorkerSummaryStatus) IsReactable() bool {
+	switch v {
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusReactableValues returns the reactable group in vocab order.
+func WorkerSummaryStatusReactableValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusPartial, WorkerSummaryStatusFailed, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision}
+}
+
+// IsResumable reports whether the value is in the resumable group: The worker
+// can continue, so its envelope stays open.
+func (v WorkerSummaryStatus) IsResumable() bool {
+	switch v {
+	case WorkerSummaryStatusHeld, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusResumableValues returns the resumable group in vocab order.
+func WorkerSummaryStatusResumableValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusHeld, WorkerSummaryStatusOpen, WorkerSummaryStatusNeedsDecision}
+}
+
+// IsSucceeded reports whether the value is in the succeeded group: The worker
+// finished its leg and its output is usable.
+func (v WorkerSummaryStatus) IsSucceeded() bool {
+	switch v {
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusSucceededValues returns the succeeded group in vocab order.
+func WorkerSummaryStatusSucceededValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusOpen}
+}
+
+// IsUnfinished reports whether the value is in the unfinished group: The
+// worker stopped with work left undone, so its write overlay is not ready to
+// promote.
+func (v WorkerSummaryStatus) IsUnfinished() bool {
+	switch v {
+	case WorkerSummaryStatusPartial, WorkerSummaryStatusNeedsDecision:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusUnfinishedValues returns the unfinished group in vocab order.
+func WorkerSummaryStatusUnfinishedValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusPartial, WorkerSummaryStatusNeedsDecision}
+}

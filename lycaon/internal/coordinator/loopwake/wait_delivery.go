@@ -58,7 +58,7 @@ func processWakeReport(wake anchor.ID, env anchor.Envelope) string {
 
 // ObserveProcessWait records exits delivered by a satisfied process wait.
 func ObserveProcessWait(sessionID string, winner awaitstore.Condition, observe func(string, string)) {
-	if observe == nil || winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != "satisfied" || winner.Report == "" {
+	if observe == nil || winner.Kind != string(WaitTriggerProcessDone) || winner.Outcome != awaitstore.OutcomeSatisfied || winner.Report == "" {
 		return
 	}
 	for _, handle := range winner.Handles {
@@ -78,7 +78,7 @@ func WaitEndedText(winner awaitstore.Condition) string {
 		}
 	}
 	text := prefix.String() + "Wait ended: " + strings.TrimSpace(winner.Kind)
-	if outcome := strings.TrimSpace(winner.Outcome); outcome != "" {
+	if outcome := strings.TrimSpace(string(winner.Outcome)); outcome != "" {
 		text += " (" + outcome + ")"
 	}
 	if code := strings.TrimSpace(winner.Code); code != "" {

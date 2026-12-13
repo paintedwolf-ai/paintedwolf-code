@@ -14,8 +14,12 @@ state_machine:
 sql_check:
   path: lycaon/internal/db/schema.sql
   column: status
+groups:
+  working: The session is preparing or running a turn, so it and its project are busy.
 values:
   - id: preparing
+    groups: [working]
   - id: idle
   - id: busy
+    groups: [working]
   - id: error

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -163,7 +164,7 @@ type Boundary struct {
 	// Path is slash-relative to the root; "." is the root itself.
 	Path string
 	// Reason is the walk's reason: a budget name, or "scope".
-	Reason string
+	Reason sandbox.BoundaryReason
 	// Detail is the scope's reason for a scope boundary: "floor", "declared",
 	// or "ignored".
 	Detail string
@@ -199,7 +200,7 @@ type Snapshot struct {
 func (s Snapshot) Unobserved() []Boundary {
 	var out []Boundary
 	for _, b := range s.Boundaries {
-		if b.Reason != "scope" {
+		if b.Reason != sandbox.BoundaryScope {
 			out = append(out, b)
 		}
 	}

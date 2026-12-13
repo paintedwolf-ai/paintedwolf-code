@@ -75,7 +75,7 @@ func activityRedirect(input activityInput) bool {
 // reviewed inputs hold the resolved path; the host records its command as the
 // bound operator and the operator followed by the display path.
 func redirectDisplayPath(receipt api.CommandExecutionReceipt) (string, bool) {
-	if receipt.EffectMode != "publication" || !toolcontract.OutputRedirectOperator(receipt.NativeCommand) {
+	if receipt.EffectMode != toolcontract.PublicationEffectMode || !toolcontract.OutputRedirectOperator(receipt.NativeCommand) {
 		return "", false
 	}
 	path, ok := strings.CutPrefix(receipt.Command, receipt.NativeCommand+" ")

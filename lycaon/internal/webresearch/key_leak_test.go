@@ -96,7 +96,7 @@ func TestWebResearchKeyLeakInvariant(t *testing.T) {
 						settings.Keys[entry.ID] = sentinelKeySecret
 						outcome := p.Search(t.Context(), settings, "test query", 5)
 						assertNoSecretLeak(t, "providerOutcome.detail", outcome.detail)
-						assertNoSecretLeak(t, "providerOutcome.reason", outcome.reason)
+						assertNoSecretLeak(t, "providerOutcome.reason", string(outcome.reason))
 					}
 
 					// 2. High-level Search
@@ -112,7 +112,7 @@ func TestWebResearchKeyLeakInvariant(t *testing.T) {
 					})
 					assertNoSecretLeak(t, "searchRes.Error", searchRes.Error)
 					for _, skip := range searchRes.ProvidersSkipped {
-						assertNoSecretLeak(t, "ProvidersSkipped.Reason", skip.Reason)
+						assertNoSecretLeak(t, "ProvidersSkipped.Reason", string(skip.Reason))
 					}
 					for _, hit := range searchRes.Results {
 						assertNoSecretLeak(t, "hit.Title", hit.Title)

@@ -19,6 +19,13 @@ const MaxCompactionRevisionLag int64 = 4096
 // MaxCompactionRows bounds persisted projections independently of transcript length.
 const MaxCompactionRows = 4096
 
+// ContinuationLevelReferences is the continuation level that keeps only
+// references to earlier rows.
+const ContinuationLevelReferences = "references"
+
+// ContinuationSourceReference marks a continuation source kept as a reference.
+const ContinuationSourceReference = "reference"
+
 // Continuation covers canonical observations independently of summary quality.
 type Continuation struct {
 	Level               string               `json:"level"`

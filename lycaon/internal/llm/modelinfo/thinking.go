@@ -5,18 +5,20 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ThinkingCapabilities declares native controls independently of host policy.
 // A missing declaration is unknown, never a guessed low/medium/high ladder.
 type ThinkingCapabilities struct {
-	State         string               `yaml:"state" json:"state"`
-	Efforts       []string             `yaml:"efforts,omitempty" json:"efforts,omitempty"`
-	CanEnable     bool                 `yaml:"can_enable,omitempty" json:"can_enable,omitempty"`
-	CanDisable    bool                 `yaml:"can_disable,omitempty" json:"can_disable,omitempty"`
-	Budget        *ThinkingBudgetRange `yaml:"budget,omitempty" json:"budget,omitempty"`
-	DefaultEffort string               `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
-	Source        string               `yaml:"-" json:"source,omitempty"`
+	State         api.ThinkingCapabilityState `yaml:"state" json:"state"`
+	Efforts       []string                    `yaml:"efforts,omitempty" json:"efforts,omitempty"`
+	CanEnable     bool                        `yaml:"can_enable,omitempty" json:"can_enable,omitempty"`
+	CanDisable    bool                        `yaml:"can_disable,omitempty" json:"can_disable,omitempty"`
+	Budget        *ThinkingBudgetRange        `yaml:"budget,omitempty" json:"budget,omitempty"`
+	DefaultEffort string                      `yaml:"default_effort,omitempty" json:"default_effort,omitempty"`
+	Source        string                      `yaml:"-" json:"source,omitempty"`
 }
 
 type ThinkingBudgetRange struct {
@@ -41,10 +43,10 @@ func (c *ThinkingCapabilities) Validate() error {
 	if c == nil {
 		return nil
 	}
-	if c.State != "supported" && c.State != "unsupported" && c.State != "unknown" {
+	if !slices.Contains(api.AllThinkingCapabilityStateValues(), c.State) {
 		return fmt.Errorf("unknown thinking capability state %q", c.State)
 	}
-	if c.State != "supported" && (len(c.Efforts) > 0 || c.CanEnable || c.CanDisable || c.Budget != nil || c.DefaultEffort != "") {
+	if c.State != api.ThinkingCapabilityStateSupported && (len(c.Efforts) > 0 || c.CanEnable || c.CanDisable || c.Budget != nil || c.DefaultEffort != "") {
 		return fmt.Errorf("thinking controls require supported state")
 	}
 	seen := make(map[string]bool)

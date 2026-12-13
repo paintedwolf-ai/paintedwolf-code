@@ -96,7 +96,7 @@ func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, s
 		// A parked program in this session stops; this wake's turn receives its result.
 		l.Subscriptions.interruptParkedProgram(wakeCtx, sessionID, true)
 		if store := l.Subscriptions.durableWaitStore(); store != nil {
-			winner := awaitstore.Condition{Kind: "timer", Outcome: "timed_out"}
+			winner := awaitstore.Condition{Kind: string(WaitTriggerTimer), Outcome: awaitstore.OutcomeTimedOut}
 			if lease, active, _ := store.ForSession(wakeCtx, sessionID); active {
 				if won, _ := store.SettleLease(wakeCtx, lease.ID, "timed_out", winner); won {
 					l.Deliveries.rememberWaitWinner(wakeCtx, sessionID, lease.ID, winner)

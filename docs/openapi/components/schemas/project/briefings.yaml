@@ -31,7 +31,8 @@ components:
       required: [kind, root_ids]
       additionalProperties: false
       properties:
-        kind: {type: string, enum: [file, command, git, outside]}
+        kind:
+          $ref: ../source-step-briefing-scope-kind.generated.yaml#/components/schemas/SourceStepBriefingScopeKind
         branch_id: {type: string, pattern: '^\S+$'}
         root_ids:
           type: array
@@ -162,7 +163,8 @@ components:
         target: {type: object, additionalProperties: true}
         cache_epoch: {type: string, pattern: '^[1-9][0-9]*$', description: Decimal integer; compare numerically.}
         revision: {type: string, pattern: '^[0-9]+$', description: Decimal integer; zero only while absent.}
-        status: {type: string, enum: [absent, idle, pending, complete, failed, canceled]}
+        status:
+          $ref: ../briefing-attempt-status.generated.yaml#/components/schemas/BriefingAttemptStatus
         attempt_id: {type: string, pattern: '^\S+$'}
         attempt_trigger: {type: string, enum: [automatic, manual]}
         invocation_class: {type: string, enum: [overlay, requested]}

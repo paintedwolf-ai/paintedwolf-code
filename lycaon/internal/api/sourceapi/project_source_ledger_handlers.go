@@ -53,7 +53,7 @@ func (s *History) HandleListProjectSourceVersions(w http.ResponseWriter, r *http
 	current := wire.SourceTip{State: wire.SourceTipStateAbsent}
 	head, _, err := s.Workspace.workspaceSourceHead(r.Context(), p, req.fileID)
 	headKnown := err == nil
-	if headKnown && (head.State == string(wire.SourceTipStateContent) || head.State == string(wire.SourceTipStateAbsent)) {
+	if headKnown && (head.State == wire.SourceVersionStateContent || head.State == wire.SourceVersionStateAbsent) {
 		current = wire.SourceTip{State: wire.SourceTipState(head.State), Sha256: head.SHA256}
 	} else if err != nil && !errors.Is(err, sourceledger.ErrHistoryNotFound) {
 		s.responses.InternalError(w, r, err)
@@ -224,7 +224,7 @@ func (s *Comparisons) gitSourcedVersion(
 	versionID string,
 ) (sourceledger.RestorableVersion, bool) {
 	src, err := s.SourceLedger.History.ReadVersionGitSource(ctx, p.ID, versionID)
-	if err != nil || src.State != "content" || src.SHA256 == "" {
+	if err != nil || src.State != wire.SourceVersionStateContent || src.SHA256 == "" {
 		return sourceledger.RestorableVersion{}, false
 	}
 	mgr := s.Git.Manager()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
 // CollectedBatch holds matches reserved for one model request and committed after its response.
@@ -37,7 +38,7 @@ func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch 
 	}
 	raw, err := json.Marshal(redactedMatchEvidence{
 		Kind:        m.SourceKind,
-		Outcome:     "redacted",
+		Outcome:     string(awaitstore.OutcomeRedacted),
 		Restricted:  true,
 		RetainedRef: ref,
 		Reason:      strings.TrimSpace(reason),
@@ -45,7 +46,7 @@ func redactRecordedMatch(m RecordedMatch, watchID, reason string) RecordedMatch 
 	if err != nil {
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)
 	}
-	m.Outcome = "revoked"
+	m.Outcome = string(awaitstore.OutcomeRevoked)
 	m.Restricted = true
 	m.RetainedRef = ref
 	m.Evidence = raw

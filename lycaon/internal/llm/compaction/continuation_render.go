@@ -21,7 +21,7 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 		budget = min(budget, tokens)
 	}
 	details := recordedDetails(record.Sources)
-	for _, level := range []string{"detailed", "compact", "references"} {
+	for _, level := range []string{"detailed", "compact", messageview.ContinuationLevelReferences} {
 		if level == "detailed" && record.Window > 0 && record.Window < 16384 {
 			continue
 		}
@@ -61,7 +61,7 @@ func continuationDisplayFor(record *messageview.Continuation, level string, deta
 		summary.Constraints = summary.Constraints[:min(3, len(summary.Constraints))]
 		summary.Reacquire = nil
 		limit = 4
-	case "references":
+	case messageview.ContinuationLevelReferences:
 		summary = compactionSummary{Level: level, ThroughOrd: record.ThroughOrd, ReferenceOnly: summary.ReferenceOnly}
 		limit = 2
 	}
@@ -80,7 +80,7 @@ func (d continuationDisplay) fit(ctx context.Context, recall bool, budget int) (
 		return "", err
 	}
 	if !fits(base) {
-		if d.summary.Level != "references" {
+		if d.summary.Level != messageview.ContinuationLevelReferences {
 			return "", nil
 		}
 		d.sources = nil

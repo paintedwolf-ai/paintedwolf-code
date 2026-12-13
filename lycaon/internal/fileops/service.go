@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/keylock"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrCapacity = errors.New("file operation queue is full")
@@ -103,7 +104,7 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 				return running, false, nil
 			}
 		}
-		if !retry || held.State == "completed" {
+		if !retry || held.State == api.SourceOperationStateCompleted {
 			run := newRun(s, held)
 			close(run.done)
 			return run, false, nil
@@ -114,7 +115,7 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 		return nil, false, ErrCapacity
 	}
 	now := time.Now().UTC()
-	request.State, request.Phase, request.Cancelable = "queued", "preparing", true
+	request.State, request.Phase, request.Cancelable = api.SourceOperationStateQueued, "preparing", true
 	request.ResponseStatus, request.ResponseBody = 0, ""
 	request.EntriesProcessed, request.BytesProcessed = 0, 0
 	request.UpdatedAt = now
@@ -290,7 +291,7 @@ func (r *Run) Execute(parent context.Context, work func(context.Context) Outcome
 		return
 	}
 	r.mu.Lock()
-	r.request.State = "running"
+	r.request.State = api.SourceOperationStateRunning
 	r.mu.Unlock()
 	r.Report(ctx, "preparing", 0, 0)
 	if hold := r.service.holdBeforeWork; hold != nil {
@@ -305,16 +306,16 @@ func (r *Run) finish(ctx, runContext context.Context, outcome Outcome) {
 		outcome.Status = 204
 	}
 	r.request.ResponseStatus, r.request.ResponseBody = outcome.Status, outcome.Body
-	r.request.State = "completed"
+	r.request.State = api.SourceOperationStateCompleted
 	if outcome.Status >= 400 {
-		r.request.State = "failed"
+		r.request.State = api.SourceOperationStateFailed
 	}
 	if runContext.Err() != nil && outcome.Status >= 400 {
-		r.request.State = "interrupted"
+		r.request.State = api.SourceOperationStateInterrupted
 		select {
 		case <-r.canceled:
 			if r.request.Cancelable {
-				r.request.State = "canceled"
+				r.request.State = api.SourceOperationStateCanceled
 			}
 		default:
 		}
@@ -325,7 +326,7 @@ func (r *Run) finish(ctx, runContext context.Context, outcome Outcome) {
 	r.request.CompletedAt = &now
 	persistErr := r.service.store.Update(ctx, r.request)
 	if persistErr != nil {
-		r.request.State = "interrupted"
+		r.request.State = api.SourceOperationStateInterrupted
 		r.request.ResponseStatus = 500
 		r.request.ResponseBody = `{"code":"internal_error","error":"The file operation result could not be recorded. Review file history before retrying."}`
 	}

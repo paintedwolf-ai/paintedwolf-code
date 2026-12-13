@@ -19,7 +19,7 @@ import (
 // Apply validates and commits a row mutation and result acknowledgements in one transaction.
 func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutation, opts ApplyOptions) (MutationResult, error) {
 	result := MutationResult{
-		ReconciliationStatus: "not_requested",
+		ReconciliationStatus: ReconciliationNotRequested,
 		AddedItemIDs:         []string{},
 		ClosedItemIDs:        []string{},
 		RemovedItemIDs:       []string{},
@@ -110,7 +110,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 
 	if len(mutation.AcknowledgeResults) > 0 {
 		opts.Reconciler.Release(key, accountedJobIDs)
-		result.ReconciliationStatus = "acknowledged"
+		result.ReconciliationStatus = ReconciliationAcknowledged
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})

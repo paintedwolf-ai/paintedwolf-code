@@ -83,7 +83,7 @@ func reconcileWaitConditions(ctx context.Context, loop *WaitSubscriptions, store
 	}
 	for _, condition := range lease.Conditions {
 		winner, terminal := conditionOutcome(ctx, lease, condition)
-		if condition.Kind == "process_done" && len(condition.Handles) > 0 {
+		if condition.Kind == string(WaitTriggerProcessDone) && len(condition.Handles) > 0 {
 			winner, terminal = loop.processConditionOutcome(ctx, lease.SessionID, condition)
 		}
 		if !terminal {
@@ -103,12 +103,12 @@ func waitDeadlineExpired(loop *WaitSubscriptions, lease awaitstore.Lease) bool {
 }
 
 func conditionOutcome(ctx context.Context, lease awaitstore.Lease, condition awaitstore.Condition) (awaitstore.Condition, bool) {
-	switch condition.Kind {
-	case "http_ready":
+	switch WaitTrigger(condition.Kind) {
+	case WaitTriggerHTTPReady:
 		return httpConditionOutcome(ctx, lease, condition)
-	case "port_ready":
+	case WaitTriggerPortReady:
 		if portConditionSatisfied(ctx, lease, condition) {
-			condition.Outcome = "satisfied"
+			condition.Outcome = awaitstore.OutcomeSatisfied
 			return condition, true
 		}
 	default:
@@ -131,11 +131,11 @@ func httpConditionOutcome(ctx context.Context, lease awaitstore.Lease, condition
 		},
 	})
 	if err == nil && response.Status >= condition.StatusMin && response.Status <= condition.StatusMax {
-		condition.Outcome = "satisfied"
+		condition.Outcome = awaitstore.OutcomeSatisfied
 		return condition, true
 	}
 	if _, denied := egressgate.Denied(requestCtx); denied {
-		condition.Outcome = "denied"
+		condition.Outcome = awaitstore.OutcomeDenied
 		condition.Code = "HTTP_REQUEST_HOST_DENIED"
 		return condition, true
 	}

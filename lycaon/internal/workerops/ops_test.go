@@ -92,7 +92,7 @@ func (f *fixture) job(t *testing.T, id string, status api.WorkerStatus, legStatu
 	testutil.FailErr(t, "insert job "+id, err)
 	task := &api.WorkerTask{ID: id, Status: status}
 	if legStatus != "" {
-		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus}}
+		task.Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)}}
 	}
 	f.jobs[id] = task
 }
@@ -124,7 +124,7 @@ func (f *fixture) settle(t *testing.T, jobID, legStatus, checkpoint string) {
 	}
 	f.jobs[jobID] = &api.WorkerTask{ID: jobID, Status: status}
 	if legStatus != "" {
-		f.jobs[jobID].Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: legStatus}}
+		f.jobs[jobID].Result = &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(legStatus)}}
 	}
 }
 

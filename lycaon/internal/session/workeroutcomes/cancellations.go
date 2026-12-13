@@ -130,7 +130,7 @@ func (m *Cancellations) Append(ctx context.Context, parentID string, in Cancella
 		if report.DeclaredLegStatus == "" {
 			report.DeclaredLegStatus = report.LegStatus
 		}
-		report.LegStatus = "partial"
+		report.LegStatus = string(api.CompletionLegStatusPartial)
 		report.FilesModified, report.FilesModifiedOmitted = workercompletion.BoundReportFilesModified(report.FilesModified, report.FilesModifiedOmitted)
 		if strings.TrimSpace(in.Reason) != "" {
 			report.RemainingRisk = workercloseout.AppendRemainingRisk(report.RemainingRisk, strings.TrimSpace(in.Reason))

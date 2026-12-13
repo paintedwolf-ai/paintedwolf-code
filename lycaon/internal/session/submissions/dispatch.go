@@ -81,7 +81,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 			Handle:    handle,
 			Tool:      "wait",
 			Phase:     "transcript_result_admitted",
-			Outcome:   winner.Outcome,
+			Outcome:   string(winner.Outcome),
 		})
 		loopwake.ObserveProcessWait(sessionID, winner, m.observeProcess)
 		return nil

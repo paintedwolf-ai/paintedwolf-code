@@ -1,4 +1,5 @@
 import type { Message } from "../../../api/types.ts";
+import { isDraftStatusDiscarded, isDraftStatusSettled } from "../../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../../grounding/citation-grounding-model.ts";
 import {
   draftWireFields,
@@ -42,7 +43,7 @@ function acceptedCoordinatorAnswerItem(
       navigationRefs: msg.navigation_refs,
     };
   }
-  if (msg.draft_status === "committed" && text) {
+  if (isDraftStatusSettled(msg.draft_status) && text) {
     return {
       kind: "assistant",
       key: msg.id,
@@ -56,7 +57,7 @@ function acceptedCoordinatorAnswerItem(
 
 /** A settled attempt the host did not accept keeps its place in the version history. */
 function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status === undefined || msg.draft_status === "committed") return undefined;
+  if (!isDraftStatusDiscarded(msg.draft_status)) return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }

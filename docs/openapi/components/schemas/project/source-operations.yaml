@@ -24,8 +24,7 @@ components:
         operation_id: {type: string, format: uuid}
         complete: {type: boolean}
         state:
-          type: string
-          enum: [queued, running, completed, failed, canceled, interrupted]
+          $ref: ../source-operation-state.generated.yaml#/components/schemas/SourceOperationState
         phase:
           type: string
           description: Current work phase. Progress counts describe that phase and may reset on phase changes.

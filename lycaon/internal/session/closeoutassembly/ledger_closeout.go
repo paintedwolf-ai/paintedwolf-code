@@ -57,11 +57,11 @@ func terminalWorkerSummaryCloseouts(history []api.Message) []legCloseout {
 	var out []legCloseout
 	for i := since; i < len(history); i++ {
 		msg := history[i]
-		if msg.WorkerSummary == nil || !api.WorkerSummaryLegSucceeded(msg.WorkerSummary.Status) {
+		if msg.WorkerSummary == nil || !api.WorkerSummaryStatus(msg.WorkerSummary.Status).IsSucceeded() {
 			continue
 		}
 		env, ok := workeroutcomes.ParseMessageWorkerEnvelope(msg)
-		if !ok || workeroutcomes.EnvelopeLegStatus(env) != "complete" {
+		if !ok || workeroutcomes.EnvelopeLegStatus(env) != api.CompletionLegStatusComplete {
 			continue
 		}
 		key := strings.TrimSpace(msg.WorkerSummary.WorkerID)

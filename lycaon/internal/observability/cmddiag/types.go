@@ -7,6 +7,8 @@ package cmddiag
 import (
 	"context"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SchemaVersion is the wire schema version for emitted diagnostic records.
@@ -62,80 +64,80 @@ type Task struct {
 // owner facts. It deliberately excludes raw command text, arguments,
 // environment variables, stdout/stderr, workspace paths, and file contents.
 type Observation struct {
-	SessionID               string                `json:"session_id,omitempty"`
-	ProgramID               string                `json:"program_id,omitempty"`
-	ParentReceiptID         string                `json:"parent_receipt_id,omitempty"`
-	ToolCallID              string                `json:"tool_call_id,omitempty"`
-	ProgramState            string                `json:"program_state,omitempty"`
-	ProgramStatusCode       *int                  `json:"program_status_code,omitempty"`
-	ProgramStopCode         string                `json:"program_stop_code,omitempty"`
-	ProgramSettled          bool                  `json:"program_settled"`
-	Truncated               bool                  `json:"truncated,omitempty"`
-	ExecutionsOmitted       int                   `json:"executions_omitted,omitempty"`
-	PageInconsistent        bool                  `json:"page_inconsistent,omitempty"`
-	LookupFailedExecutions  []string              `json:"lookup_failed_executions,omitempty"`
-	ActivityRevision        int64                 `json:"activity_revision,omitempty"`
-	ConsumerCaughtUp        bool                  `json:"consumer_caught_up"`
-	PresentationUnsupported bool                  `json:"presentation_unsupported,omitempty"`
-	Presentation            *PresentationSnapshot `json:"presentation,omitempty"`
-	Executions              []ExecutionFact       `json:"executions,omitempty"`
-	TerminalRecords         []TerminalFact        `json:"terminal_records,omitempty"`
-	LinkedOperations        []OperationSourceLink `json:"linked_operations,omitempty"`
-	StopAck                 *StopAckWitness       `json:"stop_ack,omitempty"`
-	WEA                     *WEAObservation       `json:"wea,omitempty"`
+	SessionID               string                  `json:"session_id,omitempty"`
+	ProgramID               string                  `json:"program_id,omitempty"`
+	ParentReceiptID         string                  `json:"parent_receipt_id,omitempty"`
+	ToolCallID              string                  `json:"tool_call_id,omitempty"`
+	ProgramState            api.CommandProgramState `json:"program_state,omitempty"`
+	ProgramStatusCode       *int                    `json:"program_status_code,omitempty"`
+	ProgramStopCode         string                  `json:"program_stop_code,omitempty"`
+	ProgramSettled          bool                    `json:"program_settled"`
+	Truncated               bool                    `json:"truncated,omitempty"`
+	ExecutionsOmitted       int                     `json:"executions_omitted,omitempty"`
+	PageInconsistent        bool                    `json:"page_inconsistent,omitempty"`
+	LookupFailedExecutions  []string                `json:"lookup_failed_executions,omitempty"`
+	ActivityRevision        int64                   `json:"activity_revision,omitempty"`
+	ConsumerCaughtUp        bool                    `json:"consumer_caught_up"`
+	PresentationUnsupported bool                    `json:"presentation_unsupported,omitempty"`
+	Presentation            *PresentationSnapshot   `json:"presentation,omitempty"`
+	Executions              []ExecutionFact         `json:"executions,omitempty"`
+	TerminalRecords         []TerminalFact          `json:"terminal_records,omitempty"`
+	LinkedOperations        []OperationSourceLink   `json:"linked_operations,omitempty"`
+	StopAck                 *StopAckWitness         `json:"stop_ack,omitempty"`
+	WEA                     *WEAObservation         `json:"wea,omitempty"`
 }
 
 // ExecutionFact retains bounded metadata for one child execution receipt.
 type ExecutionFact struct {
-	ExecutionID       string `json:"execution_id"`
-	ParentExecutionID string `json:"parent_execution_id,omitempty"`
-	OperationID       string `json:"operation_id,omitempty"`
-	Owner             string `json:"owner,omitempty"`
-	State             string `json:"state"`
-	Admitted          bool   `json:"admitted"`
-	OwnerStarted      bool   `json:"owner_started,omitempty"`
-	OwnerInvoked      bool   `json:"owner_invoked,omitempty"`
-	StatusCode        *int   `json:"status_code,omitempty"`
-	StopCode          string `json:"stop_code,omitempty"`
-	HostStopCode      string `json:"host_stop_code,omitempty"`
-	EffectCertainty   string `json:"effect_certainty,omitempty"`
-	SourceRef         string `json:"source_ref,omitempty"`
-	AcceptedRevision  string `json:"accepted_revision,omitempty"`
-	PublishedRevision string `json:"published_revision,omitempty"`
-	AdmissionOrdinal  int64  `json:"admission_ordinal,omitempty"`
+	ExecutionID       string                    `json:"execution_id"`
+	ParentExecutionID string                    `json:"parent_execution_id,omitempty"`
+	OperationID       string                    `json:"operation_id,omitempty"`
+	Owner             string                    `json:"owner,omitempty"`
+	State             api.CommandExecutionState `json:"state"`
+	Admitted          bool                      `json:"admitted"`
+	OwnerStarted      bool                      `json:"owner_started,omitempty"`
+	OwnerInvoked      bool                      `json:"owner_invoked,omitempty"`
+	StatusCode        *int                      `json:"status_code,omitempty"`
+	StopCode          string                    `json:"stop_code,omitempty"`
+	HostStopCode      string                    `json:"host_stop_code,omitempty"`
+	EffectCertainty   string                    `json:"effect_certainty,omitempty"`
+	SourceRef         string                    `json:"source_ref,omitempty"`
+	AcceptedRevision  string                    `json:"accepted_revision,omitempty"`
+	PublishedRevision string                    `json:"published_revision,omitempty"`
+	AdmissionOrdinal  int64                     `json:"admission_ordinal,omitempty"`
 }
 
 // TerminalFact records one observed terminal fact for an execution identity.
 type TerminalFact struct {
-	ExecutionID     string `json:"execution_id"`
-	State           string `json:"state"`
-	StatusCode      *int   `json:"status_code,omitempty"`
-	StopCode        string `json:"stop_code,omitempty"`
-	HostStopCode    string `json:"host_stop_code,omitempty"`
-	EffectCertainty string `json:"effect_certainty,omitempty"`
-	Source          string `json:"source,omitempty"`
+	ExecutionID     string                    `json:"execution_id"`
+	State           api.CommandExecutionState `json:"state"`
+	StatusCode      *int                      `json:"status_code,omitempty"`
+	StopCode        string                    `json:"stop_code,omitempty"`
+	HostStopCode    string                    `json:"host_stop_code,omitempty"`
+	EffectCertainty string                    `json:"effect_certainty,omitempty"`
+	Source          string                    `json:"source,omitempty"`
 }
 
 // PresentationSnapshot captures bounded terminal presentation metadata,
 // either from an explicit consumer catch-up witness or a host-boundary
 // publication snapshot (HostBoundaryOnly=true).
 type PresentationSnapshot struct {
-	ProgramState      string         `json:"program_state"`
-	ProgramStatusCode *int           `json:"program_status_code,omitempty"`
-	ProgramStopCode   string         `json:"program_stop_code,omitempty"`
-	ActivityRevision  int64          `json:"activity_revision,omitempty"`
-	ActivityCount     int            `json:"activity_count,omitempty"`
-	HostBoundaryOnly  bool           `json:"host_boundary_only,omitempty"`
-	Truncated         bool           `json:"truncated,omitempty"`
-	Activities        []ActivityFact `json:"activities,omitempty"`
+	ProgramState      api.CommandProgramState `json:"program_state"`
+	ProgramStatusCode *int                    `json:"program_status_code,omitempty"`
+	ProgramStopCode   string                  `json:"program_stop_code,omitempty"`
+	ActivityRevision  int64                   `json:"activity_revision,omitempty"`
+	ActivityCount     int                     `json:"activity_count,omitempty"`
+	HostBoundaryOnly  bool                    `json:"host_boundary_only,omitempty"`
+	Truncated         bool                    `json:"truncated,omitempty"`
+	Activities        []ActivityFact          `json:"activities,omitempty"`
 }
 
 // ActivityFact retains bounded state for one presented program activity.
 type ActivityFact struct {
-	ActivityID   string   `json:"activity_id"`
-	State        string   `json:"state"`
-	StatusCode   *int     `json:"status_code,omitempty"`
-	ExecutionIDs []string `json:"execution_ids,omitempty"`
+	ActivityID   string                   `json:"activity_id"`
+	State        api.CommandActivityState `json:"state"`
+	StatusCode   *int                     `json:"status_code,omitempty"`
+	ExecutionIDs []string                 `json:"execution_ids,omitempty"`
 }
 
 // OperationSourceLink binds a completed operation receipt to an independently
@@ -180,14 +182,4 @@ type Finding struct {
 	Observed      map[string]any `json:"observed,omitempty"`
 	Reason        string         `json:"reason,omitempty"`
 	DroppedCount  int64          `json:"dropped_count,omitempty"`
-}
-
-// IsTerminalState reports whether state is a terminal program or execution state.
-func IsTerminalState(state string) bool {
-	switch state {
-	case "completed", "failed", "refused", "rejected", "interrupted", "cancelled":
-		return true
-	default:
-		return false
-	}
 }
