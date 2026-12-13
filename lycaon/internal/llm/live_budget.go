@@ -2,6 +2,7 @@ package llm
 
 import (
 	"math"
+	"math/big"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -92,8 +93,8 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 }
 
 // SizingWindowForBudget computes sizingWindow = min(trueWindow, floor(maxLive * 100 / pct))
-// with normalized positive policy values and overflow-safe arithmetic across both
-// auto and explicit window modes.
+// with normalized positive policy values and overflow-safe exact integer arithmetic
+// across both auto and explicit window modes.
 func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) int {
 	if trueWindow < 1 {
 		trueWindow = 1
@@ -106,14 +107,16 @@ func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) i
 	if maxLive <= 0 {
 		maxLive = compaction.DefaultMaxLiveBudgetTokens
 	}
-	cap64 := (int64(maxLive) * 100) / int64(pct)
-	if cap64 < 1 {
-		cap64 = 1
+	num := new(big.Int).Mul(big.NewInt(int64(maxLive)), big.NewInt(100))
+	capVal := new(big.Int).Quo(num, big.NewInt(int64(pct)))
+	if capVal.Sign() <= 0 {
+		return 1
 	}
-	if int64(trueWindow) < cap64 || cap64 > int64(math.MaxInt) {
+	tw := big.NewInt(int64(trueWindow))
+	if tw.Cmp(capVal) <= 0 || !capVal.IsInt64() || capVal.Int64() > int64(math.MaxInt) {
 		return trueWindow
 	}
-	return int(cap64)
+	return int(capVal.Int64())
 }
 
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget
@@ -143,14 +146,17 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	if src == compaction.WindowSourceExplicit && cfg.ModelContextWindow > 0 {
 		cfg.ModelContextWindow = trueWindow
 	} else {
-		scaled := (int64(trueWindow) * int64(pct)) / 100
-		if scaled > int64(maxLive) {
-			scaled = int64(maxLive)
+		num := new(big.Int).Mul(big.NewInt(int64(trueWindow)), big.NewInt(int64(pct)))
+		scaled := new(big.Int).Quo(num, big.NewInt(100))
+		maxLiveBig := big.NewInt(int64(maxLive))
+		if scaled.Cmp(maxLiveBig) > 0 {
+			scaled = maxLiveBig
 		}
-		if scaled < 1 {
-			scaled = 1
+		if scaled.Sign() <= 0 {
+			cfg.ModelContextWindow = 1
+		} else {
+			cfg.ModelContextWindow = int(scaled.Int64())
 		}
-		cfg.ModelContextWindow = int(scaled)
 	}
 	cfg.HardCeilingTokens = 0
 	cfg.TargetTokens = 0
@@ -181,8 +187,12 @@ func ScaleLimitsFromTrueWindow(trueWindow int) SessionLimitFields {
 	if trueWindow < 1 {
 		trueWindow = 1
 	}
+	maxBytes := math.MaxInt
+	if trueWindow <= math.MaxInt/2 {
+		maxBytes = trueWindow * 2
+	}
 	return SessionLimitFields{
-		MaxToolResultBytes:       trueWindow * 2,
+		MaxToolResultBytes:       maxBytes,
 		MaxCoordinatorLoopCycles: max(1, trueWindow/1024),
 		MaxWorkerSummaryChars:    max(1, trueWindow/16),
 	}

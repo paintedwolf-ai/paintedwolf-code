@@ -159,3 +159,31 @@ func TestSpillRecoveryUsesRetainedByteBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestFitTruncatedToolOutputWithBannerTinyLimitsPreserveIndicator(t *testing.T) {
+	preview := strings.Repeat("狼", 200)
+	const code = "TOOL_OUTPUT_TRUNCATED"
+	const hint = "Full output spilled to tool-output/abc.txt; read with sed -n 1,50p."
+
+	for _, tc := range []struct {
+		name     string
+		maxBytes int
+		wantSub  string
+	}{
+		{"full_banner_plus_body", 512, "Code: TOOL_OUTPUT_TRUNCATED"},
+		{"compact_with_code", 40, "[truncated] Code: TOOL_OUTPUT_TRUNCATED"},
+		{"code_only_tight", 28, "Code: TOOL_OUTPUT_TRUNCATED"},
+		{"marker_only_very_tiny", 16, "[truncated]"},
+		{"sub_marker_tiny", 5, "[trun"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := fitTruncatedToolOutputWithBanner(preview, code, hint, tc.maxBytes)
+			if len(got) > tc.maxBytes {
+				t.Fatalf("len=%d exceeds maxBytes=%d: %q", len(got), tc.maxBytes, got)
+			}
+			if !strings.Contains(got, tc.wantSub) {
+				t.Fatalf("expected %q in %q", tc.wantSub, got)
+			}
+		})
+	}
+}

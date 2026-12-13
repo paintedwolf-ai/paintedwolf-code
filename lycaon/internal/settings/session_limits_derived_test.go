@@ -1,6 +1,7 @@
 package settings_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
@@ -133,3 +134,38 @@ func TestApplyLiveBudgetWorkerSummaryCappedByDerivedCeiling(t *testing.T) {
 		t.Fatalf("explicit 1M MaxCoordinatorLoopCycles = %d want 1024 (from trueWindow)", limExp.MaxCoordinatorLoopCycles)
 	}
 }
+
+func TestSizingWindowAndApplyLiveBudgetOverflowSafeNearMaxInt(t *testing.T) {
+	// Near-MaxInt trueWindow and maxLive must never overflow in SizingWindowForBudget or ApplyLiveBudget.
+	if got := llm.SizingWindowForBudget(math.MaxInt, 75, 196608); got != 262144 {
+		t.Fatalf("SizingWindowForBudget(MaxInt, 75, 196608) = %d want 262144", got)
+	}
+	if got := llm.SizingWindowForBudget(1048576, 75, math.MaxInt); got != 1048576 {
+		t.Fatalf("SizingWindowForBudget(1M, 75, MaxInt) = %d want 1048576", got)
+	}
+	if got := llm.SizingWindowForBudget(math.MaxInt, 100, math.MaxInt); got != math.MaxInt {
+		t.Fatalf("SizingWindowForBudget(MaxInt, 100, MaxInt) = %d want MaxInt", got)
+	}
+	if scaled := llm.ScaleLimitsFromTrueWindow(math.MaxInt); scaled.MaxToolResultBytes != math.MaxInt || scaled.MaxToolResultBytes <= 0 {
+		t.Fatalf("ScaleLimitsFromTrueWindow(MaxInt) overflowed: %+v", scaled)
+	}
+
+	// ApplyLiveBudget auto mode with near-MaxInt trueWindow must clamp cleanly to maxLive without overflowing.
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.WindowSource = compaction.WindowSourceAuto
+	cfg.LiveBudgetPct = 75
+	cfg.MaxLiveBudgetTokens = 196608
+	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: "p", Model: "huge"}}
+	out, lim, err := llm.ApplyLiveBudget(cfg, policy, maxIntWindowLookup{}, modelinfo.DefaultModelContextWindows())
+	testutil.FailErr(t, "ApplyLiveBudget near MaxInt", err)
+	if out.ModelContextWindow != 196608 {
+		t.Fatalf("auto near-MaxInt ModelContextWindow = %d want 196608", out.ModelContextWindow)
+	}
+	if lim.MaxToolResultBytes != 524288 || lim.MaxWorkerSummaryChars != 16384 {
+		t.Fatalf("auto near-MaxInt content limits = %+v want 524288/16384", lim)
+	}
+}
+
+type maxIntWindowLookup struct{}
+
+func (maxIntWindowLookup) ContextLength(string, string) int { return math.MaxInt }

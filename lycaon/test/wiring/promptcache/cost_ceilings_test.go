@@ -1,6 +1,7 @@
 package promptcache
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -78,6 +79,8 @@ func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
 	}, 10000)
 	ref := []WorkloadStepSpec{
 		{
+			LogicalID:                             "c1",
+			AttemptIndex:                          1,
 			StepIndex:                             1,
 			ProducerKind:                          modelcall.ProducerCoordinator,
 			Route:                                 "anthropic",
@@ -89,6 +92,8 @@ func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "c2",
+			AttemptIndex:                          1,
 			StepIndex:                             2,
 			ProducerKind:                          modelcall.ProducerSessionTitle,
 			Route:                                 "openai",
@@ -102,23 +107,25 @@ func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
 	}
 	cand := []CandidateStepObservation{
 		{
+			LogicalID:             "c1",
+			AttemptIndex:          1,
 			StepIndex:             1,
 			CallID:                "c1",
 			ProducerKind:          modelcall.ProducerCoordinator,
 			Route:                 "anthropic",
 			Model:                 "claude-opus",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 10000, Uncached: 10000},
-			PriceSchedule:         expSched,
 			SerializedInputTokens: 10000,
 		},
 		{
+			LogicalID:             "c2",
+			AttemptIndex:          1,
 			StepIndex:             2,
 			CallID:                "c2",
 			ProducerKind:          modelcall.ProducerSessionTitle,
 			Route:                 "openai",
 			Model:                 "gpt-mini",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 1000, Uncached: 1000},
-			PriceSchedule:         cheapSched,
 			SerializedInputTokens: 1000,
 		},
 	}
@@ -135,19 +142,24 @@ func TestPC10CalibrationExamplesAndRefreshEconomics(t *testing.T) {
 	// Unpriced local route still enforces its I16 size gate without fabricating a priced sum.
 	localSched := promptcachesim.UnpricedSchedule("local_unpriced")
 	localRep := EvaluateWorkloadCost("local-unpriced", []WorkloadStepSpec{{
+		LogicalID:                             "local-oversize",
+		AttemptIndex:                          1,
 		StepIndex:                             1,
 		ProducerKind:                          modelcall.ProducerCoordinator,
+		Route:                                 "ollama",
 		ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
 		PriceSchedule:                         localSched,
 		MaxUncachedTokens:                     4000,
 		SessionUsableInput:                    24576,
 		ProviderUsableInputAfterOutputReserve: 24576,
 	}}, []CandidateStepObservation{{
+		LogicalID:             "local-oversize",
+		AttemptIndex:          1,
 		StepIndex:             1,
 		CallID:                "local-oversize",
 		ProducerKind:          modelcall.ProducerCoordinator,
+		Route:                 "ollama",
 		Bins:                  promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
-		PriceSchedule:         localSched,
 		SerializedInputTokens: 25000, // exceeds 24576
 	}})
 	if !localRep.CandidateTotal.Unpriced {
@@ -174,8 +186,9 @@ func TestPC10FaultInjection300CallsUncachedSurplusFailsI18(t *testing.T) {
 	for step := 1; step <= totalCalls; step++ {
 		checkpoint := ""
 		if step == 100 || step == 200 || step == 300 {
-			checkpoint = "call_" + big.NewInt(int64(step)).String()
+			checkpoint = fmt.Sprintf("call_%d", step)
 		}
+		lid := fmt.Sprintf("coord-%03d", step)
 		refBins := promptcachesim.BillingBins{
 			TotalInput: standingTokens + historyTokens + baseTailTokens,
 			Read:       standingTokens + historyTokens,
@@ -189,6 +202,8 @@ func TestPC10FaultInjection300CallsUncachedSurplusFailsI18(t *testing.T) {
 			Uncached:   baseTailTokens + injectedTokens,
 		}
 		ref = append(ref, WorkloadStepSpec{
+			LogicalID:                             lid,
+			AttemptIndex:                          1,
 			StepIndex:                             step,
 			Checkpoint:                            checkpoint,
 			ProducerKind:                          modelcall.ProducerCoordinator,
@@ -205,13 +220,14 @@ func TestPC10FaultInjection300CallsUncachedSurplusFailsI18(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: windowLimit,
 		})
 		cand = append(cand, CandidateStepObservation{
+			LogicalID:             lid,
+			AttemptIndex:          1,
 			StepIndex:             step,
-			CallID:                "coord-" + big.NewInt(int64(step)).String(),
+			CallID:                lid,
 			ProducerKind:          modelcall.ProducerCoordinator,
 			Route:                 "anthropic",
 			Model:                 "claude-sonnet-4-6",
 			Bins:                  candBins,
-			PriceSchedule:         sched,
 			TierHits:              map[string]bool{"standing": true, "history": true},
 			SerializedInputTokens: candBins.TotalInput,
 		})
@@ -243,9 +259,12 @@ func TestPC10FaultInjectionUnnecessaryAuxiliaryCall(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	ref := []WorkloadStepSpec{
 		{
+			LogicalID:                             "coord-1",
+			AttemptIndex:                          1,
 			StepIndex:                             1,
 			Checkpoint:                            "turn_1",
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 10000, Read: 8000, Uncached: 2000},
 			PriceSchedule:                         sched,
 			MaxUncachedTokens:                     2000,
@@ -256,9 +275,12 @@ func TestPC10FaultInjectionUnnecessaryAuxiliaryCall(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "title-1",
+			AttemptIndex:                          1,
 			StepIndex:                             2,
 			Checkpoint:                            "title_done",
 			ProducerKind:                          modelcall.ProducerSessionTitle,
+			Route:                                 "anthropic",
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 800, Uncached: 800},
 			PriceSchedule:                         sched,
 			MaxUncachedTokens:                     800,
@@ -270,28 +292,34 @@ func TestPC10FaultInjectionUnnecessaryAuxiliaryCall(t *testing.T) {
 	// unauthorized ProducerCurate auxiliary call is injected: must still fail!
 	cand := []CandidateStepObservation{
 		{
+			LogicalID:             "coord-1",
+			AttemptIndex:          1,
 			StepIndex:             1,
 			CallID:                "coord-1",
 			ProducerKind:          modelcall.ProducerCoordinator,
+			Route:                 "anthropic",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 9500, Read: 8000, Uncached: 1500},
-			PriceSchedule:         sched,
 			TierHits:              map[string]bool{"standing": true},
 			SerializedInputTokens: 9500,
 		},
 		{
+			LogicalID:             "title-1",
+			AttemptIndex:          1,
 			StepIndex:             2,
 			CallID:                "title-1",
 			ProducerKind:          modelcall.ProducerSessionTitle,
+			Route:                 "anthropic",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 800, Uncached: 800},
-			PriceSchedule:         sched,
 			SerializedInputTokens: 800,
 		},
 		{
+			LogicalID:             "curate-unplanned",
+			AttemptIndex:          1,
 			StepIndex:             3,
 			CallID:                "curate-unplanned",
 			ProducerKind:          modelcall.ProducerCurate,
+			Route:                 "anthropic",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 400, Uncached: 400},
-			PriceSchedule:         sched,
 			SerializedInputTokens: 400,
 		},
 	}
@@ -315,9 +343,12 @@ func TestPC10FaultInjectionMispriced1hWrite(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	ref := []WorkloadStepSpec{
 		{
+			LogicalID:                             "coord-append-1",
+			AttemptIndex:                          1,
 			StepIndex:                             1,
 			Checkpoint:                            "append_1",
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 30000, Read: 20000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 9500}, Uncached: 500},
 			PriceSchedule:                         sched,
 			MaxUncachedTokens:                     500,
@@ -333,11 +364,13 @@ func TestPC10FaultInjectionMispriced1hWrite(t *testing.T) {
 	// Candidate writes the 9,500 history tokens at 1h (2x) instead of 5m (1.25x).
 	cand := []CandidateStepObservation{
 		{
+			LogicalID:                   "coord-append-1",
+			AttemptIndex:                1,
 			StepIndex:                   1,
-			CallID:                      "coord-mispriced-1h",
+			CallID:                      "coord-append-1",
 			ProducerKind:                modelcall.ProducerCoordinator,
+			Route:                       "anthropic",
 			Bins:                        promptcachesim.BillingBins{TotalInput: 30000, Read: 20000, WriteByTTL: map[time.Duration]int{time.Hour: 9500}, Uncached: 500},
-			PriceSchedule:               sched,
 			TierHits:                    map[string]bool{"standing": true},
 			WrittenEligibleContentUnits: 9500,
 			SerializedInputTokens:       30000,
@@ -364,9 +397,12 @@ func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	ref := []WorkloadStepSpec{
 		{
+			LogicalID:                             "coord-overlap",
+			AttemptIndex:                          1,
 			StepIndex:                             1,
 			Checkpoint:                            "step_1",
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 100500, Read: 90000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 10000}, Uncached: 500},
 			PriceSchedule:                         sched,
 			MaxUncachedTokens:                     500,
@@ -380,9 +416,12 @@ func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "compaction-1",
+			AttemptIndex:                          1,
 			StepIndex:                             2,
 			Checkpoint:                            "step_2_helper",
 			ProducerKind:                          modelcall.ProducerCompactionInitial,
+			Route:                                 "anthropic",
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
 			PriceSchedule:                         sched,
 			MaxUncachedTokens:                     4000,
@@ -393,7 +432,7 @@ func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
 			FramingAllowance:                      128,
 		},
 	}
-	// Inject 5 overlapping causes simultaneously:
+	// Inject 6 overlapping causes simultaneously:
 	// 1. Step 1: +2000 uncached surplus (I10/uncached_surplus)
 	// 2. Step 1: unexpected 1h write (I10/write_ttl_mismatch)
 	// 3. Step 1: physical write amplification 15000/10000 = 1.5x (I11/physical_amplification_exceeded)
@@ -402,33 +441,39 @@ func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
 	// 6. Step 3: extra unauthorized auxiliary call (I18/extra_auxiliary_call)
 	cand := []CandidateStepObservation{
 		{
+			LogicalID:                   "coord-overlap",
+			AttemptIndex:                1,
 			StepIndex:                   1,
 			CallID:                      "coord-overlap",
 			ProducerKind:                modelcall.ProducerCoordinator,
+			Route:                       "anthropic",
 			Bins:                        promptcachesim.BillingBins{TotalInput: 102500, Read: 90000, WriteByTTL: map[time.Duration]int{time.Hour: 10000}, Uncached: 2500},
-			PriceSchedule:               sched,
 			TierHits:                    map[string]bool{"standing": true, "history": false},
 			WrittenEligibleContentUnits: 15000,
 			GrammarOverheadUnits:        192,
 			SerializedInputTokens:       102500,
 		},
 		{
+			LogicalID:             "compaction-1",
+			AttemptIndex:          1,
 			StepIndex:             2,
-			CallID:                "compaction-oversized-payload",
+			CallID:                "compaction-1",
 			ProducerKind:          modelcall.ProducerCompactionInitial,
+			Route:                 "anthropic",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 4000, Uncached: 4000},
-			PriceSchedule:         sched,
 			SerializedInputTokens: 8100,
 			PayloadTokens:         7800, // exceeds 7552 PayloadAllowance while total < 8192!
 			InstructionTokens:     200,
 			FramingTokens:         100,
 		},
 		{
+			LogicalID:             "extra-warm-seed",
+			AttemptIndex:          1,
 			StepIndex:             3,
 			CallID:                "extra-warm-seed",
 			ProducerKind:          modelcall.ProducerWarmSeed,
+			Route:                 "anthropic",
 			Bins:                  promptcachesim.BillingBins{TotalInput: 1200, Uncached: 1200},
-			PriceSchedule:         sched,
 			SerializedInputTokens: 1200,
 		},
 	}
@@ -456,15 +501,159 @@ func TestPC10FaultInjectionOverlappingCausesIndependentlyLocated(t *testing.T) {
 	}
 }
 
+func TestPC10StableIdentityParallelWorkersReverseRetriesRouteAndTariffIntegrity(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	// 1. Same-step parallel workers + retries arriving in reverse order match cleanly
+	//    by stable (LogicalID, AttemptIndex) without conflation or false failures.
+	ref := []WorkloadStepSpec{
+		{
+			LogicalID:                             "worker-a-step5",
+			AttemptIndex:                          1,
+			StepIndex:                             5,
+			ProducerKind:                          modelcall.ProducerWorker,
+			Route:                                 "anthropic",
+			Model:                                 "claude-sonnet-4-6",
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 12000, Read: 10000, Uncached: 2000},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     2000,
+			MinReadFloor:                          10000,
+			EligibleStandingDemand:                10000,
+			RequiredTierHits:                      []string{"standing"},
+			SessionUsableInput:                    196608,
+			ProviderUsableInputAfterOutputReserve: 196608,
+		},
+		{
+			LogicalID:                             "worker-b-step5",
+			AttemptIndex:                          1,
+			StepIndex:                             5,
+			ProducerKind:                          modelcall.ProducerWorker,
+			Route:                                 "anthropic",
+			Model:                                 "claude-sonnet-4-6",
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 15000, Read: 14000, Uncached: 1000},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     1000,
+			MinReadFloor:                          14000,
+			EligibleStandingDemand:                14000,
+			RequiredTierHits:                      []string{"standing"},
+			SessionUsableInput:                    196608,
+			ProviderUsableInputAfterOutputReserve: 196608,
+		},
+		{
+			LogicalID:                             "worker-b-step5",
+			AttemptIndex:                          2,
+			StepIndex:                             5,
+			IsRetry:                               true,
+			ProducerKind:                          modelcall.ProducerWorker,
+			Route:                                 "anthropic",
+			Model:                                 "claude-sonnet-4-6",
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 15000, Read: 14000, Uncached: 1000},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     1000,
+			MinReadFloor:                          14000,
+			EligibleStandingDemand:                14000,
+			RequiredTierHits:                      []string{"standing"},
+			SessionUsableInput:                    196608,
+			ProviderUsableInputAfterOutputReserve: 196608,
+		},
+	}
+	// Deliver in reverse order: worker-b attempt 2, worker-b attempt 1, worker-a attempt 1.
+	candOutOfOrder := []CandidateStepObservation{
+		{
+			LogicalID:             "worker-b-step5",
+			AttemptIndex:          2,
+			StepIndex:             5,
+			IsRetry:               true,
+			ProducerKind:          modelcall.ProducerWorker,
+			Route:                 "anthropic",
+			Model:                 "claude-sonnet-4-6",
+			Bins:                  ref[2].ReferenceBins,
+			TierHits:              map[string]bool{"standing": true},
+			SerializedInputTokens: 15000,
+		},
+		{
+			LogicalID:             "worker-b-step5",
+			AttemptIndex:          1,
+			StepIndex:             5,
+			ProducerKind:          modelcall.ProducerWorker,
+			Route:                 "anthropic",
+			Model:                 "claude-sonnet-4-6",
+			Bins:                  ref[1].ReferenceBins,
+			TierHits:              map[string]bool{"standing": true},
+			SerializedInputTokens: 15000,
+		},
+		{
+			LogicalID:             "worker-a-step5",
+			AttemptIndex:          1,
+			StepIndex:             5,
+			ProducerKind:          modelcall.ProducerWorker,
+			Route:                 "anthropic",
+			Model:                 "claude-sonnet-4-6",
+			Bins:                  ref[0].ReferenceBins,
+			TierHits:              map[string]bool{"standing": true},
+			SerializedInputTokens: 12000,
+		},
+	}
+	cleanRep := EvaluateWorkloadCost("parallel_reverse_retries", ref, candOutOfOrder)
+	if len(cleanRep.Violations) != 0 {
+		t.Fatalf("parallel workers + reverse-ordered retries must pass cleanly, got %+v", cleanRep.Violations)
+	}
+
+	// 2. Duplicate attempt ID, route substitution, and cheaper candidate tariff tampering must each fail.
+	cheaperSched, err := promptcachesim.SyntheticTariff("tampered-cheap", "0.01", "1.0", "1.5")
+	testutil.FailErr(t, "build cheaper tampered tariff", err)
+	tampered := []CandidateStepObservation{
+		{
+			LogicalID:             "worker-a-step5",
+			AttemptIndex:          1,
+			StepIndex:             5,
+			ProducerKind:          modelcall.ProducerWorker,
+			Route:                 "openai", // substituted route!
+			Model:                 "claude-sonnet-4-6",
+			Bins:                  ref[0].ReferenceBins,
+			ReportedSchedule:      &cheaperSched, // cheaper tariff with identical bins!
+			TierHits:              map[string]bool{"standing": true},
+			SerializedInputTokens: 12000,
+		},
+		{
+			LogicalID:             "worker-a-step5",
+			AttemptIndex:          1, // duplicate identity!
+			StepIndex:             5,
+			ProducerKind:          modelcall.ProducerWorker,
+			Route:                 "anthropic",
+			Model:                 "claude-sonnet-4-6",
+			Bins:                  ref[0].ReferenceBins,
+			TierHits:              map[string]bool{"standing": true},
+			SerializedInputTokens: 12000,
+		},
+		candOutOfOrder[1],
+		candOutOfOrder[0],
+	}
+	tamperedRep := EvaluateWorkloadCost("tampered_identity_route_tariff", ref, tampered)
+	for _, want := range []struct {
+		inv, cause string
+	}{
+		{"I18", "route_substitution"},
+		{"I10", "tariff_downgrade_rejected"},
+		{"I18", "duplicate_attempt_identity"},
+	} {
+		if !tamperedRep.HasViolation(want.inv, want.cause) {
+			t.Errorf("expected [%s/%s] violation, got %+v", want.inv, want.cause, tamperedRep.Violations)
+		}
+	}
+}
+
 func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 	sched := mustSyntheticTariff(t)
 	// Models cold start (zero eligible demand), warm append, retry, eligible refresh,
 	// idle/restart rebuild priced in total spend, and verifies zero violations on exact match.
 	ref := []WorkloadStepSpec{
 		{
+			LogicalID:                             "launch",
+			AttemptIndex:                          1,
 			StepIndex:                             1,
 			Checkpoint:                            "cold_launch",
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			IsColdBoundary:                        true,
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 20500, WriteByTTL: map[time.Duration]int{time.Hour: 20000}, Uncached: 500},
 			PriceSchedule:                         sched,
@@ -474,8 +663,11 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "turn-2",
+			AttemptIndex:                          2,
 			StepIndex:                             2,
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			IsRetry:                               true,
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 25500, Read: 20000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 5000}, Uncached: 500},
 			PriceSchedule:                         sched,
@@ -489,8 +681,11 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "refresh-1",
+			AttemptIndex:                          1,
 			StepIndex:                             3,
 			ProducerKind:                          modelcall.ProducerRefresh,
+			Route:                                 "anthropic",
 			IsRefresh:                             true,
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 25064, Read: 25000, Uncached: 64},
 			PriceSchedule:                         sched,
@@ -505,9 +700,12 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 			ProviderUsableInputAfterOutputReserve: 196608,
 		},
 		{
+			LogicalID:                             "restart-resume",
+			AttemptIndex:                          1,
 			StepIndex:                             4,
 			Checkpoint:                            "restart_rebuild",
 			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 "anthropic",
 			IsRestartResume:                       true,
 			IsIdleResume:                          true,
 			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 25500, Read: 20000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 5000}, Uncached: 500},
@@ -523,42 +721,50 @@ func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {
 	}
 	cand := []CandidateStepObservation{
 		{
+			LogicalID:             "launch",
+			AttemptIndex:          1,
 			StepIndex:             1,
 			CallID:                "launch",
 			ProducerKind:          modelcall.ProducerCoordinator,
+			Route:                 "anthropic",
 			Bins:                  ref[0].ReferenceBins,
-			PriceSchedule:         sched,
 			SerializedInputTokens: 20500,
 		},
 		{
+			LogicalID:                   "turn-2",
+			AttemptIndex:                2,
 			StepIndex:                   2,
-			CallID:                      "retry-1",
+			CallID:                      "turn-2",
 			ProducerKind:                modelcall.ProducerCoordinator,
+			Route:                       "anthropic",
 			IsRetry:                     true,
 			Bins:                        ref[1].ReferenceBins,
-			PriceSchedule:               sched,
 			TierHits:                    map[string]bool{"standing": true},
 			WrittenEligibleContentUnits: 5000,
 			SerializedInputTokens:       25500,
 		},
 		{
+			LogicalID:             "refresh-1",
+			AttemptIndex:          1,
 			StepIndex:             3,
 			CallID:                "refresh-1",
 			ProducerKind:          modelcall.ProducerRefresh,
+			Route:                 "anthropic",
 			IsRefresh:             true,
 			Bins:                  ref[2].ReferenceBins,
-			PriceSchedule:         sched,
 			TierHits:              map[string]bool{"standing": true, "history": true},
 			SerializedInputTokens: 25064,
 			FramingTokens:         64,
 			RefreshMaxTokens:      0,
 		},
 		{
+			LogicalID:             "restart-resume",
+			AttemptIndex:          1,
 			StepIndex:             4,
 			CallID:                "restart-resume",
 			ProducerKind:          modelcall.ProducerCoordinator,
+			Route:                 "anthropic",
 			Bins:                  ref[3].ReferenceBins,
-			PriceSchedule:         sched,
 			TierHits:              map[string]bool{"standing": true},
 			SerializedInputTokens: 25500,
 		},

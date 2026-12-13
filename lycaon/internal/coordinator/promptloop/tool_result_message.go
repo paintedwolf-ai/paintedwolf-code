@@ -284,8 +284,11 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) 
 		return combined
 	}
 	banner := guidance.AppendOutputBanner("", code, hint)
-	if len(banner) >= maxBytes {
-		return runeclamp.CutBytes(banner, maxBytes)
+	if len(banner) > maxBytes {
+		return fitCompactTruncationIndicator(code, maxBytes)
+	}
+	if len(banner) == maxBytes {
+		return banner
 	}
 	bodyBudget := maxBytes - len(banner) - 2 // reserve "\n\n" separator
 	if bodyBudget <= 0 {
@@ -308,6 +311,27 @@ func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) 
 		return banner
 	}
 	return cut + "\n\n" + banner
+}
+
+// fitCompactTruncationIndicator preserves the truncation indicator and code
+// even when maxBytes is smaller than the full guidance banner.
+func fitCompactTruncationIndicator(code string, maxBytes int) string {
+	code = strings.TrimSpace(code)
+	const marker = "[truncated]"
+	if code != "" {
+		withCode := marker + " Code: " + code
+		if len(withCode) <= maxBytes {
+			return withCode
+		}
+		codeOnly := "Code: " + code
+		if len(codeOnly) <= maxBytes {
+			return codeOnly
+		}
+	}
+	if len(marker) <= maxBytes {
+		return marker
+	}
+	return runeclamp.CutBytes(marker, maxBytes)
 }
 
 func spillHintVars(out tooloutput.WireSpillOutcome) map[string]any {

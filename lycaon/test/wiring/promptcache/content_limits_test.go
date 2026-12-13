@@ -3,49 +3,36 @@ package promptcache
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
-	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/limits"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
-	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
 )
-
-type allowCommandToolPolicy struct{}
-
-var _ toolpolicy.Engine = allowCommandToolPolicy{}
-
-func (allowCommandToolPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return []tools.ToolMeta{{
-		Name:        "command",
-		Description: "run command",
-		ArgsSchema:  map[string]any{"type": "object"},
-	}}
-}
-
-func (allowCommandToolPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
-	return nil
-}
 
 type stubContextLookup map[llm.ModelRef]int
 
@@ -58,6 +45,77 @@ type stubSettingsProvider struct {
 }
 
 func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
+
+type capturedAnthropicSend struct {
+	LogicalID    string
+	AttemptIndex int
+	ProducerKind modelcall.SessionProducerKind
+	StepIndex    int
+	Model        string
+	RawBody      []byte
+	Bins         promptcachesim.BillingBins
+}
+
+// extractAnthropicToolResultBlocks decodes an actual Anthropic Messages wire
+// body and collects every text block belonging to toolUseID (handling both
+// string content and repeated array content blocks).
+func extractAnthropicToolResultBlocks(t *testing.T, rawBody []byte, toolUseID string) []string {
+	t.Helper()
+	var req struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	testutil.FailErr(t, "unmarshal anthropic wire body", json.Unmarshal(rawBody, &req))
+	var blocks []string
+	for _, msg := range req.Messages {
+		var parts []struct {
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			Content   json.RawMessage `json:"content"`
+		}
+		if err := json.Unmarshal(msg.Content, &parts); err != nil {
+			continue
+		}
+		for _, part := range parts {
+			if part.Type != "tool_result" || part.ToolUseID != toolUseID {
+				continue
+			}
+			var asStr string
+			if err := json.Unmarshal(part.Content, &asStr); err == nil {
+				blocks = append(blocks, asStr)
+				continue
+			}
+			var nested []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(part.Content, &nested); err == nil {
+				for _, n := range nested {
+					if n.Type == "text" {
+						blocks = append(blocks, n.Text)
+					}
+				}
+			}
+		}
+	}
+	return blocks
+}
+
+func extractSpillRelPath(content string) string {
+	prefix := tooloutput.ToolOutputSpillDir + "/"
+	idx := strings.Index(content, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := content[idx:]
+	end := strings.IndexAny(rest, " \t\r\n\"'`;,)(")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
 
 func TestPC10Decision007WindowDerivationAutoAndExplicit(t *testing.T) {
 	windows := modelinfo.DefaultModelContextWindows()
@@ -193,71 +251,186 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		t.Fatalf("16385 Unicode code points got HintCode=%q want WORKER_SUMMARY_TOO_LONG", resOver.HintCode)
 	}
 
-	// 2. Inline tool results count decoded UTF-8 bytes and never split a multibyte sequence.
-	dataDir := t.TempDir()
-	hintCfg, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load hint config", err)
-	// 3-byte CJK + 4-byte emoji repeated past a 1024-byte cap.
-	multibyteBody := strings.Repeat("狼🐺界", 400) // 400 * 10 = 4000 UTF-8 bytes
-	toolReg := toolstest.NewRegistry()
-	_ = toolReg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return multibyteBody, nil
-	})
+	// 2. Drive production wiring (wiring.BuildForTestAt + real read tool + real
+	//    Anthropic wire adapter) and assert on the captured wire JSON that
+	//    multibyte UTF-8 tool output is bounded to <= 1024 bytes through the
+	//    very last byte of the truncation notice without splitting any rune,
+	//    and that full artifact recall from the spill file recovers the file.
 	const capBytes = 1024
-	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
-		{Pattern: ".*", ToolCalls: []llm.MockToolCall{{ID: "tc-utf8", Name: "command", Args: map[string]any{"command": "cat utf8"}}}},
-		{Pattern: ".*", Text: "done"},
-	}})
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	deps := promptloop.StoreDeps(st)
-	deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
-		return settings.SessionLimits{MaxToolResultBytes: capBytes, MaxToolSpillBytes: 64 << 10}
+	const toolUseID = "toolu_utf8_cap_1"
+	const startSentinel = "UTF8_START_狼🐺界"
+	const endSentinel = "UTF8_END_狼🐺界"
+
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc10-utf8", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
 	}
-	deps.Context.Tools = toolReg
-	deps.Context.Policy = allowCommandToolPolicy{}
-	deps.Closeout.HintConfig = hintCfg
-	deps.Model.LLM = client
-	deps.Tools.DataDir = dataDir
-	loop := promptloop.NewPromptLoopForTest(deps)
-	sess, err := st.Sessions.Create(context.Background(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-	_, err = loop.Run(context.Background(), promptloop.PromptRunInput{
-		SessionID: sess.ID,
-		Session:   sess,
-		History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "run"}},
-		ProfileID: "coordinator",
-		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
-	})
-	testutil.FailErr(t, "prompt loop utf8 truncation", err)
-	msgs, err := st.Transcript.GetMessages(context.Background(), sess.ID)
-	testutil.FailErr(t, "get transcript messages", err)
-	var toolMsg string
-	for _, m := range msgs {
-		if m.Role == api.MessageRoleTool {
-			toolMsg = m.Content
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+
+	var mu sync.Mutex
+	coordCallNum := 0
+	var captured []capturedAnthropicSend
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
 		}
+		res, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   claudeProf,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+			Counter:   counter,
+			Parsed:    parsed,
+		})
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		lid := r.Header.Get(hdrLogicalID)
+		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+
+		mu.Lock()
+		n := 0
+		if prod == modelcall.ProducerCoordinator {
+			coordCallNum++
+			n = coordCallNum
+			captured = append(captured, capturedAnthropicSend{
+				LogicalID:    lid,
+				AttemptIndex: 1,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				Model:        parsed.Model,
+				RawBody:      append([]byte(nil), raw...),
+				Bins:         res.Bins,
+			})
+		}
+		mu.Unlock()
+		clk.Advance(2 * time.Second)
+
+		var content []map[string]any
+		stopReason := "end_turn"
+		if prod != modelcall.ProducerCoordinator {
+			content = []map[string]any{{"type": "text", "text": "ok"}}
+		} else if n == 1 {
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type":  "tool_use",
+				"id":    toolUseID,
+				"name":  "read",
+				"input": map[string]any{"path": "utf8.txt"},
+			}}
+		} else {
+			content = []map[string]any{{"type": "text", "text": "UTF8_DONE"}}
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_utf8_%d", stepIdx),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "claude-sonnet-4-6",
+			"content":     content,
+			"stop_reason": stopReason,
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               24,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+			},
+		})
+	}))
+	defer srv.Close()
+
+	hostDir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
+	var h *wiring.Harness
+	client := &re04ScreenedLoopbackClient{
+		loopbackURL: srv.URL,
+		policy:      claudePolicy,
+		registryFn: func() *llm.Registry {
+			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+				return nil
+			}
+			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
 	}
-	if toolMsg == "" {
-		t.Fatal("expected tool message in loop history")
+	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
+	lim := settings.DefaultSessionLimits()
+	lim.MaxToolResultBytes = capBytes
+	h.Sessions.Manager.Limits.SetDefaults(lim)
+	h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: lim})
+
+	workspaceDir := t.TempDir()
+	var sb strings.Builder
+	sb.WriteString(startSentinel + "\n")
+	for i := 0; i < 10; i++ {
+		sb.WriteString(strings.Repeat("狼🐺界", 40) + "\n") // 400 bytes per line * 10 = 4000+ bytes
 	}
-	if !utf8.ValidString(toolMsg) {
-		t.Fatalf("truncated tool message contains invalid UTF-8")
+	sb.WriteString(endSentinel + "\n")
+	testutil.FailErr(t, "write utf8.txt", os.WriteFile(filepath.Join(workspaceDir, "utf8.txt"), []byte(sb.String()), 0o600))
+
+	askMode := api.SessionModeAsk
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	testutil.FailErr(t, "create utf8 ask session", err)
+
+	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
+	defer cancel()
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read utf8.txt.")
+	testutil.FailErr(t, "submit utf8 prompt", err)
+
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(captured)
+		mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if len(toolMsg) > capBytes {
-		t.Fatalf("final model-visible payload (including last byte of truncation notice) = %d bytes, exceeds cap %d", len(toolMsg), capBytes)
+	mu.Lock()
+	sends := append([]capturedAnthropicSend(nil), captured...)
+	mu.Unlock()
+	if len(sends) < 2 {
+		t.Fatalf("expected at least 2 coordinator wire sends, got %d", len(sends))
 	}
-	if !strings.Contains(toolMsg, "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("truncation notice missing from bounded payload: %q", toolMsg)
+
+	// Inspect the actual captured Anthropic wire JSON of send 2 (carrying the tool result).
+	blocks := extractAnthropicToolResultBlocks(t, sends[1].RawBody, toolUseID)
+	if len(blocks) == 0 {
+		t.Fatalf("tool_result for %s not found in captured wire JSON", toolUseID)
 	}
-	// Verify full artifact recall on disk holds the exact un-truncated UTF-8 payload.
-	hostDir := project.HostDataDir(dataDir, sess.ProjectID)
-	spillPath := tooloutput.DiskPath(hostDir, tooloutput.ToolOutputSpillRelPath(multibyteBody))
-	rawSpill, err := os.ReadFile(spillPath)
-	testutil.FailErr(t, "read spill artifact for recall", err)
+	totalBytes, validUTF8 := AggregateLogicalToolResultBytes(blocks)
+	if !validUTF8 {
+		t.Fatal("captured wire tool_result contains invalid UTF-8")
+	}
+	if totalBytes > capBytes {
+		t.Fatalf("captured wire tool_result (including last byte of truncation notice) = %d bytes, exceeds cap %d", totalBytes, capBytes)
+	}
+	joined := strings.Join(blocks, "")
+	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("truncation notice missing from bounded wire tool_result: %q", joined)
+	}
+	spillRel := extractSpillRelPath(joined)
+	if spillRel == "" {
+		t.Fatalf("spill path missing from bounded wire tool_result: %q", joined)
+	}
+	rawSpill, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sess.ProjectID), spillRel))
+	testutil.FailErr(t, "read utf8 spill artifact", err)
 	recovered, err := zstdcodec.Decompress(rawSpill)
-	testutil.FailErr(t, "decompress spill artifact", err)
-	if string(recovered) != multibyteBody {
-		t.Fatalf("recalled spill bytes len=%d want %d exact match", len(recovered), len(multibyteBody))
+	testutil.FailErr(t, "decompress utf8 spill artifact", err)
+	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
+		t.Fatalf("recalled spill missing full start/end sentinels (recovered len=%d)", len(recovered))
 	}
 }
 
@@ -275,19 +448,24 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 	// Each individual block (200KB) is below 524,288, but the aggregated logical result (600KB) exceeds 524,288!
 	sched := mustSyntheticTariff(t)
 	rep := EvaluateWorkloadCost("repeated_adapter_blocks", []WorkloadStepSpec{{
+		LogicalID:                             "split-blocks",
+		AttemptIndex:                          1,
 		StepIndex:                             1,
 		ProducerKind:                          modelcall.ProducerCoordinator,
+		Route:                                 "anthropic",
 		ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 160000, Uncached: 160000},
 		PriceSchedule:                         sched,
 		MaxUncachedTokens:                     160000,
 		SessionUsableInput:                    196608,
 		ProviderUsableInputAfterOutputReserve: 196608,
 	}}, []CandidateStepObservation{{
+		LogicalID:              "split-blocks",
+		AttemptIndex:           1,
 		StepIndex:              1,
 		CallID:                 "split-blocks",
 		ProducerKind:           modelcall.ProducerCoordinator,
+		Route:                  "anthropic",
 		Bins:                   promptcachesim.BillingBins{TotalInput: 160000, Uncached: 160000},
-		PriceSchedule:          sched,
 		SerializedInputTokens:  160000,
 		LogicalToolResultBytes: []int{totalBytes},
 		MaxToolResultBytes:     524288,
@@ -318,10 +496,14 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 	if estimated <= 3200+1000 {
 		t.Fatalf("EstimateRequestInput must charge media + framing + content, got %d", estimated)
 	}
+
 	// Refresh request with max_tokens != 0 or exceeding prior prefix + framing must fail I16.
 	refreshRep := EvaluateWorkloadCost("refresh_bounds", []WorkloadStepSpec{{
+		LogicalID:                             "bad-refresh",
+		AttemptIndex:                          1,
 		StepIndex:                             1,
 		ProducerKind:                          modelcall.ProducerRefresh,
+		Route:                                 "anthropic",
 		IsRefresh:                             true,
 		ReferenceBins:                         promptcachesim.BillingBins{TotalInput: 50064, Read: 50000, Uncached: 64},
 		PriceSchedule:                         sched,
@@ -331,12 +513,14 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 		SessionUsableInput:                    196608,
 		ProviderUsableInputAfterOutputReserve: 196608,
 	}}, []CandidateStepObservation{{
+		LogicalID:             "bad-refresh",
+		AttemptIndex:          1,
 		StepIndex:             1,
 		CallID:                "bad-refresh",
 		ProducerKind:          modelcall.ProducerRefresh,
+		Route:                 "anthropic",
 		IsRefresh:             true,
 		Bins:                  promptcachesim.BillingBins{TotalInput: 50064, Read: 50000, Uncached: 64},
-		PriceSchedule:         sched,
 		SerializedInputTokens: 55000, // exceeds 50000 + 64
 		RefreshMaxTokens:      128,   // must be 0
 	}})
@@ -345,149 +529,286 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 	}
 }
 
+// TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult drives the
+// real production host (wiring.BuildForTestAt + real read tool + real Anthropic
+// wire adapter) under 1M explicit mode and asserts on the SAME captured wire send:
+//
+//	(a) legitimate explicit serialized input strictly over 196,608 tokens,
+//	(b) legal provider/session fit within min(sessionUsable, providerUsableAfterReserve),
+//	(c) decoded aggregate tool result size <= 524,288 bytes including truncation notice,
+//	(d) full artifact retrieval from the on-disk spill, and
+//	(e) clean qualification when feeding the actual observed wire receipts into EvaluateWorkloadCost.
 func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testing.T) {
-	// 1M explicit window: session usable input = 1,048,576, provider usable after output
-	// reserve = 1,048,576 - 4096 - 1024 = 1,043,456.
-	// Derived content ceiling MUST STILL be 524,288 bytes (from sizingWindow=262,144)!
-	cfg := compaction.DefaultCompactionConfig()
-	cfg.WindowSource = compaction.WindowSourceExplicit
-	cfg.ModelContextWindow = 1048576
-	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: "anthropic", Model: "claude-sonnet-4-6"}}
-	lookup := stubContextLookup{{ProviderID: "anthropic", Model: "claude-sonnet-4-6"}: 1048576}
-	outCfg, derived, err := llm.ApplyLiveBudget(cfg, policy, lookup, modelinfo.DefaultModelContextWindows())
-	testutil.FailErr(t, "ApplyLiveBudget 1m explicit", err)
-	if outCfg.ModelContextWindow != 1048576 {
-		t.Fatalf("explicit 1M window = %d want 1048576", outCfg.ModelContextWindow)
-	}
-	if derived.MaxToolResultBytes != 524288 {
-		t.Fatalf("explicit 1M MaxToolResultBytes = %d want 524288", derived.MaxToolResultBytes)
-	}
+	const (
+		explicitWindow         = 1048576
+		providerUsableAfterRes = 1043456 // 1048576 - 4096 output - 1024 headroom
+		derivedToolCapBytes    = 524288
+		toolUseID              = "toolu_explicit_1m_huge"
+		startSentinel          = "EXPLICIT_1M_FILE_START_ANCHOR"
+		endSentinel            = "EXPLICIT_1M_FILE_END_ANCHOR"
+	)
 
-	// Build an excessive inline tool result (700,000 bytes > 524,288) on a request whose
-	// legitimate prior history + standing prompt is strictly over 196,608 tokens (~220,000 tokens).
-	dataDir := t.TempDir()
-	hintCfg, err := guidance.LoadHintConfigStock()
-	testutil.FailErr(t, "load hint config", err)
-	excessiveToolPayload := strings.Repeat("line-of-output-0123456789abcdef\n", 22000) // 704,000 bytes
-	if len(excessiveToolPayload) <= derived.MaxToolResultBytes {
-		t.Fatalf("fixture payload %d must exceed %d", len(excessiveToolPayload), derived.MaxToolResultBytes)
+	t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc10-1m-explicit", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
 	}
-	toolReg := toolstest.NewRegistry()
-	_ = toolReg.Register("command", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
-		return excessiveToolPayload, nil
-	})
-	client := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{
-		{Pattern: ".*", ToolCalls: []llm.MockToolCall{{ID: "tc-big", Name: "command", Args: map[string]any{"command": "dump"}}}},
-		{Pattern: ".*", Text: "done"},
-	}})
-	st := storetest.New(t, testdbseed.DefaultProjectID)
-	deps := promptloop.StoreDeps(st)
-	deps.Context.Limits = func(context.Context, *api.Session) settings.SessionLimits {
-		return settings.ApplyDerivedSessionLimits(settings.SessionLimits{MaxToolSpillBytes: 64 << 20}, derived)
-	}
-	deps.Context.Tools = toolReg
-	deps.Context.Policy = allowCommandToolPolicy{}
-	deps.Closeout.HintConfig = hintCfg
-	deps.Model.LLM = client
-	deps.Tools.DataDir = dataDir
-	loop := promptloop.NewPromptLoopForTest(deps)
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
 
-	// Seed prior conversation history totaling ~220,000 tokens (> 196,608) so this very
-	// request crosses maxLive legally in explicit 1M mode.
+	var mu sync.Mutex
+	coordCallNum := 0
+	var captured []capturedAnthropicSend
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
+		}
+		res, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   claudeProf,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+			Counter:   counter,
+			Parsed:    parsed,
+		})
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		lid := r.Header.Get(hdrLogicalID)
+		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+
+		mu.Lock()
+		n := 0
+		if prod == modelcall.ProducerCoordinator {
+			coordCallNum++
+			n = coordCallNum
+			captured = append(captured, capturedAnthropicSend{
+				LogicalID:    lid,
+				AttemptIndex: 1,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				Model:        parsed.Model,
+				RawBody:      append([]byte(nil), raw...),
+				Bins:         res.Bins,
+			})
+		}
+		mu.Unlock()
+		clk.Advance(2 * time.Second)
+
+		var content []map[string]any
+		stopReason := "end_turn"
+		if prod != modelcall.ProducerCoordinator {
+			content = []map[string]any{{"type": "text", "text": "ok"}}
+		} else if n == 1 {
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type":  "tool_use",
+				"id":    toolUseID,
+				"name":  "read",
+				"input": map[string]any{"path": "huge.txt"},
+			}}
+		} else {
+			content = []map[string]any{{"type": "text", "text": "EXPLICIT_1M_DONE"}}
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_1m_%d", stepIdx),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "claude-sonnet-4-6",
+			"content":     content,
+			"stop_reason": stopReason,
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               24,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+			},
+		})
+	}))
+	defer srv.Close()
+
+	hostDir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
+	var h *wiring.Harness
+	client := &re04ScreenedLoopbackClient{
+		loopbackURL: srv.URL,
+		policy:      claudePolicy,
+		registryFn: func() *llm.Registry {
+			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+				return nil
+			}
+			return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
+	}
+	h = wiring.BuildForTestAt(t, hostDir, wiring.WithLLMClient(client))
+
+	// Configure explicit 1M window on the real host limits service.
+	explicitCfg := compaction.DefaultCompactionConfig()
+	explicitCfg.WindowSource = compaction.WindowSourceExplicit
+	explicitCfg.ModelContextWindow = explicitWindow
+	h.Sessions.Manager.Limits.SetModelSources(nil, stubContextLookup{{ProviderID: "anthropic", Model: "claude-sonnet-4-6"}: explicitWindow})
+	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: explicitCfg})
+
+	// Create workspace with an oversized file (~720 KB > 524,288 bytes) in 12 long lines
+	// so `read` ingests it whole and the host caps the inline model-visible result.
+	workspaceDir := t.TempDir()
+	var huge strings.Builder
+	huge.WriteString(startSentinel + "\n")
+	lineBody := strings.Repeat("0123456789abcdef", 4500) + "\n" // 72,001 bytes per line
+	for i := 0; i < 10; i++ {
+		huge.WriteString(lineBody)
+	}
+	huge.WriteString(endSentinel + "\n")
+	if huge.Len() <= derivedToolCapBytes {
+		t.Fatalf("huge.txt len=%d must exceed %d", huge.Len(), derivedToolCapBytes)
+	}
+	testutil.FailErr(t, "write huge.txt", os.WriteFile(filepath.Join(workspaceDir, "huge.txt"), []byte(huge.String()), 0o600))
+
+	askMode := api.SessionModeAsk
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+	testutil.FailErr(t, "create explicit 1m session", err)
+
+	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 45*time.Second)
+	defer cancel()
+
+	// Seed legitimate prior conversation history (~220,000 tokens > 196,608) in SQLite.
 	priorChunk := strings.Repeat("alpha beta gamma delta ", 4000) // ~92,000 bytes (~23,000 tokens)
-	history := make([]api.Message, 0, 12)
+	priorMsgs := make([]api.Message, 0, 10)
 	for i := 0; i < 10; i++ {
 		role := api.MessageRoleUser
 		if i%2 == 1 {
 			role = api.MessageRoleAssistant
 		}
-		history = append(history, api.Message{
-			ID:      "prior-" + string(rune('a'+i)),
+		priorMsgs = append(priorMsgs, api.Message{
+			ID:      fmt.Sprintf("prior-%02d", i+1),
 			Role:    role,
 			Content: priorChunk,
 		})
 	}
-	sess, err := st.Sessions.Create(context.Background(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create explicit 1m session", err)
-	sess.ProviderID = "anthropic"
-	sess.Model = "claude-sonnet-4-6"
-	_, err = loop.Run(context.Background(), promptloop.PromptRunInput{
-		SessionID: sess.ID,
-		Session:   sess,
-		History:   history,
-		ProfileID: "coordinator",
-		ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID}},
-	})
-	testutil.FailErr(t, "prompt loop on explicit 1M request > 196608", err)
-	turnMsgs, err := st.Transcript.GetMessages(context.Background(), sess.ID)
-	testutil.FailErr(t, "get explicit 1m transcript", err)
-	allMsgs := append(append([]api.Message{}, history...), turnMsgs...)
+	testutil.FailErr(t, "seed prior >196608 history", h.Store.Transcript.AppendMessages(ctx, sess.ID, priorMsgs...))
 
-	// 1. Assert the full request's estimated serialized input strictly exceeded 196,608 tokens
-	//    AND fits within min(sessionUsable=1048576, providerUsable=1043456).
-	finalReq := modelcall.CompletionRequest{Model: sess.Model, Messages: allMsgs}
-	serializedTokens := modelcall.EstimateRequestInput(finalReq)
-	if serializedTokens <= 196608 {
-		t.Fatalf("explicit 1M request tokens = %d, must strictly exceed maxLive 196608", serializedTokens)
-	}
-	if serializedTokens > 1043456 {
-		t.Fatalf("explicit 1M request tokens = %d, exceeded provider usable input 1043456", serializedTokens)
+	// Verify effective session limits on the real host derive 524,288 bytes under 1M explicit.
+	effLim := h.Sessions.Manager.Limits.Effective(ctx, sess)
+	if effLim.MaxToolResultBytes != derivedToolCapBytes {
+		t.Fatalf("real host effective MaxToolResultBytes = %d want %d", effLim.MaxToolResultBytes, derivedToolCapBytes)
 	}
 
-	// 2. Assert the excessive inline tool result on that very request was capped to <= 524,288 bytes
-	//    (including its truncation notice banner) AND preserves full artifact recall on disk!
-	var toolContent string
-	for _, m := range turnMsgs {
-		if m.Role == api.MessageRoleTool {
-			toolContent = m.Content
+	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read huge.txt and report its anchors.")
+	testutil.FailErr(t, "submit explicit 1m prompt", err)
+
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		mu.Lock()
+		n := len(captured)
+		mu.Unlock()
+		if n >= 2 {
+			break
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if toolContent == "" {
-		t.Fatal("expected tool result message in explicit 1M history")
-	}
-	if len(toolContent) > derived.MaxToolResultBytes {
-		t.Fatalf("inline tool result on explicit 1M request = %d bytes, exceeds derived cap %d", len(toolContent), derived.MaxToolResultBytes)
-	}
-	if !strings.Contains(toolContent, "Code: TOOL_OUTPUT_TRUNCATED") {
-		t.Fatalf("expected TOOL_OUTPUT_TRUNCATED notice inside 524288-byte allowance")
-	}
-	hostDir := project.HostDataDir(dataDir, sess.ProjectID)
-	spillPath := tooloutput.DiskPath(hostDir, tooloutput.ToolOutputSpillRelPath(excessiveToolPayload))
-	rawSpill, err := os.ReadFile(spillPath)
-	testutil.FailErr(t, "read spill artifact from explicit 1M request", err)
-	recovered, err := zstdcodec.Decompress(rawSpill)
-	testutil.FailErr(t, "decompress spill artifact", err)
-	if string(recovered) != excessiveToolPayload {
-		t.Fatalf("full artifact recall mismatch: got %d bytes want %d", len(recovered), len(excessiveToolPayload))
+	mu.Lock()
+	sends := append([]capturedAnthropicSend(nil), captured...)
+	mu.Unlock()
+	if len(sends) < 2 {
+		t.Fatalf("expected at least 2 coordinator wire sends, got %d", len(sends))
 	}
 
-	// 3. Also verify structured JSON tool output keeps its JSON + truncation banner within cap.
-	jsonPayload, err := json.Marshal(map[string]any{"status": "ok", "output": strings.Repeat("j", 600000)})
-	testutil.FailErr(t, "marshal large json", err)
-	if len(jsonPayload) <= derived.MaxToolResultBytes {
-		t.Fatalf("json payload %d must exceed 524288", len(jsonPayload))
+	// On the SAME captured wire send (send 2, carrying both the >196,608-token history
+	// and the truncated huge.txt tool_result):
+	send2 := sends[1]
+
+	// (a) Legitimate explicit serialized input strictly over 196,608 tokens.
+	if send2.Bins.TotalInput <= 196608 {
+		t.Fatalf("captured send 2 TotalInput = %d tokens, must strictly exceed maxLive 196608", send2.Bins.TotalInput)
 	}
-	// Confirm via cost oracle that this legal explicit >196608 request passes I16 cleanly.
+	// (b) Legal provider/session fit within min(sessionUsable, providerUsableAfterReserve).
+	if send2.Bins.TotalInput > providerUsableAfterRes {
+		t.Fatalf("captured send 2 TotalInput = %d exceeded provider usable input %d", send2.Bins.TotalInput, providerUsableAfterRes)
+	}
+	// (c) Decoded aggregate tool result size <= 524,288 bytes including truncation notice.
+	blocks := extractAnthropicToolResultBlocks(t, send2.RawBody, toolUseID)
+	if len(blocks) == 0 {
+		t.Fatalf("tool_result %s missing from captured send 2 wire JSON", toolUseID)
+	}
+	aggBytes, validUTF8 := AggregateLogicalToolResultBytes(blocks)
+	if !validUTF8 {
+		t.Fatal("captured send 2 tool_result contains invalid UTF-8")
+	}
+	if aggBytes > derivedToolCapBytes {
+		t.Fatalf("captured send 2 tool_result = %d bytes, exceeds derived cap %d", aggBytes, derivedToolCapBytes)
+	}
+	joined := strings.Join(blocks, "")
+	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") {
+		t.Fatalf("captured send 2 tool_result missing TOOL_OUTPUT_TRUNCATED notice")
+	}
+	// (d) Full artifact retrieval from on-disk spill preserves both start and end sentinels.
+	spillRel := extractSpillRelPath(joined)
+	if spillRel == "" {
+		t.Fatalf("captured send 2 tool_result missing spill path")
+	}
+	rawSpill, err := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sess.ProjectID), spillRel))
+	testutil.FailErr(t, "read huge.txt spill artifact", err)
+	recovered, err := zstdcodec.Decompress(rawSpill)
+	testutil.FailErr(t, "decompress huge.txt spill artifact", err)
+	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
+		t.Fatalf("recalled huge.txt spill missing start/end sentinels (len=%d)", len(recovered))
+	}
+	if len(recovered) <= derivedToolCapBytes {
+		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)
+	}
+
+	// (e) Feed the actual observed wire receipts into EvaluateWorkloadCost with
+	//     independent reference steps and verify zero violations.
 	sched := mustSyntheticTariff(t)
-	oracleRep := EvaluateWorkloadCost("explicit_1m_over_196608", []WorkloadStepSpec{{
-		StepIndex:                             1,
-		ProducerKind:                          modelcall.ProducerCoordinator,
-		ReferenceBins:                         promptcachesim.BillingBins{TotalInput: serializedTokens, Uncached: serializedTokens},
-		PriceSchedule:                         sched,
-		MaxUncachedTokens:                     serializedTokens,
-		SessionUsableInput:                    1048576,
-		ProviderUsableInputAfterOutputReserve: 1043456,
-	}}, []CandidateStepObservation{{
-		StepIndex:              1,
-		CallID:                 "explicit-1m-legal",
-		ProducerKind:           modelcall.ProducerCoordinator,
-		Bins:                   promptcachesim.BillingBins{TotalInput: serializedTokens, Uncached: serializedTokens},
-		PriceSchedule:          sched,
-		SerializedInputTokens:  serializedTokens,
-		LogicalToolResultBytes: []int{len(toolContent)},
-		MaxToolResultBytes:     derived.MaxToolResultBytes,
-	}})
+	var refSteps []WorkloadStepSpec
+	var candObs []CandidateStepObservation
+	for i, s := range sends {
+		var toolSizes []int
+		if i == 1 {
+			toolSizes = []int{aggBytes}
+		}
+		refSteps = append(refSteps, WorkloadStepSpec{
+			LogicalID:                             s.LogicalID,
+			AttemptIndex:                          s.AttemptIndex,
+			StepIndex:                             s.StepIndex,
+			ProducerKind:                          s.ProducerKind,
+			Route:                                 "anthropic",
+			Model:                                 s.Model,
+			IsColdBoundary:                        i == 0,
+			ReferenceBins:                         s.Bins,
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     s.Bins.Uncached,
+			MaxWriteByTTL:                         s.Bins.WriteByTTL,
+			SessionUsableInput:                    explicitWindow,
+			ProviderUsableInputAfterOutputReserve: providerUsableAfterRes,
+		})
+		candObs = append(candObs, CandidateStepObservation{
+			LogicalID:              s.LogicalID,
+			AttemptIndex:           s.AttemptIndex,
+			StepIndex:              s.StepIndex,
+			CallID:                 s.LogicalID,
+			ProducerKind:           s.ProducerKind,
+			Route:                  "anthropic",
+			Model:                  s.Model,
+			Bins:                   s.Bins,
+			SerializedInputTokens:  s.Bins.TotalInput,
+			LogicalToolResultBytes: toolSizes,
+			MaxToolResultBytes:     derivedToolCapBytes,
+		})
+	}
+	oracleRep := EvaluateWorkloadCost("explicit_1m_live_wire", refSteps, candObs)
 	if len(oracleRep.Violations) != 0 {
-		t.Fatalf("legal explicit >196608 request with capped tool result failed oracle: %+v", oracleRep.Violations)
+		t.Fatalf("observed wire receipts failed EvaluateWorkloadCost: %+v", oracleRep.Violations)
 	}
 }

@@ -14,9 +14,14 @@ import (
 
 // WorkloadStepSpec defines one independently derived reference step from the
 // work script, allowance manifest, and calibrated cache simulator. Candidate
-// serializers, candidate cause labels, and measured candidate lengths never
-// supply these fields.
+// serializers, candidate cause labels, candidate tariffs, and measured
+// candidate lengths never supply these fields.
 type WorkloadStepSpec struct {
+	// LogicalID + AttemptIndex uniquely identify one physical HTTP attempt
+	// (AttemptIndex defaults to 1 when 0), supporting parallel same-step workers
+	// and out-of-order retry arrivals.
+	LogicalID       string
+	AttemptIndex    int
 	StepIndex       int
 	Checkpoint      string
 	ProducerKind    modelcall.SessionProducerKind
@@ -29,6 +34,7 @@ type WorkloadStepSpec struct {
 	IsColdBoundary  bool
 
 	ReferenceBins promptcachesim.BillingBins
+	// PriceSchedule is the authoritative, independently declared route tariff.
 	PriceSchedule promptcachesim.PriceSchedule
 
 	MaxUncachedTokens int
@@ -51,8 +57,10 @@ type WorkloadStepSpec struct {
 }
 
 // CandidateStepObservation captures one physical attempt observed from the
-// candidate system under test.
+// candidate system under test (from the loopback wire capture).
 type CandidateStepObservation struct {
+	LogicalID    string
+	AttemptIndex int
 	StepIndex    int
 	CallID       string
 	ProducerKind modelcall.SessionProducerKind
@@ -62,9 +70,12 @@ type CandidateStepObservation struct {
 	IsRefresh    bool
 	UnknownUsage bool
 
-	Bins          promptcachesim.BillingBins
-	PriceSchedule promptcachesim.PriceSchedule
-	TierHits      map[string]bool
+	Bins promptcachesim.BillingBins
+	// ReportedSchedule is an optional candidate-claimed tariff inspected solely
+	// to detect tariff-downgrade tampering; candidate cost is ALWAYS computed
+	// from the independently declared reference route schedule.
+	ReportedSchedule *promptcachesim.PriceSchedule
+	TierHits         map[string]bool
 
 	WrittenEligibleContentUnits int
 	GrammarOverheadUnits        int
@@ -152,44 +163,125 @@ func (r WorkloadCostReport) HasViolation(invariant, cause string) bool {
 	return false
 }
 
+type attemptIdentity struct {
+	logicalID    string
+	attemptIndex int
+}
+
+func normalizeAttemptIndex(idx int) int {
+	if idx <= 0 {
+		return 1
+	}
+	return idx
+}
+
+func refIdentity(r WorkloadStepSpec) attemptIdentity {
+	return attemptIdentity{
+		logicalID:    strings.TrimSpace(r.LogicalID),
+		attemptIndex: normalizeAttemptIndex(r.AttemptIndex),
+	}
+}
+
+func candIdentity(c CandidateStepObservation) attemptIdentity {
+	id := strings.TrimSpace(c.LogicalID)
+	if id == "" {
+		id = strings.TrimSpace(c.CallID)
+	}
+	return attemptIdentity{
+		logicalID:    id,
+		attemptIndex: normalizeAttemptIndex(c.AttemptIndex),
+	}
+}
+
 // EvaluateWorkloadCost compares candidate observations against an independently
-// constructed reference stream, collecting every independent violation without
-// short-circuiting so overlapping causes are all located and reported.
+// constructed reference stream matched strictly by stable logical identity and
+// physical attempt number. Candidate costs are ALWAYS priced from the
+// independently declared reference route schedule, never from candidate tariffs.
 func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate []CandidateStepObservation) WorkloadCostReport {
 	report := WorkloadCostReport{CellID: cellID}
 
-	type stepKey struct {
-		step     int
-		producer modelcall.SessionProducerKind
-		isRetry  bool
-	}
-	refQueues := make(map[stepKey][]int, len(reference))
+	refByID := make(map[attemptIdentity]int, len(reference))
+	routeTariffs := make(map[string]promptcachesim.PriceSchedule)
 	for idx, ref := range reference {
-		k := stepKey{step: ref.StepIndex, producer: ref.ProducerKind, isRetry: ref.IsRetry}
-		refQueues[k] = append(refQueues[k], idx)
+		id := refIdentity(ref)
+		if id.logicalID == "" {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "missing_logical_identity",
+				StepIndex:    ref.StepIndex,
+				ProducerKind: ref.ProducerKind,
+				Units:        "empty",
+				Allowance:    "non_empty_logical_id",
+				Detail:       fmt.Sprintf("reference step %d (%s) missing LogicalID", ref.StepIndex, ref.ProducerKind),
+			})
+			continue
+		}
+		if _, dup := refByID[id]; dup {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "duplicate_attempt_identity",
+				StepIndex:    ref.StepIndex,
+				ProducerKind: ref.ProducerKind,
+				Units:        fmt.Sprintf("%s#%d", id.logicalID, id.attemptIndex),
+				Allowance:    "unique_attempt_identity",
+				Detail:       fmt.Sprintf("duplicate reference attempt identity (%s, attempt %d)", id.logicalID, id.attemptIndex),
+			})
+			continue
+		}
+		refByID[id] = idx
+		if ref.Route != "" && !ref.PriceSchedule.Unpriced {
+			if _, exists := routeTariffs[ref.Route]; !exists {
+				routeTariffs[ref.Route] = ref.PriceSchedule
+			}
+		}
 	}
 
-	matchedRef := make([]bool, len(reference))
 	matchedCandByRef := make([]*CandidateStepObservation, len(reference))
+	seenCandIDs := make(map[attemptIdentity]bool, len(candidate))
 	var extraCands []CandidateStepObservation
 
 	for i := range candidate {
 		cand := &candidate[i]
-		k := stepKey{step: cand.StepIndex, producer: cand.ProducerKind, isRetry: cand.IsRetry}
-		q := refQueues[k]
-		if len(q) == 0 {
+		id := candIdentity(*cand)
+		if id.logicalID == "" {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "missing_logical_identity",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        "empty",
+				Allowance:    "non_empty_logical_id",
+				Detail:       fmt.Sprintf("candidate observation at step %d (%s) missing LogicalID/CallID", cand.StepIndex, cand.ProducerKind),
+			})
 			extraCands = append(extraCands, *cand)
 			continue
 		}
-		refIdx := q[0]
-		refQueues[k] = q[1:]
-		matchedRef[refIdx] = true
+		if seenCandIDs[id] {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "duplicate_attempt_identity",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        fmt.Sprintf("%s#%d", id.logicalID, id.attemptIndex),
+				Allowance:    "unique_attempt_identity",
+				Detail:       fmt.Sprintf("duplicate candidate attempt identity (%s, attempt %d)", id.logicalID, id.attemptIndex),
+			})
+			extraCands = append(extraCands, *cand)
+			continue
+		}
+		seenCandIDs[id] = true
+
+		refIdx, ok := refByID[id]
+		if !ok {
+			extraCands = append(extraCands, *cand)
+			continue
+		}
 		matchedCandByRef[refIdx] = cand
 	}
 
 	var refCostReports []promptcachesim.CostReport
 	var candCostReports []promptcachesim.CostReport
-	multiRouteUSD := usesMultiRoutePricing(reference, candidate)
+	multiRouteUSD := usesMultiRoutePricing(reference)
 
 	for idx, ref := range reference {
 		refCost, err := promptcachesim.ComputeCost(ref.ReferenceBins, ref.PriceSchedule)
@@ -208,16 +300,57 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 
 		cand := matchedCandByRef[idx]
 		if cand == nil {
+			id := refIdentity(ref)
 			report.Violations = append(report.Violations, AccountingViolation{
 				Invariant:    "I18",
 				Cause:        "missing_expected_call",
 				StepIndex:    ref.StepIndex,
 				ProducerKind: ref.ProducerKind,
 				Units:        "0",
-				Allowance:    "1",
-				Detail:       fmt.Sprintf("scripted %s call at step %d was not observed", ref.ProducerKind, ref.StepIndex),
+				Allowance:    fmt.Sprintf("%s#%d", id.logicalID, id.attemptIndex),
+				Detail:       fmt.Sprintf("scripted %s call (%s attempt %d) at step %d was not observed", ref.ProducerKind, id.logicalID, id.attemptIndex, ref.StepIndex),
 			})
 			continue
+		}
+
+		// Verify producer, route, and model integrity on the matched identity.
+		if ref.ProducerKind != "" && cand.ProducerKind != ref.ProducerKind {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "producer_mismatch",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        string(cand.ProducerKind),
+				Allowance:    string(ref.ProducerKind),
+				Detail:       fmt.Sprintf("logical %q attempt %d changed producer from %s to %s", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), ref.ProducerKind, cand.ProducerKind),
+			})
+		}
+		if ref.Route != "" && cand.Route != ref.Route {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "route_substitution",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        cand.Route,
+				Allowance:    ref.Route,
+				Detail:       fmt.Sprintf("logical %q attempt %d substituted route %q for declared %q", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), cand.Route, ref.Route),
+			})
+		}
+		if ref.Model != "" && cand.Model != "" && cand.Model != ref.Model {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "route_substitution",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        cand.Model,
+				Allowance:    ref.Model,
+				Detail:       fmt.Sprintf("logical %q attempt %d substituted model %q for declared %q", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), cand.Model, ref.Model),
+			})
+		}
+
+		// Reject any cheaper candidate-claimed tariff even when bins are identical.
+		if cand.ReportedSchedule != nil {
+			checkCandidateTariffTampering(&report, ref, *cand)
 		}
 
 		if cand.UnknownUsage {
@@ -233,7 +366,9 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 			})
 		}
 
-		candCost, err := promptcachesim.ComputeCost(cand.Bins, cand.PriceSchedule)
+		// ALWAYS price candidate bins using the independently declared reference
+		// route schedule — never cand.ReportedSchedule.
+		candCost, err := promptcachesim.ComputeCost(cand.Bins, ref.PriceSchedule)
 		if err != nil {
 			report.Violations = append(report.Violations, AccountingViolation{
 				Invariant:    "I10",
@@ -368,15 +503,21 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 	}
 
 	// Any extra/unclassified candidate call fails I18 by its own accounting check
-	// and is still charged into candidate total spend.
+	// and is priced strictly from the independently declared route tariff.
+	defaultSched := firstPricedSchedule(reference)
 	for _, extra := range extraCands {
-		extraCost, err := promptcachesim.ComputeCost(extra.Bins, extra.PriceSchedule)
+		extraSched := defaultSched
+		if s, ok := routeTariffs[extra.Route]; ok {
+			extraSched = s
+		}
+		extraCost, err := promptcachesim.ComputeCost(extra.Bins, extraSched)
 		if err == nil {
 			candCostReports = append(candCostReports, extraCost)
 		}
 		if extra.UnknownUsage {
 			report.UncertainAttempts = append(report.UncertainAttempts, extra)
 		}
+		id := candIdentity(extra)
 		report.Violations = append(report.Violations, AccountingViolation{
 			Invariant:    "I18",
 			Cause:        "extra_auxiliary_call",
@@ -384,7 +525,7 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 			ProducerKind: extra.ProducerKind,
 			Units:        fmt.Sprintf("%d", extra.Bins.TotalInput),
 			Allowance:    "0",
-			Detail:       fmt.Sprintf("unnecessary/undeclared %s call %q at step %d (cost=%s)", extra.ProducerKind, extra.CallID, extra.StepIndex, formatCostValue(extraCost, multiRouteUSD)),
+			Detail:       fmt.Sprintf("unnecessary/undeclared %s call (%s#%d) at step %d (cost=%s)", extra.ProducerKind, id.logicalID, id.attemptIndex, extra.StepIndex, formatCostValue(extraCost, multiRouteUSD)),
 		})
 	}
 
@@ -421,6 +562,76 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 	}
 
 	return report
+}
+
+// checkCandidateTariffTampering rejects any candidate-claimed PriceSchedule that
+// underprices relative to the independently declared reference route schedule.
+func checkCandidateTariffTampering(report *WorkloadCostReport, ref WorkloadStepSpec, cand CandidateStepObservation) {
+	claimed := *cand.ReportedSchedule
+	auth := ref.PriceSchedule
+	if auth.Unpriced {
+		return
+	}
+	if claimed.Unpriced {
+		report.Violations = append(report.Violations, AccountingViolation{
+			Invariant:    "I10",
+			Cause:        "tariff_downgrade_rejected",
+			StepIndex:    cand.StepIndex,
+			ProducerKind: cand.ProducerKind,
+			Units:        "unpriced",
+			Allowance:    auth.Name,
+			Detail:       fmt.Sprintf("candidate claimed unpriced tariff for priced route %q", ref.Route),
+		})
+		return
+	}
+	if auth.BaseInputPer1K != nil && (claimed.BaseInputPer1K == nil || claimed.BaseInputPer1K.Cmp(auth.BaseInputPer1K) < 0) {
+		report.Violations = append(report.Violations, AccountingViolation{
+			Invariant:    "I10",
+			Cause:        "tariff_downgrade_rejected",
+			StepIndex:    cand.StepIndex,
+			ProducerKind: cand.ProducerKind,
+			Units:        fmt.Sprintf("%v", claimed.BaseInputPer1K),
+			Allowance:    auth.BaseInputPer1K.RatString(),
+			Detail:       "candidate claimed cheaper base_input_per_1k than declared route tariff",
+		})
+	}
+	if auth.ReadMultiplier != nil && (claimed.ReadMultiplier == nil || claimed.ReadMultiplier.Cmp(auth.ReadMultiplier) < 0) {
+		report.Violations = append(report.Violations, AccountingViolation{
+			Invariant:    "I10",
+			Cause:        "tariff_downgrade_rejected",
+			StepIndex:    cand.StepIndex,
+			ProducerKind: cand.ProducerKind,
+			Units:        fmt.Sprintf("%v", claimed.ReadMultiplier),
+			Allowance:    auth.ReadMultiplier.RatString(),
+			Detail:       "candidate claimed cheaper cache read multiplier than declared route tariff",
+		})
+	}
+	for ttl, authMult := range auth.WriteMultipliers {
+		if authMult == nil {
+			continue
+		}
+		claimedMult := claimed.WriteMultipliers[ttl]
+		if claimedMult == nil || claimedMult.Cmp(authMult) < 0 {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I10",
+				Cause:        "tariff_downgrade_rejected",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        fmt.Sprintf("%v@%s", claimedMult, ttl),
+				Allowance:    fmt.Sprintf("%s@%s", authMult.RatString(), ttl),
+				Detail:       fmt.Sprintf("candidate claimed cheaper %s write multiplier than declared route tariff", ttl),
+			})
+		}
+	}
+}
+
+func firstPricedSchedule(ref []WorkloadStepSpec) promptcachesim.PriceSchedule {
+	for _, r := range ref {
+		if !r.PriceSchedule.Unpriced {
+			return r.PriceSchedule
+		}
+	}
+	return promptcachesim.UnpricedSchedule("no_declared_route_tariff")
 }
 
 func checkWriteTTLs(report *WorkloadCostReport, ref WorkloadStepSpec, cand CandidateStepObservation) {
@@ -608,25 +819,17 @@ func AggregateLogicalToolResultBytes(blocks []string) (totalBytes int, validUTF8
 	return totalBytes, validUTF8
 }
 
-func usesMultiRoutePricing(ref []WorkloadStepSpec, cand []CandidateStepObservation) bool {
+func usesMultiRoutePricing(ref []WorkloadStepSpec) bool {
 	var first *big.Rat
-	check := func(s promptcachesim.PriceSchedule) bool {
-		if s.BaseInputPer1K == nil {
-			return false
+	for _, r := range ref {
+		if r.PriceSchedule.BaseInputPer1K == nil {
+			continue
 		}
 		if first == nil {
-			first = s.BaseInputPer1K
-			return false
+			first = r.PriceSchedule.BaseInputPer1K
+			continue
 		}
-		return first.Cmp(s.BaseInputPer1K) != 0
-	}
-	for _, r := range ref {
-		if check(r.PriceSchedule) {
-			return true
-		}
-	}
-	for _, c := range cand {
-		if check(c.PriceSchedule) {
+		if first.Cmp(r.PriceSchedule.BaseInputPer1K) != 0 {
 			return true
 		}
 	}
