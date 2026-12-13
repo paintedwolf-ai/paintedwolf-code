@@ -102,11 +102,10 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 		}
 		if anchor > floor && anchor <= protected && anchor-pick <= maxOvershoot {
 			anchorStart := min(completeExchangeStart(rows, anchor), protected)
-			// Only snap below pick when the feasible reserve spans a full grid
-			// step; otherwise require the aligned anchor to preserve the full
-			// policy reserve (anchorStart >= pickStart).
-			preservesReserve := anchorStart >= pickStart || reserveSpan >= PrefixGridRowStep
-			if preservesReserve && (anchorStart < protected || pickStart == protected) {
+			// Require the aligned grid suffix to preserve the full feasible
+			// policy reserve across every dimension (anchorStart >= pickStart),
+			// without collapsing a constrained window to protected unless pickStart already does.
+			if anchorStart >= pickStart && (anchorStart < protected || pickStart == protected) {
 				return anchorStart
 			}
 		}

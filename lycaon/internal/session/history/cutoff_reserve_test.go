@@ -75,25 +75,29 @@ func TestGridBenchmarkReserveQualifiedAdvances(t *testing.T) {
 			exchBytes += estimateSingleMessageBytes(m)
 		}
 		// Precompute budgets so each limiting dimension can free >= 32 rows +
-		// alignment slack while preserving the protected exchange.
-		// For 128-row equivalent window: reserve is 32 rows (rows), >= 1/4 for bytes/tokens
-		// when sized to 128 rows = 32*4 -> 1/4 = 32 rows!
-		const windowRows = 128
+		// alignment slack (r-1 rows) while preserving the protected exchange.
+		const windowRows = 160
 		exchangesInWindow := windowRows / r
-		// Verify precomputed reserve frees at least 32 rows in every dimension:
+		alignSlackRows := r - 1
+		minFreedRows := PrefixGridRowStep + alignSlackRows
 		rowBudget := windowRows
 		tokenBudget := exchangesInWindow * exchTokens
 		byteBudget := exchangesInWindow * exchBytes
 		rowAlloc := workingSetAllocation{rows: rowBudget, tokens: tokenBudget, bytes: byteBudget}
-		if rowBudget-rowAlloc.lessReserve().rows < PrefixGridRowStep {
-			t.Fatalf("precomputed row reserve < %d", PrefixGridRowStep)
+		freedRows := rowBudget - rowAlloc.lessReserve().rows
+		if freedRows < minFreedRows {
+			t.Fatalf("precomputed freed rows = %d < %d (32 + align slack %d)", freedRows, minFreedRows, alignSlackRows)
 		}
-		if (tokenBudget-fitReserve(tokenBudget))/exchTokens*r > windowRows-PrefixGridRowStep {
-			t.Fatalf("precomputed token reserve cannot free %d rows", PrefixGridRowStep)
+		freedTokens := tokenBudget - rowAlloc.lessReserve().tokens
+		minFreedTokens := (minFreedRows / r) * exchTokens
+		if freedTokens < minFreedTokens {
+			t.Fatalf("precomputed freed tokens = %d < %d", freedTokens, minFreedTokens)
 		}
 		byteAlloc := workingSetAllocation{rows: 1 << 20, tokens: 1 << 30, bytes: byteBudget}
-		if (byteBudget-byteAlloc.lessReserve().bytes)/exchBytes < PrefixGridRowStep/r {
-			t.Fatalf("precomputed byte reserve cannot free %d rows", PrefixGridRowStep)
+		freedBytes := byteBudget - byteAlloc.lessReserve().bytes
+		minFreedBytes := (minFreedRows / r) * exchBytes
+		if freedBytes < minFreedBytes {
+			t.Fatalf("precomputed freed bytes = %d < %d", freedBytes, minFreedBytes)
 		}
 
 		cases := []struct {
@@ -208,6 +212,32 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		}
 		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 4 {
 			t.Fatalf("kept = %d rows, want exact 4", kept)
+		}
+	})
+
+	t.Run("grid anchor never erases feasible 32-row reserve on gapped 1..34 and 37..68", func(t *testing.T) {
+		// Exact gapped counterexample: 2-row pairs at ordinals 1..34 (34 rows) and
+		// 37..68 (32 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
+		// tokens/bytes. Floor=2, pick=34 (ord 37, keeping 32 rows). Grid ord 32 at
+		// index 31 aligns to ord 33 (keeping 34 rows) and would violate the feasible
+		// 32-row reserve; must NOT be chosen.
+		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		for ord := int64(1); ord <= 33; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		for ord := int64(37); ord <= 67; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		boundary := selectWorkingSetBoundary(rows, alloc, 1)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+			t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 37 {
+			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would keep 34 rows and violate 32-row reserve)", boundary.startOrd)
+		}
+		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 32 {
+			t.Fatalf("kept = %d rows, want exact 32", kept)
 		}
 	})
 
