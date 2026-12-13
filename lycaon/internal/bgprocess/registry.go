@@ -108,7 +108,7 @@ type Output struct {
 	watchOutput     func(ctx context.Context, sessionID, handle string)
 	liveSink        LiveOutputSink
 	liveBudgetMu    sync.Mutex
-	liveBudget      map[string]map[string]int64
+	liveBudget      map[string]map[string]*handleLiveBudget
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.

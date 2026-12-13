@@ -117,9 +117,10 @@ type liveOutputState struct {
 
 	pubMu      sync.Mutex
 	generation uint64
-	// testBeforeWriteHook is an optional package-internal hook used by tests to
-	// synchronize deterministic mid-publication disposal and concurrency checks.
+	// Package-internal test hooks for deterministic synchronization without sleeps.
 	testBeforeWriteHook func()
+	testOnStopWaitHook  func()
+	testWriteFileHook   func(leaf string) error
 }
 
 func (s *liveOutputState) stop() {
@@ -134,6 +135,9 @@ func (s *liveOutputState) stop() {
 	}
 	s.dirty = false
 	s.timerMu.Unlock()
+	if hook := s.testOnStopWaitHook; hook != nil {
+		hook()
+	}
 	// Drain any in-flight publishLiveOutput outside jobs.mu so no rename or
 	// budget accounting can outlive disposal.
 	s.pubMu.Lock()
@@ -180,51 +184,109 @@ func (r *Output) releaseLiveBudget(sessionID, handle string) {
 	}
 }
 
-// reserveLiveBudget atomically reserves up to desired bytes for handle within
-// maxSessionBytes across all competing handles in sessionID before any file
-// write begins. It returns the granted budget and the handle's prior charge.
-func (r *Output) reserveLiveBudget(sessionID, handle string, desired, maxSessionBytes int64) (granted, prev int64) {
+// handleLiveBudget tracks exact on-disk sizes per leaf plus peak pending bytes
+// reserved during an in-flight replacement. Shrinks are never released before
+// rename commits, and mixed-generation failures retain exact per-leaf charges.
+type handleLiveBudget struct {
+	leaves  map[string]int64
+	pending int64
+}
+
+func (h *handleLiveBudget) leavesTotal() int64 {
+	if h == nil {
+		return 0
+	}
+	var sum int64
+	for _, n := range h.leaves {
+		sum += n
+	}
+	return sum
+}
+
+func (h *handleLiveBudget) total() int64 {
+	if h == nil {
+		return 0
+	}
+	return h.leavesTotal() + h.pending
+}
+
+// reserveLiveBudget atomically reserves peak replacement bytes for handle
+// within maxSessionBytes across all competing handles in sessionID. It clips
+// files in place if the peak mixed-generation size would exceed the remaining
+// session allowance, and never releases shrunk bytes until after rename commits.
+func (r *Output) reserveLiveBudget(sessionID, handle string, files []LiveEndedFile, maxSessionBytes int64) (capped bool) {
 	r.liveBudgetMu.Lock()
 	defer r.liveBudgetMu.Unlock()
 	if r.liveBudget == nil {
-		r.liveBudget = make(map[string]map[string]int64)
+		r.liveBudget = make(map[string]map[string]*handleLiveBudget)
 	}
 	if r.liveBudget[sessionID] == nil {
-		r.liveBudget[sessionID] = make(map[string]int64)
+		r.liveBudget[sessionID] = make(map[string]*handleLiveBudget)
 	}
-	prev = r.liveBudget[sessionID][handle]
-	if maxSessionBytes <= 0 {
-		r.liveBudget[sessionID][handle] = desired
-		return desired, prev
+	hb := r.liveBudget[sessionID][handle]
+	if hb == nil {
+		hb = &handleLiveBudget{leaves: make(map[string]int64)}
+		r.liveBudget[sessionID][handle] = hb
 	}
-	var otherUsed int64
-	for h, n := range r.liveBudget[sessionID] {
-		if h != handle {
-			otherUsed += n
+
+	if maxSessionBytes > 0 {
+		var otherUsed int64
+		for h, entry := range r.liveBudget[sessionID] {
+			if h != handle {
+				otherUsed += entry.total()
+			}
+		}
+		avail := maxSessionBytes - otherUsed
+		if avail < 0 {
+			avail = 0
+		}
+		if peakBytes(hb.leaves, files) > avail {
+			capped = true
+			clipDataFilesToPeakBudget(hb.leaves, files, avail)
 		}
 	}
-	avail := maxSessionBytes - otherUsed
-	if avail < 0 {
-		avail = 0
+
+	oldTotal := hb.leavesTotal()
+	peak := peakBytes(hb.leaves, files)
+	if peak > oldTotal {
+		hb.pending = peak - oldTotal
+	} else {
+		hb.pending = 0
 	}
-	granted = desired
-	if granted > avail {
-		granted = avail
-	}
-	r.liveBudget[sessionID][handle] = granted
-	return granted, prev
+	return capped
 }
 
-func (r *Output) adjustLiveBudget(sessionID, handle string, actual int64) {
+func (r *Output) recordLeafWritten(sessionID, handle, leaf string, size int64) {
 	r.liveBudgetMu.Lock()
 	defer r.liveBudgetMu.Unlock()
 	if r.liveBudget == nil || r.liveBudget[sessionID] == nil {
 		return
 	}
-	if _, exists := r.liveBudget[sessionID][handle]; !exists {
+	hb := r.liveBudget[sessionID][handle]
+	if hb == nil {
 		return
 	}
-	r.liveBudget[sessionID][handle] = actual
+	oldSize := hb.leaves[leaf]
+	hb.leaves[leaf] = size
+	if size > oldSize {
+		delta := size - oldSize
+		if hb.pending >= delta {
+			hb.pending -= delta
+		} else {
+			hb.pending = 0
+		}
+	}
+}
+
+func (r *Output) finishLiveBudgetReservation(sessionID, handle string) {
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	if r.liveBudget == nil || r.liveBudget[sessionID] == nil {
+		return
+	}
+	if hb := r.liveBudget[sessionID][handle]; hb != nil {
+		hb.pending = 0
+	}
 }
 
 // sessionLiveBudgetTotal returns the current aggregate charged bytes for sessionID.
@@ -232,10 +294,63 @@ func (r *Output) sessionLiveBudgetTotal(sessionID string) int64 {
 	r.liveBudgetMu.Lock()
 	defer r.liveBudgetMu.Unlock()
 	var total int64
-	for _, n := range r.liveBudget[sessionID] {
-		total += n
+	for _, entry := range r.liveBudget[sessionID] {
+		total += entry.total()
 	}
 	return total
+}
+
+func peakBytes(oldLeaves map[string]int64, files []LiveEndedFile) int64 {
+	seen := make(map[string]bool, len(files))
+	var peak int64
+	for _, f := range files {
+		seen[f.Leaf] = true
+		peak += max(oldLeaves[f.Leaf], int64(len(f.Content)))
+	}
+	for leaf, sz := range oldLeaves {
+		if !seen[leaf] {
+			peak += sz
+		}
+	}
+	return peak
+}
+
+func clipDataFilesToPeakBudget(oldLeaves map[string]int64, files []LiveEndedFile, avail int64) {
+	// Sum of old leaf sizes that cannot be reduced below oldLeaves[leaf] during
+	// mixed-generation replacement; remaining headroom is distributed across
+	// growing leaves. If even oldLeaves exceed avail, clip new content to 0 so
+	// replacement shrinks disk usage as much as possible.
+	var oldSum int64
+	for _, f := range files {
+		oldSum += oldLeaves[f.Leaf]
+	}
+	headroom := avail - oldSum
+	if headroom <= 0 {
+		clipDataFilesToBudget(files, avail)
+		return
+	}
+	var growIndices []int
+	var totalGrow int64
+	for i, f := range files {
+		if int64(len(f.Content)) > oldLeaves[f.Leaf] {
+			growIndices = append(growIndices, i)
+			totalGrow += int64(len(f.Content)) - oldLeaves[f.Leaf]
+		}
+	}
+	if totalGrow <= headroom || len(growIndices) == 0 {
+		return
+	}
+	shareGrow := headroom / int64(len(growIndices))
+	for _, idx := range growIndices {
+		limit := int(oldLeaves[files[idx].Leaf] + shareGrow)
+		if files[idx].Leaf == "network.jsonl" {
+			files[idx].Content = cutTailJSONL(files[idx].Content, limit)
+		} else {
+			files[idx].Content = []byte(CutTail(string(files[idx].Content), limit))
+		}
+		files[idx].SHA256 = sha256Hex(files[idx].Content)
+		files[idx].Complete = false
+	}
 }
 
 // OutputPathForHandle returns the stable @output/jobs/<host-id>/ or
@@ -449,19 +564,12 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		)
 	}
 
-	// Atomically reserve aggregate session byte budget BEFORE writing any file
-	// so competing handles cannot concurrently overcommit MaxSessionBytes.
-	var desiredBytes int64
-	for _, f := range dataFiles {
-		desiredBytes += int64(len(f.Content))
-	}
-	maxBytes := sink.MaxSessionBytes()
-	granted, prevBudget := r.reserveLiveBudget(proc.SessionID, proc.Handle, desiredBytes, maxBytes)
-	capped := false
-	if maxBytes > 0 && desiredBytes > granted {
-		capped = true
-		clipDataFilesToBudget(dataFiles, granted)
-	}
+	// Atomically reserve peak aggregate session byte budget BEFORE writing any
+	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
+	// shrinks are not released until rename commits, and partial failures retain
+	// exact per-leaf disk charges.
+	capped := r.reserveLiveBudget(proc.SessionID, proc.Handle, dataFiles, sink.MaxSessionBytes())
+	defer r.finishLiveBudgetReservation(proc.SessionID, proc.Handle)
 
 	if hook := st.testBeforeWriteHook; hook != nil {
 		hook()
@@ -474,18 +582,24 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	st.generation++
 	gen := st.generation
 
-	// 1. Atomically replace each data file first; track written bytes so partial
-	// failures remain charged to the session budget.
+	// 1. Atomically replace each data file first; update per-leaf budget charge
+	// immediately after each rename so partial failures stay accurately charged.
 	fileMetas := make(map[string]LiveOutputFileMeta, len(dataFiles))
-	var writtenBytes int64
 	for _, f := range dataFiles {
 		if st.closed.Load() {
 			r.releaseLiveBudget(proc.SessionID, proc.Handle)
 			return nil
 		}
+		if hook := st.testWriteFileHook; hook != nil {
+			if err := hook(f.Leaf); err != nil {
+				if finalize {
+					r.publishFallbackEndedStatus(outputDir, subdir, kindName, proc, gen, hasExit, exitCode, reason, fileMetas)
+				}
+				return fmt.Errorf("publish live %s: %w", f.Leaf, err)
+			}
+		}
 		liveFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: f.Leaf}
 		if err := scratch.PublishLiveOutputFile(outputDir, liveFile, bytes.NewReader(f.Content)); err != nil {
-			r.adjustLiveBudget(proc.SessionID, proc.Handle, max(prevBudget, writtenBytes))
 			if finalize {
 				// Best-effort ended status with bounded safe diagnostic so a stale
 				// "live" status is not stranded when status.json itself is writable.
@@ -493,7 +607,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			}
 			return fmt.Errorf("publish live %s: %w", f.Leaf, err)
 		}
-		writtenBytes += int64(len(f.Content))
+		r.recordLeafWritten(proc.SessionID, proc.Handle, f.Leaf, int64(len(f.Content)))
 		rel, _ := liveFile.Path()
 		fileMetas[f.Leaf] = LiveOutputFileMeta{
 			Path:       "@output/" + rel,
@@ -502,7 +616,6 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			Generation: gen,
 		}
 	}
-	r.adjustLiveBudget(proc.SessionID, proc.Handle, writtenBytes)
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
 	stateStr := "live"

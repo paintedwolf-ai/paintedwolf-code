@@ -651,9 +651,13 @@ func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	stopWaiting := make(chan struct{})
 	proc.liveOut.testBeforeWriteHook = func() {
 		close(entered)
 		<-release
+	}
+	proc.liveOut.testOnStopWaitHook = func() {
+		close(stopWaiting)
 	}
 
 	pubDone := make(chan struct{})
@@ -670,11 +674,12 @@ func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
 		reg.jobs.remove("sess-disp", proc.Handle)
 	}()
 
-	// Give remove a moment to reach stop() and verify it blocks until pubMu drains.
+	// Wait deterministically until remove has entered stop() and is about to block on pubMu.
+	<-stopWaiting
 	select {
 	case <-removeDone:
 		t.Fatal("remove returned before in-flight publish drained pubMu")
-	case <-time.After(20 * time.Millisecond):
+	default:
 	}
 
 	close(release)
@@ -686,5 +691,130 @@ func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
 	}
 	if got := reg.Output.sessionLiveBudgetTotal("sess-disp"); got != 0 {
 		t.Fatalf("expected zero session live budget after mid-publication disposal, got %d", got)
+	}
+}
+
+func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-dispose": outDir}, maxBytes: 1024}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	done := make(chan struct{})
+	close(done) // proc.done already closed; DisposeSession must still drain in-flight pubMu!
+	proc := &Process{
+		Handle:              "job-sess-disp",
+		SessionID:           "sess-dispose",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: done},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024)},
+	}
+	reg.jobs.mu.Lock()
+	reg.jobs.sessions["sess-dispose"] = map[string]*Process{proc.Handle: proc}
+	reg.jobs.mu.Unlock()
+	proc.buffer.Append("stdout", []byte("in-flight during DisposeSession"))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	stopWaiting := make(chan struct{})
+	proc.liveOut.testBeforeWriteHook = func() {
+		close(entered)
+		<-release
+	}
+	proc.liveOut.testOnStopWaitHook = func() {
+		close(stopWaiting)
+	}
+
+	pubDone := make(chan struct{})
+	go func() {
+		defer close(pubDone)
+		_ = reg.Output.publishLiveOutput(ctx, proc, false)
+	}()
+	<-entered
+
+	disposeDone := make(chan struct{})
+	go func() {
+		defer close(disposeDone)
+		reg.Lifecycle.DisposeSession("sess-dispose")
+	}()
+
+	<-stopWaiting
+	select {
+	case <-disposeDone:
+		t.Fatal("DisposeSession returned before in-flight publish drained pubMu")
+	default:
+	}
+
+	close(release)
+	<-pubDone
+	<-disposeDone
+
+	if got := reg.Output.sessionLiveBudgetTotal("sess-dispose"); got != 0 {
+		t.Fatalf("expected zero session live budget after DisposeSession, got %d", got)
+	}
+}
+
+func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	const sessionCap int64 = 180
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-mix": outDir}, maxBytes: sessionCap}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	proc1 := &Process{
+		Handle:              "job-mix-1",
+		SessionID:           "sess-mix",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+	proc2 := &Process{
+		Handle:              "job-mix-2",
+		SessionID:           "sess-mix",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+
+	// Gen 1 on proc1: output.txt = 20 bytes, network.jsonl = 0 bytes.
+	proc1.buffer.Append("stdout", []byte(strings.Repeat("a", 20)))
+	testutil.FailErr(t, "gen1 proc1", reg.Output.publishLiveOutput(ctx, proc1, false))
+
+	// Gen 2 on proc1: output.txt grows to 100 bytes (succeeds), then network.jsonl write fails.
+	proc1.buffer.Append("stdout", []byte(strings.Repeat("b", 80)))
+	proc1.liveOut.testWriteFileHook = func(leaf string) error {
+		if leaf == "network.jsonl" {
+			return errors.New("injected second-file failure")
+		}
+		return nil
+	}
+	if err := reg.Output.publishLiveOutput(ctx, proc1, false); err == nil {
+		t.Fatal("expected error from injected network.jsonl failure")
+	}
+	proc1.liveOut.testWriteFileHook = nil
+
+	// Verify proc1's newly written 100-byte output.txt is STILL accurately charged!
+	if got := reg.Output.sessionLiveBudgetTotal("sess-mix"); got != 100 {
+		t.Fatalf("expected 100 bytes charged after failed second file, got %d", got)
+	}
+
+	// Now competing proc2 wants 120 bytes; only 80 bytes remain under the 180-byte cap.
+	proc2.buffer.Append("stdout", []byte(strings.Repeat("c", 120)))
+	testutil.FailErr(t, "publish proc2", reg.Output.publishLiveOutput(ctx, proc2, false))
+
+	// Verify ACTUAL on-disk sizes across both handles respect sessionCap.
+	p1Info, err := os.Stat(filepath.Join(outDir, "jobs", proc1.Handle, "output.txt"))
+	testutil.FailErr(t, "stat proc1 output.txt", err)
+	p2Info, err := os.Stat(filepath.Join(outDir, "jobs", proc2.Handle, "output.txt"))
+	testutil.FailErr(t, "stat proc2 output.txt", err)
+	if p1Info.Size()+p2Info.Size() > sessionCap {
+		t.Fatalf("actual on-disk bytes exceeded sessionCap: %d + %d > %d", p1Info.Size(), p2Info.Size(), sessionCap)
 	}
 }
