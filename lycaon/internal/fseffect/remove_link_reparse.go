@@ -11,10 +11,10 @@ const (
 	windowsReparseTagMountPoint uint32 = 0xA0000003
 	windowsSymlinkFlagRelative  uint32 = 0x00000001
 
-	windowsReparseHeaderBytes     = 8
-	windowsSymlinkBodyBytes       = 12
-	windowsMountPointBodyBytes    = 8
-	windowsMaxReparseBufferBytes  = 16 * 1024
+	windowsReparseHeaderBytes    = 8
+	windowsSymlinkBodyBytes      = 12
+	windowsMountPointBodyBytes   = 8
+	windowsMaxReparseBufferBytes = 16 * 1024
 )
 
 // parseWindowsReparseTarget extracts the kernel-resolved target path from a
