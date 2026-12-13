@@ -191,15 +191,15 @@ func gitReviewComparisonSide(ctx context.Context, req sourceGitReviewRequest, oi
 
 func gitReviewObjectSide(ctx context.Context, req sourceGitReviewRequest, oid, mode string) sourceledger.ComparisonSide {
 	if mode == "160000" {
-		return sourceledger.ComparisonSide{State: "content", Availability: sourceledger.ContentUnavailable, Reason: "gitlink"}
+		return sourceledger.ComparisonSide{State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityUnavailable, Reason: "gitlink"}
 	}
 	if oid != "" {
 		size, err := req.mgr.BlobSize(ctx, req.rootAbs, oid)
 		if err != nil {
-			return sourceledger.ComparisonSide{State: "content", Availability: sourceledger.ContentUnavailable, Reason: "content_unavailable"}
+			return sourceledger.ComparisonSide{State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityUnavailable, Reason: "content_unavailable"}
 		}
 		if size > sourceblob.MaxRevisionContentBytes {
-			return sourceledger.ComparisonSide{State: "content", SizeBytes: size, Availability: sourceledger.ContentNotCaptured, Reason: "content_too_large"}
+			return sourceledger.ComparisonSide{State: wire.SourceVersionStateContent, SizeBytes: size, Availability: wire.SourceContentAvailabilityNotCaptured, Reason: "content_too_large"}
 		}
 	}
 	return gitBlobComparisonSide(ctx, req.mgr, req.rootAbs, oid)

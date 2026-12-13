@@ -123,10 +123,10 @@ func (s *History) seenRows(ctx context.Context, projectID string, roots map[stri
 // which no editor presents.
 func (s *History) seenFile(ctx context.Context, projectID string, row seenRow, withoutUserEdits bool) (SeenFile, bool, error) {
 	file := SeenFile{FileID: row.fileID, RootID: row.rootID, Path: row.path, ThroughOrdinal: row.through}
-	switch row.state {
-	case "content", "link":
+	switch api.SourceVersionState(row.state) {
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
 		file.Tip = Tip{State: api.SourceTipStateContent, SHA256: row.contentSHA256}
-	case "absent":
+	case api.SourceVersionStateAbsent:
 		file.Tip = Tip{State: api.SourceTipStateAbsent}
 	default:
 		return SeenFile{}, false, nil

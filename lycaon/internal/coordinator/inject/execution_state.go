@@ -106,7 +106,7 @@ func rejectedCommandProgram(result *api.ToolResult) (*api.CommandProgramReceipt,
 		return nil, false
 	}
 	program := result.CommandProgram
-	if program.ID == "" || program.ParentReceiptID != result.Invocation.ID || program.State != string(api.InvocationStatusRejected) {
+	if program.ID == "" || program.ParentReceiptID != result.Invocation.ID || program.State != api.CommandProgramStateRejected {
 		return nil, false
 	}
 	return program, true

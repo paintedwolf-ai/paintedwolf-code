@@ -615,8 +615,7 @@ components:
         candidate_revision:
           type: string
         kind:
-          type: string
-          enum: [added, removed, upgraded, downgraded, revised, unchanged]
+          $ref: './extension-package-change-kind.generated.yaml#/components/schemas/ExtensionPackageChangeKind'
     ExtensionPackActionResponse:
       x-go-generate: true
       type: object

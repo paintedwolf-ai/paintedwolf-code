@@ -124,17 +124,15 @@ func Build(
 }
 
 func unfinishedOverlayLeg(task api.WorkerTask) bool {
-	switch api.WorkerTaskLegStatus(task) {
-	case "partial", "blocked":
+	if api.CompletionLegStatus(api.WorkerTaskLegStatus(task)).IsUnfinished() {
 		return true
 	}
-	if task.Result != nil {
-		switch strings.TrimSpace(task.Result.Status) {
-		case "partial", "blocked", "needs_decision":
-			return true
-		}
+	if task.Result == nil {
+		return false
 	}
-	return false
+	// A result status this build does not declare is held back like unfinished work.
+	status, declared := api.ParseWorkerSummaryStatus(strings.TrimSpace(task.Result.Status))
+	return status.IsUnfinished() || (!declared && strings.TrimSpace(task.Result.Status) != "")
 }
 
 func planPaths(task api.WorkerTask) []string {

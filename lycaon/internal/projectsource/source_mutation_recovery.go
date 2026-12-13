@@ -53,7 +53,7 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 	if err != nil {
 		return err
 	}
-	if !found || (current.Status != sourceMutationPrepared && current.Status != sourceMutationFileApplied) {
+	if !found || (current.Status != SourceMutationPrepared && current.Status != SourceMutationFileApplied) {
 		return nil
 	}
 	current.memory = memory
@@ -61,16 +61,16 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		return s.recoverAgentEffect(ctx, current)
 	}
 	if err := restoreSourcePublicationMode(&current.Plan); err != nil {
-		current.Status, current.Error = sourceMutationFailed, err.Error()
+		current.Status, current.Error = SourceMutationFailed, err.Error()
 		return s.Journal.update(ctx, current)
 	}
-	if current.Status == sourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
+	if current.Status == SourceMutationPrepared && current.Plan.CrossVolume && current.Plan.HoldStarted && sourceMutationPathExists(current.Plan.HoldAbs) {
 		if err := s.Effects.publishSourceMove(ctx, current); err != nil {
-			current.Status, current.Error = sourceMutationFailed, err.Error()
+			current.Status, current.Error = SourceMutationFailed, err.Error()
 			return s.Journal.update(ctx, current)
 		}
 	}
-	if current.Status == sourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) {
+	if current.Status == SourceMutationPrepared && sourceLifecycleKind(current.Plan.Kind) {
 		applied := current.Plan.EffectStarted && verifySourceMutationApplied(ctx, &current.Plan, memory) == nil
 		if current.Plan.Kind == "delete" {
 			identity, statErr := fspath.EntryIdentity(current.Plan.AbsPath)
@@ -88,17 +88,17 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 			}
 		}
 		if applied && (current.Plan.Kind == "delete" || current.Plan.Kind == "restore") && current.Plan.NativeTrash != nil && !nativeTrashReceiptRecorded(&current.Plan) {
-			current.Status, current.Error = sourceMutationFailed, "Native Trash did not acknowledge a recovery receipt before interruption. Automatic Undo is unavailable; recover the item through system Trash."
+			current.Status, current.Error = SourceMutationFailed, "Native Trash did not acknowledge a recovery receipt before interruption. Automatic Undo is unavailable; recover the item through system Trash."
 			return s.Journal.update(ctx, current)
 		}
 		if !applied {
-			current.Status, current.Error = sourceMutationFailed, "File operation was interrupted before completion. Retry explicitly to continue."
+			current.Status, current.Error = SourceMutationFailed, "File operation was interrupted before completion. Retry explicitly to continue."
 			if err := s.cancelSourcePreparation(ctx, current); err != nil {
 				current.Error = fmt.Sprintf("%s Temporary data cleanup: %v", current.Error, err)
 			}
 			return s.Journal.update(ctx, current)
 		}
-		current.Status = sourceMutationFileApplied
+		current.Status = SourceMutationFileApplied
 		if err := s.Journal.update(ctx, current); err != nil {
 			return err
 		}

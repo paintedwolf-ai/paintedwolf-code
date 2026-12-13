@@ -102,7 +102,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 			reviewAgents = runstate.DedupeReviewAgents(phase.ReviewLoop.RequiredAgents, phase.ReviewLoop.IfSpawnable)
 		}
 		out.ReviewAgents = append([]string(nil), reviewAgents...)
-		if phase.ReviewLoop.AssignmentBinding == "explicit" {
+		if phase.ReviewLoop.AssignmentBinding == workflowdef.AssignmentBindingExplicit {
 			out.ReviewWorkIDs = map[string]string{}
 			for _, agent := range reviewAgents {
 				out.ReviewWorkIDs[agent] = "review/" + url.PathEscape(agent)

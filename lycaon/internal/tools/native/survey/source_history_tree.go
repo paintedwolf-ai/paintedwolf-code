@@ -304,7 +304,7 @@ func sideHolds(side sourceledger.ComparisonSide, text string) bool {
 }
 
 func sideReadable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == sourceledger.ContentAvailable || side.Availability == sourceledger.ContentAbsent
+	return side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func treeSideName(side, versionID string) string {

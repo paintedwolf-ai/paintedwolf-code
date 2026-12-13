@@ -129,8 +129,8 @@ func TestActivitiesRetainControlOnlyAndUnknownOperations(t *testing.T) {
 		t.Fatalf("unknown operation: %+v", got)
 	}
 	for _, state := range []string{"prepared", "waiting", "refused", "failed", "interrupted", "unknown"} {
-		unknown.receipt.State = state
-		if outcome := activityOutcome(state, unknown.receipt.StatusCode); outcome == "" {
+		unknown.receipt.State = api.CommandExecutionState(state)
+		if outcome := activityOutcome(api.CommandActivityState(state), unknown.receipt.StatusCode); outcome == "" {
 			t.Fatalf("missing outcome for %s", state)
 		}
 	}
@@ -210,7 +210,7 @@ func TestPhaseTransitionsKeepSeparateRows(t *testing.T) {
 	if len(values) != 4 {
 		t.Fatalf("phase transitions collapsed: %+v", values)
 	}
-	for i, phase := range []string{"inspect", "mutate", "execute", "mutate"} {
+	for i, phase := range []api.CommandActivityPhase{"inspect", "mutate", "execute", "mutate"} {
 		if values[i].Phase != phase {
 			t.Fatalf("phase %d = %q, want %q", i, values[i].Phase, phase)
 		}
@@ -509,7 +509,7 @@ func producerFixture(id string, start int) activityInput {
 func externalProcessFixture(id, parent, command string, code *int, state string, start int) activityInput {
 	input := activityFixture(id, parent, "command", "external", start)
 	input.arguments["command"] = command
-	input.receipt.State = state
+	input.receipt.State = api.CommandExecutionState(state)
 	input.receipt.StatusCode = code
 	return input
 }
@@ -643,7 +643,7 @@ func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 		t.Fatalf("row count = %d, want 4: %+v", len(got), got)
 	}
 	wantIDs := []string{"read-a", "proc-a", "proc-b", "write-out"}
-	wantPhases := []string{"inspect", "execute", "execute", "mutate"}
+	wantPhases := []api.CommandActivityPhase{"inspect", "execute", "execute", "mutate"}
 	for i := range wantIDs {
 		if got[i].ID != wantIDs[i] || got[i].Phase != wantPhases[i] {
 			t.Fatalf("row %d = (id=%q phase=%q), want (id=%q phase=%q)", i, got[i].ID, got[i].Phase, wantIDs[i], wantPhases[i])

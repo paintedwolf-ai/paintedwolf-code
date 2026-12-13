@@ -45,7 +45,7 @@ func TestWorkerSummariesPreserveEveryUnfinishedStatus(t *testing.T) {
 func TestWorkerSummariesPreserveGradedDelivery(t *testing.T) {
 	for _, grade := range []string{"complete", "partial", "blocked", "", "unknown"} {
 		t.Run(grade, func(t *testing.T) {
-			result := &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: grade}}
+			result := &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(grade)}}
 			if grade == "" {
 				result = nil
 			}
@@ -87,7 +87,7 @@ func TestWorkerOutcomeConservationAcrossStateProduct(t *testing.T) {
 		for _, grade := range grades {
 			for _, merge := range merges {
 				task := api.WorkerTask{ID: fmt.Sprintf("%s/%s/%s", status, grade, merge), Status: status, MergeStatus: merge,
-					Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: grade}}}
+					Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: api.CompletionLegStatus(grade)}}}
 				corpus = append(corpus, task)
 				want := ""
 				switch status {

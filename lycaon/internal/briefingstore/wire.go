@@ -25,7 +25,7 @@ type SnapshotQuery struct {
 // absent at the current epoch.
 func (s *Store) Snapshot(ctx context.Context, query SnapshotQuery) (wire.BriefingSnapshot, error) {
 	out := wire.BriefingSnapshot{ProfileID: query.ProfileID, ProfileVersion: query.Version, TargetKey: query.TargetKey,
-		Target: map[string]any{}, Status: "absent", Revision: "0", PendingSections: []string{}, SectionFailures: []wire.BriefingSectionFailure{}, Outcome: wire.BriefingOutcome{State: "unknown"}}
+		Target: map[string]any{}, Status: wire.BriefingAttemptStatusAbsent, Revision: "0", PendingSections: []string{}, SectionFailures: []wire.BriefingSectionFailure{}, Outcome: wire.BriefingOutcome{State: "unknown"}}
 	target, err := s.GetTarget(ctx, query.ProjectID, query.ProfileID, query.TargetKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		epoch, err := s.Epoch(ctx, query.ProjectID)
@@ -40,14 +40,14 @@ func (s *Store) Snapshot(ctx context.Context, query SnapshotQuery) (wire.Briefin
 	}
 	out.ScopeFingerprint = target.ScopeFingerprint
 	out.CacheEpoch, out.Revision = strconv.FormatInt(target.Epoch, 10), strconv.FormatInt(target.Revision, 10)
-	out.Status, out.AttemptID, out.AttemptTrigger, out.InvocationClass = target.Attempt.Status, target.Attempt.ID, target.Attempt.Trigger, target.Attempt.Class
-	if out.Status == "cancelled" {
-		out.Status = "canceled"
+	out.AttemptID, out.AttemptTrigger, out.InvocationClass = target.Attempt.ID, target.Attempt.Trigger, target.Attempt.Class
+	if out.Status, err = target.Attempt.Status.Wire(); err != nil {
+		return out, err
 	}
 	out.RegenerateOutcome, out.ErrorCode, out.ErrorMessage = string(target.Attempt.Regenerate), target.Attempt.ErrorCode, target.Attempt.Error
 	out.SectionFailures = append(out.SectionFailures, target.Attempt.SectionFailures...)
 	out.UpdatedAt = timelayout.Format(target.UpdatedAt)
-	if target.Attempt.Status == "pending" {
+	if target.Attempt.Status == AttemptPending {
 		out.ReconcileAfterAt = timelayout.Format(query.Policy.Deadline(target.Attempt.StartedAt))
 		for _, section := range target.Sections {
 			if !section.Resolved {

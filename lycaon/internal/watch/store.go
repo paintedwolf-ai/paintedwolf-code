@@ -19,7 +19,7 @@ import (
 type ProcessCompletionFact struct {
 	OccurrenceID string
 	Handle       string
-	Outcome      string
+	Outcome      awaitstore.Outcome
 	Code         string
 	Report       string
 }

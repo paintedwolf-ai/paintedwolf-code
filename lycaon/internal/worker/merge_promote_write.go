@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -346,7 +347,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 
 func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnapshot, conf checkpoint.PromotionConflict, rel string) PromoteConflict {
 	var baseStr, branchStr string
-	if conf.Base.Kind == "regular" && conf.Base.SHA256 != "" {
+	if conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "" {
 		if b, err := store.ReadBlob(conf.Base.SHA256); err == nil {
 			baseStr = string(b)
 		}

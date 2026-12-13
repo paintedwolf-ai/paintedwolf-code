@@ -84,7 +84,7 @@ func quotedPhrases(query string) []string {
 func searchDirect(ctx context.Context, discoverer DirectDiscoverer, query string, period Period, maxResults int) providerOutcome {
 	providerID := directWireProviderID
 	if discoverer == nil {
-		return providerOutcome{providerID: providerID, reason: "discoverer_unavailable", detail: "no direct search discoverer configured"}
+		return providerOutcome{providerID: providerID, reason: ReasonDiscovererUnavailable, detail: "no direct search discoverer configured"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, directChainTimeout)
 	defer cancel()
@@ -96,12 +96,12 @@ func searchDirect(ctx context.Context, discoverer DirectDiscoverer, query string
 
 	hits, err := discoverer.Search(ctx, DirectRequest{Query: query, Period: period, MaxResults: pageBudget})
 	if err != nil {
-		return providerOutcome{providerID: providerID, reason: "search_error", detail: err.Error()}
+		return providerOutcome{providerID: providerID, reason: ReasonSearchError, detail: err.Error()}
 	}
 	if len(hits) == 0 {
-		return providerOutcome{providerID: providerID, reason: "fetch_failed", detail: "no live hits"}
+		return providerOutcome{providerID: providerID, reason: ReasonFetchFailed, detail: "no live hits"}
 	}
-	return providerOutcome{providerID: providerID, ok: true, reason: "ok", hits: hits}
+	return providerOutcome{providerID: providerID, ok: true, reason: ReasonOK, hits: hits}
 }
 
 // seedLead supplies a host to crawl and title words to rank discovered URLs.

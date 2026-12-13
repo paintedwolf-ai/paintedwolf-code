@@ -261,7 +261,7 @@ func StandingWatchToWire(sw StandingWatch, runs []WatchRun) wire.StandingWatch {
 		recentWire = make([]wire.WatchRun, 0, len(runs))
 		for _, r := range runs {
 			wr := WatchRunToWire(r, sw.Name)
-			if activeRun == nil && (r.Status == RunQueued || r.Status == RunRunning || r.Status == RunWaitingForOwner) {
+			if activeRun == nil && r.Status.Underway() {
 				cp := wr
 				activeRun = &cp
 			}

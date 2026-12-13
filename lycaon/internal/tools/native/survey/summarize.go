@@ -381,7 +381,7 @@ func buildSummarizeResponse(res summarize.Result) SummarizeResponse {
 
 func coverageWire(coverage summarize.Coverage) api.SummarizeCoverage {
 	return api.SummarizeCoverage{
-		CatalogState: coverage.CatalogState, CatalogRefreshing: coverage.CatalogRefreshing,
+		CatalogState: string(coverage.CatalogState), CatalogRefreshing: coverage.CatalogRefreshing,
 		Complete: coverage.Complete, CatalogRevision: coverage.CatalogRevision,
 		FilesTotal: coverage.FilesTotal, FilesRepresented: coverage.FilesRepresented,
 		DefinitionsTotal: coverage.DefinitionsTotal, AnchorsReturned: coverage.AnchorsReturned,

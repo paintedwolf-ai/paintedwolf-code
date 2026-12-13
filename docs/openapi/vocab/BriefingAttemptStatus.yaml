@@ -1,11 +1,11 @@
-# BriefingAttemptStatus: stored in briefing_targets.attempt_status.
+# BriefingAttemptStatus — settlement of a briefing target's latest attempt.
 name: BriefingAttemptStatus
-go_package: lycaon/internal/db
+description: Settlement of a briefing target's latest attempt; absent when the target was never requested.
 go_const_prefix: BriefingAttemptStatus
-description: The state of a briefing target's latest attempt.
 values:
+  - id: absent
   - id: idle
   - id: pending
   - id: complete
   - id: failed
-  - id: cancelled
+  - id: canceled
