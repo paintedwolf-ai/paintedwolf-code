@@ -24,7 +24,7 @@ func TestReadSymlinkTargetBounded(t *testing.T) {
 	}
 
 	oversized := filepath.Join(dir, "oversized")
-	if err := os.WriteFile(oversized, bytes.Repeat([]byte("a"), maxSymlinkTargetBytes+1), 0o600); err != nil {
+	if err := os.WriteFile(oversized, bytes.Repeat([]byte("a"), int(maxSymlinkTargetBytes+1)), 0o600); err != nil {
 		t.Fatalf("write oversized: %v", err)
 	}
 	if _, err := readSymlinkTargetBounded(oversized, "files/link"); err == nil {
