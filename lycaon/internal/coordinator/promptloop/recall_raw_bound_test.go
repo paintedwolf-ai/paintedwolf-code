@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -64,7 +66,13 @@ func runPromptLoopRecallCall(
 
 	rec := newRecordingRecorder()
 	deps := promptloop.StoreDeps(sessionStore)
-	deps.Context.HostFacts = testHostFacts
+	deps.Context.HostFacts = func(_ context.Context, _ *api.Session) (prompts.HostFacts, error) {
+		profiles, profErr := sandbox.LoadToolProfiles()
+		if profErr != nil {
+			return prompts.HostFacts{}, profErr
+		}
+		return prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: profiles, RootCount: 1}, nil
+	}
 	deps.Context.LoadedTools = loadedTools
 	deps.Context.Tools, deps.Tools.Invocations = reg, rec
 	deps.Context.Limits = loopTestLimits(2)
