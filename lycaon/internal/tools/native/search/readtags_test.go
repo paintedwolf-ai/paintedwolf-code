@@ -838,16 +838,18 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 }
 
 func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
-	// A 256-byte tag name expanded 8x via nested string-append produces 2048 bytes
-	// plus live intermediates (1024 + 1024) and final rendered output (2048).
-	longName := strings.Repeat("A", 256)
+	// A 4096-byte tag name expanded 8x via nested string-append produces 32 KiB
+	// plus live intermediates (16 KiB + 16 KiB) and final rendered output (32 KiB),
+	// well above the ~38 KiB file-load footprint.
+	longName := strings.Repeat("A", 4096)
 	tagsContent := "!_TAG_FILE_FORMAT\t2\t//\n!_TAG_FILE_SORTED\t1\t//\n" +
 		longName + "\ta.go\t1;\"\tkind:f\n"
 	expr := `(list (string-append (string-append $name $name $name $name) (string-append $name $name $name $name)) #t)`
 
-	// 1. Over-limit working memory: must refuse cleanly BEFORE growing and release all working bytes.
+	// 1. Over-limit working memory (48 KiB: admits file load + AST + tag, then
+	// refuses inside the expanded formatter BEFORE growing and releases all working bytes).
 	hOver := newHarness(t, map[string]string{"tags": tagsContent})
-	overMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 3072, State: 3072})
+	overMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 48 << 10, State: 48 << 10})
 	if err != nil {
 		t.Fatalf("NewProgramMemory(over): %v", err)
 	}
@@ -860,10 +862,11 @@ func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
 		t.Fatalf("over-limit formatter leaked ProgramMemory: inUse=%+v", inUse)
 	}
 
-	// 2. At-limit working memory (enough for AST + tag + live intermediates + final rendered output):
-	// must succeed, emit the full 2048-byte expansion, and release all working bytes.
+	// 2. At-limit working memory (128 KiB: admits file load + AST + tag + live
+	// intermediates + final rendered output): must succeed, emit all 32768 bytes,
+	// and release all working bytes.
 	hAt := newHarness(t, map[string]string{"tags": tagsContent})
-	atMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 12 << 10, State: 12 << 10})
+	atMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 128 << 10, State: 128 << 10})
 	if err != nil {
 		t.Fatalf("NewProgramMemory(at): %v", err)
 	}
@@ -872,7 +875,7 @@ func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
 	if rAt.err != nil || rAt.result.Status != 0 {
 		t.Fatalf("at-limit expanded formatter failed: status=%d err=%v stderr=%q", rAt.result.Status, rAt.err, rAt.stderr)
 	}
-	wantOut := strings.Repeat("A", 2048) + "\n"
+	wantOut := strings.Repeat("A", 32768) + "\n"
 	if rAt.stdout != wantOut {
 		t.Fatalf("at-limit stdout len=%d, want %d", len(rAt.stdout), len(wantOut))
 	}
