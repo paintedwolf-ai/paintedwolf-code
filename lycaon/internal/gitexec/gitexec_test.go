@@ -318,10 +318,10 @@ func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
 	if contCode != 0 {
 		t.Fatalf("merge --continue code = %d, want 0; out=%s", contCode, contOut)
 	}
-	popOut, popCode, err := e.run(t.Context(), dir, []string{"stash", "pop"}, Opts{}, nil)
-	testutil.FailErr(t, "stash pop after merge --continue", err)
-	if popCode != 0 {
-		t.Fatalf("stash pop code = %d, want 0; out=%s", popCode, popOut)
+	gotShared, err := os.ReadFile(filepath.Join(dir, "shared.txt"))
+	testutil.FailErr(t, "read shared.txt after continue", err)
+	if string(gotShared) != "resolved\n" {
+		t.Fatalf("shared.txt after continue = %q, want %q", gotShared, "resolved\n")
 	}
 	gotDirty, err = os.ReadFile(filepath.Join(dir, "dirty.txt"))
 	testutil.FailErr(t, "read dirty.txt after continue", err)
