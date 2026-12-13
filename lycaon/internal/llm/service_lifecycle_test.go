@@ -542,6 +542,12 @@ func (p *stubRefreshProvider) CapacityKey() string { return p.capKey }
 func (p *stubRefreshProvider) PreparedWireBytes(modelcall.CompletionRequest) (int, error) {
 	return 1024, nil
 }
+func (p *stubRefreshProvider) CheckRefreshEligibility(req modelcall.CompletionRequest) (bool, string) {
+	if p.policy.ForModel(req.Model).Mode != providerprofile.PromptCacheExplicitBreakpoints {
+		return false, "prompt_cache_mode_ineligible"
+	}
+	return true, ""
+}
 func (p *stubRefreshProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return p.completeFn(ctx, req)
 }

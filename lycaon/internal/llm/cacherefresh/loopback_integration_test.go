@@ -168,7 +168,13 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 	clk.Advance(4*time.Minute + 30*time.Second)
 	tickCh <- clk.Now()
 	deadline := time.Now().Add(3 * time.Second)
-	for refreshSeen.Load() == 0 && time.Now().Before(deadline) {
+	for time.Now().Before(deadline) {
+		ledger.mu.Lock()
+		n := len(ledger.recorded)
+		ledger.mu.Unlock()
+		if n >= 1 {
+			break
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	schedCancel()

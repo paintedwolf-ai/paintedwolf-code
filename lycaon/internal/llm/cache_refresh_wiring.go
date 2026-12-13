@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -147,6 +146,10 @@ func standingPrefixDigest(req modelcall.CompletionRequest) ([sha256.Size]byte, b
 
 type wireBytesValidator interface {
 	PreparedWireBytes(req modelcall.CompletionRequest) (int, error)
+}
+
+type refreshEligibilityChecker interface {
+	CheckRefreshEligibility(req modelcall.CompletionRequest) (bool, string)
 }
 
 var (
@@ -353,7 +356,8 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 		Tracker:         cfg.Tracker,
 		Screen:          screenFn,
 		CheckEligibility: func(req modelcall.CompletionRequest) (bool, string) {
-			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
+			agentID := foregroundAgentKey(req)
+			scope := currentScope(req.Debug.SessionID, agentID)
 			if s.Refusals != nil && scope.ProviderID != "" {
 				if _, refused := s.Refusals.Refused(scope.ProviderID, req.Model); refused {
 					return false, "model_refused"
@@ -362,11 +366,34 @@ func (s *Service) AttachCacheRefresh(ctx context.Context, cfg CacheRefreshWiring
 			if s.Capacity != nil && scope.ProviderID != "" && s.Capacity.InCooldown(scope.ProviderID, req.Model) {
 				return false, "model_in_cooldown"
 			}
-			p, err := resolveProvider(scope.ProviderID)
-			if err != nil || p == nil {
-				return false, "provider_unavailable"
+			// Prefer the bound approved provider instance when already screened,
+			// failing closed if the provider generation rotated since screening.
+			bindKey := req.Debug.SessionID + "|" + agentID
+			s.cacheRefreshMu.Lock()
+			binding, hasBinding := s.cacheRefreshApproved[bindKey]
+			s.cacheRefreshMu.Unlock()
+			var p modelcall.Provider
+			if hasBinding && binding.provider != nil {
+				if binding.scope != scope || binding.providerID != scope.ProviderID {
+					return false, "provider_rotated"
+				}
+				if _, liveGen, err := resolveProviderWithGen(scope.ProviderID); err != nil || liveGen != binding.gen {
+					return false, "provider_rotated"
+				}
+				p = binding.provider
+			} else {
+				var err error
+				p, err = resolveProvider(scope.ProviderID)
+				if err != nil || p == nil {
+					return false, "provider_unavailable"
+				}
 			}
-			return anthropic.CheckRefreshEligibility(req, p.Profile().PromptCache)
+			p = unwrapRefreshProvider(p)
+			checker, ok := p.(refreshEligibilityChecker)
+			if !ok {
+				return false, "provider_refresh_unsupported"
+			}
+			return checker.CheckRefreshEligibility(req)
 		},
 		ValidateWirePayload: func(req modelcall.CompletionRequest) (int, error) {
 			scope := currentScope(req.Debug.SessionID, foregroundAgentKey(req))
