@@ -248,6 +248,31 @@ describe("collaborative editor documents", () => {
     expect(replica.text.toString()).toBe("base");
   });
 
+  it("delivers a reopened window's redo even when a checkpoint preserves it before the send", async () => {
+    vi.useFakeTimers();
+    const host = new DocumentFixture("base");
+    const outbox = memoryDocumentOutbox();
+    identity.value = "left";
+    const first = await open(host, outbox);
+    first.replica.replaceLocal("edited");
+    await first.replica.flush();
+    await first.replica.close();
+    const { replica: left } = await open(host, outbox);
+    identity.value = "right";
+    const { replica: right } = await open(host);
+    left.stepHistory("undo");
+    await left.flush();
+    await right.synchronize();
+    expect(right.text.toString()).toBe("base");
+    left.stepHistory("redo");
+    await left.preserve({ checkpoint: true });
+    expect(left.text.toString()).toBe("edited");
+    await vi.advanceTimersByTimeAsync(CHECKPOINT_IDLE_MS);
+    await right.synchronize();
+    expect(right.text.toString()).toBe("edited");
+    expect(left.pendingCount).toBe(0);
+  });
+
   it("acknowledges only the history a completed checkpoint covered", async () => {
     vi.useFakeTimers();
     const outbox = memoryDocumentOutbox();
