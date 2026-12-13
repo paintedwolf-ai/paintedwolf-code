@@ -87,6 +87,7 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 		if len(parsed.Markers) != 2 {
 			t.Fatalf("explicit markers = %+v, want 2 (standing + history)", parsed.Markers)
 		}
+		assertStandingAndHistoryMarkerPositions(t, prof, parsed)
 		if prof.TTL.BareCheckpointOnly {
 			for _, m := range parsed.Markers {
 				if m.ExplicitTTL || m.TTL != 5*time.Minute {
@@ -103,6 +104,7 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 		if len(parsed.Markers) != 2 {
 			t.Fatalf("automatic-route explicit markers = %+v, want 2", parsed.Markers)
 		}
+		assertStandingAndHistoryMarkerPositions(t, prof, parsed)
 		wantKind := "cache_control"
 		if eff.Marker == providerprofile.PromptCacheMarkerBreakpoint {
 			wantKind = "prompt_cache_breakpoint"
@@ -115,6 +117,63 @@ func assertResolvedWireContracts(t *testing.T, kind string, mc modelCase, sessio
 	default:
 		if len(parsed.Markers) != 0 || parsed.TopLevelMarker != nil {
 			t.Fatalf("marker-free route emitted markers=%+v top=%+v", parsed.Markers, parsed.TopLevelMarker)
+		}
+	}
+}
+
+// assertStandingAndHistoryMarkerPositions independently verifies that marker[0]
+// lands on the standing system block ("Standing instructions."), marker[1] lands
+// on the history tool-result block ("package main") strictly before the trailing
+// user turn ("Summarize what you found."), and both marked prefixes meet known
+// eligibility bounds under the declared counter.
+func assertStandingAndHistoryMarkerPositions(t *testing.T, prof sim.ResolvedProfile, parsed *sim.ParsedRequest) {
+	t.Helper()
+	standingIdx := -1
+	historyIdx := -1
+	trailingIdx := -1
+	for i, pos := range parsed.Positions {
+		switch {
+		case pos.Section == sim.LocationSystem && strings.Contains(pos.RawText, "Standing instructions."):
+			standingIdx = i
+		case pos.Section == sim.LocationMessages && strings.Contains(pos.RawText, "package main"):
+			historyIdx = i
+		case pos.Section == sim.LocationMessages && strings.Contains(pos.RawText, "Summarize what you found."):
+			trailingIdx = i
+		}
+	}
+	if standingIdx < 0 || historyIdx < 0 || trailingIdx < 0 {
+		t.Fatalf("missing expected parity target positions (standing=%d history=%d trailing=%d) in %+v",
+			standingIdx, historyIdx, trailingIdx, parsed.Positions)
+	}
+	if parsed.Markers[0].PositionIndex != standingIdx {
+		t.Fatalf("standing marker landed at position %d (%+v), want exact standing position %d (%+v)",
+			parsed.Markers[0].PositionIndex, parsed.Positions[parsed.Markers[0].PositionIndex], standingIdx, parsed.Positions[standingIdx])
+	}
+	if parsed.Markers[1].PositionIndex != historyIdx {
+		t.Fatalf("history marker landed at position %d (%+v), want exact history tool-result position %d (%+v)",
+			parsed.Markers[1].PositionIndex, parsed.Positions[parsed.Markers[1].PositionIndex], historyIdx, parsed.Positions[historyIdx])
+	}
+	if parsed.Markers[1].PositionIndex >= trailingIdx {
+		t.Fatalf("history marker %d must precede trailing user turn %d", parsed.Markers[1].PositionIndex, trailingIdx)
+	}
+	prefixTokens := func(through int) int {
+		sum := 0
+		for i := 0; i <= through; i++ {
+			sum += parsed.Positions[i].Tokens
+		}
+		return sum
+	}
+	standingToks := prefixTokens(standingIdx)
+	historyToks := prefixTokens(historyIdx)
+	if prof.Bounds.Known && prof.Bounds.MinEligible > 0 {
+		if standingToks < prof.Bounds.MinEligible {
+			t.Fatalf("standing prefix %d tokens below MinEligible %d for %s", standingToks, prof.Bounds.MinEligible, prof.Model)
+		}
+		if historyToks < prof.Bounds.MinEligible {
+			t.Fatalf("history prefix %d tokens below MinEligible %d for %s", historyToks, prof.Bounds.MinEligible, prof.Model)
+		}
+		if prof.Bounds.MaxEligible > 0 && historyToks > prof.Bounds.MaxEligible {
+			t.Fatalf("history prefix %d tokens exceeds MaxEligible %d for %s", historyToks, prof.Bounds.MaxEligible, prof.Model)
 		}
 	}
 }
