@@ -972,8 +972,15 @@ func (s *OutcomeStore) hydrateRow(ctx context.Context, row db.InvocationOutcomes
 	if !isCanonicalOutcomeBlobRelPath(row.BlobRelPath) || len(row.BlobSha256) != 64 {
 		return nil, fmt.Errorf("%w: no canonical durable blob bound for receipt %q", ErrOutcomeUnavailable, row.ReceiptID)
 	}
-	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, row.ProjectID)}
-	f, err := store.Open(ctx, row.BlobRelPath)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fsRoot, err := os.OpenRoot(project.HostDataDir(s.dataDir, row.ProjectID))
+	if err != nil {
+		return nil, fmt.Errorf("%w: open project blob root: %w", ErrOutcomeUnavailable, err)
+	}
+	defer func() { _ = fsRoot.Close() }()
+	f, err := fsRoot.Open(row.BlobRelPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: open blob: %w", ErrOutcomeUnavailable, err)
 	}
