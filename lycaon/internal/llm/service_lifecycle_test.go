@@ -1544,3 +1544,194 @@ func TestForegroundStreamRecordsCandidateBeforeTerminalChunk(t *testing.T) {
 		t.Fatal("expected active park after terminal-chunk TransferToPark")
 	}
 }
+
+func TestStandingSplitReuseInvalidationAndLineageBinding(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+
+	var mu sync.Mutex
+	curScope := cacherefresh.ScopeFingerprint{
+		ProviderID:     "anthropic-split",
+		Model:          "claude-sonnet-4-6",
+		CacheNamespace: "anthropic-split|claude-sonnet-4-6|explicit_breakpoints",
+		Route:          "https://api.anthropic.com",
+		Credential:     "gen:1|trust:remote",
+		Policy:         "rev:1|srev:1",
+		Controls:       "thinking:off",
+		Lineage:        "ord:1|seq:1",
+	}
+	var turnIdx int
+	var refreshSends atomic.Int32
+	stub := &stubRefreshProvider{
+		id:     "anthropic-split",
+		policy: testAnthropicDualTTLPolicy(),
+		completeFn: func(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+			if req.IsCacheRefresh() {
+				refreshSends.Add(1)
+				return &modelcall.Completion{
+					Usage: modelcall.TokenUsage{Present: true, PromptTokens: 30000, CacheReadInputTokens: 30000},
+				}, nil
+			}
+			mu.Lock()
+			turnIdx++
+			n := turnIdx
+			mu.Unlock()
+			if n == 1 {
+				return &modelcall.Completion{
+					Content: "turn1",
+					Usage: modelcall.TokenUsage{
+						Present:                    true,
+						PromptTokens:               24000,
+						CompletionTokens:           40,
+						CacheCreationInputTokens:   24000,
+						CacheCreation1HInputTokens: 20000,
+					},
+				}, nil
+			}
+			return &modelcall.Completion{
+				Content: "turn2",
+				Usage: modelcall.TokenUsage{
+					Present:                  true,
+					PromptTokens:             30000,
+					CompletionTokens:         40,
+					CacheReadInputTokens:     24000,
+					CacheCreationInputTokens: 6000,
+				},
+			}, nil
+		},
+	}
+
+	tracker := &hostRefreshLedgerTracker{}
+	svc := &Service{
+		Capacity: NewCapacityGate(CapacityPolicy{}),
+		Refusals: providerretry.NewModelRefusalGate(),
+	}
+	svc.AttachCacheRefresh(ctx, CacheRefreshWiringConfig{
+		Clock:           clk,
+		TickCh:          make(chan time.Time),
+		Ledger:          tracker,
+		Tracker:         tracker,
+		SpendSettings:   func(string) (cacherefresh.SpendSettings, int64) { return cacherefresh.SpendSettings{}, 0 },
+		ReserveHeadroom: func(string, int64) (func(), bool) { return func() {}, true },
+		CurrentScope: func(string, string) cacherefresh.ScopeFingerprint {
+			mu.Lock()
+			defer mu.Unlock()
+			return curScope
+		},
+		RatesFor:       func(string, string) cacherefresh.RateSpec { return testRefreshRates() },
+		ProviderLookup: func(string) (modelcall.Provider, error) { return stub, nil },
+		Screen:         func(context.Context, modelcall.CompletionRequest) error { return nil },
+	})
+	defer func() { _ = svc.Close(context.Background()) }()
+
+	fg := svc.WrapForegroundProvider(stub)
+	baseTool := []tools.ToolMeta{{Name: "read_file", Description: "read"}}
+
+	seedCold := func(sessID string, baseScope cacherefresh.ScopeFingerprint) {
+		mu.Lock()
+		turnIdx = 0
+		curScope = baseScope
+		mu.Unlock()
+		req := makeDualTTLRefreshRequest(sessID, "coord", "claude-sonnet-4-6", "standing-v1", "history-1")
+		req.Tools = baseTool
+		if _, err := fg.Complete(ctx, req); err != nil {
+			t.Fatalf("cold turn (%s): %v", sessID, err)
+		}
+	}
+
+	// 1. Advancing transcript Lineage reuses standing split AND keeps parked
+	// CandidatePrefix strictly Lineage-bound.
+	seedCold("sess-lineage", curScope)
+	mu.Lock()
+	curScope.Lineage = "ord:3|seq:3"
+	mu.Unlock()
+	warmReq := makeDualTTLRefreshRequest("sess-lineage", "coord", "claude-sonnet-4-6", "standing-v1", "history-2")
+	warmReq.Tools = baseTool
+	if _, err := fg.Complete(ctx, warmReq); err != nil {
+		t.Fatalf("warm turn: %v", err)
+	}
+	if !svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+		SessionID: "sess-lineage", AgentID: "coord", LeaseID: "L-lin",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+	}) {
+		t.Fatal("expected standing split reuse across advancing transcript lineage")
+	}
+	// Mutating Lineage while parked MUST suppress refresh with 0 sends.
+	mu.Lock()
+	curScope.Lineage = "ord:3|seq:99"
+	mu.Unlock()
+	clk.Advance(4*time.Minute + 35*time.Second)
+	out := svc.CacheRefresh.Step(ctx, "sess-lineage", "coord")
+	if !out.Suppressed || out.Reason != "scope_changed" || refreshSends.Load() != 0 {
+		t.Fatalf("expected parked candidate to remain lineage-bound (scope_changed, 0 sends), got out=%+v sends=%d", out, refreshSends.Load())
+	}
+
+	// 2. Credential, Policy, standing content, and Tools changes MUST each
+	// invalidate standing split reuse immediately.
+	cases := []struct {
+		name   string
+		mutate func(s *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest)
+	}{
+		{
+			name: "credential_change",
+			mutate: func(s *cacherefresh.ScopeFingerprint, _ *modelcall.CompletionRequest) {
+				s.Credential = "gen:2|trust:remote"
+			},
+		},
+		{
+			name: "policy_change",
+			mutate: func(s *cacherefresh.ScopeFingerprint, _ *modelcall.CompletionRequest) {
+				s.Policy = "rev:2|srev:1"
+			},
+		},
+		{
+			name: "standing_content_change",
+			mutate: func(_ *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest) {
+				req.Messages[0].Content = "standing-v2"
+			},
+		},
+		{
+			name: "tools_change",
+			mutate: func(_ *cacherefresh.ScopeFingerprint, req *modelcall.CompletionRequest) {
+				req.Tools = []tools.ToolMeta{{Name: "read_file", Description: "read"}, {Name: "write_file", Description: "write"}}
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sessID := "sess-" + tc.name
+			base := cacherefresh.ScopeFingerprint{
+				ProviderID:     "anthropic-split",
+				Model:          "claude-sonnet-4-6",
+				CacheNamespace: "anthropic-split|claude-sonnet-4-6|explicit_breakpoints",
+				Route:          "https://api.anthropic.com",
+				Credential:     "gen:1|trust:remote",
+				Policy:         "rev:1|srev:1",
+				Controls:       "thinking:off",
+				Lineage:        "ord:1|seq:1",
+			}
+			seedCold(sessID, base)
+			// Consume turn 1 handoff so only a valid turn 2 candidate can arm park.
+			svc.CacheRefresh.DropHandoff(sessID, "coord")
+
+			nextScope := base
+			nextScope.Lineage = "ord:3|seq:3"
+			nextReq := makeDualTTLRefreshRequest(sessID, "coord", "claude-sonnet-4-6", "standing-v1", "history-2")
+			nextReq.Tools = baseTool
+			tc.mutate(&nextScope, &nextReq)
+			mu.Lock()
+			curScope = nextScope
+			mu.Unlock()
+			if _, err := fg.Complete(ctx, nextReq); err != nil {
+				t.Fatalf("warm turn (%s): %v", tc.name, err)
+			}
+			if svc.CacheRefresh.TransferToPark(cacherefresh.Lease{
+				SessionID: sessID, AgentID: "coord", LeaseID: "L-" + tc.name,
+				Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
+			}) {
+				t.Fatalf("expected standing split invalidation on %s (TransferToPark must return false)", tc.name)
+			}
+		})
+	}
+}
