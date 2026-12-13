@@ -213,7 +213,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := searchOwners.PrepareContext(ctx, frame, dispatch, request)
+				prepared, err := searchOwners.Prepare(ctx, frame, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}

@@ -56,7 +56,7 @@ func TestProgramEntrySearchesIndexedAndLiveSource(t *testing.T) {
 		for _, name := range searches.Commands() {
 			tool, _ := searches.Operation(name)
 			natives[name] = command.NativeOperation{Tool: tool, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				prepared, err := searches.Prepare(paths, dispatch, request)
+				prepared, err := searches.Prepare(t.Context(), paths, dispatch, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
