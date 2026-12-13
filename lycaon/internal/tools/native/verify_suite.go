@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 	"maps"
 	"strconv"
@@ -92,9 +93,9 @@ func (t *VerifyTool) publishCheckerVerification(ctx context.Context, tc tools.To
 }
 
 func goSuiteObservation(output, selector string) (int, string, bool) {
-	return command.GoSuiteObservation(output, selector)
+	return objective.GoSuiteObservation(output, selector)
 }
 
 func goJSONChecker(source string) bool {
-	return command.GoJSONChecker(source)
+	return objective.GoJSONChecker(source)
 }

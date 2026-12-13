@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	terminaltool "github.com/lycaon/lycaon/internal/tools/native/terminal"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -52,7 +53,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 		}
 		tctx.Source.ReadOnly = true
 	}
-	if _, _, err := ValidateCommandObjectiveArgs(args); err != nil {
+	if _, _, err := objective.ValidateCommandArgs(args); err != nil {
 		return "", err
 	}
 	tctx.Execution.VerificationCheck = VerificationRequested(args)

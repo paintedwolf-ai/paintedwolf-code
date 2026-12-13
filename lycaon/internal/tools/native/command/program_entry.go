@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/objective"
 )
 
 // ProgramRuntime holds the host services every command program composes.
@@ -159,7 +160,6 @@ type programRun struct {
 	window              *programWindow
 	custody             programCustodyReader
 	provenance          programProvenanceState
-	objectiveBinding    *invocation.ProgramObjectiveBinding
 }
 
 // Run parses and validates the whole submitted program before any effect,
@@ -221,54 +221,16 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
-	var pendingBinding *invocation.ProgramObjectiveBinding
-	if objID, ok := args["objective_id"].(string); ok && strings.TrimSpace(objID) != "" {
-		if tool == "command" {
-			if _, _, err := ValidateCommandObjectiveArgs(args); err != nil {
-				return "", err
-			}
-		}
-		resolved, err := ResolveObjective(ctx, r.ProgressStore, r.RootSession, tc, tool, objID)
-		if err != nil {
-			return "", err
-		}
-		pendingBinding = &invocation.ProgramObjectiveBinding{
-			SessionID:      tc.Identity.SessionID,
-			RootSessionID:  resolved.RootSessionID,
-			ToolCallID:     tc.Identity.ToolCallID,
-			ToolName:       tool,
-			RunDisposition: ClassifyRunDisposition(resolved.Objective, source),
-			DisplayName:    screenSettlementText(ctx, source),
-			Objective:      resolved.Objective,
-			DeclaredAt:     resolved.DeclaredAt,
-			AdmittedAt:     time.Now().UTC(),
-		}
-	}
-
-	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
-	if err != nil {
-		if pendingBinding != nil {
-			if reject := toolrejection.AsToolReject(err); reject != nil {
-				if refErr := r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code); refErr != nil {
-					return "", errors.Join(err, refErr)
-				}
-			}
-		}
-		return "", err
-	}
-
-	progressUpdate, err := extractProgramProgressUpdate(tool, args)
+	ctx, args, tc, requestedWriteRoots, pendingBinding, progressUpdate, err := admitProgramCall(ctx, r, tool, source, args, tc)
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock()), objectiveBinding: pendingBinding}
+	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
 	}
-	if run.objectiveBinding != nil {
-		run.objectiveBinding.ProgramID = run.root.Identity.ProgramID
-	}
+	assignObjectiveProgramID(pendingBinding, run.root.Identity.ProgramID)
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
 	preparedProgress, progressStore, progressReconciler, err := prepareProgramProgress(ctx, r, run, parsed, progressUpdate)
@@ -326,7 +288,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		release = func() { releaseSurface(); releaseBefore() }
 	}
 
-	if err := r.beginProgram(ctx, run, outputs, snapshot.Plan, scope, screening); err != nil {
+	if err := beginProgramWithObjective(ctx, r, run, outputs, snapshot.Plan, scope, screening, pendingBinding); err != nil {
 		return "", err
 	}
 	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
@@ -356,7 +318,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	return r.attend(callCtx, &programEvaluation{
 		ctx: ctx, run: run, call: call, park: park, untilComplete: untilComplete, plan: snapshot.Plan, ports: ports, dispatcher: dispatcher,
 		stdout: stdout, stderr: stderr, outputs: outputs, scope: scope,
-		paths: paths, verification: verification, failureAttempt: failureAttempt, release: release, callTC: callTC,
+		paths: paths, verification: verification, objectiveBinding: pendingBinding, failureAttempt: failureAttempt, release: release, callTC: callTC,
 	})
 }
 
@@ -683,6 +645,51 @@ func parseProgram(ctx context.Context, memory *toolcontract.ProgramMemory, tool,
 	return parsed, snapshot, nil
 }
 
+func admitProgramCall(
+	ctx context.Context,
+	r *ProgramRuntime,
+	tool, source string,
+	args map[string]any,
+	tc tools.ToolContext,
+) (context.Context, map[string]any, tools.ToolContext, []string, *invocation.ProgramObjectiveBinding, *toolexecution.ProgramProgressUpdate, error) {
+	pendingBinding, err := objective.BindAdmission(ctx, r.ProgressStore, r.RootSession, tc, tool, source, args)
+	if err != nil {
+		return ctx, args, tc, nil, nil, nil, err
+	}
+	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
+	if err != nil {
+		settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
+		return ctx, args, tc, nil, nil, nil, settler.RecordToolReject(ctx, pendingBinding, source, tc, err)
+	}
+	progressUpdate, err := extractProgramProgressUpdate(tool, args)
+	if err != nil {
+		return ctx, args, tc, nil, nil, nil, err
+	}
+	return ctx, args, tc, requestedWriteRoots, pendingBinding, progressUpdate, nil
+}
+
+func assignObjectiveProgramID(binding *invocation.ProgramObjectiveBinding, programID string) {
+	if binding != nil {
+		binding.ProgramID = programID
+	}
+}
+
+func beginProgramWithObjective(
+	ctx context.Context,
+	r *ProgramRuntime,
+	run *programRun,
+	outputs *invocation.ProgramOutputRetention,
+	plan commandsurface.ProgramSnapshot,
+	scope captureprojection.Scope,
+	screening captureprojection.StreamOptions,
+	binding *invocation.ProgramObjectiveBinding,
+) error {
+	if err := r.beginProgram(ctx, run, outputs, plan, scope, screening); err != nil {
+		return err
+	}
+	return (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding)
+}
+
 func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, plan commandsurface.ProgramSnapshot, scope captureprojection.Scope, screening captureprojection.StreamOptions) error {
 	sourceRef := "output:program-source:" + run.root.Identity.ProgramID
 	var nodes []toolcontract.ProgramNode
@@ -701,11 +708,6 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	}
 	if err := outputs.BeginProgram(ctx, start, spill, redacted); err != nil {
 		return err
-	}
-	if run.objectiveBinding != nil && r.Recorder != nil {
-		if err := r.Recorder.RecordProgramObjective(ctx, *run.objectiveBinding); err != nil {
-			return err
-		}
 	}
 	return r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 }
@@ -727,14 +729,14 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 
 // settleProgram records the evaluator's aggregate; a supervisor stop or loss
 // overrides it with the interruption RunProgram reported.
-func (r *ProgramRuntime) settleProgram(ctx context.Context, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
+func settleProgram(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
 	settlement := evaluated.Settlement("output:program-source:" + run.root.Identity.ProgramID)
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
 		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, toolrejection.ToolOwnerInterruptedCode
 	}
-	return r.Recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+	return recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
 }
 
 // evaluatedResult is the aggregate utility outcome of an evaluated program.
