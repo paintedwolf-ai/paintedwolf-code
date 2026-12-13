@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -14,11 +13,11 @@ import (
 func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load recall schema", err)
-	meta, ok := cfg.ToolMeta(recall.ToolName)
+	meta, ok := cfg.ToolMeta("recall")
 	if !ok {
 		t.Fatal("recall schema missing")
 	}
-	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: recall.ToolName, Description: meta.Description, ArgsSchema: meta.ArgsSchema})
+	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: "recall", Description: meta.Description, ArgsSchema: meta.ArgsSchema})
 	wireTools := toolsToOllama([]tools.ToolMeta{projected})
 	if len(wireTools) != 1 {
 		t.Fatalf("unexpected ollama tools: %+v", wireTools)
@@ -31,7 +30,7 @@ func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 
 	calls := ollamaToolCallsToAPI([]ollamaToolCall{{
 		Function: ollamaToolCallFunction{
-			Name: recall.ToolName,
+			Name: "recall",
 			Arguments: map[string]any{
 				"record": map[string]any{
 					"view":   "worker.history",
@@ -44,9 +43,7 @@ func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected calls: %+v", calls)
 	}
 	testutil.FailErr(t, "validate against ollama schema", tools.ValidateToolArgs(wireSchema, calls[0].Args))
-	recReq, err := recall.ParseAndValidateRecordArgs(calls[0].Args)
-	testutil.FailErr(t, "parse record args", err)
-	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+	testutil.FailErr(t, "validate against host schema", tools.ValidateToolArgs(meta.ArgsSchema, calls[0].Args))
 
 	// Duplicate keys in wire JSON must be rejected before lossy map decode.
 	var dupCall ollamaToolCall

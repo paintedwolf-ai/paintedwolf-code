@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -15,11 +14,11 @@ import (
 func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load recall schema", err)
-	meta, ok := cfg.ToolMeta(recall.ToolName)
+	meta, ok := cfg.ToolMeta("recall")
 	if !ok {
 		t.Fatal("recall schema missing")
 	}
-	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: recall.ToolName, Description: meta.Description, ArgsSchema: meta.ArgsSchema})
+	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: "recall", Description: meta.Description, ArgsSchema: meta.ArgsSchema})
 	tcfg := bedrockToolConfig([]tools.ToolMeta{projected})
 	if tcfg == nil || len(tcfg.Tools) != 1 {
 		t.Fatalf("unexpected bedrock tool config: %+v", tcfg)
@@ -43,13 +42,12 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 			"view": "source.history",
 			"params": map[string]any{
 				"mode": "lines", "path": "server.go", "start_line": 1, "end_line": 20,
+				"nested": map[string]any{"flag": true, "tags": []any{"a", "b"}, "score": 3.5},
 			},
 		},
 	}
 	testutil.FailErr(t, "validate against bedrock schema", tools.ValidateToolArgs(wireSchema, args))
-	recReq, err := recall.ParseAndValidateRecordArgs(args)
-	testutil.FailErr(t, "parse record args", err)
-	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+	testutil.FailErr(t, "validate against host schema", tools.ValidateToolArgs(meta.ArgsSchema, args))
 
 	// Duplicate keys in a raw Smithy document must be rejected before lossy map decode.
 	rawDup := rawJSONDocument(`{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`)

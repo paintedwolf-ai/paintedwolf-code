@@ -68,8 +68,17 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 		}
 		return nil, false, false, ToolArgsOutcomeNull
 	}
-	if done && JSONHasDuplicateKeys([]byte(trimmed)) {
-		return nil, false, true, ToolArgsOutcomeMalformed
+	if done {
+		hasDup, syntaxErr := scanJSONDuplicateKeys([]byte(trimmed))
+		if hasDup {
+			return nil, false, true, ToolArgsOutcomeMalformed
+		}
+		if syntaxErr != nil {
+			if lengthCapped {
+				return nil, true, false, ToolArgsOutcomeTruncated
+			}
+			return nil, false, true, ToolArgsOutcomeMalformed
+		}
 	}
 	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
 		switch {
@@ -114,18 +123,23 @@ func DecodeUniqueJSONObject(raw []byte) (map[string]any, bool) {
 // JSONHasDuplicateKeys reports whether raw JSON contains duplicate object keys
 // at any nesting level (or malformed JSON structure).
 func JSONHasDuplicateKeys(raw []byte) bool {
+	hasDup, syntaxErr := scanJSONDuplicateKeys(raw)
+	return hasDup || syntaxErr != nil
+}
+
+func scanJSONDuplicateKeys(raw []byte) (hasDup bool, syntaxErr error) {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	return scanDuplicateKeys(dec)
 }
 
-func scanDuplicateKeys(dec *json.Decoder) bool {
+func scanDuplicateKeys(dec *json.Decoder) (bool, error) {
 	tok, err := dec.Token()
 	if err != nil {
-		return true
+		return false, err
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
-		return false
+		return false, nil
 	}
 	switch delim {
 	case '{':
@@ -133,32 +147,34 @@ func scanDuplicateKeys(dec *json.Decoder) bool {
 		for dec.More() {
 			keyTok, err := dec.Token()
 			if err != nil {
-				return true
+				return false, err
 			}
 			key, ok := keyTok.(string)
 			if !ok {
-				return true
+				return false, fmt.Errorf("expected string key")
 			}
 			if _, dup := seen[key]; dup {
-				return true
+				return true, nil
 			}
 			seen[key] = struct{}{}
-			if scanDuplicateKeys(dec) {
-				return true
+			dup, err := scanDuplicateKeys(dec)
+			if dup || err != nil {
+				return dup, err
 			}
 		}
 		_, err := dec.Token()
-		return err != nil
+		return false, err
 	case '[':
 		for dec.More() {
-			if scanDuplicateKeys(dec) {
-				return true
+			dup, err := scanDuplicateKeys(dec)
+			if dup || err != nil {
+				return dup, err
 			}
 		}
 		_, err := dec.Token()
-		return err != nil
+		return false, err
 	default:
-		return false
+		return false, nil
 	}
 }
 

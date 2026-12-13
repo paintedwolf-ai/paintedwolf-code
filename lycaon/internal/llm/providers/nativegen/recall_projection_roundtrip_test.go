@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -16,11 +15,11 @@ import (
 func TestNativegenRecallProjectionRoundTrip(t *testing.T) {
 	cfg, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load recall schema", err)
-	meta, ok := cfg.ToolMeta(recall.ToolName)
+	meta, ok := cfg.ToolMeta("recall")
 	if !ok {
 		t.Fatal("recall schema missing")
 	}
-	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: recall.ToolName, Description: meta.Description, ArgsSchema: meta.ArgsSchema})
+	projected := tools.ProjectProviderToolMeta(tools.ToolMeta{Name: "recall", Description: meta.Description, ArgsSchema: meta.ArgsSchema})
 	render, err := prepareRender(modelcall.CompletionRequest{
 		Tools:    []tools.ToolMeta{projected},
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Check workflow review"}},
@@ -42,9 +41,7 @@ func TestNativegenRecallProjectionRoundTrip(t *testing.T) {
 		},
 	}
 	testutil.FailErr(t, "validate against nativegen schema", tools.ValidateToolArgs(wireSchema, args))
-	recReq, err := recall.ParseAndValidateRecordArgs(args)
-	testutil.FailErr(t, "parse record args", err)
-	testutil.FailErr(t, "validate stock view", recall.NewStockRecordRegistry().ValidateRequest(*recReq))
+	testutil.FailErr(t, "validate against host schema", tools.ValidateToolArgs(meta.ArgsSchema, args))
 
 	// Duplicate keys in nativegen tool arguments must be rejected before lossy decode.
 	if _, err := parseArguments(`{"record":{"view":"workflow.review","params":{"view":"summary","view":"subject"}}}`); err == nil {
