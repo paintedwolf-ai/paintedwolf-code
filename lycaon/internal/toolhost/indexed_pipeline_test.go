@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -41,14 +42,16 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 
 func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemanticsEnv) {
 	t.Helper()
+	repochangetest.Acquire(t)
+	repochangetest.Watch(t, env.Dir)
 	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
-	testutil.WaitFor(t, "warm catalog index ready", func() bool {
+	testutil.WaitFor(t, "warm catalog index ready and complete", func() bool {
 		reader, status, err := cat.Trees.OpenIndex(t.Context(), testdbseed.DefaultProjectID, root, 2*time.Second)
 		testutil.FailErr(t, "open warm catalog index", err)
 		if reader != nil {
 			testutil.FailErr(t, "close warm catalog reader", reader.Close())
 		}
-		return status.State == sourcecatalog.StateReady
+		return status.State == sourcecatalog.StateReady && status.Complete && !status.Refreshing
 	})
 }
 
@@ -399,6 +402,58 @@ func TestIndexedPipelineForcedQuotaCrossingEquivalenceA14(t *testing.T) {
 			}
 			if resOn.Refusal != nil && resOn.Refusal.Code != resOff.Refusal.Code {
 				t.Fatalf("quota crossing refusal code mismatch: on=%s off=%s", resOn.Refusal.Code, resOff.Refusal.Code)
+			}
+		})
+	}
+}
+
+func TestIndexedPipelineAutoModeSelection(t *testing.T) {
+	var plansMu sync.Mutex
+	var plans []commandprogram.TypedPipePlan
+	recordPlan := func(p commandprogram.TypedPipePlan) {
+		plansMu.Lock()
+		plans = append(plans, p)
+		plansMu.Unlock()
+	}
+
+	env, cat := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, recordPlan)
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(env.Dir, "pkg"), 0o755))
+	for i := range 10 {
+		noise := filepath.Join(env.Dir, "pkg", fmt.Sprintf("noise_%02d.go", i))
+		testutil.FailErr(t, "write noise", os.WriteFile(noise, []byte(fmt.Sprintf("package pkg\n\nfunc NoiseDecl%02d() int { return %d }\n", i, i)), 0o644))
+	}
+	testutil.FailErr(t, "write target", os.WriteFile(filepath.Join(env.Dir, "pkg", "crossbar_auto.go"), []byte("package pkg\n\nfunc SearchSourceAuto() int { return 1 }\n"), 0o644))
+	warmCatalogForEnv(t, cat, env)
+
+	for _, tc := range []struct {
+		name     string
+		cmd      string
+		wantMode string
+	}{
+		{name: "rg_fzf_auto", cmd: `rg --files | fzf -f 'crsbr'`, wantMode: "indexed_rg_fzf"},
+		{name: "readtags_fzf_auto", cmd: `readtags --project-tags -l -e -n | fzf --nth=1 -f '^SearchSource'`, wantMode: "indexed_readtags_fzf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plansMu.Lock()
+			plans = nil
+			plansMu.Unlock()
+			out, err := env.Call(t, context.Background(), tc.cmd)
+			testutil.FailErr(t, "run auto-mode pipeline", err)
+			res := decodePipeOutcome(t, out)
+			if res.Status != 0 {
+				t.Fatalf("status=%d stderr=%q", res.Status, res.Stderr)
+			}
+			plansMu.Lock()
+			gotPlans := append([]commandprogram.TypedPipePlan(nil), plans...)
+			plansMu.Unlock()
+			found := false
+			for _, p := range gotPlans {
+				if p.Mode == tc.wantMode && p.MaterializedBytes < p.LogicalBytes {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("expected %s with MaterializedBytes < LogicalBytes under PlanModeAuto, got %+v", tc.wantMode, gotPlans)
 			}
 		})
 	}
