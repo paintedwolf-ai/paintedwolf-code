@@ -513,7 +513,7 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	voice := filepath.Join(t.TempDir(), "tool-voice")
 	extpackstest.WriteMinimalPack(t, voice, "acme/tool-voice", 1)
 	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "measure_page.yaml"),
-		"description: acme measure_page\nschema:\n  type: object\n")
+		"description: acme measure_page\nschema:\n  type: object\n  properties:\n    selectors:\n      type: array\n      minItems: 1\n      items:\n        type: string\n        minLength: 1\n  required: [selectors]\n  additionalProperties: false\n")
 
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + voice})
 	rep := validateScope(t, "")
@@ -540,9 +540,8 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	extpackstest.WriteMinimalPack(t, retired, "acme/retired-voice", 1)
 	extpackstest.MustWrite(t, filepath.Join(retired, "tools", "schemas", "summarize.yaml"),
 		"description: acme summarize\nschema:\n  type: object\n")
-	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + retired})
-	if rep := validateScope(t, ""); rep.OK {
-		t.Fatal("want validate to reject unregistered tools/schemas/summarize")
+	if err := applyWithRetry(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + retired}); err == nil || !strings.Contains(err.Error(), "summarize") {
+		t.Fatalf("want install to reject unregistered tools/schemas/summarize, got %v", err)
 	}
 }
 

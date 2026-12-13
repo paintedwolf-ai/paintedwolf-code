@@ -3,6 +3,7 @@ package toolhost
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -19,7 +20,7 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 	}{
 		{name: "redirect replace", source: "cat <<'EOF' > target\ntext\nEOF", code: "PROGRESS_MISSING", needsChecklist: true},
 		{name: "redirect append", source: "printf 'text' >> target", code: "PROGRESS_MISSING", needsChecklist: true},
-		{name: "read outside roots", source: "cat < ../outside", code: "SURVEY_PATH_ESCAPE"},
+		{name: "read outside roots", source: "cat ../outside", code: "SURVEY_PATH_ESCAPE", wantAdmission: true},
 		{name: "listener query invalid port", source: "lsof -i :0", code: "COMMAND_OPERAND_INVALID"},
 		{name: "listener query invalid state", source: "lsof -i :80 -sTCP:ESTABLISHED", code: "COMMAND_OPERAND_INVALID"},
 		{name: "invalid sleep duration", source: "sleep bogus", code: "COMMAND_OPERAND_INVALID"},
@@ -33,6 +34,11 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newComposedProgramFixture(t)
+			if tc.code == "SURVEY_PATH_ESCAPE" {
+				outside := filepath.Join(filepath.Dir(f.Dir), "outside")
+				testutil.FailErr(t, "write outside fixture", os.WriteFile(outside, []byte("outside-secret\n"), 0o600))
+				t.Cleanup(func() { _ = os.Remove(outside) })
+			}
 			if tc.needsChecklist {
 				testutil.FailErr(t, "clear progress", f.ClearProgress())
 			}
@@ -74,6 +80,9 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 			}
 			if (result.CompletedEffects > 0) != tc.wantEffects || result.UncertainEffects != 0 {
 				t.Fatalf("unexpected effects: %+v", result)
+			}
+			if tc.code == "SURVEY_PATH_ESCAPE" && (result.Stdout != "" || strings.Contains(result.Stderr, "outside-secret")) {
+				t.Fatalf("out-of-root content leaked: stdout=%q stderr=%q", result.Stdout, result.Stderr)
 			}
 			data, err := os.ReadFile(filepath.Join(f.Dir, "target"))
 			if tc.wantEffects {
