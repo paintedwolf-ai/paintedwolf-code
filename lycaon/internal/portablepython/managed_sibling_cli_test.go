@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -22,10 +22,20 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 	stockCatalog := extpackstest.StockCatalog(t)
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
 		Catalog:        stockCatalog,
-		Runner:         hostcmd.NewRunner(),
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
+	fixture := programtest.New(t, programtest.Options{})
+	original := fixture.Runtime
+	testutil.FailErr(t, "configure command program services", rt.Commands.SetProgramServices(toolhost.ProgramServices{
+		Recorder:       fixture.Recorder,
+		Blobs:          original.Blobs,
+		Projector:      original.Projector,
+		Progress:       original.Progress,
+		Sessions:       original.Sessions,
+		Provenance:     original.Provenance,
+		SourceObserver: original.SourceObserver,
+	}))
 
 	base := t.TempDir()
 	mainDir := filepath.Join(base, "main")
