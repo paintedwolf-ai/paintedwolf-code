@@ -59,7 +59,7 @@ export function WatchPreview(props: Props) {
   });
   return (
     <>
-      <div class="activity-preview" data-testid="standing-watch-next-runs">
+      <div class="den-stage-activity-preview" data-testid="standing-watch-next-runs">
         <ThemeIcon slot="recents" />
         <span>{estimate()}{hasEvents() && props.draft.conditions.some(c => c.kind === "timer") ? " · Or a matching change" : ""}</span>
         <DenButton type="button" variant="link" compact onClick={props.edit} aria-expanded={props.editing}>

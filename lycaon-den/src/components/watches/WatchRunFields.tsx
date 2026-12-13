@@ -63,12 +63,12 @@ export function WatchRunFields(props: Props) {
   };
   return (
     <>
-      <fieldset class="activity-group">
-        <legend class="activity-heading">
+      <fieldset class="den-stage-activity-group">
+        <legend class="den-stage-activity-heading">
           <span>Run limits</span>
-          <span class="activity-hint" data-testid="standing-watch-ceiling">{estimate()}</span>
+          <span class="den-stage-activity-hint" data-testid="standing-watch-ceiling">{estimate()}</span>
         </legend>
-        <div class="activity-columns">
+        <div class="den-stage-activity-columns">
           <DenField label="Minimum gap (minutes)">
             <DenNumberInput id={id("gap")} aria-describedby={describedBy("gap")}
               min={15} max={1440} step={1} value={props.draft.minGapMinutes}
@@ -85,15 +85,15 @@ export function WatchRunFields(props: Props) {
               onInput={event => props.change({ dailyRunCap: event.currentTarget.value })} />
           </DenField>
         </div>
-        <p class="activity-hint">The gap applies to file and Git changes. Estimates use the configured limits.</p>
+        <p class="den-stage-activity-hint">The gap applies to file and Git changes. Estimates use the configured limits.</p>
       </fieldset>
-      <DenButton type="button" variant="ghost" class="activity-heading" aria-expanded={props.expanded}
+      <DenButton type="button" variant="ghost" class="den-stage-activity-heading" aria-expanded={props.expanded}
         aria-controls={id("settings")} onClick={props.toggle}>
         <span>{props.expanded ? "▾" : "▸"} Run settings</span>
-        <span class="activity-hint">{summary()}</span>
+        <span class="den-stage-activity-hint">{summary()}</span>
       </DenButton>
       <div id={id("settings")} hidden={!props.expanded}>
-        <div class="activity-columns">
+        <div class="den-stage-activity-columns">
           <DenField label="Target">
             <DenSelect aria-label="Target" options={targets} value={props.draft.targetKind}
               onValueChange={value => props.change({ targetKind: value === "existing_chat" ? value : "new_chat" })} />
@@ -110,7 +110,7 @@ export function WatchRunFields(props: Props) {
                   onInput={event => props.change({ modelId: event.currentTarget.value })} />
               </DenField>
               <Show when={props.workflowError}>
-                <p class="activity-wide" role="status">Could not load additional workflows.
+                <p class="den-stage-activity-wide" role="status">Could not load additional workflows.
                   <DenButton type="button" variant="link" onClick={props.reloadWorkflows}>Retry</DenButton>
                 </p>
               </Show>
@@ -120,7 +120,7 @@ export function WatchRunFields(props: Props) {
               <DenInput id={id("session")} aria-describedby={describedBy("session")} value={props.draft.targetSessionId}
                 onInput={event => props.change({ targetSessionId: event.currentTarget.value })} />
             </DenField>
-            <p class="activity-hint">Workflow and model follow the existing chat.</p>
+            <p class="den-stage-activity-hint">Workflow and model follow the existing chat.</p>
           </Show>
           <DenField label="Gate">
             <DenSelect id={id("gate")} aria-describedby={describedBy("gate")} aria-label="Gate"
@@ -128,13 +128,13 @@ export function WatchRunFields(props: Props) {
               value={props.draft.gate?.kind ?? ""} onValueChange={changeGate} />
           </DenField>
           <Show when={!timerOnly()}>
-            <p class="activity-hint">Only timer conditions can use a gate.</p>
+            <p class="den-stage-activity-hint">Only timer conditions can use a gate.</p>
           </Show>
           <Show when={props.draft.gate}>
             <WatchSelectorFields fields={props.fields} prefix="gate" label="Gate" selector={props.draft.gate!}
               onChange={gate => props.change({ gate })} />
           </Show>
-          <DenCheckbox class="activity-wide" checked={props.draft.allowUnpriced}
+          <DenCheckbox class="den-stage-activity-wide" checked={props.draft.allowUnpriced}
             onChange={event => props.change({ allowUnpriced: event.currentTarget.checked })}>
             Allow unpriced models. Spend limits cannot be enforced for these models.
           </DenCheckbox>

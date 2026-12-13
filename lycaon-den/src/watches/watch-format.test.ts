@@ -81,7 +81,7 @@ describe("watch formatting and schedule preview", () => {
 
     expect(formatActivitySpendHeader([])).toBeNull();
     expect(formatActivitySpendHeader([base, paused])).toBe(
-      "Up to $16 a day across 2 standing watches",
+      "Estimated limit $16 a day across 2 standing watches",
     );
     expect(
       formatActivitySpendHeader([{ ...base, allow_unpriced: true }]),
