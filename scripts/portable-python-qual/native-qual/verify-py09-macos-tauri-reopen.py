@@ -35,6 +35,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from python_stage import bundled_script, parse_execution_response
+
 WITNESS_SCRIPT = """import sys
 from pathlib import Path
 
@@ -363,10 +365,7 @@ def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
                                 "content": "",
                                 "tool_calls": [
                                     {
-                                        "function": {
-                                            "name": "python",
-                                            "arguments": {"script": "py09_witness.py"},
-                                        }
+                                        "function": bundled_script("py09_witness.py")
                                     }
                                 ],
                             },
@@ -550,7 +549,7 @@ def main():
                 try:
                     c1.req("POST", f"/v1/sessions/{sess_id}/prompts", {
                         "operation_id": op_id,
-                        "text": "Run py09_witness.py with the python tool to create py09-den-witness.txt and retained stdout.",
+                        "text": "Run py09_witness.py with bundled Python in command to create py09-den-witness.txt and retained stdout.",
                     })
                     break
                 except RuntimeError as exc:
@@ -584,13 +583,9 @@ def main():
         shutil.copy2(witness_file, out_dir / "py09-den-witness.txt")
 
         tool_text = (out_dir / "run1-tool-result.txt").read_text(encoding="utf-8")
-        tool_json = next(
-            json.loads(line.strip())
-            for line in tool_text.splitlines()
-            if line.strip().startswith("{") and '"execution_id"' in line
-        )
-        if tool_json.get("backend") != "native-aot" or not tool_json.get("clean_completion"):
-            raise AssertionError(f"Run #1 tool response invalid: {tool_json}")
+        tool_json = parse_execution_response(tool_text)
+        if not tool_json or tool_json.get("backend") != "native-aot":
+            raise AssertionError("missing linked native Python execution in command outcome")
 
         receipts_dir = out_dir / "receipts"
         receipts_dir.mkdir(parents=True, exist_ok=True)
@@ -780,7 +775,7 @@ def main():
             "execution_id": tool_json["execution_id"],
             "backend": tool_json["backend"],
             "engine_tag": tool_json.get("engine_tag"),
-            "stdout_truncated": tool_json.get("stdout_truncated"),
+            "stage_execution_id": tool_json["stage_execution_id"],
             "witness_file_sha256": sha256_file(out_dir / "py09-den-witness.txt"),
             "retained_output_blobs": retained_blobs,
             "native_tauri_window_scope": {

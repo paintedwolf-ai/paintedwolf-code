@@ -3,7 +3,7 @@
 
 Launches the REAL staged `pw` sidecar binary (`serve`) with
 PW_PORTABLE_PYTHON_IMAGE_DIR and PW_PORTABLE_PYTHON_ENGINE_DIR UNSET,
-invokes the registered `python` tool on the frozen workbook workload
+invokes the registered `command` tool with bundled Python on the frozen workbook workload
 (`config/repos.yaml` -> `repositories.xlsx`) via a local deterministic
 loopback provider, captures raw requests/responses/receipts, and
 independently verifies:
@@ -33,6 +33,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from python_stage import bundled_script, parse_execution_response
+
 def sha256_file(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
@@ -41,19 +43,6 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def parse_execution_response(text: str) -> dict | None:
-    for candidate in (text, *text.splitlines()):
-        if not candidate.lstrip().startswith("{"):
-            continue
-        try:
-            result = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(result, dict) and result.get("execution_id"):
-            return result
-    return None
 
 
 def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
@@ -117,10 +106,7 @@ def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
                                 "content": "",
                                 "tool_calls": [
                                     {
-                                        "function": {
-                                            "name": "python",
-                                            "arguments": {"script": "workbook.py"},
-                                        }
+                                        "function": bundled_script("workbook.py")
                                     }
                                 ],
                             },
@@ -478,7 +464,7 @@ def main():
                 try:
                     client.req("POST", f"/v1/sessions/{sess_id}/prompts", {
                         "operation_id": op_id,
-                        "text": "Run workbook.py using the python tool to generate repositories.xlsx.",
+                        "text": "Run workbook.py using bundled Python in command to generate repositories.xlsx.",
                     })
                     break
                 except RuntimeError as exc:
@@ -583,7 +569,7 @@ def main():
             raise AssertionError(f"receipt runtime_image_id={last_rec.get('runtime_image_id')} != staged image_id={image_id}")
 
         if not isinstance(tool_result_json, dict):
-            raise AssertionError(f"could not parse JSON ToolResponse from tool_result_text: {tool_result_text[:300]!r}")
+            raise AssertionError(f"could not parse JSON command outcome from tool_result_text: {tool_result_text[:300]!r}")
         observed_backend = str(tool_result_json.get("backend") or "")
         observed_engine_tag = str(tool_result_json.get("engine_tag") or "")
         if observed_backend != "native-aot":
