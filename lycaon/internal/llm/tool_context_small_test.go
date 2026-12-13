@@ -73,7 +73,7 @@ func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
 	var messages []compaction.ContextMessage
 	for i := 0; i < 60; i++ {
 		target := api.NavigationTarget{ProjectID: "p", RootID: "r", Path: fmt.Sprintf("module%d/a.go", i), EntryKind: api.NavigationEntryKindFile}
-		row := compaction.ContextMessage{ID: fmt.Sprintf("m%d", i), Ord: int64(i + 1), Role: string(api.MessageRoleAssistant), Content: target.Path + " " + strings.Repeat("padding ", 20)}
+		row := compaction.ContextMessage{ID: fmt.Sprintf("m%d", i), Ord: int64(i + 1), Role: string(api.MessageRoleAssistant), Content: target.Path + " " + strings.Repeat("padding ", 60)}
 		row.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
 		messages = append(messages, row)
 	}
