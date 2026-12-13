@@ -85,6 +85,9 @@ type ProgramRuntime struct {
 	// PortablePython executes managed pytest and markdown-it
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
+	// PythonLaunchLookup optionally overrides executable resolution for bare
+	// python/python3 PATH routing (defaults to lycexec.LaunchLookup).
+	PythonLaunchLookup func(string, lycexec.ExecOpts) (string, error)
 
 	mu        sync.Mutex
 	outputs   map[string]*invocation.ProgramOutputRetention
@@ -226,7 +229,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock(), r.PortablePython)
+	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock(), r.PortablePython, r.PythonLaunchLookup)
 	if err != nil {
 		return "", err
 	}
@@ -335,6 +338,7 @@ func initProgramRun(
 	source string,
 	clock commandprogram.Clock,
 	pyRunner PythonRunner,
+	pyLookup func(string, lycexec.ExecOpts) (string, error),
 ) (*programRun, error) {
 	pythonRuntime, err := extractPythonRuntimeArg(args)
 	if err != nil {
@@ -345,7 +349,7 @@ func initProgramRun(
 		envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots,
 		tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID,
 		window:      newProgramWindow(tc, CanonicalCommandKey(tc, args), clock),
-		pythonState: newPythonRoutingState(pyRunner, pythonRuntime, tc),
+		pythonState: newPythonRoutingState(pyRunner, pyLookup, pythonRuntime, tc),
 	}, nil
 }
 

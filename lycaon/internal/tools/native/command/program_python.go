@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/httpevidence"
@@ -564,16 +565,18 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 }
 
 type pythonRoutingState struct {
-	runner     PythonRunner
-	runtime    string
-	activeVenv *activePythonVenv
+	runner       PythonRunner
+	launchLookup func(string, lycexec.ExecOpts) (string, error)
+	runtime      string
+	activeVenv   *activePythonVenv
 }
 
-func newPythonRoutingState(runner PythonRunner, runtime string, tc tools.ToolContext) pythonRoutingState {
+func newPythonRoutingState(runner PythonRunner, launchLookup func(string, lycexec.ExecOpts) (string, error), runtime string, tc tools.ToolContext) pythonRoutingState {
 	return pythonRoutingState{
-		runner:     runner,
-		runtime:    runtime,
-		activeVenv: captureActivePythonVenv(os.LookupEnv, tc),
+		runner:       runner,
+		launchLookup: launchLookup,
+		runtime:      runtime,
+		activeVenv:   captureActivePythonVenv(os.LookupEnv, tc),
 	}
 }
 type activePythonVenv struct {
@@ -694,36 +697,41 @@ func (r pythonStageRouter) lookupExternalExecutable(cmdName string, requestEnv [
 	if err != nil {
 		return "", err
 	}
-	return lycexec.LaunchLookup(cmdName, opts)
+	lookup := lycexec.LaunchLookup
+	if r.d != nil && r.d.run != nil && r.d.run.pythonState.launchLookup != nil {
+		lookup = r.d.run.pythonState.launchLookup
+	}
+	return lookup(cmdName, opts)
 }
 
-func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (*matchedActiveVenv, bool) {
+func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []string) (lookupPath string, lookupErr error, lookedUp bool, matched *matchedActiveVenv) {
 	if r.d == nil || r.d.run == nil || r.d.run.pythonState.activeVenv == nil {
-		return nil, false
+		return "", nil, false, nil
 	}
-	lookupPath, err := r.lookupExternalExecutable(cmdName, requestEnv)
-	if err != nil || lookupPath == "" {
-		return nil, false
+	lookupPath, lookupErr = r.lookupExternalExecutable(cmdName, requestEnv)
+	lookedUp = true
+	if lookupErr != nil || lookupPath == "" {
+		return lookupPath, lookupErr, lookedUp, nil
 	}
 	// Match the venv's bin directory against the effective PATH lookup BEFORE
 	// resolving any interpreter symlink to its base installation.
 	if evalExistingDir(filepath.Dir(lookupPath)) != r.d.run.pythonState.activeVenv.EvalBinDir {
-		return nil, false
+		return lookupPath, nil, lookedUp, nil
 	}
 	binDirInfo, err := os.Stat(r.d.run.pythonState.activeVenv.BinDir)
 	if err != nil {
-		return nil, false
+		return lookupPath, nil, lookedUp, nil
 	}
 	entryInfo, err := os.Lstat(lookupPath)
 	if err != nil {
-		return nil, false
+		return lookupPath, nil, lookedUp, nil
 	}
 	targetInfo, err := os.Stat(lookupPath)
 	if err != nil {
-		return nil, false
+		return lookupPath, nil, lookedUp, nil
 	}
 	target, _ := os.Readlink(lookupPath)
-	return &matchedActiveVenv{
+	return lookupPath, nil, lookedUp, &matchedActiveVenv{
 		RootDir:           r.d.run.pythonState.activeVenv.RootDir,
 		BinDir:            r.d.run.pythonState.activeVenv.BinDir,
 		ExecPath:          lookupPath,
@@ -733,7 +741,7 @@ func (r pythonStageRouter) matchActivePythonVenv(cmdName string, requestEnv []st
 		TargetInfo:        targetInfo,
 		TargetModTimeUnix: targetInfo.ModTime().UnixNano(),
 		TargetSize:        targetInfo.Size(),
-	}, true
+	}
 }
 
 func (m *matchedActiveVenv) verifyUnchanged(cmdName string) error {
@@ -786,6 +794,9 @@ type pythonExternalRoute struct {
 	RequestedSelection string
 	RuntimeSource      string
 	MatchedVenv        *matchedActiveVenv
+	ResolvedExec       string
+	LookupErr          error
+	LookedUp           bool
 }
 
 func isBarePythonCommand(name string) bool {
@@ -810,18 +821,31 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	switch requested {
 	case PythonRuntimePath:
 		routeToPath = true
-		if matched, ok := r.matchActivePythonVenv(cmdName, request.Environment); ok {
+		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		route.LookedUp = lookedUp
+		route.LookupErr = lookupErr
+		if matched != nil {
 			route.RuntimeSource = "active_venv"
 			route.MatchedVenv = matched
+			route.ResolvedExec = matched.ExecPath
+		} else if lookupPath != "" {
+			route.ResolvedExec = lookupPath
 		}
 	case PythonRuntimeBundled:
 		routeToPath = false
 	default: // PythonRuntimeAuto
-		if matched, ok := r.matchActivePythonVenv(cmdName, request.Environment); ok {
+		lookupPath, lookupErr, lookedUp, matched := r.matchActivePythonVenv(cmdName, request.Environment)
+		route.LookedUp = lookedUp
+		route.LookupErr = lookupErr
+		if matched != nil {
 			routeToPath = true
 			route.RuntimeSource = "active_venv"
 			route.MatchedVenv = matched
+			route.ResolvedExec = matched.ExecPath
 		} else {
+			if lookupPath != "" {
+				route.ResolvedExec = lookupPath
+			}
 			bound, err := BindPythonArgv(argv)
 			if err != nil {
 				return d.refuseArgv(ctx, spec, request, err, streams)
@@ -865,9 +889,17 @@ func (r pythonStageRouter) invokeExternalPython(ctx context.Context, request com
 	}
 	var launched bool
 	var launchedExecPath string
-	resolvedExec := ""
+	resolvedExec := route.ResolvedExec
+	lookupErr := route.LookupErr
 	if route.MatchedVenv != nil {
 		resolvedExec = route.MatchedVenv.ExecPath
+	}
+	if !route.LookedUp && resolvedExec == "" && !strings.ContainsRune(cmdName, '/') && !strings.ContainsRune(cmdName, filepath.Separator) {
+		resolvedExec, lookupErr = r.lookupExternalExecutable(cmdName, request.Environment)
+	}
+	if lookupErr != nil && confine.IsCommandNotFound(lookupErr) {
+		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", cmdName)
+		return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
 	}
 	result, err := d.invokeExternalWithHooks(ctx, request, streams, externalStageHooks{
 		resolvedExecutable:  resolvedExec,
@@ -934,7 +966,7 @@ func (r pythonStageRouter) bindingInfo(name string, requestEnv []string) (mode s
 	if requested == "" {
 		requested = PythonRuntimeAuto
 	}
-	if matched, ok := r.matchActivePythonVenv(name, requestEnv); ok && requested != PythonRuntimeBundled {
+	if _, _, _, matched := r.matchActivePythonVenv(name, requestEnv); matched != nil && requested != PythonRuntimeBundled {
 		return "active_venv", false, matched.ExecPath
 	}
 	if requested == PythonRuntimePath || d.run.pythonState.runner == nil {

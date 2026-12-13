@@ -179,8 +179,8 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 		paths: paths,
 	}
 
-	matched, ok := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
-	if !ok || matched == nil {
+	_, _, _, matched := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
+	if matched == nil {
 		t.Fatal("expected pre-symlink bin match for active venv")
 	}
 	if err := matched.verifyUnchanged("python3"); err != nil {
@@ -196,8 +196,8 @@ func TestActivePythonVenvIdentityAndDriftDetection(t *testing.T) {
 	}
 
 	// Re-capture after target update, then replace the venv directory at the same path.
-	matched2, ok := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
-	if !ok {
+	_, _, _, matched2 := (pythonStageRouter{d: d}).matchActivePythonVenv("python3", nil)
+	if matched2 == nil {
 		t.Fatal("expected re-match")
 	}
 	backupDir := filepath.Join(baseDir, "proj", ".venv-old")
