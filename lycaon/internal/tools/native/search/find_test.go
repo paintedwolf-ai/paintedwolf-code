@@ -285,7 +285,7 @@ func TestEffectModesFollowTheCatalog(t *testing.T) {
 			t.Fatalf("%v mode %q, want catalogued %q", c.argv, got, c.mode)
 		}
 	}
-	if !slices.Equal(h.owners.Commands(), []string{"find", "grep", "rg", "tree"}) {
+	if !slices.Equal(h.owners.Commands(), []string{"find", "grep", "readtags", "rg", "tree"}) {
 		t.Fatalf("commands %v", h.owners.Commands())
 	}
 }
