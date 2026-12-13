@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
@@ -53,15 +51,6 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	seed100k(envOn.Dir)
 	seed100k(envOff.Dir)
 	warmCatalogForEnv(t, catOn, envOn)
-
-	// Warm declaration inventory on envOn before measuring warm readtags|fzf.
-	root := sourcecatalog.Root{ID: "r1", Path: envOn.Dir}
-	testutil.WaitFor(t, "warm declarations ready", func() bool {
-		res, err := catOn.Declarations.Lookup(t.Context(), testdbseed.DefaultProjectID, root, sourcecatalog.DeclarationQuery{
-			Prefix: "SearchSourceTarget",
-		})
-		return err == nil && len(res.Declarations) >= 250
-	})
 
 	shapes := []struct {
 		name string
