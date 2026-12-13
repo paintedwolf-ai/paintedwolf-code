@@ -209,7 +209,7 @@ type ledgerEffectRow struct {
 	Path                 string
 	FromPath             string
 	Op                   string
-	AfterSHA             string
+	BeforeSHA, AfterSHA  string
 	Cause                string
 	ActorClass           string
 	IsOwn                bool
@@ -259,6 +259,9 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 	if err != nil {
 		return false, err
 	}
+	if prevSnap == nil && len(effects) > 0 {
+		prevSnap = recoverManifest(curSnap, effects, persisted)
+	}
 	sample := beginSample(reg, altIdx)
 	matched := false
 	for _, effect := range effects {
@@ -297,7 +300,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 			}
 		}
 	}
-	return sample.recordDiskChanges(ctx, s, cond, prevSnap, curSnap, through, matched, len(effects) > 0)
+	return sample.recordDiskChanges(ctx, s, cond, prevSnap, curSnap, through, matched)
 }
 
 func sourceCoverageGap(ctx context.Context, s *Store, reg Registration, index int, cond awaitstore.Condition, reason string) (bool, error) {
@@ -313,12 +316,12 @@ func sourceCoverageGap(ctx context.Context, s *Store, reg Registration, index in
 	return true, markSourceWatchUnavailable(s, ctx, reg)
 }
 
-func (sample *sourceSample) recordDiskChanges(ctx context.Context, s *Store, cond awaitstore.Condition, previous, current map[string]string, through int64, matched, hasLedger bool) (bool, error) {
+func (sample *sourceSample) recordDiskChanges(ctx context.Context, s *Store, cond awaitstore.Condition, previous, current map[string]string, through int64, matched bool) (bool, error) {
 	manifest, ledger := fileManifestCursorKey(sample.index), fileLedgerOrdCursorKey(sample.index)
 	encoded := encodePersistedManifest(current)
 	ordinal := strconv.FormatInt(through, 10)
 	updates := map[string]string{manifest: encoded, ledger: ordinal}
-	if previous == nil && !hasLedger && encoded != sample.reg.Cursors[manifest] {
+	if previous == nil && encoded != sample.reg.Cursors[manifest] {
 		return sample.commit(ctx, s, &MatchInput{SourceKind: "file_change", Outcome: "resync", Evidence: map[string]any{
 			"kind": "file_change", "root": cond.Root, "path": cond.Path, "resync": true, "actor_class": "unattributed",
 		}}, updates)

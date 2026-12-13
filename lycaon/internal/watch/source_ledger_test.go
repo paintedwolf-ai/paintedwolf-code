@@ -112,3 +112,41 @@ func TestUnrelatedLedgerPageCannotMaskDigestChangeDuringRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestColdManifestDistinguishesOwnEffectFromUnrecordedChange(t *testing.T) {
+	ctx := t.Context()
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	root := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "large", dir)
+	write := func(name, body string) {
+		t.Helper()
+		testutil.FailErr(t, "write selector", os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	}
+	for i := range 65 {
+		write(fmt.Sprintf("%02d", i), "a")
+	}
+	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+	effect := sourceledger.RecordInput{RecordLocation: sourceledger.RecordLocation{RootID: root, Path: "00"}, ProjectID: owner.ProjectID, Origin: api.SourceChangeOriginAgent, SessionID: owner.SessionID, Cause: "agent_edit", Op: api.SourceChangeOpCreate, After: []byte("a")}
+	testutil.FailErr(t, "seed own file", ledger.Record(ctx, effect))
+	receipt, err := store.Register(ctx, RegisterRequest{Owner: owner, Repeat: true,
+		Authority:  Authority{ProjectDir: dir, Roots: []WatchRootGrant{{RootID: root, Label: "repo", Path: dir}}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "."}},
+	})
+	testutil.FailErr(t, "watch directory", err)
+	for i, body := range []string{"b", "c"} {
+		effect.Op = api.SourceChangeOpWrite
+		effect.Before, effect.After = effect.After, []byte(body)
+		testutil.FailErr(t, "own change", ledger.Record(ctx, effect))
+		write(effect.Path, body)
+		if i == 1 {
+			write("01", "external")
+		}
+		store = NewStore(database, clock)
+		testutil.FailErr(t, "recover directory", store.Recover(ctx))
+		view, err := store.Inspect(ctx, owner, receipt.Handle)
+		testutil.FailErr(t, "inspect directory", err)
+		if view.PendingMatches != i || (i == 1 && (view.LatestMatch == nil || view.LatestMatch.Outcome != "resync")) {
+			t.Fatalf("own change %s: %+v", body, view)
+		}
+	}
+}
