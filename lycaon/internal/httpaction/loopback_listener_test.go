@@ -254,19 +254,23 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 	}
 }
 
-func TestLoopbackFallbackHelperProcess(t *testing.T) {
-	if os.Getenv("PW_TEST_LOOPBACK_HELPER") != "1" {
-		return
-	}
+func runLoopbackFallbackHelper() int {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "listen: %v\n", err)
-		os.Exit(2)
+		return 2
 	}
 	defer func() { _ = ln.Close() }()
 	_, _ = fmt.Fprintln(os.Stdout, ln.Addr().String())
 	_, _ = io.Copy(io.Discard, os.Stdin)
-	os.Exit(0)
+	return 0
+}
+
+func TestLoopbackFallbackHelperProcess(t *testing.T) {
+	if os.Getenv("PW_TEST_LOOPBACK_HELPER") != "1" {
+		return
+	}
+	os.Exit(runLoopbackFallbackHelper())
 }
 
 func TestObserveLoopbackEndpointFallbackClassifiesSessionHolderKinds(t *testing.T) {
