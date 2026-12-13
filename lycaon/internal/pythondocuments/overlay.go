@@ -26,6 +26,7 @@ type overlayNode struct {
 	kind             nodeKind
 	target           pythonruntime.CanonicalTarget
 	data             []byte
+	dataShared       bool
 	mode             fs.FileMode
 	accessTime       time.Time
 	modTime          time.Time

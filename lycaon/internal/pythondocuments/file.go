@@ -98,6 +98,12 @@ func (f *overlayFile) Write(p []byte) (int, pythonruntime.Errno) {
 		grown := make([]byte, end)
 		copy(grown, f.node.data)
 		f.node.data = grown
+		f.node.dataShared = false
+	} else if f.node.dataShared {
+		detached := make([]byte, len(f.node.data))
+		copy(detached, f.node.data)
+		f.node.data = detached
+		f.node.dataShared = false
 	}
 	n := copy(f.node.data[f.offset:], p)
 	f.offset += int64(n)
@@ -169,10 +175,12 @@ func (f *overlayFile) Truncate(size int64) pythonruntime.Errno {
 	curLen := int64(len(f.node.data))
 	if size < curLen {
 		f.node.data = append([]byte(nil), f.node.data[:size]...)
+		f.node.dataShared = false
 	} else if size > curLen {
 		grown := make([]byte, size)
 		copy(grown, f.node.data)
 		f.node.data = grown
+		f.node.dataShared = false
 	}
 	f.node.contentModified = true
 	f.node.modTime = f.adapter.now().UTC()

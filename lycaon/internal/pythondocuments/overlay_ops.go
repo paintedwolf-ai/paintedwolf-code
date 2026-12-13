@@ -154,6 +154,7 @@ func (a *OverlayAdapter) openExistingOverlayNodeLocked(parentOpID string, ov *ov
 	if req.Flags&pythonruntime.OpenTruncate != 0 {
 		ov.mu.Lock()
 		ov.data = nil
+		ov.dataShared = false
 		ov.contentModified = true
 		ov.modTime = a.now().UTC()
 		if ov.writeOriginFrame == nil {
@@ -247,10 +248,15 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			if existing, ok := a.readObjects[k]; ok && !existing.unlinked {
 				existing.openReadHandles++
-				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readSnapshot: existing.data, hasReadSnapshot: true}, pythonruntime.ErrnoSuccess
+				existing.mu.Lock()
+				snapData := existing.data
+				existing.dataShared = true
+				existing.mu.Unlock()
+				return &overlayFile{adapter: a, node: existing, flags: req.Flags, readOpID: readOpID, parentOpID: parentOpID, writeOriginFrame: req.OriginFrame, readSnapshot: snapData, hasReadSnapshot: true}, pythonruntime.ErrnoSuccess
 			}
 		}
 		roNode := newNodeFromSnapshot(snap, nodeFile, a.now().UTC(), snap.Inode, append([]byte(nil), snap.Bytes...))
+		roNode.dataShared = true
 		if snap.Target.Namespace == pythonruntime.NamespaceWorkspace {
 			roNode.openReadHandles = 1
 			a.readObjects[k] = roNode
@@ -267,6 +273,7 @@ func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKe
 			delete(a.readObjects, k)
 			existing.mu.Lock()
 			existing.data = data
+			existing.dataShared = false
 			existing.modTime = a.now().UTC()
 			existing.contentModified = existing.contentModified || req.Flags&pythonruntime.OpenTruncate != 0
 			existing.mutationSeq = a.allocSeqLocked()

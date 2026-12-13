@@ -704,4 +704,128 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("metadata and rename promotion detach shared snapshot before in-place write", func(t *testing.T) {
+		sub := t.TempDir()
+		if err := os.WriteFile(filepath.Join(sub, "meta.txt"), []byte("abcdef"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "ren_src.txt"), []byte("123456"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		store := NewHostDocumentStore([]RootSpec{{RootID: "root-main", Label: "repo", HostRoot: sub, Writable: true}})
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "exec-cow-snapshot",
+			Store:       store,
+			Roots:       []RootSpec{{RootID: "root-main", Label: "repo", HostRoot: sub, Writable: true}},
+			CWD:         sub,
+		})
+		adapter := NewRootedOverlayAdapter(overlay, "root-main", sub)
+		ctx := pythonruntime.WithParentOperationID(context.Background(), "op-cow")
+
+		// Case 1: Utimens promotion followed by non-truncating in-place write within existing length.
+		earlyMeta, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "meta.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open earlyMeta: %v", errno)
+		}
+		wantMetaMt := time.Date(2025, 11, 9, 10, 0, 0, 0, time.UTC)
+		if errno := earlyMeta.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantMetaMt.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("earlyMeta Utimens: %v", errno)
+		}
+		wMeta, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "meta.txt", Flags: pythonruntime.OpenWrite})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open wMeta: %v", errno)
+		}
+		if _, werr := wMeta.Write([]byte("Z")); werr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("wMeta.Write: %v", werr)
+		}
+		// Apply explicit timestamp again so both handles observe deterministic live mtime.
+		wantMetaMt2 := time.Date(2025, 11, 9, 11, 0, 0, 0, time.UTC)
+		if errno := wMeta.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantMetaMt2.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("wMeta Utimens: %v", errno)
+		}
+		_ = wMeta.Close()
+
+		// Old reader still sees original snapshot bytes and SeekEnd length, plus live updated metadata.
+		endPos, serr := earlyMeta.SeekGuest(0, 2 /* io.SeekEnd */)
+		if serr != pythonruntime.ErrnoSuccess || endPos != 6 {
+			t.Fatalf("earlyMeta SeekEnd = (%d, %v), want (6, SUCCESS)", endPos, serr)
+		}
+		if _, serr := earlyMeta.SeekGuest(0, 0 /* io.SeekStart */); serr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("earlyMeta SeekStart: %v", serr)
+		}
+		buf := make([]byte, 16)
+		n, rerr := earlyMeta.Read(buf)
+		if rerr != pythonruntime.ErrnoSuccess || string(buf[:n]) != "abcdef" {
+			t.Fatalf("earlyMeta Read = (%q, %v), want (%q, SUCCESS)", string(buf[:n]), rerr, "abcdef")
+		}
+		if st, serr := earlyMeta.Stat(); serr != pythonruntime.ErrnoSuccess || !st.ModTime.UTC().Equal(wantMetaMt2) {
+			t.Fatalf("earlyMeta Stat mtime = %v (err=%v), want %v", st.ModTime.UTC(), serr, wantMetaMt2)
+		}
+		_ = earlyMeta.Close()
+
+		// New reader sees updated bytes and live updated metadata.
+		newMeta, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "meta.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open newMeta: %v", errno)
+		}
+		n, rerr = newMeta.Read(buf)
+		if rerr != pythonruntime.ErrnoSuccess || string(buf[:n]) != "Zbcdef" {
+			t.Fatalf("newMeta Read = (%q, %v), want (%q, SUCCESS)", string(buf[:n]), rerr, "Zbcdef")
+		}
+		if st, serr := newMeta.Stat(); serr != pythonruntime.ErrnoSuccess || !st.ModTime.UTC().Equal(wantMetaMt2) {
+			t.Fatalf("newMeta Stat mtime = %v (err=%v), want %v", st.ModTime.UTC(), serr, wantMetaMt2)
+		}
+		_ = newMeta.Close()
+
+		// Case 2: Rename promotion followed by non-truncating in-place write within existing length.
+		earlyRen, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ren_src.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open earlyRen: %v", errno)
+		}
+		if rerr := adapter.Rename(ctx, "ren_src.txt", "ren_dst.txt"); rerr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename ren_src -> ren_dst: %v", rerr)
+		}
+		wRen, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ren_dst.txt", Flags: pythonruntime.OpenWrite})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open wRen: %v", errno)
+		}
+		if _, werr := wRen.Write([]byte("9")); werr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("wRen.Write: %v", werr)
+		}
+		wantRenMt := time.Date(2025, 11, 9, 12, 0, 0, 0, time.UTC)
+		if errno := earlyRen.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantRenMt.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("earlyRen Utimens: %v", errno)
+		}
+		_ = wRen.Close()
+
+		endPos, serr = earlyRen.SeekGuest(0, 2 /* io.SeekEnd */)
+		if serr != pythonruntime.ErrnoSuccess || endPos != 6 {
+			t.Fatalf("earlyRen SeekEnd = (%d, %v), want (6, SUCCESS)", endPos, serr)
+		}
+		if _, serr := earlyRen.SeekGuest(0, 0 /* io.SeekStart */); serr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("earlyRen SeekStart: %v", serr)
+		}
+		n, rerr = earlyRen.Read(buf)
+		if rerr != pythonruntime.ErrnoSuccess || string(buf[:n]) != "123456" {
+			t.Fatalf("earlyRen Read = (%q, %v), want (%q, SUCCESS)", string(buf[:n]), rerr, "123456")
+		}
+		if st, serr := earlyRen.Stat(); serr != pythonruntime.ErrnoSuccess || !st.ModTime.UTC().Equal(wantRenMt) {
+			t.Fatalf("earlyRen Stat mtime = %v (err=%v), want %v", st.ModTime.UTC(), serr, wantRenMt)
+		}
+		_ = earlyRen.Close()
+
+		newRen, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "ren_dst.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open newRen: %v", errno)
+		}
+		n, rerr = newRen.Read(buf)
+		if rerr != pythonruntime.ErrnoSuccess || string(buf[:n]) != "923456" {
+			t.Fatalf("newRen Read = (%q, %v), want (%q, SUCCESS)", string(buf[:n]), rerr, "923456")
+		}
+		if st, serr := newRen.Stat(); serr != pythonruntime.ErrnoSuccess || !st.ModTime.UTC().Equal(wantRenMt) {
+			t.Fatalf("newRen Stat mtime = %v (err=%v), want %v", st.ModTime.UTC(), serr, wantRenMt)
+		}
+		_ = newRen.Close()
+	})
 }
