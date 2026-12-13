@@ -10,7 +10,17 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
+	"gopkg.in/yaml.v3"
 )
+
+func compileTestRuleYAML(t *testing.T, loader *Loader, code, src string) *Rule {
+	t.Helper()
+	var raw map[string]any
+	testutil.FailErr(t, "yaml.Unmarshal "+code, yaml.Unmarshal([]byte(src), &raw))
+	rule, _, err := loader.parseRule(code, raw)
+	testutil.FailErr(t, "parseRule "+code, err)
+	return rule
+}
 
 func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 	decl := InstalledEngineDeclaration()
@@ -219,7 +229,7 @@ func TestTypedDomainProjectionSameTypeSourceSwapAndCompiledRules(t *testing.T) {
 		},
 	}
 
-	ruleYAML := []byte(`oar: "1.0"
+	ruleYAML := `spec_version: "1.0"
 id: DOMAIN_BINDING_VERIFY
 on: tool.pre_invoke
 kind: policy
@@ -259,13 +269,12 @@ when: >-
   && mcp_server_id == "srv-alpha"
   && mcp_tool_name == "tool-alpha"
   && mcp_call_ok
-copy:
-  reason: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={{ mcp_server_id }}"
-`)
+what: "domain binding verified"
+cause: "phase={{ paintedwolf.batch_phase }} op={{ paintedwolf.operation }} mcp={{ mcp_server_id }}"
+`
 	loader, err := NewLoader("")
 	testutil.FailErr(t, "NewLoader", err)
-	rule, err := loader.LoadBytes(ruleYAML, "domain_binding_verify.yaml")
-	testutil.FailErr(t, "LoadBytes", err)
+	rule := compileTestRuleYAML(t, loader, "DOMAIN_BINDING_VERIFY", ruleYAML)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
@@ -326,8 +335,8 @@ copy:
 			if fired != tc.wantFire {
 				t.Fatalf("fired = %v, want %v (trace=%+v)", fired, tc.wantFire, res.Trace)
 			}
-			if tc.wantFire && !strings.Contains(res.Decision.Copy, "phase=dispatch op=survey_repo mcp=srv-alpha") {
-				t.Fatalf("copy = %q, want phase=dispatch op=survey_repo mcp=srv-alpha", res.Decision.Copy)
+			if tc.wantFire && res.Decision.Copy["cause"] != "phase=dispatch op=survey_repo mcp=srv-alpha" {
+				t.Fatalf("copy[cause] = %q, want phase=dispatch op=survey_repo mcp=srv-alpha", res.Decision.Copy["cause"])
 			}
 		})
 	}
@@ -421,7 +430,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 func TestLazyObservationAndCrossSessionIsolation(t *testing.T) {
 	loader, err := NewLoader("")
 	testutil.FailErr(t, "NewLoader", err)
-	rule, err := loader.LoadBytes([]byte(`oar: "1.0"
+	rule := compileTestRuleYAML(t, loader, "LAZY_RECOVERY_CHECK", `spec_version: "1.0"
 id: LAZY_RECOVERY_CHECK
 on: tool.pre_invoke
 kind: policy
@@ -431,10 +440,8 @@ requires_facts:
 when: paintedwolf.task_callable && fire_count == 0
 on_fire:
   - increment_counter
-copy:
-  reason: "task callable"
-`), "lazy_recovery_check.yaml")
-	testutil.FailErr(t, "LoadBytes", err)
+what: "task callable"
+`)
 	pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
