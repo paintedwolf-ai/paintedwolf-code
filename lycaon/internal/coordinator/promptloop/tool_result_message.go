@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -307,7 +306,11 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 		}
 	}
 
-	hintVars := spillHintVars(out, view, viewUnavailableReason, durableContent)
+	sessionID := ""
+	if sess != nil {
+		sessionID = sess.ID
+	}
+	hintVars := spillHintVars(ctx, sessionID, out, view, viewUnavailableReason, durableContent, l.Deps.ResolveEvidenceHandleFull)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
@@ -329,7 +332,14 @@ func (l *toolInvocations) truncateToolResultForSessionWithMeta(
 	}.withCode(hintCode)
 }
 
-func spillHintVars(out tooloutput.WireSpillOutcome, view *outputviews.View, unavailableReason, durableContent string) map[string]any {
+func spillHintVars(
+	ctx context.Context,
+	sessionID string,
+	out tooloutput.WireSpillOutcome,
+	view *outputviews.View,
+	unavailableReason, durableContent string,
+	resolveFullHandle func(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool,
+) map[string]any {
 	vars := map[string]any{
 		"spill_path":            out.SpillPath,
 		"spill_bytes":           out.SpillBytes,
@@ -353,20 +363,22 @@ func spillHintVars(out tooloutput.WireSpillOutcome, view *outputviews.View, unav
 	}
 	if handle := evidenceHandleFromContent(durableContent); handle != "" {
 		vars["evidence_handle"] = handle
-		// An evidence record captures at most 256 KiB; only advertise full
-		// recovery by handle when the handle holds the complete retained bytes.
-		vars["evidence_handle_full"] = !out.SpillCapped && out.SpillBytes > 0 && out.SpillBytes <= evidence.EvidenceCaptureBodyCapBytes
+		// Only advertise full recovery by handle when the authoritative
+		// session-scoped evidence store confirms the handle resolves to the
+		// complete retained bytes.
+		vars["evidence_handle_full"] = !out.SpillCapped &&
+			sessionID != "" &&
+			resolveFullHandle != nil &&
+			resolveFullHandle(ctx, sessionID, handle, out.RetainedSHA256, int64(out.SpillBytes))
 	}
 	return vars
 }
 
 func evidenceHandleFromContent(content string) string {
 	if prefix, _ := hostmarker.SplitEvidenceHandleTag(content); prefix != "" {
-		if handle := hostmarker.EvidenceTagHandle(prefix); handle != "" {
-			return handle
-		}
+		return hostmarker.EvidenceTagHandle(prefix)
 	}
-	return toolOutputField(content, "evidence_handle")
+	return ""
 }
 
 // toolOutputField reads a string member of the last JSON object in a tool's

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -117,11 +119,14 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		resolvedArgs["script"] = guestScript
 	}
 
-	preparePythonOutputDir(ctx, &tc)
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
+	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
 	req.RawArgs = resolvedArgs
 
-	env, err := guestEnvironment(ctx, secrets, tc, buildPythonFolderEnv(tc))
+	folderEnv := buildPythonFolderEnv(tc)
+	if !outputReady {
+		delete(folderEnv, projectroot.VirtualOutputLabel)
+	}
+	env, err := guestEnvironment(ctx, secrets, tc, folderEnv)
 	if err != nil {
 		return "", err
 	}
@@ -196,7 +201,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req, outputReady := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
@@ -204,7 +209,11 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
 	req.Args = cmdReq.Args
-	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, cmdReq.Env)
+	exportedEnv := maps.Clone(cmdReq.Env)
+	if !outputReady {
+		delete(exportedEnv, projectroot.VirtualOutputLabel)
+	}
+	env, err := guestEnvironment(ctx, secrets, cmdReq.ToolCtx, exportedEnv)
 	if err != nil {
 		return command.PythonExecutionResponse{}, err
 	}
@@ -310,7 +319,7 @@ func buildPortablePythonRequest(
 	tc tools.ToolContext,
 	initiatingTool string,
 	readOnly bool,
-) portablepython.ToolRequest {
+) (portablepython.ToolRequest, bool) {
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	allowedEffects := resolvePythonAllowedEffects(ctx, boundary, tc)
 	source := toolcontract.PythonSource{
@@ -327,7 +336,7 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	preparePythonOutputDir(ctx, &tc)
+	outputReady := preparePythonOutputDir(ctx, &tc)
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
@@ -353,19 +362,24 @@ func buildPortablePythonRequest(
 		RootSpecs:          rootSpecs,
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
-	}
+	}, outputReady
 }
 
-func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) {
-	if tc == nil || tc.Host.SessionOutputViews == nil || strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return
+func preparePythonOutputDir(ctx context.Context, tc *tools.ToolContext) bool {
+	if tc == nil || strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
+		return false
+	}
+	if tc.Host.SessionOutputViews == nil {
+		return true
 	}
 	if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
 		// Withhold the @output mount and its environment binding when view
 		// verification/repair fails so the Python guest cannot consume
 		// unverified or stale files, while preserving unaffected workspace reads.
 		tc.Host.SessionOutputDir = ""
+		return false
 	}
+	return true
 }
 
 func buildPythonSessionPolicy(tc tools.ToolContext, readOnly bool) pythonadmission.PolicyEvaluator {

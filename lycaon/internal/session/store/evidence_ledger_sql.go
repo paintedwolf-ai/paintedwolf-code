@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
 type storedLineRangesPayload struct {
@@ -138,6 +141,40 @@ func (s *sqlCore) unmarshalEvidenceBody(projectID, sha string, rec *evidence.Rec
 func evidenceOrdinalFromHandle(handle string) int {
 	_, ord := evidence.ParseHandleOrdinal(handle)
 	return ord
+}
+
+// ResolveEvidenceHandleFull reports whether handle exists in sessionID's
+// authoritative evidence store, is complete (not truncated), has an intact
+// backing blob, and matches the retained screened bytes by exact digest.
+func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool {
+	if ev == nil || ev.database == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(handle) == "" || len(expectedSHA256) != 64 || expectedBytes <= 0 {
+		return false
+	}
+	var projectID, blobSHA string
+	var truncated int
+	err := ev.database.QueryRowContext(ctx, `
+		SELECT project_id, content_blob_sha256, truncated
+		FROM evidence_records
+		WHERE session_id = ? AND handle = ?
+		LIMIT 1`, sessionID, handle).Scan(&projectID, &blobSHA, &truncated)
+	if err != nil || truncated != 0 || strings.TrimSpace(blobSHA) == "" {
+		return false
+	}
+	rec := evidence.Record{Handle: handle}
+	if !ev.unmarshalEvidenceBody(projectID, blobSHA, &rec) || rec.Body == "" {
+		return false
+	}
+	matches := func(candidate string) bool {
+		if int64(len(candidate)) != expectedBytes {
+			return false
+		}
+		sum := sha256.Sum256([]byte(candidate))
+		return hex.EncodeToString(sum[:]) == expectedSHA256
+	}
+	if matches(rec.Body) {
+		return true
+	}
+	return matches(tooloutput.LineAddressableToolJSON(rec.Body))
 }
 
 func (ev *sqlEvidence) LoadLedger(ctx context.Context, sessionID string) (evidence.Ledger, error) {

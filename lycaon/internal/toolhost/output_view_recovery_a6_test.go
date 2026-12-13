@@ -28,7 +28,8 @@ import (
 )
 
 type failingOutputViewRepairer struct {
-	err error
+	err   error
+	calls *int
 }
 
 func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, string, string) error {
@@ -36,6 +37,9 @@ func (f failingOutputViewRepairer) VerifyAndRepairView(context.Context, string, 
 }
 
 func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, string) error {
+	if f.calls != nil {
+		*f.calls++
+	}
 	return f.err
 }
 
@@ -74,6 +78,7 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 	testutil.FailErr(t, "mkdir stale", os.MkdirAll(filepath.Dir(stale), 0o700))
 	testutil.FailErr(t, "write stale", os.WriteFile(stale, []byte("STALE_UNVERIFIED"), 0o444))
 
+	calls := 0
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "s-fail", ProjectID: "p-fail", Agent: "coordinator"},
 		Source: tools.InvocationSource{
@@ -82,19 +87,27 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 		},
 		Host: tools.InvocationHost{
 			SessionOutputDir:   outputDir,
-			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline")},
+			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair db offline"), calls: &calls},
 		},
 	}
-	preparePythonOutputDir(t.Context(), &tc)
-	pyReq := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+	pyReq, outputReady := buildPortablePythonRequest(t.Context(), nil, pythonhttp.HTTPAuthority{}, nil, tc, "python", false)
+	if outputReady {
+		t.Fatal("expected outputReady=false on EnsureSessionViews failure")
+	}
+	if calls != 1 {
+		t.Fatalf("expected EnsureSessionViews called exactly once, got %d", calls)
+	}
 	for _, root := range pyReq.Roots {
 		if root.ID == projectroot.VirtualOutputLabel {
 			t.Fatalf("expected @output root to be withheld on EnsureSessionViews failure, got %+v", pyReq.Roots)
 		}
 	}
-	env := buildPythonFolderEnv(tc)
-	if _, exposed := env[projectroot.VirtualOutputLabel]; exposed {
-		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", env)
+	folderEnv := buildPythonFolderEnv(tc)
+	if !outputReady {
+		delete(folderEnv, projectroot.VirtualOutputLabel)
+	}
+	if _, exposed := folderEnv[projectroot.VirtualOutputLabel]; exposed {
+		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", folderEnv)
 	}
 	foundWorkspace := false
 	for _, root := range pyReq.Roots {
@@ -203,19 +216,55 @@ def test_read_repaired_output_view():
 		t.Fatalf("embedded python (pytest) status=%d stdout=%q stderr=%q", outCmdPy.Status, outCmdPy.Stdout, outCmdPy.Stderr)
 	}
 
-	// 3. When EnsureSessionViews fails, actual Portable Python guest cannot see
-	// stale/unverified output while unaffected workspace file reads still succeed.
+	// 3. When EnsureSessionViews fails, actual Portable Python guest (both direct
+	// and embedded command/pytest with pre-populated output env) cannot see
+	// stale/unverified output while unaffected workspace file reads still succeed,
+	// and EnsureSessionViews is invoked exactly once per launch.
 	testutil.FailErr(t, "write workspace file", os.WriteFile(filepath.Join(f.Dir, "ok.txt"), []byte("workspace-ok"), 0o600))
+	directCalls := 0
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("repair failure")}
+		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("repair failure"), calls: &directCalls}
 	}
 	pyFailCheck := `import os; print("has_output=" + str("output" in os.environ)); print("ws=" + open("ok.txt").read().strip())`
 	rawPyFail, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyFailCheck}, runner.Run)
-	testutil.FailErr(t, "run Portable Python guest with withheld @output", err)
+	testutil.FailErr(t, "run direct Portable Python guest with withheld @output", err)
 	var pyFailOut portablepython.ToolResponse
-	testutil.FailErr(t, "decode Python fail-closed result", json.Unmarshal([]byte(rawPyFail), &pyFailOut))
+	testutil.FailErr(t, "decode direct Python fail-closed result", json.Unmarshal([]byte(rawPyFail), &pyFailOut))
 	if !strings.Contains(pyFailOut.Stdout, "has_output=False") || !strings.Contains(pyFailOut.Stdout, "ws=workspace-ok") {
 		t.Fatalf("expected withheld @output and preserved workspace read, got stdout=%q stderr=%q", pyFailOut.Stdout, pyFailOut.Stderr)
+	}
+	if directCalls != 1 {
+		t.Fatalf("direct Python invoked EnsureSessionViews %d times, want 1", directCalls)
+	}
+
+	// Embedded ExecuteCommand with pre-populated env["output"] also strips it cleanly
+	// and invokes EnsureSessionViews exactly once.
+	embeddedCalls := 0
+	embedTC := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{{ID: "primary", Label: "repo", Path: f.Dir}},
+			ActiveRootID: "primary",
+		},
+		Host: tools.InvocationHost{
+			SessionScratchDir:  f.ScratchDir,
+			SessionOutputDir:   f.OutputDir,
+			SessionOutputViews: failingOutputViewRepairer{err: errors.New("repair failure"), calls: &embeddedCalls},
+		},
+	}
+	embedResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+		ToolCtx: embedTC,
+		Mode:    "inline",
+		Code:    pyFailCheck,
+		Env:     map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
+		RootID:  "primary",
+	})
+	testutil.FailErr(t, "run embedded ExecuteCommand with pre-populated output env", err)
+	if !strings.Contains(embedResp.Stdout, "has_output=False") || !strings.Contains(embedResp.Stdout, "ws=workspace-ok") {
+		t.Fatalf("embedded Python leaked output env or broke workspace read: stdout=%q stderr=%q", embedResp.Stdout, embedResp.Stderr)
+	}
+	if embeddedCalls != 1 {
+		t.Fatalf("embedded Python invoked EnsureSessionViews %d times, want 1", embeddedCalls)
 	}
 }
 

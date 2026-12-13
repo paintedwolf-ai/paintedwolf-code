@@ -84,6 +84,11 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 	if m.SessionStore != nil {
 		deps.CommitProgramObservation = m.EvidenceStore.CommitProgramObservation
 	}
+	if resolver, ok := m.EvidenceStore.(interface {
+		ResolveEvidenceHandleFull(ctx context.Context, sessionID, handle, expectedSHA256 string, expectedBytes int64) bool
+	}); ok {
+		deps.ResolveEvidenceHandleFull = resolver.ResolveEvidenceHandleFull
+	}
 	deps.CommitEvidenceToolResult = func(ctx context.Context, sessionID string, sess *api.Session, toolName string, args map[string]any, content, artifactID string) (string, string, error) {
 		if m == nil || sess == nil {
 			return "", content, nil

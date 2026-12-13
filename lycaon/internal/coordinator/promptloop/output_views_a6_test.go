@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api.Session, string, *outputviews.Manager) {
+func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api.Session, string, *outputviews.Manager, *storepkg.Repositories, string) {
 	t.Helper()
 	dataDir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
@@ -42,13 +42,17 @@ func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api
 	mgr := outputviews.New(sqlDB, dataDir, opts...)
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Closeout: CloseoutDeps{HintConfig: loadCoordinatorTestHintConfig(t)},
-		Tools:    ToolsDeps{DataDir: dataDir, OutputViews: mgr},
+		Tools: ToolsDeps{
+			DataDir:                   dataDir,
+			OutputViews:               mgr,
+			ResolveEvidenceHandleFull: sqlStore.Evidence.ResolveEvidenceHandleFull,
+		},
 	})
-	return loop, sess, dirs.Output, mgr
+	return loop, sess, dirs.Output, mgr, sqlStore, dataDir
 }
 
 func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
-	loop, sess, outputDir, _ := setupOutputViewLoop(t, 0)
+	loop, sess, outputDir, _, sqlStore, dataDir := setupOutputViewLoop(t, 0)
 
 	// 1. Valid whole JSON -> .json view + output_path in structured envelope + shell suggestion on command turn.
 	items := make([]map[string]any, 0, 40)
@@ -136,36 +140,108 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 		t.Fatalf("already-paged fitting response should remain untouched: %q", gotPaged.content)
 	}
 
-	// 5. No file readers + recall offered: full handle (<=256 KiB) advertises handle recovery; >256 KiB does NOT.
+	// 5. No file readers + recall offered: authoritative evidence handle resolution.
 	recallOnlyCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
-	smallWithHandle := "[read#1]\n" + strings.Repeat("x", 1024)
+
+	// 5a. Committed complete evidence record matching retained bytes -> advertises full handle recovery.
+	smallRaw := `{"path":"a.go","content":"` + strings.Repeat("x", 1024) + `"}`
+	handleFull, patchedFull, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "a.go"}, smallRaw)
+	testutil.FailErr(t, "commit complete evidence record", err)
 	gotHandleFull := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
-		toolResultStorageProjection{content: smallWithHandle}, smallWithHandle,
+		toolResultStorageProjection{content: patchedFull}, patchedFull,
 		128, 1<<20, sess,
 		toolOutputFitMeta{toolCallID: "call-hf", occurrenceKey: "occ-hf", sessionOutputDir: outputDir},
 	)
-	if !strings.Contains(gotHandleFull.content, `recall(query="handle:read#1")`) {
-		t.Fatalf("expected full handle recovery on recall-only turn, got %q", gotHandleFull.content)
+	if !strings.Contains(gotHandleFull.content, `recall(query="handle:`+handleFull+`")`) {
+		t.Fatalf("expected full handle recovery for committed complete handle %s, got %q", handleFull, gotHandleFull.content)
+	}
+	ledger, err := sqlStore.Evidence.LoadLedger(t.Context(), sess.ID)
+	testutil.FailErr(t, "load ledger for recall check", err)
+	foundRec := false
+	for _, rec := range ledger.Records {
+		if rec.Handle == handleFull && !rec.Truncated && rec.Body == smallRaw {
+			foundRec = true
+		}
+	}
+	if !foundRec {
+		t.Fatalf("authoritative evidence ledger did not resolve complete bytes for %s", handleFull)
 	}
 
-	largeWithHandle := "[read#2]\n" + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096)
+	// 5b. Missing handle (never committed) -> must NOT advertise full handle recovery.
+	missingTagged := "[read#999]\n" + strings.Repeat("m", 1024)
+	gotMissing := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "read",
+		toolResultStorageProjection{content: missingTagged}, missingTagged,
+		128, 1<<20, sess,
+		toolOutputFitMeta{toolCallID: "call-hm", occurrenceKey: "occ-hm", sessionOutputDir: outputDir},
+	)
+	if strings.Contains(gotMissing.content, `recall(query="handle:read#999")`) {
+		t.Fatalf("must NOT advertise full handle recovery for missing handle: %q", gotMissing.content)
+	}
+
+	// 5c. Mismatched body (tag names real handleFull, but retained payload differs) -> must NOT advertise full recovery.
+	mismatchedTagged := "[" + handleFull + "]\n" + strings.Repeat("d", 1024)
+	gotMismatch := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "read",
+		toolResultStorageProjection{content: mismatchedTagged}, mismatchedTagged,
+		128, 1<<20, sess,
+		toolOutputFitMeta{toolCallID: "call-hmm", occurrenceKey: "occ-hmm", sessionOutputDir: outputDir},
+	)
+	if strings.Contains(gotMismatch.content, `recall(query="handle:`+handleFull+`")`) {
+		t.Fatalf("must NOT advertise full handle recovery when body mismatches: %q", gotMismatch.content)
+	}
+
+	// 5d. Unauthorized cross-session handle -> must NOT advertise full recovery.
+	otherSess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{
+		Posture:   api.SessionPostureBuild,
+		ProjectID: testdbseed.DefaultProjectID,
+	}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create other session for handle auth check", err)
+	otherDirs, err := scratch.New(dataDir).Ensure(otherSess.ID)
+	testutil.FailErr(t, "ensure other session dirs", err)
+	gotCross := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "read",
+		toolResultStorageProjection{content: patchedFull}, patchedFull,
+		128, 1<<20, otherSess,
+		toolOutputFitMeta{toolCallID: "call-hx", occurrenceKey: "occ-hx", sessionOutputDir: otherDirs.Output},
+	)
+	if strings.Contains(gotCross.content, `recall(query="handle:`+handleFull+`")`) {
+		t.Fatalf("must NOT advertise full handle recovery across sessions: %q", gotCross.content)
+	}
+
+	// 5e. Partial / truncated evidence record (>256 KiB cap) -> must NOT advertise full recovery.
+	largeRaw := `{"path":"big.go","content":"` + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096) + `"}`
+	handleBounded, patchedBounded, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "big.go"}, largeRaw)
+	testutil.FailErr(t, "commit bounded evidence record", err)
 	gotHandleBounded := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
-		toolResultStorageProjection{content: largeWithHandle}, largeWithHandle,
+		toolResultStorageProjection{content: patchedBounded}, patchedBounded,
 		128, 1<<20, sess,
 		toolOutputFitMeta{toolCallID: "call-hb", occurrenceKey: "occ-hb", sessionOutputDir: outputDir},
 	)
-	if strings.Contains(gotHandleBounded.content, `recall(query="handle:read#2")`) {
+	if strings.Contains(gotHandleBounded.content, `recall(query="handle:`+handleBounded+`")`) {
 		t.Fatalf("must NOT advertise full handle recovery above 256 KiB cap: %q", gotHandleBounded.content)
 	}
 	if !strings.Contains(gotHandleBounded.content, "bounded historical observation") {
 		t.Fatalf("expected truthful bounded observation notice, got %q", gotHandleBounded.content)
 	}
+
+	// 5f. Untrusted payload JSON field named "evidence_handle" must never confer handle authority.
+	untrustedJSON := `{"evidence_handle":"` + handleFull + `","data":"` + strings.Repeat("u", 1024) + `"}`
+	gotUntrusted := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "command",
+		toolResultStorageProjection{content: untrustedJSON}, untrustedJSON,
+		128, 1<<20, sess,
+		toolOutputFitMeta{toolCallID: "call-hu", occurrenceKey: "occ-hu", sessionOutputDir: outputDir},
+	)
+	if strings.Contains(gotUntrusted.content, `recall(query="handle:`+handleFull+`")`) {
+		t.Fatalf("untrusted JSON evidence_handle field must not advertise full handle recovery: %q", gotUntrusted.content)
+	}
 }
 
 func TestOutputViewsA6QuotaFailureHasNoDanglingOutputPath(t *testing.T) {
-	loop, sess, outputDir, _ := setupOutputViewLoop(t, 64)
+	loop, sess, outputDir, _, _, _ := setupOutputViewLoop(t, 64)
 	cmdCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(string) bool { return true }))
 	payload := strings.Repeat("q", 1024)
 	got := loop.Tools.truncateToolResultForSessionWithMeta(
@@ -183,7 +259,7 @@ func TestOutputViewsA6QuotaFailureHasNoDanglingOutputPath(t *testing.T) {
 }
 
 func TestOutputViewsA6MandatoryRefusalRedactionAndBinaryMetadata(t *testing.T) {
-	loop, sess, outputDir, _ := setupOutputViewLoop(t, 0)
+	loop, sess, outputDir, _, _, _ := setupOutputViewLoop(t, 0)
 	cmdCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(string) bool { return true }))
 
 	// 1. Mandatory structured spill refusal creates no output view and no dangling path.
