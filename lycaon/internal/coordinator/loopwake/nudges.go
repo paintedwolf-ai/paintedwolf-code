@@ -37,7 +37,6 @@ type Nudges struct {
 	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
 
 	kickDedup            sync.Map
-	retryTimers          sync.Map // sessionID -> *completionRetryState
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
 	nudgeSeq             atomic.Uint64
@@ -347,7 +346,6 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
 		return
 	}
-	l.cancelReadRetry(sessionID, reason)
 	l.resetSettlementContinuations(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
@@ -614,14 +612,12 @@ func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pend
 		d.seq = l.nextSequence()
 	}
 	retryCtx := context.WithoutCancel(ctx)
-	var st *completionRetryState
-	if d.retryState != nil {
-		st = d.retryState
-	} else {
-		val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
-		st = val.(*completionRetryState)
-		d.retryState = st
+	q := d.queue
+	if q == nil {
+		q = l.sessionPendingQueue(sessionID)
+		d.queue = q
 	}
+	st := &q.retry
 	st.mu.Lock()
 	if causeErr != nil {
 		st.lastErr = causeErr
@@ -773,11 +769,11 @@ func (l *Nudges) hasReadRetryPending(sessionID string) bool {
 	if l == nil {
 		return false
 	}
-	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
 	if !ok {
 		return false
 	}
-	st := val.(*completionRetryState)
+	st := &val.(*sessionNudgeQueue).retry
 	st.mu.Lock()
 	has := st.armed || len(st.pending) > 0 || st.inFlight > 0
 	st.mu.Unlock()
@@ -788,11 +784,11 @@ func (l *Nudges) readRetryArmed(sessionID string) bool {
 	if l == nil {
 		return false
 	}
-	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
 	if !ok {
 		return false
 	}
-	st := val.(*completionRetryState)
+	st := &val.(*sessionNudgeQueue).retry
 	st.mu.Lock()
 	armed := st.armed
 	st.mu.Unlock()
@@ -803,11 +799,11 @@ func (l *Nudges) resetReadRetryAttempts(sessionID string) {
 	if l == nil {
 		return
 	}
-	val, ok := l.retryTimers.Load(strings.TrimSpace(sessionID))
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
 	if !ok {
 		return
 	}
-	st := val.(*completionRetryState)
+	st := &val.(*sessionNudgeQueue).retry
 	st.mu.Lock()
 	if !st.armed && len(st.pending) == 0 {
 		st.attempt = 0
@@ -824,8 +820,8 @@ func (l *Nudges) cancelReadRetry(sessionID string, reason api.WakeReason) {
 	if reason == "" {
 		reason = api.WakeReasonTurnSettled
 	}
-	if val, ok := l.retryTimers.LoadAndDelete(sessionID); ok {
-		st := val.(*completionRetryState)
+	if val, ok := l.pendingQueues.Load(sessionID); ok {
+		st := &val.(*sessionNudgeQueue).retry
 		st.mu.Lock()
 		st.stopped = true
 		st.cancelReason = reason

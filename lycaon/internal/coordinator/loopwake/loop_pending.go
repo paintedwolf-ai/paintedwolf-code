@@ -43,7 +43,6 @@ type pendingLoopWake struct {
 	postTurnDrain      bool
 	recoverOwedOnRetry bool
 	retryEpisode       uint64
-	retryState         *completionRetryState
 	dedupKey           wakeDedupKey
 }
 
@@ -53,6 +52,7 @@ type sessionNudgeQueue struct {
 	deferred []pendingLoopWake
 	held     []pendingLoopWake
 	closed   api.WakeReason
+	retry    completionRetryState
 }
 
 func (q *sessionNudgeQueue) push(n pendingLoopWake) {
@@ -87,6 +87,9 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 }
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
+	if reason == "" {
+		reason = api.WakeReasonTurnSettled
+	}
 	q.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
@@ -96,6 +99,18 @@ func (q *sessionNudgeQueue) close(reason api.WakeReason) {
 	q.deferred = nil
 	q.held = nil
 	q.mu.Unlock()
+	q.retry.mu.Lock()
+	q.retry.stopped = true
+	q.retry.cancelReason = reason
+	q.retry.armed = false
+	if q.retry.timer != nil {
+		q.retry.timer.Stop()
+		q.retry.timer = nil
+	}
+	retryItems := q.retry.pending
+	q.retry.pending = nil
+	q.retry.mu.Unlock()
+	items = append(items, retryItems...)
 	for _, n := range items {
 		n.ticket.Record(api.WakeStateDropped, reason, "", "")
 	}

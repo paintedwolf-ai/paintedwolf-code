@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -672,6 +673,90 @@ func TestWakeAdmissionPredicate_ClearPendingPropagatesReasonAndPreventsResurrect
 			// Fresh successor wake after ClearPending delivers normally.
 			_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 			testutil.WaitFor(t, "successor wake delivered normally after ClearPending", func() bool {
+				return h.promptCount.Load() == 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID)
+			})
+			h.loop.Turns.WaitForAsyncTurns(ctx)
+			if got := exhausted.Load(); got != 0 {
+				t.Fatalf("unexpected exhaustion against successor = %d, want 0", got)
+			}
+		})
+
+		t.Run("blocked_read1_persistent_error_"+string(reason), func(t *testing.T) {
+			ctx := t.Context()
+			h := newWholeSetHarness(t, "sess-admit-clear-r1-"+string(reason))
+			h.loop.Nudges.retryBaseDelay = 10 * time.Millisecond
+			h.loop.Nudges.maxReadRetryAttempts = 2
+
+			var exhausted atomic.Int32
+			deps := h.loop.Nudges.loopDeps()
+			deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, _ error) {
+				exhausted.Add(1)
+			}
+			h.loop.Nudges.setDeps(deps)
+
+			// Initial delivery (read 1) blocks on a barrier; ClearPending closes the
+			// original queue during read 1, then read 1 returns a persistent error.
+			read1Entered := make(chan struct{})
+			releaseRead1 := make(chan struct{})
+			var read1Once atomic.Bool
+			var allowSuccessor atomic.Bool
+			h.mu.Lock()
+			h.onRead = func(_ int) {
+				if read1Once.CompareAndSwap(false, true) {
+					close(read1Entered)
+					<-releaseRead1
+					h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("persistent read 1 failure"))
+					return
+				}
+				if allowSuccessor.Load() {
+					h.setReading(workeroutcomes.ParentReading{
+						ProjectID:            h.projectID,
+						CoordinatorSessionID: h.sessionID,
+						Known:                true,
+						Generation:           2,
+					}, nil)
+					return
+				}
+				h.setReading(workeroutcomes.ParentReading{CoordinatorSessionID: h.sessionID, Known: false}, errors.New("persistent read 1 failure"))
+			}
+			h.mu.Unlock()
+
+			ticketCh := make(chan *actionoutcome.Ticket, 1)
+			go func() {
+				ticketCh <- h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+			}()
+
+			select {
+			case <-read1Entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("did not enter blocked initial read 1 within 3s")
+			}
+
+			h.loop.Nudges.ClearPending(h.sessionID, reason)
+			close(releaseRead1)
+
+			oldTicket := <-ticketCh
+			res, err := oldTicket.Await(ctx)
+			if err != nil || res.State != api.WakeStateDropped || res.Reason != reason {
+				t.Fatalf("read-1 canceled ticket after ClearPending(%s) = (%+v, %v), want dropped/%s", reason, res, err, reason)
+			}
+			if h.loop.Nudges.readRetryArmed(h.sessionID) {
+				t.Fatal("read-1 late error enrolled a fresh retry after ClearPending")
+			}
+			if h.loop.Nudges.HasPendingLoopWakes(h.sessionID) {
+				t.Fatal("HasPendingLoopWakes remained true after read-1 cancellation")
+			}
+			if got := exhausted.Load(); got != 0 {
+				t.Fatalf("read-1 canceled wake triggered OnReadRecoveryExhausted = %d, want 0", got)
+			}
+			if got := h.promptCount.Load(); got != 0 {
+				t.Fatalf("read-1 canceled wake triggered prompt = %d, want 0", got)
+			}
+
+			// Fresh successor wake after ClearPending delivers normally.
+			allowSuccessor.Store(true)
+			_ = h.loop.Nudges.Nudge(ctx, h.sessionID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+			testutil.WaitFor(t, "successor wake delivered after read-1 ClearPending", func() bool {
 				return h.promptCount.Load() == 1 && !h.loop.Nudges.HasPendingLoopWakes(h.sessionID)
 			})
 			h.loop.Turns.WaitForAsyncTurns(ctx)
