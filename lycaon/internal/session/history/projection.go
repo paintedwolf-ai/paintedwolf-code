@@ -3,6 +3,7 @@ package history
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -133,7 +134,11 @@ func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *a
 	if err != nil || notice == nil {
 		return history, err
 	}
-	return append([]api.Message{*notice}, history...), nil
+	at := 0
+	for at < len(history) && history[at].Ord < firstTailOrd {
+		at++
+	}
+	return slices.Insert(history, at, *notice), nil
 }
 
 // Fit assembles prompt history and schedules durable compaction.

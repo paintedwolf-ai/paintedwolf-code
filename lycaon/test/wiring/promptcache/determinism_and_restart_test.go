@@ -721,21 +721,21 @@ func TestPC08ProductionAssemblyDeterminismAndDateCrossing(t *testing.T) {
 
 			// 23:55 UTC -> 23:58 UTC (same day, within 5m history TTL) -> 00:01 UTC (date crossing).
 			time.Sleep(23*time.Hour + 55*time.Minute)
-			t1 = time.Now()
+			t1 = time.Now().UTC()
 			req1 = assembleAtNow()
 			var rerr error
 			today1, rerr = guidance.RenderTodayLine(bctx, t1, "2025-10")
 			testutil.FailErr(t, "RenderTodayLine t1", rerr)
 
 			time.Sleep(3 * time.Minute)
-			t2 = time.Now()
+			t2 = time.Now().UTC()
 			req2 = assembleAtNow()
 			today2, rerr = guidance.RenderTodayLine(bctx, t2, "2025-10")
 			testutil.FailErr(t, "RenderTodayLine t2", rerr)
 
 			time.Sleep(3 * time.Minute)
-			tNext = time.Now()
-			if tNext.UTC().Format("2006-01-02") == t1.UTC().Format("2006-01-02") {
+			tNext = time.Now().UTC()
+			if tNext.Format("2006-01-02") == t1.Format("2006-01-02") {
 				t.Fatalf("clock did not cross date boundary: %s -> %s", t1, tNext)
 			}
 			reqNext = assembleAtNow()
