@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 func testPolicyMsg(rootID, path, content string) api.Message {

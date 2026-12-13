@@ -8,9 +8,9 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // ContentAudience selects what a notice says about text accompanying tool calls,
@@ -196,7 +196,8 @@ func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
 		Content:         notice.Content,
 		ContentParts:    []api.MessageContentPart{notice},
 		Origin:          api.MessageOriginHost,
-		Authority:       api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
 		RequestAssembly: requestframe.State{ModelProjected: true},
 	}
 }

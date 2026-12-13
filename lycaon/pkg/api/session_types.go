@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/requestframe"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type SessionPosture string

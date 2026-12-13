@@ -2,8 +2,8 @@ package compaction
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // fitDropBlockMessages groups front drops to stabilize the retained prefix.
