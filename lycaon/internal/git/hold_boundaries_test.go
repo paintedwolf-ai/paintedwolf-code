@@ -2,11 +2,13 @@ package git
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/sha1" //nolint:gosec // Git index trailer is SHA-1
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,13 +96,39 @@ func TestBisectReadAndClearBoundaries(t *testing.T) {
 	if gotStart != "main" {
 		t.Fatalf("BisectStart = %q, want %q", gotStart, "main")
 	}
-	// BisectStart negative: cancelled context with non-refs/heads HEAD refuses fast path.
-	testutil.FailErr(t, "write non-branch HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/tags/v1\n"), 0o644))
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	if _, err := BisectStart(cancelled, repoDir); err == nil {
-		t.Fatal("BisectStart succeeded with cancelled context and non-branch HEAD")
+	// BisectStart positive detached commit: resolves loose commit object via readLooseGitObject.
+	commitOID := writeTestLooseObject(t, gitDir, "commit", []byte("tree "+strings.Repeat("0", 40)+"\n\nmsg\n"))
+	testutil.FailErr(t, "write detached commit HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte(commitOID+"\n"), 0o644))
+	gotDetached, err := BisectStart(ctx, repoDir)
+	testutil.FailErr(t, "BisectStart detached commit", err)
+	if gotDetached != commitOID {
+		t.Fatalf("BisectStart detached = %q, want %q", gotDetached, commitOID)
 	}
+	// BisectStart negative: crafted symref outside refs/heads/ is not returned as a branch by fast path.
+	testutil.FailErr(t, "write traversal HEAD", os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: ../../../etc/passwd\n"), 0o644))
+	if got, err := BisectStart(ctx, repoDir); err == nil {
+		t.Fatalf("BisectStart accepted crafted traversal HEAD: %q", got)
+	}
+}
+
+func writeTestLooseObject(t *testing.T, gitDir, kind string, body []byte) string {
+	t.Helper()
+	var raw bytes.Buffer
+	_, _ = fmt.Fprintf(&raw, "%s %d\x00", kind, len(body))
+	raw.Write(body)
+	sum := sha1.Sum(raw.Bytes()) //nolint:gosec // Git loose object ID is SHA-1
+	oid := hex.EncodeToString(sum[:])
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	_, err := zw.Write(raw.Bytes())
+	testutil.FailErr(t, "zlib write loose object", err)
+	testutil.FailErr(t, "zlib close loose object", zw.Close())
+
+	objPath := filepath.Join(gitDir, "objects", oid[:2], oid[2:])
+	testutil.FailErr(t, "mkdir loose shard", os.MkdirAll(filepath.Dir(objPath), 0o755))
+	testutil.FailErr(t, "write loose object", os.WriteFile(objPath, compressed.Bytes(), 0o644))
+	return oid
 }
 
 func TestFastRefBranchAndPerWorktreeBoundaries(t *testing.T) {
@@ -198,14 +226,89 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 		t.Fatal("readOperationIndexFast accepted non-DIRC header")
 	}
 
-	// Negative: parseRepoPath and readOperationIndex reject traversal / cancelled context.
-	if _, err := parseRepoPath([]byte("../escape")); err == nil {
-		t.Fatal("parseRepoPath accepted ../escape")
+	// Negative: sharedindex.* present forces fallback.
+	testutil.FailErr(t, "write valid index again", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "dir/file.txt", oid, 0), 0o644))
+	testutil.FailErr(t, "write sharedindex", os.WriteFile(filepath.Join(gitDir, "sharedindex."+oid), []byte("DIRC"), 0o644))
+	if _, ok := readOperationIndexFast(repoDir); ok {
+		t.Fatal("readOperationIndexFast did not bail out when sharedindex.* present")
 	}
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := readOperationIndex(cancelled, repoDir, hermeticOpts(0), "a.txt"); err == nil {
-		t.Fatal("readOperationIndex succeeded with cancelled context")
+	// Negative: non-repo directory returns false.
+	if _, ok := readOperationIndexFast(t.TempDir()); ok {
+		t.Fatal("readOperationIndexFast accepted non-repo directory")
+	}
+}
+
+func TestReadLooseGitObjectBoundaries(t *testing.T) {
+	repoDir, gitDir := seedMinimalGitDir(t)
+
+	// Positive: reads valid loose blob confined under repo.CommonDir/objects.
+	blobOID := writeTestLooseObject(t, gitDir, "blob", []byte("hello-loose-blob"))
+	kind, body, ok := readLooseGitObject(repoDir, blobOID)
+	if !ok || kind != "blob" || string(body) != "hello-loose-blob" {
+		t.Fatalf("readLooseGitObject(valid) = (%q, %q, %v)", kind, string(body), ok)
+	}
+
+	// Negative: traversal, short, non-hex, and NUL OIDs are rejected before opening objects/.
+	for _, badOID := range []string{
+		"../../etc/passwd",
+		"../" + strings.Repeat("a", 37),
+		strings.Repeat("g", 40),
+		"short",
+		strings.Repeat("a", 20) + "\x00" + strings.Repeat("b", 19),
+	} {
+		if _, _, ok := readLooseGitObject(repoDir, badOID); ok {
+			t.Fatalf("readLooseGitObject accepted invalid OID %q", badOID)
+		}
+	}
+
+	// Negative: oversized loose object (> MaxRevisionContentBytes+512) is rejected by LimitReader.
+	bigOID := writeTestLooseObject(t, gitDir, "blob", bytes.Repeat([]byte("z"), sourceblob.MaxRevisionContentBytes+1024))
+	if _, _, ok := readLooseGitObject(repoDir, bigOID); ok {
+		t.Fatal("readLooseGitObject accepted oversized loose object")
+	}
+
+	// Negative: non-repo directory returns false.
+	if _, _, ok := readLooseGitObject(t.TempDir(), blobOID); ok {
+		t.Fatal("readLooseGitObject accepted non-repo directory")
+	}
+}
+
+func TestParseRepoPathGrammarBoundaries(t *testing.T) {
+	// Positive controls: valid Unix filenames and directory status entries.
+	for _, valid := range []string{
+		"a.txt",
+		"dir/sub/file.go",
+		"dir/",
+		".gitignore",
+		"a..b/c.txt",
+		"file with spaces.txt",
+	} {
+		got, err := parseRepoPath([]byte(valid))
+		testutil.FailErr(t, "parseRepoPath valid "+valid, err)
+		if got != valid {
+			t.Fatalf("parseRepoPath(%q) = %q", valid, got)
+		}
+	}
+
+	// Negative controls: traversal, absolute Unix/Windows, UNC, NUL, invalid UTF-8.
+	for _, invalid := range [][]byte{
+		[]byte(""),
+		[]byte("/etc/passwd"),
+		[]byte("../escape.txt"),
+		[]byte("a/../b.txt"),
+		[]byte("./a.txt"),
+		[]byte("a//b.txt"),
+		[]byte(`..\escape.txt`),
+		[]byte(`a\..\b.txt`),
+		[]byte(`C:\Windows\win.ini`),
+		[]byte(`C:/Windows/win.ini`),
+		[]byte(`\\server\share\file.txt`),
+		[]byte("a\x00b"),
+		{0xff, 0xfe},
+	} {
+		if got, err := parseRepoPath(invalid); err == nil {
+			t.Fatalf("parseRepoPath(%q) succeeded with %q, want error", string(invalid), got)
+		}
 	}
 }
 
