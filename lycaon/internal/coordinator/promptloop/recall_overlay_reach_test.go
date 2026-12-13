@@ -366,8 +366,11 @@ func TestSyntheticRetiredProfileEffectiveReachAndForcedCalls(t *testing.T) {
 	if _, hasRecall := findOfferedTool(offeredDen, recall.ToolName); hasRecall {
 		t.Fatal("whole-successor deny must not offer recall")
 	}
-	if len(recDen.opened) != 0 {
-		t.Fatalf("whole-successor deny must reject before opening ledger receipt, opened=%d", len(recDen.opened))
+	recDen.mu.Lock()
+	begunCount := len(recDen.begun)
+	recDen.mu.Unlock()
+	if begunCount != 0 {
+		t.Fatalf("whole-successor deny must reject before opening ledger receipt, begun=%d", begunCount)
 	}
 	if resDen == nil || resDen.Outcome != api.ToolResultOutcomeRejected || len(resDen.Codes) == 0 || resDen.Codes[0] != "TOOL_NOT_OFFERED" {
 		t.Fatalf("forced call under whole-successor deny expected rejected/TOOL_NOT_OFFERED, got %+v", resDen)
