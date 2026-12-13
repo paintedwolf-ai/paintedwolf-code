@@ -73,34 +73,14 @@ func runReadtags(inv *invocation) error {
 		return inv.usage("", "no action specified: specify one of NAME, -l or -D")
 	}
 
-	limits := readtagsLimitsFor(inv)
-
-	var (
-		filterAST    *rtExpr
-		sorterAST    *rtExpr
-		formatterAST *rtExpr
-	)
-	if opts.filterExpr != "" {
-		filterAST, err = parseReadtagsExpr(opts.filterExpr, limits)
-		if err != nil {
-			return handleReadtagsExprErr(inv, err)
-		}
-	}
-	if opts.sorterExpr != "" {
-		sorterAST, err = parseReadtagsExpr(opts.sorterExpr, limits)
-		if err != nil {
-			return handleReadtagsExprErr(inv, err)
-		}
-	}
-	if opts.formatterExpr != "" {
-		formatterAST, err = parseReadtagsExpr(opts.formatterExpr, limits)
-		if err != nil {
-			return handleReadtagsExprErr(inv, err)
-		}
-	}
-
 	ledger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
 	defer ledger.close()
+
+	limits := readtagsLimitsFor(inv)
+	filterAST, sorterAST, formatterAST, err := compileReadtagsASTs(inv, opts, limits, ledger)
+	if err != nil {
+		return err
+	}
 
 	var pf *parsedTagFile
 	if opts.projectTags {
@@ -128,34 +108,9 @@ func runReadtags(inv *invocation) error {
 		}
 	}
 
-	// Select candidate tags using upstream readtags sort-order semantics:
-	// binary search for (sorted && !icase) or (foldcase && icase), linear scan otherwise.
-	var selected []tagEntry
-	addSelected := func(e tagEntry) error {
-		if err := ledger.reserveHeld(tagEntryBytes(e)); err != nil {
-			return err
-		}
-		selected = append(selected, e)
-		return nil
-	}
-	if opts.list {
-		for _, e := range pf.Tags {
-			if err := addSelected(e); err != nil {
-				return err
-			}
-		}
-	} else if len(opts.names) > 0 {
-		query := opts.names[len(opts.names)-1]
-		if err := lookupTagsByName(pf.Tags, pf.Sort, query, opts.prefix, opts.icase, addSelected); err != nil {
-			return err
-		}
-	}
-
-	// Apply -C / -A path transformations before expression evaluation and formatting.
-	if opts.canonicalize || opts.absoluteInput {
-		for i := range selected {
-			selected[i].File = canonicalizeTagInput(selected[i].File, pf.ProcCwd, opts.absoluteInput)
-		}
+	selected, err := selectAndTransformTags(pf, opts, ledger)
+	if err != nil {
+		return err
 	}
 
 	var engine textsearch.POSIXEngine
@@ -165,10 +120,12 @@ func runReadtags(inv *invocation) error {
 
 	// Apply -Q filter expression.
 	if filterAST != nil {
-		ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr)
+		ev := newRTEvaluator(inv.ctx, rtModeFilter, limits, engine, inv.stderr, ledger)
+		defer ev.releaseScratch()
 		filtered := selected[:0]
 		for i := range selected {
 			val, evalErr := ev.eval(filterAST, &selected[i], nil)
+			ev.releaseScratch()
 			if evalErr != nil {
 				return handleReadtagsEvalErr(inv, evalErr)
 			}
@@ -181,34 +138,38 @@ func runReadtags(inv *invocation) error {
 
 	var fmtEval *rtEvaluator
 	if formatterAST != nil {
-		fmtEval = newRTEvaluator(inv.ctx, rtModeFormatter, limits, engine, inv.stderr)
+		fmtEval = newRTEvaluator(inv.ctx, rtModeFormatter, limits, engine, inv.stderr, ledger)
+		defer fmtEval.releaseScratch()
 	}
 	emitEntry := func(e tagEntry) error {
 		if fmtEval != nil {
+			defer fmtEval.releaseScratch()
 			val, evalErr := fmtEval.eval(formatterAST, &e, nil)
 			if evalErr != nil {
 				return handleReadtagsEvalErr(inv, evalErr)
 			}
-			rendered, renderErr := renderFormatterVal(val)
+			rendered, relOut, renderErr := renderFormatterValMetered(ledger, val)
 			if renderErr != nil {
-				return handleReadtagsEvalErr(inv, &rtEvalError{Mode: rtModeFormatter, Detail: renderErr.Error()})
+				return handleReadtagsEvalErr(inv, renderErr)
 			}
-			relOut, memErr := ledger.reserve(int64(len(rendered)))
-			if memErr != nil {
-				return memErr
-			}
-			writeErr := inv.out.text(rendered)
-			relOut()
-			return writeErr
+			defer relOut()
+			return inv.out.text(rendered)
 		}
+		relLine, memErr := ledger.reserve(estimateTagLineBytes(e, opts.extFields, opts.lineNumber, opts.escape))
+		if memErr != nil {
+			return memErr
+		}
+		defer relLine()
 		line := formatTagLine(e, opts.extFields, opts.lineNumber, opts.escape)
 		return inv.out.text(line)
 	}
 
 	// Apply -S sorter expression using ProgramMemory-metered in-memory or spill-backed stable merge sort.
 	if sorterAST != nil && len(selected) > 1 {
-		ev := newRTEvaluator(inv.ctx, rtModeSorter, limits, engine, inv.stderr)
+		ev := newRTEvaluator(inv.ctx, rtModeSorter, limits, engine, inv.stderr, ledger)
+		defer ev.releaseScratch()
 		sortErr := sortAndEmitTags(inv, ledger, selected, func(a, b tagEntry) (int, error) {
+			defer ev.releaseScratch()
 			val, evalErr := ev.eval(sorterAST, &a, &b)
 			if evalErr != nil {
 				return 0, evalErr
@@ -237,6 +198,63 @@ func runReadtags(inv *invocation) error {
 		}
 	}
 	return nil
+}
+
+func compileReadtagsASTs(inv *invocation, opts readtagsOptions, limits readtagsExprLimits, ledger *rtMemoryLedger) (*rtExpr, *rtExpr, *rtExpr, error) {
+	var (
+		filterAST    *rtExpr
+		sorterAST    *rtExpr
+		formatterAST *rtExpr
+		err          error
+	)
+	if opts.filterExpr != "" {
+		filterAST, err = parseReadtagsExpr(opts.filterExpr, limits, ledger)
+		if err != nil {
+			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+		}
+	}
+	if opts.sorterExpr != "" {
+		sorterAST, err = parseReadtagsExpr(opts.sorterExpr, limits, ledger)
+		if err != nil {
+			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+		}
+	}
+	if opts.formatterExpr != "" {
+		formatterAST, err = parseReadtagsExpr(opts.formatterExpr, limits, ledger)
+		if err != nil {
+			return nil, nil, nil, handleReadtagsExprErr(inv, err)
+		}
+	}
+	return filterAST, sorterAST, formatterAST, nil
+}
+
+func selectAndTransformTags(pf *parsedTagFile, opts readtagsOptions, ledger *rtMemoryLedger) ([]tagEntry, error) {
+	var selected []tagEntry
+	addSelected := func(e tagEntry) error {
+		if err := ledger.reserveHeld(tagEntryBytes(e)); err != nil {
+			return err
+		}
+		selected = append(selected, e)
+		return nil
+	}
+	if opts.list {
+		for _, e := range pf.Tags {
+			if err := addSelected(e); err != nil {
+				return nil, err
+			}
+		}
+	} else if len(opts.names) > 0 {
+		query := opts.names[len(opts.names)-1]
+		if err := lookupTagsByName(pf.Tags, pf.Sort, query, opts.prefix, opts.icase, addSelected); err != nil {
+			return nil, err
+		}
+	}
+	if opts.canonicalize || opts.absoluteInput {
+		for i := range selected {
+			selected[i].File = canonicalizeTagInput(selected[i].File, pf.ProcCwd, opts.absoluteInput)
+		}
+	}
+	return selected, nil
 }
 
 func parseReadtagsOptions(inv *invocation) (readtagsOptions, error) {
@@ -560,7 +578,6 @@ func loadProjectTags(inv *invocation, opts readtagsOptions, ledger *rtMemoryLedg
 			parsePseudoTagLine("!_TAG_PROGRAM_NAME\tPainted Wolf Code\t//"),
 			parsePseudoTagLine("!_TAG_PROC_CWD\t" + cwdSlash + "\t//"),
 		},
-		Tags: make([]tagEntry, 0, len(res.Rows)),
 	}
 
 	for _, row := range res.Rows {

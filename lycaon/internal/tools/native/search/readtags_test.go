@@ -48,7 +48,8 @@ func runOracleReadtags(t *testing.T, dir, stdin string, args ...string) (string,
 	err := cmd.Run()
 	code := 0
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
 			code = ee.ExitCode()
 		} else {
 			t.Fatalf("oracle readtags exec failed: %v", err)
@@ -84,15 +85,20 @@ func TestReadtagsDifferentialConcreteAndDSL(t *testing.T) {
 			"Beta\tb.go\t2;\"\tkind:function\tline:2",
 		}, "\n") + "\n",
 	})
+	runReadtagsDifferentialSuite(t, h)
+}
 
-	cases := []struct {
-		name     string
-		stdin    string
-		args     []string
-		wantOut  string
-		wantCode int
-		skipOrcl bool
-	}{
+type readtagsDiffCase struct {
+	name     string
+	stdin    string
+	args     []string
+	wantOut  string
+	wantCode int
+	skipOrcl bool
+}
+
+func readtagsDifferentialCases() []readtagsDiffCase {
+	return []readtagsDiffCase{
 		{
 			name:     "default implicit tags list",
 			args:     []string{"-l"},
@@ -234,8 +240,11 @@ func TestReadtagsDifferentialConcreteAndDSL(t *testing.T) {
 			skipOrcl: false,
 		},
 	}
+}
 
-	for _, tc := range cases {
+func runReadtagsDifferentialSuite(t *testing.T, h *harness) {
+	t.Helper()
+	for _, tc := range readtagsDifferentialCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			argv := append([]string{"readtags"}, tc.args...)
 			r := h.exec(tc.stdin, argv...)
@@ -825,5 +834,49 @@ func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
 	}
 	if !strings.HasPrefix(lines[len(lines)-1], "Decl_54_11\tpkg/p54/file.go\t14;\"\tkind:function\tline:14") {
 		t.Fatalf("unexpected last line: %q", lines[len(lines)-1])
+	}
+}
+
+func TestReadtagsProgramMemoryFormatterExpansionAtAndOverLimit(t *testing.T) {
+	// A 256-byte tag name expanded 8x via nested string-append produces 2048 bytes
+	// plus live intermediates (1024 + 1024) and final rendered output (2048).
+	longName := strings.Repeat("A", 256)
+	tagsContent := "!_TAG_FILE_FORMAT\t2\t//\n!_TAG_FILE_SORTED\t1\t//\n" +
+		longName + "\ta.go\t1;\"\tkind:f\n"
+	expr := `(list (string-append (string-append $name $name $name $name) (string-append $name $name $name $name)) #t)`
+
+	// 1. Over-limit working memory: must refuse cleanly BEFORE growing and release all working bytes.
+	hOver := newHarness(t, map[string]string{"tags": tagsContent})
+	overMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 3072, State: 3072})
+	if err != nil {
+		t.Fatalf("NewProgramMemory(over): %v", err)
+	}
+	hOver.owners.Revisions.Memory = overMem
+	rOver := hOver.exec("", "readtags", "-t", "tags", "-F", expr, "-l")
+	if rOver.err == nil && rOver.result.Status == 0 {
+		t.Fatalf("expected over-limit expanded formatter to fail, got status=0 len(stdout)=%d", len(rOver.stdout))
+	}
+	if inUse := overMem.InUse(); inUse.Working != 0 || inUse.State != 0 {
+		t.Fatalf("over-limit formatter leaked ProgramMemory: inUse=%+v", inUse)
+	}
+
+	// 2. At-limit working memory (enough for AST + tag + live intermediates + final rendered output):
+	// must succeed, emit the full 2048-byte expansion, and release all working bytes.
+	hAt := newHarness(t, map[string]string{"tags": tagsContent})
+	atMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 12 << 10, State: 12 << 10})
+	if err != nil {
+		t.Fatalf("NewProgramMemory(at): %v", err)
+	}
+	hAt.owners.Revisions.Memory = atMem
+	rAt := hAt.exec("", "readtags", "-t", "tags", "-F", expr, "-l")
+	if rAt.err != nil || rAt.result.Status != 0 {
+		t.Fatalf("at-limit expanded formatter failed: status=%d err=%v stderr=%q", rAt.result.Status, rAt.err, rAt.stderr)
+	}
+	wantOut := strings.Repeat("A", 2048) + "\n"
+	if rAt.stdout != wantOut {
+		t.Fatalf("at-limit stdout len=%d, want %d", len(rAt.stdout), len(wantOut))
+	}
+	if inUse := atMem.InUse(); inUse.Working != 0 || inUse.State != 0 {
+		t.Fatalf("at-limit formatter leaked ProgramMemory: inUse=%+v", inUse)
 	}
 }

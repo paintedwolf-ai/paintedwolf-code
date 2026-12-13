@@ -129,16 +129,18 @@ func (e *rtEvalError) Error() string {
 }
 
 type rtEvaluator struct {
-	ctx     context.Context
-	mode    rtEvalMode
-	limits  readtagsExprLimits
-	engine  textsearch.POSIXEngine
-	stderr  io.Writer
-	steps   int64
-	rxCache map[string]textsearch.PosixRegex
+	ctx             context.Context
+	mode            rtEvalMode
+	limits          readtagsExprLimits
+	engine          textsearch.POSIXEngine
+	stderr          io.Writer
+	ledger          *rtMemoryLedger
+	scratchReleases []func()
+	steps           int64
+	rxCache         map[string]textsearch.PosixRegex
 }
 
-func newRTEvaluator(ctx context.Context, mode rtEvalMode, limits readtagsExprLimits, engine textsearch.POSIXEngine, stderr io.Writer) *rtEvaluator {
+func newRTEvaluator(ctx context.Context, mode rtEvalMode, limits readtagsExprLimits, engine textsearch.POSIXEngine, stderr io.Writer, ledger *rtMemoryLedger) *rtEvaluator {
 	if stderr == nil {
 		stderr = io.Discard
 	}
@@ -148,8 +150,28 @@ func newRTEvaluator(ctx context.Context, mode rtEvalMode, limits readtagsExprLim
 		limits:  limits,
 		engine:  engine,
 		stderr:  stderr,
+		ledger:  ledger,
 		rxCache: make(map[string]textsearch.PosixRegex),
 	}
+}
+
+func (ev *rtEvaluator) reserveScratch(n int64) error {
+	if ev.ledger == nil || n <= 0 {
+		return nil
+	}
+	rel, err := ev.ledger.reserve(n)
+	if err != nil {
+		return err
+	}
+	ev.scratchReleases = append(ev.scratchReleases, rel)
+	return nil
+}
+
+func (ev *rtEvaluator) releaseScratch() {
+	for i := len(ev.scratchReleases) - 1; i >= 0; i-- {
+		ev.scratchReleases[i]()
+	}
+	ev.scratchReleases = ev.scratchReleases[:0]
 }
 
 func (ev *rtEvaluator) errf(format string, args ...any) error {
@@ -568,24 +590,8 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		}
 		return rtInt(vals[0].Int - vals[1].Int), nil
 
-	case "prefix?", "suffix?", "substr?":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		if vals[0].Kind == rtValBool && !vals[0].Bool {
-			return rtBool(false), nil
-		}
-		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
-			return rtVal{}, ev.errf("string-required: %s", op)
-		}
-		switch op {
-		case "prefix?":
-			return rtBool(strings.HasPrefix(vals[0].Str, vals[1].Str)), nil
-		case "suffix?":
-			return rtBool(strings.HasSuffix(vals[0].Str, vals[1].Str)), nil
-		case "substr?":
-			return rtBool(strings.Contains(vals[0].Str, vals[1].Str)), nil
-		}
+	case "prefix?", "suffix?", "substr?", "downcase", "upcase", "tr", "length", "string-append", "concat", "string->regexp", "regexp-quote":
+		return ev.evalStringBuiltin(op, vals)
 
 	case "member":
 		if len(vals) != 2 {
@@ -600,91 +606,6 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 			}
 		}
 		return rtBool(false), nil
-
-	case "downcase", "upcase":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
-		}
-		fn := strings.ToLower
-		if op == "upcase" {
-			fn = strings.ToUpper
-		}
-		if vals[0].Kind == rtValString {
-			return rtString(fn(vals[0].Str)), nil
-		}
-		if vals[0].Kind == rtValList {
-			out := make([]rtVal, len(vals[0].List))
-			for i, item := range vals[0].List {
-				if item.Kind != rtValString {
-					return rtVal{}, ev.errf("string-required: %s", op)
-				}
-				out[i] = rtString(fn(item.Str))
-			}
-			return rtList(out, false), nil
-		}
-		return rtVal{}, ev.errf("wrong-type-argument: %s", op)
-
-	case "tr":
-		if len(vals) != 2 {
-			return rtVal{}, ev.errf("unexpected-string-length: tr")
-		}
-		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
-			return rtVal{}, ev.errf("string-required: tr")
-		}
-		runes := []rune(vals[1].Str)
-		if len(runes) != 2 {
-			return rtVal{}, ev.errf("unexpected-string-length: tr")
-		}
-		return rtString(strings.ReplaceAll(vals[0].Str, string(runes[0]), string(runes[1]))), nil
-
-	case "length":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: length")
-		}
-		switch vals[0].Kind {
-		case rtValString:
-			return rtInt(int64(len(vals[0].Str))), nil
-		case rtValList:
-			return rtInt(int64(len(vals[0].List))), nil
-		default:
-			return rtVal{}, ev.errf("string-required: length")
-		}
-
-	case "string-append", "concat":
-		var b strings.Builder
-		for _, v := range vals {
-			if v.Kind != rtValString {
-				return rtVal{}, ev.errf("string-required: %s", op)
-			}
-			b.WriteString(v.Str)
-		}
-		return rtString(b.String()), nil
-
-	case "string->regexp":
-		if len(vals) < 1 || len(vals) > 2 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: string->regexp")
-		}
-		if vals[0].Kind != rtValString {
-			return rtVal{}, ev.errf("string-required: string->regexp")
-		}
-		fold := false
-		if len(vals) == 2 {
-			fold = vals[1].truthy()
-		}
-		rx, err := ev.compileRegex(vals[0].Str, fold)
-		if err != nil {
-			return rtVal{}, err
-		}
-		return rtVal{Kind: rtValRegex, Regex: rx, RegexPat: vals[0].Str, RegexFold: fold}, nil
-
-	case "regexp-quote":
-		if len(vals) != 1 {
-			return rtVal{}, ev.errf("wrong-number-of-arguments: regexp-quote")
-		}
-		if vals[0].Kind != rtValString {
-			return rtVal{}, ev.errf("string-required: regexp-quote")
-		}
-		return rtString(quotePOSIXERE(vals[0].Str)), nil
 
 	case "print":
 		if len(vals) != 1 {
@@ -701,6 +622,9 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 		return vals[0], nil
 
 	case "list":
+		if err := ev.reserveScratch(int64(len(vals)) * 32); err != nil {
+			return rtVal{}, err
+		}
 		return rtList(vals, false), nil
 
 	case "$", "&":
@@ -750,6 +674,147 @@ func (ev *rtEvaluator) evalBuiltin(op string, vals []rtVal, left *tagEntry, righ
 
 	default:
 		return rtVal{}, ev.errf("unbound operator: %s", op)
+	}
+	return rtVal{}, ev.errf("unbound operator: %s", op)
+}
+
+func (ev *rtEvaluator) evalStringBuiltin(op string, vals []rtVal) (rtVal, error) {
+	switch op {
+	case "prefix?", "suffix?", "substr?":
+		if len(vals) != 2 {
+			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
+		}
+		if vals[0].Kind == rtValBool && !vals[0].Bool {
+			return rtBool(false), nil
+		}
+		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
+			return rtVal{}, ev.errf("string-required: %s", op)
+		}
+		switch op {
+		case "prefix?":
+			return rtBool(strings.HasPrefix(vals[0].Str, vals[1].Str)), nil
+		case "suffix?":
+			return rtBool(strings.HasSuffix(vals[0].Str, vals[1].Str)), nil
+		case "substr?":
+			return rtBool(strings.Contains(vals[0].Str, vals[1].Str)), nil
+		}
+
+	case "downcase", "upcase":
+		if len(vals) != 1 {
+			return rtVal{}, ev.errf("wrong-number-of-arguments: %s", op)
+		}
+		fn := strings.ToLower
+		if op == "upcase" {
+			fn = strings.ToUpper
+		}
+		if vals[0].Kind == rtValString {
+			if err := ev.reserveScratch(int64(len(vals[0].Str))); err != nil {
+				return rtVal{}, err
+			}
+			return rtString(fn(vals[0].Str)), nil
+		}
+		if vals[0].Kind == rtValList {
+			total := int64(len(vals[0].List)) * 32
+			for _, item := range vals[0].List {
+				if item.Kind != rtValString {
+					return rtVal{}, ev.errf("string-required: %s", op)
+				}
+				total += int64(len(item.Str))
+			}
+			if err := ev.reserveScratch(total); err != nil {
+				return rtVal{}, err
+			}
+			out := make([]rtVal, len(vals[0].List))
+			for i, item := range vals[0].List {
+				out[i] = rtString(fn(item.Str))
+			}
+			return rtList(out, false), nil
+		}
+		return rtVal{}, ev.errf("wrong-type-argument: %s", op)
+
+	case "tr":
+		if len(vals) != 2 {
+			return rtVal{}, ev.errf("unexpected-string-length: tr")
+		}
+		if vals[0].Kind != rtValString || vals[1].Kind != rtValString {
+			return rtVal{}, ev.errf("string-required: tr")
+		}
+		runes := []rune(vals[1].Str)
+		if len(runes) != 2 {
+			return rtVal{}, ev.errf("unexpected-string-length: tr")
+		}
+		fromStr, toStr := string(runes[0]), string(runes[1])
+		need := int64(len(vals[0].Str))
+		if len(toStr) > len(fromStr) {
+			count := int64(strings.Count(vals[0].Str, fromStr))
+			need += count * int64(len(toStr)-len(fromStr))
+		}
+		if err := ev.reserveScratch(need); err != nil {
+			return rtVal{}, err
+		}
+		return rtString(strings.ReplaceAll(vals[0].Str, fromStr, toStr)), nil
+
+	case "length":
+		if len(vals) != 1 {
+			return rtVal{}, ev.errf("wrong-number-of-arguments: length")
+		}
+		switch vals[0].Kind {
+		case rtValString:
+			return rtInt(int64(len(vals[0].Str))), nil
+		case rtValList:
+			return rtInt(int64(len(vals[0].List))), nil
+		default:
+			return rtVal{}, ev.errf("string-required: length")
+		}
+
+	case "string-append", "concat":
+		var total int64
+		for _, v := range vals {
+			if v.Kind != rtValString {
+				return rtVal{}, ev.errf("string-required: %s", op)
+			}
+			total += int64(len(v.Str))
+		}
+		if err := ev.reserveScratch(total); err != nil {
+			return rtVal{}, err
+		}
+		var b strings.Builder
+		if total > 0 {
+			b.Grow(int(total))
+		}
+		for _, v := range vals {
+			b.WriteString(v.Str)
+		}
+		return rtString(b.String()), nil
+
+	case "string->regexp":
+		if len(vals) < 1 || len(vals) > 2 {
+			return rtVal{}, ev.errf("wrong-number-of-arguments: string->regexp")
+		}
+		if vals[0].Kind != rtValString {
+			return rtVal{}, ev.errf("string-required: string->regexp")
+		}
+		fold := false
+		if len(vals) == 2 {
+			fold = vals[1].truthy()
+		}
+		rx, err := ev.compileRegex(vals[0].Str, fold)
+		if err != nil {
+			return rtVal{}, err
+		}
+		return rtVal{Kind: rtValRegex, Regex: rx, RegexPat: vals[0].Str, RegexFold: fold}, nil
+
+	case "regexp-quote":
+		if len(vals) != 1 {
+			return rtVal{}, ev.errf("wrong-number-of-arguments: regexp-quote")
+		}
+		if vals[0].Kind != rtValString {
+			return rtVal{}, ev.errf("string-required: regexp-quote")
+		}
+		if err := ev.reserveScratch(int64(len(vals[0].Str))*2 + 8); err != nil {
+			return rtVal{}, err
+		}
+		return rtString(quotePOSIXERE(vals[0].Str)), nil
 	}
 	return rtVal{}, ev.errf("unbound operator: %s", op)
 }
@@ -881,13 +946,63 @@ func quotePOSIXERE(s string) string {
 	return b.String()
 }
 
-// renderFormatterVal converts a formatter expression result into emitted bytes.
-func renderFormatterVal(v rtVal) (string, error) {
-	var b strings.Builder
-	if err := writeFormatterVal(&b, v); err != nil {
-		return "", err
+// measureFormatterVal computes the exact rendered byte length of v before any
+// output buffer allocation.
+func measureFormatterVal(v rtVal) (int64, error) {
+	switch v.Kind {
+	case rtValBool:
+		if v.Bool {
+			return 1, nil
+		}
+		return 0, nil
+	case rtValInt:
+		var scratch [24]byte
+		return int64(len(strconv.AppendInt(scratch[:0], v.Int, 10))), nil
+	case rtValString:
+		return int64(len(v.Str)), nil
+	case rtValList:
+		var total int64
+		for i, item := range v.List {
+			if v.CommaJoined && i > 0 {
+				total++
+			}
+			n, err := measureFormatterVal(item)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		}
+		return total, nil
+	default:
+		return 0, errors.New("unsupported formatter value")
 	}
-	return b.String(), nil
+}
+
+// renderFormatterValMetered reserves exact output bytes in ledger BEFORE
+// allocating the formatter builder, returning the rendered string and a release
+// callback that frees the reservation after emission or on error.
+func renderFormatterValMetered(ledger *rtMemoryLedger, v rtVal) (string, func(), error) {
+	need, err := measureFormatterVal(v)
+	if err != nil {
+		return "", func() {}, err
+	}
+	release := func() {}
+	if ledger != nil && need > 0 {
+		rel, memErr := ledger.reserve(need)
+		if memErr != nil {
+			return "", func() {}, memErr
+		}
+		release = rel
+	}
+	var b strings.Builder
+	if need > 0 {
+		b.Grow(int(need))
+	}
+	if err := writeFormatterVal(&b, v); err != nil {
+		release()
+		return "", func() {}, err
+	}
+	return b.String(), release, nil
 }
 
 func writeFormatterVal(b *strings.Builder, v rtVal) error {
