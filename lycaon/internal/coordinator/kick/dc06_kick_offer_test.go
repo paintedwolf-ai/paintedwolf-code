@@ -133,6 +133,11 @@ func TestWorkerTaskFinishedGatesToolsAndResumeByProviderOffer(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestWorkerTaskFinishedRestrictedAndSuppressedGroup(t *testing.T) {
+	t.Parallel()
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 
 	t.Run("restricted phase omits unavailable tools and discovery calls", func(t *testing.T) {
 		r := readerForPlan(t, []string{"recall"}, nil)

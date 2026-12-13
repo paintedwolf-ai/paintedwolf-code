@@ -134,6 +134,7 @@ func hasTrailingStructuredRemedy(history []api.Message, st *promptLoopTurnState)
 				api.MessageKindCoordinatorGuidance,
 				api.MessageKindCloseoutBlocked:
 				return true
+			default:
 			}
 		}
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil &&
