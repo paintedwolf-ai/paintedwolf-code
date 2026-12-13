@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -600,6 +601,7 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 
 	callBundled := func(t *testing.T, fix *programtest.Fixture, cmd string) command.ProgramOutcome {
 		t.Helper()
+		svc.SetReceiptStore(pythonevidence.NewSQLReceiptStore(fix.Database))
 		raw, err := fix.Invoke(t, t.Context(), "command", map[string]any{
 			"command":        cmd,
 			"python_runtime": "bundled",
