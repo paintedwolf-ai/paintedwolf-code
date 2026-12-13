@@ -22,7 +22,11 @@ func TestStreamingHeaderWaitDelayedHeadersSucceedOnSingleWrite(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writes.Add(1)
 		_, _ = io.Copy(io.Discard, r.Body)
-		time.Sleep(90 * time.Millisecond)
+		select {
+		case <-time.After(90 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok-after-delayed-headers"))
 	}))
@@ -117,9 +121,11 @@ func TestStreamingHeaderExpiryTerminatesWithUncertainDeliveryAndZeroReplay(t *te
 
 func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *testing.T) {
 	t.Run("caller cancellation stops header wait promptly", func(t *testing.T) {
+		written := make(chan struct{})
 		release := make(chan struct{})
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body)
+			close(written)
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -134,7 +140,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		defer Retire(client)
 		ctx, cancel := context.WithCancel(WithResponseHeaderTimeout(t.Context(), 5*time.Minute))
 		go func() {
-			time.Sleep(30 * time.Millisecond)
+			<-written
 			cancel()
 		}()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
@@ -203,7 +209,11 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 				f.Flush()
 			}
 			// Wait longer than the 50ms header timeout before sending body bytes.
-			time.Sleep(110 * time.Millisecond)
+			select {
+			case <-time.After(110 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
 			_, _ = w.Write([]byte("stream-body-after-headers"))
 		}))
 		defer srv.Close()
@@ -365,7 +375,11 @@ func TestHeaderWaitAtomicArbitrationStaleCallbackAndLateHeaders(t *testing.T) {
 
 	t.Run("complete client ignores streaming context header timeout override", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			time.Sleep(60 * time.Millisecond)
+			select {
+			case <-time.After(60 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("complete-ok"))
 		}))
