@@ -316,13 +316,16 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     const refs = rootRefs() ?? [];
     const destination = chatDestination();
     try {
-      const kind = target.entryKind === "unknown"
-        ? await sourceEntryKind({
-          projectId: target.projectId, rootId: resolved.rootId, path: relative,
-          jobId: target.jobId, workspaceKey: target.workspaceKey, expectedIncarnation: target.expectedIncarnation, sessionId: target.sessionId,
-          worktreeId: target.worktreeId,
-        }, getLycaonClient())
-        : target.entryKind ?? "file";
+      const resolvedKind: SourceEntryKind =
+        target.entryKind === undefined ? "file" : target.entryKind;
+      const kind =
+        resolvedKind === "file" || resolvedKind === "folder"
+          ? resolvedKind
+          : await sourceEntryKind({
+            projectId: target.projectId, rootId: resolved.rootId, path: relative,
+            jobId: target.jobId, workspaceKey: target.workspaceKey, expectedIncarnation: target.expectedIncarnation, sessionId: target.sessionId,
+            worktreeId: target.worktreeId,
+          }, getLycaonClient());
       if (generation !== menuGeneration) return;
       if (kind === "missing") throw new Error(MISSING_PATH);
       setMenu({ anchor, items: projectPathMenuItems({
