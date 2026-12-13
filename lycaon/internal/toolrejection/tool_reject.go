@@ -115,7 +115,9 @@ func deepCopyReviewValue(v any) any {
 		if x == nil {
 			return []string(nil)
 		}
-		return append([]string(nil), x...)
+		out := make([]string, len(x))
+		copy(out, x)
+		return out
 	case map[string]any:
 		return deepCopyReviewMap(x)
 	case []map[string]any:
