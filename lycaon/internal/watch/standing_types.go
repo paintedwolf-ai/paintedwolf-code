@@ -177,7 +177,7 @@ type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (
 type ProjectDefaultsFunc func(ctx context.Context, projectID string) (workflowID, modelID, timeZone string, authority Authority)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
-type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int)
+type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {

@@ -79,7 +79,7 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 			}
 			sw.NextRuns = make([]string, len(next))
 			for i, t := range next {
-				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339)
+				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339Nano)
 			}
 		}
 	}
@@ -176,7 +176,9 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, db.UniqueConflict(err)
 	}
@@ -246,8 +248,12 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1)
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", liveAgent.Owner.ProjectID, liveAgent.Owner.SessionID, liveAgent.WatchID, "", liveAgent.Lifecycle.Revision+1); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
 	}
@@ -421,7 +427,9 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 		}, now)
 	}
 	if wasLive {
-		publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1)
+		if err := publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return CancelReceipt{}, err
@@ -582,6 +590,7 @@ func commitStandingUpdate(
 	if timerChanged || takeover {
 		newAnchor = now.UTC()
 		mergedCursors[standingLastEvalCursorKey] = nowStr
+		delete(mergedCursors, standingMissedCursorKey)
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
 			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
@@ -643,6 +652,8 @@ func commitStandingUpdate(
 			return db.UniqueConflict(err)
 		}
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev); err != nil {
+		return err
+	}
 	return db.UniqueConflict(commitStandingTx(e, tx))
 }

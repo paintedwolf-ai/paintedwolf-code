@@ -154,7 +154,9 @@ func expireWatch(ctx context.Context, s *Store, watchID string, now time.Time) e
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
 		return err
 	}
-	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
+	if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+		return err
+	}
 	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
