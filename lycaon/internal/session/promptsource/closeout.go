@@ -22,15 +22,15 @@ import (
 )
 
 type Closeout struct {
-	Batch      *batchcontrol.Service
-	Closeout   *closeoutassembly.Service
-	Closeouts  *closeouts.Service
-	Evidence   *closeoutevidence.Service
-	Guards     *turnguards.Service
-	Hints      *guidance.HintConfig
-	Nudges     *turnnudges.Service
-	Policy     *policyfacts.Service
-	Rejects    *guidance.StaticRejectFormatter
+	Batch        *batchcontrol.Service
+	Closeout     *closeoutassembly.Service
+	Closeouts    *closeouts.Service
+	Evidence     *closeoutevidence.Service
+	Guards       *turnguards.Service
+	Hints        *guidance.HintConfig
+	Nudges       *turnnudges.Service
+	Policy       *policyfacts.Service
+	Rejects      *guidance.StaticRejectFormatter
 	RenderKick   func(context.Context, prompts.Reader, string, map[string]any) (string, error)
 	Reports      ReportDocuments
 	Verification *verification.Service

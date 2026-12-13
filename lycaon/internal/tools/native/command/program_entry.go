@@ -44,11 +44,11 @@ import (
 // ProgramRuntime holds the host services every command program composes.
 // It is wired once; per-call state lives in programRun.
 type ProgramRuntime struct {
-	Executor   *toolexecution.Executor
-	Registry   *tools.DefaultRegistry
-	Recorder   *invocation.SQLRecorder
-	Blobs      blobstore.Store
-	Projector  *captureprojection.Projector
+	Executor      *toolexecution.Executor
+	Registry      *tools.DefaultRegistry
+	Recorder      *invocation.SQLRecorder
+	Blobs         blobstore.Store
+	Projector     *captureprojection.Projector
 	Progress      toolexecution.ProgramProgressFacts
 	ProgressStore progress.Store
 	RootSession   func(context.Context, string) string
