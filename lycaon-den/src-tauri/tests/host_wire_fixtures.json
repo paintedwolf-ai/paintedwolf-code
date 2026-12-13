@@ -67,6 +67,9 @@
           "code": 1,
           "error": "error",
           "exited": true,
+          "git_helper": {
+            "verified": true
+          },
           "peer": {
             "handle": 1,
             "matched": true,
