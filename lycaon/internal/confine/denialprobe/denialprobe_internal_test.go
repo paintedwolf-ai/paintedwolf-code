@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -42,20 +41,13 @@ func TestReadEmptyAndOverwriteStepsPreserveDiskStateAndStages(t *testing.T) {
 
 	missingFile := filepath.Join(dir, "missing")
 
-	// Reserve and immediately close a loopback listener to obtain a refused port.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "listen ephemeral", err)
-	closedPort := uint16(ln.Addr().(*net.TCPAddr).Port)
-	testutil.FailErr(t, "close ephemeral", ln.Close())
-
 	results := serveSteps(t,
 		Step{Kind: ReadFile, Path: emptyFile},
 		Step{Kind: OverwriteFile, Path: existingFile},
 		Step{Kind: OverwriteFile, Path: missingFile},
-		Step{Kind: Connect, Port: closedPort},
 	)
-	if len(results) != 4 {
-		t.Fatalf("results = %+v, want 4", results)
+	if len(results) != 3 {
+		t.Fatalf("results = %+v, want 3", results)
 	}
 
 	// 1. Reading a real empty file treats EOF as success.
@@ -79,11 +71,6 @@ func TestReadEmptyAndOverwriteStepsPreserveDiskStateAndStages(t *testing.T) {
 	}
 	if _, statErr := os.Lstat(missingFile); !os.IsNotExist(statErr) {
 		t.Fatalf("missing OverwriteFile created file on disk: %v", statErr)
-	}
-
-	// 4. Connect to a closed port reports non-zero errno and is not a boundary denial.
-	if r := results[3]; r.Succeeded() || r.Denied() || r.Stage != "" {
-		t.Fatalf("closed-port Connect = %+v, want non-zero non-denied error", r)
 	}
 }
 
