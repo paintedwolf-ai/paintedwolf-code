@@ -388,3 +388,22 @@ func TestWW06FailedAgentOutboxRetriesExactlyOnce(t *testing.T) {
 		t.Fatalf("replayed match: %+v", view)
 	}
 }
+
+func TestSW06CivilMinuteAcrossDateBoundaries(t *testing.T) {
+	for _, tc := range []struct{ zone, raw, utc string }{
+		{"America/Los_Angeles", "2040-12-31T01:00", "2040-12-31T09:00:00Z"},
+		{"America/Los_Angeles", "2041-01-01T01:00", "2041-01-01T09:00:00Z"},
+		{"Pacific/Apia", "2011-12-30T12:34", "2011-12-30T10:00:00Z"},
+		{"America/New_York", "2040-11-04T01:30", "2040-11-04T05:30:00Z"},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		testutil.FailErr(t, "load zone", err)
+		want, err := time.Parse(time.RFC3339Nano, tc.utc)
+		testutil.FailErr(t, "expected instant", err)
+		got, err := resolveCivilMinute(tc.raw, loc)
+		testutil.FailErr(t, "resolve civil minute", err)
+		if !got.Equal(want) {
+			t.Fatalf("%s in %s resolved to %v, want %v", tc.raw, tc.zone, got, want)
+		}
+	}
+}

@@ -105,19 +105,28 @@ func ResolveLocalWallMinute(loc *time.Location, year int, month time.Month, day,
 	// Search offset intervals in UTC order. A fold selects its first
 	// interval, and a gap selects the start of the next interval.
 	civil := time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
-	for start := civil.Add(-24 * time.Hour); ; {
+	// Every IANA offset is within one day of UTC.
+	limit := civil.Add(24 * time.Hour)
+	for start := civil.Add(-24 * time.Hour); !start.After(limit); {
 		local := start.In(loc)
 		_, offset := local.Zone()
 		_, end := local.ZoneBounds()
 		candidate := civil.Add(-time.Duration(offset) * time.Second)
-		if candidate.Before(start) {
+		if !candidate.After(start) {
 			return start.UTC()
 		}
 		if end.IsZero() || candidate.Before(end) {
 			return candidate
 		}
-		start = end
+		// Extrapolated zone bounds can end before the query instant on
+		// December 31 of a leap year. Check each minute until they advance.
+		if !end.After(start) {
+			start = start.Add(time.Minute)
+		} else {
+			start = end
+		}
 	}
+	return time.Time{}
 }
 
 func nextCalendarOccurrences(spec awaitstore.CalendarSpec, loc *time.Location, after time.Time, count int) ([]time.Time, error) {
@@ -214,6 +223,7 @@ func scheduleWatchTimer(s *Store, reg Registration) {
 	}
 	s.heap.Upsert(KindTimerTick, watchTimerPrefix+reg.WatchID, earliest)
 }
+
 func earliestWatchTimer(reg Registration, now time.Time) (int, time.Time) {
 	anchor := watchTimerAnchor(reg, now)
 	idx := -1
