@@ -185,128 +185,44 @@ func TestCrossFolderCopyDeleteConflictAndPartialPublication(t *testing.T) {
 	})
 }
 
-func TestCrossRootSharedBudgetUnclosedWriterAndConcurrentScratchConflict(t *testing.T) {
+func TestConcurrentScratchConflictPreservesWinner(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	t.Run("shared staged-byte budget spans multiple roots", func(t *testing.T) {
-		store := NewMemoryDocumentStore()
-		adapter := NewOverlayAdapter(OverlayConfig{
-			ExecutionID: "exec-shared-budget",
-			Store:       store,
-			Budgets:     Budgets{MaxStagedBytes: 16},
-			Roots: []RootSpec{
-				{ID: "root-a", Label: "alpha", GuestPath: "/alpha", Default: true},
-				{ID: "root-b", Label: "beta", GuestPath: "/beta"},
-			},
-		})
-		a := adapter.ForRoot("root-a", "")
-		b := adapter.ForRoot("root-b", "")
+	store := NewMemoryDocumentStore()
+	store.SetSaved("scratch", "", "shared.txt", []byte("v0"), 0o644)
+	roots := []RootSpec{{ID: "scratch", Label: "scratch", GuestPath: "/scratch", Default: true}}
 
-		wa, errno := a.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "a.txt",
-			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
-		})
+	inv1 := NewOverlayAdapter(OverlayConfig{ExecutionID: "inv-1", Store: store, Roots: roots})
+	inv2 := NewOverlayAdapter(OverlayConfig{ExecutionID: "inv-2", Store: store, Roots: roots})
+
+	// Both read and pin v0.
+	for _, inv := range []*OverlayAdapter{inv1, inv2} {
+		f, errno := inv.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenRead})
 		if errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("open a.txt: %s", errno)
+			t.Fatalf("open read: %s", errno)
 		}
-		if _, errno := wa.Write([]byte("0123456789")); errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("write a.txt (10B): %s", errno)
-		}
-		_ = wa.Close()
+		_ = readAllGuest(t, f)
+		_ = f.Close()
+	}
 
-		wb, errno := b.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "b.txt",
-			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
-		})
-		if errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("open b.txt: %s", errno)
-		}
-		if _, errno := wb.Write([]byte("0123456789")); errno == pythonruntime.ErrnoSuccess {
-			t.Fatalf("expected shared budget exhaustion across root-a + root-b (>16B), got success")
-		}
-		_ = wb.Close()
-	})
+	// Both stage conflicting writes.
+	w1, _ := inv1.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate})
+	_, _ = w1.Write([]byte("winner-1"))
+	_ = w1.Close()
 
-	t.Run("unclosed writer on second root blocks clean settlement", func(t *testing.T) {
-		store := NewMemoryDocumentStore()
-		adapter := NewOverlayAdapter(OverlayConfig{
-			ExecutionID: "exec-unclosed-writer",
-			Store:       store,
-			Roots: []RootSpec{
-				{ID: "root-a", Label: "alpha", GuestPath: "/alpha", Default: true},
-				{ID: "root-b", Label: "beta", GuestPath: "/beta"},
-			},
-		})
-		a := adapter.ForRoot("root-a", "")
-		b := adapter.ForRoot("root-b", "")
+	w2, _ := inv2.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate})
+	_, _ = w2.Write([]byte("loser-2"))
+	_ = w2.Close()
 
-		wa, errno := a.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "done.txt",
-			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
-		})
-		if errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("open done.txt: %s", errno)
-		}
-		_, _ = wa.Write([]byte("ready"))
-		_ = wa.Close()
-
-		// Leave writer on root-b unclosed.
-		wb, errno := b.Open(ctx, pythonruntime.OpenRequest{
-			Path:  "open.txt",
-			Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
-		})
-		if errno != pythonruntime.ErrnoSuccess {
-			t.Fatalf("open open.txt: %s", errno)
-		}
-		_, _ = wb.Write([]byte("partial"))
-
-		report, err := adapter.Settle(ctx, true)
-		if err == nil {
-			t.Fatalf("expected settlement refusal with unclosed writer on root-b, got report=%+v", report)
-		}
-		if len(report.Published) != 0 {
-			t.Fatalf("unclosed writer must prevent publishing any root, got %+v", report.Published)
-		}
-		_ = wb.Close()
-	})
-
-	t.Run("concurrent invocations sharing tracked scratch preserve winner on conflict", func(t *testing.T) {
-		store := NewMemoryDocumentStore()
-		store.SetSaved("scratch", "", "shared.txt", []byte("v0"), 0o644)
-		roots := []RootSpec{{ID: "scratch", Label: "scratch", GuestPath: "/scratch", Default: true}}
-
-		inv1 := NewOverlayAdapter(OverlayConfig{ExecutionID: "inv-1", Store: store, Roots: roots})
-		inv2 := NewOverlayAdapter(OverlayConfig{ExecutionID: "inv-2", Store: store, Roots: roots})
-
-		// Both read and pin v0.
-		for _, inv := range []*OverlayAdapter{inv1, inv2} {
-			f, errno := inv.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenRead})
-			if errno != pythonruntime.ErrnoSuccess {
-				t.Fatalf("open read: %s", errno)
-			}
-			_ = readAllGuest(t, f)
-			_ = f.Close()
-		}
-
-		// Both stage conflicting writes.
-		w1, _ := inv1.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate})
-		_, _ = w1.Write([]byte("winner-1"))
-		_ = w1.Close()
-
-		w2, _ := inv2.Open(ctx, pythonruntime.OpenRequest{Path: "/scratch/shared.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate})
-		_, _ = w2.Write([]byte("loser-2"))
-		_ = w2.Close()
-
-		// inv1 settles first and wins; inv2 must fail with ErrRevisionConflict and preserve winner-1.
-		if _, err := inv1.Settle(ctx, true); err != nil {
-			t.Fatalf("inv1 Settle: %v", err)
-		}
-		if _, err := inv2.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
-			t.Fatalf("inv2 Settle: got %v, want ErrRevisionConflict", err)
-		}
-		if got, ok := store.SavedBytes("scratch", "", "shared.txt"); !ok || string(got) != "winner-1" {
-			t.Fatalf("scratch/shared.txt = %q (ok=%v), want winner-1", string(got), ok)
-		}
-	})
+	// inv1 settles first and wins; inv2 must fail with ErrRevisionConflict and preserve winner-1.
+	if _, err := inv1.Settle(ctx, true); err != nil {
+		t.Fatalf("inv1 Settle: %v", err)
+	}
+	if _, err := inv2.Settle(ctx, true); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("inv2 Settle: got %v, want ErrRevisionConflict", err)
+	}
+	if got, ok := store.SavedBytes("scratch", "", "shared.txt"); !ok || string(got) != "winner-1" {
+		t.Fatalf("scratch/shared.txt = %q (ok=%v), want winner-1", string(got), ok)
+	}
 }

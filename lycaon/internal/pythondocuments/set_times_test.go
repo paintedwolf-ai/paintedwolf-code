@@ -137,11 +137,11 @@ type failingSetTimesDoor struct {
 	setTimesErr error
 }
 
-func (d *failingSetTimesDoor) SetTimes(ctx context.Context, req SetTimesRequest) (SetTimesResult, error) {
+func (d *failingSetTimesDoor) SetTimesPath(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
 	if d.setTimesErr != nil {
-		return SetTimesResult{}, d.setTimesErr
+		return PublishResult{}, d.setTimesErr
 	}
-	return d.testMutationDoor.SetTimes(ctx, req)
+	return d.testMutationDoor.SetTimesPath(ctx, req)
 }
 
 func TestOverlaySetTimesBothOmitIsNoOpAndPreservesAttribution(t *testing.T) {
@@ -154,15 +154,18 @@ func TestOverlaySetTimesBothOmitIsNoOpAndPreservesAttribution(t *testing.T) {
 	}
 	door := &testMutationDoor{rootDir: dir}
 	store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, door)
+	evidence := NewEvidenceLog()
 	overlay := NewOverlayAdapter(OverlayConfig{
 		ExecutionID: "omit-noop",
 		Store:       store,
+		Evidence:    evidence,
 		Roots:       []RootSpec{{ID: "r1", Label: "r1", GuestPath: filepath.ToSlash(dir), Default: true}},
 	})
 	adapter := overlay.ForRoot("r1", "")
 
+	explicitCtx := pythonruntime.WithParentOperationID(ctx, "op-explicit-times")
 	explicitTime := time.Date(2025, 7, 2, 10, 0, 0, 0, time.UTC)
-	if errno := adapter.Utimens(ctx, "doc.txt", explicitTime.UnixNano(), explicitTime.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
+	if errno := adapter.Utimens(explicitCtx, "doc.txt", explicitTime.UnixNano(), explicitTime.UnixNano(), true); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("explicit Utimens: %v", errno)
 	}
 
@@ -174,32 +177,37 @@ func TestOverlaySetTimesBothOmitIsNoOpAndPreservesAttribution(t *testing.T) {
 	wantParent := node.metadataParentOpID
 	node.mu.Unlock()
 	overlay.mu.Unlock()
-	if wantSeq == 0 || wantParent == "" {
-		t.Fatalf("expected non-zero metadataSeq (%d) and metadataParentOpID (%q)", wantSeq, wantParent)
+	if wantSeq == 0 || wantParent != "op-explicit-times" {
+		t.Fatalf("expected non-zero metadataSeq (%d) and metadataParentOpID op-explicit-times, got %q", wantSeq, wantParent)
 	}
-	countSetTimes := func() int {
-		n := 0
-		for _, ev := range overlay.Events() {
+	setTimesEvents := func() []OverlayEventRecord {
+		var out []OverlayEventRecord
+		for _, ev := range evidence.OverlayEvents() {
 			if ev.Operation == "set_times" {
-				n++
+				out = append(out, ev)
 			}
 		}
-		return n
+		return out
 	}
-	if got := countSetTimes(); got != 1 {
-		t.Fatalf("set_times events after explicit update = %d, want 1", got)
+	if evs := setTimesEvents(); len(evs) != 1 || evs[0].ParentOpID != "op-explicit-times" {
+		t.Fatalf("set_times events after explicit update = %+v, want 1 event attributed to op-explicit-times", evs)
 	}
 
-	// Both-OMIT by path must remain a no-op after validation.
-	if errno := adapter.Utimens(ctx, "doc.txt", experimentalsys.UTIME_OMIT, experimentalsys.UTIME_OMIT, true); errno != pythonruntime.ErrnoSuccess {
+	// Both-OMIT by path with a distinct caller must remain a no-op after validation.
+	omitCtx := pythonruntime.WithParentOperationID(ctx, "op-both-omit-path")
+	if errno := adapter.Utimens(omitCtx, "doc.txt", experimentalsys.UTIME_OMIT, experimentalsys.UTIME_OMIT, true); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("both-OMIT path Utimens: %v", errno)
 	}
 	// Both-OMIT by open descriptor must also remain a no-op.
-	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "doc.txt", Flags: pythonruntime.OpenRead})
+	f, errno := adapter.Open(pythonruntime.WithParentOperationID(ctx, "op-both-omit-fd"), pythonruntime.OpenRequest{Path: "doc.txt", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("open doc.txt: %v", errno)
 	}
-	if errno := f.Utimens(experimentalsys.UTIME_OMIT, experimentalsys.UTIME_OMIT); errno != pythonruntime.ErrnoSuccess {
+	ut, ok := f.(interface{ Utimens(int64, int64) pythonruntime.Errno })
+	if !ok {
+		t.Fatalf("expected overlay file to implement Utimens")
+	}
+	if errno := ut.Utimens(experimentalsys.UTIME_OMIT, experimentalsys.UTIME_OMIT); errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("both-OMIT fd Utimens: %v", errno)
 	}
 	_ = f.Close()
@@ -211,12 +219,12 @@ func TestOverlaySetTimesBothOmitIsNoOpAndPreservesAttribution(t *testing.T) {
 	if gotSeq != wantSeq || gotParent != wantParent {
 		t.Fatalf("both-OMIT mutated attribution: seq %d->%d parent %q->%q", wantSeq, gotSeq, wantParent, gotParent)
 	}
-	if got := countSetTimes(); got != 1 {
-		t.Fatalf("both-OMIT emitted extra set_times event: count=%d, want 1", got)
+	if evs := setTimesEvents(); len(evs) != 1 || evs[0].ParentOpID != "op-explicit-times" {
+		t.Fatalf("both-OMIT emitted extra set_times event or altered attribution: %+v", evs)
 	}
 }
 
-func TestOverlaySetTimesNowOmitFdNoFollowAndPostContentFailure(t *testing.T) {
+func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -228,18 +236,18 @@ func TestOverlaySetTimesNowOmitFdNoFollowAndPostContentFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	t.Run("NOW/OMIT and fd Utimens plus no-follow symlink refusal", func(t *testing.T) {
+	t.Run("fd Utimens with OMIT atime plus no-follow symlink refusal", func(t *testing.T) {
 		door := &testMutationDoor{rootDir: dir}
 		store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, door)
 		overlay := NewOverlayAdapter(OverlayConfig{
-			ExecutionID: "now-omit-fd",
+			ExecutionID: "omit-fd-nofollow",
 			Store:       store,
 			Roots:       []RootSpec{{ID: "r1", Label: "r1", GuestPath: filepath.ToSlash(dir), Default: true}},
 		})
 		adapter := overlay.ForRoot("r1", "")
 
 		// No-follow on a symlink must not silently retarget target.txt.
-		if errno := adapter.Utimens(ctx, "link.txt", experimentalsys.UTIME_NOW, experimentalsys.UTIME_OMIT, false); errno == pythonruntime.ErrnoSuccess {
+		if errno := adapter.Utimens(ctx, "link.txt", time.Now().UnixNano(), experimentalsys.UTIME_OMIT, false); errno == pythonruntime.ErrnoSuccess {
 			t.Fatalf("expected non-success for no-follow Utimens on symlink")
 		}
 
@@ -249,7 +257,11 @@ func TestOverlaySetTimesNowOmitFdNoFollowAndPostContentFailure(t *testing.T) {
 		if errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("open target.txt: %v", errno)
 		}
-		if errno := f.Utimens(experimentalsys.UTIME_OMIT, wantMtime.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+		ut, ok := f.(interface{ Utimens(int64, int64) pythonruntime.Errno })
+		if !ok {
+			t.Fatalf("expected overlay file to implement Utimens")
+		}
+		if errno := ut.Utimens(experimentalsys.UTIME_OMIT, wantMtime.UnixNano()); errno != pythonruntime.ErrnoSuccess {
 			t.Fatalf("fd Utimens: %v", errno)
 		}
 		_ = f.Close()
@@ -306,10 +318,10 @@ func TestOverlaySetTimesNowOmitFdNoFollowAndPostContentFailure(t *testing.T) {
 
 		report, err := overlay.Settle(ctx, true)
 		if err == nil {
-			t.Fatal("expected settlement error when SetTimes fails after content write")
+			t.Fatal("expected settlement error when SetTimesPath fails after content write")
 		}
 		// Content publication succeeded and must be reported in Published.
-		if len(report.Published) == 0 || report.Published[0].RelPath != "doc.txt" {
+		if len(report.Published) == 0 || report.Published[0].Target.RelPath != "doc.txt" {
 			t.Fatalf("expected partial publication entry for content write, got %+v", report.Published)
 		}
 		gotBytes, readErr := os.ReadFile(filepath.Join(sub, "doc.txt"))

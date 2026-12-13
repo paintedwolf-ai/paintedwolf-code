@@ -270,3 +270,75 @@ func TestConfinedTempFSRejectsHardLinkBeforeTruncateAndStaleHandles(t *testing.T
 		t.Fatal("expected utimens on stale handle to fail closed")
 	}
 }
+
+func TestSharedAccountingSpansMultiRootMountsForBudgetAndUnclosedWriters(t *testing.T) {
+	t.Parallel()
+
+	gate := NewViewGate()
+	gate.Activate()
+	latch := NewStopLatch()
+	meter := NewWorkMeter(0, 0, 16, latch)
+	acc := NewExecutionAccounting()
+
+	adapterA := newMemWorkspaceAdapter(map[string][]byte{"a.txt": []byte("")})
+	adapterB := newMemWorkspaceAdapter(map[string][]byte{"b.txt": []byte("")})
+
+	mountA := NewWorkspaceSysFS(WorkspaceSysFSConfig{
+		Context:     context.Background(),
+		ExecutionID: "multi-root-accounting",
+		Namespace:   NamespaceWorkspace,
+		RootID:      "root-a",
+		Adapter:     adapterA,
+		Meter:       meter,
+		StopLatch:   latch,
+		ViewGate:    gate,
+		Accounting:  acc,
+	})
+	mountB := NewWorkspaceSysFS(WorkspaceSysFSConfig{
+		Context:     context.Background(),
+		ExecutionID: "multi-root-accounting",
+		Namespace:   NamespaceWorkspace,
+		RootID:      "root-b",
+		Adapter:     adapterB,
+		Meter:       meter,
+		StopLatch:   latch,
+		ViewGate:    gate,
+		Accounting:  acc,
+	})
+
+	// Open writer on mountA: acc.OpenWriteDescriptors() increments to 1, write 10 bytes (< 16B shared budget).
+	fa, errno := mountA.OpenFile("a.txt", experimentalsys.O_WRONLY|experimentalsys.O_CREAT|experimentalsys.O_TRUNC, 0o644)
+	if errno != 0 {
+		t.Fatalf("open mountA/a.txt: %v", errno)
+	}
+	if acc.OpenWriteDescriptors() != 1 {
+		t.Fatalf("open write descriptors after mountA open = %d, want 1", acc.OpenWriteDescriptors())
+	}
+	if _, werr := fa.Write([]byte("0123456789")); werr != 0 {
+		t.Fatalf("write mountA/a.txt (10B): %v", werr)
+	}
+	_ = fa.Close()
+	if acc.OpenWriteDescriptors() != 0 {
+		t.Fatalf("open write descriptors after mountA close = %d, want 0", acc.OpenWriteDescriptors())
+	}
+
+	// Open writer on mountB and leave it unclosed; writing 10 more bytes exceeds shared 16B staged budget.
+	fb, errno := mountB.OpenFile("b.txt", experimentalsys.O_WRONLY|experimentalsys.O_CREAT|experimentalsys.O_TRUNC, 0o644)
+	if errno != 0 {
+		t.Fatalf("open mountB/b.txt: %v", errno)
+	}
+	if acc.OpenWriteDescriptors() != 1 {
+		t.Fatalf("open write descriptors with unclosed mountB writer = %d, want 1", acc.OpenWriteDescriptors())
+	}
+	if _, werr := fb.Write([]byte("0123456789")); werr == 0 {
+		t.Fatal("expected shared staged-byte budget exhaustion across mountA + mountB (>16B)")
+	}
+	if !latch.Stopped() {
+		t.Fatal("expected shared StopLatch to trigger when cross-root staged budget is exceeded")
+	}
+	// Closing mountB drops open write count back to 0.
+	_ = fb.Close()
+	if acc.OpenWriteDescriptors() != 0 {
+		t.Fatalf("open write descriptors after mountB close = %d, want 0", acc.OpenWriteDescriptors())
+	}
+}
