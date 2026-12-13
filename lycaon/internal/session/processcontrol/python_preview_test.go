@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -104,6 +105,9 @@ func startRealPreviewListener(t *testing.T, sessionID, dir string) *pythonadmiss
 	obs := pythonadmission.NewAdmissionObserver(pythonadmission.ObserverConfig{
 		ExecutionID: "exec-" + sessionID,
 		CallID:      "call-" + sessionID,
+		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+		},
 	})
 	pl, err := pythonadmission.StartPreviewListener(t.Context(), pythonadmission.PreviewConfig{
 		ExecutionID: "exec-" + sessionID,

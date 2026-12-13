@@ -78,6 +78,9 @@ func startServicePreview(t *testing.T, svc *Service, sessionID, dir string, reg 
 		ExecutionID: "exec-" + sessionID,
 		CallID:      "call-" + sessionID,
 		Evidence:    memAdm,
+		Policy: func(_ context.Context, _ pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
+			return pythonadmission.PolicyDecision{Kind: pythonruntime.DecisionAllow}
+		},
 	})
 	req := ToolRequest{
 		SessionID: sessionID,
