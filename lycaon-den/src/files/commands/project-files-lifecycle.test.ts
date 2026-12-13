@@ -147,7 +147,7 @@ describe("deleteSourcePath", () => {
   it("omits code instead of fabricating internal_error when API error lacks a code", async () => {
     const c = clientMock();
     c.deleteProjectSource.mockRejectedValue(
-      new LycaonApiError("Trash unavailable", 500, undefined, { retryable: false }),
+      new LycaonApiError("Trash unavailable", 500, undefined as never, { retryable: false }),
     );
     const result = await deleteSourcePath(
       c,

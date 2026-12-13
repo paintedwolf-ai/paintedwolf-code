@@ -43,7 +43,7 @@ export function approvalOptionFixture(
 }
 
 const DEFAULT_FIXTURE_GATE: ApprovalGate = "explicit_approval_request";
-const DEFAULT_FIXTURE_STAGE: ApprovalPlanStage = "pre_spawn";
+const DEFAULT_FIXTURE_STAGE: ApprovalPlan["stage"] = "pre_spawn";
 
 export function approvalPlanFixture(input: PlanFixture = {}): ApprovalPlan {
   const tool = input.tool ?? "command";
