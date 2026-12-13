@@ -1,31 +1,43 @@
 //go:build darwin || linux
 
-package command
+package command_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestCommandWindowOutsideSettlementOnPromotedExitRetriesAndRestart(t *testing.T) {
+func shSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
+
+func TestConfinedPromotedCommandSettlesOutsideWriteOnNormalExit(t *testing.T) {
+	if !confine.Available() {
+		t.Skip("OS confinement unavailable on this host")
+	}
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	ctx := t.Context()
 	home, err := os.UserHomeDir()
 	testutil.FailErr(t, "find home directory", err)
@@ -60,14 +72,7 @@ func TestCommandWindowOutsideSettlementOnPromotedExitRetriesAndRestart(t *testin
 	testutil.FailErr(t, "read outside root id", err)
 	st := sourceledger.New(sqlDB, blobDir, sourceledger.Timing{})
 
-	tc := nativefixture.Context(inside)
-	tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.UserTurn, tc.Identity.ToolCallID = "p1", "chat-1", 1, "call-bg"
-	tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
-	tc.Source.Commands = st.Commands
-	tc.Files.GrantedWriteRoots = []string{fspath.CanonicalPath(outside)}
-
-	reg := bgprocess.NewRegistry(bgprocess.Config{MaxBackground: 4}, bgprocess.Hooks{})
-	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	tool, reg := newCommandTool(t)
 	t.Cleanup(func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -76,61 +81,108 @@ func TestCommandWindowOutsideSettlementOnPromotedExitRetriesAndRestart(t *testin
 		}
 	})
 
-	// 1. Open command window and bind closeOnExit to a promoted/background process.
-	window := openCommandWindow(ctx, tc, "command", "background build")
-	if window.open == nil {
-		t.Fatal("command window did not open")
+	tc := commandToolContext(inside, "chat-1", "")
+	tc.Identity.ProjectID = "p1"
+	tc.Identity.UserTurn = 1
+	tc.Identity.ToolCallID = "call-promoted"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: inside, IsPrimary: true}}
+	tc.Source.OutsideRoot = projectroot.OutsideRef(outsideID)
+	tc.Source.Commands = st.Commands
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Files.GrantedWriteRoots = []string{fspath.CanonicalPath(outside)}
+	tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: fspath.CanonicalPath(outside), Access: pathgrant.AccessWrite}}
+	tc.Effects.Out = &tools.ToolInvocationOut{}
+
+	foreground := command.ConfinedForeground{
+		Background: reg, Runner: tool.Runner, Boundary: tool.Boundary, ToolName: "command",
 	}
-	handle, err := reg.StartPipeline(ctx, bgprocess.PipelineSpec{
-		SessionID: "chat-1", ProjectID: "p1", Runner: hostcmd.NewRunner(), Mode: bgprocess.JobModeBackground,
-		Request: hostcmd.Request{
-			Launch:     exec.HostLaunch("ofx03 background command"),
-			ProjectDir: inside,
-			Stages:     []exec.Stage{{Name: "sleep", Args: []string{"30"}}},
-		},
+
+	// 1. Run a real confined command that exceeds wait_ms, promotes to background,
+	// writes the outside file itself, and exits normally with status 0.
+	promotedFile := filepath.Join(outside, "promoted.txt")
+	promotedRel, ok := projectroot.OutsideRel(promotedFile)
+	if !ok {
+		t.Fatalf("%s has no outside-namespace path", promotedFile)
+	}
+	args := map[string]any{
+		"command": fmt.Sprintf("sleep 0.25; printf 'written-by-child\\n' > %s", shSingleQuote(promotedFile)),
+		"wait_ms": float64(50),
+	}
+	res, outcome, err := foreground.Run(ctx, args, tc)
+	testutil.FailErr(t, "run confined promoted command", err)
+	if res != nil || outcome.Finished || outcome.Handle == "" {
+		t.Fatalf("expected actual command promotion, got finished=%v handle=%q res=%+v", outcome.Finished, outcome.Handle, res)
+	}
+	if !outcome.Boundary.Applied {
+		t.Fatalf("expected OS confinement to be applied, got boundary=%+v", outcome.Boundary)
+	}
+	if outcome.SourceWindow == nil || outcome.SourceWindow.ID == "" || outcome.SourceWindow.Settled {
+		t.Fatalf("expected open unsettled command window on promotion, got %+v", outcome.SourceWindow)
+	}
+	windowID := outcome.SourceWindow.ID
+	t.Cleanup(func() {
+		_ = reg.Lifecycle.DisposeSession(context.Background(), tc.Identity.SessionID, bgprocess.TerminationChatDeleted)
 	})
-	testutil.FailErr(t, "start background process", err)
-	window.closeOnExit(ctx, reg, "chat-1", handle)
 
-	// Write an outside file while the background process is still running.
-	firstFile := filepath.Join(outside, "bg-output.txt")
-	testutil.FailErr(t, "write outside background output", os.WriteFile(firstFile, []byte("from bg\n"), 0o600))
-	beforeLocs, err := st.ChatLocations(ctx, "chat-1")
-	testutil.FailErr(t, "check locations before exit", err)
-	if len(beforeLocs) != 0 {
-		t.Fatalf("locations appeared before promoted process exited: %+v", beforeLocs)
+	// Wait for the promoted child process to finish normally (exit 0).
+	testutil.WaitFor(t, "promoted confined child exits normally with status 0", func() bool {
+		out, readErr := reg.Output.ReadOutput(ctx, "chat-1", outcome.Handle)
+		if readErr != nil || out.Running || out.ExitCode == nil {
+			return false
+		}
+		if *out.ExitCode != 0 {
+			t.Fatalf("promoted child exited with status %d, want 0", *out.ExitCode)
+		}
+		return true
+	})
+
+	gotBytes, err := os.ReadFile(promotedFile)
+	testutil.FailErr(t, "read file written by promoted child", err)
+	if string(gotBytes) != "written-by-child\n" {
+		t.Fatalf("promoted file content = %q, want %q", string(gotBytes), "written-by-child\n")
 	}
 
-	_, err = reg.Lifecycle.Stop("chat-1", handle, bgprocess.TerminationStoppedByAgent)
-	testutil.FailErr(t, "stop background process", err)
-
+	// Wait for automatic command-window settlement without any manual open.
 	var locs []sourceledger.ChatLocation
-	testutil.WaitFor(t, "command window settles outside location after exit", func() bool {
+	testutil.WaitFor(t, "command window settles outside location after normal exit", func() bool {
 		var listErr error
 		locs, listErr = st.ChatLocations(ctx, "chat-1")
 		return listErr == nil && len(locs) == 1
 	})
-	if !locs[0].Available() {
-		t.Fatalf("settled location unavailable: %+v", locs[0])
+	if locs[0].SessionID != "chat-1" || locs[0].AnchorIdentity == "" || !locs[0].Available() {
+		t.Fatalf("settled location = %+v, want owner chat-1 with valid anchor identity and Available=true", locs[0])
+	}
+	originalLoc := locs[0]
+
+	// Verify source_operations / source_effects attribution to the command window & owning root chat.
+	walk, err := st.Walk.QueryWalk(ctx, "p1", sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "chat-1"}, 100, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "query chat walk", err)
+	var foundEffect *sourceledger.Effect
+	for _, f := range walk.Files {
+		for i := range f.Effects {
+			if f.Effects[i].Path == promotedRel {
+				e := f.Effects[i]
+				foundEffect = &e
+			}
+		}
+	}
+	if foundEffect == nil {
+		t.Fatalf("chat walk missing effect for %s: %+v", promotedRel, walk.Files)
+	}
+	if foundEffect.RootID != outsideID || foundEffect.Op != api.SourceChangeOpCreate ||
+		foundEffect.CommandWindowID != windowID || foundEffect.Cause != sourceledger.CauseCommandWindow ||
+		foundEffect.SessionID != "chat-1" || foundEffect.Turn != 1 || foundEffect.ToolCallID != "call-promoted" {
+		t.Fatalf("attributed effect = %+v, want create in outside root %q window %q for chat-1 turn 1 call-promoted", foundEffect, outsideID, windowID)
 	}
 
-	// 2. Retry / subsequent command write in the same outside folder must not duplicate locations.
-	tc.Identity.ToolCallID = "call-retry"
-	retryWindow := openCommandWindow(ctx, tc, "command", "retry build")
-	if retryWindow.open == nil {
-		t.Fatal("retry command window did not open")
-	}
-	testutil.FailErr(t, "write retry outside file", os.WriteFile(filepath.Join(outside, "retry-output.txt"), []byte("retry\n"), 0o600))
-	retryWindow.closeNow(ctx)
-	testutil.WaitFor(t, "retry command window settles", func() bool {
-		var count int
-		return sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = 'chat-1'`).Scan(&count) == nil && count == 2
-	})
-
-	afterRetry, err := st.ChatLocations(ctx, "chat-1")
-	testutil.FailErr(t, "list chat-1 locations after retry", err)
-	if len(afterRetry) != 1 || afterRetry[0].ID != locs[0].ID {
-		t.Fatalf("retry duplicated or replaced location: %+v, want %+v", afterRetry, locs[0])
+	// Verify source_chat_files (changed=1, opened=0) for chat-1 and isolation from chat-2.
+	var ownerSession string
+	var changed, opened int
+	testutil.FailErr(t, "read source_chat_files row", sqlDB.QueryRowContext(ctx, `
+		SELECT session_id, changed, opened FROM source_chat_files WHERE session_id = 'chat-1'
+	`).Scan(&ownerSession, &changed, &opened))
+	if ownerSession != "chat-1" || changed != 1 || opened != 0 {
+		t.Fatalf("source_chat_files row = (session=%q changed=%d opened=%d), want (chat-1, 1, 0)", ownerSession, changed, opened)
 	}
 	otherLocs, err := st.ChatLocations(ctx, "chat-2")
 	testutil.FailErr(t, "list independent chat-2 locations", err)
@@ -138,17 +190,43 @@ func TestCommandWindowOutsideSettlementOnPromotedExitRetriesAndRestart(t *testin
 		t.Fatalf("independent chat-2 saw locations: %+v", otherLocs)
 	}
 
-	// 3. Restart/reopen preserves settled source_chat_files and ChatLocations without manual open.
+	// 2. A subsequent confined command writing in the same outside folder must not duplicate source_chat_locations.
+	tc.Identity.UserTurn = 2
+	tc.Identity.ToolCallID = "call-retry"
+	tc.Effects.Out = &tools.ToolInvocationOut{}
+	retryFile := filepath.Join(outside, "retry.txt")
+	retryRes, retryOutcome, err := foreground.Run(ctx, map[string]any{
+		"command": fmt.Sprintf("printf 'retry-child\\n' > %s", shSingleQuote(retryFile)),
+		"wait_ms": float64(5000),
+	}, tc)
+	testutil.FailErr(t, "run retry confined command", err)
+	if retryRes == nil || !retryOutcome.Finished || retryRes.ExitCode != 0 || !retryOutcome.Boundary.Applied {
+		t.Fatalf("retry command = (res=%+v outcome=%+v), want finished exit 0 confined", retryRes, retryOutcome)
+	}
+	testutil.WaitFor(t, "retry command settles second outside file", func() bool {
+		var count int
+		return sqlDB.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = 'chat-1' AND changed = 1`).Scan(&count) == nil && count == 2
+	})
+	afterRetry, err := st.ChatLocations(ctx, "chat-1")
+	testutil.FailErr(t, "list chat-1 locations after retry", err)
+	if len(afterRetry) != 1 || afterRetry[0].ID != originalLoc.ID || afterRetry[0].AnchorIdentity != originalLoc.AnchorIdentity {
+		t.Fatalf("locations after retry = %+v, want single original location %+v", afterRetry, originalLoc)
+	}
+
+	// 3. After DB/store restart (reopen SQLite), the location and source_chat_files persist with the same owner identity and Available=true.
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 	reopenedStore := sourceledger.New(reopenedDB, blobDir, sourceledger.Timing{})
 	persisted, err := reopenedStore.ChatLocations(ctx, "chat-1")
 	testutil.FailErr(t, "list persisted locations after restart", err)
-	if len(persisted) != 1 || persisted[0].ID != locs[0].ID || !persisted[0].Available() {
-		t.Fatalf("persisted locations = %+v, want %+v available", persisted, locs[0])
+	if len(persisted) != 1 || persisted[0].ID != originalLoc.ID || persisted[0].SessionID != "chat-1" ||
+		persisted[0].AnchorIdentity != originalLoc.AnchorIdentity || !persisted[0].Available() {
+		t.Fatalf("persisted locations = %+v, want %+v with owner chat-1 and Available=true", persisted, originalLoc)
 	}
-	var persistedFiles int
-	testutil.FailErr(t, "count persisted source_chat_files", reopenedDB.QueryRowContext(ctx, `SELECT count(*) FROM source_chat_files WHERE session_id = 'chat-1'`).Scan(&persistedFiles))
-	if persistedFiles != 2 {
-		t.Fatalf("persisted source_chat_files = %d, want 2", persistedFiles)
+	var persistedChanged int
+	testutil.FailErr(t, "count persisted changed source_chat_files", reopenedDB.QueryRowContext(ctx, `
+		SELECT count(*) FROM source_chat_files WHERE session_id = 'chat-1' AND changed = 1
+	`).Scan(&persistedChanged))
+	if persistedChanged != 2 {
+		t.Fatalf("persisted changed source_chat_files = %d, want 2", persistedChanged)
 	}
 }
