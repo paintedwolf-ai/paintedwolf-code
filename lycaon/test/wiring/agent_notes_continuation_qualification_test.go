@@ -626,9 +626,15 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	// --- Phase 2: Forced compaction — refusal of `pending` array, then controlled 3-array acceptance ---
 	qualCompactCfg := compaction.DefaultCompactionConfig()
+	qualCompactCfg.WindowSource = compaction.WindowSourceExplicit
+	qualCompactCfg.ModelContextWindow = 16384
+	qualCompactCfg.HardCeilingTokens = 4096
+	qualCompactCfg.TargetTokens = 512
+	qualCompactCfg.TargetTokensPct = 0
 	qualCompactCfg.KeepRecentMessages = 1
 	qualCompactCfg.SessionMinSavingsTokens = 1
 	qualCompactCfg.SummaryInputTokens = 1400
+	qualCompactCfg.SummaryRetryInputTokens = 1000
 	qualCompactCfg.SummaryMessageTokens = 650
 	qualCompactCfg.ChunkMaxPerPass = 12
 	qualCompactCfg.ChunkTokenThreshold = 100_000
