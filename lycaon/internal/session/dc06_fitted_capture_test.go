@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,29 +40,50 @@ import (
 const dc06SessionHardContextTokens = 200000
 
 type dc06ScriptedClient struct {
-	steps []modelcall.StreamChunk
-	idx   int
-	reqs  []modelcall.CompletionRequest
+	mu           sync.Mutex
+	steps        []modelcall.StreamChunk
+	idx          int
+	reqs         []modelcall.CompletionRequest
+	completeReqs []modelcall.CompletionRequest
 }
 
 func (c *dc06ScriptedClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	c.reqs = append(c.reqs, req)
+	// Keep non-stream utility calls (e.g., async session auto-title) isolated
+	// from turn Stream requests so background naming cannot race c.reqs indices.
+	c.mu.Lock()
+	c.completeReqs = append(c.completeReqs, req)
+	c.mu.Unlock()
 	return &modelcall.Completion{Content: "Done."}, nil
 }
 
 func (c *dc06ScriptedClient) Stream(_ context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.mu.Lock()
 	c.reqs = append(c.reqs, req)
-	ch := make(chan modelcall.StreamChunk, 2)
+	var step modelcall.StreamChunk
 	if c.idx < len(c.steps) {
-		step := c.steps[c.idx]
+		step = c.steps[c.idx]
 		c.idx++
-		ch <- step
 	} else {
-		ch <- modelcall.StreamChunk{Content: "Done."}
+		step = modelcall.StreamChunk{Content: "Done."}
 	}
+	c.mu.Unlock()
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- step
 	ch <- modelcall.StreamChunk{Done: true}
 	close(ch)
 	return ch, nil
+}
+
+func (c *dc06ScriptedClient) reqCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.reqs)
+}
+
+func (c *dc06ScriptedClient) reqAt(i int) modelcall.CompletionRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reqs[i]
 }
 
 type dc06SessionHarness struct {
@@ -505,9 +527,12 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 				"disposition": "pending", "changed": []string{"src/a.go"},
 			},
 		})
-		before := len(h.llm.reqs)
+		before := h.llm.reqCount()
 		_ = runHostContinuation(t, h)
-		req := h.llm.reqs[before]
+		if h.llm.reqCount() <= before {
+			t.Fatalf("fresh_kick expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
+		}
+		req := h.llm.reqAt(before)
 		if findMessageContaining(req, "result-fresh-1") == "" || findMessageContaining(req, "src/a.go") == "" {
 			t.Fatal("fresh_kick missing result-fresh-1 handle or src/a.go path")
 		}
@@ -540,9 +565,12 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 				"disposition": "none", "acknowledged": false,
 			},
 		})
-		before := len(h.llm.reqs)
+		before := h.llm.reqCount()
 		_ = runHostContinuation(t, h)
-		req := h.llm.reqs[before]
+		if h.llm.reqCount() <= before {
+			t.Fatalf("late_result expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
+		}
+		req := h.llm.reqAt(before)
 		hasSettledAssistant := false
 		for _, msg := range req.Messages {
 			if msg.Role == wire.MessageRoleAssistant && strings.Contains(msg.Content, "All planned work is settled.") {
@@ -653,9 +681,12 @@ func runDC06OverlayKickBranch(t *testing.T, defLimits settings.SessionLimits) dc
 			"disposition": "none", "acknowledged": false,
 		},
 	})
-	before := len(h.llm.reqs)
+	before := h.llm.reqCount()
 	_ = runHostContinuation(t, h)
-	req := h.llm.reqs[before]
+	if h.llm.reqCount() <= before {
+		t.Fatalf("older_unresolved_overlay expected host continuation stream request (before=%d after=%d)", before, h.llm.reqCount())
+	}
+	req := h.llm.reqAt(before)
 	ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
 	if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
 		t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
@@ -698,9 +729,12 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 				map[string]any{"command": "project-check", "cwd": "."}),
 		)
 		testutil.FailErr(t, "append check receipts "+name, err)
-		before := len(h.llm.reqs)
+		before := h.llm.reqCount()
 		_ = runHostContinuation(t, h)
-		req := h.llm.reqs[before]
+		if h.llm.reqCount() <= before {
+			t.Fatalf("%s expected host continuation stream request (before=%d after=%d)", name, before, h.llm.reqCount())
+		}
+		req := h.llm.reqAt(before)
 		out[name] = inspectDC06Fitted(t, name, req)
 		return req
 	}

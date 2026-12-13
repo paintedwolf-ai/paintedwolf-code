@@ -234,3 +234,96 @@ func TestFilterProviderPromptHistoryPreservesUnrelatedHostKick(t *testing.T) {
 		t.Fatalf("unrelated host kick must not be relabeled as worker data: %+v", scanKick.ContentParts)
 	}
 }
+
+func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserIntentAndExpiresAfterUse(t *testing.T) {
+	makeInstKick := func(id, text string) Message {
+		return Message{
+			ID:           id,
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         MessageKindHostKick,
+			HostSignalID: "coordinator-process-finished",
+			Visibility:   MessageVisibilityInternal,
+			Content:      text,
+			ContentParts: []MessageContentPart{{
+				Content:   text,
+				Origin:    MessageOriginHost,
+				Authority: ContentAuthoritySystem,
+				TrustTier: ContentTrustTierTrusted,
+				Source:    ContentSourceKickInstruction,
+			}},
+		}
+	}
+	priorKick := makeInstKick("kick-prior", "prior compose kick")
+	freshKick := makeInstKick("kick-fresh", "fresh process kick handle=bg-9")
+	wakeMsg := Message{
+		ID:           "wake-1",
+		Role:         MessageRoleUser,
+		Origin:       MessageOriginHost,
+		Authority:    ContentAuthoritySystem,
+		TrustTier:    ContentTrustTierTrusted,
+		Kind:         MessageKindHostLoopWake,
+		HostSignalID: "loop.wake",
+		Visibility:   MessageVisibilityInternal,
+		Content:      "Wait ended: all_workers_idle (satisfied)",
+	}
+
+	// 1. Human Prompt() delivers freshKick immediately before user intent: live on first use.
+	firstHumanStart := []Message{
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
+	}
+	gotFirst := FilterProviderPromptHistory(firstHumanStart)
+	if len(gotFirst) != 2 || gotFirst[0].ID != "kick-fresh" || gotFirst[0].Authority != ContentAuthoritySystem {
+		t.Fatalf("human start dropped or demoted fresh kick: %+v", gotFirst)
+	}
+
+	// 2. Prior consumed kick before assistant expires, while fresh kick before triggering user intent stays live,
+	//    and historical wait wake before the user intent is still demoted to attributed historical data.
+	mixedHumanStart := []Message{
+		priorKick,
+		{ID: "u-0", Role: MessageRoleUser, Content: "earlier prompt"},
+		{ID: "asst-0", Role: MessageRoleAssistant, Content: "Handled prior kick."},
+		wakeMsg,
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "next prompt"},
+	}
+	gotMixed := FilterProviderPromptHistory(mixedHumanStart)
+	if len(gotMixed) != 5 {
+		t.Fatalf("len(gotMixed) = %d, want 5 (prior instruction-only kick dropped, fresh kick retained): %+v", len(gotMixed), gotMixed)
+	}
+	if gotMixed[0].ID != "u-0" || gotMixed[2].ID != "wake-1" || gotMixed[3].ID != "kick-fresh" || gotMixed[4].ID != "u-1" {
+		t.Fatalf("unexpected mixed IDs: %+v", gotMixed)
+	}
+	if gotMixed[2].Authority != ContentAuthorityNone || len(gotMixed[2].ContentParts) != 1 || gotMixed[2].ContentParts[0].Source != ContentSourceHistoricalWaitEvent {
+		t.Fatalf("historical wake before user intent was not demoted: %+v", gotMixed[2])
+	}
+	if gotMixed[3].Authority != ContentAuthoritySystem || len(gotMixed[3].ContentParts) != 1 || gotMixed[3].ContentParts[0].Source != ContentSourceKickInstruction {
+		t.Fatalf("fresh kick before triggering user intent lost live instruction: %+v", gotMixed[3])
+	}
+
+	// 3. Once the assistant responds and a later unrelated user turn arrives, freshKick expires.
+	afterUse := []Message{
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
+		{ID: "asst-1", Role: MessageRoleAssistant, Content: "Handled bg-9."},
+		{ID: "u-2", Role: MessageRoleUser, Content: "unrelated follow-up"},
+	}
+	gotAfterUse := FilterProviderPromptHistory(afterUse)
+	if len(gotAfterUse) != 3 || gotAfterUse[0].ID != "u-1" {
+		t.Fatalf("consumed kick was not expired on later unrelated user turn: %+v", gotAfterUse)
+	}
+
+	// 4. Two consecutive user intents without an assistant reply expire kicks preceding the earlier user intent.
+	twoUserTurns := []Message{
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "first"},
+		{ID: "u-2", Role: MessageRoleUser, Content: "second"},
+	}
+	gotTwoUser := FilterProviderPromptHistory(twoUserTurns)
+	if len(gotTwoUser) != 2 || gotTwoUser[0].ID != "u-1" || gotTwoUser[1].ID != "u-2" {
+		t.Fatalf("kick before earlier user intent stayed live across a second user turn: %+v", gotTwoUser)
+	}
+}
