@@ -3,8 +3,10 @@ package ollama
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -51,5 +53,47 @@ func TestOllamaRecallProjectionRoundTrip(t *testing.T) {
 	dupAPI := ollamaToolCallsToAPI([]ollamaToolCall{dupCall})
 	if len(dupAPI) != 1 || !dupAPI[0].ArgsMalformed || dupAPI[0].Args != nil {
 		t.Fatalf("ollama accepted duplicate keys: %+v", dupAPI)
+	}
+}
+
+func TestOllamaPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
+	const limit = 16 * 1024
+	validArgs := `{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`
+	wsArgs := `{"record":{"view":"source.history","params":{` + strings.Repeat(" ", limit+128) + `"mode":"lines","path":"a.go"}}}`
+	escArgs := `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
+
+	for _, tc := range []struct {
+		name     string
+		args     string
+		wantOver bool
+	}{
+		{"valid-control", validArgs, false},
+		{"oversized-whitespace", wsArgs, true},
+		{"oversized-escapes", escArgs, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"function":{"name":"recall","arguments":` + tc.args + `}}`
+			var wireCall ollamaToolCall
+			testutil.FailErr(t, "unmarshal ollama call", json.Unmarshal([]byte(raw), &wireCall))
+			calls := ollamaToolCallsToAPI([]ollamaToolCall{wireCall})
+			if len(calls) != 1 || calls[0].ArgsMalformed {
+				t.Fatalf("unexpected ollama calls: %+v", calls)
+			}
+			sized, ok := calls[0].Args["record"].(providerwire.RawSizedJSONObject)
+			if !ok {
+				t.Fatalf("expected RawSizedJSONObject, got %T", calls[0].Args["record"])
+			}
+			norm, err := json.Marshal(sized)
+			testutil.FailErr(t, "marshal normalized", err)
+			if len(norm) > limit {
+				t.Fatalf("normalized len = %d, want <= %d", len(norm), limit)
+			}
+			if tc.wantOver && sized.RawBytes <= limit {
+				t.Fatalf("RawBytes = %d, want > %d", sized.RawBytes, limit)
+			}
+			if !tc.wantOver && sized.RawBytes > limit {
+				t.Fatalf("RawBytes = %d, want <= %d", sized.RawBytes, limit)
+			}
+		})
 	}
 }

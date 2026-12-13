@@ -56,4 +56,15 @@ func TestBedrockRecallProjectionRoundTrip(t *testing.T) {
 	if !malformed || dupArgs != nil {
 		t.Fatalf("bedrock accepted duplicate keys: args=%v malformed=%v", dupArgs, malformed)
 	}
+
+	// Reserialized Smithy SDK documents are decoded as plain maps (not wrapped
+	// as original wire bytes), leaving host normalized bounds enforcement intact.
+	validDoc := document.NewLazyDocument(json.RawMessage(`{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`))
+	validArgs, validMalformed := decodeDocumentArgs(validDoc)
+	if validMalformed {
+		t.Fatalf("bedrock rejected valid document")
+	}
+	if _, isPlainMap := validArgs["record"].(map[string]any); !isPlainMap {
+		t.Fatalf("bedrock SDK document should decode as plain map[string]any, got %T", validArgs["record"])
+	}
 }

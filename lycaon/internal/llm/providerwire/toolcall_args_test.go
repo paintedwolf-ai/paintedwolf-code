@@ -2,6 +2,7 @@ package providerwire
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -163,5 +164,50 @@ func TestProviderwireNumericFormsAndFloatOverflow(t *testing.T) {
 	}
 	if args["temp"] != float64(1.5) || args["exact"] != float64(1.0) || args["small"] != float64(42) {
 		t.Fatalf("ordinary numbers changed type/value: %#v", args)
+	}
+}
+
+func TestProviderwireStreamedAssemblyPreservesRawRecordWhitespaceAndEscapes(t *testing.T) {
+	const limit = 16 * 1024
+	validRaw := `{"record":{"view":"source.history","params":{"mode":"lines","path":"a.go"}}}`
+	wsRaw := `{"record":{"view":"source.history","params":{` + strings.Repeat(" ", limit+128) + `"mode":"lines","path":"a.go"}}}`
+	escRaw := `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat(`\u0061`, 3000) + `"}}}`
+
+	for _, tc := range []struct {
+		name     string
+		raw      string
+		wantOver bool
+	}{
+		{"valid-control", validRaw, false},
+		{"oversized-whitespace", wsRaw, true},
+		{"oversized-escapes", escRaw, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			slot := &StreamTool{ID: "call-" + tc.name, Name: "recall"}
+			mid := len(tc.raw) / 2
+			slot.Args.WriteString(tc.raw[:mid])
+			slot.Args.WriteString(tc.raw[mid:])
+			calls := CollectToolCalls(map[int]*StreamTool{0: slot}, false, true)
+			if len(calls) != 1 || calls[0].ArgsMalformed {
+				t.Fatalf("streamed CollectToolCalls failed: %+v", calls)
+			}
+			sized, ok := calls[0].Args["record"].(RawSizedJSONObject)
+			if !ok {
+				t.Fatalf("expected RawSizedJSONObject, got %T", calls[0].Args["record"])
+			}
+			norm, err := json.Marshal(sized)
+			if err != nil {
+				t.Fatalf("marshal normalized: %v", err)
+			}
+			if len(norm) > limit {
+				t.Fatalf("normalized len = %d, want <= %d", len(norm), limit)
+			}
+			if tc.wantOver && sized.RawBytes <= limit {
+				t.Fatalf("RawBytes = %d, want > %d", sized.RawBytes, limit)
+			}
+			if !tc.wantOver && sized.RawBytes > limit {
+				t.Fatalf("RawBytes = %d, want <= %d", sized.RawBytes, limit)
+			}
+		})
 	}
 }
