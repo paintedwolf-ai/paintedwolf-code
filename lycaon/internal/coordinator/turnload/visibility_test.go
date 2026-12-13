@@ -114,21 +114,21 @@ func TestLedgerRequiredActivePreservesFamiliesAndDurableState(t *testing.T) {
 	if ledger.RequiredActive("s") != nil {
 		t.Fatal("empty ledger reported required active loads")
 	}
-	loadable := []string{"page_open", "page_act", "page_close", "page_snapshot", "verify", "scan_pack"}
+	loadable := []string{"web_search", "fetch_url", "verify", "scan_pack"}
 	ledger.BeginTurn("s", TurnOpening{
 		OpeningMessageID: "u1",
 		Loadable:         loadable,
 		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
 	}, Decision{Tools: map[string]float64{"verify": 0.9}, Failure: RankingUnavailable})
-	ledger.Activate("s", []string{"page_open"}, "inspect live page")
+	ledger.Activate("s", []string{"web_search"}, "look up docs")
 
 	beforeStanding := ledger.Standing("s")
 	beforeActive := ledger.Active("s")
 	required := ledger.RequiredActive("s")
-	// Explicit request keeps page_open plus its loadable browser-family companions,
-	// while omitting unrelated fallback/predicted tools (verify, scan_pack).
-	if !required["page_open"] || !required["page_act"] || !required["page_close"] || !required["page_snapshot"] {
-		t.Fatalf("required active missing explicit tool or family companions: %+v", required)
+	// Explicit request keeps web_search plus its loadable catalog-family companion
+	// fetch_url, while omitting unrelated fallback/predicted tools (verify, scan_pack).
+	if !required["web_search"] || !required["fetch_url"] {
+		t.Fatalf("required active missing explicit tool or family companion: %+v", required)
 	}
 	if required["verify"] || required["scan_pack"] {
 		t.Fatalf("required active retained optional tools: %+v", required)
