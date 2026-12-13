@@ -202,39 +202,35 @@ func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testin
 		t.Fatalf("precondition EntryIdentity failed: %v", err)
 	}
 
-	origDir := inspectApprovedDirectory
-	origParent := inspectApprovedCreationParent
-	t.Cleanup(func() {
-		inspectApprovedDirectory = origDir
-		inspectApprovedCreationParent = origParent
-	})
-	inspectApprovedDirectory = func(dir string) (string, error) {
-		if dir == unopenableParent || dir == unopenableExisting {
-			return "", fs.ErrPermission
-		}
-		return fseffect.InspectApprovedDirectory(dir)
-	}
-	inspectApprovedCreationParent = func(parent string) (string, error) {
-		if parent == unopenableParent {
-			return "", fs.ErrPermission
-		}
-		return fseffect.InspectApprovedCreationParent(parent)
+	inspector := pathIdentityInspector{
+		inspectDir: func(dir string) (string, error) {
+			if dir == unopenableParent || dir == unopenableExisting {
+				return "", fs.ErrPermission
+			}
+			return fseffect.InspectApprovedDirectory(dir)
+		},
+		inspectParent: func(parent string) (string, error) {
+			if parent == unopenableParent {
+				return "", fs.ErrPermission
+			}
+			return fseffect.InspectApprovedCreationParent(parent)
+		},
 	}
 
 	// Missing leaf under unopenable parent must fail up-front before display.
 	leafSubj, err := pathgrant.BoundaryRefusalSubject(filepath.Join(unopenableParent, "leaf"), pathgrant.AccessWrite, true)
 	testutil.FailErr(t, "BoundaryRefusalSubject leaf", err)
-	if _, err := ApprovedCreationsForSubject(leafSubj); !errors.Is(err, fs.ErrPermission) {
-		t.Fatalf("ApprovedCreationsForSubject err = %v, want permission error", err)
+	if _, err := approvedCreationsForSubject(leafSubj, inspector.inspectParent); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("approvedCreationsForSubject err = %v, want permission error", err)
 	}
 	var pathErr *PathAccessRecoveryError
-	if _, err := CapturePathIdentities(leafSubj); !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
-		t.Fatalf("CapturePathIdentities(leaf) err = %v, want PathRecoveryParentInaccessible", err)
+	if _, err := capturePathIdentities(leafSubj, inspector); !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
+		t.Fatalf("capturePathIdentities(leaf) err = %v, want PathRecoveryParentInaccessible", err)
 	}
 	if plan, err := PathAccessPlan([]pathgrant.Subject{leafSubj}, ProposedAction{
 		Invocation: ActionInvocation{Tool: "write_root"},
 		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
-	}, WithPathAfterRefusal(true)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
+	}, WithPathAfterRefusal(true), withPathIdentityInspector(inspector)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryParentInaccessible {
 		t.Fatalf("PathAccessPlan(leaf) = (%v, %v), want nil + PathRecoveryParentInaccessible", plan, err)
 	}
 
@@ -244,7 +240,7 @@ func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testin
 	if plan, err := PathAccessPlan([]pathgrant.Subject{existingSubj}, ProposedAction{
 		Invocation: ActionInvocation{Tool: "write_root"},
 		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
-	}, WithPathAfterRefusal(true)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryTargetInaccessible {
+	}, WithPathAfterRefusal(true), withPathIdentityInspector(inspector)); plan != nil || !errors.As(err, &pathErr) || pathErr.Reason != PathRecoveryTargetInaccessible {
 		t.Fatalf("PathAccessPlan(existing) = (%v, %v), want nil + PathRecoveryTargetInaccessible", plan, err)
 	}
 
@@ -254,7 +250,7 @@ func TestCapturePathIdentitiesAndPlanRejectOpenFailureWhenStatSucceeds(t *testin
 	validPlan, err := PathAccessPlan([]pathgrant.Subject{validSubj}, ProposedAction{
 		Invocation: ActionInvocation{Tool: "write_root"},
 		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
-	}, WithPathAfterRefusal(true))
+	}, WithPathAfterRefusal(true), withPathIdentityInspector(inspector))
 	testutil.FailErr(t, "PathAccessPlan(valid)", err)
 	if validPlan.RecommendedOptionID != "path_access_chat" {
 		t.Fatalf("validPlan.RecommendedOptionID = %q, want path_access_chat", validPlan.RecommendedOptionID)

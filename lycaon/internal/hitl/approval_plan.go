@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -193,6 +194,10 @@ type ApprovedWriteRootCreation struct {
 // ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
 // first) to the reviewed parent identity of the shallowest missing ancestor (D7).
 func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreation, error) {
+	return approvedCreationsForSubject(s, fseffect.InspectApprovedCreationParent)
+}
+
+func approvedCreationsForSubject(s pathgrant.Subject, inspectParent func(string) (string, error)) ([]ApprovedWriteRootCreation, error) {
 	if len(s.Create) == 0 {
 		return nil, nil
 	}
@@ -205,7 +210,7 @@ func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreati
 	if err != nil || !info.IsDir() {
 		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
 	}
-	parentID, err := inspectApprovedCreationParent(parent)
+	parentID, err := inspectParent(parent)
 	if err != nil {
 		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
 	}

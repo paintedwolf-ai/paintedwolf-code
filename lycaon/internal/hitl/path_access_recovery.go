@@ -12,13 +12,17 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
-// inspectApprovedDirectory and inspectApprovedCreationParent match actual
-// installation open/identity requirements (revalidateCheckedPath vs
-// MkdirApproved/CreateApprovedFile). Swappable only within package tests.
-var (
-	inspectApprovedDirectory      = fseffect.InspectApprovedDirectory
-	inspectApprovedCreationParent = fseffect.InspectApprovedCreationParent
-)
+type pathIdentityInspector struct {
+	inspectDir    func(string) (string, error)
+	inspectParent func(string) (string, error)
+}
+
+func defaultPathIdentityInspector() pathIdentityInspector {
+	return pathIdentityInspector{
+		inspectDir:    fseffect.InspectApprovedDirectory,
+		inspectParent: fseffect.InspectApprovedCreationParent,
+	}
+}
 
 // PathAccessRecoveryReason classifies why an approved file-access target could
 // not be revalidated or realized at submission time.
@@ -97,6 +101,10 @@ func (e *PathAccessRecoveryError) UserMessage() string {
 // or opened due to missing, permission, symlink, or filesystem error, a typed
 // *PathAccessRecoveryError is returned.
 func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
+	return capturePathIdentities(s, defaultPathIdentityInspector())
+}
+
+func capturePathIdentities(s pathgrant.Subject, inspector pathIdentityInspector) (map[string]string, error) {
 	identities := make(map[string]string, len(s.Rungs))
 	// Check the target itself when no missing entries are planned.
 	if len(s.Create) == 0 {
@@ -114,7 +122,7 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 			return nil, &PathAccessRecoveryError{Reason: PathRecoverySymlinkSubstituted, Path: s.Path}
 		}
 		if s.Folder || info.IsDir() {
-			id, idErr := inspectApprovedDirectory(s.Path)
+			id, idErr := inspector.inspectDir(s.Path)
 			if idErr != nil {
 				return nil, classifyDirectoryInspectError(s.Path, idErr, false)
 			}
@@ -142,7 +150,7 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if !info.IsDir() {
 			return nil, &PathAccessRecoveryError{Reason: PathRecoveryParentReplaced, Path: parentPath}
 		}
-		id, idErr := inspectApprovedCreationParent(parentPath)
+		id, idErr := inspector.inspectParent(parentPath)
 		if idErr != nil {
 			return nil, classifyDirectoryInspectError(parentPath, idErr, true)
 		}
@@ -152,7 +160,7 @@ func CapturePathIdentities(s pathgrant.Subject) (map[string]string, error) {
 		if _, seen := identities[rungPath]; seen {
 			continue
 		}
-		if id, idErr := inspectApprovedDirectory(rungPath); idErr == nil && id != "" {
+		if id, idErr := inspector.inspectDir(rungPath); idErr == nil && id != "" {
 			identities[rungPath] = id
 		}
 	}

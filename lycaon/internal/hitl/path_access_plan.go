@@ -46,10 +46,11 @@ type pathAccessPlanConfig struct {
 	consequenceBand api.ConsequenceBand
 	consequenceCode api.ConsequenceCode
 	approvalRules   []ApprovalRuleMatch
-	creations       map[string][]ApprovedWriteRootCreation
-	pathIdentities  map[string]map[string]string
-	quietOptions    []ApprovalOption
-	afterRefusal    bool
+	creations         map[string][]ApprovedWriteRootCreation
+	pathIdentities    map[string]map[string]string
+	identityInspector *pathIdentityInspector
+	quietOptions      []ApprovalOption
+	afterRefusal      bool
 }
 
 // WithPathDecision attaches the gate decision that raised the path_access card.
@@ -134,6 +135,12 @@ func WithPathQuietOptions(options []ApprovalOption) PathAccessPlanOption {
 	}
 }
 
+func withPathIdentityInspector(inspector pathIdentityInspector) PathAccessPlanOption {
+	return func(cfg *pathAccessPlanConfig) {
+		cfg.identityInspector = &inspector
+	}
+}
+
 // PathAccessPlan builds the single unified file access approval plan (D9).
 // It mints one option per duration (once, chat, day, project, device), each
 // bound to an authority template whose path is resolved from path_rungs at
@@ -208,13 +215,17 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
+	inspector := defaultPathIdentityInspector()
+	if cfg.identityInspector != nil {
+		inspector = *cfg.identityInspector
+	}
 	requireIdentity := make(map[string]bool, len(subjects))
 	for _, s := range subjects {
 		if cfg.pathIdentities != nil && len(cfg.pathIdentities[s.Path]) > 0 {
 			requireIdentity[s.Path] = true
 			continue
 		}
-		ids, idErr := CapturePathIdentities(s)
+		ids, idErr := capturePathIdentities(s, inspector)
 		if idErr != nil {
 			var pathErr *PathAccessRecoveryError
 			if cfg.afterRefusal || (errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoveryParentMissing || pathErr.Reason == PathRecoveryParentReplaced || pathErr.Reason == PathRecoverySymlinkSubstituted)) {
