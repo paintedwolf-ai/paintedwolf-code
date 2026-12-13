@@ -70,14 +70,67 @@ type PromptChangeReceipt struct {
 	Revision   string
 }
 
+// IsValidReceiptKind reports whether k is a declared typed transformation kind.
+func IsValidReceiptKind(k PromptChangeReceiptKind) bool {
+	switch k {
+	case ReceiptSummaryPublished,
+		ReceiptFitCutoffAdvanced,
+		ReceiptWorkingSetAdvanced,
+		ReceiptTailCutoffAdvanced,
+		ReceiptToolBodyProjected,
+		ReceiptOmissionInterval,
+		ReceiptLineageChanged,
+		ReceiptConfigChanged,
+		ReceiptStateRebuilt,
+		ReceiptStandingDecision,
+		ReceiptToolSurfaceChange,
+		ReceiptRecoveryChanged,
+		ReceiptControlChange:
+		return true
+	default:
+		return false
+	}
+}
+
+// ReceiptKindAllowsReorder reports whether k authorizes changing the relative
+// order of surviving sources (structural reprojection/rebuild rather than an
+// in-place content edit).
+func ReceiptKindAllowsReorder(k PromptChangeReceiptKind) bool {
+	switch k {
+	case ReceiptSummaryPublished,
+		ReceiptLineageChanged,
+		ReceiptStateRebuilt,
+		ReceiptConfigChanged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Covers reports whether this receipt authorizes a change to the entire entry.
 // An unscoped receipt (empty SourceID and zero ordinal range) authorizes nothing.
+// When Revision or an ordinal range is supplied alongside SourceID, both must match.
 func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
-	if r.Kind == "" || r.Tier != entry.Tier {
+	if !IsValidReceiptKind(r.Kind) || r.Tier != entry.Tier {
+		return false
+	}
+	if r.Revision != "" && entry.Revision != r.Revision {
 		return false
 	}
 	if r.SourceID != "" {
-		return r.SourceID == entry.SourceID
+		if r.SourceID != entry.SourceID {
+			return false
+		}
+		if r.OrdFrom != 0 || r.OrdThrough != 0 {
+			if r.OrdFrom <= 0 || r.OrdThrough < r.OrdFrom {
+				return false
+			}
+			if entry.OrdFrom <= 0 || entry.OrdThrough < entry.OrdFrom {
+				return false
+			}
+			return entry.OrdFrom >= r.OrdFrom && entry.OrdThrough <= r.OrdThrough
+		}
+		return true
 	}
 	if r.OrdFrom <= 0 || r.OrdThrough < r.OrdFrom {
 		return false
@@ -88,10 +141,22 @@ func (r PromptChangeReceipt) Covers(entry PromptSourceEntry) bool {
 	return entry.OrdFrom >= r.OrdFrom && entry.OrdThrough <= r.OrdThrough
 }
 
+// CoversReorder reports whether this receipt authorizes a relative-order move
+// of entry (in addition to matching its identity, range, and revision).
+func (r PromptChangeReceipt) CoversReorder(entry PromptSourceEntry) bool {
+	return ReceiptKindAllowsReorder(r.Kind) && r.Covers(entry)
+}
+
 // PartiallyCovers reports whether this receipt overlaps an entry's ordinal
 // interval without covering the entire entry.
 func (r PromptChangeReceipt) PartiallyCovers(entry PromptSourceEntry) bool {
-	if r.Kind == "" || r.Tier != entry.Tier || r.SourceID != "" {
+	if !IsValidReceiptKind(r.Kind) || r.Tier != entry.Tier {
+		return false
+	}
+	if r.Revision != "" && entry.Revision != r.Revision {
+		return false
+	}
+	if r.SourceID != "" && r.SourceID != entry.SourceID {
 		return false
 	}
 	if r.OrdFrom <= 0 || r.OrdThrough < r.OrdFrom || entry.OrdFrom <= 0 || entry.OrdThrough < entry.OrdFrom {

@@ -1,0 +1,137 @@
+package providerwire
+
+import (
+	"crypto/sha256"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+func TestBreakLedgerReceiptScopeRevisionKindAndReorder(t *testing.T) {
+	policy := providerprofile.PromptCachePolicy{
+		Mode: providerprofile.PromptCacheExplicitBreakpoints,
+	}
+	entryA := modelcall.PromptSourceEntry{
+		SourceID: "history:row-a", Tier: modelcall.PromptSourceTierHistory,
+		RowKind: "user", OrdFrom: 10, OrdThrough: 20, Revision: "rev-2",
+		ContentDigest: sha256.Sum256([]byte("row-a-v1")), ByteLen: 100, MessageIndex: 1,
+		CacheBreakpoint: api.PromptCacheTierHistory,
+	}
+	entryB := modelcall.PromptSourceEntry{
+		SourceID: "history:row-b", Tier: modelcall.PromptSourceTierHistory,
+		RowKind: "assistant", OrdFrom: 21, OrdThrough: 30, Revision: "rev-2",
+		ContentDigest: sha256.Sum256([]byte("row-b-v1")), ByteLen: 100, MessageIndex: 2,
+		CacheBreakpoint: api.PromptCacheTierHistory,
+	}
+	base := newBreakBaseline([]modelcall.PromptSourceEntry{entryA, entryB}, nil, "ns-1", [sha256.Size]byte{})
+	usage := modelcall.TokenUsage{Present: true, PromptTokens: 200, CacheCreationInputTokens: 100}
+
+	t.Run("rejects unknown receipt kind, stale revision, and narrower interval on same ID", func(t *testing.T) {
+		editedA := entryA
+		editedA.ContentDigest = sha256.Sum256([]byte("row-a-v2"))
+		cases := []struct {
+			name    string
+			receipt modelcall.PromptChangeReceipt
+		}{
+			{"invalid kind", modelcall.PromptChangeReceipt{Kind: "mode_only_waiver", Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a"}},
+			{"stale revision", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptToolBodyProjected, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", Revision: "rev-1"}},
+			{"narrower interval", modelcall.PromptChangeReceipt{Kind: modelcall.ReceiptToolBodyProjected, Tier: modelcall.PromptSourceTierHistory, SourceID: "history:row-a", OrdFrom: 12, OrdThrough: 18}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, _, unattr := evaluateBreakLedger(base, true, []modelcall.PromptSourceEntry{editedA, entryB}, []modelcall.PromptChangeReceipt{tc.receipt}, nil, policy, "ns-1", false, false, false, usage)
+				if unattr != 1 {
+					t.Fatalf("unattributed=%d, want 1 for %s", unattr, tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("content-only receipt does not hide unauthorized reorder of same ID", func(t *testing.T) {
+		editedA := entryA
+		editedA.ContentDigest = sha256.Sum256([]byte("row-a-v2"))
+		contentReceipt := modelcall.PromptChangeReceipt{
+			Kind:     modelcall.ReceiptToolBodyProjected,
+			Tier:     modelcall.PromptSourceTierHistory,
+			SourceID: "history:row-a",
+			Revision: "rev-2",
+		}
+		// Swap B before A while A also has an authorized content edit.
+		changes, _, unattr := evaluateBreakLedger(base, true, []modelcall.PromptSourceEntry{entryB, editedA}, []modelcall.PromptChangeReceipt{contentReceipt}, nil, policy, "ns-1", false, false, false, usage)
+		if unattr != 1 {
+			t.Fatalf("expected 1 unattributed reorder despite content receipt, got %d (changes=%+v)", unattr, changes)
+		}
+		foundReorder := false
+		for _, ch := range changes {
+			if ch.SourceID == "history:row-a" && ch.Unattributed && ch.ReceiptReason == "reordered_survivor" {
+				foundReorder = true
+			}
+		}
+		if !foundReorder {
+			t.Fatalf("missing unattributed reordered_survivor for history:row-a in %+v", changes)
+		}
+	})
+
+	t.Run("detects duplicate source IDs on cold dispatch", func(t *testing.T) {
+		changes, _, unattr := evaluateBreakLedger(breakBaseline{}, false, []modelcall.PromptSourceEntry{entryA, entryA}, nil, nil, policy, "ns-1", false, false, false, usage)
+		if unattr != 1 || len(changes) != 1 || changes[0].ReceiptReason != "duplicate_source_id" {
+			t.Fatalf("cold duplicate detection failed: unattr=%d changes=%+v", unattr, changes)
+		}
+	})
+}
+
+func TestBreakLedgerResolvesCapturedWireBlocksAndDetectsAdapterMutation(t *testing.T) {
+	tracker := newPromptCacheHitTracker()
+	scope := observability.PromptCacheScope{SessionID: "s-wire", ProviderID: "anthropic", Model: "claude-sonnet-4-5"}
+	policy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints}
+	t0 := time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)
+
+	makeReq := func(wireJSON string) modelcall.CompletionRequest {
+		cap := &modelcall.RequestControlCapture{}
+		prov := &modelcall.PromptProvenance{
+			Sources: []modelcall.PromptSourceEntry{
+				{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", ContentDigest: sha256.Sum256([]byte("sys")), ByteLen: 3, MessageIndex: 0, CacheBreakpoint: api.PromptCacheTierStanding},
+				{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 1, OrdThrough: 1, ContentDigest: sha256.Sum256([]byte("u1")), ByteLen: 2, MessageIndex: 1},
+				{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 2, OrdThrough: 2, ContentDigest: sha256.Sum256([]byte("u2")), ByteLen: 2, MessageIndex: 2, CacheBreakpoint: api.PromptCacheTierHistory},
+			},
+			CacheNamespace: "ns-anthropic",
+		}
+		// Simulate adapter cloning provenance onto a by-value req and attaching WireBlocks,
+		// while caller retains original req.Provenance with nil WireBlocks!
+		adapterReq := modelcall.CompletionRequest{Model: "claude-sonnet-4-5", Provenance: prov.Clone()}
+		adapterReq.Provenance.WireBlocks = []modelcall.WireBlockProvenance{
+			{Section: modelcall.ModelInputSystem, MessageIndex: -1, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "standing:sys", Tier: modelcall.PromptSourceTierStanding}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 0, BlockIndex: 0, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory}}},
+			{Section: modelcall.ModelInputMessage, MessageIndex: 0, BlockIndex: 1, Sources: []modelcall.PromptSourceSpan{{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory}}},
+		}
+		cap.RecordDispatchWithDialect(adapterReq, modelcall.WireDialectAnthropic, []byte(wireJSON))
+		return modelcall.CompletionRequest{
+			Model:          "claude-sonnet-4-5",
+			Provenance:     prov, // original assembly provenance without WireBlocks
+			ControlCapture: cap,
+		}
+	}
+
+	wire1 := `{"model":"claude-sonnet-4-5","system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"u1"},{"type":"text","text":"u2"}]}]}`
+	wire2 := `{"model":"claude-sonnet-4-5","system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"u1-mutated-by-adapter"},{"type":"text","text":"u2"}]}]}`
+
+	req1 := makeReq(wire1)
+	if got := req1.ControlCapture.Provenance().WireBlocks; len(got) != 3 || got[1].ContentDigest == ([sha256.Size]byte{}) {
+		t.Fatalf("expected populated non-zero WireBlock ContentDigest, got %+v", got)
+	}
+	tracker.note(scope, policy, req1, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 100}, t0, t0.Add(time.Second), nil)
+
+	// Host ContentDigest is identical, but adapter mutated coalesced block u1 while leaving neighbor u2 untouched.
+	req2 := makeReq(wire2)
+	obs := tracker.note(scope, policy, req2, modelcall.TokenUsage{Present: true, PromptTokens: 100, CacheCreationInputTokens: 50, CacheReadInputTokens: 50}, t0.Add(2*time.Second), t0.Add(3*time.Second), nil)
+	if obs.UnattributedEdits != 1 {
+		t.Fatalf("expected exactly 1 unattributed adapter-only mutation on u1 (not neighbor u2), got %d (changes=%+v)", obs.UnattributedEdits, obs.SemanticChanges)
+	}
+	if len(obs.SemanticChanges) != 1 || obs.SemanticChanges[0].SourceID != "history:u1" {
+		t.Fatalf("expected only history:u1 implicated, got %+v", obs.SemanticChanges)
+	}
+}

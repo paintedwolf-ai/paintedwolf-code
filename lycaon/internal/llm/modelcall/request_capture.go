@@ -99,6 +99,9 @@ func (c *RequestControlCapture) recordControls(dialect WireDialect, prov *Prompt
 		}
 	}
 	clonedProv := prov.Clone()
+	if clonedProv != nil {
+		populateWireBlockDigests(wire, dialect, clonedProv.WireBlocks)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, controls)

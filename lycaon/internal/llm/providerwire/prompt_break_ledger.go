@@ -103,11 +103,16 @@ func wireShapeDigests(blocks []modelcall.WireBlockProvenance) map[string][sha256
 // blocks attached to req (or captured by the adapter), falling back to derived
 // entries when a caller did not populate req.Provenance.
 func resolveRequestProvenance(req modelcall.CompletionRequest) ([]modelcall.PromptSourceEntry, []modelcall.PromptChangeReceipt, []modelcall.WireBlockProvenance) {
-	if req.Provenance != nil && len(req.Provenance.Sources) > 0 {
-		return req.Provenance.Sources, req.Provenance.Receipts, req.Provenance.WireBlocks
-	}
-	if capProv := req.ControlCapture.Provenance(); capProv != nil && len(capProv.Sources) > 0 {
+	capProv := req.ControlCapture.Provenance()
+	if capProv != nil && len(capProv.Sources) > 0 {
 		return capProv.Sources, capProv.Receipts, capProv.WireBlocks
+	}
+	if req.Provenance != nil && len(req.Provenance.Sources) > 0 {
+		wireBlocks := req.Provenance.WireBlocks
+		if len(wireBlocks) == 0 && capProv != nil {
+			wireBlocks = capProv.WireBlocks
+		}
+		return req.Provenance.Sources, req.Provenance.Receipts, wireBlocks
 	}
 	return deriveFallbackSources(req), nil, nil
 }
@@ -203,14 +208,34 @@ func evaluateBreakLedger(
 	usage modelcall.TokenUsage,
 ) ([]observability.PromptCacheSemanticChange, []observability.PromptCachePhysicalWrite, int) {
 	if !hasBaseline {
+		var coldChanges []observability.PromptCacheSemanticChange
+		coldUnattributed := 0
+		seen := make(map[string]struct{}, len(curEntries))
+		for _, entry := range curEntries {
+			if _, dup := seen[entry.SourceID]; dup {
+				coldUnattributed++
+				coldChanges = append(coldChanges, observability.PromptCacheSemanticChange{
+					Tier:          string(entry.Tier),
+					SourceID:      entry.SourceID,
+					RowKind:       entry.RowKind,
+					OrdFrom:       entry.OrdFrom,
+					OrdThrough:    entry.OrdThrough,
+					Cause:         observability.BreakCauseHostEdit,
+					ReceiptReason: "duplicate_source_id",
+					Unattributed:  true,
+				})
+				continue
+			}
+			seen[entry.SourceID] = struct{}{}
+		}
 		cause := observability.BreakCauseInitialWrite
 		if isRefresh {
 			cause = observability.BreakCauseRefreshMiss
 		}
-		return nil, expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
+		return coldChanges, expandTTLBins(usage, policy, observability.PromptCachePhysicalWrite{
 			Cause:            cause,
 			AttributionBasis: attributionBasisProviderTotal,
-		}), 0
+		}), coldUnattributed
 	}
 
 	var changes []observability.PromptCacheSemanticChange
@@ -278,18 +303,33 @@ func evaluateBreakLedger(
 			continue
 		}
 		if r < maxRankSeen {
-			if !changedIDs[id] {
-				entry := curByID[id]
-				ch := classifyChangedEntry(entry, receipts)
-				if ch.Unattributed {
-					if ch.ReceiptReason == "" {
-						ch.ReceiptReason = "reordered_survivor"
-					}
-					unattributed++
-				}
-				changedIDs[id] = true
-				changes = append(changes, ch)
+			entry := curByID[id]
+			if _, ok := findReorderReceipt(entry, receipts); !ok {
+				unattributed++
+				changes = append(changes, observability.PromptCacheSemanticChange{
+					Tier:          string(entry.Tier),
+					SourceID:      entry.SourceID,
+					RowKind:       entry.RowKind,
+					OrdFrom:       entry.OrdFrom,
+					OrdThrough:    entry.OrdThrough,
+					Cause:         observability.BreakCauseHostEdit,
+					ReceiptReason: "reordered_survivor",
+					Unattributed:  true,
+				})
+			} else if !changedIDs[id] {
+				receipt, _ := findReorderReceipt(entry, receipts)
+				changes = append(changes, observability.PromptCacheSemanticChange{
+					Tier:          string(entry.Tier),
+					SourceID:      entry.SourceID,
+					RowKind:       entry.RowKind,
+					OrdFrom:       entry.OrdFrom,
+					OrdThrough:    entry.OrdThrough,
+					Cause:         observability.BreakCauseAuthorizedChange,
+					ReceiptKind:   string(receipt.Kind),
+					ReceiptReason: receipt.Reason,
+				})
 			}
+			changedIDs[id] = true
 			continue
 		}
 		maxRankSeen = r
@@ -502,6 +542,21 @@ func findCoveringReceipt(entry modelcall.PromptSourceEntry, receipts []modelcall
 	found := false
 	for _, r := range receipts {
 		if !r.Covers(entry) {
+			continue
+		}
+		if !found || compareReceipts(r, best) < 0 {
+			best = r
+			found = true
+		}
+	}
+	return best, found
+}
+
+func findReorderReceipt(entry modelcall.PromptSourceEntry, receipts []modelcall.PromptChangeReceipt) (modelcall.PromptChangeReceipt, bool) {
+	var best modelcall.PromptChangeReceipt
+	found := false
+	for _, r := range receipts {
+		if !r.CoversReorder(entry) {
 			continue
 		}
 		if !found || compareReceipts(r, best) < 0 {
