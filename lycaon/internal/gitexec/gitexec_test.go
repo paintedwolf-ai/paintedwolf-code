@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -202,45 +203,86 @@ func TestToolchainEnvironmentFollowsEachPinnedLayout(t *testing.T) {
 }
 
 func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
-	useBundledGit(t)
+	bin := useBundledGit(t)
+	layout, err := gitengine.PinnedLayout()
+	testutil.FailErr(t, "read pinned layout", err)
+	lfsBin := bundledGitLFSBinary(t)
+	if st, err := os.Stat(lfsBin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
+		t.Skip("bundled git-lfs missing — run ./task gitengine:fetch")
+	}
 
 	sentinelDir := t.TempDir()
 	sentinelLog := filepath.Join(t.TempDir(), "sentinel.log")
 	writeExecutable(t, filepath.Join(sentinelDir, "git"), fmt.Sprintf("#!/bin/sh\necho \"git $*\" >> %q\nexit 99\n", sentinelLog))
 	writeExecutable(t, filepath.Join(sentinelDir, "git-lfs"), fmt.Sprintf("#!/bin/sh\necho \"git-lfs $*\" >> %q\nexit 98\n", sentinelLog))
-	t.Setenv("PATH", sentinelDir+string(filepath.ListSeparator)+"/usr/bin:/bin")
+	sentinelPath := sentinelDir + string(filepath.ListSeparator) + "/usr/bin:/bin"
+	t.Setenv("PATH", sentinelPath)
+	prevResolved := exec.ResolvedPathValue()
+	exec.SetResolvedPathSource(func() string { return sentinelPath })
+	t.Cleanup(func() {
+		if prevResolved == "" {
+			exec.SetResolvedPathSource(nil)
+			return
+		}
+		exec.SetResolvedPathSource(func() string { return prevResolved })
+	})
+	if got := exec.EffectivePathValue(); got != sentinelPath {
+		t.Fatalf("EffectivePathValue() = %q, want %q", got, sentinelPath)
+	}
 
 	dir := t.TempDir()
 	initRepo(t, dir)
+
+	// Before control: without runtime_path, pinned Git / Git LFS child lookups on PATH hit the sentinel.
+	beforeLayout := layout
+	beforeLayout.RuntimePath = nil
+	beforeEnv := toolchainEnvFor(bin, beforeLayout, exec.EffectivePathValue())
+	_, beforeLFSCode, err := exec.Run(t.Context(), bin, []string{"lfs", "version"}, exec.ExecOpts{
+		Launch:    exec.HostLaunch("git-before-control"),
+		Dir:       dir,
+		AppendEnv: beforeEnv,
+	})
+	testutil.FailErr(t, "before control git lfs version", err)
+	if beforeLFSCode != 98 {
+		t.Fatalf("before control git lfs version code = %d, want 98 (sentinel git-lfs)", beforeLFSCode)
+	}
+	_, _, err = exec.Run(t.Context(), lfsBin, []string{"env"}, exec.ExecOpts{
+		Launch:    exec.HostLaunch("git-lfs-before-control"),
+		Dir:       dir,
+		AppendEnv: beforeEnv,
+	})
+	testutil.FailErr(t, "before control git-lfs env", err)
+	beforeRaw, err := os.ReadFile(sentinelLog)
+	testutil.FailErr(t, "read before-control sentinel log", err)
+	if !strings.Contains(string(beforeRaw), "git-lfs version") || !strings.Contains(string(beforeRaw), "git ") {
+		t.Fatalf("before-control sentinel log = %q, want both git-lfs and git invocations", beforeRaw)
+	}
+	testutil.FailErr(t, "clear sentinel log after before control", os.Remove(sentinelLog))
+
 	writeFile(t, dir, "shared.txt", "base\n")
 	writeFile(t, dir, "dirty.txt", "clean\n")
 	commitWithIdentity(t, dir, "base")
 
 	e := productionExecution()
-	for _, args := range [][]string{
-		{"checkout", "-b", "topic"},
-	} {
-		out, code, err := e.run(t.Context(), dir, args, Opts{}, nil)
-		if err != nil || code != 0 {
-			t.Fatalf("%v: err=%v code=%d out=%s", args, err, code, out)
-		}
+	out, code, err := e.run(t.Context(), dir, []string{"checkout", "-b", "topic"}, Opts{}, nil)
+	if err != nil || code != 0 {
+		t.Fatalf("checkout -b topic: err=%v code=%d out=%s", err, code, out)
 	}
 	writeFile(t, dir, "shared.txt", "topic\n")
 	commitWithIdentity(t, dir, "topic")
 
-	out, code, err := e.run(t.Context(), dir, []string{"checkout", "-"}, Opts{}, nil)
+	out, code, err = e.run(t.Context(), dir, []string{"checkout", "-"}, Opts{}, nil)
 	if err != nil || code != 0 {
 		t.Fatalf("checkout back: err=%v code=%d out=%s", err, code, out)
 	}
 	writeFile(t, dir, "shared.txt", "main\n")
 	commitWithIdentity(t, dir, "main")
 
-	// Dirty tracked file + conflicting merge with --autostash spawns child `git stash create`.
+	// After: dirty tracked file + conflicting merge with --autostash spawns child `git stash create`.
+	id := &Identity{Name: "Test User", Email: "test@example.com"}
 	writeFile(t, dir, "dirty.txt", "local-edit\n")
-	mergeOut, mergeCode, err := e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{
-		Identity: &Identity{Name: "Test User", Email: "test@example.com"},
-	}, nil)
-	testutil.FailErr(t, "merge --autostash", err)
+	mergeOut, mergeCode, err := e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{Identity: id}, nil)
+	testutil.FailErr(t, "merge --autostash (abort flow)", err)
 	if mergeCode != 1 {
 		t.Fatalf("merge --autostash code = %d, want 1 (conflict); out=%s", mergeCode, mergeOut)
 	}
@@ -255,6 +297,36 @@ func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
 	testutil.FailErr(t, "read dirty.txt after abort", err)
 	if string(gotDirty) != "local-edit\n" {
 		t.Fatalf("dirty.txt after abort = %q, want %q", gotDirty, "local-edit\n")
+	}
+
+	// Continue flow: re-trigger conflict with --autostash, resolve, and finish via merge --continue.
+	mergeOut, mergeCode, err = e.run(t.Context(), dir, []string{"merge", "--autostash", "--no-ff", "-m", "Merge conflict", "topic"}, Opts{Identity: id}, nil)
+	testutil.FailErr(t, "merge --autostash (continue flow)", err)
+	if mergeCode != 1 {
+		t.Fatalf("second merge --autostash code = %d, want 1 (conflict); out=%s", mergeCode, mergeOut)
+	}
+	writeFile(t, dir, "shared.txt", "resolved\n")
+	addOut, addCode, err := e.run(t.Context(), dir, []string{"add", "shared.txt"}, Opts{}, nil)
+	if err != nil || addCode != 0 {
+		t.Fatalf("git add shared.txt: err=%v code=%d out=%s", err, addCode, addOut)
+	}
+	contOut, contCode, err := e.run(t.Context(), dir, []string{"merge", "--continue"}, Opts{
+		Identity:    id,
+		ExtraConfig: []string{"core.editor=true"},
+	}, nil)
+	testutil.FailErr(t, "merge --continue", err)
+	if contCode != 0 {
+		t.Fatalf("merge --continue code = %d, want 0; out=%s", contCode, contOut)
+	}
+	popOut, popCode, err := e.run(t.Context(), dir, []string{"stash", "pop"}, Opts{}, nil)
+	testutil.FailErr(t, "stash pop after merge --continue", err)
+	if popCode != 0 {
+		t.Fatalf("stash pop code = %d, want 0; out=%s", popCode, popOut)
+	}
+	gotDirty, err = os.ReadFile(filepath.Join(dir, "dirty.txt"))
+	testutil.FailErr(t, "read dirty.txt after continue", err)
+	if string(gotDirty) != "local-edit\n" {
+		t.Fatalf("dirty.txt after continue = %q, want %q", gotDirty, "local-edit\n")
 	}
 
 	// Dashed `git lfs version` and `git lfs env` (which spawns child `git` via PATH) must use the pinned bundle.
