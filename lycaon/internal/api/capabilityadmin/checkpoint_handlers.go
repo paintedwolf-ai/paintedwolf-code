@@ -63,6 +63,8 @@ func (s *CheckpointActions) HandleListCheckpoints(w http.ResponseWriter, r *http
 		out := make([]wire.CheckpointEvent, 0, len(pending))
 		out = append(out, pending...)
 		httpio.WriteJSON(w, http.StatusOK, wire.CheckpointListResponse{Checkpoints: out})
+	case wire.CheckpointStatusApproved, wire.CheckpointStatusRejected, wire.CheckpointStatusExpired, wire.CheckpointStatusCanceled:
+		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
 	default:
 		s.responses.InvalidQueryParam(w, "status", "unsupported status filter")
 	}

@@ -187,20 +187,18 @@ func (c *Controller) ObserveTurnClock(ev api.TurnClock) {
 
 // ObserveDelivered consumes committed worker and scan edges.
 func (c *Controller) ObserveDelivered(topic api.EventTopic, data json.RawMessage) error {
-	switch topic {
-	case api.EventTopicWorker:
+	if topic == api.EventTopicWorker {
 		var ev api.WorkerEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("decode worker activity: %w", err)
 		}
 		c.setStructuredActive("worker:", ev.WorkerID, ev.Status == api.WorkerStatusPending || ev.Status == api.WorkerStatusRunning)
-	case api.EventTopicScan:
+	} else if topic == api.EventTopicScan {
 		var ev api.CodeScanEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("decode scan activity: %w", err)
 		}
 		c.setStructuredActive("scan:", ev.ScanID, ev.Status == api.CodeScanStatusPending || ev.Status == api.CodeScanStatusRunning)
-	default:
 	}
 	return nil
 }

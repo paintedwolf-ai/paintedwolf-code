@@ -277,6 +277,9 @@ func sarifLevelFromFinding(level api.FindingLevel) *string {
 	case api.FindingLevelLow:
 		v := "note"
 		return &v
+	case api.FindingLevelInfo, api.FindingLevelUnknown:
+		v := "none"
+		return &v
 	default:
 		v := "none"
 		return &v

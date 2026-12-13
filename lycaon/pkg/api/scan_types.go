@@ -105,6 +105,8 @@ func FindingLevelRank(level FindingLevel) int {
 		return 2
 	case FindingLevelLow:
 		return 3
+	case FindingLevelInfo:
+		return 4
 	case FindingLevelUnknown:
 		return 5
 	default:

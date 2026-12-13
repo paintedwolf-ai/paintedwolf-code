@@ -29,6 +29,10 @@ func commitReviewDefault(kind string) bool {
 	case wire.SourceGitChangeCommit, wire.SourceGitChangeAmend, wire.SourceGitChangeMerge,
 		wire.SourceGitChangeCherryPick, wire.SourceGitChangeRevert, wire.SourceGitChangeClone:
 		return true
+	case wire.SourceGitChangeCheckout, wire.SourceGitChangeRebase, wire.SourceGitChangePull,
+		wire.SourceGitChangeReset, wire.SourceGitChangeRepoAppeared, wire.SourceGitChangeRepoGone,
+		wire.SourceGitChangeOther, wire.SourceGitChangeUnknown:
+		return false
 	default:
 		return false
 	}

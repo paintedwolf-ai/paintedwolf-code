@@ -148,6 +148,8 @@ func LevelToGuidanceSeverity(level api.FindingLevel) string {
 		return "error"
 	case api.FindingLevelMedium:
 		return "warning"
+	case api.FindingLevelLow, api.FindingLevelInfo, api.FindingLevelUnknown:
+		return "info"
 	default:
 		return "info"
 	}

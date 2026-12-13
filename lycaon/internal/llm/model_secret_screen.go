@@ -548,6 +548,8 @@ func sourceKindForMessage(msg api.Message) secretmatch.SourceKind {
 		return secretmatch.SourceAssistantMessage
 	case api.MessageRoleTool:
 		return secretmatch.SourceToolResult
+	case api.MessageRoleUser:
+		return secretmatch.SourceUserMessage
 	default:
 		return secretmatch.SourceUserMessage
 	}
