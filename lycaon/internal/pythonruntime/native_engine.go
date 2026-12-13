@@ -171,10 +171,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 	if ent == nil {
 		ent = CryptoEntropy{}
 	}
-	wsMount := cfg.WorkspaceMount
-	if strings.TrimSpace(wsMount) == "" {
-		wsMount = DefaultGuestWorkspaceMount
-	}
+	wsMount := strings.TrimSpace(cfg.WorkspaceMount)
 	if strings.TrimSpace(cfg.ScratchRoot) != "" {
 		if err := os.MkdirAll(cfg.ScratchRoot, 0o700); err != nil {
 			lib.Close()
@@ -512,7 +509,7 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation, tempGuestPath
 		Module:         inv.Module,
 		CLI:            inv.CLI,
 		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            resolveBootstrapCWD(r.workspaceMount, inv.CWD),
+		CWD:            resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD),
 		Args:           inv.Args,
 		PackagesMount:  DefaultGuestPackagesMount,
 		ScratchMount:   tempGuestPath,

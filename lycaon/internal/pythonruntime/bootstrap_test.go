@@ -85,6 +85,7 @@ func TestHostLifecycleRejectsAbruptZeroExit(t *testing.T) {
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:           wasmFreshCounterModule(),
 		UseTrustedBootstrap: true,
+		WorkspaceMount:      "/test-ws",
 	})
 	testutil.FailErr(t, "new wazero runtime with trusted bootstrap", err)
 	defer rt.Close(ctx)
@@ -111,7 +112,8 @@ func TestHostLifecycleRejectsAbruptZeroExit(t *testing.T) {
 func TestExecuteHandlesSettlementConflictsAndPartialFailure(t *testing.T) {
 	ctx := context.Background()
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
-		WasmBytes: wasmFreshCounterModule(),
+		WasmBytes:      wasmFreshCounterModule(),
+		WorkspaceMount: "/test-ws",
 	})
 	testutil.FailErr(t, "new wazero runtime", err)
 	defer rt.Close(ctx)

@@ -185,10 +185,7 @@ func NewWazeroRuntime(ctx context.Context, cfg RuntimeConfig) (*WazeroRuntime, e
 	if ent == nil {
 		ent = CryptoEntropy{}
 	}
-	wsMount := cfg.WorkspaceMount
-	if strings.TrimSpace(wsMount) == "" {
-		wsMount = DefaultGuestWorkspaceMount
-	}
+	wsMount := strings.TrimSpace(cfg.WorkspaceMount)
 	if strings.TrimSpace(cfg.ScratchRoot) != "" {
 		if err := os.MkdirAll(cfg.ScratchRoot, 0o700); err != nil {
 			_ = rt.Close(ctx)
@@ -310,7 +307,7 @@ func (r *WazeroRuntime) Execute(ctx context.Context, inv Invocation) (*Execution
 
 	var argv []string
 	if r.useTrustedBootstrap {
-		cwd := resolveBootstrapCWD(r.workspaceMount, inv.CWD)
+		cwd := resolveBootstrapCWD(r.workspaceMount, tempGuestPath, inv.CWD)
 		argv, err = BuildBootstrapArgv(BootstrapConfig{
 			Mode:           inv.Mode,
 			Code:           inv.Code,
