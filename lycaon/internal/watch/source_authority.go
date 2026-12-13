@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 )
 
-func bindAgentSources(s *Store, ctx context.Context, req *RegisterRequest) error {
+func bindAgentSources(req *RegisterRequest) error {
 	req.Conditions = slices.Clone(req.Conditions)
 	for i, cond := range req.Conditions {
 		if cond.Kind != "file_change" && cond.Kind != "git_ref" {
@@ -22,7 +22,7 @@ func bindAgentSources(s *Store, ctx context.Context, req *RegisterRequest) error
 		}
 		req.Conditions[i].Root = grant.RootID
 	}
-	return verifyAgentCapture(s, ctx, *req)
+	return nil
 }
 
 func verifyAgentCapture(s *Store, ctx context.Context, req RegisterRequest) error {
@@ -85,4 +85,25 @@ func filterProbeSubscribers(ctx context.Context, s *Store, group *probeGroup) er
 		group.owner, group.authority, group.toolCallID = reg.Owner, reg.Authority, reg.InvocationID
 	}
 	return nil
+}
+
+func authorizeWakeBatch(ctx context.Context, s *Store, batch CollectedBatch) (bool, error) {
+	seen := make(map[string]bool)
+	for _, match := range batch.Matches {
+		if seen[match.WatchID] {
+			continue
+		}
+		seen[match.WatchID] = true
+		reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=?`, match.WatchID))
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if ok, err := authorizeSourceRead(ctx, s, reg); !ok || err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }

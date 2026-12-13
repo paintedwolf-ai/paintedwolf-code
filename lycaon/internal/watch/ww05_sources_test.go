@@ -433,6 +433,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 	testutil.FailErr(t, "mkdir trunk dist", os.MkdirAll(filepath.Join(trunkDir, "dist"), 0o755))
 	testutil.FailErr(t, "mkdir overlay dist", os.MkdirAll(filepath.Join(overlayDir, "dist"), 0o755))
 
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "root-main", trunkDir)
 	trunkAuth := Authority{
 		ProjectDir: trunkDir,
 		Roots:      []WatchRootGrant{{Label: "workspace", RootID: "root-main", Path: trunkDir}},
@@ -539,6 +540,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 		}},
 	}
 
+	store.SetAuthorityChecker(checkFixtureRoots(trunkAuth, workerAuth))
 	wTrunkDist, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      coordOwner,
 		Authority:  trunkAuth,
@@ -603,6 +605,7 @@ func TestWW05_C16_GitLoosePackedWorktree(t *testing.T) {
 		Roots:      []WatchRootGrant{{Label: "wtrepo", RootID: "root-wt-git", Path: wtDir, BranchID: "wt-1"}},
 	}
 
+	store.SetAuthorityChecker(checkFixtureRoots(mainAuth, wtAuth))
 	wMain, err := store.Register(t.Context(), RegisterRequest{
 		Owner:     owner,
 		Authority: mainAuth,
@@ -912,6 +915,7 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	for i := range 70 {
 		testutil.FailErr(t, "seed resync file", os.WriteFile(filepath.Join(resyncDir, fmt.Sprintf("f%03d.txt", i)), []byte("v1\n"), 0o644))
 	}
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "root-resync", resyncDir)
 	resyncAuth := Authority{
 		ProjectDir: resyncDir,
 		Roots:      []WatchRootGrant{{Label: "workspace", RootID: "root-resync", Path: resyncDir}},
@@ -1009,6 +1013,9 @@ func TestWW05_C18_SourceLossBudgetsAndRevocation(t *testing.T) {
 	}
 
 	readsAfterRevoke := httpReads.Load()
+	if readsAfterRevoke != 1 {
+		t.Fatalf("probe performed %d reads after revocation", readsAfterRevoke-1)
+	}
 	for range 5 {
 		clk.Advance(SamplerMaxInterval)
 		testutil.FailErr(t, "advance after withdrawal", store.AdvanceDue(t.Context()))
@@ -1061,6 +1068,7 @@ func checkWW05SamplerStopsAfterRootRemoval(t *testing.T, store *Store, clk *ww02
 	// 3. Source removal (directory removed) -> source_lost + zero sampler reads after withdrawal.
 	vanishDir := t.TempDir()
 	testutil.FailErr(t, "seed vanish file", os.WriteFile(filepath.Join(vanishDir, "x.txt"), []byte("hi\n"), 0o644))
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "root-vanish", vanishDir)
 	wVanish, err := store.Register(t.Context(), RegisterRequest{
 		Owner:      owner,
 		Authority:  Authority{ProjectDir: vanishDir, Roots: []WatchRootGrant{{Label: "vanish", RootID: "root-vanish", Path: vanishDir}}},
@@ -1106,6 +1114,7 @@ func TestWW05_C18_FileReconcileBudget(t *testing.T) {
 	for i := range MaxReconcileFiles + 5 {
 		testutil.FailErr(t, "seed overflow file", os.WriteFile(filepath.Join(overDir, fmt.Sprintf("f%05d.txt", i)), []byte("x"), 0o644))
 	}
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "root-over", overDir)
 	overAuth := Authority{
 		ProjectDir: overDir,
 		Roots:      []WatchRootGrant{{Label: "over", RootID: "root-over", Path: overDir}},
@@ -1134,6 +1143,7 @@ func TestWW05_C18_FileReconcileBudget(t *testing.T) {
 	for i := range MaxReconcileFiles - 2 {
 		testutil.FailErr(t, "seed grow file", os.WriteFile(filepath.Join(growDir, fmt.Sprintf("g%05d.txt", i)), []byte("y"), 0o644))
 	}
+	testdbseed.InsertProjectRootWithID(t, store.db, testdbseed.DefaultProjectID, "root-grow", growDir)
 	growAuth := Authority{
 		ProjectDir: growDir,
 		Roots:      []WatchRootGrant{{Label: "grow", RootID: "root-grow", Path: growDir}},

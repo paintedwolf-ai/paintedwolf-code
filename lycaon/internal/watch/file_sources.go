@@ -644,10 +644,11 @@ func scanBoundedManifest(rootPath, selectorPath, globPattern string) (map[string
 		return nil, false, "", err
 	}
 	cleanRoot = filepath.Clean(cleanRoot)
-	realRoot := cleanRoot
-	if resolved, rErr := filepath.EvalSymlinks(cleanRoot); rErr == nil {
-		realRoot = filepath.Clean(resolved)
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return nil, false, "", err
 	}
+	realRoot = filepath.Clean(realRoot)
 
 	selClean := path.Clean(strings.TrimSpace(selectorPath))
 	targetAbs := cleanRoot
@@ -658,6 +659,15 @@ func scanBoundedManifest(rootPath, selectorPath, globPattern string) (map[string
 		return nil, false, "", fmt.Errorf("selector escapes root")
 	}
 
+	if targetAbs != cleanRoot {
+		parent, err := filepath.EvalSymlinks(filepath.Dir(targetAbs))
+		if err != nil && !os.IsNotExist(err) {
+			return nil, false, "", err
+		}
+		if err == nil && !isWithinDir(realRoot, parent) {
+			return nil, false, "", fmt.Errorf("selector parent escapes root")
+		}
+	}
 	manifest := make(map[string]string)
 	info, err := os.Lstat(targetAbs)
 	if os.IsNotExist(err) {

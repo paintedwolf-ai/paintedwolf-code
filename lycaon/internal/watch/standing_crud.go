@@ -161,7 +161,7 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if actorPersonID == "" {
 		return StandingWatch{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner_person_id", Message: "person owner is required"}
 	}
-	if err := e.requireActor(ctx, e.store.db, strings.TrimSpace(in.ProjectID), actorPersonID, ""); err != nil {
+	if err := requireActor(ctx, e.store.db, strings.TrimSpace(in.ProjectID), actorPersonID, ""); err != nil {
 		return StandingWatch{}, err
 	}
 	now := e.store.clock.Now()
@@ -217,7 +217,7 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if in.ProjectID != "" && in.ProjectID != agentReg.Owner.ProjectID {
 		return StandingWatch{}, CancelReceipt{}, &UnknownHandleError{Handle: handle}
 	}
-	if err := e.requireActor(ctx, e.store.db, agentReg.Owner.ProjectID, actorPersonID, ""); err != nil {
+	if err := requireActor(ctx, e.store.db, agentReg.Owner.ProjectID, actorPersonID, ""); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	if allowed, _, checkErr := checkWatchAuthority(e.store, ctx, agentReg); checkErr != nil {
@@ -331,6 +331,9 @@ func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle stri
 	}
 	if err != nil {
 		return Registration{}, err
+	}
+	if reg.Owner.Kind == OwnerJob {
+		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "worker watches belong to the worker job"}
 	}
 	if reg.Owner.Kind == OwnerPerson || reg.Lifecycle.State != StateLive {
 		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
