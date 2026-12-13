@@ -432,16 +432,17 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 }
 
 // DisposeProgramSession releases the session's program job owner after closing
-// admission and draining its registered jobs.
+// admission and draining its registered jobs, then seals and stops any owned
+// Python preview listeners.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
 	var firstErr error
-	if err := r.StopSessionPythonPreviewJobs(ctx, sessionID); err != nil {
-		firstErr = err
-	}
 	if programs := r.programs(); programs != nil {
-		if err := programs.Supervisor.DisposeSession(ctx, sessionID); err != nil && firstErr == nil {
+		if err := programs.Supervisor.DisposeSession(ctx, sessionID); err != nil {
 			firstErr = err
 		}
+	}
+	if err := r.StopSessionPythonPreviewJobs(ctx, sessionID); err != nil && firstErr == nil {
+		firstErr = err
 	}
 	return firstErr
 }
