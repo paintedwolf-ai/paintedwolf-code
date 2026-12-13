@@ -274,13 +274,14 @@ func identityExprLabel(info *types.Info, expr ast.Expr, tainted map[types.Object
 
 func selectorIdentityLabel(info *types.Info, sel *ast.SelectorExpr) (string, bool) {
 	name := sel.Sel.Name
-	if !isStringLike(info.TypeOf(sel)) {
+	t := info.TypeOf(sel)
+	if !isStringLike(t) {
 		return "", false
 	}
 	if identityFieldNames[name] {
 		return name, true
 	}
-	if name == "Kind" && isProviderTypedExpr(info, sel.X) {
+	if name == "Kind" && isProviderTypedExpr(info, sel.X) && isProviderKindType(t) {
 		return "Provider.Kind", true
 	}
 	return "", false
@@ -298,17 +299,31 @@ func callIdentityLabel(info *types.Info, call *ast.CallExpr, tainted map[types.O
 		}
 	}
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
-		if _, isMethod := info.Selections[sel]; isMethod && isStringLike(info.TypeOf(call)) {
+		t := info.TypeOf(call)
+		if _, isMethod := info.Selections[sel]; isMethod && isStringLike(t) {
 			name := sel.Sel.Name
 			if identityFieldNames[name] {
 				return name + "()", true
 			}
-			if name == "Kind" && isProviderTypedExpr(info, sel.X) {
+			if name == "Kind" && isProviderTypedExpr(info, sel.X) && isProviderKindType(t) {
 				return "Provider.Kind()", true
 			}
 		}
 	}
 	return "", false
+}
+
+func isProviderKindType(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if basic, ok := t.(*types.Basic); ok {
+		return basic.Info()&types.IsString != 0
+	}
+	if named, ok := t.(*types.Named); ok {
+		return strings.Contains(strings.ToLower(named.Obj().Name()), "providerkind")
+	}
+	return false
 }
 
 func isProviderTypedExpr(info *types.Info, expr ast.Expr) bool {

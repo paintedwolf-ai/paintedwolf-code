@@ -84,8 +84,14 @@ type Event struct {
 	Kind string
 }
 
-func IsUser(e Event) bool {
-	return e.Kind == "user"
+type OutputProtocolKind string
+
+type ProviderOutputProtocolError struct {
+	Kind OutputProtocolKind
+}
+
+func IsUser(e Event, pe *ProviderOutputProtocolError) bool {
+	return e.Kind == "user" || (pe != nil && pe.Kind == "malformed_envelope")
 }
 `,
 	}
