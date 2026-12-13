@@ -251,7 +251,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		loop.onFirst429 = func() { close(aEntered429) }
 		loop.waitBefore429Ret = func() { <-bDone }
 
-		standingText := strings.Repeat("standing policy rule block ", 220)
+		standingText := strings.Repeat("standing policy rule block ", 450)
 		historyText := strings.Repeat("identical concurrent payload ", 200)
 		makeReq := func() modelcall.CompletionRequest {
 			return modelcall.CompletionRequest{
@@ -304,8 +304,10 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		retryPolicy := providerretry.ProviderHTTPRetry{MaxRetries: 2, BackoffMs: []int{1, 2}, Statuses: []int{http.StatusTooManyRequests}}
 		pA := anthropic.New("anthropic", fwA.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
+		t.Cleanup(pA.CloseIdleConnections)
 		pB := anthropic.New("anthropic", fwB.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
+		t.Cleanup(pB.CloseIdleConnections)
 
 		var errA, errB error
 		doneA := make(chan struct{})
@@ -366,8 +368,9 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 
 		ap := anthropic.New("anthropic", loop.server.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 			WithPromptCache(claudePolicy)
+		t.Cleanup(ap.CloseIdleConnections)
 
-		standingText := strings.Repeat("standing policy rule block ", 220)
+		standingText := strings.Repeat("standing policy rule block ", 450)
 		history1 := strings.Repeat("history turn one payload ", 200)
 		history2 := strings.Repeat("history turn two appended payload ", 80)
 
@@ -411,6 +414,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		}
 
 		op := openaicompat.New("openai", loop.server.URL, "k", []modelinfo.Entry{{ID: "gpt-5.4"}}).WithPromptCache(oaiPolicy)
+		t.Cleanup(op.CloseIdleConnections)
 		oReq1 := modelcall.CompletionRequest{
 			Model: "gpt-5.4",
 			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"},
