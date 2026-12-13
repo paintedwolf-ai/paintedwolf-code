@@ -178,6 +178,7 @@ export function formatStandingStateLabel(
       return "Enabled";
     case "paused":
       if (reason === "consecutive_failures") return "Paused · 3 failed runs";
+      if (reason === "source_unavailable") return "Paused · source unavailable";
       if (reason === "target_unavailable") return "Paused · target chat closed";
       return "Paused";
     case "disabled":

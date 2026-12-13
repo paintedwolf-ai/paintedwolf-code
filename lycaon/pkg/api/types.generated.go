@@ -5813,7 +5813,10 @@ type KeepWatchRequest struct {
 	AllowUnpriced        bool                 `json:"allow_unpriced,omitempty"`
 	DailyRunCap          int                  `json:"daily_run_cap,omitempty"`
 	TimeZone             string               `json:"time_zone,omitempty"`
-	Revision             int                  `json:"revision,omitempty"`
+	// Required when replacing a standing watch. Use the revision reviewed by the person.
+	Revision int `json:"revision,omitempty"`
+	// Explicitly enable and take ownership of a disabled replacement. Only valid for a disabled watch.
+	Enable *bool `json:"enable,omitempty"`
 }
 
 // KeepWatchResponse

@@ -151,12 +151,6 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 	ctx := t.Context()
 	restartedStore := h.store
 	restartedEngine := h.engine
-	auth := watch.Authority{
-		ProjectDir: h.rootDir,
-		RootPaths:  []string{h.rootDir},
-		Roots:      []watch.WatchRootGrant{{Label: "repo", RootID: h.rootID, Path: h.rootDir}},
-	}
-
 	// 6. File-change standing watch whose own run edits the watched file does NOT retrigger itself.
 	ledger := sourceledger.New(h.db, t.TempDir(), sourceledger.Timing{})
 	fileSW, err := restartedEngine.Create(ctx, h.ownerID, watch.StandingWatchInput{
@@ -165,7 +159,6 @@ func TestSW11StandingWatchesOwnRunExclusionDismissalAndScale(t *testing.T) {
 		Prompt:     "Format watched.txt",
 		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt"}},
 		TimeZone:   "UTC",
-		Authority:  auth,
 	})
 	testutil.FailErr(t, "create file_change standing watch", err)
 
@@ -284,16 +277,10 @@ func newSW11RestartedStandingStore(t *testing.T, h *standingHarness) (*watch.Sto
 	t.Helper()
 	restartedStore := watch.NewStore(h.db, h.clock)
 	restartedEngine := restartedStore.Standing()
-	auth := watch.Authority{
-		ProjectDir: h.rootDir,
-		RootPaths:  []string{h.rootDir},
-		Roots:      []watch.WatchRootGrant{{Label: "repo", RootID: h.rootID, Path: h.rootDir}},
-	}
 	restartedEngine.SetCallbacks(watch.StandingCallbacks{
-		ModelPriceCheck:   func(_ context.Context, _, _ string) (bool, error) { return true, nil },
-		PersonAccessCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },
-		ProjectDefaults: func(_ context.Context, _ string) (string, string, string, watch.Authority) {
-			return "default", "openai:gpt-5", "America/New_York", auth
+		ModelPriceCheck: func(_ context.Context, _, _ string) (bool, error) { return true, nil },
+		ProjectDefaults: func(_ context.Context, _ []string) (string, string, string) {
+			return "default", "openai:gpt-5", "America/New_York"
 		},
 		RunDispatcher: func(rCtx context.Context, sw watch.StandingWatch, run watch.WatchRun, prompt string) (watch.StandingRunDispatchOutcome, error) {
 			sid := "catchup-chat-" + run.RunID[:8]
