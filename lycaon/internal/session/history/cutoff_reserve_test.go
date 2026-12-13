@@ -544,9 +544,9 @@ func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
 // tailAdvanced || workAdvanced for both held cutoffs and real cutoff advances.
 func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *testing.T) {
 	ctx := context.Background()
-	svc := &Service{cutoffs: newSessionCutoffs()}
-	sess := &api.Session{ID: "sess-notice-advance"}
-	cfg := compaction.DefaultConfig(32768)
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 32768, 24000, 16000
+	svc, _, sess := stableTurnSession(t, cfg)
 	body := strings.Repeat("p", 2400)
 
 	makeSnap := func(endOrd int64) store.HistorySnapshot {
@@ -555,9 +555,8 @@ func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *t
 			canonical = append(canonical, ordExchange(ord, body)...)
 		}
 		return store.HistorySnapshot{
-			View: &store.ContextView{
-				ID:                "view-1",
-				SessionID:         sess.ID,
+			View: &store.CompactionView{
+				Generation:        1,
 				CoveredThroughOrd: 10,
 				Messages: []api.Message{
 					{ID: "view-sum-1", Ord: 10, Role: api.MessageRoleAssistant, Content: "summary"},
