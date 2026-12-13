@@ -171,8 +171,8 @@ func (h *overlayRecallHarness) runWorkerCall(
 	}
 	if len(llmClient.requests) > 1 {
 		for _, m := range llmClient.requests[1].Messages {
-			if m.Role == api.MessageRoleTool && m.ToolCallID == call.ID {
-				toolOutput = m.Content
+			if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.ToolCallID == call.ID {
+				toolOutput = m.ToolResult.Content
 			}
 		}
 	}
