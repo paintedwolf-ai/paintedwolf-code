@@ -26,6 +26,7 @@ import (
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
@@ -130,15 +131,13 @@ func (r *Runtime) wireRecallTool() error {
 		return fmt.Errorf("recall record views: %w", err)
 	}
 	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
-	recallSvc.SetRecordAuthorizer(func(ctx context.Context, caller recall.Caller, view string) bool {
-		if !turnAuth(ctx, caller, view) {
-			return false
-		}
+	recallSvc.SetRecordAuthorizer(turnAuth)
+	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
 		op, ok := recallSvc.RecordRegistry().OperationForView(view)
 		if !ok || op == "" {
 			return false
 		}
-		return r.evaluateRecallOperationAdmission(ctx, caller, op, nil) == nil
+		return r.isRecallOperationVisible(ctx, caller, op)
 	})
 	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
 		if op == "" {
@@ -150,6 +149,17 @@ func (r *Runtime) wireRecallTool() error {
 		return fmt.Errorf("recall tool: %w", err)
 	}
 	return nil
+}
+
+func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {
+	if r == nil || r.deps.Storage.Sessions == nil || r.deps.Sessions == nil || r.deps.Sessions.Manager == nil || r.deps.Sessions.Manager.Coordinator.Guards == nil {
+		return false
+	}
+	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
+	if err != nil || sess == nil {
+		return false
+	}
+	return toolpolicy.IsOperationVisible(ctx, r.deps.Sessions.Manager.Coordinator.Guards.Policy(), sess, op)
 }
 
 func (r *Runtime) evaluateRecallOperationAdmission(ctx context.Context, caller recall.Caller, op string, params map[string]any) error {

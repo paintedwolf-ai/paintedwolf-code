@@ -261,6 +261,13 @@ func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth Recor
 // DispatchWithGate validates authorization, operation-specific admission gates,
 // and closed parameter schemas before invoking the registered view handler.
 func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, auth RecordAuthorizer, gate RecordOperationGate, req RecordRequest) (*RecordResult, error) {
+	return r.DispatchWithVisibilityAndGate(ctx, caller, auth, nil, gate, req)
+}
+
+// DispatchWithVisibilityAndGate uses auth and optional side-effect-free
+// visibility for help discovery/detail, while consulting auth and gate (which
+// fails closed when nil) for direct execution.
+func (r *RecordRegistry) DispatchWithVisibilityAndGate(ctx context.Context, caller Caller, auth RecordAuthorizer, visibility RecordAuthorizer, gate RecordOperationGate, req RecordRequest) (*RecordResult, error) {
 	view := strings.TrimSpace(req.View)
 	if view == "" {
 		return nil, &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
@@ -273,7 +280,7 @@ func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, au
 		return nil, err
 	}
 	if view == RecordViewHelp {
-		return r.dispatchHelp(ctx, caller, auth, req.Params)
+		return r.dispatchHelp(ctx, caller, auth, visibility, req.Params)
 	}
 
 	r.mu.RLock()
@@ -305,12 +312,22 @@ func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, au
 	return handler(ctx, caller, params)
 }
 
-func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth RecordAuthorizer, params map[string]any) (*RecordResult, error) {
+func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth RecordAuthorizer, visibility RecordAuthorizer, params map[string]any) (*RecordResult, error) {
 	if err := validateParamsAgainstSchema(RecordViewHelp, helpParamsSchemaBytes, params); err != nil {
 		return nil, err
 	}
 	targetView, _ := params["view"].(string)
 	targetView = strings.TrimSpace(targetView)
+
+	visible := func(name string) bool {
+		if auth == nil || !auth(ctx, caller, name) {
+			return false
+		}
+		if visibility != nil && !visibility(ctx, caller, name) {
+			return false
+		}
+		return true
+	}
 
 	if targetView == "" {
 		// Fail closed when no authorizer is configured.
@@ -331,7 +348,7 @@ func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth R
 
 		summaries := make([]HelpViewSummary, 0, len(specs))
 		for _, spec := range specs {
-			if !auth(ctx, caller, spec.Name) {
+			if !visible(spec.Name) {
 				continue
 			}
 			summaries = append(summaries, HelpViewSummary{
@@ -358,7 +375,7 @@ func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth R
 	if !ok {
 		return nil, &ErrRecordInvalid{Field: "record.params.view", View: RecordViewHelp, Reason: fmt.Sprintf("unknown record view %q", targetView)}
 	}
-	if auth == nil || !auth(ctx, caller, targetView) {
+	if !visible(targetView) {
 		return nil, &ErrRecordDenied{View: targetView, Reason: "view is not authorized for this caller"}
 	}
 	canonical := &RecordContinuation{

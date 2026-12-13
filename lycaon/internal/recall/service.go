@@ -32,13 +32,14 @@ const ToolName = "recall"
 
 // Service answers recall requests over the store projection.
 type Service struct {
-	db         db.Handle
-	router     *search.Router
-	dataDir    string
-	records    *RecordRegistry
-	recordAuth RecordAuthorizer
-	recordGate RecordOperationGate
-	recordOnly bool
+	db               db.Handle
+	router           *search.Router
+	dataDir          string
+	records          *RecordRegistry
+	recordAuth       RecordAuthorizer
+	recordVisibility RecordAuthorizer
+	recordGate       RecordOperationGate
+	recordOnly       bool
 }
 
 // NewService builds a store-only recall service. The nil code and symbol
@@ -65,6 +66,12 @@ func (s *Service) RecordRegistry() *RecordRegistry {
 // for record listing, scoped help, and view dispatch.
 func (s *Service) SetRecordAuthorizer(auth RecordAuthorizer) {
 	s.recordAuth = auth
+}
+
+// SetRecordVisibility configures an optional side-effect-free visibility
+// predicate consulted during help listing and scoped help detail.
+func (s *Service) SetRecordVisibility(vis RecordAuthorizer) {
+	s.recordVisibility = vis
 }
 
 // SetRecordOperationGate configures an optional operation-specific admission
@@ -103,7 +110,7 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 				Reason: "record cannot be combined with query, history, window, widen, or limit",
 			}
 		}
-		recRes, err := s.RecordRegistry().DispatchWithGate(ctx, req.Caller, s.recordAuth, s.recordGate, *req.Record)
+		recRes, err := s.RecordRegistry().DispatchWithVisibilityAndGate(ctx, req.Caller, s.recordAuth, s.recordVisibility, s.recordGate, *req.Record)
 		if err != nil {
 			return nil, err
 		}

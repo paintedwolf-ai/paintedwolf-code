@@ -9,9 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -23,16 +26,22 @@ import (
 
 type stubWorkflowDenyRules struct {
 	deniedOp string
+	seenArgs []map[string]any
 }
 
-func (s stubWorkflowDenyRules) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
+func (s *stubWorkflowDenyRules) Evaluate(_ context.Context, eval rules.EvalContext) (*rules.RuleOutcome, error) {
 	if eval.ToolName == s.deniedOp {
-		return &rules.RuleOutcome{Allowed: false, Reason: "workflow gate blocks " + eval.ToolName}, nil
+		s.seenArgs = append(s.seenArgs, eval.Args)
+		return &rules.RuleOutcome{
+			Allowed:    false,
+			RejectCode: "WORKFLOW_GATE_BLOCKED",
+			Message:    "workflow gate blocks " + eval.ToolName,
+		}, nil
 	}
 	return &rules.RuleOutcome{Allowed: true}, nil
 }
 
-func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing.T) {
+func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *testing.T) {
 	dir := t.TempDir()
 	db := testdbfixture.Open(t, "recall_admission.db")
 	sessionID := "coord-adm-1"
@@ -52,8 +61,22 @@ func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing
 		return `{"mode":"overview","entries":[]}`, nil
 	}))
 
-	guards := turnguards.New(sqlStore.Sessions, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	guards.SetRules(stubWorkflowDenyRules{deniedOp: "worker_history"})
+	// Wire a real OAR GuardPipeline observing every BlockPlane.RejectObservation
+	// call so we prove help listing and help detail emit ZERO synthetic
+	// tool.rejected occurrences while ordinary dispatch records exactly one.
+	rejectedEvents := 0
+	pipeline := oar.NewGuardPipeline(oar.NewRuleSet(nil), nil, nil)
+	pipeline.SetRuleSetFor(func(context.Context, string) (*oar.RuleSet, error) {
+		rejectedEvents++
+		return oar.NewRuleSet(nil), nil
+	})
+	toolPolicySvc := policyfacts.New(nil)
+	toolPolicySvc.SetPipeline(pipeline)
+	feedbackSvc := policyfeedback.New()
+
+	ruleSpy := &stubWorkflowDenyRules{deniedOp: "worker_history"}
+	guards := turnguards.New(sqlStore.Sessions, toolPolicySvc, nil, feedbackSvc, nil, nil, nil, nil, nil, nil, nil, nil)
+	guards.SetRules(ruleSpy)
 
 	mgr := &session.Manager{}
 	mgr.Coordinator.Guards = guards
@@ -81,7 +104,8 @@ func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing
 		},
 	}
 
-	// 1. Help listing must show source.history and HIDE workflow-denied worker.history.
+	// 1. Help listing must show source.history, HIDE worker.history, and emit
+	// ZERO synthetic tool.rejected occurrences.
 	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "help"},
 	}, tctx)
@@ -92,8 +116,12 @@ func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing
 	if strings.Contains(helpOut, `"worker.history"`) {
 		t.Fatalf("policy-denied worker.history leaked into help: %s", helpOut)
 	}
+	if rejectedEvents != 0 {
+		t.Fatalf("help listing emitted %d synthetic tool.rejected events, want 0", rejectedEvents)
+	}
 
-	// 2. Scoped help for workflow-denied worker.history must deny.
+	// 2. Scoped help for workflow-denied worker.history must deny with ZERO
+	// synthetic tool.rejected occurrences.
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "help", "params": map[string]any{"view": "worker.history"}},
 	}, tctx)
@@ -101,8 +129,16 @@ func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing
 	if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
 		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED for scoped help, got %v", err)
 	}
+	if rejectedEvents != 0 {
+		t.Fatalf("scoped help emitted %d synthetic tool.rejected events, want 0", rejectedEvents)
+	}
+	if workerCalled != 0 {
+		t.Fatalf("help invoked worker_history %d times", workerCalled)
+	}
 
-	// 3. Direct call to workflow-denied worker.history must deny with ZERO handler invocations.
+	// 3. Ordinary dispatch of workflow-denied worker.history runs EvaluateInvoke
+	// with real params, records the single appropriate rejection, and invokes
+	// ZERO domain handlers.
 	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "scout"}},
 	}, tctx)
@@ -111,6 +147,12 @@ func TestBoardsRecallProductionAdmissionHidesAndBlocksDeniedOperation(t *testing
 	}
 	if workerCalled != 0 {
 		t.Fatalf("unauthorized worker_history handler was invoked %d times", workerCalled)
+	}
+	if rejectedEvents != 1 {
+		t.Fatalf("ordinary dispatch emitted %d tool.rejected events, want 1", rejectedEvents)
+	}
+	if last := ruleSpy.seenArgs[len(ruleSpy.seenArgs)-1]; last == nil || last["worker"] != "scout" {
+		t.Fatalf("dispatch did not pass real params to policy engine: %+v", last)
 	}
 
 	// 4. Authorized source.history succeeds through the real production admission gate.
