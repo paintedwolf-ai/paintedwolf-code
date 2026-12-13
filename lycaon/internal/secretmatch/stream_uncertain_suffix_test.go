@@ -52,9 +52,11 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("nonmatching suffix UncertainSuffixBytes = %d, want 0", resNonMatch.UncertainSuffixBytes)
 	}
 
-	// Tight DetectorWork limit fails closed with *StreamLimitError when TrackUncertainSuffix is enabled.
+	// Tight DetectorWork limit (above catalog scan ~16.4K but below KMP suffix
+	// work ~32.8K) fails closed with *StreamLimitError when TrackUncertainSuffix
+	// is enabled, while unrelated callers (TrackUncertainSuffix=false) succeed.
 	tight := bounds
-	tight.DetectorWork = 100
+	tight.DetectorWork = 20000
 	out.Reset()
 	_, err = matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", trackPolicy, tight, nil, nil, nil)
 	var limErr *StreamLimitError
