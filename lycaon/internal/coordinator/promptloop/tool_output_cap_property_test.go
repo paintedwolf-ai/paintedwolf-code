@@ -150,8 +150,6 @@ func spillHolds(hostDir, content string) bool {
 	return found
 }
 
-// TestFitToolOutputProvenanceFramingBoundaries verifies that externally-authored
-// tool outputs strictly fit within maxBytes after datamark.Frame wrapping across
 func assertValidClosedDatamarkFrame(t *testing.T, framed string) {
 	t.Helper()
 	if !datamark.Framed(framed) {
