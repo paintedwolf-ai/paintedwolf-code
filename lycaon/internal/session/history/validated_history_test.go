@@ -1335,83 +1335,137 @@ func TestAllResultsTailUnreachableOpenerOmitsOrphansAndPreservesIntent(t *testin
 	svc, st := newCompactionManager(t, cfg)
 	reader := st.Compaction.(store.HistorySnapshotReader)
 
-	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
+	assertOrphansOmittedAndIntentPreserved := func(t *testing.T, sess *api.Session, intentID, intentBody string, snapshotCap int) {
+		t.Helper()
+		snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, snapshotCap)
+		testutil.FailErr(t, "read all-results tail snapshot", err)
+		if len(snap.Canonical) != 0 {
+			t.Fatalf("expected all orphaned leading tool results omitted (len=0), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[0])
+		}
+		if !snap.Truncated {
+			t.Fatal("expected Truncated=true when orphaned tail was omitted")
+		}
+		if snap.CurrentIntentRow == nil || snap.CurrentIntentRow.ID != intentID {
+			t.Fatalf("expected CurrentIntentRow %s preserved in snapshot, got %+v", intentID, snap.CurrentIntentRow)
+		}
 
-	// Seed a user intent opener followed by a tail that exceeds MaxCompactionRows
-	// of tool results (or an all-results tail whose opener cannot be reached within
-	// the bounded scan): here we place the user intent at ord 1, then enough
-	// orphaned tool results that ReadHistorySnapshot(maxRows=4) sees ONLY tool
-	// results AND cannot reach any assistant opener.
-	// Note: ord 1 is Role=user (not Role=tool), so to hit drop==len(canonical)
-	// with unreachable opener, seed >MaxCompactionRows tool results OR test an
-	// all-results session with a recorded CurrentIntentRow.
-	// First verify ReadHistorySnapshot drops ALL orphaned tool results when
-	// every row in the bounded tail is a tool result with no assistant opener.
-	orphans := make([]api.Message, 0, messageview.MaxCompactionRows+6)
-	orphans = append(orphans, api.Message{
-		ID:      "all-res-intent",
-		Role:    api.MessageRoleUser,
-		Origin:  api.MessageOriginUser,
-		Content: "must preserve current intent",
-	})
-	for i := 1; i <= messageview.MaxCompactionRows+5; i++ {
-		orphans = append(orphans, api.Message{
-			ID:      fmt.Sprintf("all-res-tool-%d", i),
-			Role:    api.MessageRoleTool,
-			Content: fmt.Sprintf("orphan tool output %d", i),
-			ToolResult: &api.ToolResult{
-				Tool:       "read",
-				ToolCallID: fmt.Sprintf("missing-call-%d", i),
-				Content:    fmt.Sprintf("orphan tool output %d", i),
-			},
+		proj, err := svc.Project(ctx, sess)
+		testutil.FailErr(t, "project all-results tail", err)
+		var sawIntent bool
+		for _, m := range proj {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("projected history leaked orphaned tool result: %+v", m)
+			}
+			if m.ID == intentID && m.Content == intentBody {
+				sawIntent = true
+			}
+		}
+		if !sawIntent {
+			t.Fatalf("expected projected history to preserve current user intent %s, got %+v", intentID, proj)
+		}
+
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "all-res-" + intentID},
+		}, nil, nil)
+		testutil.FailErr(t, "fit all-results tail", err)
+		for _, m := range fitted.Messages {
+			if m.Role == api.MessageRoleTool {
+				t.Fatalf("serialized request leaked orphaned tool result: %+v", m)
+			}
+		}
+	}
+
+	t.Run("reachable wrong-opener user row before orphan tool results drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		rows := make([]api.Message, 0, UncompactedLimit+12)
+		rows = append(rows, api.Message{
+			ID:      "wrong-opener-intent",
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "reachable user opener",
 		})
-	}
-	appendAndReload(t, st, sess.ID, orphans...)
-
-	// Snapshot with maxRows=8: all 8 tail rows are tool results and the scan of
-	// MaxCompactionRows cannot reach ord 1 -> drop == len(canonical) -> empty
-	// canonical slice + Truncated=true + CurrentIntentRow preserved!
-	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 8)
-	testutil.FailErr(t, "read all-results tail snapshot", err)
-	if len(snap.Canonical) != 0 {
-		t.Fatalf("expected all orphaned leading tool results omitted (len=0), got len=%d first=%+v", len(snap.Canonical), snap.Canonical[0])
-	}
-	if !snap.Truncated {
-		t.Fatal("expected Truncated=true when orphaned tail was omitted")
-	}
-	if snap.CurrentIntentRow == nil || snap.CurrentIntentRow.ID != "all-res-intent" {
-		t.Fatalf("expected CurrentIntentRow all-res-intent preserved in snapshot, got %+v", snap.CurrentIntentRow)
-	}
-
-	// Project through Service.Project and Service.FitRequest: current user intent
-	// MUST be preserved with ZERO orphaned tool results!
-	proj, err := svc.Project(ctx, sess)
-	testutil.FailErr(t, "project all-results tail", err)
-	var sawIntent bool
-	for _, m := range proj {
-		if m.Role == api.MessageRoleTool {
-			t.Fatalf("projected history leaked orphaned tool result: %+v", m)
+		for i := 1; i <= UncompactedLimit+10; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("wrong-opener-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("orphan tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:       "read",
+					ToolCallID: fmt.Sprintf("missing-call-%d", i),
+					Content:    fmt.Sprintf("orphan tool output %d", i),
+				},
+			})
 		}
-		if m.ID == "all-res-intent" && m.Content == "must preserve current intent" {
-			sawIntent = true
-		}
-	}
-	if !sawIntent {
-		t.Fatalf("expected projected history to preserve current user intent, got %+v", proj)
-	}
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "wrong-opener-intent", "reachable user opener", 8)
+	})
 
-	reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
-	reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
-	fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
-		Model:      "claude-sonnet",
-		Messages:   reqMsgs,
-		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "all-res-1"},
-	}, nil, nil)
-	testutil.FailErr(t, "fit all-results tail", err)
-	for _, m := range fitted.Messages {
-		if m.Role == api.MessageRoleTool {
-			t.Fatalf("serialized request leaked orphaned tool result: %+v", m)
+	t.Run("actually unreachable opener beyond MaxCompactionRows preceding tool rows drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		// Place >= MaxCompactionRows preceding tool rows outside BOTH the 8-row cap
+		// and Service.Project's UncompactedLimit (256-row) cap.
+		totalTools := messageview.MaxCompactionRows + UncompactedLimit + 16
+		rows := make([]api.Message, 0, totalTools+1)
+		rows = append(rows, api.Message{
+			ID:      "unreachable-intent",
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "must preserve current intent across unreachable gap",
+		})
+		for i := 1; i <= totalTools; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("unreachable-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("orphan tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:       "read",
+					ToolCallID: fmt.Sprintf("missing-call-%d", i),
+					Content:    fmt.Sprintf("orphan tool output %d", i),
+				},
+			})
 		}
-	}
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "unreachable-intent", "must preserve current intent across unreachable gap", 8)
+	})
+
+	t.Run("reachable assistant opener with wrong ToolCallID drops orphans and preserves intent", func(t *testing.T) {
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		rows := make([]api.Message, 0, UncompactedLimit+12)
+		rows = append(rows,
+			api.Message{
+				ID:      "wrong-id-intent",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "intent before mismatched assistant call",
+			},
+			api.Message{
+				ID:        "wrong-id-assistant",
+				Role:      api.MessageRoleAssistant,
+				Content:   "calling a different tool",
+				ToolCalls: []api.ToolCall{{ID: "unrelated-call-id", Name: "read"}},
+			},
+		)
+		for i := 1; i <= UncompactedLimit+10; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("wrong-id-tool-%d", i),
+				Role:    api.MessageRoleTool,
+				Content: fmt.Sprintf("mismatched tool output %d", i),
+				ToolResult: &api.ToolResult{
+					Tool:               "read",
+					ToolCallID:         fmt.Sprintf("mismatched-call-%d", i),
+					AssistantMessageID: "wrong-id-assistant",
+					Content:            fmt.Sprintf("mismatched tool output %d", i),
+				},
+			})
+		}
+		appendAndReload(t, st, sess.ID, rows...)
+		assertOrphansOmittedAndIntentPreserved(t, sess, "wrong-id-intent", "intent before mismatched assistant call", 8)
+	})
 }
