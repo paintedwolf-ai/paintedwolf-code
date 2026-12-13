@@ -13,6 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -20,16 +24,38 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-// recallAuthorityScriptMock drives a real coordinator or worker prompt loop,
-// recording the exact offered tool schemas from production turn assembly and
-// every tool result returned through the real executor and operation gate.
+type capturedToolOutcome struct {
+	IsError bool
+	Content string
+	Code    string
+}
+
 type recallAuthorityScriptMock struct {
 	mu           sync.Mutex
 	workerOnly   bool
 	script       []api.ToolCall
 	next         int
 	offeredTools []tools.ToolMeta
-	results      map[string]string
+	outcomes     map[string]capturedToolOutcome
+}
+
+func parseRejectionCode(content string) string {
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if rest, ok := strings.CutPrefix(line, "Code:"); ok {
+			return strings.TrimSpace(rest)
+		}
+		if rest, ok := strings.CutPrefix(line, "Rejected:"); ok {
+			return strings.TrimSpace(rest)
+		}
+		if strings.HasPrefix(line, ">>>") {
+			fields := strings.Fields(strings.TrimPrefix(line, ">>>"))
+			if len(fields) > 0 {
+				return strings.TrimRight(fields[0], ":")
+			}
+		}
+	}
+	return ""
 }
 
 func (m *recallAuthorityScriptMock) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
@@ -43,7 +69,11 @@ func (m *recallAuthorityScriptMock) Complete(_ context.Context, req modelcall.Co
 	}
 	for _, msg := range req.Messages {
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
-			m.results[msg.ToolResult.ToolCallID] = msg.ToolResult.Content
+			m.outcomes[msg.ToolResult.ToolCallID] = capturedToolOutcome{
+				IsError: msg.ToolResult.IsError,
+				Content: msg.ToolResult.Content,
+				Code:    parseRejectionCode(msg.ToolResult.Content),
+			}
 		}
 	}
 	if m.next >= len(m.script) {
@@ -78,6 +108,36 @@ func writeProfileOverridePack(t *testing.T, id string, profiles map[string]strin
 	return packDir
 }
 
+func seedCompleteScanWithFinding(t *testing.T, h *wiring.Harness, sess *api.Session, dir string) string {
+	t.Helper()
+	ctx := context.Background()
+	testutil.FailErr(t, "seed main.go", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
+	scanStore := scan.NewSQLStore(h.DB)
+	coord := scantest.Coordinator(t, scanStore, nil)
+	enqueued, err := coord.Enqueue(ctx, scan.EnqueueRequest{
+		ProjectDir: dir,
+		SessionID:  sess.ID,
+		ScannerID:  "mock-sast",
+		Categories: []api.ScanCategory{api.ScanCategorySAST},
+		Trigger:    api.ScanTriggerManual,
+	})
+	testutil.FailErr(t, "enqueue scan", err)
+	claimed, err := scanStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim scan", err)
+	finding := findingstest.Finding("rule-authz", api.FindingLevelHigh, "seeded finding", "main.go", 1)
+	won, err := scanStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+		FindingsCount: 1,
+		Findings:      []api.SecurityFinding{finding},
+		ScannedPaths:  []string{"main.go"},
+		Categories:    claimed.Categories,
+	})
+	testutil.FailErr(t, "complete scan", err)
+	if !won {
+		t.Fatal("scan claim lost")
+	}
+	return enqueued.ID
+}
+
 func findOfferedTool(metas []tools.ToolMeta, name string) (tools.ToolMeta, bool) {
 	for _, m := range metas {
 		if m.Name == name {
@@ -87,11 +147,14 @@ func findOfferedTool(metas []tools.ToolMeta, name string) (tools.ToolMeta, bool)
 	return tools.ToolMeta{}, false
 }
 
-func assertRecallScanListSucceeded(t *testing.T, results map[string]string, callID string) {
+func assertRecallRecordSucceeded(t *testing.T, outcomes map[string]capturedToolOutcome, callID, wantView, wantContains string) {
 	t.Helper()
-	raw, ok := results[callID]
+	out, ok := outcomes[callID]
 	if !ok {
-		t.Fatalf("missing result for %s in %v", callID, results)
+		t.Fatalf("missing outcome for %s in %v", callID, outcomes)
+	}
+	if out.IsError {
+		t.Fatalf("%s: unexpected error outcome (code=%q): %q", callID, out.Code, out.Content)
 	}
 	var payload struct {
 		Record *struct {
@@ -99,34 +162,31 @@ func assertRecallScanListSucceeded(t *testing.T, results map[string]string, call
 			Data json.RawMessage `json:"data"`
 		} `json:"record"`
 	}
-	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.Record == nil || payload.Record.View != "scan.list" {
-		t.Fatalf("%s: expected successful scan.list record envelope, got %q (err=%v)", callID, raw, err)
+	if err := json.Unmarshal([]byte(out.Content), &payload); err != nil || payload.Record == nil || payload.Record.View != wantView {
+		t.Fatalf("%s: expected successful %q record envelope, got %q (err=%v)", callID, wantView, out.Content, err)
+	}
+	if wantContains != "" && !strings.Contains(string(payload.Record.Data), wantContains) {
+		t.Fatalf("%s: %q data missing %q: %s", callID, wantView, wantContains, string(payload.Record.Data))
 	}
 }
 
-func assertRecallCallDenied(t *testing.T, results map[string]string, callID string) {
+func assertRecallDeniedWithCode(t *testing.T, outcomes map[string]capturedToolOutcome, callID string, allowedCodes ...string) {
 	t.Helper()
-	raw, ok := results[callID]
+	out, ok := outcomes[callID]
 	if !ok {
-		t.Fatalf("missing result for %s in %v", callID, results)
+		t.Fatalf("missing outcome for %s in %v", callID, outcomes)
 	}
-	var payload struct {
-		Record *struct {
-			View string `json:"view"`
-		} `json:"record"`
-		Hits []any `json:"hits"`
+	if !out.IsError {
+		t.Fatalf("%s: expected error outcome, got non-error payload %q", callID, out.Content)
 	}
-	if err := json.Unmarshal([]byte(raw), &payload); err == nil && (payload.Record != nil || payload.Hits != nil) {
-		t.Fatalf("%s: expected denial, got valid recall payload: %q", callID, raw)
-	}
-	if !strings.Contains(raw, "Rejected:") && !strings.Contains(raw, "Code:") && !strings.Contains(raw, ">>>") && !strings.Contains(strings.ToLower(raw), "denied") && !strings.Contains(strings.ToLower(raw), "not permitted") && !strings.Contains(strings.ToLower(raw), "not offered") {
-		t.Fatalf("%s: expected rejection/denial message, got %q", callID, raw)
+	if out.Code == "" || !slices.Contains(allowedCodes, out.Code) {
+		t.Fatalf("%s: denial code = %q, want one of %v (content=%q)", callID, out.Code, allowedCodes, out.Content)
 	}
 }
 
-func runProductionCoordinatorRecallScript(t *testing.T, packDir string, script ...api.ToolCall) ([]tools.ToolMeta, map[string]string) {
+func runProductionCoordinatorScanScript(t *testing.T, packDir string, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]capturedToolOutcome, string) {
 	t.Helper()
-	mock := &recallAuthorityScriptMock{script: script, results: map[string]string{}}
+	mock := &recallAuthorityScriptMock{outcomes: map[string]capturedToolOutcome{}}
 	opts := []wiring.Option{wiring.WithLLMClient(mock)}
 	if packDir != "" {
 		opts = append(opts, wiring.WithInstalledPack(packDir))
@@ -136,17 +196,19 @@ func runProductionCoordinatorRecallScript(t *testing.T, packDir string, script .
 	dir := t.TempDir()
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create coordinator session", err)
+	scanID := seedCompleteScanWithFinding(t, h, sess, dir)
+	mock.script = buildCalls(scanID)
 	if _, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Check scan status."); err != nil {
 		testutil.FailErr(t, "Submissions.Prompt", err)
 	}
 	mock.mu.Lock()
 	defer mock.mu.Unlock()
-	return mock.offeredTools, mock.results
+	return mock.offeredTools, mock.outcomes, scanID
 }
 
-func runProductionWorkerRecallScript(t *testing.T, packDir string, script ...api.ToolCall) ([]tools.ToolMeta, map[string]string) {
+func runProductionWorkerScanScript(t *testing.T, packDir string, buildCalls func(scanID string) []api.ToolCall) ([]tools.ToolMeta, map[string]capturedToolOutcome, string) {
 	t.Helper()
-	mock := &recallAuthorityScriptMock{workerOnly: true, script: script, results: map[string]string{}}
+	mock := &recallAuthorityScriptMock{workerOnly: true, outcomes: map[string]capturedToolOutcome{}}
 	opts := []wiring.Option{wiring.WithLLMClient(mock)}
 	if packDir != "" {
 		opts = append(opts, wiring.WithInstalledPack(packDir))
@@ -156,6 +218,8 @@ func runProductionWorkerRecallScript(t *testing.T, packDir string, script ...api
 	dir := t.TempDir()
 	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
 	testutil.FailErr(t, "create parent session", err)
+	scanID := seedCompleteScanWithFinding(t, h, parent, dir)
+	mock.script = buildCalls(scanID)
 	task := api.WorkerTask{
 		ParentSessionID: parent.ID,
 		Prompt:          "Check scan status.",
@@ -176,34 +240,83 @@ func runProductionWorkerRecallScript(t *testing.T, packDir string, script ...api
 	testutil.FailErr(t, "worker Execute", err)
 	mock.mu.Lock()
 	defer mock.mu.Unlock()
-	return mock.offeredTools, mock.results
+	return mock.offeredTools, mock.outcomes, scanID
 }
 
-// TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority closes
-// decision 198 end-to-end through real wiring.BuildForTest turn assembly, real
-// Executor.Invoke policy evaluation, and the real app/boards/grounding.go
-// operation gate (no custom gate, no manual turn construction).
+func scanSummaryCall(id, scanID string) api.ToolCall {
+	return api.ToolCall{
+		ID:   id,
+		Name: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{scanID}}}},
+	}
+}
+
+func scanFindingsCall(id, scanID string) api.ToolCall {
+	return api.ToolCall{
+		ID:   id,
+		Name: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{scanID}}}},
+	}
+}
+
+func assertRecordOnlySchemaAgreement(t *testing.T, meta tools.ToolMeta, wantViews []string) {
+	t.Helper()
+	if !slices.Equal(meta.RecallViews, wantViews) {
+		t.Fatalf("RecallViews = %v, want %v", meta.RecallViews, wantViews)
+	}
+	props, _ := meta.ArgsSchema["properties"].(map[string]any)
+	if _, hasRecord := props["record"]; !hasRecord {
+		t.Fatalf("record-only schema missing record property: %+v", props)
+	}
+	for _, forbidden := range []string{"query", "history", "window", "widen", "limit"} {
+		if _, exists := props[forbidden]; exists {
+			t.Fatalf("record-only schema must omit %q, got %+v", forbidden, props)
+		}
+	}
+}
+
+func assertFullRecallSchemaAgreement(t *testing.T, meta tools.ToolMeta) {
+	t.Helper()
+	props, _ := meta.ArgsSchema["properties"].(map[string]any)
+	for _, required := range []string{"record", "query", "history"} {
+		if _, exists := props[required]; !exists {
+			t.Fatalf("full recall schema missing %q: %+v", required, props)
+		}
+	}
+}
+
 func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *testing.T) {
-	scanListCall := api.ToolCall{
-		ID:   "call-scan-list",
-		Name: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "scan.list"}},
-	}
-	scanFindingsCall := api.ToolCall{
-		ID:   "call-scan-findings",
-		Name: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}}},
-	}
 	genericQueryCall := api.ToolCall{
 		ID:   "call-generic-query",
 		Name: "recall",
-		Args: map[string]any{"query": "scan-1"},
+		Args: map[string]any{"query": "rule-authz"},
 	}
 	historyCall := api.ToolCall{
 		ID:   "call-history",
 		Name: "recall",
-		Args: map[string]any{"history": map[string]any{"search": "scan"}},
+		Args: map[string]any{"history": map[string]any{"search": "rule-authz"}},
 	}
+
+	// Authorized baseline proves the seeded scan and finding are readable through
+	// both scan.summary and scan.findings before applying denial controls.
+	t.Run("authorized_baseline_valid_target", func(t *testing.T) {
+		offered, outcomes, scanID := runProductionCoordinatorScanScript(t, "", func(scanID string) []api.ToolCall {
+			return []api.ToolCall{
+				scanSummaryCall("call-summary", scanID),
+				scanFindingsCall("call-findings", scanID),
+			}
+		})
+		meta, ok := findOfferedTool(offered, "recall")
+		if !ok {
+			t.Fatalf("expected recall offered, got %v", wiring.SortedToolNamesFromMeta(offered))
+		}
+		assertFullRecallSchemaAgreement(t, meta)
+		if !slices.Contains(meta.RecallViews, "scan.summary") || !slices.Contains(meta.RecallViews, "scan.findings") {
+			t.Fatalf("expected scan.summary and scan.findings in RecallViews, got %v", meta.RecallViews)
+		}
+		assertRecallRecordSucceeded(t, outcomes, "call-summary", "scan.summary", scanID)
+		assertRecallRecordSucceeded(t, outcomes, "call-findings", "scan.findings", "rule-authz")
+	})
 
 	t.Run("partial_scan_exclusion_coordinator_and_worker", func(t *testing.T) {
 		packDir := writeProfileOverridePack(t, "partial-scan-deny", map[string]string{
@@ -212,25 +325,31 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		})
 		for _, tc := range []struct {
 			name string
-			run  func(*testing.T, string, ...api.ToolCall) ([]tools.ToolMeta, map[string]string)
+			run  func(*testing.T, string, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]capturedToolOutcome, string)
 		}{
-			{"coordinator", runProductionCoordinatorRecallScript},
-			{"worker", runProductionWorkerRecallScript},
+			{"coordinator", runProductionCoordinatorScanScript},
+			{"worker", runProductionWorkerScanScript},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				offered, results := tc.run(t, packDir, scanListCall, scanFindingsCall)
+				offered, outcomes, scanID := tc.run(t, packDir, func(scanID string) []api.ToolCall {
+					return []api.ToolCall{
+						scanSummaryCall("call-summary", scanID),
+						scanFindingsCall("call-findings", scanID),
+					}
+				})
 				meta, ok := findOfferedTool(offered, "recall")
 				if !ok {
-					t.Fatalf("expected recall offered, got %+v", wiring.SortedToolNamesFromMeta(offered))
+					t.Fatalf("expected recall offered, got %v", wiring.SortedToolNamesFromMeta(offered))
 				}
+				assertFullRecallSchemaAgreement(t, meta)
 				if slices.Contains(meta.RecallViews, "scan.findings") {
 					t.Fatalf("denied scan.findings leaked into offered RecallViews: %v", meta.RecallViews)
 				}
-				if !slices.Contains(meta.RecallViews, "scan.list") {
-					t.Fatalf("expected scan.list in offered RecallViews: %v", meta.RecallViews)
+				if !slices.Contains(meta.RecallViews, "scan.summary") {
+					t.Fatalf("expected scan.summary in offered RecallViews: %v", meta.RecallViews)
 				}
-				assertRecallScanListSucceeded(t, results, scanListCall.ID)
-				assertRecallCallDenied(t, results, scanFindingsCall.ID)
+				assertRecallRecordSucceeded(t, outcomes, "call-summary", "scan.summary", scanID)
+				assertRecallDeniedWithCode(t, outcomes, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 			})
 		}
 	})
@@ -242,17 +361,19 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		})
 		for _, tc := range []struct {
 			name string
-			run  func(*testing.T, string, ...api.ToolCall) ([]tools.ToolMeta, map[string]string)
+			run  func(*testing.T, string, func(string) []api.ToolCall) ([]tools.ToolMeta, map[string]capturedToolOutcome, string)
 		}{
-			{"coordinator", runProductionCoordinatorRecallScript},
-			{"worker", runProductionWorkerRecallScript},
+			{"coordinator", runProductionCoordinatorScanScript},
+			{"worker", runProductionWorkerScanScript},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				offered, results := tc.run(t, packDir, scanListCall)
+				offered, outcomes, _ := tc.run(t, packDir, func(scanID string) []api.ToolCall {
+					return []api.ToolCall{scanSummaryCall("call-summary", scanID)}
+				})
 				if _, ok := findOfferedTool(offered, "recall"); ok {
-					t.Fatalf("expected recall omitted when denied by profile/workflow, got %v", wiring.SortedToolNamesFromMeta(offered))
+					t.Fatalf("expected recall omitted when excluded, got %v", wiring.SortedToolNamesFromMeta(offered))
 				}
-				assertRecallCallDenied(t, results, scanListCall.ID)
+				assertRecallDeniedWithCode(t, outcomes, "call-summary", "TOOL_NOT_OFFERED", "TOOL_PROFILE_DENIED")
 			})
 		}
 	})
@@ -264,36 +385,48 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		}{
 			{
 				name:        "legacy_operation_grant",
-				profileYAML: "id: coordinator\ndescription: legacy scan_list only\ntools:\n  scan_list: sticky\n",
+				profileYAML: "id: coordinator\ndescription: legacy scan_summary only\ntools:\n  scan_summary: sticky\n",
 			},
 			{
 				name:        "view_only_without_recall",
-				profileYAML: "id: coordinator\ndescription: view-only scan.list\ntools: {}\nrecall_views: [scan.list]\n",
+				profileYAML: "id: coordinator\ndescription: view-only scan.summary\ntools: {}\nrecall_views: [scan.summary]\n",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				packDir := writeProfileOverridePack(t, "legacy-"+tc.name, map[string]string{
 					"coordinator": tc.profileYAML,
 				})
-				offered, results := runProductionCoordinatorRecallScript(t, packDir, scanListCall, genericQueryCall, historyCall, scanFindingsCall)
+				offered, outcomes, scanID := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
+					return []api.ToolCall{
+						scanSummaryCall("call-summary", scanID),
+						genericQueryCall,
+						historyCall,
+						scanFindingsCall("call-findings", scanID),
+					}
+				})
 				meta, ok := findOfferedTool(offered, "recall")
 				if !ok {
 					t.Fatalf("expected record-only recall offered, got %v", wiring.SortedToolNamesFromMeta(offered))
 				}
-				if !slices.Equal(meta.RecallViews, []string{"scan.list"}) {
-					t.Fatalf("RecallViews = %v, want [scan.list]", meta.RecallViews)
-				}
-				props, _ := meta.ArgsSchema["properties"].(map[string]any)
-				for _, forbidden := range []string{"query", "history", "window", "widen", "limit"} {
-					if _, exists := props[forbidden]; exists {
-						t.Fatalf("record-only schema must omit %q, got %+v", forbidden, props)
-					}
-				}
-				assertRecallScanListSucceeded(t, results, scanListCall.ID)
-				assertRecallCallDenied(t, results, genericQueryCall.ID)
-				assertRecallCallDenied(t, results, historyCall.ID)
-				assertRecallCallDenied(t, results, scanFindingsCall.ID)
+				assertRecordOnlySchemaAgreement(t, meta, []string{"scan.summary"})
+				assertRecallRecordSucceeded(t, outcomes, "call-summary", "scan.summary", scanID)
+				assertRecallDeniedWithCode(t, outcomes, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "INVALID_TOOL_ARGS")
+				assertRecallDeniedWithCode(t, outcomes, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "INVALID_TOOL_ARGS")
+				assertRecallDeniedWithCode(t, outcomes, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 			})
 		}
+	})
+
+	t.Run("record_only_last_view_removed_omits_recall", func(t *testing.T) {
+		packDir := writeProfileOverridePack(t, "record-only-last-view-denied", map[string]string{
+			"coordinator": "id: coordinator\ndescription: record-only profile with its last view denied\ntools: {}\nrecall_views: [scan.summary]\ndeny_tools:\n  - scan_summary\n",
+		})
+		offered, outcomes, _ := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
+			return []api.ToolCall{scanSummaryCall("call-summary", scanID)}
+		})
+		if _, ok := findOfferedTool(offered, "recall"); ok {
+			t.Fatalf("expected recall omitted when last record-only view is denied, got %v", wiring.SortedToolNamesFromMeta(offered))
+		}
+		assertRecallDeniedWithCode(t, outcomes, "call-summary", "TOOL_NOT_OFFERED", "TOOL_PROFILE_DENIED")
 	})
 }
