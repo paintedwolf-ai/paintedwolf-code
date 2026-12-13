@@ -57,11 +57,13 @@ func (m *Service) observeSourceNavigation(
 	if !ok {
 		return sourcenav.PendingNote{}, false
 	}
-	gc.Source.SourceNavPolicy = pending.Note.Policy
-	gc.Source.SourceNavVariant = pending.Note.Variant
-	gc.Source.SourceNavSummary = pending.Note.Summary
-	gc.Source.SourceNavPath = pending.Note.Path
-	gc.Source.SourceNavPointer = pending.Note.Pointer
+	if pending.HasNote() {
+		gc.Source.SourceNavPolicy = pending.Note.Policy
+		gc.Source.SourceNavVariant = pending.Note.Variant
+		gc.Source.SourceNavSummary = pending.Note.Summary
+		gc.Source.SourceNavPath = pending.Note.Path
+		gc.Source.SourceNavPointer = pending.Note.Pointer
+	}
 	return pending, true
 }
 
@@ -69,8 +71,11 @@ func (m *Service) settleSourceNavigation(pending sourcenav.PendingNote, delivere
 	if m == nil || m.sourceNav == nil {
 		return
 	}
-	delivered := deliveredFacts.HasCode(pending.Note.Policy) && deliveredFacts.RenderedCode(pending.Note.Policy)
-	m.sourceNav.Settle(pending, delivered)
+	linesDelivered := !deliveredFacts.ContentReplaced && deliveredFacts.Succeeded()
+	noteDelivered := linesDelivered && pending.HasNote() &&
+		deliveredFacts.HasCode(pending.Note.Policy) &&
+		deliveredFacts.RenderedCode(pending.Note.Policy)
+	m.sourceNav.Settle(pending, linesDelivered, noteDelivered)
 }
 
 func (m *Service) disabledSourceNavPolicies() map[string]bool {

@@ -47,8 +47,8 @@ func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateIn
 	if !ok {
 		return sourcenav.Note{}, false
 	}
-	svc.Settle(p, true)
-	return p.Note, true
+	svc.Settle(p, true, p.HasNote())
+	return p.Note, p.HasNote()
 }
 
 func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
@@ -189,15 +189,15 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 		t.Fatal("expected first candidate")
 	}
 	// Simulate OAR suppression (e.g. higher-priority warning or render failure).
-	svc.Settle(p1, false)
+	svc.Settle(p1, true, false)
 
 	// Next eligible delivery in the same turn must still be available.
 	in.Observation.InvocationID = "inv-b"
 	p2, ok2 := svc.Prepare(t.Context(), in)
-	if !ok2 || p2.Note.Policy != sourcenav.PolicyReadContext {
+	if !ok2 || !p2.HasNote() || p2.Note.Policy != sourcenav.PolicyReadContext {
 		t.Fatalf("suppressed candidate must not block next eligible delivery, got ok=%v note=%+v", ok2, p2.Note)
 	}
-	svc.Settle(p2, true)
+	svc.Settle(p2, true, true)
 }
 
 func TestReadContextMarkdownSectionExtent(t *testing.T) {
@@ -476,8 +476,10 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	go func() {
 		defer wg.Done()
 		if p, ok := svc.Prepare(t.Context(), in); ok {
-			winners.Add(1)
-			svc.Settle(p, true)
+			if p.HasNote() {
+				winners.Add(1)
+			}
+			svc.Settle(p, true, p.HasNote())
 		}
 	}()
 	<-started
@@ -486,8 +488,10 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	go func() {
 		defer wg.Done()
 		if p, ok := svc.Prepare(t.Context(), in); ok {
-			winners.Add(1)
-			svc.Settle(p, true)
+			if p.HasNote() {
+				winners.Add(1)
+			}
+			svc.Settle(p, true, p.HasNote())
 		}
 		close(release)
 	}()
@@ -495,5 +499,144 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 
 	if winners.Load() != 1 {
 		t.Fatalf("parallel first-area claims must yield exactly 1 winner, got %d", winners.Load())
+	}
+}
+
+func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
+	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
+	svc := sourcenav.NewService(nil, nil, nil)
+
+	// 1. Prepare turn A (read + area), do not settle yet.
+	readA := sourcenav.EvaluateInput{
+		SessionID: "s-late",
+		TurnID:    "turn-A",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			InvocationID: "inv-A",
+			Reads: []sourcenav.ReadWindow{{
+				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
+				FirstLine: 4, LastLine: 5, SourceBytes: []byte(goSrc),
+			}},
+		},
+	}
+	pendA, okA := svc.Prepare(t.Context(), readA)
+	if !okA || !pendA.HasNote() {
+		t.Fatalf("expected pending note for turn A, got ok=%v note=%+v", okA, pendA.Note)
+	}
+
+	// Also prepare an area note in turn A (session-wide claim).
+	areaA := sourcenav.EvaluateInput{
+		SessionID: "s-late",
+		TurnID:    "turn-A",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			InvocationID: "inv-A-area",
+			AreaReads: []sourcenav.AreaRead{{
+				RootID: "r1", ViewID: "v1", Dir: "internal/keep",
+				ObservedLines: 10, DirectFiles: 3,
+			}},
+		},
+	}
+	pendAreaA, okAreaA := svc.Prepare(t.Context(), areaA)
+	if !okAreaA || !pendAreaA.HasNote() {
+		t.Fatalf("expected pending area note for turn A, got ok=%v", okAreaA)
+	}
+
+	// 2. Prepare and settle turn B in the same session.
+	readB := readA
+	readB.TurnID = "turn-B"
+	readB.Observation.InvocationID = "inv-B1"
+	pendB, okB := svc.Prepare(t.Context(), readB)
+	if !okB || !pendB.HasNote() {
+		t.Fatalf("expected pending note for turn B, got ok=%v", okB)
+	}
+	svc.Settle(pendB, true, true)
+
+	// 3. Late settle turn A's read and area AFTER turn B is active.
+	svc.Settle(pendA, true, true)
+	svc.Settle(pendAreaA, true, true)
+
+	// Turn B's read claim MUST still be intact (not evicted by turn A's late settlement).
+	readB2 := readB
+	readB2.Observation.InvocationID = "inv-B2"
+	if dupB, dupOK := evalAndCommit(t, svc, readB2); dupOK {
+		t.Fatalf("turn B read claim was evicted by turn A late settlement: got %+v", dupB)
+	}
+
+	// Session-wide area claim from turn A MUST be preserved in turn B (same session epoch).
+	areaB := areaA
+	areaB.TurnID = "turn-B"
+	areaB.Observation.InvocationID = "inv-B-area"
+	if dupArea, dupOK := evalAndCommit(t, svc, areaB); dupOK {
+		t.Fatalf("session-wide area claim from turn A must remain claimed in turn B: got %+v", dupArea)
+	}
+
+	// 4. Pending settlement after ClearSession MUST NOT repopulate closed session state.
+	readC := readB
+	readC.TurnID = "turn-C"
+	readC.Observation.InvocationID = "inv-C"
+	pendC, okC := svc.Prepare(t.Context(), readC)
+	if !okC || !pendC.HasNote() {
+		t.Fatalf("expected pending note for turn C, got ok=%v", okC)
+	}
+	svc.ClearSession("s-late")
+	svc.Settle(pendC, true, true)
+
+	// Reopening the same session ID and turn C must NOT see stale state from pendC.
+	if fresh, ok := evalAndCommit(t, svc, readC); !ok || fresh.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("late settle after ClearSession repopulated closed read state: ok=%v note=%+v", ok, fresh)
+	}
+	if freshArea, ok := evalAndCommit(t, svc, areaA); !ok || freshArea.Policy != sourcenav.PolicyAreaContext {
+		t.Fatalf("ClearSession must allow fresh area claim: ok=%v note=%+v", ok, freshArea)
+	}
+}
+
+func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
+	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
+	svc := sourcenav.NewService(nil, nil, nil)
+
+	firstHalf := sourcenav.EvaluateInput{
+		SessionID: "s-dist",
+		TurnID:    "turn-1",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			InvocationID: "inv-1",
+			Reads: []sourcenav.ReadWindow{{
+				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
+				FirstLine: 3, LastLine: 4, SourceBytes: []byte(goSrc),
+			}},
+		},
+	}
+	secondHalf := firstHalf
+	secondHalf.Observation.InvocationID = "inv-2"
+	secondHalf.Observation.Reads = []sourcenav.ReadWindow{{
+		RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
+		FirstLine: 5, LastLine: 6, SourceBytes: []byte(goSrc),
+	}}
+
+	// Case 1: Output was replaced (linesDelivered=false, noteDelivered=false).
+	// Lines 3-4 were NOT delivered, so reading 5-6 still sees missing_name!
+	p1, ok1 := svc.Prepare(t.Context(), firstHalf)
+	if !ok1 || !p1.HasNote() {
+		t.Fatal("expected firstHalf candidate")
+	}
+	svc.Settle(p1, false, false)
+
+	p2, ok2 := svc.Prepare(t.Context(), secondHalf)
+	if !ok2 || !p2.HasNote() || p2.Note.Variant != sourcenav.VariantMissingName {
+		t.Fatalf("replaced firstHalf must not record delivered lines: ok=%v note=%+v", ok2, p2.Note)
+	}
+	svc.Settle(p2, false, false)
+
+	// Case 2: Source lines WERE delivered, but note was suppressed (linesDelivered=true, noteDelivered=false).
+	// Reading 5-6 now completes the union [3..6] -> unit is fully covered, so NO note is emitted!
+	p3, ok3 := svc.Prepare(t.Context(), firstHalf)
+	if !ok3 || !p3.HasNote() {
+		t.Fatal("expected firstHalf candidate after prior replaced output")
+	}
+	svc.Settle(p3, true, false)
+
+	if p4, ok4 := svc.Prepare(t.Context(), secondHalf); ok4 && p4.HasNote() {
+		t.Fatalf("delivered firstHalf + secondHalf covers full unit 3-6, must suppress note, got %+v", p4.Note)
 	}
 }
