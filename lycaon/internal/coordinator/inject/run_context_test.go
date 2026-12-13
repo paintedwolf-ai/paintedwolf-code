@@ -164,17 +164,20 @@ func TestActiveWorkflowInjectMakesStampedFanoutActionable(t *testing.T) {
 	}
 
 	withExit := renderTestActiveWorkflow(t, runCtx, snap, nil, nil)
-	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "phase_list_dormant_gate", "exit_dormant_gate"} {
+	for _, want := range []string{"task", "workflow_work_id", "all_workers_idle", "Inspect the workflow runtime", "exit_dormant_gate"} {
 		if !strings.Contains(withExit, want) {
 			t.Fatalf("missing %q in:\n%s", want, withExit)
 		}
+	}
+	if strings.Contains(withExit, "phase_list_dormant_gate") {
+		t.Fatalf("unexpected phase_list_dormant_gate in:\n%s", withExit)
 	}
 
 	snapWithoutExit := snap
 	snapWithoutExit.PhaseExit = &PhaseExitView{Kind: "proof"}
 	withoutExit := renderTestActiveWorkflow(t, runCtx, snapWithoutExit, nil, nil)
-	if !strings.Contains(withoutExit, "phase_list_dormant_gate") {
-		t.Fatalf("missing phase_list_dormant_gate without dormant exit:\n%s", withoutExit)
+	if strings.Contains(withoutExit, "phase_list_dormant_gate") {
+		t.Fatalf("unexpected phase_list_dormant_gate without dormant exit:\n%s", withoutExit)
 	}
 	if strings.Contains(withoutExit, "exit_dormant_gate") {
 		t.Fatalf("unexpected exit_dormant_gate without dormant exit:\n%s", withoutExit)
