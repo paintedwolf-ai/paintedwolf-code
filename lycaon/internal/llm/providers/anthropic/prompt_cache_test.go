@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +164,116 @@ func TestAnthropicControlCaptureRecordsActualMarkedSourceOnThinkingOnlyFallback(
 	}
 	if idx != 1 || id != "u-earlier" {
 		t.Fatalf("expected actual marked fallback source (1, u-earlier), got (%d, %q)", idx, id)
+	}
+}
+
+func TestAnthropicPhysicalLookbackBoundary19Vs20AndUnpairedOmission(t *testing.T) {
+	providerwire.ClearCommittedHistoryBoundaries()
+	t.Cleanup(providerwire.ClearCommittedHistoryBoundaries)
+
+	const (
+		providerID = "anthropic-phys-test"
+		modelID    = "claude-sonnet-4-6"
+	)
+	p := New(providerID, "https://api.anthropic.com/v1", "fixture-key", []modelinfo.Entry{{ID: modelID}}).WithPromptCache(testPolicy)
+	prof := p.Profile()
+	thinkingRaw := json.RawMessage(`{"type":"thinking","thinking":"internal reasoning","signature":"sig-ok"}`)
+
+	seedTurn1 := func(sessionID string) []api.Message {
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 400), PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "h-1", Role: api.MessageRoleUser, Content: strings.Repeat("history ", 400), PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		}
+		cc := &modelcall.RequestControlCapture{}
+		req1 := modelcall.CompletionRequest{
+			Model:          modelID,
+			Messages:       msgs,
+			ControlCapture: cc,
+			Debug:          modelcall.RequestDebug{SessionID: sessionID, AgentType: "worker", Purpose: "turn"},
+		}
+		_ = p.Prepare(req1, false)
+		providerwire.NotePromptCacheUsage(providerID, req1, prof, modelcall.TokenUsage{
+			PromptTokens:             4500,
+			CacheCreationInputTokens: 4500,
+			Present:                  true,
+		}, time.Now().UTC(), false)
+		return msgs
+	}
+
+	buildMixed := func(base []api.Message, includeFifthThinking, includeUnpairedTool bool) []api.Message {
+		msgs := append([]api.Message(nil), base...)
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierNone
+		for ex := range 5 {
+			var reasoning *api.ModelReasoning
+			if ex < 4 || includeFifthThinking {
+				reasoning = &api.ModelReasoning{
+					ProviderID: providerID,
+					Model:      modelID,
+					Text:       "internal reasoning",
+					Details:    []json.RawMessage{thinkingRaw},
+				}
+			}
+			msgs = append(msgs, api.Message{
+				ID:             fmt.Sprintf("a-%d", ex),
+				Role:           api.MessageRoleAssistant,
+				Content:        fmt.Sprintf("step %d", ex),
+				ModelReasoning: reasoning,
+				ToolCalls:      []api.ToolCall{{ID: fmt.Sprintf("tc-%d", ex), Name: "read", Args: map[string]any{"path": fmt.Sprintf("f%d.go", ex)}}},
+			})
+			msgs = append(msgs, api.Message{
+				ID:         fmt.Sprintf("tr-%d", ex),
+				Role:       api.MessageRoleTool,
+				ToolResult: &api.ToolResult{Tool: "read", ToolCallID: fmt.Sprintf("tc-%d", ex), Content: "ok"},
+			})
+			if includeUnpairedTool && ex == 2 {
+				// Omitted on wire because no pending tool_use matches; must not inflate distance.
+				msgs = append(msgs, api.Message{
+					ID:         "tr-unpaired",
+					Role:       api.MessageRoleTool,
+					ToolResult: &api.ToolResult{Tool: "read", ToolCallID: "orphan-id", Content: "ignored"},
+				})
+			}
+		}
+		msgs[len(msgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		return msgs
+	}
+
+	countMessageMarkers := func(req Request) int {
+		n := 0
+		for _, m := range req.Messages {
+			for _, b := range m.Content {
+				if b.CacheControl != nil {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	// Distance 19 (with an omitted unpaired tool_result in the middle): must stay within lookback -> 1 message marker (no bridge).
+	base19 := seedTurn1("sess-anth-19")
+	wire19 := p.Prepare(modelcall.CompletionRequest{
+		Model:          modelID,
+		Messages:       buildMixed(base19, false, true),
+		ControlCapture: &modelcall.RequestControlCapture{},
+		Debug:          modelcall.RequestDebug{SessionID: "sess-anth-19", AgentType: "worker", Purpose: "turn"},
+	}, false)
+	if got := countMessageMarkers(wire19); got != 1 {
+		t.Fatalf("physical dist=19 (plus omitted unpaired tool): expected 1 message marker (no bridge), got %d", got)
+	}
+
+	// Distance 20 (5th exchange includes thinking block): must emit bridge on h-1 + current history -> 2 message markers!
+	base20 := seedTurn1("sess-anth-20")
+	wire20 := p.Prepare(modelcall.CompletionRequest{
+		Model:          modelID,
+		Messages:       buildMixed(base20, true, false),
+		ControlCapture: &modelcall.RequestControlCapture{},
+		Debug:          modelcall.RequestDebug{SessionID: "sess-anth-20", AgentType: "worker", Purpose: "turn"},
+	}, false)
+	if got := countMessageMarkers(wire20); got != 2 {
+		t.Fatalf("physical dist=20: expected 2 message markers (bridge + current history), got %d", got)
+	}
+	if len(wire20.Messages) == 0 || len(wire20.Messages[0].Content) == 0 || wire20.Messages[0].Content[0].CacheControl == nil {
+		t.Fatalf("physical dist=20: expected surviving bridge cache_control on h-1 (wire message 0), got %+v", wire20.Messages)
 	}
 }

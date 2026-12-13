@@ -517,3 +517,165 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 		}
 	})
 }
+
+func TestPlanCheckpointsWithBridgeProjectedWirePositions(t *testing.T) {
+	t.Run("mixed multi-block assistant rows respect exact physical 19 vs 20 lookback boundary", func(t *testing.T) {
+		build := func(includeFifthThinking bool) ([]api.Message, []ProjectedWirePosition, []PromptCacheBreakpoint) {
+			msgs := []api.Message{
+				{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{ID: "prior-h", Role: api.MessageRoleUser, Content: "prior history"},
+			}
+			positions := []ProjectedWirePosition{
+				{SourceIndex: 0, Section: "system", Markable: true},
+				{SourceIndex: 1, Section: "messages", Markable: true},
+			}
+			for ex := range 5 {
+				asstIdx := len(msgs)
+				msgs = append(msgs, api.Message{
+					ID:        fmt.Sprintf("asst-%d", ex),
+					Role:      api.MessageRoleAssistant,
+					Content:   fmt.Sprintf("step %d", ex),
+					ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("c-%d", ex), Name: "read"}},
+				})
+				if ex < 4 || includeFifthThinking {
+					positions = append(positions, ProjectedWirePosition{SourceIndex: asstIdx, Section: "messages", Markable: false})
+				}
+				positions = append(positions,
+					ProjectedWirePosition{SourceIndex: asstIdx, Section: "messages", Markable: true},
+					ProjectedWirePosition{SourceIndex: asstIdx, Section: "messages", CollapsedKind: "tool_use", Markable: true},
+				)
+				trIdx := len(msgs)
+				msgs = append(msgs, api.Message{
+					ID:         fmt.Sprintf("tr-%d", ex),
+					Role:       api.MessageRoleTool,
+					ToolResult: &api.ToolResult{ToolCallID: fmt.Sprintf("c-%d", ex), Content: "ok"},
+				})
+				positions = append(positions, ProjectedWirePosition{SourceIndex: trIdx, Section: "messages", CollapsedKind: "tool_result", Markable: true})
+			}
+			lastIdx := len(msgs) - 1
+			msgs[lastIdx].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			bps := []PromptCacheBreakpoint{
+				{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
+				{Index: lastIdx, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
+			}
+			return msgs, positions, bps
+		}
+
+		// 4*(thinking+text+tool_use+tool_result) + 1*(text+tool_use+tool_result) = 19 collapsed positions -> no bridge!
+		msgs19, pos19, bps19 := build(false)
+		res19 := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs19,
+			ProjectedPositions:   pos19,
+			BaseBreakpoints:      bps19,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if res19.UsedBridgeSlot || res19.Constraint != BridgeWithinLookback || res19.Distance != 19 {
+			t.Fatalf("physical dist=19: want BridgeWithinLookback without bridge, got %+v", res19)
+		}
+
+		// 5*(thinking+text+tool_use+tool_result) = 20 collapsed positions -> bridge required!
+		msgs20, pos20, bps20 := build(true)
+		res20 := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:             msgs20,
+			ProjectedPositions:   pos20,
+			BaseBreakpoints:      bps20,
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if !res20.UsedBridgeSlot || res20.Constraint != BridgeApplied || res20.BridgeIndex != 1 || res20.Distance != 20 {
+			t.Fatalf("physical dist=20: want BridgeApplied at index 1, got %+v", res20)
+		}
+	})
+
+	t.Run("seven text+tool_use/tool_result exchanges have 21 physical positions and emit bridge", func(t *testing.T) {
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "prior-h", Role: api.MessageRoleUser, Content: "prior history"},
+		}
+		positions := []ProjectedWirePosition{
+			{SourceIndex: 0, Section: "system", Markable: true},
+			{SourceIndex: 1, Section: "messages", Markable: true},
+		}
+		for ex := range 7 {
+			asstIdx := len(msgs)
+			msgs = append(msgs, api.Message{
+				ID:        fmt.Sprintf("a-%d", ex),
+				Role:      api.MessageRoleAssistant,
+				Content:   fmt.Sprintf("thinking aloud %d", ex),
+				ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("call-%d", ex), Name: "read"}},
+			})
+			positions = append(positions,
+				ProjectedWirePosition{SourceIndex: asstIdx, Section: "messages", Markable: true},
+				ProjectedWirePosition{SourceIndex: asstIdx, Section: "messages", CollapsedKind: "tool_use", Markable: true},
+			)
+			trIdx := len(msgs)
+			msgs = append(msgs, api.Message{
+				ID:         fmt.Sprintf("t-%d", ex),
+				Role:       api.MessageRoleTool,
+				ToolResult: &api.ToolResult{ToolCallID: fmt.Sprintf("call-%d", ex), Content: "ok"},
+			})
+			positions = append(positions, ProjectedWirePosition{SourceIndex: trIdx, Section: "messages", CollapsedKind: "tool_result", Markable: true})
+		}
+		lastIdx := len(msgs) - 1
+		msgs[lastIdx].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		res := PlanCheckpointsWithBridge(BridgePlanInput{
+			Messages:           msgs,
+			ProjectedPositions: positions,
+			BaseBreakpoints: []PromptCacheBreakpoint{
+				{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
+				{Index: lastIdx, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
+			},
+			MaxSlots:             4,
+			LookbackLimit:        20,
+			CollapseLikeToolRuns: true,
+			PriorBoundaryID:      "prior-h",
+			HistoryLifetime:      5 * time.Minute,
+		})
+		if !res.UsedBridgeSlot || res.Constraint != BridgeApplied || res.BridgeIndex != 1 || res.Distance != 21 {
+			t.Fatalf("7 multi-block exchanges: want BridgeApplied at index 1 with dist=21, got %+v", res)
+		}
+	})
+
+	t.Run("unrepresentable prior boundary (omitted unpaired tool or thinking-only) reports BridgeIneligiblePosition", func(t *testing.T) {
+		msgs := []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "u-0", Role: api.MessageRoleUser, Content: "hello"},
+			{ID: "unpaired", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "missing", Content: "orphan"}},
+			{ID: "thinking-only", Role: api.MessageRoleAssistant},
+			{ID: "cur", Role: api.MessageRoleUser, Content: "latest", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+		}
+		positions := []ProjectedWirePosition{
+			{SourceIndex: 0, Section: "system", Markable: true},
+			{SourceIndex: 1, Section: "messages", Markable: true},
+			// SourceIndex 2 ("unpaired") emitted 0 wire blocks!
+			{SourceIndex: 3, Section: "messages", Markable: false}, // thinking-only is not markable
+			{SourceIndex: 4, Section: "messages", Markable: true},
+		}
+		bps := []PromptCacheBreakpoint{
+			{Index: 0, Tier: api.PromptCacheTierStanding, Lifetime: time.Hour},
+			{Index: 4, Tier: api.PromptCacheTierHistory, Lifetime: 5 * time.Minute},
+		}
+		for _, priorID := range []string{"unpaired", "thinking-only"} {
+			res := PlanCheckpointsWithBridge(BridgePlanInput{
+				Messages:             msgs,
+				ProjectedPositions:   positions,
+				BaseBreakpoints:      bps,
+				MaxSlots:             4,
+				LookbackLimit:        0,
+				CollapseLikeToolRuns: false,
+				PriorBoundaryID:      priorID,
+				HistoryLifetime:      5 * time.Minute,
+			})
+			if res.UsedBridgeSlot || res.Constraint != BridgeIneligiblePosition {
+				t.Fatalf("priorID=%q: want BridgeIneligiblePosition, got %+v", priorID, res)
+			}
+		}
+	})
+}
