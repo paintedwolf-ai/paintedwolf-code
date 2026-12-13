@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -149,5 +150,31 @@ func TestRegistrationGapAndRecoveryUseSameProducerFacts(t *testing.T) {
 	testutil.FailErr(t, "collect recovered sources", err)
 	if !has || len(batch.Matches) != 4 {
 		t.Fatalf("history leaked or fact replayed: %+v", batch)
+	}
+}
+
+func TestCommittedSubscriptionSurvivesUnavailableProducerSnapshot(t *testing.T) {
+	ctx := t.Context()
+	store, clock, _, owner := openTestWatchStore(t)
+	reads := 0
+	store.SetProcessLookup(func(_ context.Context, _, handle string) (ProcessCompletionFact, bool, error) {
+		reads++
+		switch reads {
+		case 1:
+			return ProcessCompletionFact{}, false, nil
+		case 2:
+			return ProcessCompletionFact{}, false, errors.New("producer unavailable")
+		default:
+			return ProcessCompletionFact{OccurrenceID: "settled", Handle: handle, Outcome: "satisfied"}, true, nil
+		}
+	})
+	receipt, err := store.Register(ctx, RegisterRequest{Owner: owner, Conditions: []awaitstore.Condition{{Kind: ConditionProcessDone, Handles: []string{"done"}}}})
+	testutil.FailErr(t, "retain committed receipt", err)
+	clock.Advance(time.Second)
+	testutil.FailErr(t, "retry missing producer snapshot", store.AdvanceDue(ctx))
+	view, err := store.Inspect(ctx, owner, receipt.Handle)
+	testutil.FailErr(t, "inspect completion", err)
+	if view.State != StateTerminal || view.PendingMatches != 1 || view.LatestMatch == nil || view.LatestMatch.OccurrenceID != "settled" {
+		t.Fatalf("completion missed after replay retry: %+v", view)
 	}
 }

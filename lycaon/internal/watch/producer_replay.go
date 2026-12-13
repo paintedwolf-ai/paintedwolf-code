@@ -3,15 +3,45 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
+// Registration already committed. A failed second read cannot revoke that
+// receipt. Retry through the deadline heap with fresh cursors and backoff.
+func replayAfterSubscription(ctx context.Context, s *Store, reg Registration) {
+	if err := replayProducerFacts(ctx, s, reg); err != nil {
+		_ = s.retryDeadline(ctx, DeadlineEntry{Key: DeadlineKey{Kind: KindProducerReplay, ID: reg.WatchID}}, err)
+	}
+}
+
+func retryProducerFacts(ctx context.Context, s *Store, watchID string) error {
+	reg, err := scanRegistration(s.db.QueryRowContext(ctx, `SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id=? AND slot_released=0`, watchID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return replayProducerFacts(ctx, s, reg)
+}
+
 // Subscribe first, then replay producer facts through the same deduplication
 // and presentation boundary that accepts live notifications.
 func replayProducerFacts(ctx context.Context, s *Store, reg Registration) error {
+	if reg.Lifecycle.State != StateLive {
+		if len(extractDecisionStatusMap(reg.Cursors)) == 0 {
+			return nil
+		}
+		snap, ok, err := lookupCoordinatorState(s, ctx, reg.Owner.SessionID)
+		if err != nil || !ok {
+			return err
+		}
+		return reconcileDecisionStatus(ctx, s, reg, snap)
+	}
 	if expiredAgent(reg, s.clock.Now()) {
 		return expireWatch(ctx, s, reg.WatchID, s.clock.Now())
 	}
@@ -94,6 +124,10 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 			return err
 		}
 	}
+	return reconcileDecisionStatus(ctx, s, reg, snap)
+}
+
+func reconcileDecisionStatus(ctx context.Context, s *Store, reg Registration, snap WorkerWatchStateSnapshot) error {
 	open := make(map[string]bool)
 	for _, decision := range snap.OpenDecisions {
 		open[nonEmptyHandle(decision.WorkerHandle, decision.JobID)] = true
