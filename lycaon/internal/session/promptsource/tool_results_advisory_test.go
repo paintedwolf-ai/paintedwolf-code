@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -34,7 +35,12 @@ func (stubProfiles) PromptToolProfile(context.Context, *api.Session) (string, er
 	return "implement", nil
 }
 
+type stubActiveTools struct{}
+
+func (stubActiveTools) Active(string) map[string]bool { return map[string]bool{} }
+
 func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	moduleRoot := configlayout.FindModuleRoot()
 	repoRoot := filepath.Dir(moduleRoot)
 	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
@@ -78,7 +84,7 @@ func TestEnrichToolBoundsOverflowingPostInvokeWarnAndPreservesWinningDecision(t 
 	})
 	pfSvc := policyfacts.New(stubProfiles{})
 	pfSvc.SetPipeline(pipeline)
-	pfSvc.SetSources(sqlStore.Sessions, sqlStore.Evidence, nil, fbSvc, nil)
+	pfSvc.SetSources(sqlStore.Sessions, sqlStore.Evidence, nil, fbSvc, stubActiveTools{})
 
 	toolResults := &promptsource.ToolResults{Policy: pfSvc}
 

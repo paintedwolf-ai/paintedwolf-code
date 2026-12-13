@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -53,6 +54,7 @@ type advisoryFixture struct {
 
 func newAdvisoryFixture(t *testing.T, maxSessionBytes int64) *advisoryFixture {
 	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "store.db")
 	sqlDB := testdbfixture.OpenPath(t, dbPath)
