@@ -5,6 +5,7 @@ import { rememberFormatConfigNames, type FormatSources } from "./format-settings
 import { setFilesBufferFormatSettings } from "../../../files/documents/project-files-buffer-io.ts";
 import { projectFilesState, type FileBuffer } from "../../../files/documents/files-buffer-state.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../../../files/source/files-checkout-scope.ts";
+import { isOutsideRoot } from "../../../files/source/outside-namespace.ts";
 import type { FileBufferKey } from "../../../files/components/project-files-model.ts";
 import { recoverPickRefusal } from "../../git/git-worktree-inspection.ts";
 
@@ -42,7 +43,7 @@ export async function loadFormatSettingsForBuffer(args: {
   buffer: Pick<FileBuffer, "rootId" | "path" | "kind" | "jobId"> & Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>;
   sessionId?: string;
 }): Promise<void> {
-  if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable) {
+  if (args.buffer.kind !== "text" || args.buffer.jobId || args.buffer.checkoutUnavailable || isOutsideRoot(args.projectId, args.buffer.rootId)) {
     setFilesBufferFormatSettings(args.projectId, args.key, undefined);
     return;
   }
@@ -66,6 +67,7 @@ export async function refreshOpenFormatSettings(args: {
   rootId: string;
   sessionId?: string;
 }): Promise<void> {
+  if (isOutsideRoot(args.projectId, args.rootId)) return;
   const refreshKey = `${args.projectId}\0${args.rootId}`;
   const generation = (refreshGeneration.get(refreshKey) ?? 0) + 1;
   refreshGeneration.set(refreshKey, generation);

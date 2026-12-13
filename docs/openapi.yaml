@@ -5687,7 +5687,9 @@ paths:
         nearest configuration file between the path's directory and the root.
         A nearer configuration the host cannot read, such as a JavaScript
         file, means that tool declares nothing for the path. The file itself
-        need not exist; unrecognized keys and values are ignored.
+        need not exist; unrecognized keys and values are ignored. When
+        `root_id` matches the project's outside root, returns 200 with empty
+        `sources`.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
@@ -6400,10 +6402,17 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - name: file_id
+          in: query
+          required: false
+          description: Recorded file ID. Required for outside files. Use without path or root_id.
+          schema:
+            type: string
+            format: uuid
         - name: path
           in: query
-          required: true
-          description: Root-relative path
+          required: false
+          description: Attached-root-relative path. Required when file_id is omitted.
           schema:
             type: string
         - name: root_id

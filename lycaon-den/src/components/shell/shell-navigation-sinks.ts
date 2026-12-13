@@ -16,7 +16,7 @@ import { startWorkspaceViewPresentationMirror } from "../../platform/windows/wor
 import { registerOpenInSearchSink } from "../../search/search-nav.ts";
 import { registerOpenSourceSink, registerOpenSourceProjectLookup } from "../../platform/navigation/open-source.ts";
 import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
-import { OUTSIDE_ROOT_LABEL } from "../../files/source/outside-namespace.ts";
+import { OUTSIDE_ROOT_LABEL, recordOutsideRoot } from "../../files/source/outside-namespace.ts";
 import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
 import { pickNavigatedWorktree } from "../git/git-worktree-inspection.ts";
 import { applyOpenFilesSurfaceRequest, registerOpenFilesSurfaceSink } from "../../platform/navigation/open-files-surface.ts";
@@ -164,6 +164,7 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
       return;
     }
     const project = projects.byId(req.projectId);
+    if (project?.outside_root_id) recordOutsideRoot(req.projectId, project.outside_root_id);
     openSourceInFilesStage({
       request: req,
       rootLabelFor: (rootId) => {

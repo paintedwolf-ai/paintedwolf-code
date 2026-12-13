@@ -524,7 +524,8 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
   ] },
   listProjectSourceSymbols: { method: "GET", path: "/v1/projects/{id}/source/symbols", query: [
-    {"name":"path","type":"string","required":true},
+    {"name":"file_id","type":"string"},
+    {"name":"path","type":"string"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},

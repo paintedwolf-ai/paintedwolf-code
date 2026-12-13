@@ -4,6 +4,7 @@ import type { SourceSymbol } from "../../api/types.ts";
 import { revealElementInScrollport } from "../../platform/scrolling/scrollport-motion.ts";
 import { setOverviewSymbolMarks } from "../../components/source/annotations/overview-ruler.ts";
 import { filterSymbolsByQuery } from "../tree/file-inventory.ts";
+import { outsideFileId } from "../source/outside-namespace.ts";
 import { fetchCachedSourceSymbols } from "../source/source-symbols-cache.ts";
 import type { FilesEditorScope } from "../components/files-scope.ts";
 import { AnchoredSurface } from "../../components/primitives/AnchoredSurface.tsx";
@@ -81,9 +82,10 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
       const c = client();
       const ready = chromeReady();
       const file = buffer();
+      const pid = projectId();
       const request = ready && c && !isWorkerFileBuffer(file) ? {
-        client: c, projectId: projectId(), sessionId: sessionId(),
-        rootId: file.rootId, path: file.path, sha256: file.baseSha256,
+        client: c, projectId: pid, sessionId: sessionId(),
+        rootId: file.rootId, fileId: outsideFileId(pid, file), path: file.path, sha256: file.baseSha256,
       } : undefined;
       return { ready, request };
     }, (scope) => {

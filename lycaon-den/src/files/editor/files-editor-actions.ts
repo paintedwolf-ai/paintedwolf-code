@@ -35,6 +35,7 @@ import {
 } from "./files-secret-actions.ts";
 import { addEditorSelectionToChat, editorSelectionRange } from "./files-selection-to-chat.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { outsideFileId } from "../source/outside-namespace.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type FilesEditorActionsOptions = Pick<FilesScope, "projectId" | "client" | "activeBuffer" | "state" | "filesRoots" |
@@ -165,11 +166,13 @@ export function createFilesEditorActions(options: FilesEditorActionsOptions) {
     if (!view) return null;
     editorActionAbort?.abort();
     editorActionAbort = new AbortController();
+    const pid = projectId();
     return {
       client: c,
-      projectId: projectId(),
+      projectId: pid,
       sessionId,
       rootId: buf.rootId,
+      fileId: outsideFileId(pid, buf),
       path: buf.path,
       bufferKey: buf.key,
       rootLabel: buf.rootLabel,
