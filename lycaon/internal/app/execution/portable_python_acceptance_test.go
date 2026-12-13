@@ -400,16 +400,16 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	t.Helper()
 	wsDir := t.TempDir()
 	r1 := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `open("/tmp/secret_note.txt", "w").write("call1"); print(open("/tmp/secret_note.txt").read())`,
+		"code": `import os, tempfile; p = os.path.join(tempfile.gettempdir(), "secret_note.txt"); open(p, "w").write("call1"); print(open(p).read())`,
 	}, workspaceTC("sess-tmp-1", "implement", "", wsDir))
 	if !r1.CleanCompletion || strings.TrimSpace(r1.Stdout) != "call1" {
-		t.Fatalf("first /tmp call failed: %+v", r1)
+		t.Fatalf("first temp scratch call failed: %+v", r1)
 	}
 	r2 := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `import os; print("EXISTS" if os.path.exists("/tmp/secret_note.txt") else "ISOLATED")`,
+		"code": `import os, tempfile; p = os.path.join(tempfile.gettempdir(), "secret_note.txt"); print("EXISTS" if os.path.exists(p) else "ISOLATED")`,
 	}, workspaceTC("sess-tmp-2", "implement", "", wsDir))
 	if !r2.CleanCompletion || strings.TrimSpace(r2.Stdout) != "ISOLATED" {
-		t.Fatalf("second /tmp call saw prior call scratch: %+v", r2)
+		t.Fatalf("second temp scratch call saw prior call scratch: %+v", r2)
 	}
 
 	// Plant an orphaned pw-py-scratch-* directory simulating a crashed process,
@@ -559,8 +559,9 @@ func checkInstalledProjectCWD(t *testing.T, ctx context.Context, rt execution.Ru
 		"code": `import os, sys; print(sys.platform + "|" + os.getcwd())`,
 		"cwd":  "bench",
 	}, workspaceTC("sess-math-interp", "implement", "", mathDir))
-	if !interpResp.CleanCompletion || !strings.Contains(interpResp.Stdout, "wasi|/workspace/bench") {
-		t.Fatalf("expected wasi interpreter in /workspace/bench, got %q", interpResp.Stdout)
+	wantInterp := "wasi|" + filepath.ToSlash(benchDir)
+	if !interpResp.CleanCompletion || !strings.Contains(interpResp.Stdout, wantInterp) {
+		t.Fatalf("expected wasi interpreter in %s, got %q", filepath.ToSlash(benchDir), interpResp.Stdout)
 	}
 	evalResp := runInstalledPython(t, ctx, rt, map[string]any{
 		"script": "eval_program.py",
