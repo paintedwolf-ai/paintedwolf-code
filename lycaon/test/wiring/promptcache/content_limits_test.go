@@ -724,7 +724,13 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		captured = nil
 		mu.Unlock()
 
-		sessTight, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: utf8RouteID, Model: utf8ModelID}, workspaceDir)
+		sessTight, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{
+			Mode:            &askMode,
+			ProviderID:      utf8RouteID,
+			Model:           utf8ModelID,
+			ProjectID:       sess.ProjectID,
+			WorkspaceRootID: sess.WorkspaceRootID,
+		}, sess.ProjectID)
 		testutil.FailErr(t, "create tight 1024 ask session", err)
 
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sessTight.ID, "Read utf8.txt under 1024-byte cap.")

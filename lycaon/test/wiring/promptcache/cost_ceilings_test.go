@@ -1084,6 +1084,11 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "marshal offline litellm cache", err)
 		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
 
+		// Disable background model-feed refresh before boot so startup refresh
+		// cannot race with eagerly registered loopback providers on llm.Registry.
+		prevUtility := llm.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
+		t.Cleanup(func() { llm.SetUtilityCallsPolicy(prevUtility) })
+
 		// Boot with the REAL production pricing path (no flat testCostPricer),
 		// enable only the offline-cached litellm source, then eagerly register
 		// the loopback anthropic provider and bind global coordinator/lite policy
