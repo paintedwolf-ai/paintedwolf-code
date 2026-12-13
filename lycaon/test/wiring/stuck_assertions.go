@@ -104,7 +104,10 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 			if !reading.Known {
 				return st, reading.Unknown
 			}
-			st.inFlightWorkers = reading.Work().OutstandingCount
+			work := reading.Work()
+			// Count only autonomous producers (running, queued, or parked on a scheduled
+			// wait), excluding Asking decisions, approval waits, or bare pending deliveries.
+			st.inFlightWorkers = work.RunningCount + work.QueuedCount + work.ParkedCount
 		}
 	}
 	st.phase = strings.TrimSpace(st.phase)
