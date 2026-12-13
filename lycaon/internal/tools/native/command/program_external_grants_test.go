@@ -345,7 +345,7 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				raw, err := f.callArgs(t, t.Context(), map[string]any{
+				raw, err := callCommandArgs(t, f, t.Context(), map[string]any{
 					"command":        "python3 --version",
 					"python_runtime": "path",
 				})

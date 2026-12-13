@@ -305,7 +305,7 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
 		testutil.FailErr(t, "pause hook", *mutErr)
 		if mgr.checkpoints.Load() < 1 {
-			t.Fatal("expected approval checkpoint to be reached on unchanged positive control")
+			t.Fatalf("expected approval checkpoint to be reached on unchanged positive control (err=%v raw=%q)", err, raw)
 		}
 		testutil.FailErr(t, "unchanged approval", err)
 		var outcome command.ProgramOutcome
@@ -327,7 +327,7 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
 		testutil.FailErr(t, "mutate verify.yaml during pause", *mutErr)
 		if mgr.checkpoints.Load() < 1 {
-			t.Fatal("expected approval checkpoint to be reached on selector-only drift path")
+			t.Fatalf("expected approval checkpoint to be reached on selector-only drift path (err=%v raw=%q)", err, raw)
 		}
 		if err == nil {
 			var outcome command.ProgramOutcome
@@ -351,7 +351,7 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": recipeCmd}, tool.Run)
 		testutil.FailErr(t, "remove verify.yaml during pause", *mutErr)
 		if mgr.checkpoints.Load() < 1 {
-			t.Fatal("expected approval checkpoint to be reached on disappeared-recipe path")
+			t.Fatalf("expected approval checkpoint to be reached on disappeared-recipe path (err=%v raw=%q)", err, raw)
 		}
 		if err == nil {
 			var outcome command.ProgramOutcome
