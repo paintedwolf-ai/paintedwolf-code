@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -87,12 +86,10 @@ type ProgramRuntime struct {
 	// command forms inside the curated Portable Python WASI image.
 	PortablePython PythonRunner
 
-	mu                 sync.Mutex
-	outputs            map[string]*invocation.ProgramOutputRetention
-	resources          map[string]*sessionOutputResources
-	verifiedCmdOutputs *scratch.BoundedStatCache
-	cmdVerifyHashes    atomic.Int64
-	cmdVerifyRepairs   atomic.Int64
+	mu             sync.Mutex
+	outputs        map[string]*invocation.ProgramOutputRetention
+	resources      map[string]*sessionOutputResources
+	outputRecovery commandOutputRecovery
 }
 
 func (r *ProgramRuntime) clock() commandprogram.Clock {
