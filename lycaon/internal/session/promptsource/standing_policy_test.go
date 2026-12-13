@@ -176,19 +176,33 @@ func contractForProdTest(name string) toolcontract.Contract {
 	return toolcontract.External("mcp:" + name)
 }
 
-// TestProductionPromptLoopStandingPolicyReconciliationAndDenials runs a real
-// PromptLoop.Run wired through production loading.Service.ReconcileStandingTools,
-// loading.Service.ProposeSpeculativeTools, loading.Service.RecordModelFailover,
-// and production toolpolicy.NewEngine to prove warm deferral, immediate withdrawal
-// on unavailability and policy revocation, denied execution, and failover promotion.
-func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T) {
-	ctx := context.Background()
+type prodStandingHarness struct {
+	ledger       *turnload.Ledger
+	loadingSvc   *loading.Service
+	reg          *prodTestRegistry
+	lister       *prodPolicyLister
+	policyEngine toolpolicy.Engine
+	sess         *api.Session
+	client       *scriptedStandingClient
+	loop         *promptloop.PromptLoop
+	invoked      map[string]int
+}
+
+func newProdStandingHarness(t *testing.T) *prodStandingHarness {
+	t.Helper()
 	ledger := turnload.NewLedger()
 	loadingSvc := &loading.Service{Ledger: ledger}
 	reg := newProdTestRegistry()
-
 	invoked := map[string]int{}
-	register := func(meta tools.ToolMeta) {
+	for _, meta := range []tools.ToolMeta{
+		{Name: "command", Description: "Run command"},
+		{Name: "request_tools", Description: "Request tools"},
+		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
+		{Name: "verify", Deferred: true, Description: "Verify"},
+		{Name: "web_search", Deferred: true, Description: "Web search"},
+		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
+		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
+	} {
 		meta.ArgsSchema = map[string]any{"type": "object"}
 		name := meta.Name
 		testutil.FailErr(t, "register "+name, reg.RegisterDefinition(tools.Definition{
@@ -204,24 +218,8 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		}))
 	}
 
-	for _, meta := range []tools.ToolMeta{
-		{Name: "command", Description: "Run command"},
-		{Name: "request_tools", Description: "Request tools"},
-		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
-		{Name: "verify", Deferred: true, Description: "Verify"},
-		{Name: "web_search", Deferred: true, Description: "Web search"},
-		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
-		{Name: "mcp_beta", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "beta", Description: "MCP beta"},
-	} {
-		register(meta)
-	}
-
 	lister := &prodPolicyLister{reg: reg, revoked: map[string]bool{}}
-	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{
-		ToolLister: lister,
-		Rules:      lister,
-	})
-
+	policyEngine := toolpolicy.NewEngine(toolpolicy.EngineDeps{ToolLister: lister, Rules: lister})
 	sess := &api.Session{
 		ID:            "sess-prod-standing",
 		WorkspacePath: t.TempDir(),
@@ -241,46 +239,9 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
 	}, turnload.Decision{})
 
-	var loop *promptloop.PromptLoop
-	var transcript []api.Message
 	client := &scriptedStandingClient{}
-	client.onRound = func(round int, _ modelcall.CompletionRequest) (modelcall.Completion, error) {
-		switch round {
-		case 0:
-			// Round 1: propose speculative web_search (must defer), unregister mcp_alpha
-			// (unavailable), and revoke still-registered verify + mcp_beta via policy.
-			applied, deferred := loop.ProposeSpeculativeTools(ctx, sess, map[string]float64{"web_search": 0.95})
-			if len(applied) != 0 || !slices.Equal(deferred, []string{"web_search"}) {
-				t.Errorf("round 0: expected web_search deferred, got applied=%v deferred=%v", applied, deferred)
-			}
-			reg.remove("mcp_alpha")
-			lister.revoke("verify", "mcp_beta")
-			return modelcall.Completion{
-				ProviderID: "anthropic-primary",
-				Model:      "claude-sonnet-4-6",
-				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "survey_repo", Args: map[string]any{}}},
-			}, nil
-		case 1:
-			// Round 2: attempt to invoke revoked verify and mcp_beta while provider fails over.
-			return modelcall.Completion{
-				ProviderID: "openai-backup",
-				Model:      "gpt-5",
-				ToolCalls: []api.ToolCall{
-					{ID: "c2", Name: "verify", Args: map[string]any{}},
-					{ID: "c3", Name: "mcp_beta", Args: map[string]any{}},
-				},
-			}, nil
-		default:
-			// Round 3: settle with prose after failover promoted web_search.
-			return modelcall.Completion{
-				ProviderID: "openai-backup",
-				Model:      "gpt-5",
-				Content:    "Completed after failover.",
-			}, nil
-		}
-	}
-
-	loop = promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
+	var transcript []api.Message
+	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 			Tools:  reg,
@@ -309,9 +270,7 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 				OnModelFailover:         loadingSvc.RecordModelFailover,
 			},
 		},
-		Model: promptloop.ModelDeps{
-			LLM: client,
-		},
+		Model: promptloop.ModelDeps{LLM: client},
 		Closeout: promptloop.CloseoutDeps{
 			EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
 				return nil, nil
@@ -325,71 +284,122 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 			UpdateMessage: func(context.Context, string, string, api.Message) error { return nil },
 		},
 	})
+	return &prodStandingHarness{
+		ledger:       ledger,
+		loadingSvc:   loadingSvc,
+		reg:          reg,
+		lister:       lister,
+		policyEngine: policyEngine,
+		sess:         sess,
+		client:       client,
+		loop:         loop,
+		invoked:      invoked,
+	}
+}
 
-	_, err := loop.Run(ctx, promptloop.PromptRunInput{
-		SessionID:  sess.ID,
-		Session:    sess,
+// TestProductionPromptLoopStandingPolicyReconciliationAndDenials runs a real
+// PromptLoop.Run wired through production loading.Service.ReconcileStandingTools,
+// loading.Service.ProposeSpeculativeTools, loading.Service.RecordModelFailover,
+// and production toolpolicy.NewEngine to prove warm deferral, immediate withdrawal
+// on unavailability and policy revocation, denied execution, and failover promotion.
+func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T) {
+	ctx := context.Background()
+	h := newProdStandingHarness(t)
+
+	h.client.onRound = func(round int, _ modelcall.CompletionRequest) (modelcall.Completion, error) {
+		switch round {
+		case 0:
+			// Round 1: propose speculative web_search (must defer), unregister mcp_alpha
+			// (unavailable), and revoke still-registered verify + mcp_beta via policy.
+			applied, deferred := h.loop.ProposeSpeculativeTools(ctx, h.sess, map[string]float64{"web_search": 0.95})
+			if len(applied) != 0 || !slices.Equal(deferred, []string{"web_search"}) {
+				t.Errorf("round 0: expected web_search deferred, got applied=%v deferred=%v", applied, deferred)
+			}
+			h.reg.remove("mcp_alpha")
+			h.lister.revoke("verify", "mcp_beta")
+			return modelcall.Completion{
+				ProviderID: "anthropic-primary",
+				Model:      "claude-sonnet-4-6",
+				ToolCalls:  []api.ToolCall{{ID: "c1", Name: "survey_repo", Args: map[string]any{}}},
+			}, nil
+		case 1:
+			// Round 2: attempt to invoke revoked verify and mcp_beta while provider fails over.
+			return modelcall.Completion{
+				ProviderID: "openai-backup",
+				Model:      "gpt-5",
+				ToolCalls: []api.ToolCall{
+					{ID: "c2", Name: "verify", Args: map[string]any{}},
+					{ID: "c3", Name: "mcp_beta", Args: map[string]any{}},
+				},
+			}, nil
+		default:
+			// Round 3: settle with prose after failover promoted web_search.
+			return modelcall.Completion{
+				ProviderID: "openai-backup",
+				Model:      "gpt-5",
+				Content:    "Completed after failover.",
+			}, nil
+		}
+	}
+
+	_, err := h.loop.Run(ctx, promptloop.PromptRunInput{
+		SessionID:  h.sess.ID,
+		Session:    h.sess,
 		ProfileID:  prompts.CoordinatorProfileID,
 		UserPrompt: "Inspect and verify",
 		History:    []api.Message{{ID: "u2", Role: api.MessageRoleUser, Content: "Inspect and verify"}},
 		ToolCtx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+			Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: prompts.CoordinatorProfileID},
 		},
 	})
 	testutil.FailErr(t, "PromptLoop.Run", err)
 
-	if len(client.offered) != 3 {
-		t.Fatalf("expected 3 model rounds, got %d: %v", len(client.offered), client.offered)
+	if len(h.client.offered) != 3 {
+		t.Fatalf("expected 3 model rounds, got %d: %v", len(h.client.offered), h.client.offered)
 	}
-	// Round 0 offered standing tools before revocation/deferral.
 	for _, want := range []string{"survey_repo", "verify", "mcp_alpha", "mcp_beta"} {
-		if !slices.Contains(client.offered[0], want) {
-			t.Fatalf("round 0 missing %q: %v", want, client.offered[0])
+		if !slices.Contains(h.client.offered[0], want) {
+			t.Fatalf("round 0 missing %q: %v", want, h.client.offered[0])
 		}
 	}
-	if slices.Contains(client.offered[0], "web_search") {
-		t.Fatalf("round 0 should not offer web_search: %v", client.offered[0])
+	if slices.Contains(h.client.offered[0], "web_search") {
+		t.Fatalf("round 0 should not offer web_search: %v", h.client.offered[0])
 	}
-	// Round 1: unavailable mcp_alpha, policy-revoked verify + mcp_beta, and deferred web_search MUST ALL be absent.
 	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify", "web_search"} {
-		if slices.Contains(client.offered[1], absent) {
-			t.Fatalf("round 1 leaked %q into req.Tools: %v", absent, client.offered[1])
+		if slices.Contains(h.client.offered[1], absent) {
+			t.Fatalf("round 1 leaked %q into req.Tools: %v", absent, h.client.offered[1])
 		}
 	}
-	// Round 2 (after mid-turn failover): deferred web_search MUST be promoted; revoked tools MUST stay absent.
-	if !slices.Contains(client.offered[2], "web_search") {
-		t.Fatalf("round 2 after failover missing promoted web_search: %v", client.offered[2])
+	if !slices.Contains(h.client.offered[2], "web_search") {
+		t.Fatalf("round 2 after failover missing promoted web_search: %v", h.client.offered[2])
 	}
 	for _, absent := range []string{"mcp_alpha", "mcp_beta", "verify"} {
-		if slices.Contains(client.offered[2], absent) {
-			t.Fatalf("round 2 after failover leaked revoked %q: %v", absent, client.offered[2])
+		if slices.Contains(h.client.offered[2], absent) {
+			t.Fatalf("round 2 after failover leaked revoked %q: %v", absent, h.client.offered[2])
 		}
 	}
-	// Execution verification: survey_repo ran once; revoked verify and mcp_beta NEVER ran!
-	if invoked["survey_repo"] != 1 {
-		t.Fatalf("expected survey_repo invoked once, got %d", invoked["survey_repo"])
+	if h.invoked["survey_repo"] != 1 {
+		t.Fatalf("expected survey_repo invoked once, got %d", h.invoked["survey_repo"])
 	}
-	if invoked["verify"] != 0 || invoked["mcp_beta"] != 0 || invoked["mcp_alpha"] != 0 {
-		t.Fatalf("revoked/unavailable tools must never execute: %v", invoked)
+	if h.invoked["verify"] != 0 || h.invoked["mcp_beta"] != 0 || h.invoked["mcp_alpha"] != 0 {
+		t.Fatalf("revoked/unavailable tools must never execute: %v", h.invoked)
 	}
-	// Genuine policy engine EvaluateInvoke also denies verify and mcp_beta.
-	if err := policyEngine.EvaluateInvoke(ctx, sess, "verify", nil); err == nil {
+	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "verify", nil); err == nil {
 		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked verify")
 	}
-	if err := policyEngine.EvaluateInvoke(ctx, sess, "mcp_beta", nil); err == nil {
+	if err := h.policyEngine.EvaluateInvoke(ctx, h.sess, "mcp_beta", nil); err == nil {
 		t.Fatal("production toolpolicy.Engine.EvaluateInvoke must deny revoked mcp_beta")
 	}
-	// Ledger records independent mandatory withdrawals and typed failover event.
-	if c := ledger.TurnCounters(sess.ID); c.MandatoryWithdrawals < 2 {
+	if c := h.ledger.TurnCounters(h.sess.ID); c.MandatoryWithdrawals < 2 {
 		t.Fatalf("expected >=2 mandatory withdrawals (unavailability + policy revocation), got %+v", c)
 	}
 	sawFailover := false
-	for _, ev := range ledger.ChangeEvents(sess.ID) {
+	for _, ev := range h.ledger.ChangeEvents(h.sess.ID) {
 		if ev.Kind == turnload.StandingChangeFailover && ev.Reason == string(turnload.ColdModelChanged) {
 			sawFailover = true
 		}
 	}
 	if !sawFailover {
-		t.Fatalf("expected typed StandingChangeFailover event, got %+v", ledger.ChangeEvents(sess.ID))
+		t.Fatalf("expected typed StandingChangeFailover event, got %+v", h.ledger.ChangeEvents(h.sess.ID))
 	}
 }

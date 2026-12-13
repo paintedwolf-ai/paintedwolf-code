@@ -324,18 +324,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
-	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
-	if callProvider == "" && callModel == "" && sess != nil {
-		callProvider, callModel = strings.TrimSpace(sess.ProviderID), strings.TrimSpace(sess.Model)
-	}
-	if st != nil && (st.lastProviderID != "" || st.lastModel != "") &&
-		(callProvider != "" || callModel != "") &&
-		(callProvider != st.lastProviderID || callModel != st.lastModel) {
-		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
-			l.Context.Deps.OnModelFailover(ctx, sess, st.lastProviderID, st.lastModel, callProvider, callModel)
-		}
-		st.lastProviderID, st.lastModel = callProvider, callModel
-	}
+	callProvider, callModel := l.resolveAndTrackTurnRoute(ctx, sess, st)
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
@@ -389,16 +378,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	initialProvider, initialModel := callProvider, callModel
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
 	callProvider, callModel = collected.providerID, collected.model
-	if (initialProvider != "" || initialModel != "") &&
-		(callProvider != "" || callModel != "") &&
-		(callProvider != initialProvider || callModel != initialModel) {
-		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
-			l.Context.Deps.OnModelFailover(ctx, sess, initialProvider, initialModel, callProvider, callModel)
-		}
-	}
-	if st != nil && (callProvider != "" || callModel != "") {
-		st.lastProviderID, st.lastModel = callProvider, callModel
-	}
+	l.observeStreamRouteFailover(ctx, sess, st, initialProvider, initialModel, callProvider, callModel)
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
 		if !overflowRecovered {
@@ -444,22 +424,10 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		l.Deps.RecordCompactionTokenObservation(sessionID, callProvider, callModel, input, transcriptEstimate)
 	}
 	if proseFinish {
-		kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
-			if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
-				retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
-				if st != nil {
-					st.output.sourceContext = retryComp.SourceContext
-				}
-				completion = retryComp
-				tokens = retryTokens
-			}
+		completion, tokens, err = l.settleProseFinishCompletion(ctx, sess, client, req, onProgress, sourceRequest, st, llmCallID, providerID, model, completion, tokens)
+		if err != nil {
+			return nil, nil, err
 		}
-		// Calls the final turn will not run are the model's miss, not a silent provider.
-		if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
-			return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
-		}
-		completion.ToolCalls = kept
 	}
 	// Empty completions fail before the terminal event.
 	if !modelcall.CompletionHasPayload(completion) {
@@ -471,6 +439,71 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	completion.ProviderID = providerID
 	completion.Model = model
+	return completion, tokens, nil
+}
+
+func (l *modelTurn) resolveAndTrackTurnRoute(ctx context.Context, sess *api.Session, st *promptLoopTurnState) (string, string) {
+	callProvider, callModel := l.resolveUsageMeta(sess, &modelcall.Completion{}) //nolint:contextcheck // pure registry lookup
+	if callProvider == "" && callModel == "" && sess != nil {
+		callProvider, callModel = strings.TrimSpace(sess.ProviderID), strings.TrimSpace(sess.Model)
+	}
+	if st != nil && (st.lastProviderID != "" || st.lastModel != "") &&
+		(callProvider != "" || callModel != "") &&
+		(callProvider != st.lastProviderID || callModel != st.lastModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, st.lastProviderID, st.lastModel, callProvider, callModel)
+		}
+		st.lastProviderID, st.lastModel = callProvider, callModel
+	}
+	return callProvider, callModel
+}
+
+func (l *modelTurn) observeStreamRouteFailover(
+	ctx context.Context,
+	sess *api.Session,
+	st *promptLoopTurnState,
+	initialProvider, initialModel, actualProvider, actualModel string,
+) {
+	if (initialProvider != "" || initialModel != "") &&
+		(actualProvider != "" || actualModel != "") &&
+		(actualProvider != initialProvider || actualModel != initialModel) {
+		if l.Context != nil && l.Context.Deps.OnModelFailover != nil {
+			l.Context.Deps.OnModelFailover(ctx, sess, initialProvider, initialModel, actualProvider, actualModel)
+		}
+	}
+	if st != nil && (actualProvider != "" || actualModel != "") {
+		st.lastProviderID, st.lastModel = actualProvider, actualModel
+	}
+}
+
+func (l *modelTurn) settleProseFinishCompletion(
+	ctx context.Context,
+	sess *api.Session,
+	client modelcall.LLMClient,
+	req modelcall.CompletionRequest,
+	onProgress func(*modelcall.Completion),
+	sourceRequest *modelcall.SourceRequestCapture,
+	st *promptLoopTurnState,
+	llmCallID, providerID, model string,
+	completion *modelcall.Completion,
+	tokens []string,
+) (*modelcall.Completion, []string, error) {
+	kept := retainOfferedToolCalls(nil, "", completion.ToolCalls, workerProseOfferedTools(sess))
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" && allBookkeepingToolCalls(completion.ToolCalls) {
+		if retryComp, retryTokens, ok := l.retryProseFinishAfterBookkeeping(ctx, sess, client, req, onProgress, llmCallID, providerID, model); ok {
+			retryComp.SourceContext = sourceRequest.ForCompletion(retryComp)
+			if st != nil {
+				st.output.sourceContext = retryComp.SourceContext
+			}
+			completion = retryComp
+			tokens = retryTokens
+		}
+	}
+	// Calls the final turn will not run are the model's miss, not a silent provider.
+	if len(kept) == 0 && len(completion.ToolCalls) > 0 && strings.TrimSpace(completion.Content) == "" {
+		return nil, nil, &ProseTurnToolCallError{ProviderID: providerID, Model: model, Tools: proseTurnToolNames(completion.ToolCalls), CloseoutReason: st.closeoutCauseTextOrEmpty()}
+	}
+	completion.ToolCalls = kept
 	return completion, tokens, nil
 }
 
