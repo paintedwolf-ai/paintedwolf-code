@@ -329,6 +329,12 @@ func allTypedDomainBindings() []domainFactBinding {
 
 var hostTypedDomainBindings = allTypedDomainBindings()
 
+var declaredSupportsCapabilityFacts = map[string]bool{
+	"paintedwolf.supports_socket_paths":     true,
+	"paintedwolf.supports_local_listen":     true,
+	"paintedwolf.supports_loopback_connect": true,
+}
+
 func invocationRecoveryRegistrations() []BindingRegistration {
 	srcCat := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourceCatalogProperty}
 	srcDeriv := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourcePureDerivation}
@@ -338,10 +344,12 @@ func invocationRecoveryRegistrations() []BindingRegistration {
 		ScalarBinding(NewFactKey[bool]("paintedwolf.argument_schema_matches_tool", oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(NewFactKey[bool]("paintedwolf.capability_contract_known", oarcore.TypeBool), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		ScalarBinding(NewFactKey[[]string]("paintedwolf.capability_request_fields", oarcore.TypeListString), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(NewFactKey[bool]("paintedwolf.supports_socket_paths", oarcore.TypeBool), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(NewFactKey[bool]("paintedwolf.supports_local_listen", oarcore.TypeBool), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
+		ScalarBinding(NewFactKey[bool]("paintedwolf.supports_loopback_connect", oarcore.TypeBool), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 	}
 	for _, field := range toolcontract.CapabilityRequestFields() {
 		out = append(out,
-			ScalarBinding(NewFactKey[bool]("paintedwolf.supports_"+field, oarcore.TypeBool), srcCat, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 			ScalarBinding(NewFactKey[bool]("paintedwolf.missing_capability_"+field, oarcore.TypeBool), srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		)
 	}

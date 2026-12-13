@@ -191,6 +191,11 @@ func publishAuthoritativeDerivations(pub *FactPublisher, gc *GuardContext, decl 
 	oarcopy.PublishInvocationRecovery(invMap, gc.Invocation.Tool, gc.Invocation.ToolArgs, gc.Invocation.CapabilityContract)
 	narrowCapabilityRecoveryByProjectedSchema(invMap, gc.Reach, gc.Invocation.Tool)
 	delete(invMap, "paintedwolf.argument_schema_tool")
+	for name := range invMap {
+		if strings.HasPrefix(name, "paintedwolf.supports_") && !declaredSupportsCapabilityFacts[name] {
+			delete(invMap, name)
+		}
+	}
 	if err := publishDerivedMap(pub, InvocationRecoverySourceSymbol, invMap); err != nil {
 		return err
 	}
