@@ -74,16 +74,11 @@ func (l *modelTurn) buildTurnRequest(
 	if err != nil {
 		return coordinatorTurnRequest{}, err
 	}
-	preflightFitted := false
-	if l.Deps.FitRequest != nil && candidate.toolUse != modelcall.ToolUseForbidden &&
+	if l.Deps.PreviewFitRequest != nil && candidate.toolUse != modelcall.ToolUseForbidden &&
 		candidate.toolPlan.Immediate("request_tools") && l.Context.Deps.RequiredLoadedTools != nil {
 		required := l.Context.requiredDeferredTools(sess)
 		if hasOptionalToolsBeyond(activated, required) {
-			fitted, fitErr := l.Deps.FitRequest(ctx, sess, history, prefit)
-			if fitErr == nil {
-				prefit = fitted
-				preflightFitted = true
-			} else {
+			if fitErr := l.Deps.PreviewFitRequest(ctx, sess, history, prefit); fitErr != nil {
 				var tooSmall *failure.ProviderContextTooSmallError
 				if errors.As(fitErr, &tooSmall) {
 					slog.InfoContext(ctx, "optional preloaded tools exceeded context budget; rebuilding with required tool projection",
@@ -99,7 +94,7 @@ func (l *modelTurn) buildTurnRequest(
 			}
 		}
 	}
-	return l.finalizeTurnCandidate(ctx, sess, sessionID, history, candidate, prefit, preflightFitted, st)
+	return l.finalizeTurnCandidate(ctx, sess, sessionID, history, candidate, prefit, st)
 }
 
 type turnCandidate struct {
@@ -227,7 +222,6 @@ func (l *modelTurn) finalizeTurnCandidate(
 	history []api.Message,
 	candidate turnCandidate,
 	req modelcall.CompletionRequest,
-	preflightFitted bool,
 	st *promptLoopTurnState,
 ) (coordinatorTurnRequest, error) {
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(candidate.messages)}, "", nil); blocked {
@@ -246,7 +240,6 @@ func (l *modelTurn) finalizeTurnCandidate(
 	}
 	if len(feedback) > 0 {
 		req.Messages = append(append([]api.Message(nil), candidate.messages...), feedback...)
-		preflightFitted = false
 	}
 	var policyBinding tools.AgentPolicyBinding
 	if l.Context.Deps.PrepareAgentPolicy != nil {
@@ -256,7 +249,7 @@ func (l *modelTurn) finalizeTurnCandidate(
 			return coordinatorTurnRequest{}, bindErr
 		}
 	}
-	if l.Deps.FitRequest != nil && !preflightFitted {
+	if l.Deps.FitRequest != nil {
 		var err error
 		req, err = l.Deps.FitRequest(ctx, sess, history, req)
 		if err != nil {
