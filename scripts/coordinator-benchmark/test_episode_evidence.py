@@ -225,6 +225,11 @@ class EpisodeExportTests(unittest.TestCase):
             seed_ledger(ledger_path(capture), session)
             with self.assertRaisesRegex(ValueError, 'scan-excludes catalog is unavailable'):
                 episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
+            scanners = capture / 'lycaon/config/runtime/scanners'
+            scanners.mkdir(parents=True)
+            (scanners / 'scan-excludes.yaml').write_text('version: 1\ngroups: [{id: engine, patterns: [.git]}]\n')
+            with self.assertRaisesRegex(ValueError, 'overlay directory metadata is unavailable'):
+                episode_evidence.export(capture, {'session_id': session, 'project_dir': str(project)}, capture)
             with self.assertRaisesRegex(ValueError, 'snapshot boundary vocabulary is unavailable'):
                 episode_evidence.export(capture, {'session_id': session}, capture)
             with self.assertRaisesRegex(ValueError, 'worker-reports schema is unavailable'):

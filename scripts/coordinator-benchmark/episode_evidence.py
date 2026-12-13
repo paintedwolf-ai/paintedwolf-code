@@ -46,14 +46,18 @@ def _json_or(raw, default):
 
 
 def _exclude_patterns(source):
-    path = pathlib.Path(source) / 'lycaon/config/runtime/scanners/scan-excludes.yaml'
-    if not path.is_file():
-        raise ValueError('scan-excludes catalog is unavailable for source: ' + str(path))
-    doc = yaml.safe_load(path.read_text()) or {}
+    scanners = pathlib.Path(source) / 'lycaon/config/runtime/scanners'
+    excludes_path = scanners / 'scan-excludes.yaml'
+    overlay_path = scanners / 'overlay-dir.generated.yaml'
+    if not excludes_path.is_file():
+        raise ValueError('scan-excludes catalog is unavailable for source: ' + str(excludes_path))
+    if not overlay_path.is_file():
+        raise ValueError('overlay directory metadata is unavailable for source: ' + str(overlay_path))
+    doc = yaml.safe_load(excludes_path.read_text()) or {}
     groups = doc.get('groups') or []
-    overlay = doc.get('overlay_dir')
+    overlay = (yaml.safe_load(overlay_path.read_text()) or {}).get('overlay_dir')
     if not groups or not isinstance(overlay, str) or not overlay.strip():
-        raise ValueError('scan-excludes catalog lacks groups or overlay_dir: ' + str(path))
+        raise ValueError('scan-excludes or overlay directory metadata is empty for source: ' + str(scanners))
     return tuple(
         pattern.replace('${overlay_dir}', overlay.strip()).strip('/')
         for group in groups

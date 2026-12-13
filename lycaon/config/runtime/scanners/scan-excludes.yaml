@@ -3,7 +3,6 @@
 # Ambiguous directory names remain in scope under not_excluded.
 
 version: 1
-overlay_dir: .paintedwolf
 
 groups:
   - id: engine
