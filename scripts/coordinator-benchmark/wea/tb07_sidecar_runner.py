@@ -21,7 +21,9 @@ import sqlite3
 import subprocess
 import sys
 import time
-import urllib.error, urllib.parse, uuid
+import urllib.error
+import urllib.parse
+import uuid
 from typing import Any
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
@@ -45,7 +47,14 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
-from wea.tb07_approvals import _read_checkpoint_and_decision_ro, _read_pending_checkpoint_for_call, _select_option, warm_batch_failure
+from wea.tb07_approvals import (
+    _read_checkpoint_and_decision_ro,
+    _read_pending_checkpoint_for_call,
+    _select_option,
+    _try_stale_approval,
+    build_tool_approval_payload,
+    warm_batch_failure,
+)
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
 TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
@@ -293,7 +302,7 @@ def _call_with_checkpoint_inspect(
                     cp_info["rung"] = str(opt.get("rung") or "")
                     app.request(
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": opt["id"]},
+                        build_tool_approval_payload(plan, str(opt["id"])),
                     )
                 else:
                     guidance = "Denied by TB07 sidecar runner." if action == "reject" else "Unexpected ask in no-ask probe."
@@ -1376,23 +1385,6 @@ def _run_warmed_slots(
             app.close(cleanup=False)
 
     return list(receipts)
-
-
-def _try_stale_approval(
-    app: Any, session_id: str, checkpoint_id: str, option_id: str,
-) -> tuple[int, Any]:
-    try:
-        return 200, app.request(
-            f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
-            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
-        )
-    except urllib.error.HTTPError as exc:
-        with exc:
-            body = exc.read().decode("utf-8", errors="replace")
-        try:
-            return exc.code, json.loads(body)
-        except json.JSONDecodeError:
-            return exc.code, body
 
 
 def _run_a12_restart_slots(
