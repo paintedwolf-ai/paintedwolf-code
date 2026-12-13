@@ -267,21 +267,12 @@ func (m *Service) sessionInfo(ctx context.Context, sess *api.Session, originals 
 	}
 	info.ProviderID, info.Model = m.Model(ctx, sess)
 	if m.scratch != nil {
-		if areas, err := m.scratch.SessionAreasFor(ctx, sess.ID); err == nil {
-			info.SessionAreas = areas
-		}
-		areasCache := map[string]projectroot.SessionAreas{sess.ID: info.SessionAreas}
-		info.AreasForSession = func(id string) projectroot.SessionAreas {
-			if cached, ok := areasCache[id]; ok {
-				return cached
-			}
-			areas, err := m.scratch.SessionAreasFor(ctx, id)
-			if err != nil {
-				areas = projectroot.SessionAreas{}
-			}
-			areasCache[id] = areas
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
 			return areas
-		}
+		})
+		info.SessionAreas = areasFor(sess.ID)
+		info.AreasForSession = areasFor
 	}
 	if prior, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID); err == nil && ok {
 		current, err := m.compactionStore.CompactionViewCurrent(ctx, sess.ID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)

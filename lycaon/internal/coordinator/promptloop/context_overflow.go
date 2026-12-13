@@ -108,16 +108,11 @@ func (l *modelTurn) compactHistoryToWindow(
 		ID: sessionID,
 	}
 	if l.Deps.SessionAreasFor != nil {
-		info.SessionAreas = l.Deps.SessionAreasFor(ctx, sessionID)
-		areasCache := map[string]projectroot.SessionAreas{sessionID: info.SessionAreas}
-		info.AreasForSession = func(id string) projectroot.SessionAreas {
-			if cached, ok := areasCache[id]; ok {
-				return cached
-			}
-			areas := l.Deps.SessionAreasFor(ctx, id)
-			areasCache[id] = areas
-			return areas
-		}
+		areasFor := projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			return l.Deps.SessionAreasFor(ctx, id)
+		})
+		info.SessionAreas = areasFor(sessionID)
+		info.AreasForSession = areasFor
 	}
 	if sess != nil {
 		info.AgentType = sess.AgentType

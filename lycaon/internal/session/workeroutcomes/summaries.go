@@ -217,21 +217,11 @@ func (m *Summaries) completeWorkerSummary(
 	var childAreas projectroot.SessionAreas
 	var areasForSession func(string) projectroot.SessionAreas
 	if m.scratch != nil {
-		if areas, err := m.scratch.SessionAreasFor(ctx, draft.input.ChildSessionID); err == nil {
-			childAreas = areas
-		}
-		areasCache := map[string]projectroot.SessionAreas{draft.input.ChildSessionID: childAreas}
-		areasForSession = func(id string) projectroot.SessionAreas {
-			if cached, ok := areasCache[id]; ok {
-				return cached
-			}
-			areas, err := m.scratch.SessionAreasFor(ctx, id)
-			if err != nil {
-				areas = projectroot.SessionAreas{}
-			}
-			areasCache[id] = areas
+		areasForSession = projectroot.MemoizeSessionAreas(func(id string) projectroot.SessionAreas {
+			areas, _ := m.scratch.SessionAreasFor(ctx, id)
 			return areas
-		}
+		})
+		childAreas = areasForSession(draft.input.ChildSessionID)
 	}
 	ws := &api.WorkerSummaryMeta{
 		SourceContext:  sourceref.ForResponseWithAreas(draft.childMessages, envelope, childAreas, areasForSession),
