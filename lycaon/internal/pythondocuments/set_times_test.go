@@ -592,4 +592,116 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 			t.Fatalf("recreated a.txt = %q (err=%v), want fresh-a", string(got), err)
 		}
 	})
+
+	t.Run("same-key rename, directory fd utimens with rmdir invalidation, and bounded readObjects lifetime", func(t *testing.T) {
+		sub := t.TempDir()
+		if err := os.WriteFile(filepath.Join(sub, "same.txt"), []byte("same-data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(sub, "empty_dir"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(sub, "keep_dir"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sub, "seq.txt"), []byte("seq-data"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		door := &testMutationDoor{rootDir: sub}
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: sub}}, nil, door)
+		overlay := NewOverlayAdapter(OverlayConfig{
+			ExecutionID: "object-lifetime",
+			Store:       store,
+			Roots:       []RootSpec{{ID: "r1", Label: "r1", GuestPath: filepath.ToSlash(sub), Default: true}},
+		})
+		adapter := overlay.ForRoot("r1", "")
+
+		// 1. Same-key rename(A, A) preserves live read binding; missing-source rename fails ENOENT.
+		if rerr := adapter.Rename(ctx, "missing.txt", "missing.txt"); rerr != pythonruntime.ErrnoENOENT {
+			t.Fatalf("same-key rename on missing source = %v, want ENOENT", rerr)
+		}
+		fSame, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "same.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open same.txt: %v", errno)
+		}
+		if rerr := adapter.Rename(ctx, "same.txt", "same.txt"); rerr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename(same.txt, same.txt): %v", rerr)
+		}
+		wantSameMt := time.Date(2025, 11, 6, 10, 0, 0, 0, time.UTC)
+		if errno := fSame.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantSameMt.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("fSame Utimens after rename(A,A): %v", errno)
+		}
+		_ = fSame.Close()
+
+		// 2. Directory read descriptor supports fd Utimens, and Rmdir invalidates open directory fd.
+		dKeep, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "keep_dir", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open keep_dir: %v", errno)
+		}
+		wantDirMt := time.Date(2025, 11, 7, 11, 0, 0, 0, time.UTC)
+		if errno := dKeep.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantDirMt.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("dKeep Utimens: %v", errno)
+		}
+		_ = dKeep.Close()
+
+		dEmpty, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "empty_dir", Flags: pythonruntime.OpenRead | pythonruntime.OpenDirectory})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open empty_dir: %v", errno)
+		}
+		if rerr := adapter.Rmdir(ctx, "empty_dir"); rerr != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rmdir empty_dir: %v", rerr)
+		}
+		if errno := dEmpty.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantDirMt.UnixNano()); errno != pythonruntime.ErrnoENOENT {
+			t.Fatalf("dEmpty Utimens after Rmdir = %v, want ENOENT", errno)
+		}
+		_ = dEmpty.Close()
+
+		// 3. Sequential open/close releases readObjects; two handles with one close preserves live binding until promotion.
+		s1, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "seq.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open s1: %v", errno)
+		}
+		_ = s1.Close()
+		overlay.mu.Lock()
+		if len(overlay.readObjects) != 0 {
+			overlay.mu.Unlock()
+			t.Fatalf("expected readObjects empty after closing all unstaged read handles, got %d", len(overlay.readObjects))
+		}
+		overlay.mu.Unlock()
+
+		s2a, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "seq.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open s2a: %v", errno)
+		}
+		s2b, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "seq.txt", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open s2b: %v", errno)
+		}
+		_ = s2a.Close()
+		wantSeqMt := time.Date(2025, 11, 8, 12, 0, 0, 0, time.UTC)
+		if errno := s2b.(interface{ Utimens(int64, int64) pythonruntime.Errno }).Utimens(experimentalsys.UTIME_OMIT, wantSeqMt.UnixNano()); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("s2b Utimens after s2a close: %v", errno)
+		}
+		_ = s2b.Close()
+
+		if _, err := overlay.Settle(ctx, true); err != nil {
+			t.Fatalf("Settle: %v", err)
+		}
+		for _, chk := range []struct {
+			rel  string
+			want time.Time
+		}{
+			{"same.txt", wantSameMt},
+			{"keep_dir", wantDirMt},
+			{"seq.txt", wantSeqMt},
+		} {
+			info, err := os.Stat(filepath.Join(sub, chk.rel))
+			if err != nil {
+				t.Fatalf("stat %s: %v", chk.rel, err)
+			}
+			if !info.ModTime().UTC().Equal(chk.want) {
+				t.Fatalf("settled %s mtime = %v, want %v", chk.rel, info.ModTime().UTC(), chk.want)
+			}
+		}
+	})
 }

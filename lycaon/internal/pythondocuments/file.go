@@ -226,9 +226,19 @@ func (f *overlayFile) Close() pythonruntime.Errno {
 	size := int64(len(f.node.data))
 	f.node.mu.Unlock()
 
-	if target.Namespace == pythonruntime.NamespaceWorkspace && f.canWrite() {
+	if target.Namespace == pythonruntime.NamespaceWorkspace {
 		f.adapter.mu.Lock()
-		f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
+		if f.canWrite() {
+			f.adapter.recordOverlayEventLocked(f.parentOpID, "close", target, nil, size, f.writeOriginFrame)
+		} else {
+			k := f.adapter.canonicalKey(target)
+			if ro, ok := f.adapter.readObjects[k]; ok && ro == f.node {
+				ro.openReadHandles--
+				if ro.openReadHandles <= 0 {
+					delete(f.adapter.readObjects, k)
+				}
+			}
+		}
 		f.adapter.mu.Unlock()
 	}
 	return pythonruntime.ErrnoSuccess

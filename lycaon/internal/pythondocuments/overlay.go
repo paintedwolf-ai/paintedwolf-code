@@ -40,6 +40,7 @@ type overlayNode struct {
 	createdInOverlay bool
 	contentModified  bool
 	unlinked         bool
+	openReadHandles  int
 	originTarget     *pythonruntime.CanonicalTarget
 	mutationSeq      uint64
 	parentOpID       string
