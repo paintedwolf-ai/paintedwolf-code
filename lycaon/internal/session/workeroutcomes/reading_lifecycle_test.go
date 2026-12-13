@@ -769,12 +769,12 @@ func (s *spyBoundedLedger) ListBySession(ctx context.Context, projectID, session
 
 func (s *spyBoundedLedger) ListPendingOutcomesForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	s.parentPendingCalls++
-	return s.SQLQueue.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
+	return s.ParentReads.ListPendingOutcomesForParent(ctx, projectID, parentSessionID)
 }
 
 func (s *spyBoundedLedger) ListPendingOverlaysForParent(ctx context.Context, projectID, parentSessionID string) ([]api.WorkerTask, error) {
 	s.parentOverlayCalls++
-	return s.SQLQueue.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
+	return s.ParentReads.ListPendingOverlaysForParent(ctx, projectID, parentSessionID)
 }
 
 // TestBoundedParentReadIgnoresHistoryAndUnrelatedParents proves that
