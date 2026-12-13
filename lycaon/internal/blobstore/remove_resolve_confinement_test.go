@@ -22,15 +22,20 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		oldTime := time.Now().Add(-2 * time.Minute)
 		testutil.FailErr(t, "age old body", os.Chtimes(abs, oldTime, oldTime))
 
+		var raceWriteErr, raceRenameErr error
 		prev := beforeRemoveAtBeforeCommit
 		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
 		beforeRemoveAtBeforeCommit = func() {
 			tmp := abs + ".next"
-			_ = os.WriteFile(tmp, []byte("fresh"), 0o600)
-			_ = os.Rename(tmp, abs)
+			raceWriteErr = os.WriteFile(tmp, []byte("fresh"), 0o600)
+			if raceWriteErr == nil {
+				raceRenameErr = os.Rename(tmp, abs)
+			}
 		}
 
 		removed, err := store.RemoveAtBefore(rel, time.Now().Add(-time.Minute))
+		testutil.FailErr(t, "write replacement in race hook", raceWriteErr)
+		testutil.FailErr(t, "rename replacement in race hook", raceRenameErr)
 		testutil.FailErr(t, "RemoveAtBefore on raced replacement", err)
 		if removed {
 			t.Fatal("RemoveAtBefore removed freshly replaced entry")

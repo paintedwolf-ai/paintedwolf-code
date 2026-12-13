@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -120,7 +121,7 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 			t.Fatalf("walkRootTree(file.txt) = %v, want ErrUnauthorizedGitTarget", err)
 		}
 
-		if os.Geteuid() != 0 {
+		if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 			unreadable := filepath.Join(base, "unreadable.txt")
 			testutil.FailErr(t, "write unreadable", os.WriteFile(unreadable, []byte("x"), 0o000))
 			t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
