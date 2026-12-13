@@ -58,16 +58,16 @@ func runPinnedFzfOracle(t *testing.T, stdin string, args ...string) (string, int
 	return "", 0, false
 }
 
-func TestFzfFilterParity(t *testing.T) {
-	t.Setenv("PATH", "")
+type fzfFilterParityCase struct {
+	name       string
+	args       []string
+	stdin      string
+	wantStdout string
+	wantStatus int
+}
 
-	cases := []struct {
-		name       string
-		args       []string
-		stdin      string
-		wantStdout string
-		wantStatus int
-	}{
+func fzfFilterParityCases() []fzfFilterParityCase {
+	return []fzfFilterParityCase{
 		{
 			name:       "exact_prefix_suffix_equal",
 			args:       []string{"-f", "'beta"},
@@ -244,6 +244,11 @@ func TestFzfFilterParity(t *testing.T) {
 			wantStatus: 1,
 		},
 	}
+}
+
+func TestFzfFilterParity(t *testing.T) {
+	t.Setenv("PATH", "")
+	cases := fzfFilterParityCases()
 
 	h := newHarness(t, nil)
 	for _, tc := range cases {
@@ -555,7 +560,7 @@ func TestFzfConcurrentSchemesAndTiebreaksRace(t *testing.T) {
 				j := jobs[idx]
 				got := h.exec(j.stdin, append([]string{"fzf"}, j.args...)...)
 				if got.err != nil || got.result.Status != 0 {
-					errCh <- fmt.Errorf("worker %d round %d job %s: status=%d err=%v", workerID, r, j.name, got.result.Status, got.err)
+					errCh <- fmt.Errorf("worker %d round %d job %s: status=%d err=%w", workerID, r, j.name, got.result.Status, got.err)
 					return
 				}
 				if got.stdout != expected[idx] {

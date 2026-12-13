@@ -97,10 +97,10 @@ func TestSelectModeNamesWhatPrepareSelects(t *testing.T) {
 
 		"find . -name x -delete": "-delete",
 		// fzf withholds read-only without trustworthy default/option facts, and surfaces explicit effect plans.
-		"fzf -f alpha":         "",
-		"fzf --preview cat":    "effect",
-		"fzf --listen 6266":    "effect",
-		"fzf --history hist":   "effect",
+		"fzf -f alpha":       "",
+		"fzf --preview cat":  "effect",
+		"fzf --listen 6266":  "effect",
+		"fzf --history hist": "effect",
 	} {
 		var argv commandprogram.Fields
 		var words []string

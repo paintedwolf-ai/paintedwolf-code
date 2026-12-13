@@ -166,6 +166,7 @@ func runFzf(inv *invocation) error {
 		return runFzfInteractive(inv, plan.classified)
 	case FzfModeEffect:
 		return runFzfEffect(inv, plan.classified)
+	case FzfModeReadOnly:
 	}
 
 	if opts.Filter == nil {

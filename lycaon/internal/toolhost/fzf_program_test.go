@@ -258,7 +258,8 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 	}
 	testutil.FailErr(t, "write big.txt", os.WriteFile(filepath.Join(envSpill.Dir, "big.txt"), bigBuf.Bytes(), 0o600))
 
-	failingSpills := &fzfFailingSpills{err: errors.New("injected spill failure")}
+	errInjectedSpill := errors.New("injected spill failure")
+	failingSpills := &fzfFailingSpills{err: errInjectedSpill}
 	ownerTools := pipeSemanticsOwnerTools(envSpill.Fixture)
 	ownerTools.spills = func(textutil.SpillStorage) textutil.SpillStorage {
 		return failingSpills
@@ -268,23 +269,53 @@ func TestToolhostFzfCancellationAndSpillFailure(t *testing.T) {
 
 	tightMem, memErr := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 384 * 1024, State: 384 * 1024})
 	testutil.FailErr(t, "create tight program memory", memErr)
+
+	var innerMu sync.Mutex
+	var innerInvokeErr error
 	envSpill.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, _ *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-		return composed(tc, paths, tightMem, admission)
+		owners, err := composed(tc, paths, tightMem, admission)
+		if err != nil {
+			return owners, err
+		}
+		orig := owners.Natives["fzf"]
+		origPrepare := orig.Prepare
+		orig.Prepare = func(ctx context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			prepared, err := origPrepare(ctx, frame, dispatch, request)
+			if err != nil {
+				return prepared, err
+			}
+			origInvoke := prepared.Invoke
+			prepared.Invoke = func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				res, invokeErr := origInvoke(ctx, admitted, streams)
+				innerMu.Lock()
+				innerInvokeErr = invokeErr
+				innerMu.Unlock()
+				return res, invokeErr
+			}
+			return prepared, nil
+		}
+		owners.Natives["fzf"] = orig
+		return owners, nil
 	}
 
 	out, err = envSpill.Call(t, t.Context(), `fzf -f alpha < big.txt`)
 	if failingSpills.createCalls.Load() == 0 {
 		t.Fatal("expected forced spill at toolhost entry to invoke SpillStorage.Create")
 	}
-	if err != nil {
-		if !strings.Contains(err.Error(), "injected spill failure") {
-			t.Fatalf("expected injected spill failure error, got %v", err)
-		}
-	} else {
+	innerMu.Lock()
+	gotInnerErr := innerInvokeErr
+	innerMu.Unlock()
+	if !errors.Is(gotInnerErr, errInjectedSpill) {
+		t.Fatalf("expected inner owner Invoke to return injected spill sentinel, got %v", gotInnerErr)
+	}
+	if err == nil {
 		res := decodePipeOutcome(t, out)
-		if res.Status == 0 || (!strings.Contains(res.Stderr, "injected spill failure") && !strings.Contains(out, "injected spill failure") && res.Status != 2) {
-			t.Fatalf("expected injected spill failure in outcome, got status=%d state=%q stderr=%q raw=%q", res.Status, res.State, res.Stderr, out)
+		if res.Status != 2 || res.State != "failed" {
+			t.Fatalf("expected structured public failure (status=2, state=failed), got status=%d state=%q stop=%q stderr=%q",
+				res.Status, res.State, res.StopCode, res.Stderr)
 		}
+	} else if !errors.Is(err, errInjectedSpill) {
+		t.Fatalf("expected injected spill sentinel error, got %v", err)
 	}
 	if inUse := tightMem.InUse(); inUse.Working != 0 || inUse.State != 0 {
 		t.Fatalf("expected ProgramMemory released after spill failure, got inUse=%+v", inUse)

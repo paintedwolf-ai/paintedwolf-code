@@ -208,7 +208,7 @@ func FzfModeFromBound(bound commandprogram.BoundArgv) (string, bool) {
 		}
 	}
 	classified, err := ClassifyFzfInvocation(words, nil, nil, false)
-	if err != nil || !classified.Known {
+	if err != nil {
 		return "", false
 	}
 	return string(classified.Mode), true
