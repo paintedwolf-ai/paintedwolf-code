@@ -126,7 +126,6 @@ type programRun struct {
 	publishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 
 	externalHidden bool
-	pythonRunner   PythonRunner
 	pythonState    pythonRoutingState
 	// retainOutput keeps one child stream in the program output store.
 	retainOutput  func(ctx context.Context, executionID, stream string, data []byte, complete bool) error
@@ -227,7 +226,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock())
+	run, err := initProgramRun(tool, catalog, commands, args, requestedWriteRoots, tc, memory, source, r.clock(), r.PortablePython)
 	if err != nil {
 		return "", err
 	}
@@ -268,7 +267,6 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	run.executor, run.registry, run.recorder, run.supervisor, run.progress = r.Executor, r.Registry, r.Recorder, r.Supervisor, r.Progress
 	run.sessions, run.custody = r.Sessions, r.Provenance
 	run.externalHidden = r.ExternalHidden
-	run.pythonRunner = r.PortablePython
 	run.publishDocument = owners.PublishDocument
 	if err := r.bindProgramCapture(ctx, run); err != nil {
 		return "", err
@@ -336,6 +334,7 @@ func initProgramRun(
 	memory *toolcontract.ProgramMemory,
 	source string,
 	clock commandprogram.Clock,
+	pyRunner PythonRunner,
 ) (*programRun, error) {
 	pythonRuntime, err := extractPythonRuntimeArg(args)
 	if err != nil {
@@ -346,8 +345,21 @@ func initProgramRun(
 		envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots,
 		tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID,
 		window:      newProgramWindow(tc, CanonicalCommandKey(tc, args), clock),
-		pythonState: newPythonRoutingState(pythonRuntime, tc),
+		pythonState: newPythonRoutingState(pyRunner, pythonRuntime, tc),
 	}, nil
+}
+
+func composeProgramNatives(run *programRun, jobs *sessionJobs, listeners listenerInspection) map[string]NativeOperation {
+	return map[string]NativeOperation{
+		"kill":        killOperation(jobs, run.commands["kill"]),
+		"lsof":        listeners.operation(run.commands["lsof"]),
+		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
+		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
+		"sleep":       sleepOperation(run.commands["sleep"]),
+		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonState.runner, run),
+		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonState.runner, run),
+		"python3":     NewPythonNativeOperation(run.commands["python3"], run.pythonState.runner, run),
+	}
 }
 
 func buildProgramEvaluationPorts(
@@ -549,17 +561,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
 	builtins := jobBuiltins(jobs, run.commands)
-	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
-	natives := map[string]NativeOperation{
-		"kill":        killOperation(jobs, run.commands["kill"]),
-		"lsof":        listeners.operation(run.commands["lsof"]),
-		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
-		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
-		"sleep":       sleepOperation(run.commands["sleep"]),
-		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
-		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner, run),
-		"python3":     NewPythonNativeOperation(run.commands["python3"], run.pythonRunner, run),
-	}
+	natives := composeProgramNatives(run, jobs, listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview})
 	dispatcher := &ProgramDispatcher{run: run, builtins: builtins, natives: natives, binder: commandprogram.CatalogBinder{}, paths: paths, shared: &dispatchShared{}, redirections: owners.Redirections, declareLaunch: owners.DeclareLaunch}
 	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
 	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)

@@ -545,12 +545,14 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 }
 
 type pythonRoutingState struct {
+	runner     PythonRunner
 	runtime    string
 	activeVenv *activePythonVenv
 }
 
-func newPythonRoutingState(runtime string, tc tools.ToolContext) pythonRoutingState {
+func newPythonRoutingState(runner PythonRunner, runtime string, tc tools.ToolContext) pythonRoutingState {
 	return pythonRoutingState{
+		runner:     runner,
 		runtime:    runtime,
 		activeVenv: captureActivePythonVenv(os.LookupEnv, tc),
 	}
@@ -824,7 +826,7 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 	if routeToPath {
 		return r.invokeExternalPython(ctx, request, streams, route)
 	}
-	if d.run.pythonRunner == nil {
+	if d.run.pythonState.runner == nil {
 		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
 		return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{
 			"command":      cmdName,
@@ -900,7 +902,12 @@ func (r pythonStageRouter) recordExternalPythonRuntimeFact(request commandprogra
 
 // PythonBindingInfo reports how python/python3 is bound in this program frame
 // for truthful which/type/command -v discovery.
-func (d *ProgramDispatcher) PythonBindingInfo(name string, requestEnv []string) (mode string, bundledAvailable bool, activeVenvPath string) {
+func (d *ProgramDispatcher) PythonBindingInfo(name string, requestEnv []string) (string, bool, string) {
+	return (pythonStageRouter{d: d}).bindingInfo(name, requestEnv)
+}
+
+func (r pythonStageRouter) bindingInfo(name string, requestEnv []string) (mode string, bundledAvailable bool, activeVenvPath string) {
+	d := r.d
 	if d == nil || d.run == nil || !isBarePythonCommand(name) {
 		return "", false, ""
 	}
@@ -908,10 +915,10 @@ func (d *ProgramDispatcher) PythonBindingInfo(name string, requestEnv []string) 
 	if requested == "" {
 		requested = PythonRuntimeAuto
 	}
-	if matched, ok := (pythonStageRouter{d: d}).matchActivePythonVenv(name, requestEnv); ok && requested != PythonRuntimeBundled {
+	if matched, ok := r.matchActivePythonVenv(name, requestEnv); ok && requested != PythonRuntimeBundled {
 		return "active_venv", false, matched.ExecPath
 	}
-	if requested == PythonRuntimePath || d.run.pythonRunner == nil {
+	if requested == PythonRuntimePath || d.run.pythonState.runner == nil {
 		return "path", false, ""
 	}
 	return requested, true, ""
