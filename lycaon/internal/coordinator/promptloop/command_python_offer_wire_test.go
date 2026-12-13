@@ -68,70 +68,79 @@ func decodeAnthropicWireTools(t *testing.T, raw []byte) []decodedWireTool {
 	return out
 }
 
-func findAndVerifyCommandWireTool(t *testing.T, provider string, list []decodedWireTool) decodedWireTool {
+func assertPythonRuntimeSelectorSchema(t *testing.T, provider, toolName string, schema map[string]any, commandRequired bool) {
 	t.Helper()
-	var cmd *decodedWireTool
-	for i := range list {
-		if list[i].Name == "python" {
-			t.Fatalf("%s wire tools must not offer standalone python tool", provider)
-		}
-		if list[i].Name == "command" {
-			cmd = &list[i]
-		}
-	}
-	if cmd == nil {
-		t.Fatalf("%s wire tools missing command entry", provider)
-	}
-	props, ok := cmd.Schema["properties"].(map[string]any)
+	props, ok := schema["properties"].(map[string]any)
 	if !ok {
-		t.Fatalf("%s command schema missing properties object: %#v", provider, cmd.Schema)
+		t.Fatalf("%s %s schema missing properties object: %#v", provider, toolName, schema)
 	}
 	if _, hasCmd := props["command"]; !hasCmd {
-		t.Fatalf("%s command schema missing properties.command", provider)
+		t.Fatalf("%s %s schema missing properties.command", provider, toolName)
 	}
 	pyRuntime, ok := props["python_runtime"].(map[string]any)
 	if !ok {
-		t.Fatalf("%s command schema missing properties.python_runtime", provider)
+		t.Fatalf("%s %s schema missing properties.python_runtime", provider, toolName)
 	}
 	if gotType, _ := pyRuntime["type"].(string); gotType != "string" {
-		t.Fatalf("%s properties.python_runtime.type = %q, want string", provider, gotType)
+		t.Fatalf("%s %s properties.python_runtime.type = %q, want string", provider, toolName, gotType)
 	}
 	if gotDefault, _ := pyRuntime["default"].(string); gotDefault != "auto" {
-		t.Fatalf("%s properties.python_runtime.default = %q, want auto", provider, gotDefault)
+		t.Fatalf("%s %s properties.python_runtime.default = %q, want auto", provider, toolName, gotDefault)
 	}
 	rawEnum, ok := pyRuntime["enum"].([]any)
 	if !ok {
-		t.Fatalf("%s properties.python_runtime.enum missing or not array: %#v", provider, pyRuntime["enum"])
+		t.Fatalf("%s %s properties.python_runtime.enum missing or not array: %#v", provider, toolName, pyRuntime["enum"])
 	}
 	enumVals := make([]string, len(rawEnum))
 	for i, v := range rawEnum {
 		s, ok := v.(string)
 		if !ok {
-			t.Fatalf("%s properties.python_runtime.enum[%d] = %#v, want string", provider, i, v)
+			t.Fatalf("%s %s properties.python_runtime.enum[%d] = %#v, want string", provider, toolName, i, v)
 		}
 		enumVals[i] = s
 	}
 	wantEnum := []string{"auto", "bundled", "path"}
 	if !slices.Equal(enumVals, wantEnum) {
-		t.Fatalf("%s properties.python_runtime.enum = %v, want %v", provider, enumVals, wantEnum)
+		t.Fatalf("%s %s properties.python_runtime.enum = %v, want %v", provider, toolName, enumVals, wantEnum)
 	}
-	if rawReq, ok := cmd.Schema["required"].([]any); ok {
-		var reqNames []string
+	var reqNames []string
+	if rawReq, ok := schema["required"].([]any); ok {
 		for _, v := range rawReq {
 			if s, ok := v.(string); ok {
 				reqNames = append(reqNames, s)
 			}
 		}
-		if !slices.Contains(reqNames, "command") {
-			t.Fatalf("%s command schema required = %v, must include command", provider, reqNames)
-		}
-		if slices.Contains(reqNames, "python_runtime") {
-			t.Fatalf("%s command schema required = %v, python_runtime must be optional", provider, reqNames)
-		}
-	} else {
-		t.Fatalf("%s command schema missing required array: %#v", provider, cmd.Schema)
 	}
-	return *cmd
+	if commandRequired && !slices.Contains(reqNames, "command") {
+		t.Fatalf("%s %s schema required = %v, must include command", provider, toolName, reqNames)
+	}
+	if slices.Contains(reqNames, "python_runtime") {
+		t.Fatalf("%s %s schema required = %v, python_runtime must be optional", provider, toolName, reqNames)
+	}
+}
+
+func findAndVerifyCommandAndVerifyWireTools(t *testing.T, provider string, list []decodedWireTool) (cmdTool decodedWireTool, hasVerify bool) {
+	t.Helper()
+	var cmd *decodedWireTool
+	var verifyTool *decodedWireTool
+	for i := range list {
+		switch list[i].Name {
+		case "python":
+			t.Fatalf("%s wire tools must not offer standalone python tool", provider)
+		case "command":
+			cmd = &list[i]
+		case "verify":
+			verifyTool = &list[i]
+		}
+	}
+	if cmd == nil {
+		t.Fatalf("%s wire tools missing command entry", provider)
+	}
+	assertPythonRuntimeSelectorSchema(t, provider, "command", cmd.Schema, true)
+	if verifyTool != nil {
+		assertPythonRuntimeSelectorSchema(t, provider, "verify", verifyTool.Schema, false)
+	}
+	return *cmd, verifyTool != nil
 }
 
 func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(t *testing.T) {
@@ -142,21 +151,31 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 	schemas, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "toolschema.LoadBundled", err)
 
-	loadCatalogMeta := func(name string) tools.ToolMeta {
+	loadProfileSurfaceMetas := func(t *testing.T, profileID string) []tools.ToolMeta {
 		t.Helper()
-		m, ok := schemas.ToolMeta(name)
-		if !ok {
-			t.Fatalf("bundled catalog missing tool schema %q", name)
+		declared, err := prompts.DeclaredReader(eff, profileID)
+		testutil.FailErr(t, "DeclaredReader("+profileID+")", err)
+		var out []tools.ToolMeta
+		for _, name := range declared.Offered() {
+			if name == "python" {
+				t.Fatalf("production surface %q must not offer standalone python tool", profileID)
+			}
+			m, ok := schemas.ToolMeta(name)
+			if !ok {
+				continue
+			}
+			out = append(out, tools.ToolMeta{
+				Name:               m.Name,
+				Description:        m.Description,
+				DescriptionEffects: m.DescriptionEffects,
+				ArgsSchema:         m.ArgsSchema,
+			})
 		}
-		return tools.ToolMeta{
-			Name:               m.Name,
-			Description:        m.Description,
-			DescriptionEffects: m.DescriptionEffects,
-			ArgsSchema:         m.ArgsSchema,
+		if len(out) == 0 {
+			t.Fatalf("production surface %q resolved zero tool schemas", profileID)
 		}
+		return out
 	}
-	baseCommand := loadCatalogMeta("command")
-	baseRead := loadCatalogMeta("read")
 
 	serializeWire := func(t *testing.T, metas []tools.ToolMeta) (oai, ant []byte) {
 		t.Helper()
@@ -196,10 +215,12 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 		},
 	}
 
+	verifiedVerifyCount := 0
 	for _, sc := range scopes {
 		t.Run(sc.name, func(t *testing.T) {
 			var currentServices toolcontract.PythonServices
-			offeredMetas := []tools.ToolMeta{baseCommand, baseRead}
+			fullSurfaceMetas := loadProfileSurfaceMetas(t, sc.profileID)
+			offeredMetas := fullSurfaceMetas
 
 			loop := NewPromptLoopForTest(PromptLoopDeps{
 				Context: ContextDeps{
@@ -244,11 +265,17 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				return decodeOpenAIWireTools(t, turnOAI), decodeAnthropicWireTools(t, turnAnt)
 			}
 
-			// 1. Cold (Runtime: false) baseline — verify decoded command schema, python_runtime selector, and no standalone python tool.
+			// 1. Cold (Runtime: false) baseline — verify decoded command & verify schemas, python_runtime selector, and no standalone python tool.
 			currentServices = toolcontract.PythonServices{Runtime: false}
 			oaiCold, antCold := buildDecoded()
-			coldOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiCold)
-			coldAnt := findAndVerifyCommandWireTool(t, "anthropic", antCold)
+			coldOAI, hasVerifyOAI := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiCold)
+			coldAnt, hasVerifyAnt := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antCold)
+			if hasVerifyOAI != hasVerifyAnt {
+				t.Fatalf("verify offer parity mismatch: oai=%v ant=%v", hasVerifyOAI, hasVerifyAnt)
+			}
+			if hasVerifyOAI {
+				verifiedVerifyCount++
+			}
 			if strings.Contains(coldOAI.Description, "alpha_pkg") || strings.Contains(coldAnt.Description, "alpha_pkg") {
 				t.Fatalf("cold command description leaked imports: oai=%q", coldOAI.Description)
 			}
@@ -260,8 +287,8 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				PublicImports: []string{"alpha_pkg", "beta.sub"},
 			}
 			oaiWarmA, antWarmA := buildDecoded()
-			warmAOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiWarmA)
-			warmAAnt := findAndVerifyCommandWireTool(t, "anthropic", antWarmA)
+			warmAOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiWarmA)
+			warmAAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antWarmA)
 			if !strings.Contains(warmAOAI.Description, "alpha_pkg") || !strings.Contains(warmAOAI.Description, "beta.sub") {
 				t.Fatalf("warm A openaicompat command description missing imports: %q", warmAOAI.Description)
 			}
@@ -271,8 +298,8 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 
 			// 3. Repeated warm A must not duplicate imports.
 			oaiWarmARepeat, antWarmARepeat := buildDecoded()
-			warmARepeatOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiWarmARepeat)
-			warmARepeatAnt := findAndVerifyCommandWireTool(t, "anthropic", antWarmARepeat)
+			warmARepeatOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiWarmARepeat)
+			warmARepeatAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antWarmARepeat)
 			if warmAOAI.Description != warmARepeatOAI.Description || warmAAnt.Description != warmARepeatAnt.Description {
 				t.Fatalf("repeated warm A drifted:\nfirst=%q\nsecond=%q", warmAOAI.Description, warmARepeatOAI.Description)
 			}
@@ -287,8 +314,8 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				PublicImports: []string{"gamma_pkg"},
 			}
 			oaiWarmB, antWarmB := buildDecoded()
-			warmBOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiWarmB)
-			warmBAnt := findAndVerifyCommandWireTool(t, "anthropic", antWarmB)
+			warmBOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiWarmB)
+			warmBAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antWarmB)
 			if !strings.Contains(warmBOAI.Description, "gamma_pkg") || strings.Contains(warmBOAI.Description, "alpha_pkg") {
 				t.Fatalf("warm B openaicompat command description stale or missing: %q", warmBOAI.Description)
 			}
@@ -303,8 +330,8 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				PublicImports: nil,
 			}
 			oaiFixedNil, antFixedNil := buildDecoded()
-			fixedNilOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiFixedNil)
-			fixedNilAnt := findAndVerifyCommandWireTool(t, "anthropic", antFixedNil)
+			fixedNilOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiFixedNil)
+			fixedNilAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antFixedNil)
 
 			currentServices = toolcontract.PythonServices{
 				Runtime:       true,
@@ -312,8 +339,8 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				PublicImports: []string{},
 			}
 			oaiFixedEmpty, antFixedEmpty := buildDecoded()
-			fixedEmptyOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiFixedEmpty)
-			fixedEmptyAnt := findAndVerifyCommandWireTool(t, "anthropic", antFixedEmpty)
+			fixedEmptyOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiFixedEmpty)
+			fixedEmptyAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antFixedEmpty)
 
 			if fixedNilOAI.Description == fixedEmptyOAI.Description || fixedNilAnt.Description == fixedEmptyAnt.Description {
 				t.Fatalf("fixed Runtime=true/ImageID conflated nil and explicit empty imports:\nnil=%q\nempty=%q", fixedNilOAI.Description, fixedEmptyOAI.Description)
@@ -325,19 +352,25 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 			// 6. Transition back to cold (Runtime: false) must return cleanly to baseline.
 			currentServices = toolcontract.PythonServices{Runtime: false}
 			oaiColdAgain, antColdAgain := buildDecoded()
-			coldAgainOAI := findAndVerifyCommandWireTool(t, "openaicompat", oaiColdAgain)
-			coldAgainAnt := findAndVerifyCommandWireTool(t, "anthropic", antColdAgain)
+			coldAgainOAI, _ := findAndVerifyCommandAndVerifyWireTools(t, "openaicompat", oaiColdAgain)
+			coldAgainAnt, _ := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antColdAgain)
 			if coldAgainOAI.Description != coldOAI.Description || coldAgainAnt.Description != coldAnt.Description {
 				t.Fatalf("return to cold retained stale state:\nagain=%q\nbase=%q", coldAgainOAI.Description, coldOAI.Description)
 			}
 
-			// 7. Restricted surface (no command offered) while Runtime: true must omit command & standalone python and leak no imports.
+			// 7. Restricted surface (real production surface minus command) while Runtime: true must omit command & standalone python and leak no imports.
 			currentServices = toolcontract.PythonServices{
 				Runtime:       true,
 				ImageID:       "img-a",
 				PublicImports: []string{"alpha_pkg"},
 			}
-			offeredMetas = []tools.ToolMeta{baseRead}
+			restrictedMetas := make([]tools.ToolMeta, 0, len(fullSurfaceMetas))
+			for _, m := range fullSurfaceMetas {
+				if m.Name != "command" {
+					restrictedMetas = append(restrictedMetas, m)
+				}
+			}
+			offeredMetas = restrictedMetas
 			oaiRestricted, antRestricted := buildDecoded()
 			for _, pair := range []struct {
 				provider string
@@ -356,6 +389,9 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				}
 			}
 		})
+	}
+	if verifiedVerifyCount == 0 {
+		t.Fatal("expected at least one production surface (coordinator or implement) to offer verify and validate its python_runtime selector")
 	}
 }
 
