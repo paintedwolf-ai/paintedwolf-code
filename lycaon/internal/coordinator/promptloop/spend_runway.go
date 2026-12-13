@@ -290,7 +290,7 @@ func (l *modelTurn) publishLLMCallOK(
 		Status:        api.LLMCallStatusOK,
 		StartedAt:     &started,
 		Writes:        writes,
-		TerminalCause: api.LLMCallTerminalCauseOk,
+		TerminalCause: api.LLMCallTerminalCauseOK,
 		Tokens: api.LLMTokenCounts{
 			Prompt:              usage.PromptTokens,
 			Completion:          usage.CompletionTokens,
