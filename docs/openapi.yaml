@@ -15732,7 +15732,7 @@ paths:
             default: all
       responses:
         '200':
-          description: Project watches and daily spend ceiling summary
+          description: Project watches and configured daily spend estimate
           content:
             application/json:
               schema:
@@ -15755,6 +15755,17 @@ paths:
       operationId: createStandingWatch
       x-person-action: record
       summary: Create a person-owned standing watch in a project
+      description: |
+        A run consumes one daily start when its prompt is admitted. The allowance
+        resets at watch-local midnight. A zone change defers the current reset to
+        the first midnight in the new zone at or after the previous reset time.
+
+        The daily estimate assumes the current schedule and configured limits.
+        Actual charges can differ. A priced run counts estimated provider usage
+        from its own chat turn, workers and checkpoint continuations. Paid calls
+        already in flight can finish above the limit. Missing or unpriced usage
+        stops further paid calls. Allowing unpriced execution disables the run
+        limit and leaves the cumulative session ceiling in effect.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
       requestBody:
@@ -15865,7 +15876,11 @@ paths:
         - projects
       operationId: deleteStandingWatch
       x-person-action: record
-      summary: Delete a standing watch and its stored run history
+      summary: Remove a standing watch from the project and cancel future starts
+      description: |
+        Deleting a watch preserves its chats and their origin. Admitted work
+        keeps its slot and spend guard until it settles. The host clears prompt
+        and gate snapshots after the completed-run retention window.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/WatchId'
@@ -15994,7 +16009,7 @@ paths:
               $ref: '#/components/schemas/StandingWatchRevisionRequest'
       responses:
         '200':
-          description: Created and dispatched standing-watch run
+          description: Recorded standing-watch run with its current admission status
           content:
             application/json:
               schema:
@@ -29982,7 +29997,8 @@ components:
           minimum: 1
         at:
           type: string
-          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$
+          description: A local wall minute in the watch time zone or an RFC 3339 instant with an explicit offset.
+          pattern: ^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$
         every_minutes:
           x-go-pointer: true
           type: integer
@@ -30242,6 +30258,8 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - watch_state
         - run_id
         - watch_id
         - watch_name
@@ -30254,6 +30272,23 @@ components:
         - created_at
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        watch_state:
+          type: string
+          enum:
+            - enabled
+            - paused
+            - disabled
+            - completed
+            - deleted
+        reserved_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
         run_id:
           type: string
           format: uuid
@@ -30385,6 +30420,10 @@ components:
           maximum: 100000000000
         allow_unpriced:
           type: boolean
+        daily_reset_at:
+          type: string
+          format: date-time
+          description: UTC instant when the current run allowance resets.
         daily_run_cap:
           type: integer
           minimum: 1
@@ -30476,12 +30515,24 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - runs
         - watches
         - daily_spend_cap_nano_usd
         - has_unpriced_standing_watch
         - enabled_standing_total
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        runs:
+          description: Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchRun'
         watches:
           type: array
           items:
@@ -30781,6 +30832,7 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
         - action
         - watch_id
         - owner_kind
@@ -30788,6 +30840,11 @@ components:
         - revision
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
         action:
           type: string
           enum:

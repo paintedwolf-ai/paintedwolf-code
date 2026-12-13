@@ -1,11 +1,15 @@
 package watch
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -156,5 +160,55 @@ func TestWW07SourceGrantIdentity(t *testing.T) {
 		if current.Covers(saved, []awaitstore.Condition{source}, nil) || current.Covers(saved, nil, &source) {
 			t.Fatalf("grant %+v incorrectly covered %+v", grant, selected)
 		}
+	}
+}
+
+func TestWW07RevokedDuringCaptureAndWake(t *testing.T) {
+	ctx := t.Context()
+	h := newWW07StandingHarness(t, time.Date(2026, 11, 24, 14, 0, 0, 0, time.UTC))
+	conditions := []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt"}}
+	remove := func() {
+		t.Helper()
+		_, err := h.db.ExecContext(ctx, "DELETE FROM project_roots WHERE id=?", h.rootID)
+		testutil.FailErr(t, "detach selected root", err)
+	}
+	callbacks := h.engine.callbacks()
+	callbacks.ModelPriceCheck = func(context.Context, string, string) (bool, error) { remove(); return true, nil }
+	h.engine.SetCallbacks(callbacks)
+	_, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Capture", Prompt: "Review", Conditions: conditions})
+	var invalid *ValidationError
+	if !errors.As(err, &invalid) {
+		t.Fatalf("stale capture accepted: %v", err)
+	}
+	list, err := h.engine.List(ctx, h.projectID, true)
+	testutil.FailErr(t, "list captures", err)
+	if len(list) != 0 {
+		t.Fatal("stale capture persisted")
+	}
+	testdbseed.InsertProjectRootWithID(t, h.db, h.projectID, h.rootID, h.rootDir)
+	auth, err := ProjectAuthority(ctx, h.db, h.projectID)
+	testutil.FailErr(t, "source grants", err)
+	conditions[0].Root = h.rootID
+	owner := Owner{ProjectID: h.projectID, SessionID: "chat-1"}
+	agent, err := h.store.Register(ctx, RegisterRequest{Owner: owner, Conditions: conditions, Delivery: DeliveryWake, Repeat: true, Authority: auth})
+	testutil.FailErr(t, "register wake", err)
+	testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("review change"), 0600))
+	testutil.FailErr(t, "match", h.store.NotifyWorkspaceChange(ctx, h.projectID, ""))
+	checked := false
+	admitted, err := TryScheduleAmbientWake(ctx, h.store, owner.SessionID, AmbientWakeGate{
+		WorkflowAdmit: func(context.Context, string) (bool, bool) { checked = true; remove(); return true, true },
+		DispatchTurn: func(ctx context.Context, _, _, _ string, a *sessionstore.SubmissionAdmission) error {
+			if err := admitTestWake(ctx, h.store, a); err != nil {
+				return err
+			}
+			t.Fatal("revoked source reached a provider turn")
+			return nil
+		},
+	})
+	testutil.FailErr(t, "wake after revocation", err)
+	view, err := h.store.Inspect(ctx, owner, agent.Handle)
+	testutil.FailErr(t, "inspect revoked watch", err)
+	if !checked || admitted || view.Outcome != OutcomeSourceLost {
+		t.Fatalf("checked=%v admitted=%v outcome=%v", checked, admitted, view.Outcome)
 	}
 }

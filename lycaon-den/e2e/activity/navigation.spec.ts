@@ -1,7 +1,9 @@
+import { captureActivity, sizeActivity } from "./geometry.ts";
 import { expect } from "@playwright/test";
 import { activateProject, apiCreateProjectWithRoot, e2eTempDir, e2eUniqueLabel, gotoShell, webE2e } from "../helpers.ts";
 
-webE2e("Activity restores the viewport and keyboard origin after rows arrive", async ({ page, request }) => {
+webE2e("Activity restores the viewport and keyboard origin after rows arrive", async ({ page, request }, info) => {
+  await page.setViewportSize({ width: 1800, height: 1000 });
   const project = await apiCreateProjectWithRoot(request, e2eTempDir(request, "activity"), e2eUniqueLabel("Activity"));
   await page.route(`**/v1/projects/${project.id}/watches/*/runs**`, route => route.fulfill({ json: { runs: [] } }));
   await gotoShell(page);
@@ -23,6 +25,7 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
     }
   }, project.id);
   const stage = page.getByTestId("project-running-view");
+  await sizeActivity(stage, 560, 744);
   const scroll = stage.getByTestId("activity-list-viewport");
   const frame = stage.locator(".activity-scroll");
   await expect(frame.locator(":scope > .os-scrollbar-vertical")).toHaveCount(1);
@@ -43,6 +46,7 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   await expect(frame).toHaveCount(1);
   const editor = stage.getByTestId("standing-watch-editor");
   await expect(editor.locator(":scope > .activity-footer")).toBeVisible();
+  await captureActivity(stage, info, "edit");
   await page.evaluate(async projectId => {
     const store = await import(/* @vite-ignore */ String("/src/watches/watches-store.ts")) as typeof import("../../src/watches/watches-store.ts");
     const first = store.projectWatchesFor(projectId).standingWatches[0]!;
@@ -55,7 +59,7 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   expect(Math.abs(await menu.evaluate(button => button.getBoundingClientRect().top) - y)).toBeLessThanOrEqual(1);
 });
 
-webE2e("Activity keeps the default editor on one page and wraps settings within the pane", async ({ page, request }) => {
+webE2e("Activity keeps the default editor on one page and wraps settings within the pane", async ({ page, request }, info) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
   const project = await apiCreateProjectWithRoot(request, e2eTempDir(request, "watch-fields"), e2eUniqueLabel("Editor"));
   await gotoShell(page);
@@ -63,23 +67,14 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
   await page.getByTestId("project-running-entry").click();
   const stage = page.getByTestId("project-running-view");
   await expect(stage.getByTestId("project-running-empty")).toBeVisible();
-  const resize = async (width: number, height: number) => {
-    await stage.evaluate(async (pane, bounds) => {
-      await document.fonts.ready;
-      Object.assign(pane.style, { width: bounds.width + "px", height: bounds.height + "px", flex: "none" });
-    }, { width, height });
-    await expect.poll(() => stage.evaluate(pane => ({
-      width: pane.clientWidth, height: pane.clientHeight,
-      narrow: pane.getAttribute("data-browse-band")?.split(" ").includes("max-560") ?? false,
-    }))).toEqual({ width, height, narrow: width <= 560 });
-  };
   const create = stage.getByTestId("activity-new-standing-watch");
-  await resize(560, 744);
+  await sizeActivity(stage, 560, 744);
   await expect(create).toHaveAccessibleName("New standing watch");
   await expect(create.locator(".activity-command__label")).toBeHidden();
-  await resize(561, 744);
+  await sizeActivity(stage, 561, 744);
   await expect(create.locator(".activity-command__label")).toBeVisible();
-  await resize(584, 744);
+  await sizeActivity(stage, 584, 744);
+  await captureActivity(stage, info, "empty");
   await create.press("Enter");
   const name = stage.getByTestId("standing-watch-name-input");
   await expect(name).toBeFocused();
@@ -100,12 +95,14 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     ];
   });
   for (const edge of edges) expect(Math.abs(edge)).toBeLessThanOrEqual(1);
+  await captureActivity(stage, info, "new");
   await stage.getByRole("button", { name: /Run settings/ }).press("Enter");
   for (const width of [360, 320, 900]) {
-    await resize(width, 480);
+    await sizeActivity(stage, width, 480);
     const last = stage.getByLabel(/Allow unpriced models/);
     await last.focus();
     await expect(last).toBeFocused();
+    await captureActivity(stage, info, "settings-" + width);
     await expect.poll(async () => (await dimensions()).overflowX).toBe(0);
     await expect.poll(() => stage.evaluate(pane => {
       const control = pane.querySelector('input[type="checkbox"]')!.getBoundingClientRect();

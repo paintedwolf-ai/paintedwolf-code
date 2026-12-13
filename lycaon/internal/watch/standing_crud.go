@@ -17,7 +17,7 @@ import (
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
 	sws.name, sws.prompt, wr.conditions_json, wr.authority_json, COALESCE(sws.gate_json, ''),
 	sws.min_gap_minutes, sws.target_json, sws.workflow_id, sws.model_id,
-	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,
+	sws.run_spend_limit_usd, sws.allow_unpriced, sws.daily_run_cap, sws.time_zone,sws.billing_start_ns,sws.billing_reset_ns,
 	wr.state, COALESCE(wr.state_reason, ''), sws.interval_anchor, sws.consecutive_failures,
 	COALESCE(sws.kept_from_session_id, ''), COALESCE(sws.kept_from_handle, ''),
 	COALESCE(sws.last_outcome, ''), wr.revision, wr.created_at, wr.updated_at, COALESCE(wr.ended_at, '')`
@@ -27,16 +27,22 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 	var condJSON, authJSON, gateJSON, targetJSON, state, anchorStr string
 	var keptSess, keptHandle, createdAt, updatedAt, endedAt string
 	var allowUnpriced int
+	var dayStart, dayReset int64
 	if err := row.Scan(
 		&sw.WatchID, &sw.ProjectID, &sw.OwnerPersonID,
 		&sw.Name, &sw.Prompt, &condJSON, &authJSON, &gateJSON,
 		&sw.MinGapMinutes, &targetJSON, &sw.WorkflowID, &sw.ModelID,
-		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone,
+		&sw.RunSpendLimitUSD, &allowUnpriced, &sw.DailyRunCap, &sw.TimeZone, &dayStart, &dayReset,
 		&state, &sw.StateReason, &anchorStr, &sw.ConsecutiveFailures,
 		&keptSess, &keptHandle, &sw.LastOutcome, &sw.Revision, &createdAt, &updatedAt, &endedAt,
 	); err != nil {
 		return StandingWatch{}, err
 	}
+	day, err := watchBillingDay(sw.TimeZone, now, dayStart, dayReset)
+	if err != nil {
+		return StandingWatch{}, err
+	}
+	sw.DailyResetAt = day.reset
 	sw.AllowUnpriced = allowUnpriced == 1
 	sw.State = State(state)
 	if err := json.Unmarshal([]byte(condJSON), &sw.Conditions); err != nil {
@@ -79,7 +85,7 @@ func scanStandingWatch(row scanner, now time.Time) (StandingWatch, error) {
 			}
 			sw.NextRuns = make([]string, len(next))
 			for i, t := range next {
-				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339)
+				sw.NextRuns[i] = t.In(loc).Format(time.RFC3339Nano)
 			}
 		}
 	}
@@ -186,7 +192,12 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1)
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1); err != nil {
+		return StandingWatch{}, err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, db.UniqueConflict(err)
 	}
@@ -253,6 +264,9 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	if err != nil {
 		return CancelReceipt{}, err
 	}
+	if err := filterFinalReceipt(ctx, e.store, reg, &receipt); err != nil {
+		return CancelReceipt{}, err
+	}
 	if wasLive && outcome == OutcomeDismissed {
 		if err := insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
 			SourceKind: "standing_dismiss", OccurrenceID: "dismissed:" + reg.WatchID,
@@ -263,7 +277,9 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 		}
 	}
 	if wasLive {
-		publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1)
+		if err := publishWatchEventTx(ctx, e, tx, "watch.updated", reg.Owner.ProjectID, reg.Owner.SessionID, reg.WatchID, "", reg.Lifecycle.Revision+1); err != nil {
+			return CancelReceipt{}, err
+		}
 	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return CancelReceipt{}, err
@@ -317,7 +333,7 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 		}
 	}
 
-	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
+	if err := commitStandingUpdate(ctx, e, current, prepared, actorPersonID, baseRevision, takeover, timerChanged, conditionsChanged, gateChanged || takeover, cursors, newGateBaseline, now); err != nil {
 		return StandingWatch{}, err
 	}
 	if takeover {
@@ -333,6 +349,9 @@ func (e *StandingEngine) Update(ctx context.Context, actorPersonID, projectID, w
 	}
 	if sw.State == StateEnabled {
 		armStandingWatchRuntime(e, sw, now)
+		if !conditionsChanged && !takeover {
+			e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+watchID, now)
+		}
 	}
 	return sw, nil
 }
@@ -388,6 +407,13 @@ func mergeStandingPatch(current StandingWatch, patch StandingWatchPatch) (merged
 	if patch.TimeZone != nil && strings.TrimSpace(*patch.TimeZone) != current.TimeZone {
 		tzChanged = true
 		merged.TimeZone = *patch.TimeZone
+		if patch.Conditions == nil {
+			for i, c := range merged.Conditions {
+				if c.Kind == "timer" {
+					merged.Conditions[i].TimeZone = ""
+				}
+			}
+		}
 	}
 	return merged, condChanged, gateChanged, tzChanged
 }
@@ -399,7 +425,7 @@ func commitStandingUpdate(
 	prepared preparedStandingInput,
 	actorPersonID string,
 	baseRevision int,
-	takeover, timerChanged, gateChanged bool,
+	takeover, timerChanged, conditionsChanged, gateChanged bool,
 	cursors map[string]string,
 	newGateBaseline string,
 	now time.Time,
@@ -427,6 +453,9 @@ func commitStandingUpdate(
 	if err := checkUniqueStandingNameTx(ctx, tx, current.ProjectID, prepared.Name, current.WatchID); err != nil {
 		return err
 	}
+	if err := extendBillingDayTx(ctx, tx, current, prepared.TimeZone, now); err != nil {
+		return err
+	}
 	newOwner, newState, newReason := current.OwnerPersonID, current.State, current.StateReason
 	if takeover {
 		newOwner, newState, newReason = actorPersonID, StateEnabled, ""
@@ -434,7 +463,7 @@ func commitStandingUpdate(
 	newAnchor := current.IntervalAnchor
 	nowStr := now.UTC().Format(time.RFC3339Nano)
 	mergedCursors := reg.Cursors
-	if mergedCursors == nil {
+	if conditionsChanged || takeover || mergedCursors == nil {
 		mergedCursors = map[string]string{}
 	}
 	for k, v := range cursors {
@@ -443,12 +472,10 @@ func commitStandingUpdate(
 	if timerChanged || takeover {
 		newAnchor = now.UTC()
 		mergedCursors[standingLastEvalCursorKey] = nowStr
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-			nowStr, current.WatchID); err != nil {
-			return err
-		}
+		delete(mergedCursors, standingMissedCursorKey)
+	}
+	if err := cancelOutstandingTx(ctx, e, tx, current, nowStr); err != nil {
+		return err
 	}
 	authBytes, err := json.Marshal(prepared.Authority)
 	if err != nil {
@@ -508,6 +535,15 @@ func commitStandingUpdate(
 			return db.UniqueConflict(err)
 		}
 	}
-	publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev)
-	return db.UniqueConflict(commitStandingTx(e, tx))
+	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev); err != nil {
+		return err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return err
+	}
+	if err := commitStandingTx(e, tx); err != nil {
+		return db.UniqueConflict(err)
+	}
+	e.notifyRunCapacity(current.ProjectID)
+	return nil
 }

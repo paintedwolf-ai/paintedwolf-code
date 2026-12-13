@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -114,6 +118,31 @@ func TestWatchProducersAuthorityAndStateLookup(t *testing.T) {
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running' WHERE id='job-p1'")
 	testutil.FailErr(t, "activate job", err)
 	checkSource(reg, "")
+	branchRel := filepath.Join(enginepaths.WorkerBranchesDirName, "job-p1")
+	branch := filepath.Join(db.DataDir(database), branchRel)
+	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0700))
+	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET workspace_relpath=? WHERE id='job-p1'", branchRel)
+	testutil.FailErr(t, "assign branch", err)
+	setLayout := func(id, path string) {
+		t.Helper()
+		testutil.FailErr(t, "worker roots", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+			SnapshotComplete: true,
+			Roots:            []workspace.JobMetaRoot{{ID: id, Label: "worker", Path: path, IsPrimary: true}},
+		}))
+	}
+	setLayout(root.RootID, root.Path)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority, err = auth.WorkerBranch(branch)
+	testutil.FailErr(t, "capture worker root", err)
+	if len(reg.Authority.Roots) != 1 || reg.Authority.Roots[0].Path != branch {
+		t.Fatalf("watch must probe the worker tree: %+v", reg.Authority)
+	}
+	checkSource(reg, "")
+	otherPath := t.TempDir()
+	otherID := testdbseed.InsertProjectRoot(t, database, parent.ProjectID, otherPath)
+	setLayout(otherID, otherPath)
+	checkSource(reg, "SOURCE_UNAVAILABLE")
+	reg.Authority = auth
 	_, err = database.ExecContext(t.Context(), "UPDATE worker_jobs SET status='complete' WHERE id='job-p1'")
 	testutil.FailErr(t, "complete job", err)
 	checkSource(reg, "JOB_UNAVAILABLE")

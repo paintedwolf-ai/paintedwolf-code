@@ -29,10 +29,10 @@ func TestAdmittedHostTurnCancelsBehindTheStopPromptLock(t *testing.T) {
 	id := uuid.NewString()
 	go func() {
 		_, err := svc.HostTurnWithAdmission(ctx, sess.ID, store.PromptSubmissionOriginLoopWake,
-			promptinput.Input{SubmissionID: id, Text: "resume worker wait"}, func() error {
+			promptinput.Input{SubmissionID: id, Text: "resume worker wait"}, &store.SubmissionAdmission{AfterCommit: func() error {
 				close(admitted)
 				return nil
-			})
+			}})
 		finished <- err
 	}()
 	select {

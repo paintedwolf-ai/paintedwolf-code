@@ -82,6 +82,7 @@ type StandingWatch struct {
 	ModelID             string                 `json:"model_id"`
 	RunSpendLimitUSD    float64                `json:"run_spend_limit_usd"`
 	AllowUnpriced       bool                   `json:"allow_unpriced"`
+	DailyResetAt        time.Time              `json:"daily_reset_at"`
 	DailyRunCap         int                    `json:"daily_run_cap"`
 	TimeZone            string                 `json:"time_zone"`
 	State               State                  `json:"state"`
@@ -137,6 +138,10 @@ type StandingWatchPatch struct {
 
 // WatchRun records one scheduled, change-triggered, or manual standing-watch run.
 type WatchRun struct {
+	Sequence        int64
+	WatchState      string
+	WatchName       string
+	ReservedAt      *time.Time
 	RunID           string          `json:"run_id"`
 	WatchID         string          `json:"watch_id"`
 	ProjectID       string          `json:"project_id"`
@@ -177,7 +182,7 @@ type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (
 type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
-type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int)
+type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int, sequence int64) error
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {
@@ -193,13 +198,15 @@ type StandingCallbacks struct {
 
 // StandingEngine manages person-owned standing watches and their run lifecycle.
 type StandingEngine struct {
-	store *Store
-	mu    sync.RWMutex
-	cb    StandingCallbacks
+	recovering      bool
+	store           *Store
+	mu              sync.RWMutex
+	cb              StandingCallbacks
+	capacityChanged map[string]chan struct{}
 }
 
 func newStandingEngine(store *Store) *StandingEngine {
-	return &StandingEngine{store: store}
+	return &StandingEngine{store: store, capacityChanged: make(map[string]chan struct{})}
 }
 
 func (e *StandingEngine) SetCallbacks(cb StandingCallbacks) {
@@ -307,19 +314,16 @@ func ConvertAgentTimerForStanding(cond awaitstore.Condition, repeat bool, anchor
 		out.EveryMinutes = mins
 		return out
 	}
-	loc, err := loadConditionLocation(timeZone)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
 	due := anchor.Add(time.Duration(cond.DelayMS) * time.Millisecond)
 	if minDue := now.Add(time.Minute); due.Before(minDue) {
 		due = minDue
 	}
-	localDue := due.In(loc).Truncate(time.Minute)
-	if due.In(loc).After(localDue) {
-		localDue = localDue.Add(time.Minute)
+	// A wall-clock minute can name two different instants during a fall-back.
+	rounded := due.UTC().Truncate(time.Minute)
+	if due.After(rounded) {
+		rounded = rounded.Add(time.Minute)
 	}
-	out.At = localDue.Format("2006-01-02T15:04")
+	out.At = rounded.Format(time.RFC3339)
 	if strings.TrimSpace(timeZone) != "" {
 		out.TimeZone = strings.TrimSpace(timeZone)
 	} else {

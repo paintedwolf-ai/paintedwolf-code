@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -490,12 +489,11 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 
 	// 2. Glob overflow (>256 characters) rejected with typed WATCH_CONDITION_INVALID.
 	longGlob := strings.Repeat("a/", 140) + "*.go"
-	rootsRef := []projectroot.RootRef{{Label: "workspace", Path: trunkDir}}
 	_, globErr := parseFileChangeCondition("conditions.0", map[string]any{
 		"root": "workspace",
 		"path": "src",
 		"glob": longGlob,
-	}, rootsRef)
+	})
 	var valErr *ValidationError
 	if !errors.As(globErr, &valErr) || valErr.Code != "WATCH_CONDITION_INVALID" {
 		t.Fatalf("expected WATCH_CONDITION_INVALID for glob overflow (>256 chars), got %v", globErr)
