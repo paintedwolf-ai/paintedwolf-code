@@ -5,26 +5,38 @@ import (
 	"sync"
 )
 
+const (
+	// DefaultRetainedCaptureBytes bounds per-stream retention capture in memory
+	// for streaming command stages when no store limit is configured.
+	DefaultRetainedCaptureBytes = 256 * 1024
+	// secretBoundarySlack extends capture slightly beyond the retention cutoff
+	// so secret screening sees tokens spanning the cutoff before trimming.
+	secretBoundarySlack = 4096
+)
+
 // stageStreamWriter delivers raw guest bytes directly to a command stage sink
-// with bounded backpressure while retaining only a bounded in-memory preview
-// for model-facing screening and evidence.
+// with bounded backpressure while retaining a bounded capture (up to
+// retentionLimit + boundary slack) for secret screening before inline/retention
+// slicing.
 type stageStreamWriter struct {
-	mu           sync.Mutex
-	sink         io.Writer
-	previewLimit int
-	preview      []byte
-	truncated    bool
-	totalBytes   int64
-	sinkErr      error
+	mu             sync.Mutex
+	sink           io.Writer
+	retentionLimit int
+	captureCap     int
+	captured       []byte
+	truncated      bool
+	totalBytes     int64
+	sinkErr        error
 }
 
-func newStageStreamWriter(sink io.Writer, previewLimit int) *stageStreamWriter {
-	if previewLimit <= 0 {
-		previewLimit = DefaultInlineBudgetBytes + 1
+func newStageStreamWriter(sink io.Writer, retentionLimit int) *stageStreamWriter {
+	if retentionLimit <= 0 {
+		retentionLimit = DefaultRetainedCaptureBytes
 	}
 	return &stageStreamWriter{
-		sink:         sink,
-		previewLimit: previewLimit,
+		sink:           sink,
+		retentionLimit: retentionLimit,
+		captureCap:     retentionLimit + secretBoundarySlack,
 	}
 }
 
@@ -42,14 +54,12 @@ func (w *stageStreamWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	if n > 0 {
 		w.totalBytes += int64(n)
-		if len(w.preview) < w.previewLimit {
-			take := min(n, w.previewLimit-len(w.preview))
-			w.preview = append(w.preview, p[:take]...)
-			if take < n {
-				w.truncated = true
-			}
-		} else {
+		if w.totalBytes > int64(w.retentionLimit) {
 			w.truncated = true
+		}
+		if len(w.captured) < w.captureCap {
+			take := min(n, w.captureCap-len(w.captured))
+			w.captured = append(w.captured, p[:take]...)
 		}
 	}
 	if err != nil {
@@ -72,7 +82,14 @@ func (w *stageStreamWriter) PreviewString() string {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return string(w.preview)
+	return string(w.captured)
+}
+
+func (w *stageStreamWriter) RetentionLimit() int {
+	if w == nil {
+		return 0
+	}
+	return w.retentionLimit
 }
 
 func (w *stageStreamWriter) Truncated() bool {

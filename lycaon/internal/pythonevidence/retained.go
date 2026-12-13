@@ -148,6 +148,14 @@ func newRetainedArtifactStore(cfg RetainedArtifactConfig) *RetainedArtifactStore
 	}
 }
 
+// MaxArtifactBytes returns the per-artifact byte retention limit.
+func (s *RetainedArtifactStore) MaxArtifactBytes() int64 {
+	if s == nil || s.maxArtifactBytes <= 0 {
+		return defaultMaxArtifactBytes
+	}
+	return s.maxArtifactBytes
+}
+
 // PutRequest describes a derived payload to screen and retain.
 type PutRequest struct {
 	SessionID         string

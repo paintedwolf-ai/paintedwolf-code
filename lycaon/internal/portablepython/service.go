@@ -701,18 +701,27 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if inlineBudget <= 0 {
 		inlineBudget = DefaultInlineBudgetBytes
 	}
+	retentionLimit := DefaultRetainedCaptureBytes
+	if s.retainedStore != nil {
+		if maxBytes := int(s.retainedStore.MaxArtifactBytes()); maxBytes > 0 {
+			retentionLimit = maxBytes
+		}
+	}
+	if retentionLimit < inlineBudget {
+		retentionLimit = inlineBudget
+	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	var stdoutStage, stderrStage *stageStreamWriter
 	var invStdout io.Writer = &stdoutBuf
 	var invStderr io.Writer = &stderrBuf
 	if req.StageStdout != nil {
-		stdoutStage = newStageStreamWriter(req.StageStdout, inlineBudget+1)
+		stdoutStage = newStageStreamWriter(req.StageStdout, retentionLimit)
 		invStdout = stdoutStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStdout = pythonruntime.NewSealedWriter(&stdoutBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	if req.StageStderr != nil {
-		stderrStage = newStageStreamWriter(req.StageStderr, inlineBudget+1)
+		stderrStage = newStageStreamWriter(req.StageStderr, retentionLimit)
 		invStderr = stderrStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		invStderr = pythonruntime.NewSealedWriter(&stderrBuf, stopLatch, DefaultMaxOutputBytes)

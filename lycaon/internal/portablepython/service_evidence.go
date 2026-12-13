@@ -238,9 +238,24 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore.
+	retentionLimit := DefaultRetainedCaptureBytes
+	if s.retainedStore != nil {
+		if maxBytes := int(s.retainedStore.MaxArtifactBytes()); maxBytes > 0 {
+			retentionLimit = maxBytes
+		}
+	}
+	if retentionLimit < budget {
+		retentionLimit = budget
+	}
+
+	// Enforce inline budget and retain full screened overflow up to retentionLimit
+	// (screened before any cutoff so sensitive values spanning a boundary cannot leak).
 	if len(screenedStdout) > budget || resp.StdoutTruncated {
 		resp.StdoutTruncated = true
+		retainedData := screenedStdout
+		if len(retainedData) > retentionLimit {
+			retainedData = retainedData[:retentionLimit]
+		}
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
 				SessionID:         scope.SessionID,
@@ -251,7 +266,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				ParentOperationID: parentOpID,
 				Producer:          pythonevidence.ProducerPython,
 				MediaType:         "text/plain",
-				Data:              []byte(screenedStdout),
+				Data:              []byte(retainedData),
 			}); err == nil {
 				resp.RetainedStdoutArtifactID = summary.ArtifactID
 				if persist, ok := s.receiptSink.(interface {
@@ -272,6 +287,10 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 	if len(screenedStderr) > budget || resp.StderrTruncated {
 		resp.StderrTruncated = true
+		retainedData := screenedStderr
+		if len(retainedData) > retentionLimit {
+			retainedData = retainedData[:retentionLimit]
+		}
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
 				SessionID:         scope.SessionID,
@@ -282,7 +301,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				ParentOperationID: parentOpID,
 				Producer:          pythonevidence.ProducerPython,
 				MediaType:         "text/plain",
-				Data:              []byte(screenedStderr),
+				Data:              []byte(retainedData),
 			}); err == nil {
 				resp.RetainedStderrArtifactID = summary.ArtifactID
 			}
