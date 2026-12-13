@@ -231,6 +231,7 @@ func TestConflictSideCheckoutRestoreAndRebaseDifferential(t *testing.T) {
 	if r := h.exec("git", "add", "a.txt", "dir/with space.txt"); r.err != nil || r.result.Status != 0 {
 		t.Fatalf("add resolved rebase paths: %+v %v %s", r.result, r.err, r.stderr)
 	}
+	// Fixture-only step: remove the synthetic modify/delete path directly so rebase --continue can be exercised.
 	h.git("rm", "-q", "dm.txt")
 	if r := h.exec("git", "rebase", "--continue"); r.err != nil || r.result.Status != 0 {
 		t.Fatalf("rebase --continue: %+v %v %s", r.result, r.err, r.stderr)
@@ -301,16 +302,25 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	h.tc.Files.FileChangeReview = nil
 
 	// Reapply conflict: merge lands, autostash saved in refs/stash above pre-existing stash, local.txt unmerged.
+	headBeforeReapply := strings.TrimSpace(h.git("rev-parse", "HEAD"))
 	reapply := h.exec("git", "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
-	_, _ = runBundledGit(t, oracle, "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
-	if reapply.err != nil || reapply.result.Status == 0 || reapply.result.EffectCertainty != toolcontract.EffectCompleted {
-		t.Fatalf("merge --autostash reapply conflict: %+v err=%v stderr=%q", reapply.result, reapply.err, reapply.stderr)
+	oracleCode, _ = runBundledGit(t, oracle, "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
+	if reapply.err != nil || reapply.result.Status != oracleCode || reapply.result.EffectCertainty != toolcontract.EffectCompleted {
+		t.Fatalf("merge --autostash reapply conflict: %+v err=%v stderr=%q oracle=%d", reapply.result, reapply.err, reapply.stderr, oracleCode)
+	}
+	if headAfterReapply := strings.TrimSpace(h.git("rev-parse", "HEAD")); headAfterReapply == headBeforeReapply {
+		t.Fatalf("expected merge commit to advance HEAD past %s", headBeforeReapply)
 	}
 	if got, want := snapshotRepo(t, h.root), snapshotRepo(t, oracle); got != want {
 		t.Fatalf("snapshot after autostash reapply conflict:\ngot:  %+v\nwant: %+v", got, want)
 	}
-	if !strings.Contains(reapply.stderr, "Created autostash:") {
-		t.Fatalf("missing autostash diagnostic: %q", reapply.stderr)
+	for _, wantDiag := range []string{"Merge made by", "Applying autostash resulted in conflicts", "Your changes are safe in the stash."} {
+		if !strings.Contains(reapply.stderr, wantDiag) {
+			t.Fatalf("missing %q in reapply conflict diagnostics: %q", wantDiag, reapply.stderr)
+		}
+	}
+	if status := h.exec("git", "status", "--porcelain=v1"); status.err != nil || status.result.Status != 0 || !strings.Contains(status.stdout, "UU local.txt") {
+		t.Fatalf("expected unresolved local.txt in git status, got %+v err=%v out=%q", status.result, status.err, status.stdout)
 	}
 	autoStashOID := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
 	if autoStashOID == "" || autoStashOID == preStashOID {

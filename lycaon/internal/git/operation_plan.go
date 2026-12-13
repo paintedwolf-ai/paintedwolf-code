@@ -1,6 +1,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -218,6 +219,14 @@ func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error
 		return gitexec.RunTo(ctx, dir, p.args, p.opts, io.Discard)
 	case "stage":
 		return p.runStage(ctx, dir)
+	case "merge":
+		var stdout bytes.Buffer
+		diag, code, err := gitexec.RunTo(ctx, dir, p.args, p.opts, &stdout)
+		combined := stdout.Bytes()
+		if len(diag) > 0 {
+			combined = append(combined, diag...)
+		}
+		return combined, code, err
 	}
 	return gitexec.Run(ctx, dir, p.args, p.opts)
 }

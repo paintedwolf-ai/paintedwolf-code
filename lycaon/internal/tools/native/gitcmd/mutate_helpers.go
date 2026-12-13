@@ -29,7 +29,10 @@ func settleOperate(ctx context.Context, p Prepared, res git.OperationResult, out
 	switch res.Status {
 	case "conflicts":
 		writeLine(stderr, diag)
-		code := max(res.ExitCode, 1)
+		code := res.ExitCode
+		if code < 0 {
+			code = 1
+		}
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 	case "failed":
 		writeLine(stderr, diag)
