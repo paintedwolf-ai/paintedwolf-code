@@ -440,54 +440,126 @@ func TestA13ComposedRenderMatrixAcrossAllEligiblePolicies(t *testing.T) {
 }
 
 func TestScreeningFailsClosedWhenAbsentOrErrored(t *testing.T) {
+	// 1. Short (within-budget) warning with synthetic secret under production screener
+	// redacts both inline text and feedback details.
+	prod := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+	shortSensitive := &oar.Decision{
+		Effect:   oarcore.EffectWarn,
+		Code:     "OPTIONAL_PROTECTED_READ_WITHHELD",
+		Category: "informational",
+		Data:     map[string]any{"paths": []string{"/tmp/" + syntheticTestSecret + ".txt"}},
+		Copy: map[string]string{
+			"message": "A command succeeded with protected reads withheld",
+			"what":    "Protected read withheld at /tmp/" + syntheticTestSecret + ".txt.",
+		},
+	}
+	prodCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+		SessionID: prod.sessionID, ProjectID: prod.projectID, ToolName: "command", ToolCallID: "call-short-secret", OccurrenceKey: "occ-short-secret",
+		SessionOutputDir: prod.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	prodGot, prodFacts := prod.svc.DeliverPostToolResult(prodCtx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: shortSensitive})
+	if strings.Contains(prodGot, syntheticTestSecret) {
+		t.Fatalf("short within-budget warning leaked raw synthetic secret inline:\n%s", prodGot)
+	}
+	if strings.Contains(fmt.Sprintf("%v", prodFacts.FeedbackFor("OPTIONAL_PROTECTED_READ_WITHHELD").Details), syntheticTestSecret) {
+		t.Fatalf("short within-budget warning leaked raw synthetic secret in feedback details: %+v", prodFacts.FeedbackFor("OPTIONAL_PROTECTED_READ_WITHHELD").Details)
+	}
+
+	// 2. Absent (nil) and failing (error) screener fail closed on BOTH short and overflowing warnings.
 	for _, mode := range []string{"nil_screener", "error_screener"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
-			var screenFn func(context.Context, string, string) (string, error)
-			if mode == "error_screener" {
-				screenFn = func(context.Context, string, string) (string, error) {
-					return "", errors.New("matcher unavailable")
+		for _, size := range []string{"short", "overflow"} {
+			t.Run(mode+"_"+size, func(t *testing.T) {
+				f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+				var screenFn func(context.Context, string, string) (string, error)
+				if mode == "error_screener" {
+					screenFn = func(context.Context, string, string) (string, error) {
+						return "", errors.New("matcher unavailable")
+					}
 				}
-			}
-			f.svc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
-				DataDir:                f.dataDir,
-				OutputViews:            f.views,
-				CommitAdvisoryEvidence: f.sessions.Evidence.CommitAdvisoryDetail,
-				ScreenText:             screenFn,
+				f.svc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+					DataDir:                f.dataDir,
+					OutputViews:            f.views,
+					CommitAdvisoryEvidence: f.sessions.Evidence.CommitAdvisoryDetail,
+					ScreenText:             screenFn,
+				})
+				what := "grep stopped searching /secret/" + syntheticTestSecret + ".go"
+				if size == "overflow" {
+					what = "grep stopped searching " + strings.Repeat(syntheticTestSecret+" ", 30)
+				}
+				d := &oar.Decision{
+					Effect:   oarcore.EffectWarn,
+					Code:     toolrejection.GrepStoppedFilesCode,
+					Category: "informational",
+					Data:     map[string]any{"grep_stopped_inputs": []string{"/secret/" + syntheticTestSecret + ":1"}},
+					Copy: map[string]string{
+						"message": "grep stopped searching some files",
+						"what":    what,
+					},
+				}
+				ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+					SessionID:        f.sessionID,
+					ProjectID:        f.projectID,
+					ToolName:         "command",
+					ToolCallID:       "call-fail-closed-" + size,
+					OccurrenceKey:    "occ-fail-closed-" + size,
+					SessionOutputDir: f.outputDir,
+					Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+				})
+				got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: d})
+				fb := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode)
+				if fb.Details["advisory_detail_unavailable_reason"] != "screening_unavailable" {
+					t.Fatalf("expected screening_unavailable, got %+v", fb.Details)
+				}
+				if _, hasPath := fb.Details["advisory_output_path"]; hasPath {
+					t.Fatal("fail-closed screening unexpectedly wrote sibling @output/ view")
+				}
+				if _, hasHandle := fb.Details["advisory_evidence_handle"]; hasHandle {
+					t.Fatal("fail-closed screening unexpectedly committed evidence handle")
+				}
+				if strings.Contains(got, "@output/") || strings.Contains(got, "advisory#") || strings.Contains(got, syntheticTestSecret) {
+					t.Fatalf("fail-closed inline render leaked pointer or secret:\n%s", got)
+				}
+				if strings.Contains(fmt.Sprintf("%v", fb.Details), syntheticTestSecret) {
+					t.Fatalf("fail-closed feedback details leaked raw secret: %+v", fb.Details)
+				}
 			})
-			d := &oar.Decision{
-				Effect:   oarcore.EffectWarn,
-				Code:     toolrejection.GrepStoppedFilesCode,
-				Category: "informational",
-				Copy: map[string]string{
-					"message": "grep stopped searching some files",
-					"what":    "grep stopped searching " + strings.Repeat(syntheticTestSecret+" ", 30),
-				},
-			}
-			ctx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
-				SessionID:        f.sessionID,
-				ProjectID:        f.projectID,
-				ToolName:         "command",
-				ToolCallID:       "call-fail-closed",
-				OccurrenceKey:    "occ-fail-closed",
-				SessionOutputDir: f.outputDir,
-				Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-			})
-			got, facts := f.svc.DeliverPostToolResult(ctx, oar.AnchorToolPost, "ok", &oar.PipelineResult{Enforced: true, Decision: d})
-			fb := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode)
-			if fb.Details["advisory_detail_unavailable_reason"] != "screening_unavailable" {
-				t.Fatalf("expected screening_unavailable, got %+v", fb.Details)
-			}
-			if _, hasPath := fb.Details["advisory_output_path"]; hasPath {
-				t.Fatal("fail-closed screening unexpectedly wrote sibling @output/ view")
-			}
-			if _, hasHandle := fb.Details["advisory_evidence_handle"]; hasHandle {
-				t.Fatal("fail-closed screening unexpectedly committed evidence handle")
-			}
-			if strings.Contains(got, "@output/") || strings.Contains(got, "advisory#") || strings.Contains(got, syntheticTestSecret) {
-				t.Fatalf("fail-closed inline render leaked pointer or secret:\n%s", got)
-			}
-		})
+		}
+	}
+}
+
+func TestActionablePointerPreferredOverPointerlessStage1(t *testing.T) {
+	f := newAdvisoryFixture(t, outputviews.DefaultMaxSessionOutputBytes)
+	// Construct a warning whose `what` (~490B) alone fits in 600B without a pointer,
+	// exceeds 600B with a pointer, and has a long `cause` that forces overflow (>600B).
+	// When a reader is reachable, Pass 1 must choose a shorter Stage 2/3 template WITH
+	// the actionable pointer rather than dropping the pointer to keep Stage 1.
+	what490 := "grep stopped searching " + strings.Repeat("alpha/beta/file.go:1, ", 21)
+	d := &oar.Decision{
+		Effect:   oarcore.EffectWarn,
+		Code:     toolrejection.GrepStoppedFilesCode,
+		Category: "informational",
+		Data: map[string]any{
+			"grep_stopped_inputs": []string{"alpha/beta/file1.go:1", "alpha/beta/file2.go:2", "alpha/beta/file3.go:3"},
+			"grep_stopped_count":  21,
+		},
+		Copy: map[string]string{
+			"message": "grep stopped searching some files",
+			"what":    what490,
+			"cause":   strings.Repeat("budget detail ", 30),
+		},
+	}
+	withReaderCtx := policyfeedback.WithAdvisoryDeliveryMeta(reachCtx(t.Context(), []string{"command", "recall"}, true, fullRecallSchema), policyfeedback.AdvisoryDeliveryMeta{
+		SessionID: f.sessionID, ProjectID: f.projectID, ToolName: "command", ToolCallID: "call-ptr-prio", OccurrenceKey: "occ-ptr-prio",
+		SessionOutputDir: f.outputDir, Budget: guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	gotWithReader, facts := f.svc.DeliverPostToolResult(withReaderCtx, oar.AnchorToolPost, "out", &oar.PipelineResult{Enforced: true, Decision: d})
+	delta := gotWithReader[len("out"):]
+	if len(delta) > guidance.MaxOptionalPostInvokeWarnBytes {
+		t.Fatalf("delivered delta exceeded 600B: got %d bytes", len(delta))
+	}
+	outPath, _ := facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details["advisory_output_path"].(string)
+	if outPath == "" || !strings.Contains(delta, outPath) {
+		t.Fatalf("expected actionable pointer %q to win over pointerless Stage 1:\n%s", outPath, delta)
 	}
 }
 

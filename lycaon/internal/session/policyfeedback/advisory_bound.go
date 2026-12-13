@@ -64,6 +64,8 @@ type boundedWarnOutcome struct {
 	retention advisoryRetentionResult
 }
 
+const screeningUnavailableSummary = "Advisory details withheld while secret screening is unavailable."
+
 func (m *Service) boundOptionalPostInvokeWarn(
 	ctx context.Context,
 	decision *oar.Decision,
@@ -71,28 +73,46 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	needsSep bool,
 	meta AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
-	details := Details(decision.Rule, decision.Data)
+	rawDetails := Details(decision.Rule, decision.Data)
 	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
 	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
-	if ceiling > 0 && len(initialBody) <= ceiling && utf8.ValidString(initialBody) {
+
+	// Fail closed on ALL optional paths (within-budget AND overflowing) whenever
+	// screening is absent or returns an error: never allow unscreened producer
+	// content to escape in inline text, feedback details, or persisted storage.
+	if m == nil || m.retention.ScreenText == nil {
+		return m.failClosedScreeningOutcome(ctx, decision, ceiling, needsSep, meta)
+	}
+	screenInline := func(text string) (string, error) {
+		return m.retention.ScreenText(ctx, meta.SessionID, text)
+	}
+	screenedInitial, err := screenInline(initialBody)
+	if err != nil {
+		slog.WarnContext(ctx, "advisory inline screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
+		return m.failClosedScreeningOutcome(ctx, decision, ceiling, needsSep, meta)
+	}
+	screenedDetails, err := screenDetailsMap(rawDetails, screenInline)
+	if err != nil {
+		slog.WarnContext(ctx, "advisory details screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
+		return m.failClosedScreeningOutcome(ctx, decision, ceiling, needsSep, meta)
+	}
+
+	if ceiling > 0 && len(screenedInitial) <= ceiling && utf8.ValidString(screenedInitial) {
 		if meta.Budget != nil {
-			meta.Budget.Record(initialBody, needsSep)
+			meta.Budget.Record(screenedInitial, needsSep)
 		}
-		return boundedWarnOutcome{text: initialBody, details: details}
+		return boundedWarnOutcome{text: screenedInitial, details: screenedDetails}
 	}
 
 	// Retain authorized detail even when remaining inline budget is zero so
 	// omitted warnings do not drop full diagnostic custody.
 	ret := m.retainAdvisoryOverflow(ctx, decision, initialBody, meta)
-	details = attachAdvisoryRetentionDetails(details, ret)
+	if ret.unavailableReason == "screening_unavailable" {
+		return m.failClosedScreeningOutcome(ctx, decision, ceiling, needsSep, meta)
+	}
+	details := attachAdvisoryRetentionDetails(screenedDetails, ret)
 	if ceiling <= 0 {
 		return boundedWarnOutcome{details: details, omitted: true, overflow: true, retention: ret}
-	}
-	var screenInline func(string) (string, error)
-	if m != nil && m.retention.ScreenText != nil {
-		screenInline = func(text string) (string, error) {
-			return m.retention.ScreenText(ctx, meta.SessionID, text)
-		}
 	}
 	rendered, ok := renderBoundedAdvisory(ctx, decision, ceiling, toolreach.FromContext(ctx), ret, screenInline)
 	if !ok {
@@ -102,6 +122,92 @@ func (m *Service) boundOptionalPostInvokeWarn(
 		meta.Budget.Record(rendered, needsSep)
 	}
 	return boundedWarnOutcome{text: rendered, details: details, overflow: true, retention: ret}
+}
+
+func (m *Service) failClosedScreeningOutcome(
+	ctx context.Context,
+	decision *oar.Decision,
+	ceiling int,
+	needsSep bool,
+	meta AdvisoryDeliveryMeta,
+) boundedWarnOutcome {
+	ret := advisoryRetentionResult{complete: false, unavailableReason: "screening_unavailable"}
+	safeDetails := map[string]any{
+		"advisory_detail_complete":           false,
+		"advisory_detail_unavailable_reason": "screening_unavailable",
+	}
+	if decision.Rule != "" {
+		safeDetails[oar.PolicyRuleDetailKey] = decision.Rule
+	}
+	if ceiling <= 0 {
+		return boundedWarnOutcome{details: safeDetails, omitted: true, overflow: true, retention: ret}
+	}
+	fixed, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), map[string]string{
+		"what": screeningUnavailableSummary,
+	}, nil)
+	if err != nil || fixed == "" || len(fixed) > ceiling || !utf8.ValidString(fixed) {
+		return boundedWarnOutcome{details: safeDetails, omitted: true, overflow: true, retention: ret}
+	}
+	if meta.Budget != nil {
+		meta.Budget.Record(fixed, needsSep)
+	}
+	return boundedWarnOutcome{text: fixed, details: safeDetails, overflow: true, retention: ret}
+}
+
+func screenDetailsMap(details map[string]any, screen func(string) (string, error)) (map[string]any, error) {
+	if details == nil {
+		return nil, nil
+	}
+	out := make(map[string]any, len(details))
+	for k, v := range details {
+		sv, err := screenAnyValue(v, screen)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = sv
+	}
+	return out, nil
+}
+
+func screenAnyValue(v any, screen func(string) (string, error)) (any, error) {
+	switch x := v.(type) {
+	case string:
+		return screen(x)
+	case []string:
+		out := make([]string, len(x))
+		for i, s := range x {
+			ss, err := screen(s)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = ss
+		}
+		return out, nil
+	case []map[string]any:
+		out := make([]map[string]any, len(x))
+		for i, row := range x {
+			sr, err := screenDetailsMap(row, screen)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = sr
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			si, err := screenAnyValue(item, screen)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = si
+		}
+		return out, nil
+	case map[string]any:
+		return screenDetailsMap(x, screen)
+	default:
+		return v, nil
+	}
 }
 
 func (m *Service) retainAdvisoryOverflow(
@@ -312,27 +418,25 @@ func renderBoundedAdvisory(
 	ret advisoryRetentionResult,
 	screenInline func(string) (string, error),
 ) (string, bool) {
+	if screenInline == nil {
+		return "", false
+	}
 	longPtr, shortPtr := buildAdvisoryPointers(reach, ret)
 	renderCopy := func(copyMap map[string]string) (string, bool) {
 		rendered, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), copyMap, decision.Data)
 		if err != nil || rendered == "" {
 			return "", false
 		}
-		if screenInline != nil {
-			screened, screenErr := screenInline(rendered)
-			if screenErr != nil {
-				return "", false
-			}
-			rendered = screened
-		}
-		if len(rendered) > ceiling || !utf8.ValidString(rendered) {
+		screened, screenErr := screenInline(rendered)
+		if screenErr != nil {
 			return "", false
 		}
-		return rendered, true
+		if len(screened) > ceiling || !utf8.ValidString(screened) {
+			return "", false
+		}
+		return screened, true
 	}
 
-	// Stage 1: Deterministic field shrink (drop instead -> why -> fix -> cause)
-	// while keeping the full what and attaching the actionable pointer.
 	base := maps.Clone(decision.Copy)
 	if base == nil {
 		base = map[string]string{}
@@ -343,8 +447,11 @@ func renderBoundedAdvisory(
 		{"instead", "why", "fix"},
 		{"instead", "why", "fix", "cause"},
 	}
-	ptrCandidates := append(uniqueNonEmpty(longPtr, shortPtr), "")
-	for _, ptr := range ptrCandidates {
+	list, complete := extractAdvisoryList(decision.Code, decision.Data)
+	shortWhat := conciseSummaryWhat(decision)
+
+	tryWithPointer := func(ptr string) (string, bool) {
+		// Stage 1: Deterministic field shrink (drop instead -> why -> fix -> cause).
 		for _, drops := range dropOrder {
 			candidate := maps.Clone(base)
 			for _, k := range drops {
@@ -357,19 +464,13 @@ func renderBoundedAdvisory(
 				return rendered, true
 			}
 		}
-	}
-
-	// Stage 2: Bounded producer list shrink (whole sanitized names only, never
-	// splitting a name, never fabricating a total) + full template re-render.
-	list, complete := extractAdvisoryList(decision.Code, decision.Data)
-	if len(list.items) > 0 {
-		for _, ptr := range ptrCandidates {
+		// Stage 2: Bounded producer list shrink (whole sanitized names only).
+		if len(list.items) > 0 {
 			for _, k := range []int{8, 4, 2, 1, 0} {
 				if k > len(list.items) {
 					continue
 				}
-				what := boundedListSummaryWhat(decision, list, complete, k)
-				candidate := map[string]string{"what": what}
+				candidate := map[string]string{"what": boundedListSummaryWhat(decision, list, complete, k)}
 				if ptr != "" {
 					candidate["instead"] = ptr
 				}
@@ -378,27 +479,26 @@ func renderBoundedAdvisory(
 				}
 			}
 		}
+		// Stage 3: Concise summary template with pointer (or Stage 4 without pointer).
+		candidate := map[string]string{"what": shortWhat}
+		if ptr != "" {
+			candidate["instead"] = ptr
+		}
+		return renderCopy(candidate)
 	}
 
-	// Stage 3: Shorter complete summary template (concise message + actionable pointer).
-	shortWhat := conciseSummaryWhat(decision)
+	// Pass 1: When a usable actionable pointer is reachable, prefer a fitting
+	// template WITH that pointer across Stages 1, 2, and 3 before falling back
+	// to any pointerless template.
 	for _, ptr := range uniqueNonEmpty(longPtr, shortPtr) {
-		if rendered, ok := renderCopy(map[string]string{"what": shortWhat, "instead": ptr}); ok {
+		if rendered, ok := tryWithPointer(ptr); ok {
 			return rendered, true
 		}
 	}
 
-	// Stage 4: Self-contained bounded summary without pointer (last resort before omission).
-	if rendered, ok := renderCopy(map[string]string{"what": shortWhat}); ok {
-		return rendered, true
-	}
-	// If screening failed on every richer template, still emit a minimal
-	// self-contained code summary (no raw user/producer strings) if it fits.
-	if rendered, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), map[string]string{"what": shortWhat}, nil); err == nil &&
-		rendered != "" && len(rendered) <= ceiling && utf8.ValidString(rendered) && screenInline == nil {
-		return rendered, true
-	}
-	return "", false
+	// Pass 2: No reachable pointer (or no template fits with a pointer); keep
+	// self-contained bounded summaries including no-reader list summaries.
+	return tryWithPointer("")
 }
 
 func canReadOutputFile(reach toolreach.Request) bool {
