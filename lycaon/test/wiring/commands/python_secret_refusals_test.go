@@ -60,7 +60,7 @@ func TestPythonRefusalsUseNativeSecretHistory(t *testing.T) {
 			defer server.Close()
 			grantPythonReceiver(t, run, server)
 			code := "import requests\nrequests.get(" + strconv.Quote(server.URL) + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})"
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(code)}
 			promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check refused request")
 			assertPythonContainment(t, run, sinkSentinel, wantStop)
 			if received.Load() != 0 {
@@ -108,13 +108,13 @@ func TestPythonRefusesReferencesOutsideRequestSlots(t *testing.T) {
 			defer receiver.Close()
 			grantPythonReceiver(t, run, receiver)
 			ref := run.generatedReference(t, sess, secretcap.ScopeChat)
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": strings.Join([]string{"import requests", "url=" + strconv.Quote(receiver.URL), "ref=" + strconv.Quote(ref), tc.call}, "\n")}}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(strings.Join([]string{"import requests", "url=" + strconv.Quote(receiver.URL), "ref=" + strconv.Quote(ref), tc.call}, "\n"))}
 			promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check request slots")
 			assertPythonContainment(t, run, sinkSentinel, "SECRET_REFERENCE_OUTSIDE_SINK")
 			if count.Load() != 0 {
 				t.Error("invalid request reached receiver")
 			}
-			r := lastPythonResponse(t, run)
+			_, r := lastPythonStage(t, run)
 			if r.Stop == nil || r.Stop.SecretRequestPosition != tc.position {
 				t.Error("stop does not carry the request position")
 			}

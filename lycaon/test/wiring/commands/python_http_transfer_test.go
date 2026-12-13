@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -13,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/limits"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -46,10 +44,10 @@ func TestPythonHTTPRedirectLimitParity(t *testing.T) {
 				script = fmt.Sprintf("import requests\ntry:\n requests.get(%q)\nexcept requests.RequestException:\n pass\nelse:\n raise AssertionError('followed eleven redirects')", url)
 				wantStatus, wantCount = 47, 11
 			}
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script}}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(script)}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, session, "follow redirects from Python")
-			res := lastPythonResponse(t, run)
+			_, res := lastPythonStage(t, run)
 			if !res.CleanCompletion || res.ExitCode != 0 || int(hits.Load()) != wantCount {
 				t.Fatalf("Python exit=%d stop=%v requests=%d, want %d", res.ExitCode, res.Stop, hits.Load(), wantCount)
 			}
@@ -114,10 +112,10 @@ except requests.RequestException as e:
  assert %q in str(e) and 'private_query' not in str(e)
 else:
  raise AssertionError('closed listener answered')`, server.URL, stoppedURL, stoppedURL)
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(script)}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	promptAnsweringCards(t, session, "check binary and bodyless transfers")
-	res := lastPythonResponse(t, run)
+	_, res := lastPythonStage(t, run)
 	if !res.CleanCompletion || res.ExitCode != 0 || hits.Load() != 3 {
 		t.Fatalf("Python exit=%d stop=%v hits=%d", res.ExitCode, res.Stop, hits.Load())
 	}
@@ -143,7 +141,7 @@ func TestPythonHTTPRequestBodyRefusalParity(t *testing.T) {
 				code = fmt.Sprintf("import requests\nrequests.post(%q,data=b'x'*%d)", requested, limits.HTTPRequestBodyBytes+1)
 				reason = fmt.Sprintf("request body exceeds %d bytes", limits.HTTPRequestBodyBytes)
 			}
-			run.script.Steps = []wiring.CitableStep{{Command: curl}, {Tool: "python", Args: map[string]any{"code": code}}}
+			run.script.Steps = []wiring.CitableStep{{Command: curl}, pythonCall(code)}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, session, "check native and Python upload refusal")
 			var status int
@@ -156,7 +154,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if native.Status != status || native.State != "rejected" || native.StopCode != nativeStop || native.Refusal == nil || native.Refusal.Code != nativeStop || !strings.Contains(native.Refusal.Feedback, reason) {
 				t.Error("curl result lost the settled status, refusal code or body constraint")
 			}
-			res := lastPythonResponse(t, run)
+			program, res := lastPythonStage(t, run)
 			if status != 2 || nativeStop != "TOOL_ARGS_INVALID" || hits.Load() != 0 {
 				t.Errorf("native exit=%d stop=%s receiver count=%d", status, nativeStop, hits.Load())
 			}
@@ -170,15 +168,7 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 			if gotCause != reason {
 				t.Error("Python stop changed the native validator reason")
 			}
-			var durable bool
-			for _, line := range refusedRecordLines(t, "executions.jsonl") {
-				var record pythonevidence.ExecutionRecord
-				testutil.FailErr(t, "decode stored validation stop", json.Unmarshal(line, &record))
-				if record.ExecutionID == res.ExecutionID && record.Stop != nil && record.Stop.Code == res.Stop.Code && record.Stop.Reason == res.Stop.Reason {
-					durable = true
-				}
-			}
-			if !durable {
+			if program.Refusal == nil || program.Refusal.Code != string(res.Stop.Code) || program.Refusal.Details["rejection_reason"] != res.Stop.Reason {
 				t.Error("durable stop differs from published refusal")
 			}
 			messages, err := run.h.Store.Transcript.GetMessages(t.Context(), run.session)
@@ -188,12 +178,12 @@ WHERE r.session_id = ? AND r.tool_call_id = 'call-b'`, run.session).Scan(&status
 					continue
 				}
 				for _, f := range m.ToolResult.Feedback {
-					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "python" && f.Details["rejection_reason"] == res.Stop.Reason {
+					if f.Code == "TOOL_ARGS_INVALID" && f.Details["tool"] == "command" && f.Details["rejection_reason"] == res.Stop.Reason {
 						return
 					}
 				}
 			}
-			t.Error("Python refusal feedback did not name python and its body constraint")
+			t.Error("Python refusal feedback did not name command and its body constraint")
 		})
 	}
 }

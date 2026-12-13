@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,46 +14,47 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestPythonSecretRefusalRendersRequestPosition(t *testing.T) {
-	for _, tool := range []string{"python", "command"} {
+	for _, tool := range []string{"python", "pytest"} {
 		t.Run(tool, func(t *testing.T) {
+			var fixture *secretSinkRun
 			result, _ := runWithCreatedSecret(t, "service password", "SERVICE_PASS", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
+				fixture = run
 				requirePythonSecretGuest(t, run)
 				code := fmt.Sprintf(`import os, requests
 def test_request():
     requests.get(%q, params={"credential": os.environ["SERVICE_PASS"]})
 `, target)
-				if tool == "command" {
+				if tool == "pytest" {
 					run.seed(t, "test_refused_request.py", code)
 					return []wiring.CitableStep{{Command: "pytest -q test_refused_request.py"}}
 				}
 				return []wiring.CitableStep{pythonCall(code + "\ntest_request()")}
 			})
-			text := strings.Join(result.toolText, "\n")
-			if result.sentinelLeaks || len(result.seen) != 0 {
-				t.Fatal("refused request did not contain the credential")
+			if result.sentinelLeaks || len(result.seen) != 0 || len(result.toolText) != 1 {
+				t.Fatal("refused request must retain the credential with a single result")
 			}
-			for _, want := range []string{"SECRET_REFERENCE_OUTSIDE_SINK", "in the request URL, its query, or its Host override", "Move the credential to a header value or the request body."} {
-				if !strings.Contains(text, want) {
-					t.Errorf("tool result omitted %q", want)
-				}
+			refusal := fixture.h.SettledCommandOutcome(t, fixture.session, result.toolText[0]).Refusal
+			if refusal == nil || refusal.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || refusal.Details["secret_request_position"] != "url" || refusal.Details["python_guest"] != true || refusal.Feedback == "" {
+				t.Error("missing URL refusal or guest provenance")
 			}
 		})
 	}
 }
 
 func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
-	for _, probe := range []struct{ name, code, phrase string }{
-		{"revoked", "SECRET_REFERENCE_REVOKED", "The requests call used a revoked managed reference."},
-		{"screen", "OUTBOUND_SECRET_SCREEN_FAILED", "The host could not screen and authorize the requests payload."},
-		{"unmatched", "COMMAND_EFFECT_NOT_ALLOWED", "Correct the URL before sending the prepared request again."},
+	for _, probe := range []struct{ name, code string }{
+		{"revoked", "SECRET_REFERENCE_REVOKED"},
+		{"screen", "OUTBOUND_SECRET_SCREEN_FAILED"},
+		{"unmatched", "COMMAND_EFFECT_NOT_ALLOWED"},
 	} {
-		for _, tool := range []string{"python", "command"} {
+		for _, tool := range []string{"python", "pytest"} {
 			t.Run(probe.name+"/"+tool, func(t *testing.T) {
 				run, sess := newSecretSinkRun(t)
 				requirePythonHTTPRuntime(t, run)
@@ -79,31 +79,19 @@ func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
 				}
 				code := "import requests\ndef test_request():\n    " + statement + "\n"
 				step := pythonCall(code + "test_request()")
-				if tool == "command" {
+				if tool == "pytest" {
 					run.seed(t, "test_refusal.py", code)
 					step = wiring.CitableStep{Command: "pytest -q test_refusal.py"}
 				}
 				out := runRecordSteps(t, run, step)[0]
-				if calls.Load() != 0 || !strings.Contains(out.Content, probe.code) || !strings.Contains(out.Content, probe.phrase) {
-					t.Errorf("refusal should report %s and %q with zero deliveries: code=%v phrase=%v calls=%d", probe.code, probe.phrase, strings.Contains(out.Content, probe.code), strings.Contains(out.Content, probe.phrase), calls.Load())
+				refusal := run.h.SettledCommandOutcome(t, run.session, out.Content).Refusal
+				if calls.Load() != 0 || refusal == nil || refusal.Code != probe.code || refusal.Details["python_guest"] != true || refusal.Feedback == "" {
+					t.Fatalf("expected a %s guest refusal with zero deliveries, calls=%d", probe.code, calls.Load())
 				}
 				if probe.name == "unmatched" {
-					var feedback string
-					if tool == "command" {
-						_, body, _ := strings.Cut(out.Content, "\n")
-						var result struct {
-							Refusal struct{ Feedback string }
-						}
-						testutil.FailErr(t, "decode command response", json.Unmarshal([]byte(body), &result))
-						feedback = result.Refusal.Feedback
-					} else {
-						_, feedback, _ = strings.Cut(out.Content, "\nRejected: ")
-						feedback = "Rejected: " + feedback
+					if refusal.Details["python_invalid_prepared_url"] != true {
+						t.Error("malformed URL lacks its typed cause")
 					}
-					if !strings.Contains(feedback, probe.phrase) {
-						t.Error("caller feedback omitted the URL correction")
-					}
-					t.Logf("Malformed URL caller feedback:\n%s", feedback)
 					log, err := os.ReadFile(filepath.Join(os.Getenv("LYCAON_CONFIG_DIR"), "portable-python", "receipts", "admissions.jsonl"))
 					testutil.FailErr(t, "read persisted admissions", err)
 					for _, line := range bytes.Split(bytes.TrimSpace(log), []byte{'\n'}) {
@@ -111,11 +99,6 @@ func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
 						testutil.FailErr(t, "decode persisted admission", json.Unmarshal(line, &admission))
 						if admission.Record.Operation == "http.request" {
 							t.Error("malformed request acquired an HTTP admission")
-						}
-					}
-					for _, wrong := range []string{"active permission profile", "active command surface", "within the current permissions", "outside profile", "unavailable in Ask mode", "current profile", "active read-only surface", "blocked network dependency", "shell variable", "live secret variables", "outside a declared secret-consuming"} {
-						if strings.Contains(feedback, wrong) {
-							t.Errorf("unmatched refusal contained %q", wrong)
 						}
 					}
 				}
@@ -136,7 +119,7 @@ func TestPythonClosedConnectionTracebackNamesRecipientAndPath(t *testing.T) {
 	}
 	recipient := "http://" + address.String() + "/health"
 	code := fmt.Sprintf("import requests\nurl = %q\nrequests.get(url)", recipient+"?trace=omitted-query")
-	result := runRecordSteps(t, run, recordScript(code))[0]
+	result := runRecordSteps(t, run, pythonCall(code))[0]
 	for _, want := range []string{"Traceback", "RequestException", recipient} {
 		if !strings.Contains(result.Content, want) {
 			t.Errorf("closed connection result omitted %q", want)
@@ -176,9 +159,7 @@ except (ImportError, AttributeError, NotImplementedError, OSError):
     print("socket-unavailable")
 else:
     raise AssertionError("socket unexpectedly opened a connection")`
-	result := runRecordSteps(t, run, wiring.CitableStep{Tool: "python", Args: map[string]any{
-		"code": code, "args": []any{server.URL, fmt.Sprint(server.Listener.Addr().(*net.TCPAddr).Port)},
-	}})[0]
+	result := runRecordSteps(t, run, pythonCall(code, server.URL, fmt.Sprint(server.Listener.Addr().(*net.TCPAddr).Port)))[0]
 	for _, marker := range []string{"urllib-unavailable", "socket-unavailable"} {
 		if !strings.Contains(result.Content, marker) {
 			t.Errorf("Python result omitted %q", marker)

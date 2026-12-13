@@ -72,7 +72,7 @@ print("redirect-complete")`
 		run.script.Steps = []wiring.CitableStep{{Command: `curl -sL -H 'X-Api-Key: ` + ref + `' -d '{"t":"` + ref + `"}' ` + a.URL + "/first"}}
 	} else {
 		requirePythonHTTPRuntime(t, run)
-		run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{a.URL + "/first", ref, strconv.Itoa(status)}}}}
+		run.script.Steps = []wiring.CitableStep{pythonCall(script, a.URL+"/first", ref, strconv.Itoa(status))}
 	}
 	promptApprovingRecommended(t, session, "check delivery on a redirect")
 	if tool == "curl" {

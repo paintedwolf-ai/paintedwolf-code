@@ -59,10 +59,10 @@ func TestPythonAndCurlFlushedResponse(t *testing.T) {
 				guestExpected = strings.ReplaceAll(expected, "\n", "")
 			}
 			code := fmt.Sprintf("import requests\nurl=%q\nr=requests.get(url+'/guest',stream=True)\nseen=[]\n%s\nassert b''.join(seen)==%q.encode()", server.URL, read, guestExpected)
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s " + server.URL + "/curl"}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(code), {Command: "curl -s " + server.URL + "/curl"}}
 			s := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, s, "observe a flushed response")
-			res := lastPythonResponse(t, run)
+			_, res := lastPythonStage(t, run)
 			curl := s.outcome(t, "call-c")
 			if !res.CleanCompletion || res.ExitCode != 0 || curl.Status != 0 || strings.TrimSpace(curl.Stdout) != strings.TrimSpace(expected) {
 				t.Fatalf("response mismatch: python exit=%d curl exit=%d bytes=%d", res.ExitCode, curl.Status, len(curl.Stdout))

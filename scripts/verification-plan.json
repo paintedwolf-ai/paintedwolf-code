@@ -208,7 +208,7 @@
             "TestPythonPreparesMalformedPercentInRequestURL",
             "TestPythonPublishedFileLabelsRemainBoundedAndDistinct",
             "TestPythonPytestSeparatelyGrantedRedirectPort",
-            "TestPythonReferencePlacesSurviveCommandAndDirectStops",
+            "TestPythonReferencePlacesSurvivePythonAndPytestStops",
             "TestPythonRefusalsUseNativeSecretHistory",
             "TestPythonRefusedMalformedRedirectDurableEvidence",
             "TestPythonRefusedRedirectDurableEvidence",

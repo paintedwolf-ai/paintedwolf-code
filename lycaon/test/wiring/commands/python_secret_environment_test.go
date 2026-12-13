@@ -1,19 +1,16 @@
 package commands
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -35,12 +32,11 @@ func putPythonVariable(t *testing.T, run *secretSinkRun, sess *wire.Session, nam
 func guestStdout(t *testing.T, run *secretSinkRun, tc tools.ToolContext, code string, args ...string) string {
 	t.Helper()
 	tc.Identity.ToolCallID = uuid.NewString()
-	answer, err := run.h.ToolRegistry.Run(t.Context(), "python", map[string]any{"code": code, "args": args}, tc)
-	testutil.FailErr(t, "invoke Python", err)
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode guest result", json.Unmarshal([]byte(answer), &resp))
-	if strings.Contains(answer, sinkSentinel) || resp.ExitCode != 0 || !resp.CleanCompletion {
-		t.Fatalf("guest outcome: exit %d, clean %t, stderr bytes %d", resp.ExitCode, resp.CleanCompletion, len(resp.Stderr))
+	answer, err := pycommandfixture.Run(t, t.Context(), run.h.ToolRegistry, run.h.Sessions.Invocations, pythonSource(code, args...), tc)
+	testutil.FailErr(t, "invoke bundled Python", err)
+	resp := run.h.SettledCommandOutcome(t, tc.Identity.SessionID, answer)
+	if strings.Contains(answer, sinkSentinel) || strings.Contains(resp.Stdout+resp.Stderr, sinkSentinel) || resp.Status != 0 || len(resp.PythonRuntimes) != 1 || !resp.PythonRuntimes[0].CleanCompletion {
+		t.Fatalf("guest outcome: exit %d, stop %s, stderr bytes %d", resp.Status, resp.StopCode, len(resp.Stderr))
 	}
 	return resp.Stdout
 }
@@ -126,25 +122,12 @@ func TestPythonSecretEnvironmentStartup(t *testing.T) {
 		_, err := putPythonVariable(t, run, sess, name, name, secretcap.ScopeChat)
 		testutil.FailErr(t, "seed startup measurement", err)
 	}
-	var samples [2][]time.Duration
-	for round := range 8 {
-		for n := range 2 {
-			group := (round + n) % 2
-			start := time.Now()
-			out := guestStdout(t, run, tcs[group], `print("ready")`)
-			if out != "ready\n" {
-				t.Fatal("startup probe failed")
-			}
-			if round > 0 {
-				samples[group] = append(samples[group], time.Since(start))
-			}
+	const probe = "import os; print(sum(name.startswith('TOKEN_') for name in os.environ))"
+	for _, i := range []int{0, 1, 0} {
+		if got := guestStdout(t, run, tcs[i], probe); got != fmt.Sprintf("%d\n", 64*i) {
+			t.Fatalf("guest startup projected incorrect binding count for session %d", i)
 		}
 	}
-	for i := range samples {
-		sort.Slice(samples[i], func(a, b int) bool { return samples[i][a] < samples[i][b] })
-	}
-	t.Logf("guest startup samples zero=%v sixty_four=%v", samples[0], samples[1])
-	t.Logf("median guest startup zero=%v sixty_four=%v", samples[0][3], samples[1][3])
 }
 
 func TestPythonSecretVariableQueryPosition(t *testing.T) {
@@ -155,12 +138,11 @@ func TestPythonSecretVariableQueryPosition(t *testing.T) {
 	target, requests := startSecretUseRecorder(t, run)
 	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
 	tc.Identity.ToolCallID = uuid.NewString()
-	var stop *toolrejection.ToolReject
-	tc.Effects.ReportTerminalStop = func(r *toolrejection.ToolReject) { stop = r }
 	code := fmt.Sprintf(`import os, requests; requests.get(%q, params={"t": os.environ["GRAFANA_PASS"]})`, target)
-	result, err := run.h.ToolRegistry.Run(t.Context(), "python", map[string]any{"code": code}, tc)
+	result, err := pycommandfixture.Run(t, t.Context(), run.h.ToolRegistry, run.h.Sessions.Invocations, pythonSource(code), tc)
 	testutil.FailErr(t, "invoke Python with query parameter", err)
-	if stop == nil || stop.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || stop.Data["secret_request_position"] != "url" {
+	stop := run.h.SettledCommandOutcome(t, run.session, result).Refusal
+	if stop == nil || stop.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || stop.Details["secret_request_position"] != "url" {
 		t.Fatal("query parameter did not return the typed URL refusal")
 	}
 	if len(requests()) != 0 || strings.Contains(result, sinkSentinel) {

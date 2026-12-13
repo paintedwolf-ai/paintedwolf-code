@@ -27,10 +27,6 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
-func pythonCall(code string) wiring.CitableStep {
-	return wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
-}
-
 func jsonSecretReceiver(t *testing.T, run *secretSinkRun, matched *atomic.Int32) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

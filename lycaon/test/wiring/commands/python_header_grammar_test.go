@@ -32,10 +32,10 @@ for item in json.loads(sys.argv[1]):
         accepted=False
     assert accepted == item["Reference"]
 print("grammar-checked")`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{string(wire)}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code, string(wire))}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check header validation")
-	result := lastPythonResponse(t, run)
-	if !result.CleanCompletion || !strings.Contains(result.Stdout, "grammar-checked") {
+	resultProgram, result := lastPythonStage(t, run)
+	if !result.CleanCompletion || !strings.Contains(resultProgram.Stdout, "grammar-checked") {
 		t.Fatal("guest header validator disagreed with the host reference grammar")
 	}
 }
