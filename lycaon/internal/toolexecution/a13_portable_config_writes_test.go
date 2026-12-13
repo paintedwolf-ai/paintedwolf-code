@@ -969,6 +969,14 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		if readOut.Status != 0 {
 			t.Fatalf("post-reinit read %q failed: status=%d raw=%s", readCmd, readOut.Status, readRaw)
 		}
-		h.assertNoSecretExposure(t, readRaw)
+		// Positive control: the actual post-reinit read returns the written value
+		// before transcript/model screening.
+		if !strings.Contains(readOut.Stdout, h.newFrag) {
+			t.Fatalf("post-reinit read %q missing written sentinel fragment %q: %q", readCmd, h.newFrag, readOut.Stdout)
+		}
+		// Screen the actual read output with the reinitialized matcher (same
+		// ProjectLabeledWhere primitive used by transcript/model redaction).
+		masked, _ := freshMatcher.ProjectLabeledWhere(t.Context(), "", readRaw, func(secretmatch.Match) bool { return true })
+		h.assertNoSecretExposure(t, masked)
 	}
 }
