@@ -98,15 +98,34 @@ WHERE receipt_id = ?
 
 -- name: GetInvocationOutcomeByHeldHandle :one
 SELECT
-    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
-    tool_name, view_name, args_digest, held_handle, held_state, outcome,
-    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
-    continuation_json, export_status, export_rel_path, export_sha256,
-    export_bytes, export_error_code, export_meta_json, created_at, updated_at
-FROM invocation_outcomes
-WHERE session_id = ?
-  AND project_id = ?
-  AND held_handle = ?;
+    outcome.receipt_id, outcome.session_id, outcome.project_id, outcome.assistant_message_id, outcome.tool_call_id,
+    outcome.tool_name, outcome.view_name, outcome.args_digest, outcome.held_handle, outcome.held_state, outcome.outcome,
+    outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes, outcome.facts_json, outcome.attribution_json,
+    outcome.continuation_json, outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json, outcome.created_at, outcome.updated_at,
+    CAST(COALESCE((
+        SELECT json_extract(call.value, '$.args')
+        FROM messages assistant, json_each(assistant.tool_calls_json) call
+        WHERE assistant.session_id = outcome.session_id
+          AND assistant.id = outcome.assistant_message_id
+          AND assistant.role = 'assistant'
+          AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+          AND assistant.tool_calls_json <> ''
+          AND json_extract(call.value, '$.id') = outcome.tool_call_id
+        LIMIT 1
+    ), '') AS TEXT) AS original_args_json
+FROM invocation_outcomes outcome
+JOIN invocation_receipts receipt
+  ON receipt.id = outcome.receipt_id
+ AND receipt.session_id = outcome.session_id
+ AND receipt.project_id = outcome.project_id
+ AND receipt.assistant_message_id = outcome.assistant_message_id
+ AND receipt.tool_call_id = outcome.tool_call_id
+ AND receipt.tool_name = outcome.tool_name
+ AND receipt.args_digest = outcome.args_digest
+WHERE outcome.session_id = ?
+  AND outcome.project_id = ?
+  AND outcome.held_handle = ?;
 
 -- name: UpdateInvocationOutcomeExport :execrows
 UPDATE invocation_outcomes
@@ -154,7 +173,18 @@ SELECT
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
-    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json,
+    CAST(COALESCE((
+        SELECT json_extract(call.value, '$.args')
+        FROM messages assistant, json_each(assistant.tool_calls_json) call
+        WHERE assistant.session_id = receipt.session_id
+          AND assistant.id = receipt.assistant_message_id
+          AND assistant.role = 'assistant'
+          AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+          AND assistant.tool_calls_json <> ''
+          AND json_extract(call.value, '$.id') = receipt.tool_call_id
+        LIMIT 1
+    ), '') AS TEXT) AS original_args_json
 FROM invocation_receipts receipt
 JOIN invocation_outcomes outcome
   ON outcome.receipt_id = receipt.id
@@ -202,7 +232,18 @@ SELECT
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
-    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json,
+    CAST(COALESCE((
+        SELECT json_extract(call.value, '$.args')
+        FROM messages assistant, json_each(assistant.tool_calls_json) call
+        WHERE assistant.session_id = receipt.session_id
+          AND assistant.id = receipt.assistant_message_id
+          AND assistant.role = 'assistant'
+          AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+          AND assistant.tool_calls_json <> ''
+          AND json_extract(call.value, '$.id') = receipt.tool_call_id
+        LIMIT 1
+    ), '') AS TEXT) AS original_args_json
 FROM invocation_receipts receipt
 JOIN invocation_outcomes outcome
   ON outcome.receipt_id = receipt.id

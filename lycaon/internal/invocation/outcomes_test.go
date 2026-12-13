@@ -4,13 +4,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -21,6 +24,18 @@ import (
 )
 
 func allowOutcomeAuth(context.Context, invocation.OutcomeTuple) error { return nil }
+
+func seedAssistantToolCall(t *testing.T, database db.Handle, sessionID, msgID, toolCallID, toolName string, ord int, args map[string]any) {
+	t.Helper()
+	rawCalls, err := json.Marshal([]api.ToolCall{{ID: toolCallID, Name: toolName, Args: args}})
+	testutil.FailErr(t, "marshal tool calls", err)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = database.ExecContext(t.Context(), `
+		INSERT INTO messages (id, session_id, ord, role, content, tool_calls_json, created_at)
+		VALUES (?, ?, ?, 'assistant', '', ?, ?)
+	`, msgID, sessionID, ord, string(rawCalls), now)
+	testutil.FailErr(t, "insert assistant message "+msgID, err)
+}
 
 func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) {
 	ctx := t.Context()
@@ -100,9 +115,11 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 	}
 
 	// Held completion separate from pending acknowledgment.
+	heldArgs := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-h"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-h", "call-h", "recall", 1, heldArgs)
 	rHeld, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
-		AssistantMessageID: "asst-h", ToolCallID: "call-h", ToolName: "recall", Args: args, Contract: contract,
+		AssistantMessageID: "asst-h", ToolCallID: "call-h", ToolName: "recall", Args: heldArgs, Contract: contract,
 	})
 	testutil.FailErr(t, "begin rHeld", err)
 	tupleHeld := invocation.OutcomeTuple{
@@ -167,6 +184,16 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 	if string(gotHeldAfterLatePending.Body) != string(heldBody) {
 		t.Fatalf("late pending overwrote settled held body: got=%q want=%q", gotHeldAfterLatePending.Body, heldBody)
 	}
+	// Real SQL tamper test on post-restart durable held lookup: mutating ONLY
+	// attribution_json to another valid same-view target handle must fail closed.
+	_, err = db.ExecContext(ctx, `UPDATE invocation_outcomes SET attribution_json = '{"view":"terminal.output","target_handle":"pty-tampered"}' WHERE receipt_id = ?`, rHeld.ID)
+	testutil.FailErr(t, "tamper held attribution_json", err)
+	if _, err := freshStore.LoadByHeldHandle(ctx, "s1", testdbseed.DefaultProjectID, "held-1", allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("tampered same-view held attribution must fail closed with ErrOutcomeUnavailable, got %v", err)
+	}
+	// Restore valid held attribution for remaining checks.
+	_, err = db.ExecContext(ctx, `UPDATE invocation_outcomes SET attribution_json = '{"view":"terminal.output","target_handle":"pty-h"}' WHERE receipt_id = ?`, rHeld.ID)
+	testutil.FailErr(t, "restore held attribution_json", err)
 
 	// CT07 export contract: failed export preserves original body; succeeded export omits inline body.
 	testutil.FailErr(t, "RecordExportResult failed", store.RecordExportResult(ctx, tuple1, invocation.OutcomeExport{
@@ -344,10 +371,12 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	testutil.FailErr(t, "delete outcome r0", err)
 
 	// Interleave same-digest publication (paused before commit) with CleanupOrphanBlobs.
+	r1Args := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h1", "cursor": "0"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-1", "call-1", "recall", 1, r1Args)
 	r1, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall",
-		Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h1", "cursor": "0"}}}, Contract: contract,
+		Args: r1Args, Contract: contract,
 	})
 	testutil.FailErr(t, "begin r1", err)
 	tuple1 := invocation.OutcomeTuple{
@@ -366,7 +395,11 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	go func() {
 		_, pubErr := store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
 			Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()), EvidenceRef: "msg-1",
-		}, invocation.OutcomeRecord{Tuple: tuple1, Outcome: api.ToolResultOutcomeCompleted}, sameBody)
+		}, invocation.OutcomeRecord{
+			Tuple:           tuple1,
+			Outcome:         api.ToolResultOutcomeCompleted,
+			AttributionJSON: `{"view":"job.output","target_handle":"h1"}`,
+		}, sameBody)
 		pubDone <- pubErr
 	}()
 
@@ -406,41 +439,45 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 		t.Fatalf("expected 1 rolled-back orphan blob reclaimed, got %d", removed)
 	}
 
-	// Recovery binding mismatch, malformed target attribution & revoked reach checks in LoadUnansweredBody.
-	loaded.Record.AttributionJSON = `{"view":"job.output","target_handle":"h1"}`
-	loaded.Record.Tuple.TargetHandle = "h1"
-	item := invocation.UnansweredBoundOutcome{
-		SessionID:          "s1",
-		ProjectID:          testdbseed.DefaultProjectID,
-		AssistantMessageID: "asst-1",
-		Receipt: api.InvocationReceipt{
-			ID: r1.ID, ToolCallID: "call-1", Tool: "recall", ArgsDigest: r1.ArgsDigest,
-		},
-		Outcome:       loaded.Record,
-		BlobRelPath:   "invocation_outcomes/" + loaded.BlobSHA256[:2] + "/" + loaded.BlobSHA256 + ".bin",
-		BlobSHA256:    loaded.BlobSHA256,
-		RetainedBytes: loaded.RetainedBytes,
+	// Real SQL recovery path: list unanswered bound outcomes through the actual
+	// SQL query, verify valid target recovers, then tamper ONLY attribution_json
+	// to another valid same-view handle and verify recovery refuses delivery.
+	pending, err := store.ListCompletedBoundWithoutResult(ctx, "s1")
+	testutil.FailErr(t, "ListCompletedBoundWithoutResult valid", err)
+	if len(pending) != 1 {
+		t.Fatalf("pending completed bound outcomes = %d, want 1", len(pending))
 	}
-	// Mismatched stored tuple fails closed with ErrOutcomeUnavailable.
-	mismatch := item
-	mismatch.Outcome.Tuple.ArgsDigest = "tampered-digest"
-	if _, err := store.LoadUnansweredBody(ctx, mismatch, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
-		t.Fatalf("stored binding mismatch = %v, want ErrOutcomeUnavailable", err)
+	recovered, err := store.LoadUnansweredBody(ctx, pending[0], allowOutcomeAuth)
+	testutil.FailErr(t, "LoadUnansweredBody valid SQL path", err)
+	if string(recovered.Body) != string(sameBody) || recovered.Record.Tuple.TargetHandle != "h1" {
+		t.Fatalf("unexpected valid recovery: target=%q body=%q", recovered.Record.Tuple.TargetHandle, recovered.Body)
 	}
-	// Malformed or empty target attribution fails closed with ErrOutcomeUnavailable.
-	malformed := item
-	malformed.Outcome.AttributionJSON = `{bad-json`
-	if _, err := store.LoadUnansweredBody(ctx, malformed, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
-		t.Fatalf("malformed attribution = %v, want ErrOutcomeUnavailable", err)
-	}
-	wrongViewAttr := item
-	wrongViewAttr.Outcome.AttributionJSON = `{"view":"terminal.output","target_handle":"h1"}`
-	if _, err := store.LoadUnansweredBody(ctx, wrongViewAttr, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
-		t.Fatalf("mismatched view attribution = %v, want ErrOutcomeUnavailable", err)
-	}
-	// Revoked authority fails closed with ErrOutcomeUnauthorized.
+	// Revoked authority on real SQL item fails closed with ErrOutcomeUnauthorized.
 	revokeAuth := func(context.Context, invocation.OutcomeTuple) error { return errors.New("reach revoked") }
-	if _, err := store.LoadUnansweredBody(ctx, item, revokeAuth); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+	if _, err := store.LoadUnansweredBody(ctx, pending[0], revokeAuth); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
 		t.Fatalf("revoked recovery auth = %v, want ErrOutcomeUnauthorized", err)
+	}
+	// Tamper ONLY attribution_json in SQLite to another valid same-view handle (h-other)
+	// while leaving the original assistant tool call (h1) and receipt unchanged.
+	_, err = db.ExecContext(ctx, `UPDATE invocation_outcomes SET attribution_json = '{"view":"job.output","target_handle":"h-other"}' WHERE receipt_id = ?`, r1.ID)
+	testutil.FailErr(t, "tamper recovery attribution_json", err)
+	tamperedPending, err := store.ListCompletedBoundWithoutResult(ctx, "s1")
+	testutil.FailErr(t, "ListCompletedBoundWithoutResult tampered", err)
+	if len(tamperedPending) != 1 {
+		t.Fatalf("tampered pending = %d, want 1", len(tamperedPending))
+	}
+	if _, err := store.LoadUnansweredBody(ctx, tamperedPending[0], allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("same-view replacement target in attribution_json must fail closed with ErrOutcomeUnavailable, got %v", err)
+	}
+	// Malformed attribution_json in SQLite also fails closed.
+	_, err = db.ExecContext(ctx, `UPDATE invocation_outcomes SET attribution_json = '{bad-json' WHERE receipt_id = ?`, r1.ID)
+	testutil.FailErr(t, "malform recovery attribution_json", err)
+	malformedPending, err := store.ListCompletedBoundWithoutResult(ctx, "s1")
+	testutil.FailErr(t, "ListCompletedBoundWithoutResult malformed", err)
+	if len(malformedPending) != 1 {
+		t.Fatalf("malformed pending = %d, want 1", len(malformedPending))
+	}
+	if _, err := store.LoadUnansweredBody(ctx, malformedPending[0], allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("malformed SQL attribution_json = %v, want ErrOutcomeUnavailable", err)
 	}
 }

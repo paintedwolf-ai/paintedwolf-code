@@ -115,6 +115,7 @@ type UnansweredBoundOutcome struct {
 	SessionID          string
 	ProjectID          string
 	AssistantMessageID string
+	OriginalArgsJSON   string
 	Receipt            api.InvocationReceipt
 	Outcome            OutcomeRecord
 	BlobRelPath        string
@@ -571,8 +572,8 @@ func (s *OutcomeStore) LoadByTuple(ctx context.Context, tuple OutcomeTuple, auth
 }
 
 // LookupHeldTuple returns the stored trusted tuple bound to a held handle
-// without reading blob bytes, so live held_result paths can enforce the exact
-// same current authority checks as durable fallback paths.
+// without reading blob bytes, independently verifying target attribution against
+// the matched original assistant tool call and receipt args digest.
 func (s *OutcomeStore) LookupHeldTuple(ctx context.Context, sessionID, projectID, heldHandle string) (OutcomeTuple, error) {
 	if s == nil || s.queries == nil {
 		return OutcomeTuple{}, ErrOutcomeNotFound
@@ -588,11 +589,12 @@ func (s *OutcomeStore) LookupHeldTuple(ctx context.Context, sessionID, projectID
 	if err != nil {
 		return OutcomeTuple{}, err
 	}
-	return tupleFromOutcomeRow(row), nil
+	return verifiedHeldTuple(row)
 }
 
-// LoadByHeldHandle retrieves a held invocation outcome after verifying current
-// authority on the row's full trusted tuple. Pending handles return ErrOutcomePending.
+// LoadByHeldHandle retrieves a held invocation outcome after independently
+// verifying target attribution against the matched original assistant tool call
+// and receipt args digest, then checking current authority.
 func (s *OutcomeStore) LoadByHeldHandle(ctx context.Context, sessionID, projectID, heldHandle string, auth OutcomeAuthorizer) (*LoadedOutcome, error) {
 	if s == nil || s.queries == nil {
 		return nil, fmt.Errorf("invocation outcome store is not configured")
@@ -611,14 +613,44 @@ func (s *OutcomeStore) LoadByHeldHandle(ctx context.Context, sessionID, projectI
 	if err != nil {
 		return nil, fmt.Errorf("load held invocation outcome: %w", err)
 	}
-	tuple := tupleFromOutcomeRow(row)
+	tuple, err := verifiedHeldTuple(row)
+	if err != nil {
+		return nil, err
+	}
 	if err := auth(ctx, tuple); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
 	}
 	if row.HeldState == "pending" {
 		return nil, ErrOutcomePending
 	}
-	return s.hydrateRow(ctx, row)
+	return s.hydrateRow(ctx, outcomeRowFromHeldRow(row))
+}
+
+func verifiedHeldTuple(row db.GetInvocationOutcomeByHeldHandleRow) (OutcomeTuple, error) {
+	tuple := tupleFromOutcomeRow(outcomeRowFromHeldRow(row))
+	if isOutputView(row.ViewName) {
+		expectedTarget, origOK := verifyOriginalCallTarget(row.ToolName, row.ArgsDigest, row.ViewName, row.OriginalArgsJson)
+		storedTarget, attrOK := parseValidTargetHandleFromAttribution(row.AttributionJson, row.ViewName)
+		if !origOK || !attrOK || storedTarget != expectedTarget {
+			return OutcomeTuple{}, fmt.Errorf("%w: held target binding mismatch for receipt %q", ErrOutcomeUnavailable, row.ReceiptID)
+		}
+		tuple.TargetHandle = expectedTarget
+	}
+	return tuple, nil
+}
+
+func outcomeRowFromHeldRow(row db.GetInvocationOutcomeByHeldHandleRow) db.InvocationOutcomes {
+	return db.InvocationOutcomes{
+		ReceiptID: row.ReceiptID, SessionID: row.SessionID, ProjectID: row.ProjectID,
+		AssistantMessageID: row.AssistantMessageID, ToolCallID: row.ToolCallID, ToolName: row.ToolName,
+		ViewName: row.ViewName, ArgsDigest: row.ArgsDigest, HeldHandle: row.HeldHandle,
+		HeldState: row.HeldState, Outcome: row.Outcome, BlobRelPath: row.BlobRelPath,
+		BlobSha256: row.BlobSha256, RetainedBytes: row.RetainedBytes, FactsJson: row.FactsJson,
+		AttributionJson: row.AttributionJson, ContinuationJson: row.ContinuationJson,
+		ExportStatus: row.ExportStatus, ExportRelPath: row.ExportRelPath, ExportSha256: row.ExportSha256,
+		ExportBytes: row.ExportBytes, ExportErrorCode: row.ExportErrorCode, ExportMetaJson: row.ExportMetaJson,
+		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+	}
 }
 
 // RunOnce serializes concurrent duplicate attempts for the exact same trusted
@@ -730,12 +762,15 @@ func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBo
 		return nil, fmt.Errorf("%w: recovery authorizer required", ErrOutcomeUnauthorized)
 	}
 	stored := item.Outcome.Tuple
+	expectedTarget := stored.TargetHandle
 	if isOutputView(stored.ViewName) {
-		validatedTarget, ok := parseValidTargetHandleFromAttribution(item.Outcome.AttributionJSON, stored.ViewName)
-		if !ok || validatedTarget == "" || (stored.TargetHandle != "" && stored.TargetHandle != validatedTarget) {
-			return nil, fmt.Errorf("%w: invalid or missing target attribution for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
+		origTarget, origOK := verifyOriginalCallTarget(item.Receipt.Tool, item.Receipt.ArgsDigest, stored.ViewName, item.OriginalArgsJSON)
+		storedTarget, attrOK := parseValidTargetHandleFromAttribution(item.Outcome.AttributionJSON, stored.ViewName)
+		if !origOK || !attrOK || storedTarget != origTarget {
+			return nil, fmt.Errorf("%w: recovery target binding mismatch for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
 		}
-		stored.TargetHandle = validatedTarget
+		stored.TargetHandle = storedTarget
+		expectedTarget = origTarget
 	}
 	receiptTuple := OutcomeTuple{
 		ReceiptID:          item.Receipt.ID,
@@ -746,7 +781,7 @@ func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBo
 		ToolName:           item.Receipt.Tool,
 		ViewName:           stored.ViewName,
 		ArgsDigest:         item.Receipt.ArgsDigest,
-		TargetHandle:       stored.TargetHandle,
+		TargetHandle:       expectedTarget,
 	}
 	if stored != receiptTuple || stored.Validate() != nil {
 		return nil, fmt.Errorf("%w: stored outcome binding mismatch for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
@@ -1032,6 +1067,46 @@ func tupleFromOutcomeRow(row db.InvocationOutcomes) OutcomeTuple {
 	}
 }
 
+func verifyOriginalCallTarget(toolName, argsDigest, viewName, originalArgsJSON string) (string, bool) {
+	if strings.TrimSpace(originalArgsJSON) == "" || strings.TrimSpace(argsDigest) == "" {
+		return "", false
+	}
+	dec := json.NewDecoder(strings.NewReader(originalArgsJSON))
+	dec.UseNumber()
+	var args map[string]any
+	if err := dec.Decode(&args); err != nil || args == nil {
+		return "", false
+	}
+	gotDigest, err := ToolArgsDigest(toolName, args)
+	if err != nil || gotDigest != argsDigest {
+		return "", false
+	}
+	recMap, ok := args["record"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	view, _ := recMap["view"].(string)
+	if view != viewName {
+		return "", false
+	}
+	params, ok := recMap["params"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	switch viewName {
+	case "job.output":
+		h, _ := params["handle"].(string)
+		h = strings.TrimSpace(h)
+		return h, h != ""
+	case "terminal.output":
+		id, _ := params["id"].(string)
+		id = strings.TrimSpace(id)
+		return id, id != ""
+	default:
+		return "", false
+	}
+}
+
 func isOutputView(viewName string) bool {
 	return viewName == "job.output" || viewName == "terminal.output"
 }
@@ -1099,6 +1174,7 @@ func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRo
 		SessionID:          r.SessionID,
 		ProjectID:          r.ProjectID,
 		AssistantMessageID: r.AssistantMessageID.String,
+		OriginalArgsJSON:   r.OriginalArgsJson,
 		Receipt:            *rec,
 		BlobRelPath:        r.BlobRelPath,
 		BlobSHA256:         r.BlobSha256,

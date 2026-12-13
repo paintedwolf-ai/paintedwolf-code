@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -145,6 +146,11 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 		t.Fatal("recall contract missing")
 	}
 	args := map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": "pty-1"}}}
+	st := store.NewSQL(sqlDB)
+	testutil.FailErr(t, "append assistant tool call", st.Transcript.AppendMessages(ctx, "s1", api.Message{
+		ID: "asst-1", Role: api.MessageRoleAssistant,
+		ToolCalls: []api.ToolCall{{ID: "call-1", Name: "recall", Args: args}},
+	}))
 	rec, err := recorder.Begin(ctx, invocation.Start{
 		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
 		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", Args: args, Contract: contract,
