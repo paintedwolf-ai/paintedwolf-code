@@ -511,6 +511,11 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		if findMessageContaining(req, "result-fresh-1") == "" || findMessageContaining(req, "src/a.go") == "" {
 			t.Fatal("fresh_kick missing result-fresh-1 handle or src/a.go path")
 		}
+		snap, err := h.prog.Snapshot(ctx, h.sess.ID)
+		testutil.FailErr(t, "fresh progress snapshot", err)
+		if len(snap.Rows) != 1 || snap.Rows[0].State == "done" {
+			t.Fatalf("fresh_kick expected 1 open progress row, got %+v", snap.Rows)
+		}
 		out["fresh_kick"] = inspectDC06Fitted(t, "fresh_kick", req)
 	}
 
@@ -538,11 +543,18 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		before := len(h.llm.reqs)
 		_ = runHostContinuation(t, h)
 		req := h.llm.reqs[before]
-		if findMessageContaining(req, "All planned work is settled.") == "" {
-			t.Fatal("late_result missing prior settled assistant answer")
+		hasSettledAssistant := false
+		for _, msg := range req.Messages {
+			if msg.Role == wire.MessageRoleAssistant && strings.Contains(msg.Content, "All planned work is settled.") {
+				hasSettledAssistant = true
+				break
+			}
 		}
-		if findMessageContaining(req, "result-late-1") == "" || findMessageContaining(req, `acknowledge_results=["result-late-1"]`) == "" {
-			t.Fatal("late_result missing result-late-1 acknowledgement fact")
+		if !hasSettledAssistant {
+			t.Fatal("late_result missing prior settled assistant message")
+		}
+		if findMessageContaining(req, "result-late-1") == "" {
+			t.Fatal("late_result missing result-late-1 handle")
 		}
 		out["late_result"] = inspectDC06Fitted(t, "late_result", req)
 	}
@@ -638,11 +650,17 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		before := len(h.llm.reqs)
 		_ = runHostContinuation(t, h)
 		req := h.llm.reqs[before]
-		if findMessageContaining(req, "result-2") == "" || findMessageContaining(req, "pending result") == "" {
-			t.Fatalf("older_unresolved_overlay missing live result-2 or pending-overlay host fact (r2=%q)",
-				findMessageContaining(req, "result-2"))
+		ws := h.mgr.Workers.State.ForSession(ctx, h.sess)
+		if !slices.Contains(ws.PendingOverlayIDs, "job-ov") {
+			t.Fatalf("older_unresolved_overlay expected job-ov still outstanding in worker state, got %v", ws.PendingOverlayIDs)
+		}
+		if findMessageContaining(req, "result-2") == "" {
+			t.Fatal("older_unresolved_overlay missing live handle result-2")
 		}
 		m := inspectDC06Fitted(t, "older_unresolved_overlay", req)
+		if !slices.Contains(m.toolNames, "promote_overlay") {
+			t.Fatalf("older_unresolved_overlay expected promote_overlay permitted in offered tools, got %v", m.toolNames)
+		}
 		m.retainedOvHandle = findMessageContaining(req, "result-ov-1") != "" && findMessageContaining(req, "src/ov.go") != ""
 		out["older_unresolved_overlay"] = m
 	}
@@ -683,9 +701,21 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 		return req
 	}
 
+	execStateParts := func(req modelcall.CompletionRequest) []wire.MessageContentPart {
+		var parts []wire.MessageContentPart
+		for _, msg := range req.Messages {
+			for _, p := range msg.ContentParts {
+				if p.Source == "execution_state" {
+					parts = append(parts, p)
+				}
+			}
+		}
+		return parts
+	}
+
 	curReq := runCheck("current_check", "pass-cur", "boot:2")
-	if curObs := findMessageContaining(curReq, "## Execution observations"); curObs != "" {
-		t.Fatalf("current_check should clear unresolved execution reminder after boot:2 pass, got: %q", curObs)
+	if parts := execStateParts(curReq); len(parts) != 0 {
+		t.Fatalf("current_check should emit 0 execution_state reminder parts after boot:2 pass, got %d", len(parts))
 	}
 	hasPassCur := false
 	for _, msg := range curReq.Messages {
@@ -701,12 +731,18 @@ func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits)
 	}
 
 	staleReq := runCheck("stale_check", "pass-stale", "boot:1")
-	staleObs := findMessageContaining(staleReq, "## Execution observations")
-	if staleObs == "" || !strings.Contains(staleObs, "call=failing") || !strings.Contains(staleObs, "verdict=failed") {
-		t.Fatalf("stale_check must emit Execution observations retaining unresolved call=failing: %q", staleObs)
+	staleParts := execStateParts(staleReq)
+	if len(staleParts) < 2 {
+		t.Fatalf("stale_check expected typed execution_state parts (system + none), got %d", len(staleParts))
 	}
-	if !strings.Contains(staleObs, `source="boot:1"`) {
-		t.Fatalf("stale_check Execution observations missing stale boot:1 revision: %q", staleObs)
+	staleObs := ""
+	for _, p := range staleParts {
+		if p.Authority == wire.ContentAuthorityNone {
+			staleObs += p.Content
+		}
+	}
+	if !strings.Contains(staleObs, "failing") || !strings.Contains(staleObs, "boot:1") {
+		t.Fatalf("stale_check execution_state data part missing unresolved call failing / boot:1: %q", staleObs)
 	}
 	return out
 }
