@@ -238,6 +238,10 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 				return err
 			}
 		}
+	} else if p.result.Before.MergeAutostash != "" {
+		if err := p.copyFile(filepath.Join(repo.GitDir, "MERGE_AUTOSTASH"), filepath.Join(scratch, ".git", "MERGE_AUTOSTASH")); err != nil {
+			return err
+		}
 	}
 	return nil
 }
