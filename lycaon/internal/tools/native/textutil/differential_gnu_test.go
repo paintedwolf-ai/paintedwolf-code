@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gnuref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -43,10 +43,10 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 	lines := "pear\nApple\n10\n9\n\xff\nbanana\napple\n-3\n\n"
 	type reference struct {
 		name   string
-		family testutil.ReferenceFamily
+		family gnuref.ReferenceFamily
 	}
 	cases := map[reference][]gnuCase{
-		{"sed", testutil.GNUSed}: {
+		{"sed", gnuref.GNUSed}: {
 			{"sed ':a;N;$!ba;s/\\n/,/g'", []string{":a;N;$!ba;s/\\n/,/g"}, "a\nb\nc\n", false},
 			{"sed -n '1!G;h;$p'", []string{"-n", "1!G;h;$p"}, "a\nb\nc\n", false},
 			{"sed '1!G;h;$!d'", []string{"1!G;h;$!d"}, "a\nb\nc\nd\n", false},
@@ -77,7 +77,7 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"sed p", []string{"p"}, "x", false},
 			{"sed -n '/x/{p;p}'", []string{"-n", "/x/{p;p}"}, "x\ny\n", false},
 		},
-		{"sort", testutil.GNUCoreutils}: {
+		{"sort", gnuref.GNUCoreutils}: {
 			{"sort", []string{}, lines, false},
 			{"sort -f", []string{"-f"}, "b\nA\na\nB\n", false},
 			{"sort -fs", []string{"-fs"}, "b\nA\na\nB\n", false},
@@ -92,7 +92,7 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"sort -cu", []string{"-cu"}, "a\na\n", true},
 			{"sort -n -u", []string{"-n", "-u"}, "1\n01\n2\n", false},
 		},
-		{"uniq", testutil.GNUCoreutils}: {
+		{"uniq", gnuref.GNUCoreutils}: {
 			{"uniq -c", []string{"-c"}, "a\na\nb\n", false},
 			{"uniq -c -d", []string{"-c", "-d"}, "x\nx\nx\ny\n", false},
 			{"uniq -i", []string{"-i"}, "a\nA\nb\n", false},
@@ -101,7 +101,7 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"uniq -w 2", []string{"-w", "2"}, "abX\nabY\nac\n", false},
 			{"uniq -z", []string{"-z"}, "a\x00a\x00b\x00", false},
 		},
-		{"seq", testutil.GNUCoreutils}: {
+		{"seq", gnuref.GNUCoreutils}: {
 			{"seq -s , 4", []string{"-s", ",", "4"}, "", false},
 			{"seq -w 8 10", []string{"-w", "8", "10"}, "", false},
 			{"seq -w -1 1", []string{"-w", "-1", "1"}, "", false},
@@ -111,13 +111,13 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"seq -f %03g 2", []string{"-f", "%03g", "2"}, "", false},
 			{"seq 5 1", []string{"5", "1"}, "", false},
 		},
-		{"cut", testutil.GNUCoreutils}: {
+		{"cut", gnuref.GNUCoreutils}: {
 			{"cut -d : -f 2 --complement", []string{"-d", ":", "-f", "2", "--complement"}, "a:b:c\n", false},
 			{"cut -d : -f 1,3 --output-delimiter=' | '", []string{"-d", ":", "-f", "1,3", "--output-delimiter= | "}, "a:b:c\n", false},
 			{"cut -b 1-2,4-5 --output-delimiter=:", []string{"-b", "1-2,4-5", "--output-delimiter=:"}, "abcdef\n", false},
 			{"cut -z -f 1 -d ,", []string{"-z", "-f", "1", "-d", ","}, "a,b\x00c,d\x00", false},
 		},
-		{"tr", testutil.GNUCoreutils}: {
+		{"tr", gnuref.GNUCoreutils}: {
 			{"tr -c a-z _", []string{"-c", "a-z", "_"}, "ab-c 1\n", false},
 			{"tr -t abc xy", []string{"-t", "abc", "xy"}, "abc\n", false},
 			{"tr abc 'x[y*]'", []string{"abc", "x[y*]"}, "abc\n", false},
@@ -126,25 +126,25 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 			{"tr -s '[:lower:]' '[:upper:]'", []string{"-s", "[:lower:]", "[:upper:]"}, "aabbccDD\n", false},
 			{"tr -ds a-c x-z", []string{"-ds", "a-c", "x-z"}, "abxxcyyz\n", false},
 		},
-		{"paste", testutil.GNUCoreutils}: {
+		{"paste", gnuref.GNUCoreutils}: {
 			{"paste - -", []string{"-", "-"}, "a\nb\nc\n", false},
 			{"paste -s -d ',;' -", []string{"-s", "-d", ",;", "-"}, "a\nb\nc\nd\n", false},
 		},
-		{"fold", testutil.GNUCoreutils}: {
+		{"fold", gnuref.GNUCoreutils}: {
 			{"fold -w 5 -s", []string{"-w", "5", "-s"}, "ab cd ef\n", false},
 			{"fold -w 4", []string{"-w", "4"}, "a\tb\n", false},
 			{"fold -b -w 2", []string{"-b", "-w", "2"}, "abcde\n", false},
 		},
-		{"tac", testutil.GNUCoreutils}: {
+		{"tac", gnuref.GNUCoreutils}: {
 			{"tac", []string{}, "a\nb\nc\n", false},
 			{"tac", []string{}, "a\nb", false},
 			{"tac -s ,", []string{"-s", ","}, "a,b,c,", false},
 		},
-		{"echo", testutil.GNUCoreutils}: {
+		{"echo", gnuref.GNUCoreutils}: {
 			{"echo -- -n", []string{"--", "-n"}, "", false},
 			{"echo -e 'a\\tb'", []string{"-e", "a\\tb"}, "", false},
 		},
-		{"xargs", testutil.GNUFindutils}: {
+		{"xargs", gnuref.GNUFindutils}: {
 			{"xargs echo", []string{"echo"}, "a b\nc\n", false},
 			{"xargs echo", []string{"echo"}, "", false},
 			{"xargs -r echo", []string{"-r", "echo"}, "", false},
@@ -158,7 +158,7 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 	}
 	for tool, group := range cases {
 		name := tool.name
-		reference, ok := testutil.GNUReference(t.Context(), name, tool.family, 0)
+		reference, ok := gnuref.GNUReference(t.Context(), name, tool.family, 0)
 		if !ok {
 			t.Fatalf("the differential requires %s from %s on PATH", name, tool.family)
 		}
