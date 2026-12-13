@@ -343,12 +343,18 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 	lines := strings.Split(input, "\n")
 	var entries []qualSummaryEntry
 	var payloadLines []string
-	flush := func(trimTrailingBlank bool) {
+	flush := func(trimSectionFraming bool) {
 		if len(entries) == 0 {
 			return
 		}
-		if trimTrailingBlank && len(payloadLines) > 0 && payloadLines[len(payloadLines)-1] == "" {
-			payloadLines = payloadLines[:len(payloadLines)-1]
+		if trimSectionFraming {
+			// resume-user.md emits a newline after {% endfor %} plus a blank separator
+			// line before the next "## " section (two template-framing empty lines).
+			for range 2 {
+				if len(payloadLines) > 0 && payloadLines[len(payloadLines)-1] == "" {
+					payloadLines = payloadLines[:len(payloadLines)-1]
+				}
+			}
 		}
 		entries[len(entries)-1].Payload = strings.Join(payloadLines, "\n")
 		payloadLines = nil
