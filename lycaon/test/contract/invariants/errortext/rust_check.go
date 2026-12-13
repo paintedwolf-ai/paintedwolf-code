@@ -16,17 +16,18 @@ var rustSourceDirs = []string{
 }
 
 var (
-	rustFnHeader      = regexp.MustCompile(`\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(`)
-	rustLetBinding    = regexp.MustCompile(`\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*([^;]+);`)
-	rustErrToString   = regexp.MustCompile(`\b(?:err|error|e|io_err|cause|msg_err)\s*\.\s*to_string\s*\(\s*\)`)
-	rustErrFormat     = regexp.MustCompile(`\bformat!\s*\(\s*"[^"]*\{(?:err|error|e)(?::[^}]*)?\}[^"]*"`)
-	rustErrFormatArg  = regexp.MustCompile(`\bformat!\s*\(\s*"[^"]*\{\s*(?::[^}]*)?\s*\}[^"]*"\s*,\s*(?:err|error|e)\b`)
-	rustDirectMatcher = regexp.MustCompile(`(?:\b(?:err|error|e|io_err|cause)\s*\.\s*to_string\s*\(\s*\)|format!\s*\(\s*"[^"]*\{(?:err|error|e)(?::[^}]*)?\}[^"]*"\s*\))(?:\s*\.\s*(?:to_ascii_lowercase|to_lowercase|trim|trim_start_matches|trim_end_matches)\s*\([^)]*\))*\s*(?:\.\s*(?:contains|starts_with|strip_prefix|ends_with|strip_suffix)\s*\(|==|!=)`)
+	rustFnHeader         = regexp.MustCompile(`\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\(`)
+	rustLetBinding       = regexp.MustCompile(`\blet\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=]+)?\s*=\s*([^;]+);`)
+	rustErrToStringStart = regexp.MustCompile(`^(?:&?\s*)?(?:err|error|e|io_err|cause|msg_err)\s*\.\s*to_string\s*\(\s*\)`)
+	rustErrFormatStart   = regexp.MustCompile(`^format!\s*\(\s*"[^"]*\{(?:err|error|e)(?::[^}]*)?\}[^"]*"`)
+	rustErrFormatArgHead = regexp.MustCompile(`^format!\s*\(\s*"[^"]*\{\s*(?::[^}]*)?\s*\}[^"]*"\s*,\s*(?:err|error|e)\b`)
+	rustDirectMatcher    = regexp.MustCompile(`(?:\b(?:err|error|e|io_err|cause)\s*\.\s*to_string\s*\(\s*\)|format!\s*\(\s*"[^"]*\{(?:err|error|e)(?::[^}]*)?\}[^"]*"\s*\))(?:\s*\.\s*(?:to_ascii_lowercase|to_lowercase|trim|trim_start_matches|trim_end_matches)\s*\([^)]*\))*\s*(?:\.\s*(?:contains|starts_with|strip_prefix|ends_with|strip_suffix)\s*\(|==|!=)`)
 )
 
 // checkRustErrorText scans production Rust files for error text from
-// to_string() or format!("{e}") flowing into .contains, .starts_with, ==, !=,
-// or match within the same function.
+// to_string() or format!("{e}") flowing into .contains, .starts_with,
+// .strip_prefix, .ends_with, .strip_suffix, ==, !=, or match within the same
+// function.
 func checkRustErrorText(r *invariants.Run) {
 	checked := 0
 	for _, dir := range rustSourceDirs {
@@ -92,13 +93,14 @@ func inspectRustFunction(r *invariants.Run, rel, fnName, body string) {
 	}
 	tainted := map[string]bool{}
 	for _, m := range rustLetBinding.FindAllStringSubmatch(body, -1) {
-		varName, rhs := m[1], m[2]
-		if rustErrToString.MatchString(rhs) || rustErrFormat.MatchString(rhs) || rustErrFormatArg.MatchString(rhs) {
+		varName := m[1]
+		rhs := strings.TrimSpace(m[2])
+		if rustErrToStringStart.MatchString(rhs) || rustErrFormatStart.MatchString(rhs) || rustErrFormatArgHead.MatchString(rhs) {
 			tainted[varName] = true
 			continue
 		}
 		for v := range tainted {
-			if regexp.MustCompile(`\b` + regexp.QuoteMeta(v) + `\b`).MatchString(rhs) {
+			if regexp.MustCompile(`^(?:&?\s*)?` + regexp.QuoteMeta(v) + `\b`).MatchString(rhs) {
 				tainted[varName] = true
 				break
 			}
@@ -180,6 +182,11 @@ func findRustBodyStart(src string, start int) int {
 		case '"':
 			i = skipRustString(src, i)
 			continue
+		case '\'':
+			if next, ok := skipRustCharLit(src, i); ok {
+				i = next
+				continue
+			}
 		}
 		i++
 	}
@@ -192,6 +199,11 @@ func findRustBodyStart(src string, start int) int {
 		case '"':
 			i = skipRustString(src, i)
 			continue
+		case '\'':
+			if next, ok := skipRustCharLit(src, i); ok {
+				i = next
+				continue
+			}
 		}
 		i++
 	}
@@ -204,6 +216,10 @@ func findMatchingBrace(src string, open int) int {
 		switch src[i] {
 		case '"':
 			i = skipRustString(src, i) - 1
+		case '\'':
+			if next, ok := skipRustCharLit(src, i); ok {
+				i = next - 1
+			}
 		case '{':
 			depth++
 		case '}':
@@ -229,4 +245,20 @@ func skipRustString(src string, start int) int {
 		i++
 	}
 	return len(src)
+}
+
+// skipRustCharLit skips a Rust character literal like '"' or '\n' while leaving
+// lifetime tokens like 'a alone.
+func skipRustCharLit(src string, start int) (int, bool) {
+	if start+2 < len(src) && src[start+1] != '\\' && src[start+1] != '\'' && src[start+2] == '\'' {
+		return start + 3, true
+	}
+	if start+3 < len(src) && src[start+1] == '\\' {
+		for j := start + 2; j < len(src) && j <= start+8; j++ {
+			if src[j] == '\'' {
+				return j + 1, true
+			}
+		}
+	}
+	return start, false
 }

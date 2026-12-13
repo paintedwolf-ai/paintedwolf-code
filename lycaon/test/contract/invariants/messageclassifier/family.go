@@ -29,7 +29,24 @@ var Family = invariants.Family{
 	},
 }
 
-var goExemptions = []invariants.Exemption{}
+var goExemptions = []invariants.Exemption{
+	{
+		Key:    "lycaon/internal/api/workflowadmin/report_serve.go:isRenderableCompletionReport",
+		Reason: "checks citation grounding presence and nil-guards CompletionReport before reading Scope on a completion report",
+	},
+	{
+		Key:    "lycaon/internal/coordinator/loopwake/host_wake_actionable.go:isCloseoutAnswer",
+		Reason: "awaiting #3671 to replace ToolCalls emptiness check with DraftStatus step",
+	},
+	{
+		Key:    "lycaon/internal/session/transcript/workflow_delivery.go:Service.DeliveredWorkflowPhase",
+		Reason: "routed finding awaiting #3671 follow-up to drop ToolCalls emptiness check alongside MessageKindCompletionReport",
+	},
+	{
+		Key:    "lycaon/internal/workflow/topology_report.go:ReportPhaseCompletion",
+		Reason: "routed finding awaiting #3671 follow-up to drop ToolCalls emptiness check alongside MessageKindCompletionReport",
+	},
+}
 
 // checkGoMessageClassifiers reports any production function returning bool or a
 // named enum/kind value that both reads api.Message.Kind and tests a pointer or

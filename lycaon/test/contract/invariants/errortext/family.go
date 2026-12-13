@@ -27,7 +27,16 @@ var Family = invariants.Family{
 	},
 }
 
-var goExemptions = []invariants.Exemption{}
+var goExemptions = []invariants.Exemption{
+	{
+		Key:    "lycaon/internal/oar/corpus.go:ConformanceRunner.run",
+		Reason: "conformance fixture runner asserts expected diagnostic substring declared by fixture YAML",
+	},
+	{
+		Key:    "lycaon/internal/toolsecrets/secret_reference_echo.go:ReferenceEchoesInError",
+		Reason: "checks whether secret-reference redaction changed formatted error text while preserving wrapped error for classification",
+	},
+}
 
 var rustExemptions = []invariants.Exemption{
 	{
