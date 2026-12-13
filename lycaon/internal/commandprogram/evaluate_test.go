@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -215,13 +216,23 @@ func TestEvaluateRedirectsPublishOnlyEligibleOutput(t *testing.T) {
 }
 
 func TestEvaluateRejectsOldV1PlanAndPendingAuthorizationBeforeDispatch(t *testing.T) {
-	parsed, err := commandsurface.ParseProgram("echo ok", commandsurface.ParseOptions{})
-	testutil.FailErr(t, "parse program", err)
-	defer parsed.Close()
+	snapshotFor := func(t *testing.T, f *evalFixture) (commandsurface.ProgramSnapshot, func()) {
+		t.Helper()
+		parsed, err := commandsurface.ParseAdmitted(t.Context(), f.ports.Memory, []byte("echo ok"), commandsurface.ParseOptions{SourceName: "program"})
+		testutil.FailErr(t, "parse program", err)
+		lease, err := parsed.SnapshotWithMemory(t.Context(), f.ports.Memory)
+		testutil.FailErr(t, "snapshot program", err)
+		return lease.Plan, func() {
+			lease.Close()
+			parsed.Close()
+		}
+	}
 
 	t.Run("matching current v2 version and digest succeeds as positive control", func(t *testing.T) {
 		f := newEvalFixture(t)
-		out, err := Evaluate(t.Context(), parsed.Plan(), f.ports)
+		plan, release := snapshotFor(t, f)
+		defer release()
+		out, err := Evaluate(t.Context(), plan, f.ports)
 		testutil.FailErr(t, "current v2 plan", err)
 		if out.Status != 0 || len(f.log.calls) != 1 {
 			t.Fatalf("expected current v2 plan to dispatch once, status=%d calls=%d", out.Status, len(f.log.calls))
@@ -230,7 +241,8 @@ func TestEvaluateRejectsOldV1PlanAndPendingAuthorizationBeforeDispatch(t *testin
 
 	t.Run("version-only mismatch (v1 plan with current digest) refuses before dispatch", func(t *testing.T) {
 		f := newEvalFixture(t)
-		v1Plan := parsed.Plan()
+		v1Plan, release := snapshotFor(t, f)
+		defer release()
 		v1Plan.Version = 1 // mutate version ONLY
 		_, err := Evaluate(t.Context(), v1Plan, f.ports)
 		if err == nil {
@@ -243,7 +255,8 @@ func TestEvaluateRejectsOldV1PlanAndPendingAuthorizationBeforeDispatch(t *testin
 
 	t.Run("digest-only mismatch (current v2 version with stale digest) refuses before dispatch", func(t *testing.T) {
 		f := newEvalFixture(t)
-		stalePlan := parsed.Plan()
+		stalePlan, release := snapshotFor(t, f)
+		defer release()
 		stalePlan.CatalogDigest = "sha256:stale-prior-catalog-digest" // mutate digest ONLY
 		_, err := Evaluate(t.Context(), stalePlan, f.ports)
 		if err == nil {
