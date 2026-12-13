@@ -13,7 +13,7 @@ import (
 )
 
 func TestVolatileTailExplicitMarkerViolationsAcrossGrammars(t *testing.T) {
-	counter := sim.NewFixtureCounter("fixture-tokens", 1000)
+	counter := sim.NewFixtureCounter("fixture-tokens", func(string) int { return 1500 })
 
 	t.Run("claude marked tail vs legal marker before multi-position tail", func(t *testing.T) {
 		prof := anthropicProfile()
@@ -40,8 +40,8 @@ func TestVolatileTailExplicitMarkerViolationsAcrossGrammars(t *testing.T) {
 			Parsed:    pGood,
 		})
 		testutil.FailErr(t, "simulate legal pre-tail", err)
-		if res.Bins.Uncached != 2000 || res.Bins.WriteByTTL[time.Hour] != 1000 || res.Bins.WriteByTTL[5*time.Minute] != 1000 {
-			t.Fatalf("bins = %+v, want uncached=2000 1h=1000 5m=1000", res.Bins)
+		if res.Bins.Uncached != 3000 || res.Bins.WriteByTTL[time.Hour] != 1500 || res.Bins.WriteByTTL[5*time.Minute] != 1500 {
+			t.Fatalf("bins = %+v, want uncached=3000 1h=1500 5m=1500", res.Bins)
 		}
 	})
 
@@ -92,14 +92,16 @@ func TestClaudeTokenBoundsAliasParityUnknownAndThresholds(t *testing.T) {
 		t.Fatalf("alias mismatch: hyphen=%+v dot=%+v, want MinEligible=4096", pHyphen.Bounds, pDot.Bounds)
 	}
 
-	// Unknown Claude model stays explicitly unknown rather than guessing 1024.
-	pUnknown := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-future-99")
-	if pUnknown.Bounds.Known || pUnknown.Bounds.MinEligible != 0 {
-		t.Fatalf("unknown claude model should have Known=false MinEligible=0, got %+v", pUnknown.Bounds)
+	// Unknown and near-match unsourced Claude models stay explicitly unknown rather than guessing 1024.
+	for _, unknownModel := range []string{"claude-future-99", "claude-opus-4-7", "claude-opus-4-99", "claude-sonnet-4-7"} {
+		pUnknown := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, unknownModel)
+		if pUnknown.Bounds.Known || pUnknown.Bounds.MinEligible != 0 {
+			t.Fatalf("unknown/near-match model %q should have Known=false MinEligible=0, got %+v", unknownModel, pUnknown.Bounds)
+		}
 	}
 
 	// Threshold between 1024 and 4096 (2048 tokens): eligible on Sonnet 4 (1024 min), below-min on Opus 4.6 (4096 min).
-	counter := sim.NewFixtureCounter("fixture-2048", 2048)
+	counter := sim.NewFixtureCounter("fixture-2048", func(string) int { return 2048 })
 	eng := sim.NewSimulator(sim.NewFakeClock(time.Date(2026, 12, 13, 8, 0, 0, 0, time.UTC)))
 	sonnetProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-sonnet-4-5")
 	opusProf := sim.ResolveProfile(pol, sim.GrammarAnthropicMessages, "claude-opus-4.6")
