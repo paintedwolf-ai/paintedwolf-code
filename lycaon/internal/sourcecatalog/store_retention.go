@@ -192,6 +192,7 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
+	c.clearDeclarationStores(ctx)
 	if clearStorage == nil {
 		return nil
 	}
@@ -217,6 +218,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	retirement := c.beginRootRetirement("", rootPath)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
+	c.releaseDeclarationRoot(ctx, rootPath)
 	return retirement.finish(ctx)
 }
 
@@ -403,6 +405,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	}
 	var closes deferredCloses
 	defer func() { closes.run() }()
+	c.suspendProjectDeclarations(projectID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, s := range c.trees {
@@ -537,6 +540,9 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
+	if err := c.drainDeclarations(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -564,4 +570,7 @@ type TreeStores struct {
 	diagSampler     *DiagnosticSampler
 	diagActive      bool
 	coverage        atomic.Pointer[func(CoverageChange)]
+	declMu          sync.Mutex
+	declStores      map[string]*declarationStore
+	declExtractor   DeclarationExtractor
 }
