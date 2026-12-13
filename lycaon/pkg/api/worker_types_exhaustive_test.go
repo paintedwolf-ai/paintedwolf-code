@@ -9,7 +9,17 @@ import (
 func TestWorkerTaskOverlayOpenExhaustiveAndRefusesUnknown(t *testing.T) {
 	t.Parallel()
 
-	for _, status := range append([]api.WorkerMergeStatus{""}, api.AllWorkerMergeStatuses()...) {
+	statuses := []api.WorkerMergeStatus{
+		"",
+		api.WorkerMergeStatusPending,
+		api.WorkerMergeStatusApplying,
+		api.WorkerMergeStatusMerged,
+		api.WorkerMergeStatusRebasing,
+		api.WorkerMergeStatusOrphaned,
+		api.WorkerMergeStatusRejected,
+		api.WorkerMergeStatusAborted,
+	}
+	for _, status := range statuses {
 		want := status == api.WorkerMergeStatusPending ||
 			status == api.WorkerMergeStatusApplying ||
 			status == api.WorkerMergeStatusRebasing

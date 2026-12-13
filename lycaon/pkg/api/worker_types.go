@@ -428,19 +428,6 @@ func (t WorkerTask) PrimaryRootPath() string {
 	return strings.TrimSpace(t.WorkspacePath)
 }
 
-// AllWorkerMergeStatuses returns every declared write-overlay merge status.
-func AllWorkerMergeStatuses() []WorkerMergeStatus {
-	return []WorkerMergeStatus{
-		WorkerMergeStatusPending,
-		WorkerMergeStatusApplying,
-		WorkerMergeStatusMerged,
-		WorkerMergeStatusRebasing,
-		WorkerMergeStatusOrphaned,
-		WorkerMergeStatusRejected,
-		WorkerMergeStatusAborted,
-	}
-}
-
 // Empty reports whether the summary carries no changed entries or manifest reference.
 func (s ChangedPathSummary) Empty() bool {
 	return s.Files == 0 && s.Deleted == 0 && s.Directories == 0 &&
