@@ -641,14 +641,14 @@ func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptI
 	// Program root row (excluded by e.id <> p.root_execution_id).
 	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-		VALUES (?, ?, 'node-1', 1, '', 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-0', 'ref-0', ?, 'refused', 'processes', 'durable_job', 1, 126, 0, 0, 'no_effect', ?, ?)`,
+		VALUES (?, ?, 'node-1', 1, '', 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-0', 'ref-0', ?, 'refused', 'processes', 'durable_job', 1, 126, 0, 0, 'none', ?, ?)`,
 		"root-"+programID, programID, src, now, now)
 	testutil.FailErr(t, "seed root execution row", err)
 	ordinal := 2
 	if includeInvokedZeroChild {
 		_, err = storeDB.ExecContext(t.Context(), `
 			INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-			VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ok', 'ref-ok', 'echo ok', 'completed', 'processes', 'durable_job', 1, 0, 1, 1, 'no_effect', ?, ?)`,
+			VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ok', 'ref-ok', 'echo ok', 'completed', 'processes', 'durable_job', 1, 0, 1, 1, 'none', ?, ?)`,
 			"child-ok-"+programID, programID, ordinal, "root-"+programID, now, now)
 		testutil.FailErr(t, "seed owner-invoked zero-exit child", err)
 		ordinal++
@@ -656,7 +656,7 @@ func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptI
 	// Prepared/uninvoked child refused before owner invocation (owner_invoked = 0, nonzero status).
 	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'no_effect', ?, ?)`,
+		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'none', ?, ?)`,
 		"child-refused-"+programID, programID, ordinal, "root-"+programID, now, now)
 	testutil.FailErr(t, "seed prepared uninvoked refused child", err)
 }
