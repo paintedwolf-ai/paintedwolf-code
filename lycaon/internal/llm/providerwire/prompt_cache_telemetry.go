@@ -44,7 +44,7 @@ type promptCacheHitTracker struct {
 	sessions scopedstore.LRU[*promptCacheSessionStats]
 }
 
-var globalPromptCacheHitTracker promptCacheHitTracker
+var globalPromptCacheLedger = NewPromptCacheLedger()
 
 // PromptCacheLedger provides an isolated per-caller prompt-cache break ledger
 // backed by the same tracker semantics as production telemetry.

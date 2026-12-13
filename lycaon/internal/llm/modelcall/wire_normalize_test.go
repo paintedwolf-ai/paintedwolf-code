@@ -59,10 +59,10 @@ func TestWireNormalizePreservesNestedMarkerNamedProperties(t *testing.T) {
 		// Nested tool_use.input key named cache_control changes -> digest MUST change.
 		bodyInputChanged := bytes.ReplaceAll(bodySame, []byte(`"alpha"`), []byte(`"beta"`))
 
-		segA := ModelInputSegmentsForDialect(bodyA, WireDialectAnthropic)
-		segSame := ModelInputSegmentsForDialect(bodySame, WireDialectAnthropic)
-		segSchema := ModelInputSegmentsForDialect(bodySchemaChanged, WireDialectAnthropic)
-		segInput := ModelInputSegmentsForDialect(bodyInputChanged, WireDialectAnthropic)
+		segA := modelInputSegmentsForDialect(bodyA, WireDialectAnthropic)
+		segSame := modelInputSegmentsForDialect(bodySame, WireDialectAnthropic)
+		segSchema := modelInputSegmentsForDialect(bodySchemaChanged, WireDialectAnthropic)
+		segInput := modelInputSegmentsForDialect(bodyInputChanged, WireDialectAnthropic)
 
 		if len(segA) != 3 || len(segSame) != 3 {
 			t.Fatalf("unexpected segment counts: %d vs %d", len(segA), len(segSame))
@@ -115,9 +115,9 @@ func TestWireNormalizePreservesNestedMarkerNamedProperties(t *testing.T) {
 		}`)
 		bodyChanged := bytes.ReplaceAll(bodyNoMarkers, []byte(`["a"]`), []byte(`["b"]`))
 
-		segA := ModelInputSegmentsForDialect(bodyA, WireDialectOpenAICompat)
-		segNoMarkers := ModelInputSegmentsForDialect(bodyNoMarkers, WireDialectOpenAICompat)
-		segChanged := ModelInputSegmentsForDialect(bodyChanged, WireDialectOpenAICompat)
+		segA := modelInputSegmentsForDialect(bodyA, WireDialectOpenAICompat)
+		segNoMarkers := modelInputSegmentsForDialect(bodyNoMarkers, WireDialectOpenAICompat)
+		segChanged := modelInputSegmentsForDialect(bodyChanged, WireDialectOpenAICompat)
 
 		if len(segA) != 2 || segA[0].Digest != segNoMarkers[0].Digest || segA[1].Digest != segNoMarkers[1].Digest {
 			t.Fatalf("openaicompat transport marker stripping failed: %+v vs %+v", segA, segNoMarkers)
@@ -126,7 +126,9 @@ func TestWireNormalizePreservesNestedMarkerNamedProperties(t *testing.T) {
 			t.Fatal("nested tools[*].function.parameters.properties.cache_control was stripped")
 		}
 	})
+}
 
+func TestWireNormalizePreservesNestedMarkerNamedPropertiesBedrock(t *testing.T) {
 	t.Run("bedrock strips cachePoint blocks but preserves inputSchema and toolUse.input cachePoint", func(t *testing.T) {
 		bodyA := []byte(`{
 			"toolConfig": {
@@ -182,10 +184,10 @@ func TestWireNormalizePreservesNestedMarkerNamedProperties(t *testing.T) {
 		bodySchemaChanged := bytes.ReplaceAll(bodyNoCP, []byte(`"one"`), []byte(`"two"`))
 		bodyInputChanged := bytes.ReplaceAll(bodyNoCP, []byte(`"x"`), []byte(`"y"`))
 
-		segA := ModelInputSegmentsForDialect(bodyA, WireDialectBedrock)
-		segNoCP := ModelInputSegmentsForDialect(bodyNoCP, WireDialectBedrock)
-		segSchema := ModelInputSegmentsForDialect(bodySchemaChanged, WireDialectBedrock)
-		segInput := ModelInputSegmentsForDialect(bodyInputChanged, WireDialectBedrock)
+		segA := modelInputSegmentsForDialect(bodyA, WireDialectBedrock)
+		segNoCP := modelInputSegmentsForDialect(bodyNoCP, WireDialectBedrock)
+		segSchema := modelInputSegmentsForDialect(bodySchemaChanged, WireDialectBedrock)
+		segInput := modelInputSegmentsForDialect(bodyInputChanged, WireDialectBedrock)
 
 		if len(segA) != 3 || len(segNoCP) != 3 {
 			t.Fatalf("bedrock segment counts: %d vs %d", len(segA), len(segNoCP))

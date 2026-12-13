@@ -317,10 +317,6 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return ch, nil
 }
 
-func (p *Provider) buildConverseInput(req modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
-	return p.buildConverseInputWithProvenance(&req, model)
-}
-
 func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionRequest, model string) *bedrockruntime.ConverseInput {
 	entry, _ := p.ModelEntry(model)
 	vision := modelinfo.Supported(entry.EffectiveCapabilities().Vision)
@@ -331,8 +327,16 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	projReq.Model = model
 	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
-	system, messages, sysOrigins, msgOrigins := projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
-	attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	var system []brtypes.SystemContentBlock
+	var messages []brtypes.Message
+	if req.Provenance != nil {
+		var sysOrigins []int
+		var msgOrigins []bedrockBlockOrigin
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+		attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+	} else {
+		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
+	}
 
 	var temperature *float32
 	if entry.ID != "" {

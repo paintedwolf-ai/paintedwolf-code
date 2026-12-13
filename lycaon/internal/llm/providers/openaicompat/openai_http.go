@@ -127,21 +127,14 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		var sawTerminal bool
 		var usage modelcall.TokenUsage
 		streamOutcome := modelcall.AttemptOutcomeUnknown
-		defer func() {
-			binder.ObserveUsage(usage)
-			if streamOutcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
-				streamOutcome = modelcall.AttemptOutcomeCanceled
-			}
-			binder.Finish(streamOutcome)
-		}()
+		defer func() { finishStreamAttempt(ctx, binder, usage, streamOutcome) }()
 		var finishReason string
 		toolAcc := make(map[int]*providerwire.StreamTool)
 		reasoningAcc := newReasoningDetailAccumulator()
 		var lastToolProgress time.Time
 		var routeProvider, generationID string
 
-		scanner := bufio.NewScanner(resp.Body)
-		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		scanner := newSSEScanner(resp.Body)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
 			if line == "" || !strings.HasPrefix(line, "data:") {
@@ -282,4 +275,18 @@ func (p *Provider) streamChatCompletionFromResponse(ctx context.Context, req mod
 		modelcall.SendChunk(ctx, ch, modelcall.StreamChunk{ReasoningDetails: reasoningDetails, Usage: usage, FinishReason: finishReason, RouteProvider: routeProvider, GenerationID: generationID, Done: true, Err: modelcall.OutputTruncation(req, p.id, model, finishReason, usage, false)})
 	}()
 	return ch, nil
+}
+
+func finishStreamAttempt(ctx context.Context, binder *modelcall.StreamAttemptBinder, usage modelcall.TokenUsage, outcome modelcall.AttemptOutcome) {
+	binder.ObserveUsage(usage)
+	if outcome == modelcall.AttemptOutcomeUnknown && ctx.Err() != nil {
+		outcome = modelcall.AttemptOutcomeCanceled
+	}
+	binder.Finish(outcome)
+}
+
+func newSSEScanner(r io.Reader) *bufio.Scanner {
+	scanner := bufio.NewScanner(r)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	return scanner
 }

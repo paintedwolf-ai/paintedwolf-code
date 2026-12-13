@@ -156,6 +156,10 @@ func NotePromptCacheUsage(providerID string, req modelcall.CompletionRequest, pr
 	}
 	scope := PromptCacheScope(providerID, req.Model, req.Debug)
 	policy := profile.PromptCache.ForModel(req.Model)
-	observation := globalPromptCacheHitTracker.note(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	observation := globalPromptCacheLedger.Observe(scope, req, policy, usage, started, time.Now().UTC(), failed)
+	if err := ValidateBreakLedger(observation); err != nil {
+		observability.LogPromptCacheObservability(observation)
+		return
+	}
 	observability.LogPromptCacheObservability(observation)
 }
