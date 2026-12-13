@@ -71,7 +71,7 @@ func TestStandingPolicyServiceMethods(t *testing.T) {
 		{Name: "web_search"},
 		{Name: "mcp_alpha", Source: tools.ToolSourceMCP},
 	}
-	withdrawn := svc.ReconcileStandingTools(ctx, sess, permitted, reg, true)
+	withdrawn := svc.ReconcileStandingTools(ctx, sess, permitted, reg)
 	if !slices.Equal(withdrawn, []string{"edit", "mcp_gone"}) {
 		t.Fatalf("expected [edit mcp_gone] withdrawn, got %v", withdrawn)
 	}
@@ -83,10 +83,20 @@ func TestStandingPolicyServiceMethods(t *testing.T) {
 		t.Fatalf("permitted tools should remain active: %v", active)
 	}
 
-	// Direct WithdrawTools removes mcp_alpha immediately.
-	rem := svc.WithdrawTools(ctx, sess, []string{"mcp_alpha"}, turnload.WithdrawalUnavailability)
-	if !slices.Equal(rem, []string{"mcp_alpha"}) {
-		t.Fatalf("expected mcp_alpha withdrawn, got %v", rem)
+	// Revoking still-registered non-catalog mcp_alpha from permitted MUST withdraw it
+	// immediately with WithdrawalPolicyRevocation (never exempted).
+	withdrawnRevokedMCP := svc.ReconcileStandingTools(ctx, sess, []tools.ToolMeta{{Name: "git_diff"}, {Name: "web_search"}}, reg)
+	if !slices.Equal(withdrawnRevokedMCP, []string{"mcp_alpha"}) {
+		t.Fatalf("expected still-registered revoked mcp_alpha withdrawn, got %v", withdrawnRevokedMCP)
+	}
+	if svc.LoadedTools(sess.ID)["mcp_alpha"] || ledger.Loadable(sess.ID, "mcp_alpha") {
+		t.Fatal("revoked non-catalog mcp_alpha must be removed from standing and loadable")
+	}
+
+	// Direct WithdrawTools removes git_diff immediately.
+	rem := svc.WithdrawTools(ctx, sess, []string{"git_diff"}, turnload.WithdrawalUnavailability)
+	if !slices.Equal(rem, []string{"git_diff"}) {
+		t.Fatalf("expected git_diff withdrawn, got %v", rem)
 	}
 
 	// RecordModelFailover opens a cold boundary and promotes deferred web_search.
@@ -106,7 +116,7 @@ func TestStandingPolicyServiceMethods(t *testing.T) {
 	if w := nilSvc.WithdrawTools(ctx, sess, []string{"x"}, turnload.WithdrawalUnavailability); w != nil {
 		t.Fatalf("nil service WithdrawTools = %v", w)
 	}
-	if w := nilSvc.ReconcileStandingTools(ctx, sess, nil, nil, true); w != nil {
+	if w := nilSvc.ReconcileStandingTools(ctx, sess, nil, nil); w != nil {
 		t.Fatalf("nil service ReconcileStandingTools = %v", w)
 	}
 	if p := nilSvc.RecordModelFailover(ctx, sess, "a", "m1", "b", "m2"); p != nil {

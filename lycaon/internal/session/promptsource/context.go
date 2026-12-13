@@ -185,11 +185,11 @@ func (m *Context) Build() promptloop.ContextDeps {
 			ToolObserved:     m.Loading.ObserveToolCall,
 			WebSearchEnabled: m.WebSearchEnabled,
 			CoordinatorFrame: m.Frame,
-			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta, openWorld bool) []string {
+			ReconcileStandingTools: func(ctx context.Context, sess *api.Session, permitted []tools.ToolMeta) []string {
 				if m == nil || m.Loading == nil {
 					return nil
 				}
-				return m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools, openWorld)
+				return m.Loading.ReconcileStandingTools(ctx, sess, permitted, m.Tools)
 			},
 			ProposeSpeculativeTools: func(ctx context.Context, sess *api.Session, proposed map[string]float64) ([]string, []string) {
 				if m == nil || m.Loading == nil {

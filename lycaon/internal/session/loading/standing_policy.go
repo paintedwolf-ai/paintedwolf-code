@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,12 +34,14 @@ func (m *Service) WithdrawTools(_ context.Context, sess *api.Session, names []st
 // ReconcileStandingTools compares the session's active standing and deferred
 // speculative tools against the live registry and current policy-permitted
 // tool list, immediately withdrawing unavailable or policy-revoked tools.
+// Policy.ListForPrompt returns all policy-permitted tools regardless of
+// whether a surface offers them by default, so any still-registered tool
+// absent from permitted is explicitly forbidden/revoked and must be withdrawn.
 func (m *Service) ReconcileStandingTools(
 	_ context.Context,
 	sess *api.Session,
 	permitted []tools.ToolMeta,
 	registry tools.ToolRegistry,
-	openWorld bool,
 ) []string {
 	if m == nil || m.Ledger == nil || sess == nil {
 		return nil
@@ -72,11 +73,6 @@ func (m *Service) ReconcileStandingTools(
 			}
 		}
 		if !permittedSet[name] {
-			// On closed coordinator surfaces, already-activated live non-catalog
-			// tools remain addressable unless unregistered above.
-			if !openWorld && !toolcontract.IsCatalog(name) {
-				continue
-			}
 			revoked = append(revoked, name)
 		}
 	}

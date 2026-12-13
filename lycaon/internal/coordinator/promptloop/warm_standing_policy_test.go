@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -123,8 +124,8 @@ func (c failoverStubClient) Stream(_ context.Context, _ modelcall.CompletionRequ
 	return ch, nil
 }
 
-func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta, bool) []string {
-	return func(_ context.Context, sess *api.Session, permitted []tools.ToolMeta, openWorld bool) []string {
+func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(context.Context, *api.Session, []tools.ToolMeta) []string {
+	return func(_ context.Context, sess *api.Session, permitted []tools.ToolMeta) []string {
 		if sess == nil {
 			return nil
 		}
@@ -151,9 +152,6 @@ func reconcileWithLedger(ledger *turnload.Ledger, reg tools.ToolRegistry) func(c
 				continue
 			}
 			if !permittedSet[name] {
-				if !openWorld && !toolcontract.IsCatalog(name) {
-					continue
-				}
 				revoked = append(revoked, name)
 			}
 		}
@@ -514,5 +512,163 @@ func TestCoordinatorWarmStandingMidTurnFailoverAndTurnOpenPromotion(t *testing.T
 	}
 	if !sawFailover {
 		t.Fatalf("expected typed StandingChangeFailover event after mid-turn failover: %+v", ledger.ChangeEvents(sess2.ID))
+	}
+}
+
+// TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool proves:
+//   - On a closed coordinator surface (implement_park, where request_tools is not offered
+//     by default), an activated non-catalog MCP tool that remains policy-permitted stays
+//     offered, whereas a policy-revoked, still-registered non-catalog MCP tool is
+//     withdrawn immediately, absent from req.Tools on the next send, cannot be resurrected
+//     via Activate, and is denied at executeToolCall with TOOL_NOT_OFFERED.
+//   - On an open-world surface, a policy-revoked, still-registered AlwaysLoad MCP tool
+//     is also withdrawn immediately and never re-added by liveMCPMetas.
+func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *testing.T) {
+	ctx := context.Background()
+	ledger := turnload.NewLedger()
+	reg := newMutableTestRegistry()
+
+	invoked := map[string]int{}
+	registerMCP := func(name string, alwaysLoad bool) tools.ToolMeta {
+		meta := tools.ToolMeta{
+			Name:        name,
+			Deferred:    !alwaysLoad,
+			AlwaysLoad:  alwaysLoad,
+			Source:      tools.ToolSourceMCP,
+			SourceID:    name,
+			Description: "MCP " + name,
+			ArgsSchema:  map[string]any{"type": "object"},
+		}
+		testutil.FailErr(t, "register "+name, reg.RegisterDefinition(tools.Definition{
+			Meta:     meta,
+			Contract: toolcontract.External("mcp:" + name),
+			Handler: func(_ context.Context, _ map[string]any, out tools.ToolContext) (string, error) {
+				invoked[name]++
+				if out.Effects.Out != nil {
+					out.Effects.Out.OwnerInvoked = true
+				}
+				return "ran:" + name, nil
+			},
+		}))
+		return meta
+	}
+
+	mcpPermitted := registerMCP("mcp_github_permitted", false)
+	mcpRevoked := registerMCP("mcp_github_revoked", false)
+	mcpAlwaysRevoked := registerMCP("mcp_always_revoked", true)
+	baseMetas := []tools.ToolMeta{
+		{Name: "read", Description: "Read file", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "request_tools", Description: "Request tools", ArgsSchema: map[string]any{"type": "object"}},
+		{Name: "wait", Description: "Wait", ArgsSchema: map[string]any{"type": "object"}},
+		mcpPermitted,
+		mcpRevoked,
+		mcpAlwaysRevoked,
+	}
+	for _, meta := range baseMetas[:3] {
+		testutil.FailErr(t, "register "+meta.Name, reg.RegisterDefinition(tools.Definition{
+			Meta:     meta,
+			Contract: toolcontract.External("test:" + meta.Name),
+			Handler:  func(context.Context, map[string]any, tools.ToolContext) (string, error) { return "ok", nil },
+		}))
+	}
+	policy := &mutablePolicyStub{metas: baseMetas}
+
+	// Closed surface: implement_park (workers in flight, no request_tools offered by default).
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Context: ContextDeps{
+			Tools:            reg,
+			Policy:           policy,
+			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			LoadedTools:      ledger.Active,
+			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return history, nil
+			},
+			ContextSurfaceDeps: ContextSurfaceDeps{
+				ReconcileStandingTools: reconcileWithLedger(ledger, reg),
+			},
+		},
+	})
+
+	sess := &api.Session{ID: "sess-closed-revoke", WorkspacePath: t.TempDir(), Mode: api.SessionModeAgent}
+	loadable := []string{"mcp_github_permitted", "mcp_github_revoked", "mcp_always_revoked"}
+	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u1",
+		Loadable:         loadable,
+		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
+	}, turnload.Decision{Tools: map[string]float64{"mcp_github_permitted": 0.9, "mcp_github_revoked": 0.9, "mcp_always_revoked": 0.9}})
+
+	// Force closed surface (implement_park) via CoordinatorTurnFrame with workers in flight.
+	parkFrame := inject.CoordinatorTurnFrame{
+		RunContext: api.CoordinatorRunContext{WorkflowID: "implement", CurrentPhase: "work"},
+		SessionState: &surface.ImplementSessionState{
+			WorkersInFlight: 1,
+		},
+	}
+	st := &promptLoopTurnState{
+		coordinatorFrame:      parkFrame,
+		coordinatorFrameReady: true,
+	}
+
+	// Before revocation: both permitted non-catalog tools are offered on the closed surface.
+	beforeTurn, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
+	testutil.FailErr(t, "buildTurnRequest before revocation", err)
+	if beforeTurn.ToolPlan.Immediate("request_tools") {
+		t.Fatalf("expected closed surface without request_tools, got surface=%q", beforeTurn.SurfaceID)
+	}
+	for _, want := range []string{"mcp_github_permitted", "mcp_github_revoked"} {
+		if !slices.Contains(offeredNames(beforeTurn.Req.Tools), want) {
+			t.Fatalf("expected %q offered before revocation on closed surface, got %v", want, offeredNames(beforeTurn.Req.Tools))
+		}
+	}
+
+	// Policy revokes mcp_github_revoked and mcp_always_revoked while BOTH remain registered in reg!
+	policy.revoke("mcp_github_revoked", "mcp_always_revoked")
+	if _, stillRegistered := reg.Definition("mcp_github_revoked"); !stillRegistered {
+		t.Fatal("test invariant: mcp_github_revoked must remain registered in registry")
+	}
+
+	// Next send on the closed surface MUST immediately withdraw mcp_github_revoked while keeping mcp_github_permitted.
+	afterTurn, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 8, false, st)
+	testutil.FailErr(t, "buildTurnRequest after closed-surface revocation", err)
+	afterNames := offeredNames(afterTurn.Req.Tools)
+	if !slices.Contains(afterNames, "mcp_github_permitted") {
+		t.Fatalf("still-permitted mcp_github_permitted must remain offered: %v", afterNames)
+	}
+	if slices.Contains(afterNames, "mcp_github_revoked") || slices.Contains(afterNames, "mcp_always_revoked") {
+		t.Fatalf("revoked still-registered non-catalog tools leaked into req.Tools: %v", afterNames)
+	}
+	if ledger.Active(sess.ID)["mcp_github_revoked"] || ledger.Loadable(sess.ID, "mcp_github_revoked") {
+		t.Fatal("revoked non-catalog tool must be withdrawn from ledger standing and loadable sets")
+	}
+
+	// Attempting to resurrect via Activate MUST be denied.
+	ledger.Activate(sess.ID, []string{"mcp_github_revoked"}, "try resurrect revoked mcp")
+	if ledger.Active(sess.ID)["mcp_github_revoked"] {
+		t.Fatal("revoked non-catalog tool must never be resurrected by Activate")
+	}
+
+	// Attempting to execute the revoked tool on the subsequent send MUST be denied with TOOL_NOT_OFFERED.
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+		Turn: tools.InvocationTurn{
+			TurnSurfaceID:        afterTurn.SurfaceID,
+			TurnToolPlan:         afterTurn.ToolPlan,
+			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
+		},
+	}
+	deniedRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-revoked-mcp", Name: "mcp_github_revoked", Args: map[string]any{}}, tctx, nil, 0, "a1", api.CoordinatorRunContext{})
+	if deniedRes.succeeded() || deniedRes.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
+		t.Fatalf("revoked non-catalog tool must be denied with TOOL_NOT_OFFERED, got outcome=%s code=%q", deniedRes.facts.Outcome, deniedRes.facts.PrimaryCode())
+	}
+	if invoked["mcp_github_revoked"] != 0 {
+		t.Fatalf("revoked non-catalog tool handler must never run, invoked=%d", invoked["mcp_github_revoked"])
+	}
+
+	// Also verify open-world surface does not re-add revoked AlwaysLoad MCP via liveMCPMetas.
+	openState := &promptLoopTurnState{}
+	openTurn, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, openState)
+	testutil.FailErr(t, "buildTurnRequest on open-world surface", err)
+	if slices.Contains(offeredNames(openTurn.Req.Tools), "mcp_always_revoked") {
+		t.Fatalf("revoked AlwaysLoad MCP must not be re-added by liveMCPMetas: %v", offeredNames(openTurn.Req.Tools))
 	}
 }

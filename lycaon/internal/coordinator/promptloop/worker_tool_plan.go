@@ -121,7 +121,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if profileID != prompts.CoordinatorProfileID {
 		all = l.askEnabledMCPMetas(ctx, sess, all)
 		if l.Deps.ReconcileStandingTools != nil {
-			l.Deps.ReconcileStandingTools(ctx, sess, all, true)
+			l.Deps.ReconcileStandingTools(ctx, sess, all)
 		}
 		activated := l.activeDeferredTools(sess)
 		plan := l.compileWorkerToolPlan(ctx, sess, all, activated)
@@ -161,11 +161,14 @@ func (l *promptContext) coordinatorToolsForTurn(
 	openWorld := plan.Immediate("request_tools")
 	if l.Deps.ReconcileStandingTools != nil {
 		policyPermitted := l.askEnabledMCPMetas(ctx, sess, all)
-		l.Deps.ReconcileStandingTools(ctx, sess, policyPermitted, openWorld)
+		l.Deps.ReconcileStandingTools(ctx, sess, policyPermitted)
 	}
 	activated := l.activeDeferredTools(sess)
 	all = l.appendActivatedOpenWorldMetas(all, activated)
-	if openWorld {
+	// When standing reconciliation is wired (production policy engine),
+	// Policy.ListForPrompt is authoritative for permitted MCP tools; do not
+	// re-inject policy-revoked still-registered MCP tools from the raw registry.
+	if openWorld && l.Deps.ReconcileStandingTools == nil {
 		all = appendMissingMetas(all, l.liveMCPMetas())
 	}
 	all = l.askEnabledMCPMetas(ctx, sess, all)
