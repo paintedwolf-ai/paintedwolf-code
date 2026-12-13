@@ -156,4 +156,88 @@ func TestOverlayReevaluatesMountAuthorityAcrossLinksPhysicalSpellingAndFolding(t
 	if !sawSiblingRead {
 		t.Fatalf("expected sibling root/branch document read witness, got %+v", ev.DocumentReads())
 	}
+
+	// 6. Misaligned child alias (GuestPath outside logical parent, PhysicalDir inside physical parent)
+	//    and both shared-temp spellings through direct & parent-handle access.
+	t.Run("misaligned nested child and logical/physical shared temp spellings", func(t *testing.T) {
+		ev2 := NewEvidenceLog()
+		misaligned := NewOverlayAdapter(OverlayConfig{
+			ExecutionID:    "exec-misaligned",
+			Store:          store,
+			Evidence:       ev2,
+			SharedTempPath: filepath.ToSlash(sharedTmpDir),
+			BlockedPaths:   []string{"/logical/sibling/BLOCKED"},
+			Roots: []RootSpec{
+				{
+					ID:          "parent",
+					Label:       "parent",
+					Branch:      "parent-br",
+					GuestPath:   "/logical/parent",
+					PhysicalDir: filepath.ToSlash(parentDir),
+					Folding:     layeredfs.NameFolding{Case: true, Unicode: true},
+					Default:     true,
+				},
+				{
+					// GuestPath is outside /logical/parent, but PhysicalDir is under parentDir!
+					ID:          "output",
+					Label:       "output",
+					Branch:      "out-br",
+					GuestPath:   "/elsewhere/output",
+					PhysicalDir: filepath.ToSlash(outputDir),
+					Folding:     layeredfs.NameFolding{Case: true, Unicode: true},
+					ReadOnly:    true,
+				},
+				{
+					// Case-sensitive sibling: must NOT inherit parent's folding!
+					ID:          "sibling",
+					Label:       "sibling",
+					Branch:      "sib-br",
+					GuestPath:   "/logical/sibling",
+					PhysicalDir: filepath.ToSlash(siblingDir),
+					Folding:     layeredfs.NameFolding{},
+				},
+			},
+		})
+		ph := misaligned.ForRoot("parent", "parent-br")
+
+		// Direct logical parent path + parent-handle relative path + relative link into misaligned read-only output -> EROFS.
+		if _, errno := misaligned.Open(ctx, pythonruntime.OpenRequest{Path: "/logical/parent/output/report.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate}); errno != pythonruntime.ErrnoEROFS {
+			t.Fatalf("logical parent write to misaligned read-only output = %s, want EROFS", errno)
+		}
+		if _, errno := ph.Open(ctx, pythonruntime.OpenRequest{Path: "output/report.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate}); errno != pythonruntime.ErrnoEROFS {
+			t.Fatalf("parent handle write to misaligned read-only output = %s, want EROFS", errno)
+		}
+		if _, errno := ph.Open(ctx, pythonruntime.OpenRequest{Path: "rel_out.txt", Flags: pythonruntime.OpenWrite | pythonruntime.OpenTruncate}); errno != pythonruntime.ErrnoEROFS {
+			t.Fatalf("parent handle rel_out.txt write to misaligned read-only output = %s, want EROFS", errno)
+		}
+
+		// Logical AND physical shared-temp spellings through direct and parent-handle access -> EACCES.
+		for _, tmpP := range []string{
+			"/logical/parent/.tmp/scratch.tmp",
+			"/logical/parent/.TMP/scratch.tmp",
+			filepath.ToSlash(filepath.Join(parentDir, ".tmp", "scratch.tmp")),
+		} {
+			if _, errno := misaligned.Open(ctx, pythonruntime.OpenRequest{Path: tmpP, Flags: pythonruntime.OpenRead}); errno != pythonruntime.ErrnoEACCES {
+				t.Fatalf("shared temp spelling %q = %s, want EACCES", tmpP, errno)
+			}
+		}
+		if _, errno := ph.Open(ctx, pythonruntime.OpenRequest{Path: "rel_tmp.txt", Flags: pythonruntime.OpenRead}); errno != pythonruntime.ErrnoEACCES {
+			t.Fatalf("parent handle rel_tmp.txt = %s, want EACCES", errno)
+		}
+
+		// Case-distinct sibling on case-sensitive volume MUST NOT be denied by parent's folding!
+		testutil.FailErr(t, "write lowercase blocked", os.WriteFile(filepath.Join(siblingDir, "blocked"), []byte("LEGIT_CASE_DISTINCT"), 0o644))
+		fCase, errno := misaligned.Open(ctx, pythonruntime.OpenRequest{Path: "/logical/sibling/blocked", Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("case-distinct sibling file denied by unrelated mount folding: %s", errno)
+		}
+		if got := string(readAllGuest(t, fCase)); got != "LEGIT_CASE_DISTINCT" {
+			t.Fatalf("case-distinct sibling = %q, want LEGIT_CASE_DISTINCT", got)
+		}
+		_ = fCase.Close()
+
+		if len(ev2.OverlayEvents()) != 0 {
+			t.Fatalf("expected 0 staged mutations on misaligned/denied writes, got %+v", ev2.OverlayEvents())
+		}
+	})
 }
