@@ -41,11 +41,7 @@ func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api
 	testutil.FailErr(t, "create session", err)
 	dirs, err := scratch.New(dataDir).Ensure(sess.ID)
 	testutil.FailErr(t, "ensure session dirs", err)
-	var opts []outputviews.Option
-	if maxSessionBytes > 0 {
-		opts = append(opts, outputviews.WithMaxSessionBytes(maxSessionBytes))
-	}
-	mgr := outputviews.New(sqlDB, dataDir, opts...)
+	mgr := outputviews.New(sqlDB, dataDir, maxSessionBytes)
 	deps := StoreDeps(sqlStore)
 	deps.Closeout.HintConfig = loadCoordinatorTestHintConfig(t)
 	deps.Tools.DataDir = dataDir

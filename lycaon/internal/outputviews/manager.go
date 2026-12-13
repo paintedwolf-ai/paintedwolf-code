@@ -75,18 +75,6 @@ type View struct {
 	Origin         string
 }
 
-// Option configures a Manager.
-type Option func(*Manager)
-
-// WithMaxSessionBytes overrides the per-session output view byte quota.
-func WithMaxSessionBytes(limit int64) Option {
-	return func(m *Manager) {
-		if limit > 0 {
-			m.maxSessionBytes = limit
-		}
-	}
-}
-
 // Manager commits, materializes, verifies, repairs, and evicts session output views.
 type Manager struct {
 	database        db.Handle
@@ -107,21 +95,20 @@ type refLock struct {
 	users int
 }
 
-// New creates an output view lifecycle manager backed by database and dataDir.
-func New(database db.Handle, dataDir string, opts ...Option) *Manager {
-	m := &Manager{
+// New creates an output view lifecycle manager backed by database and dataDir
+// with per-session quota maxSessionBytes (non-positive values fall back to
+// DefaultMaxSessionOutputBytes so the quota stays bounded).
+func New(database db.Handle, dataDir string, maxSessionBytes int64) *Manager {
+	if maxSessionBytes <= 0 {
+		maxSessionBytes = DefaultMaxSessionOutputBytes
+	}
+	return &Manager{
 		database:        database,
 		dataDir:         strings.TrimSpace(dataDir),
-		maxSessionBytes: DefaultMaxSessionOutputBytes,
+		maxSessionBytes: maxSessionBytes,
 		locks:           make(map[string]*refLock),
 		verified:        scratch.NewBoundedStatCache(),
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(m)
-		}
-	}
-	return m
 }
 
 // SetCommandRepairer attaches the existing command stream view repair owner so

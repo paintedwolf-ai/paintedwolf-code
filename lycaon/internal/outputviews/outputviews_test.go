@@ -80,7 +80,7 @@ func (f *outputViewFixture) putRetainedBlob(t *testing.T, payload string) (relPa
 
 func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 
 	jsonBody := "{\n  \"items\": [1, 2, 3]\n}"
 	blobRel, blobSHA := f.putRetainedBlob(t, jsonBody)
@@ -154,7 +154,7 @@ func TestPublishIdempotentCollisionFreeAndPersistedAcrossRestart(t *testing.T) {
 
 	// Simulate process restart: delete derived file, open fresh manager on same DB.
 	testutil.FailErr(t, "delete derived view", os.Remove(abs))
-	restarted := outputviews.New(f.sqlDB, f.dataDir)
+	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	testutil.FailErr(t, "ensure views after restart", restarted.EnsureSessionViews(t.Context(), f.sessionID, f.outputDir))
 
 	restoredBytes, err := os.ReadFile(abs)
@@ -192,7 +192,7 @@ func TestQuotaFailureMissingBlobCrossSessionAndConcurrentReads(t *testing.T) {
 	blobRel, blobSHA := f.putRetainedBlob(t, body)
 
 	// Quota exceeded refuses without exposing a dangling path.
-	tightMgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.WithMaxSessionBytes(int64(len(body)-1)))
+	tightMgr := outputviews.New(f.sqlDB, f.dataDir, int64(len(body)-1))
 	_, err := tightMgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,
@@ -211,7 +211,7 @@ func TestQuotaFailureMissingBlobCrossSessionAndConcurrentReads(t *testing.T) {
 	}
 
 	// Normal publish succeeds.
-	mgr := outputviews.New(f.sqlDB, f.dataDir)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,
@@ -284,7 +284,7 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 	body := "pending-recovery-payload\n"
 	blobRel, blobSHA := f.putRetainedBlob(t, body)
 
-	mgr := outputviews.New(f.sqlDB, f.dataDir)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
 		SessionID:      f.sessionID,
 		ProjectID:      f.projectID,
@@ -306,7 +306,7 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 	_, err = f.sqlDB.ExecContext(t.Context(), `UPDATE session_output_views SET materialized = 0 WHERE host_id = ?`, view.HostID)
 	testutil.FailErr(t, "reset materialized flag", err)
 
-	restarted := outputviews.New(f.sqlDB, f.dataDir)
+	restarted := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	testutil.FailErr(t, "recover pending views", restarted.RecoverPending(t.Context(), func(_ context.Context, sid string) (string, error) {
 		if sid != f.sessionID {
 			return "", errors.New("unexpected session")
@@ -322,7 +322,7 @@ func TestRecoverPendingMaterializesUnmaterializedViewsAtStartup(t *testing.T) {
 
 func TestPublishFailureRetryAndConcurrentRepeatLeaveNoOrphan(t *testing.T) {
 	f := newFixture(t)
-	mgr := outputviews.New(f.sqlDB, f.dataDir)
+	mgr := outputviews.New(f.sqlDB, f.dataDir, outputviews.DefaultMaxSessionOutputBytes)
 	body := "retry-after-missing-blob\n"
 	sum := sha256.Sum256([]byte(body))
 	blobRel := tooloutput.ToolOutputSpillRelPath(body)
