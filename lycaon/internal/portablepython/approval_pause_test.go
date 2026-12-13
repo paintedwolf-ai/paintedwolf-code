@@ -27,6 +27,7 @@ import (
 )
 
 type pythonPauseApprovalGate struct {
+	hitl.ApprovalGate
 	calls atomic.Int32
 }
 
@@ -53,9 +54,16 @@ func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.A
 	return nil
 }
 
-func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) {
-	return false, nil
+func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)   { return false, nil }
+func (*pythonPauseApprovalGate) GrantCovers(hitl.ProposedAction) bool          { return false }
+func (*pythonPauseApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool { return false }
+func (*pythonPauseApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
+	return hitl.AskQuiet{}, false
 }
+func (*pythonPauseApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+func (*pythonPauseApprovalGate) SecretRedactionStanding(string, []string) bool { return false }
 
 type pythonPauseHITL struct {
 	onPause func()
