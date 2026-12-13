@@ -1304,11 +1304,12 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 				},
 			})
 			if sess.Stopped {
- if !errors.Is(err, ErrSessionStopped)||res.Parked||len(res.Matches)!=0{
- return &ww06Divergence{Seed:seed,Step:step,Reason:fmt.Sprintf("stopped wait admitted result=%+v error=%v",res,err), Choices:ops,SourceFacts:map[string]any{"watch":w.Handle}}
- break
- }
- if err != nil {
+				if !errors.Is(err, ErrSessionStopped) || res.Parked || len(res.Matches) != 0 {
+					return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("stopped wait admitted result=%+v error=%v", res, err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
+				}
+				break
+			}
+			if err != nil {
 				return &ww06Divergence{Seed: seed, Step: step, Reason: fmt.Sprintf("SelectOrPark error: %v", err), Choices: ops, SourceFacts: map[string]any{"watch": w.Handle}}
 			}
 
