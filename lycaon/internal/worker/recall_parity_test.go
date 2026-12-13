@@ -22,6 +22,55 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func completeAndSettleRound(t *testing.T, f *workerToolsFixture, jobID string) {
+	t.Helper()
+	report, _ := json.Marshal(api.WorkerResult{
+		Status:           "complete",
+		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
+	})
+	now := timelayout.Format(time.Now().UTC())
+	_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, jobID)
+	testutil.FailErr(t, "complete job", err)
+	_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+jobID, jobID, now)
+	testutil.FailErr(t, "insert result", err)
+	_, err = db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
+		SettledAt: db.NullString(now), JobID: jobID,
+	})
+	testutil.FailErr(t, "settle round", err)
+}
+
+func assertWorkerHistoryDenied(t *testing.T, reg *tools.DefaultRegistry, deniedCtx tools.ToolContext, contArgsByDim map[string]map[string]any) {
+	t.Helper()
+	helpRaw, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "help"},
+	}, deniedCtx)
+	testutil.FailErr(t, "help listing under revoked reach", err)
+	var helpRes recall.Result
+	testutil.FailErr(t, "decode help listing", json.Unmarshal([]byte(helpRaw), &helpRes))
+	views, _ := helpRes.Record.Data.(map[string]any)["views"].([]any)
+	for _, item := range views {
+		if entry, ok := item.(map[string]any); ok && entry["view"] == "worker.history" {
+			t.Fatalf("denied worker.history leaked in help listing: %#v", views)
+		}
+	}
+	assertDenied := func(label string, args map[string]any) {
+		_, err := reg.Run(t.Context(), recall.ToolName, args, deniedCtx)
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
+			t.Fatalf("%s: expected RECALL_SCOPE_NOT_PERMITTED, got %v", label, err)
+		}
+	}
+	assertDenied("help detail", map[string]any{
+		"record": map[string]any{"view": "help", "params": map[string]any{"view": "worker.history"}},
+	})
+	assertDenied("direct request", map[string]any{
+		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "surveyor"}},
+	})
+	for _, dim := range []string{"messages", "rounds"} {
+		assertDenied("revoked "+dim+" continuation", contArgsByDim[dim])
+	}
+}
+
 func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	childActor := workerrecords.Actor{SessionID: "child", Role: workerrecords.RoleWorker, PrincipalID: "child"}
@@ -31,30 +80,41 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 			"worker": "surveyor", "instructions": fmt.Sprintf("round %02d", i),
 		})
 		testutil.FailErr(t, "instruct", err)
-		created := latestJob(t, f.db)
-		report, _ := json.Marshal(api.WorkerResult{
-			Status:           "complete",
-			CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
-		})
-		now := timelayout.Format(time.Now().UTC())
-		_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', result_json = ?, completed_at = ? WHERE id = ?`, string(report), now, created)
-		testutil.FailErr(t, "complete job", err)
-		_, err = f.db.ExecContext(t.Context(), `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, "result-"+created, created, now)
-		testutil.FailErr(t, "insert result", err)
-		_, err = db.New(f.db).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{
-			SettledAt: db.NullString(now), JobID: created,
-		})
-		testutil.FailErr(t, "settle round", err)
+		completeAndSettleRound(t, f, latestJob(t, f.db))
 	}
+	// Start and settle round 26 without a subsequent instruction so its result
+	// remains genuinely outstanding and unaccounted.
 	_, err := f.run(t, InstructWorkerTool, "inst-26", map[string]any{
 		"worker": "surveyor", "instructions": "round 26",
 	})
 	testutil.FailErr(t, "instruct 26", err)
+	outstandingJob := latestJob(t, f.db)
+	completeAndSettleRound(t, f, outstandingJob)
+
+	wantUnreadSeqs := make([]int64, 0, 30)
 	for i := range 30 {
-		_, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: fmt.Sprintf("wmsg-%02d", i)}, f.workerID, workerrecords.MessageSpec{
+		receipt, err := f.records.AppendMessage(t.Context(), childActor, workerrecords.Op{ID: fmt.Sprintf("wmsg-%02d", i)}, f.workerID, workerrecords.MessageSpec{
 			Body: fmt.Sprintf("msg-%02d %s", i, strings.Repeat("z", 700)),
 		})
 		testutil.FailErr(t, "worker msg", err)
+		wantUnreadSeqs = append(wantUnreadSeqs, receipt.Seq)
+	}
+
+	// Capture baseline unread and result-accounting state before any recall read.
+	unreadBefore, err := f.records.UnreadCoordinatorCount(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "unread before", err)
+	deliveredBefore, err := f.records.DeliveredThrough(t.Context(), f.coord, f.workerID, "coord")
+	testutil.FailErr(t, "delivered before", err)
+	latestRoundBefore, latestDispBefore, ok, err := f.records.LatestSettledResult(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "latest settled before", err)
+	if !ok || latestRoundBefore.JobID != outstandingJob || latestDispBefore.ResultID != "result-"+outstandingJob || latestDispBefore.AccountedAt != "" {
+		t.Fatalf("expected outstanding unaccounted result for %s: ok=%v round=%+v disp=%+v",
+			outstandingJob, ok, latestRoundBefore, latestDispBefore)
+	}
+	dispsBefore, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "dispositions before", err)
+	if unreadBefore != 30 || deliveredBefore != 0 {
+		t.Fatalf("unexpected baseline unread state: count=%d delivered=%d", unreadBefore, deliveredBefore)
 	}
 
 	// Bind worker.history directly to the real domain WorkerHistoryHandler.
@@ -91,13 +151,15 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	}
 
 	// 2. Independently follow messages (before) and rounds (before_round) continuations
-	// and verify exact parity with legacy worker_history for both!
+	// and verify exact parity with legacy worker_history for both.
+	contArgsByDim := make(map[string]map[string]any, 2)
 	for _, dim := range []string{"messages", "rounds"} {
 		cont := recP1.Record.NextRequests[dim]
 		contRaw, err := json.Marshal(cont)
 		testutil.FailErr(t, "marshal "+dim, err)
 		var contArgs map[string]any
 		testutil.FailErr(t, "unmarshal "+dim, json.Unmarshal(contRaw, &contArgs))
+		contArgsByDim[dim] = contArgs
 		contParams := contArgs["record"].(map[string]any)["params"].(map[string]any)
 
 		legNext, err := f.run(t, WorkerHistoryTool, "leg-"+dim, contParams)
@@ -113,21 +175,39 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 		}
 	}
 
-	// 3. Reading via recall NEVER clears unread messages or accounts for pending results.
-	unread, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 5, workerrecords.MaxHistoryPageBytes)
-	testutil.FailErr(t, "check unread after recall", err)
-	if len(unread.Messages) != 5 {
-		t.Fatalf("recall worker.history cleared unread worker messages: got %d", len(unread.Messages))
+	// 3. Reading page 1 and both continuations leaves exact unread identities,
+	// unread watermark, outstanding result accounting, and dispositions unchanged.
+	unreadAfter, err := f.records.UnreadCoordinatorCount(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "unread after", err)
+	deliveredAfter, err := f.records.DeliveredThrough(t.Context(), f.coord, f.workerID, "coord")
+	testutil.FailErr(t, "delivered after", err)
+	if unreadAfter != unreadBefore || deliveredAfter != deliveredBefore {
+		t.Fatalf("unread state mutated: count %d->%d delivered %d->%d",
+			unreadBefore, unreadAfter, deliveredBefore, deliveredAfter)
+	}
+	unreadPage, err := f.records.OpenPageBounded(t.Context(), f.coord, f.workerID, 0, 50, 1<<20)
+	testutil.FailErr(t, "open unread page", err)
+	gotUnreadSeqs := make([]int64, 0, len(unreadPage.Messages))
+	for _, msg := range unreadPage.Messages {
+		gotUnreadSeqs = append(gotUnreadSeqs, msg.Seq)
+	}
+	if !reflect.DeepEqual(gotUnreadSeqs, wantUnreadSeqs) {
+		t.Fatalf("unread message identities changed:\ngot=%v\nwant=%v", gotUnreadSeqs, wantUnreadSeqs)
+	}
+	_, latestDispAfter, okAfter, err := f.records.LatestSettledResult(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "latest settled after", err)
+	if !okAfter || !reflect.DeepEqual(latestDispAfter, latestDispBefore) || latestDispAfter.AccountedAt != "" {
+		t.Fatalf("outstanding result accounting changed: before=%+v after=%+v", latestDispBefore, latestDispAfter)
+	}
+	dispsAfter, err := f.records.Dispositions(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "dispositions after", err)
+	if !reflect.DeepEqual(dispsAfter, dispsBefore) {
+		t.Fatalf("dispositions mutated:\nbefore=%+v\nafter=%+v", dispsBefore, dispsAfter)
 	}
 
-	// 4. Denied worker.history stays denied via help and continuation.
+	// 4. Denied worker.history stays denied via help listing, help detail, direct
+	// dispatch, and replay of both previously issued continuation requests.
 	deniedCtx := tctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
-	_, err = f.reg.Run(t.Context(), recall.ToolName, map[string]any{
-		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "surveyor"}},
-	}, deniedCtx)
-	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED for denied worker.history, got %v", err)
-	}
+	assertWorkerHistoryDenied(t, f.reg, deniedCtx, contArgsByDim)
 }
