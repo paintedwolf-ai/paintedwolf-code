@@ -79,14 +79,3 @@ var toolPropertyBindings = []ToolPropertyBinding{
 func ToolPropertyBindings() []ToolPropertyBinding {
 	return slices.Clone(toolPropertyBindings)
 }
-
-// ToolPropertyBindingByKey looks up a tool-property binding by its oar-profile.yaml
-// tool_property key.
-func ToolPropertyBindingByKey(property string) (ToolPropertyBinding, bool) {
-	for _, b := range toolPropertyBindings {
-		if b.Property == property {
-			return b, true
-		}
-	}
-	return ToolPropertyBinding{}, false
-}

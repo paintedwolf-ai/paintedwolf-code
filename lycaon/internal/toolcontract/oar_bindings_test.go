@@ -22,12 +22,5 @@ func TestToolPropertyBindingsAreCompleteAndDistinct(t *testing.T) {
 			t.Fatalf("duplicate OAR fact name %q", b.FactName)
 		}
 		seenFact[b.FactName] = true
-		got, ok := ToolPropertyBindingByKey(b.Property)
-		if !ok || got.FactName != b.FactName {
-			t.Fatalf("ToolPropertyBindingByKey(%q) = %+v, %v", b.Property, got, ok)
-		}
-	}
-	if _, ok := ToolPropertyBindingByKey("nonexistent_property"); ok {
-		t.Fatal("ToolPropertyBindingByKey accepted unknown property")
 	}
 }
