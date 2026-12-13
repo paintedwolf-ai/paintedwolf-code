@@ -35,6 +35,9 @@
 # adaptive_orchestration_effort: the kind accepts an adaptive orchestration
 #   effort (low, medium, high).
 # model_default_tag: an id without a tag names the same model as id:<tag>.
+# model_id_namespace: declared prefix form stripped before model rule lookup.
+#   none (default) | fireworks_account | cloudflare_scoped | vendor_slash |
+#   bedrock_profile
 # feed_id_prefixes: prefixes removed from a discovered model id to find its
 #   feed row; the first that matches is removed.
 # feed_key: the model feed's key for this kind.
@@ -63,6 +66,7 @@ kinds:
   together:
     protocol: openai_compatible
     picker_group: cloud
+    model_id_namespace: vendor_slash
     feed_key: togetherai
     pricing_dialects: [together_ai]
 
@@ -70,6 +74,7 @@ kinds:
     protocol: openai_compatible
     picker_group: custom
     api_key_optional: true
+    model_id_namespace: vendor_slash
 
   azure:
     protocol: openai_compatible
@@ -94,6 +99,7 @@ kinds:
   litellm-proxy:
     protocol: openai_compatible
     picker_group: local
+    model_id_namespace: vendor_slash
 
   gemini:
     protocol: openai_compatible
@@ -105,18 +111,21 @@ kinds:
   fireworks:
     protocol: openai_compatible
     picker_group: cloud
+    model_id_namespace: fireworks_account
     feed_key: fireworks-ai
     pricing_dialects: [fireworks_ai]
 
   deepinfra:
     protocol: openai_compatible
     picker_group: cloud
+    model_id_namespace: vendor_slash
     feed_key: deepinfra
 
   bedrock:
     protocol: bedrock_converse
     model_listing: inference_profiles
     picker_group: cloud
+    model_id_namespace: bedrock_profile
     feed_key: amazon-bedrock
     pricing_dialects: [bedrock]
     # Cross-region inference profiles prefix a geographic token.
@@ -141,6 +150,7 @@ kinds:
   openrouter:
     protocol: openai_compatible
     picker_group: cloud
+    model_id_namespace: vendor_slash
     feed_key: openrouter
 
   cloudflare-workers-ai:
@@ -148,6 +158,7 @@ kinds:
     picker_group: cloud
     requires_account_id: true
     quota_source: cloudflare_usage
+    model_id_namespace: cloudflare_scoped
     feed_key: cloudflare-workers-ai
 
   scaleway:
@@ -169,3 +180,4 @@ kinds:
   doubleword:
     protocol: openai_compatible
     picker_group: cloud
+    model_id_namespace: vendor_slash

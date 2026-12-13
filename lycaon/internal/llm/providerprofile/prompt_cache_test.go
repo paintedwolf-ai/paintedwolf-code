@@ -58,9 +58,9 @@ func TestPromptCacheRulesRefineTheProfilesTheyName(t *testing.T) {
 	openai := PromptCachePolicy{Profile: "openai", Mode: PromptCacheAutomaticPrefix, SessionKey: true, ColdAfter: CacheDuration(10 * time.Minute)}
 	other := PromptCachePolicy{Profile: "other", Mode: PromptCacheAutomaticPrefix}
 	SetPromptCacheRules([]PromptCacheRule{
-		{Profiles: []string{"openai"}, Match: []string{"GPT-5.6"}, Marker: &breakpoint, ColdAfter: &thirty},
-		{Profiles: []string{"openai"}, Exact: []string{"gpt-5"}, Mode: &none},
-		{Profiles: []string{"openai"}, Match: []string{"gpt-5"}, ColdAfter: &thirty},
+		{Profiles: []string{"openai"}, Prefixes: []string{"gpt-5"}, ColdAfter: &thirty},
+		{Profiles: []string{"openai"}, Prefixes: []string{"GPT-5.6"}, Marker: &breakpoint, ColdAfter: &thirty},
+		{Profiles: []string{"openai"}, Models: []string{"gpt-5"}, Mode: &none},
 	})
 	t.Cleanup(func() { SetPromptCacheRules(nil) })
 
@@ -84,7 +84,7 @@ func TestValidatePromptCacheChecksEveryProfileARuleNames(t *testing.T) {
 		"automatic": {Mode: PromptCacheAutomaticPrefix},
 		"local":     {Mode: PromptCacheLocalKV},
 	}
-	if err := ValidatePromptCache(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Match: []string{"x"}, Marker: &marker}}); err != nil {
+	if err := ValidatePromptCache(profiles, []PromptCacheRule{{Profiles: []string{"automatic"}, Prefixes: []string{"x"}, Marker: &marker}}); err != nil {
 		t.Fatalf("valid rule rejected: %v", err)
 	}
 	cases := []struct {
@@ -92,10 +92,11 @@ func TestValidatePromptCacheChecksEveryProfileARuleNames(t *testing.T) {
 		rule  PromptCacheRule
 		fault string
 	}{
-		{"no profiles", PromptCacheRule{Match: []string{"x"}}, "profiles is required"},
-		{"no match", PromptCacheRule{Profiles: []string{"automatic"}}, "match or exact is required"},
-		{"unknown profile", PromptCacheRule{Profiles: []string{"missing"}, Match: []string{"x"}}, "unknown profile"},
-		{"marker on local", PromptCacheRule{Profiles: []string{"automatic", "local"}, Match: []string{"x"}, Marker: &marker}, `on "local"`},
+		{"no profiles", PromptCacheRule{Prefixes: []string{"x"}}, "profiles is required"},
+		{"no models or prefixes", PromptCacheRule{Profiles: []string{"automatic"}}, "models or prefixes is required"},
+		{"legacy match", PromptCacheRule{Profiles: []string{"automatic"}, LegacyMatch: []string{"x"}}, "match is not supported"},
+		{"unknown profile", PromptCacheRule{Profiles: []string{"missing"}, Prefixes: []string{"x"}}, "unknown profile"},
+		{"marker on local", PromptCacheRule{Profiles: []string{"automatic", "local"}, Prefixes: []string{"x"}, Marker: &marker}, `on "local"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

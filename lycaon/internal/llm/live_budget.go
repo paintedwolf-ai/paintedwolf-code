@@ -14,6 +14,22 @@ type ContextLengthLookup interface {
 	ContextLength(provider, model string) int
 }
 
+// ProviderNamespaceLookup optionally reports the declared model_id_namespace
+// for a provider ID so ResolveTrueWindow strips only that provider's namespace.
+type ProviderNamespaceLookup interface {
+	ProviderNamespace(provider string) (modelinfo.ModelIDNamespace, bool)
+}
+
+func providerNamespace(provider string, lookup ContextLengthLookup) (modelinfo.ModelIDNamespace, bool) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" || lookup == nil {
+		return modelinfo.ModelIDNamespaceNone, false
+	}
+	if nl, ok := lookup.(ProviderNamespaceLookup); ok {
+		return nl.ProviderNamespace(provider)
+	}
+	return modelinfo.ModelIDNamespaceNone, false
+}
 // Resolve source labels for ResolveTrueWindow.
 const (
 	WindowResolveExplicit   = "explicit"
@@ -51,7 +67,11 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 			return n, WindowResolveModelEntry
 		}
 	}
-	if n, ok := windows.Lookup(model); ok && n > 0 {
+	if ns, known := providerNamespace(provider, lookup); known {
+		if n, ok := windows.LookupFor(ns, model); ok && n > 0 {
+			return n, WindowResolveMatchTable
+		}
+	} else if n, ok := windows.Lookup(model); ok && n > 0 {
 		return n, WindowResolveMatchTable
 	}
 	return windows.FallbackTrueWindow, WindowResolveFallback

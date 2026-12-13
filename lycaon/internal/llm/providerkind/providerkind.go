@@ -52,6 +52,42 @@ const (
 	QuotaCloudflareUsage QuotaSource = "cloudflare_usage"
 )
 
+// ModelIDNamespace names the declared prefix form a provider kind prepends to
+// model IDs, stripped before catalog rule lookup.
+type ModelIDNamespace string
+
+const (
+	// ModelIDNamespaceNone means model IDs carry no provider namespace prefix.
+	ModelIDNamespaceNone ModelIDNamespace = ""
+	// ModelIDNamespaceFireworksAccount strips accounts/<account>/models/<model>
+	// and accounts/<account>/routers/<model>.
+	ModelIDNamespaceFireworksAccount ModelIDNamespace = "fireworks_account"
+	// ModelIDNamespaceCloudflareScoped strips @cf/<vendor>/<model> and @hf/<vendor>/<model>.
+	ModelIDNamespaceCloudflareScoped ModelIDNamespace = "cloudflare_scoped"
+	// ModelIDNamespaceVendorSlash strips <vendor>/<model>.
+	ModelIDNamespaceVendorSlash ModelIDNamespace = "vendor_slash"
+	// ModelIDNamespaceBedrockProfile strips optional <geo>.<vendor>.<model> and <vendor>.<model>.
+	ModelIDNamespaceBedrockProfile ModelIDNamespace = "bedrock_profile"
+)
+
+// ParseModelIDNamespace parses a declared model_id_namespace value.
+func ParseModelIDNamespace(raw string) (ModelIDNamespace, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "none":
+		return ModelIDNamespaceNone, true
+	case string(ModelIDNamespaceFireworksAccount):
+		return ModelIDNamespaceFireworksAccount, true
+	case string(ModelIDNamespaceCloudflareScoped):
+		return ModelIDNamespaceCloudflareScoped, true
+	case string(ModelIDNamespaceVendorSlash):
+		return ModelIDNamespaceVendorSlash, true
+	case string(ModelIDNamespaceBedrockProfile):
+		return ModelIDNamespaceBedrockProfile, true
+	default:
+		return "", false
+	}
+}
+
 // Kind is one provider kind's declared behaviour.
 type Kind struct {
 	Name                        string                  `yaml:"-"`
@@ -65,6 +101,7 @@ type Kind struct {
 	APIKeyOptional              bool                    `yaml:"api_key_optional"`
 	AdaptiveOrchestrationEffort bool                    `yaml:"adaptive_orchestration_effort"`
 	ModelDefaultTag             string                  `yaml:"model_default_tag"`
+	ModelIDNamespace            ModelIDNamespace        `yaml:"model_id_namespace"`
 	FeedIDPrefixes              []string                `yaml:"feed_id_prefixes"`
 	FeedKey                     string                  `yaml:"feed_key"`
 	PricingDialects             []string                `yaml:"pricing_dialects"`
@@ -205,6 +242,11 @@ func (k *Kind) normalize() error {
 	if !slices.Contains(api.AllProviderPickerGroupValues(), k.PickerGroup) {
 		return fmt.Errorf("picker_group %q is not a ProviderPickerGroup value", k.PickerGroup)
 	}
+	ns, ok := ParseModelIDNamespace(string(k.ModelIDNamespace))
+	if !ok {
+		return fmt.Errorf("unknown model_id_namespace %q", k.ModelIDNamespace)
+	}
+	k.ModelIDNamespace = ns
 	if k.ModelListing != ListingFeedFirst && k.FeedKey == "" {
 		return fmt.Errorf("model_listing %q prices models from the feed and needs a feed_key", k.ModelListing)
 	}
@@ -257,6 +299,19 @@ func (c *Catalog) validateReferences() error {
 
 // Names lists the declared kinds, sorted.
 func (c *Catalog) Names() []string { return slices.Clone(c.names) }
+
+// ModelIDNamespaces returns the unique non-empty model_id_namespace values
+// declared across all kinds in deterministic order.
+func (c *Catalog) ModelIDNamespaces() []ModelIDNamespace {
+	var out []ModelIDNamespace
+	for _, name := range c.names {
+		ns := c.kinds[name].ModelIDNamespace
+		if ns != ModelIDNamespaceNone && !slices.Contains(out, ns) {
+			out = append(out, ns)
+		}
+	}
+	return out
+}
 
 // Lookup returns a declared kind.
 func (c *Catalog) Lookup(name string) (Kind, bool) {

@@ -28,21 +28,30 @@ func (e *ModelCatalogUnavailableError) Unwrap() error { return e.Cause }
 
 // Model-family knowledge cutoffs define training data recency for prompt assembly.
 
-// CutoffRule maps model-id substrings to a knowledge-cutoff month.
+// CutoffRule maps exact model IDs or declared prefixes to a knowledge-cutoff month.
 type CutoffRule struct {
-	// Match is a list of case-insensitive substrings tested against the model
-	// id; any hit selects the rule.
-	Match []string `yaml:"match"`
+	// Models is a list of case-insensitive exact model IDs.
+	Models []string `yaml:"models,omitempty"`
+	// Prefixes is a list of case-insensitive model ID prefixes.
+	Prefixes []string `yaml:"prefixes,omitempty"`
+	// LegacyMatch captures the retired `match:` key when decoding local config
+	// so local rules can be skipped with a settings diagnostic while shipped
+	// catalogs refuse it at load.
+	LegacyMatch []string `yaml:"match,omitempty"`
 	// Cutoff is the approximate end of the family's training data, "YYYY-MM".
 	Cutoff string `yaml:"cutoff"`
 }
 
 var modelCutoffRules atomic.Pointer[[]CutoffRule]
 
-// SetModelCutoffRules installs the active rule set (user rules first, then
-// bundled — first match wins). ProviderCatalog.Reload is the production caller.
+// SetModelCutoffRules installs the active rule set (local first, then shipped).
 func SetModelCutoffRules(rules []CutoffRule) {
 	own := append([]CutoffRule(nil), rules...)
+	for i := range own {
+		own[i].Models = append([]string(nil), own[i].Models...)
+		own[i].Prefixes = append([]string(nil), own[i].Prefixes...)
+		own[i].LegacyMatch = append([]string(nil), own[i].LegacyMatch...)
+	}
 	modelCutoffRules.Store(&own)
 }
 
@@ -55,19 +64,21 @@ func activeModelCutoffRules() []CutoffRule {
 
 const cutoffMonthLayout = "2006-01"
 
-// ValidateCutoffRules rejects rules with an empty match list or a cutoff that
-// is not a YYYY-MM month — a bad rule set fails the catalog load rather than
-// silently rendering junk into prompts.
+// ValidateCutoffRules rejects rules with retired match: keys, empty or
+// duplicate IDs/prefixes, or a cutoff that is not a YYYY-MM month.
 func ValidateCutoffRules(rules []CutoffRule) error {
+	specs := make([]modelinfo.ModelIDRuleSpec, len(rules))
 	for i, rule := range rules {
-		if len(rule.Match) == 0 {
-			return fmt.Errorf("model_cutoff[%d]: empty match list", i)
+		specs[i] = modelinfo.ModelIDRuleSpec{
+			Models:      rule.Models,
+			Prefixes:    rule.Prefixes,
+			LegacyMatch: rule.LegacyMatch,
 		}
-		for _, m := range rule.Match {
-			if strings.TrimSpace(m) == "" {
-				return fmt.Errorf("model_cutoff[%d]: blank match pattern", i)
-			}
-		}
+	}
+	if err := modelinfo.ValidateModelRuleSet("model_cutoff", specs); err != nil {
+		return err
+	}
+	for i, rule := range rules {
 		if _, err := time.Parse(cutoffMonthLayout, strings.TrimSpace(rule.Cutoff)); err != nil {
 			return fmt.Errorf("model_cutoff[%d]: cutoff %q is not YYYY-MM", i, rule.Cutoff)
 		}
@@ -75,15 +86,17 @@ func ValidateCutoffRules(rules []CutoffRule) error {
 	return nil
 }
 
-// ResolveModelCutoff returns the knowledge-cutoff month ("YYYY-MM") for a
-// model id, or "" when no family rule matches.
-func ResolveModelCutoff(model string) string {
-	for _, rule := range activeModelCutoffRules() {
-		if modelinfo.MatchFirstSubstring(model, rule.Match) {
-			return strings.TrimSpace(rule.Cutoff)
-		}
+// ResolveModelCutoffFor returns the knowledge-cutoff month ("YYYY-MM") for a
+// model id under a known provider namespace (exact ID, else longest declared
+// prefix), or "" when no rule matches.
+func ResolveModelCutoffFor(ns modelinfo.ModelIDNamespace, model string) string {
+	rule, ok := modelinfo.MatchModelRuleFor(ns, model, activeModelCutoffRules(), func(r CutoffRule) ([]string, []string, bool) {
+		return r.Models, r.Prefixes, true
+	})
+	if !ok {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(rule.Cutoff)
 }
 
 // resolveSelectedModel uses the current catalog for a known model. Unknown

@@ -55,6 +55,7 @@ func New(id, region, apiKey string, models []modelinfo.Entry) *Provider {
 	// This transport emits no reasoning controls.
 	profile.ThinkingStyles = nil
 	profile.Discovery = providerprofile.DiscoveryBedrock
+	profile.ModelIDNamespace = modelinfo.ModelIDNamespaceBedrockProfile
 	profile.ToolCallID = providerprofile.ToolCallIDWireRoundTrip
 	profile.CompleteResponseHeaderTimeout = providerprofile.HostedCompleteResponseHeaderTimeout
 	return &Provider{
@@ -90,6 +91,7 @@ func (p *Provider) WithHTTPRetry(policy providerretry.ProviderHTTPRetry) *Provid
 // WithPromptCache sets the provider's prompt-cache policy.
 func (p *Provider) WithPromptCache(policy providerprofile.PromptCachePolicy) *Provider {
 	p.profile.PromptCache = policy
+	p.profile.ModelIDNamespace = policy.ModelIDNamespace
 	return p
 }
 
