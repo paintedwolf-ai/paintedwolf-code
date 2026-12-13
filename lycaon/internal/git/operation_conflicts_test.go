@@ -374,9 +374,18 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 		t.Fatalf("recovered local.txt = %q, want interrupted-local-work", got)
 	}
 
-	// Malformed, missing-object, and ordinary-commit MERGE_AUTOSTASH markers are safely refused
-	// as merge_autostash_invalid without surfacing ObjectID or echoing raw file contents.
+	// Malformed, missing-object, ordinary-commit, and ordinary 2-parent merge-commit
+	// MERGE_AUTOSTASH markers are safely refused as merge_autostash_invalid without
+	// surfacing ObjectID or echoing raw file contents.
 	gittest.Run(t, dir, "checkout", "--", "local.txt")
+	testutil.FailErr(t, "clear MERGE_AUTOSTASH", os.Remove(filepath.Join(dir, ".git", "MERGE_AUTOSTASH")))
+	gittest.Run(t, dir, "checkout", "-b", "merge-parent-check")
+	writeConflictFile(t, dir, "unrelated.txt", "diverged\n")
+	gittest.Run(t, dir, "add", "unrelated.txt")
+	gittest.Run(t, dir, "commit", "-m", "Diverge")
+	gittest.Run(t, dir, "merge", "--no-ff", "-m", "Merge feature for parent check", "feature")
+	mergeCommitOID := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+	gittest.Run(t, dir, "checkout", "main")
 	for _, tc := range []struct {
 		name        string
 		marker      string
@@ -386,6 +395,7 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 		{"malformed", "corrupted-marker-not-an-oid\n", "", "corrupted-marker"},
 		{"missing object", strings.Repeat("a", 40) + "\n", strings.Repeat("a", 40), strings.Repeat("a", 40)},
 		{"ordinary commit", headBefore + "\n", headBefore, headBefore},
+		{"ordinary merge commit", mergeCommitOID + "\n", mergeCommitOID, mergeCommitOID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(tc.marker), 0o644))

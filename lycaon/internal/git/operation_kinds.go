@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -179,6 +180,36 @@ func (p *operationPlan) restorePaths() error {
 	}
 	p.args = append([]string{"--literal-pathspecs", "restore", "--" + r.ConflictSide, "--worktree", "--"}, r.Paths...)
 	return nil
+}
+
+// isStashCommit reports whether oid has Git's stash commit parent graph: two or
+// three parents where the second (index) commit has only the first parent, and
+// an optional third (untracked) commit is a root commit.
+func isStashCommit(ctx context.Context, dir, oid string) bool {
+	out, code, err := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", oid}, hermeticOpts(0))
+	if err != nil || code != 0 {
+		return false
+	}
+	parents := strings.Fields(strings.TrimSpace(string(out)))
+	if len(parents) != 3 && len(parents) != 4 {
+		return false
+	}
+	base, indexCommit := parents[1], parents[2]
+	idxOut, idxCode, idxErr := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", indexCommit}, hermeticOpts(0))
+	if idxErr != nil || idxCode != 0 {
+		return false
+	}
+	idxParents := strings.Fields(strings.TrimSpace(string(idxOut)))
+	if len(idxParents) != 2 || idxParents[1] != base {
+		return false
+	}
+	if len(parents) == 4 {
+		uOut, uCode, uErr := gitexec.Run(ctx, dir, []string{"rev-list", "--parents", "-n", "1", "--end-of-options", parents[3]}, hermeticOpts(0))
+		if uErr != nil || uCode != 0 || len(strings.Fields(strings.TrimSpace(string(uOut)))) != 1 {
+			return false
+		}
+	}
+	return true
 }
 
 // detach checks out a pinned commit with HEAD detached.
