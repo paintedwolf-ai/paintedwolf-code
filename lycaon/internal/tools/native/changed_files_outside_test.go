@@ -57,8 +57,8 @@ func TestRenameListsOnlyDestinationInChangedFiles(t *testing.T) {
 	tctx.Effects.Out = &tools.ToolInvocationOut{}
 	testutil.FailErr(t, "rename file", renameAgentEntry(ctx, tctx, testMutationTarget(src), testMutationTarget(dst), 0, nil, nil))
 
-	if !slices.Equal(tctx.Effects.Out.ChangedFiles, []string{dst}) {
-		t.Fatalf("ChangedFiles = %v, want destination only [%s]", tctx.Effects.Out.ChangedFiles, dst)
+	if !slices.Equal(tctx.Effects.Out.ChangedFiles.Paths, []string{dst}) {
+		t.Fatalf("ChangedFiles.Paths = %v, want destination only [%s]", tctx.Effects.Out.ChangedFiles.Paths, dst)
 	}
 	if tctx.Effects.Out.SourceContext == nil {
 		t.Fatal("expected SourceContext to be populated for rename")

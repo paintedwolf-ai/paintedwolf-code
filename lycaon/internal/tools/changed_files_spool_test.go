@@ -11,15 +11,17 @@ import (
 func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) {
 	t.Run("spool_open_error", func(t *testing.T) {
 		out := &ToolInvocationOut{
-			changedFilesSpoolOpen: func() (*scratch.ByteSpool, error) {
-				return nil, errors.New("disk full")
+			ChangedFiles: ChangedFilesState{
+				spoolOpen: func() (*scratch.ByteSpool, error) {
+					return nil, errors.New("disk full")
+				},
 			},
 		}
 		for i := range MaxChangedFiles + 2 {
 			out.RecordChangedFile(fmt.Sprintf("/ws/open-err-%d.go", i))
 		}
-		if !out.ChangedFilesIncomplete {
-			t.Fatal("expected ChangedFilesIncomplete=true after spool open error")
+		if !out.ChangedFiles.Incomplete {
+			t.Fatal("expected ChangedFiles.Incomplete=true after spool open error")
 		}
 		if out.SourceContext == nil || !out.SourceContext.Truncated {
 			t.Fatalf("expected SourceContext.Truncated=true, got %+v", out.SourceContext)
@@ -30,12 +32,12 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 
 		parent := &ToolInvocationOut{}
 		parent.MergeChild(out, MergeStageOK)
-		if !parent.ChangedFilesIncomplete || parent.SourceContext == nil || !parent.SourceContext.Truncated {
+		if !parent.ChangedFiles.Incomplete || parent.SourceContext == nil || !parent.SourceContext.Truncated {
 			t.Fatalf("MergeChild did not propagate sticky incomplete state: %+v", parent)
 		}
 		taken := parent.TakeCommitted()
-		if !taken.ChangedFilesIncomplete || parent.ChangedFilesIncomplete {
-			t.Fatalf("TakeCommitted did not move ChangedFilesIncomplete: taken=%v left=%v", taken.ChangedFilesIncomplete, parent.ChangedFilesIncomplete)
+		if !taken.ChangedFiles.Incomplete || parent.ChangedFiles.Incomplete {
+			t.Fatalf("TakeCommitted did not move ChangedFiles.Incomplete: taken=%v left=%v", taken.ChangedFiles.Incomplete, parent.ChangedFiles.Incomplete)
 		}
 	})
 
@@ -47,15 +49,17 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		_ = closedSpool.Close()
 
 		out := &ToolInvocationOut{
-			changedFilesSpoolOpen: func() (*scratch.ByteSpool, error) {
-				return closedSpool, nil
+			ChangedFiles: ChangedFilesState{
+				spoolOpen: func() (*scratch.ByteSpool, error) {
+					return closedSpool, nil
+				},
 			},
 		}
 		for i := range MaxChangedFiles + 1 {
 			out.RecordChangedFile(fmt.Sprintf("/ws/write-err-%d.go", i))
 		}
-		if !out.ChangedFilesIncomplete {
-			t.Fatal("expected ChangedFilesIncomplete=true after spool write error")
+		if !out.ChangedFiles.Incomplete {
+			t.Fatal("expected ChangedFiles.Incomplete=true after spool write error")
 		}
 	})
 
@@ -64,21 +68,21 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		for i := range MaxChangedFiles + 3 {
 			child.RecordChangedFile(fmt.Sprintf("/ws/child-%d.go", i))
 		}
-		if child.changedFilesSpool == nil {
+		if child.ChangedFiles.spool == nil {
 			t.Fatal("expected child spool to be created past MaxChangedFiles")
 		}
 		// Force child spool read failure by closing the underlying spool before MergeChild.
-		_ = child.changedFilesSpool.Close()
+		_ = child.ChangedFiles.spool.Close()
 
 		parent := &ToolInvocationOut{}
 		defer func() { _ = parent.CloseChangedFilesSpool() }()
 		parent.MergeChild(child, MergeStageFailed)
 
-		if child.changedFilesSpool != nil {
+		if child.ChangedFiles.spool != nil {
 			t.Fatal("MergeChild did not deterministically clear consumed child spool")
 		}
-		if !parent.ChangedFilesIncomplete {
-			t.Fatal("expected parent ChangedFilesIncomplete=true after child spool read failure")
+		if !parent.ChangedFiles.Incomplete {
+			t.Fatal("expected parent ChangedFiles.Incomplete=true after child spool read failure")
 		}
 		if parent.SourceContext == nil || !parent.SourceContext.Truncated {
 			t.Fatalf("expected parent SourceContext.Truncated=true, got %+v", parent.SourceContext)
@@ -90,21 +94,21 @@ func TestChangedFilesSpoolOpenAndWriteErrorsAreStickyAndPropagate(t *testing.T) 
 		for i := range MaxChangedFiles + 2 {
 			child.RecordChangedFile(fmt.Sprintf("/ws/norm-%d.go", i))
 		}
-		if child.changedFilesSpool == nil {
+		if child.ChangedFiles.spool == nil {
 			t.Fatal("expected child spool to be non-nil")
 		}
 		parent := &ToolInvocationOut{}
 		parent.MergeChild(child, MergeStageOK)
-		if child.changedFilesSpool != nil {
+		if child.ChangedFiles.spool != nil {
 			t.Fatal("consumed child spool was not closed and cleared in MergeChild")
 		}
-		if parent.changedFilesSpool == nil {
+		if parent.ChangedFiles.spool == nil {
 			t.Fatal("expected parent to spill overflow into its own spool")
 		}
 		if err := parent.CloseChangedFilesSpool(); err != nil {
 			t.Fatalf("CloseChangedFilesSpool: %v", err)
 		}
-		if parent.changedFilesSpool != nil {
+		if parent.ChangedFiles.spool != nil {
 			t.Fatal("CloseChangedFilesSpool did not clear spool reference")
 		}
 	})

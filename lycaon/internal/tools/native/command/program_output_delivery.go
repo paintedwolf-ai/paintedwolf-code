@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"io"
 	"maps"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -67,7 +69,26 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	}
 	target := evidence.ProgramProvenanceTarget{SessionID: run.tc.Identity.SessionID, ChatSessionID: run.tc.ChatSessionID(), ProjectDir: run.projectDir()}
 	for i := range staged {
-		if err := r.attachProgramStream(ctx, run, outputs, &staged[i]); err != nil {
+		if err := attachProgramStream(ctx, r.Recorder, run, outputs, &staged[i]); err != nil {
+			return ProgramOutcome{}, err
+		}
+	}
+	if len(staged) > 0 && hasChangedFiles(run.tc) {
+		preProjection, err := invocation.ProjectProgramForPublication(ctx, r.Recorder, run.tc.Identity.SessionID, run.root.Identity.ProgramID, 4)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		preOut, err := buildProgramOutcome(programID, preProjection, result, run)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		populateOutcomeStreams(&preOut, staged)
+		if err := fitStagedStreamsToReceiptBudget(ctx, run, staged, &preOut); err != nil {
+			return ProgramOutcome{}, err
+		}
+	}
+	for _, stream := range staged {
+		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
 			return ProgramOutcome{}, err
 		}
 	}
@@ -88,6 +109,10 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 	if err != nil {
 		return ProgramOutcome{}, err
 	}
+	out, err := buildProgramOutcome(programID, projection, result, run)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
 	if run.tc.Effects.Out != nil {
 		receipt, activityErr := r.Recorder.ActivitySummary(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 		if activityErr != nil {
@@ -95,7 +120,32 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		}
 		run.tc.Effects.Out.CommandProgram = &receipt
 		run.tc.Effects.Out.CommandStarted = projection.StartedChildren > 0
+		defer func() {
+			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
+		}()
 	}
+	populateOutcomeStreams(&out, staged)
+	for _, stream := range staged {
+		err := r.recordProgramStreamDelivery(ctx, run, stream)
+		if err != nil {
+			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
+				return out, err
+			}
+			break
+		}
+	}
+	out, err = applyChangedFiles(run, out)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
+		return ProgramOutcome{}, err
+	}
+	run.statePrintedPages()
+	return out, nil
+}
+
+func buildProgramOutcome(programID string, projection invocation.ProgramProjection, result toolcontract.ProducerResult, run *programRun) (ProgramOutcome, error) {
 	var settledProcesses int
 	if run.tc.Effects.Out != nil {
 		run.tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
@@ -117,7 +167,6 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		ProgressUpdate:           run.progressOutcome,
 		SettledProcesses:         settledProcesses,
 	}
-
 	for _, child := range projection.Nonzero {
 		observed, err := projectNonzeroExecution(programID, child)
 		if err != nil {
@@ -125,37 +174,6 @@ func (r *ProgramRuntime) outcome(ctx context.Context, run *programRun, outputs *
 		}
 		out.NonzeroExecutions = append(out.NonzeroExecutions, observed)
 	}
-	if run.tc.Effects.Out != nil && run.tc.Effects.Out.CommandProgram != nil {
-		defer func() {
-			run.tc.Effects.Out.CommandProgram.Outputs = append([]api.CommandProgramOutputWindow(nil), out.Outputs...)
-		}()
-	}
-	populateOutcomeStreams(&out, staged)
-	if err := r.fitStagedStreamsToReceiptBudget(ctx, run, staged, &out); err != nil {
-		return ProgramOutcome{}, err
-	}
-	for _, stream := range staged {
-		if err := outputs.AttachDeliveryWindow(ctx, programID, stream.window); err != nil {
-			return ProgramOutcome{}, err
-		}
-	}
-	for _, stream := range staged {
-		err := r.recordProgramStreamDelivery(ctx, run, stream)
-		if err != nil {
-			if !recordOutputScreenLimit(run.tc, &out, projection.Program.StatusCode, err) {
-				return out, err
-			}
-			break
-		}
-	}
-	out, err = applyChangedFiles(run, out)
-	if err != nil {
-		return ProgramOutcome{}, err
-	}
-	if err := r.Provenance.MarkProgramPublicationMaterialized(ctx, target.SessionID, programID); err != nil {
-		return ProgramOutcome{}, err
-	}
-	run.statePrintedPages()
 	return out, nil
 }
 
@@ -290,7 +308,7 @@ func programRunOutputReach(ctx context.Context, run *programRun) toolreach.Reque
 		WithSchemas(run.tc.Turn.TurnOfferedToolSchemas)
 }
 
-func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
+func attachProgramStream(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, outputs *invocation.ProgramOutputRetention, output *screenedProgramOutput) error {
 	stream, spill, name, redacted := output.stream, output.spill, output.name, output.redacted
 	program := run.root.Identity.ProgramID
 	reference := "output:program:" + program + ":" + name
@@ -320,7 +338,7 @@ func (r *ProgramRuntime) attachProgramStream(ctx context.Context, run *programRu
 	if !redacted && complete {
 		snapshot, err := stream.snapshotMappings(ctx, spill.Blob.Size)
 		if err == nil && snapshot != nil {
-			resolved := resolveOutputMappings(ctx, r.Recorder, run, snapshot.Mappings, spill.Blob.Size)
+			resolved := resolveOutputMappings(ctx, recorder, run, snapshot.Mappings, spill.Blob.Size)
 			_ = snapshot.Close()
 			defer resolved.Close()
 			mappings = resolved.values
@@ -431,4 +449,323 @@ func countPublishedReferences(body io.Reader, known map[string]struct{}) (int, e
 			}
 		}
 	}
+}
+
+const minChangedFilesReceiptReserve = 2 << 10
+
+func hasChangedFiles(tc tools.ToolContext) bool {
+	if tc.Effects.Out == nil {
+		return false
+	}
+	var has bool
+	tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+		has = len(o.ChangedFiles.Paths) > 0 || o.ChangedFiles.Omitted > 0 || o.ChangedFiles.Incomplete
+	})
+	return has
+}
+
+func snapshotChangedFiles(tc tools.ToolContext) (effects []string, preOmitted int, incomplete bool) {
+	if tc.Effects.Out == nil {
+		return nil, 0, false
+	}
+	var raw []string
+	tc.Effects.Out.WithLock(func(o *tools.ToolInvocationOut) {
+		raw = append([]string(nil), o.ChangedFiles.Paths...)
+		preOmitted = o.ChangedFiles.Omitted
+		incomplete = o.ChangedFiles.Incomplete
+	})
+	if len(raw) == 0 {
+		return nil, preOmitted, incomplete
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, absPath := range raw {
+		display := commandDirDisplay(tc, absPath)
+		if display == "" {
+			continue
+		}
+		if _, dup := seen[display]; dup {
+			continue
+		}
+		seen[display] = struct{}{}
+		out = append(out, display)
+	}
+	return out, preOmitted, incomplete
+}
+
+// fitChangedFiles keeps the longest prefix of effects in effect order whose
+// actual serialized JSON receipt bytes (including JSON escaping and overflow
+// metadata when truncated) fit within budget. preOmitted carries any overflow
+// already spilled past tools.MaxChangedFiles. When even a zero-prefix overflow
+// receipt exceeds budget, it degrades overflow fields so the serialized outcome
+// still respects budget whenever base itself fits.
+func fitChangedFiles(base ProgramOutcome, effects []string, preOmitted, budget int, effectsPath string) (ProgramOutcome, error) {
+	if len(effects) == 0 && preOmitted == 0 {
+		return base, nil
+	}
+	if preOmitted == 0 {
+		full := base
+		full.ChangedFiles = effects
+		encoded, err := literaljson.Marshal(full)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		if len(encoded) <= budget {
+			return full, nil
+		}
+	}
+
+	candidate := func(prefixLen int) ProgramOutcome {
+		c := base
+		if prefixLen > 0 {
+			c.ChangedFiles = effects[:prefixLen]
+		}
+		c.OmittedChangedFiles = preOmitted + (len(effects) - prefixLen)
+		c.ChangedFilesPath = effectsPath
+		c.ChangedFilesTruncated = true
+		return c
+	}
+
+	zero := candidate(0)
+	zeroBytes, err := literaljson.Marshal(zero)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	if len(zeroBytes) > budget {
+		totalOmitted := preOmitted + len(effects)
+		for _, fallback := range []ProgramOutcome{
+			func() ProgramOutcome {
+				c := base
+				c.OmittedChangedFiles = totalOmitted
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+			func() ProgramOutcome {
+				c := base
+				c.ChangedFilesTruncated = true
+				return c
+			}(),
+		} {
+			b, err := literaljson.Marshal(fallback)
+			if err != nil {
+				return ProgramOutcome{}, err
+			}
+			if len(b) <= budget {
+				return fallback, nil
+			}
+		}
+		return base, nil
+	}
+
+	maxPrefix := len(effects) - 1
+	if preOmitted > 0 {
+		maxPrefix = len(effects)
+	}
+	if maxPrefix < 0 {
+		maxPrefix = 0
+	}
+	lo, hi := 0, maxPrefix
+	best := 0
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		c := candidate(mid)
+		b, err := literaljson.Marshal(c)
+		if err != nil {
+			return ProgramOutcome{}, err
+		}
+		if len(b) <= budget {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return candidate(best), nil
+}
+
+func populateOutcomeStreams(out *ProgramOutcome, staged screenedProgramOutputs) {
+	out.Outputs = nil
+	out.Truncated = false
+	out.Stdout, out.StdoutRef = "", ""
+	out.Stderr, out.StderrRef = "", ""
+	for _, stream := range staged {
+		window := stream.window
+		if window.OutputPath != "" {
+			out.Outputs = append(out.Outputs, window)
+			out.Truncated = out.Truncated || window.Truncated
+		}
+		if stream.name == "stdout" {
+			out.Stdout, out.StdoutRef = stream.inline, window.Ref
+		} else {
+			out.Stderr, out.StderrRef = stream.inline, window.Ref
+		}
+	}
+}
+
+// reWindowProgramStream derives a tighter window directly from the already
+// retained output.sample without rereading the spill, clamping budget >= 1 so
+// InlineBudgetBytes always satisfies delivery window validation.
+func reWindowProgramStream(ctx context.Context, run *programRun, output *screenedProgramOutput, budget int) error {
+	if budget < 1 {
+		budget = 1
+	}
+	program := run.root.Identity.ProgramID
+	reference := "output:program:" + program + ":" + output.name
+	outputPath := "$output/" + program + "." + output.name
+	complete := !output.stream.truncated && output.spill.Complete
+	sub := output.sample.shrink(budget)
+	inline, window, ranges, err := sub.window(ctx, programRunOutputReach(ctx, run), output.name, reference, outputPath, complete)
+	if err != nil {
+		return err
+	}
+	window.Limit = outputDeliveryLimit(output.spill.Failure)
+	output.budget = budget
+	output.inline = inline
+	output.window = window
+	output.ranges = ranges
+	return nil
+}
+
+// fitStagedStreamsToReceiptBudget shrinks and re-windows inline stdout/stderr
+// streams in memory whenever JSON escaping or metadata pushes the serialized
+// receipt (including overflow pointer metadata when changed files are present)
+// over CommandOutputBudget, keeping Outputs windows and retained ranges accurate
+// and preserving InlineBudgetBytes >= 1 for single AttachDeliveryWindow persistence.
+func fitStagedStreamsToReceiptBudget(
+	ctx context.Context,
+	run *programRun,
+	staged screenedProgramOutputs,
+	out *ProgramOutcome,
+) error {
+	if len(staged) == 0 || !hasChangedFiles(run.tc) {
+		return nil
+	}
+	totalBudget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	effects, preOmitted, incomplete := snapshotChangedFiles(run.tc)
+	programID := run.root.Identity.ProgramID
+	effectsPath := ""
+	if !incomplete && strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
+		effectsPath = "$output/" + programID + ".effects"
+	}
+
+	probeFits := func(base ProgramOutcome) (bool, error) {
+		probe := base
+		probe.OmittedChangedFiles = max(1, len(effects)+preOmitted)
+		probe.ChangedFilesPath = effectsPath
+		probe.ChangedFilesTruncated = true
+		encoded, err := literaljson.Marshal(probe)
+		if err != nil {
+			return false, err
+		}
+		return len(encoded) <= totalBudget, nil
+	}
+
+	if fits, err := probeFits(*out); err != nil || fits {
+		return err
+	}
+
+	var stdoutTotal, stderrTotal int
+	currentBudget := 0
+	for _, s := range staged {
+		currentBudget += s.budget
+		if s.name == "stdout" {
+			stdoutTotal = int(s.window.TotalBytes)
+		} else {
+			stderrTotal = int(s.window.TotalBytes)
+		}
+	}
+
+	applyStreamBudget := func(budget int) error {
+		outB, errB := splitStreamBudgets(budget, stdoutTotal, stderrTotal)
+		for i := range staged {
+			b := errB
+			if staged[i].name == "stdout" {
+				b = outB
+			}
+			if b < 1 {
+				b = 1
+			}
+			if err := reWindowProgramStream(ctx, run, &staged[i], b); err != nil {
+				return err
+			}
+		}
+		populateOutcomeStreams(out, staged)
+		return nil
+	}
+
+	minBudget := len(staged)
+	lo, hi := minBudget, max(minBudget, currentBudget)
+	best := minBudget
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		if err := applyStreamBudget(mid); err != nil {
+			return err
+		}
+		fits, err := probeFits(*out)
+		if err != nil {
+			return err
+		}
+		if fits {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return applyStreamBudget(best)
+}
+
+func applyChangedFiles(run *programRun, out ProgramOutcome) (ProgramOutcome, error) {
+	if run.tc.Effects.Out != nil {
+		defer func() { _ = run.tc.Effects.Out.CloseChangedFilesSpool() }()
+	}
+	effects, preOmitted, incomplete := snapshotChangedFiles(run.tc)
+	if len(effects) == 0 && preOmitted == 0 && !incomplete {
+		return out, nil
+	}
+	programID := run.root.Identity.ProgramID
+	budget := CommandOutputBudget(run.tc.Host.ModelContextWindow)
+	effectsPath := ""
+	if !incomplete && strings.TrimSpace(run.tc.Host.SessionOutputDir) != "" {
+		effectsPath = "$output/" + programID + ".effects"
+	}
+
+	fitted, err := fitChangedFiles(out, effects, preOmitted, budget, effectsPath)
+	if err != nil {
+		return ProgramOutcome{}, err
+	}
+	overflowed := incomplete || preOmitted > 0 || fitted.ChangedFilesTruncated || fitted.OmittedChangedFiles > 0 || len(fitted.ChangedFiles) < len(effects)
+	if !overflowed {
+		return fitted, nil
+	}
+
+	if run.tc.Effects.Out != nil {
+		run.tc.Effects.Out.TruncateSourceContext()
+	}
+	if incomplete {
+		fitted.ChangedFilesTruncated = true
+		fitted.ChangedFilesPath = ""
+		return fitted, nil
+	}
+	if fitted.ChangedFilesPath != "" {
+		totalUnique, pubErr := publishChangedFilesOverflowWithChunkCap(run.tc, programID, effects, preOmitted > 0, defaultSpillDedupChunkCap)
+		if pubErr != nil {
+			// Never advertise an incomplete overflow page as complete; preserve
+			// committed effects and truncation without failing the command.
+			fallback, fitErr := fitChangedFiles(out, effects, preOmitted, budget, "")
+			if fitErr != nil {
+				return ProgramOutcome{}, fitErr
+			}
+			fallback.ChangedFilesTruncated = true
+			fallback.ChangedFilesPath = ""
+			return fallback, nil
+		}
+		if exactPreOmitted := totalUnique - len(effects); exactPreOmitted != preOmitted {
+			fitted, err = fitChangedFiles(out, effects, exactPreOmitted, budget, effectsPath)
+			if err != nil {
+				return ProgramOutcome{}, err
+			}
+		}
+	}
+	return fitted, nil
 }

@@ -16,6 +16,23 @@ import (
 // write or merge error and cannot supply a complete effect list.
 var ErrChangedFilesSpoolIncomplete = errors.New("changed files overflow spool is incomplete")
 
+// ChangedFilesState holds observed completed file effect paths in effect order,
+// capped in memory at MaxChangedFiles with overflow spilled to an anonymous spool.
+type ChangedFilesState struct {
+	// Paths holds observed completed file effect paths in effect order,
+	// capped in memory at MaxChangedFiles; overflow spills to spool.
+	Paths []string
+	// Omitted counts completed file effects past MaxChangedFiles.
+	Omitted int
+	// Incomplete is sticky when spilling or merging overflow paths fails so
+	// callers never advertise an incomplete overflow file as complete.
+	Incomplete bool
+
+	seen      map[string]struct{}
+	spool     *scratch.ByteSpool
+	spoolOpen func() (*scratch.ByteSpool, error)
+}
+
 // ProgramRefusalVisibility records the refusal code and whether it preceded admission.
 type ProgramRefusalVisibility struct {
 	Code            string
@@ -90,26 +107,26 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 			o.truncateSourceContext()
 		}
 	}
-	if child.ChangedFilesIncomplete {
-		o.ChangedFilesIncomplete = true
+	if child.ChangedFiles.Incomplete {
+		o.ChangedFiles.Incomplete = true
 		o.truncateSourceContext()
 	}
-	for _, path := range child.ChangedFiles {
+	for _, path := range child.ChangedFiles.Paths {
 		o.recordChangedFile(path)
 	}
-	if child.changedFilesSpool != nil {
-		err := walkChangedFilesSpool(child.changedFilesSpool, func(path string) error {
+	if child.ChangedFiles.spool != nil {
+		err := walkChangedFilesSpool(child.ChangedFiles.spool, func(path string) error {
 			o.recordChangedFile(path)
 			return nil
 		})
-		_ = child.changedFilesSpool.Close()
-		child.changedFilesSpool = nil
+		_ = child.ChangedFiles.spool.Close()
+		child.ChangedFiles.spool = nil
 		if err != nil {
-			o.ChangedFilesIncomplete = true
+			o.ChangedFiles.Incomplete = true
 			o.truncateSourceContext()
 		}
-	} else if child.ChangedFilesOmitted > 0 {
-		o.ChangedFilesOmitted += child.ChangedFilesOmitted
+	} else if child.ChangedFiles.Omitted > 0 {
+		o.ChangedFiles.Omitted += child.ChangedFiles.Omitted
 		o.truncateSourceContext()
 	}
 	o.SourceReads = append(o.SourceReads, child.SourceReads...)
@@ -156,11 +173,9 @@ func (o *ToolInvocationOut) TakeCommitted() *ToolInvocationOut {
 	taken.omittedFileEdits = o.omittedFileEdits.TakeCommitted()
 	taken.SourceContext, o.SourceContext = o.SourceContext, nil
 	taken.sourceLocations, o.sourceLocations = o.sourceLocations, nil
-	taken.ChangedFiles, o.ChangedFiles = o.ChangedFiles, nil
-	taken.ChangedFilesOmitted, o.ChangedFilesOmitted = o.ChangedFilesOmitted, 0
-	taken.ChangedFilesIncomplete, o.ChangedFilesIncomplete = o.ChangedFilesIncomplete, false
-	taken.changedFilesSeen, o.changedFilesSeen = o.changedFilesSeen, nil
-	taken.changedFilesSpool, o.changedFilesSpool = o.changedFilesSpool, nil
+	taken.ChangedFiles = o.ChangedFiles
+	taken.ChangedFiles.spoolOpen = nil
+	o.ChangedFiles = ChangedFilesState{spoolOpen: o.ChangedFiles.spoolOpen}
 	taken.SourceReads, o.SourceReads = o.SourceReads, nil
 	taken.SourceDeliveries, o.SourceDeliveries = o.SourceDeliveries, nil
 	taken.Listener, o.Listener = o.Listener, nil
@@ -248,45 +263,45 @@ func (o *ToolInvocationOut) recordChangedFile(absPath string) {
 	if absPath == "" {
 		return
 	}
-	if _, exists := o.changedFilesSeen[absPath]; exists {
+	if _, exists := o.ChangedFiles.seen[absPath]; exists {
 		return
 	}
-	if len(o.ChangedFiles) >= MaxChangedFiles {
-		o.ChangedFilesOmitted++
+	if len(o.ChangedFiles.Paths) >= MaxChangedFiles {
+		o.ChangedFiles.Omitted++
 		o.truncateSourceContext()
 		o.spillChangedFile(absPath)
 		return
 	}
-	if o.changedFilesSeen == nil {
-		o.changedFilesSeen = make(map[string]struct{})
+	if o.ChangedFiles.seen == nil {
+		o.ChangedFiles.seen = make(map[string]struct{})
 	}
-	o.changedFilesSeen[absPath] = struct{}{}
-	o.ChangedFiles = append(o.ChangedFiles, absPath)
+	o.ChangedFiles.seen[absPath] = struct{}{}
+	o.ChangedFiles.Paths = append(o.ChangedFiles.Paths, absPath)
 }
 
 func (o *ToolInvocationOut) spillChangedFile(absPath string) {
-	if o.ChangedFilesIncomplete {
+	if o.ChangedFiles.Incomplete {
 		return
 	}
-	if o.changedFilesSpool == nil {
-		openSpool := o.changedFilesSpoolOpen
+	if o.ChangedFiles.spool == nil {
+		openSpool := o.ChangedFiles.spoolOpen
 		if openSpool == nil {
 			openSpool = scratch.NewByteSpool
 		}
 		spool, err := openSpool()
 		if err != nil {
-			o.ChangedFilesIncomplete = true
+			o.ChangedFiles.Incomplete = true
 			return
 		}
-		o.changedFilesSpool = spool
+		o.ChangedFiles.spool = spool
 	}
 	encoded, err := literaljson.Marshal(absPath)
 	if err != nil {
-		o.ChangedFilesIncomplete = true
+		o.ChangedFiles.Incomplete = true
 		return
 	}
-	if _, err := o.changedFilesSpool.Write(append(encoded, '\n')); err != nil {
-		o.ChangedFilesIncomplete = true
+	if _, err := o.ChangedFiles.spool.Write(append(encoded, '\n')); err != nil {
+		o.ChangedFiles.Incomplete = true
 	}
 }
 
@@ -297,17 +312,17 @@ func (o *ToolInvocationOut) WalkSpilledChangedFiles(fn func(absPath string) erro
 		return nil
 	}
 	o.mu.Lock()
-	if o.ChangedFilesIncomplete {
+	if o.ChangedFiles.Incomplete {
 		o.mu.Unlock()
 		return ErrChangedFilesSpoolIncomplete
 	}
-	if o.changedFilesSpool == nil {
+	if o.ChangedFiles.spool == nil {
 		o.mu.Unlock()
 		return nil
 	}
-	reader, err := o.changedFilesSpool.Reader()
+	reader, err := o.ChangedFiles.spool.Reader()
 	if err != nil {
-		o.ChangedFilesIncomplete = true
+		o.ChangedFiles.Incomplete = true
 		o.mu.Unlock()
 		return err
 	}
@@ -321,8 +336,8 @@ func (o *ToolInvocationOut) CloseChangedFilesSpool() error {
 		return nil
 	}
 	o.mu.Lock()
-	spool := o.changedFilesSpool
-	o.changedFilesSpool = nil
+	spool := o.ChangedFiles.spool
+	o.ChangedFiles.spool = nil
 	o.mu.Unlock()
 	if spool == nil {
 		return nil
