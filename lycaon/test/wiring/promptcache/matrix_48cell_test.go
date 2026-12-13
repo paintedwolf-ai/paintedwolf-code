@@ -214,7 +214,7 @@ func dispatchScreenedAdapterCall(
 		defer resp.Body.Close()
 		for k, vs := range resp.Header {
 			for _, v := range vs {
-				w.Header.Add(k, v)
+				w.Header().Add(k, v)
 			}
 		}
 		w.WriteHeader(resp.StatusCode)
@@ -235,13 +235,50 @@ func dispatchScreenedAdapterCall(
 	return op.Complete(context.Background(), screened)
 }
 
-// TestPC03Full48CellRouteWorkloadWindowMatrix exercises all 48 cells
-// (4 canonical workloads × 6 window×mode cells × 2 routes: 24 direct Claude +
-// 24 automatic prefix) through the real host Registry.ScreenOutbound boundary,
-// strict production ProducerKind validation, per-request loopback forwarder,
-// real Anthropic and OpenAI-compat wire adapters, and promptcachesim.Simulator
-// with Counter, reconciling every cell against its independent AllowanceManifest.
-func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
+// verifyExplicitCellExceededAutoCap requires at least one observed legal wire
+// send in an explicit window cell to measure strictly above autoCap tokens.
+func verifyExplicitCellExceededAutoCap(observed []ObservedWireAttempt, autoCap int) error {
+	maxMeasured := 0
+	for _, att := range observed {
+		if att.InputTokens > maxMeasured {
+			maxMeasured = att.InputTokens
+		}
+		if att.InputTokens > autoCap {
+			return nil
+		}
+	}
+	return fmt.Errorf("no observed send exceeded automatic cap %d (max measured input tokens = %d)", autoCap, maxMeasured)
+}
+
+// buildAdapterExactManifest clones the independent AllowanceManifest's per-kind
+// token ceilings and budget sources while setting exact expected send counts
+// for the adapter-level cell execution so EnforceExactCounts: true catches any
+// missing or extra send.
+func buildAdapterExactManifest(base AllowanceManifest, expectedCounts map[modelcall.SessionProducerKind]int) AllowanceManifest {
+	out := base
+	out.SendInventory = make([]ProducerOccurrenceAllowance, 0, len(base.SendInventory))
+	for _, item := range base.SendInventory {
+		if n, ok := expectedCounts[item.Kind]; ok && n > 0 {
+			copyItem := item
+			copyItem.ExpectedSends = n
+			copyItem.ExpectedAttempts = n
+			copyItem.ExpectedPreSendRefusals = 0
+			out.SendInventory = append(out.SendInventory, copyItem)
+		}
+	}
+	return out
+}
+
+// TestPC03Adapter48CellRouteWorkloadWindowMatrix is the adapter-level 48-cell
+// sweep (4 canonical workloads × 6 window×mode cells × 2 routes: 24 direct
+// Claude + 24 automatic prefix) through the real host Registry.ScreenOutbound
+// boundary, strict production ProducerKind validation, per-request loopback
+// forwarder, real Anthropic and OpenAI-compat wire adapters, and
+// promptcachesim.Simulator with Counter. Host-entry-point execution, recall
+// recovery, and real service/store restart are covered separately in
+// TestPC03RE04HostSmokeAndNegativeControl, TestPC03RE04Review40CallCell, and
+// TestPC03RE04HostRestartBoundary.
+func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
@@ -277,6 +314,7 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 	directClaudeCells := 0
 	automaticCells := 0
 	sawExplicitAboveMaxLive := false
+	var explicitAbovePayload string
 
 	for _, manifest := range manifests {
 		for _, route := range routes {
@@ -300,6 +338,11 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				nestedText := "nested guidance: " + strings.Join(w.NestedGuidanceDirs, ", ")
 				historyTurn1 := strings.Repeat("turn one tool evidence payload ", 160)
 				historyTurn2 := strings.Repeat("turn two appended evidence payload ", 60)
+
+				expectedCounts := map[modelcall.SessionProducerKind]int{
+					modelcall.ProducerCoordinator:  2,
+					modelcall.ProducerSessionTitle: 1,
+				}
 
 				ledger := providerwire.NewPromptCacheLedger()
 				scope := providerwire.PromptCacheScope(route.name, route.modelID, modelcall.RequestDebug{
@@ -359,7 +402,33 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 					t.Fatalf("%s expected warm cache read on turn 2, got %+v", cellName, c2.Usage)
 				}
 
-				// 3. Workload-specific real producer dispatches (never derived from ExpectedSends).
+				// 3. Explicit 1M window proof: send a real legal payload whose
+				// measured simulator input tokens exceed cfg.MaxLiveBudgetTokens (196608).
+				if manifest.Window.CrossesMaxLiveCeiling {
+					if explicitAbovePayload == "" {
+						// ~205,000 tokens under the 4-chars/token fixture counter (> 196608, < 786432).
+						explicitAbovePayload = strings.Repeat("explicit window sustained evidence block ", 20500)
+					}
+					reqExplicit := modelcall.CompletionRequest{
+						Model: route.modelID,
+						Debug: modelcall.RequestDebug{
+							SessionID:    sessID,
+							AgentType:    "coordinator",
+							Purpose:      "turn",
+							ProducerKind: modelcall.ProducerCoordinator,
+						},
+						Messages: []api.Message{
+							{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
+							{Role: api.MessageRoleUser, Content: explicitAbovePayload, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+						},
+						ControlCapture: &modelcall.RequestControlCapture{},
+					}
+					_, eErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:explicit-above-cap", 3, reqExplicit)
+					testutil.FailErr(t, "explicit above-cap turn", eErr)
+					expectedCounts[modelcall.ProducerCoordinator]++
+				}
+
+				// 4. Workload-specific real producer dispatches (never derived from ExpectedSends).
 				dispatchUtility := func(kind modelcall.SessionProducerKind, purpose, suffix, body string, step int) {
 					uReq := modelcall.CompletionRequest{
 						Model: route.modelID,
@@ -411,50 +480,31 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 					for idx, wErr := range workerErrs {
 						testutil.FailErr(t, fmt.Sprintf("worker %d", idx), wErr)
 					}
+					expectedCounts[modelcall.ProducerWorker] = w.WorkerCount
 					dispatchUtility(modelcall.ProducerBriefingWorkerResult, "worker_result", "worker_brief:1", "worker delivery summary", 20)
+					expectedCounts[modelcall.ProducerBriefingWorkerResult] = 1
 				}
 
 				if w.FullReductionCount > 0 {
 					dispatchUtility(modelcall.ProducerCompactionInitial, "compaction", "comp_init:1", "initial compaction slice", 30)
 					dispatchUtility(modelcall.ProducerCompactionRetry, "compaction", "comp_retry:1", "retry compaction slice", 31)
 					dispatchUtility(modelcall.ProducerCompactionChunk, "compaction", "comp_chunk:1", "chunk compaction slice", 32)
+					expectedCounts[modelcall.ProducerCompactionInitial] = 1
+					expectedCounts[modelcall.ProducerCompactionRetry] = 1
+					expectedCounts[modelcall.ProducerCompactionChunk] = 1
 				}
 				if w.LateEnrichmentCount > 0 {
 					dispatchUtility(modelcall.ProducerCompactionEnrichment, "compaction", "comp_enrich:1", "late enrichment slice", 33)
+					expectedCounts[modelcall.ProducerCompactionEnrichment] = 1
 				}
 				if w.WarmPredictionCount > 0 {
 					dispatchUtility(modelcall.ProducerWarmSeed, "warm_seed", "warm_seed:1", "warm prediction seed", 34)
+					expectedCounts[modelcall.ProducerWarmSeed] = 1
 				}
 				dispatchUtility(modelcall.ProducerSessionTitle, "session_title", "title:1", "name this session", 35)
 				if w.ConcurrentUtilityVariant {
 					dispatchUtility(modelcall.ProducerCurate, "curate", "curate:1", "curate session snapshot", 36)
-				}
-
-				// Mid-session restart: reset host ledger while keeping resident simulator cache intact.
-				if w.RestartAtCall > 0 {
-					restartedLedger := providerwire.NewPromptCacheLedger()
-					reqPostRestart := req2
-					reqPostRestart.Messages = append(append([]api.Message(nil), req2.Messages...),
-						api.Message{Role: api.MessageRoleAssistant, Content: "ok"},
-						api.Message{Role: api.MessageRoleUser, Content: "post-restart continuation turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
-					)
-					reqPostRestart.Provenance = modelcall.BuildPromptProvenance(reqPostRestart.Messages, nil, sessID, "coordinator", "r3-post-restart")
-					c3, rErr := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:post-restart", 40, reqPostRestart)
-					testutil.FailErr(t, "post-restart turn", rErr)
-					if c3.Usage.CacheReadInputTokens == 0 {
-						t.Fatalf("%s expected resident provider cache read after host restart, got %+v", cellName, c3.Usage)
-					}
-					if route.isClaude {
-						obs3 := restartedLedger.Observe(scope, reqPostRestart, claudePolicy, c3.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-						testutil.FailErr(t, "post-restart ledger", providerwire.ValidateBreakLedger(obs3))
-					}
-				}
-
-				if manifest.Window.CrossesMaxLiveCeiling {
-					sawExplicitAboveMaxLive = true
-					if manifest.Window.EffectiveLiveBudgetTokens <= cfg.MaxLiveBudgetTokens {
-						t.Fatalf("%s explicit cell live budget %d must exceed maxLive %d", cellName, manifest.Window.EffectiveLiveBudgetTokens, cfg.MaxLiveBudgetTokens)
-					}
+					expectedCounts[modelcall.ProducerCurate] = 1
 				}
 
 				loop.mu.Lock()
@@ -465,8 +515,14 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				if reads == 0 {
 					t.Fatalf("%s recorded zero simulator cache reads across multi-turn workload", cellName)
 				}
-				rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
-					AllowedRoutes: []string{route.routePath},
+				if manifest.Window.CrossesMaxLiveCeiling {
+					testutil.FailErr(t, cellName+" explicit cell must send measured payload above auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
+					sawExplicitAboveMaxLive = true
+				}
+				exactManifest := buildAdapterExactManifest(manifest, expectedCounts)
+				rep := ReconcileObservedAttempts(exactManifest, observed, ReconcileOptions{
+					AllowedRoutes:      []string{route.routePath},
+					EnforceExactCounts: true,
 				})
 				if len(rep.Violations) > 0 {
 					t.Fatalf("%s reconciliation failed (%d attempts): %v", cellName, len(observed), rep.Violations)
@@ -479,8 +535,63 @@ func TestPC03Full48CellRouteWorkloadWindowMatrix(t *testing.T) {
 		t.Fatalf("matrix coverage = total:%d direct_claude:%d automatic:%d, want 48/24/24", totalCells, directClaudeCells, automaticCells)
 	}
 	if !sawExplicitAboveMaxLive {
-		t.Fatal("48-cell matrix did not verify an explicit window cell above maxLive")
+		t.Fatal("48-cell matrix did not measure any legal explicit-cell wire send above maxLive")
 	}
+}
+
+// TestPC03MatrixNegativeControls verifies that:
+//  1. A truncated workload (missing sends) fails reconciliation under EnforceExactCounts: true.
+//  2. An explicit window cell whose observed sends all stay below cfg.MaxLiveBudgetTokens
+//     fails verifyExplicitCellExceededAutoCap.
+func TestPC03MatrixNegativeControls(t *testing.T) {
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	manifests, err := BuildAllowanceMatrix(cfg)
+	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+
+	var explicitManifest AllowanceManifest
+	found := false
+	for _, m := range manifests {
+		if m.Window.CrossesMaxLiveCeiling {
+			explicitManifest = m
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected at least one explicit window cell in BuildAllowanceMatrix")
+	}
+
+	t.Run("truncated workload fails EnforceExactCounts reconciliation", func(t *testing.T) {
+		exact := buildAdapterExactManifest(explicitManifest, map[modelcall.SessionProducerKind]int{
+			modelcall.ProducerCoordinator:  3,
+			modelcall.ProducerSessionTitle: 1,
+		})
+		truncated := []ObservedWireAttempt{
+			{TransportID: "t1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, BodyDigest: "d1", InputTokens: 4000, StatusCode: http.StatusOK},
+			{TransportID: "t2", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d2", InputTokens: 4200, StatusCode: http.StatusOK},
+			{TransportID: "t3", Route: "/messages", ProducerKind: modelcall.ProducerSessionTitle, StepIndex: 3, BodyDigest: "d3", InputTokens: 512, StatusCode: http.StatusOK},
+		}
+		rep := ReconcileObservedAttempts(exact, truncated, ReconcileOptions{
+			AllowedRoutes:      []string{"/messages"},
+			EnforceExactCounts: true,
+		})
+		joined := strings.Join(rep.Violations, "\n")
+		if !strings.Contains(joined, "missing logical sends (2 < expected 3)") {
+			t.Fatalf("expected truncated workload missing logical sends violation, got:\n%s", joined)
+		}
+	})
+
+	t.Run("explicit cell staying below automatic cap fails measured cap proof", func(t *testing.T) {
+		belowCapObserved := []ObservedWireAttempt{
+			{TransportID: "e1", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, BodyDigest: "d1", InputTokens: 64000, StatusCode: http.StatusOK},
+			{TransportID: "e2", Route: "/messages", ProducerKind: modelcall.ProducerCoordinator, StepIndex: 2, BodyDigest: "d2", InputTokens: cfg.MaxLiveBudgetTokens, StatusCode: http.StatusOK},
+		}
+		err := verifyExplicitCellExceededAutoCap(belowCapObserved, cfg.MaxLiveBudgetTokens)
+		if err == nil || !strings.Contains(err.Error(), "no observed send exceeded automatic cap") {
+			t.Fatalf("expected explicit-below-cap failure, got %v", err)
+		}
+	})
 }
 
 type staticSummarizeGather struct {

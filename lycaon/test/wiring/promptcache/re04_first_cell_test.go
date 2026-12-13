@@ -569,7 +569,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		stopReason := "end_turn"
 		if prod != modelcall.ProducerCoordinator {
 			content = []map[string]any{{"type": "text", "text": "ok"}}
-		} else if n < cell.ExpectedCoordinatorSends {
+		} else if n < cell.ExpectedCoordinatorSends-1 {
 			stopReason = "tool_use"
 			content = []map[string]any{{
 				"type":  "tool_use",
@@ -577,10 +577,24 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 				"name":  "read",
 				"input": map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)},
 			}}
+		} else if n == cell.ExpectedCoordinatorSends-1 {
+			// Exercise the offered `recall` recovery path against persisted session history.
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type": "tool_use",
+				"id":   fmt.Sprintf("toolu_re04_40_recall_%02d", n),
+				"name": "recall",
+				"input": map[string]any{
+					"history": map[string]any{
+						"through_ord": 200,
+						"search":      "ReviewAnchor01",
+					},
+				},
+			}}
 		} else {
 			content = []map[string]any{{
 				"type": "text",
-				"text": "Review complete across 39 modules; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.",
+				"text": "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.",
 			}}
 		}
 		w.Header().Set("content-type", "application/json")
@@ -652,6 +666,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	testutil.FailErr(t, "submit review prompt", err)
 
 	recalledHandles := make(map[string]bool)
+	sawRecallRecovery := false
 	sawFinalAnswer := false
 	deadline := time.Now().Add(60 * time.Second)
 	for time.Now().Before(deadline) {
@@ -659,25 +674,29 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		testutil.FailErr(t, "get transcript", lErr)
 		for _, m := range msgs {
 			if m.Role == api.MessageRoleTool && m.ToolResult != nil {
-				for i := 1; i < cell.ExpectedCoordinatorSends; i++ {
+				for i := 1; i < cell.ExpectedCoordinatorSends-1; i++ {
 					anchor := fmt.Sprintf("ReviewAnchor%02d", i)
 					if strings.Contains(m.ToolResult.Content, anchor) {
 						recalledHandles[anchor] = true
 					}
+				}
+				if m.ToolResult.Tool == "recall" && m.ToolResult.Outcome != api.ToolResultOutcomeRejected && strings.Contains(m.ToolResult.Content, "ReviewAnchor01") {
+					sawRecallRecovery = true
 				}
 			}
 			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ReviewAnchor06") {
 				sawFinalAnswer = true
 			}
 		}
-		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-1 && sawFinalAnswer {
+		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-2 && sawRecallRecovery && sawFinalAnswer {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	if len(recalledHandles) < cell.MinRecallHandles || !sawFinalAnswer {
-		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawFinalAnswer=%v", len(recalledHandles), cell.MinRecallHandles, sawFinalAnswer)
+	if len(recalledHandles) < cell.MinRecallHandles || !sawRecallRecovery || !sawFinalAnswer {
+		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawRecallRecovery=%v sawFinalAnswer=%v",
+			len(recalledHandles), cell.MinRecallHandles, sawRecallRecovery, sawFinalAnswer)
 	}
 
 	mu.Lock()
@@ -710,5 +729,240 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	}
 	if got := report.LogicalCallsByProducer[modelcall.ProducerCoordinator]; got != cell.ExpectedCoordinatorSends {
 		t.Fatalf("re04-40call coordinator logical sends = %d, want %d", got, cell.ExpectedCoordinatorSends)
+	}
+}
+
+// TestPC03RE04HostRestartBoundary proves a real service and SQLite store
+// restart via wiring.BuildForTestAt on a shared directory: the first ServeApp
+// executes a real Ask turn with tool evidence and shuts down cleanly; a second
+// ServeApp reboots on the same store while the resident provider simulator
+// cache remains intact, recovers canonical session state from SQLite, executes
+// a post-restart turn with warm provider cache reuse, and reconciles with
+// EnforceExactCounts: true.
+func TestPC03RE04HostRestartBoundary(t *testing.T) {
+	smokeCell := loadYAMLCellAllowance(t, "re04-host-smoke")
+
+	t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc03-re04-restart", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+
+	var mu sync.Mutex
+	coordCallNum := 0
+	postRestartReads := 0
+	var attempts []ObservedWireAttempt
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
+		}
+		res, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   claudeProf,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+			Counter:   counter,
+			Parsed:    parsed,
+		})
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		sum := sha256.Sum256(raw)
+		lid := r.Header.Get(hdrLogicalID)
+		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
+		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
+
+		mu.Lock()
+		if prod == modelcall.ProducerCoordinator {
+			coordCallNum++
+		}
+		n := coordCallNum
+		if n >= 3 {
+			postRestartReads += res.Bins.Read
+		}
+		attempts = append(attempts, ObservedWireAttempt{
+			TransportID:  lid,
+			Route:        r.URL.Path,
+			ProducerKind: prod,
+			StepIndex:    stepIdx,
+			BodyDigest:   hex.EncodeToString(sum[:8]),
+			InputTokens:  res.Bins.TotalInput,
+			StatusCode:   http.StatusOK,
+		})
+		mu.Unlock()
+		clk.Advance(5 * time.Second)
+
+		var content []map[string]any
+		stopReason := "end_turn"
+		switch {
+		case prod != modelcall.ProducerCoordinator:
+			content = []map[string]any{{"type": "text", "text": "ok"}}
+		case n == 1:
+			stopReason = "tool_use"
+			content = []map[string]any{{
+				"type":  "tool_use",
+				"id":    "toolu_restart_read_1",
+				"name":  "read",
+				"input": map[string]any{"path": "module.go"},
+			}}
+		case n == 2:
+			content = []map[string]any{{"type": "text", "text": "Pre-restart inspection found RestartAnchor."}}
+		default:
+			content = []map[string]any{{"type": "text", "text": "Post-restart continuation confirmed RestartAnchor."}}
+		}
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          fmt.Sprintf("msg_restart_%d", stepIdx),
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "claude-sonnet-4-6",
+			"content":     content,
+			"stop_reason": stopReason,
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               24,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	storeDir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
+	workspaceDir := t.TempDir()
+	testutil.FailErr(t, "write module.go", os.WriteFile(filepath.Join(workspaceDir, "module.go"), []byte("package sample\n\nfunc RestartAnchor() string { return \"restart\" }\n"), 0o600))
+
+	var sessID string
+
+	// Boot 1: create session, execute real tool turn + answer, then shut down ServeApp cleanly.
+	t.Run("pre-restart boot", func(t *testing.T) {
+		var h1 *wiring.Harness
+		client1 := &re04ScreenedLoopbackClient{
+			loopbackURL: srv.URL,
+			policy:      claudePolicy,
+			registryFn: func() *llm.Registry {
+				if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
+					return nil
+				}
+				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
+
+		askMode := api.SessionModeAsk
+		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		testutil.FailErr(t, "create ask session", err)
+		sessID = sess.ID
+
+		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 30*time.Second)
+		defer cancel()
+		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect module.go before restart.")
+		testutil.FailErr(t, "submit pre-restart prompt", err)
+
+		settled := false
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			msgs, lErr := h1.Store.Transcript.GetMessages(ctx, sessID)
+			testutil.FailErr(t, "get pre-restart transcript", lErr)
+			for _, m := range msgs {
+				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "Pre-restart inspection found RestartAnchor") {
+					settled = true
+				}
+			}
+			if settled {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !settled {
+			t.Fatal("pre-restart boot did not settle before shutdown")
+		}
+	})
+
+	// Boot 2: reopen the same SQLite store on a brand-new ServeApp while the
+	// resident provider cache simulator remains warm.
+	var h2 *wiring.Harness
+	client2 := &re04ScreenedLoopbackClient{
+		loopbackURL: srv.URL,
+		policy:      claudePolicy,
+		registryFn: func() *llm.Registry {
+			if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
+				return nil
+			}
+			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
+	}
+	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
+
+	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 30*time.Second)
+	defer cancel()
+
+	reopened, err := h2.Store.Sessions.Get(ctx, sessID)
+	testutil.FailErr(t, "reopen session from store", err)
+	if reopened.ID != sessID {
+		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
+	}
+
+	_, err = h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after service restart and confirm RestartAnchor.")
+	testutil.FailErr(t, "submit post-restart prompt", err)
+
+	postSettled := false
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		msgs, lErr := h2.Store.Transcript.GetMessages(ctx, sessID)
+		testutil.FailErr(t, "get post-restart transcript", lErr)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "Post-restart continuation confirmed RestartAnchor") {
+				postSettled = true
+			}
+		}
+		if postSettled {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !postSettled {
+		t.Fatal("post-restart continuation did not settle")
+	}
+
+	mu.Lock()
+	observed := append([]ObservedWireAttempt(nil), attempts...)
+	readsAfterRestart := postRestartReads
+	mu.Unlock()
+
+	if readsAfterRestart == 0 {
+		t.Fatal("expected resident provider cache hit on post-restart coordinator turn")
+	}
+
+	restartManifest := AllowanceManifest{
+		WorkloadID:   "re04_host_restart",
+		WindowCellID: smokeCell.WindowCellID,
+		SendInventory: []ProducerOccurrenceAllowance{{
+			Kind:                  modelcall.ProducerCoordinator,
+			Purpose:               "turn",
+			ExpectedAttempts:      3,
+			ExpectedSends:         3,
+			MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+			BudgetSource:          "allowances.yaml",
+		}},
+	}
+	rep := ReconcileObservedAttempts(restartManifest, observed, ReconcileOptions{
+		AllowedRoutes:      smokeCell.AllowedRoutes,
+		EnforceExactCounts: true,
+	})
+	if len(rep.Violations) > 0 {
+		t.Fatalf("host restart reconciliation failed: %v", rep.Violations)
 	}
 }
