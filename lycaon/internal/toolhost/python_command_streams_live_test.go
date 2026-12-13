@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -122,6 +123,7 @@ func TestLiveMarkdownItStdinEOFAndLargeFileStreams(t *testing.T) {
 			},
 		})
 		fix.Runtime.PortablePython = runner
+		fix.Configure = func(tc *tools.ToolContext) { tc.Identity.Agent = "implement" }
 
 		raw, err := fix.Call(t, t.Context(), "printf 'abcd\\n' | markdown-it | wc -c")
 		testutil.FailErr(t, "markdown-it stdin pipeline", err)
@@ -149,6 +151,7 @@ func TestLiveMarkdownItStdinEOFAndLargeFileStreams(t *testing.T) {
 			},
 		})
 		fix.Runtime.PortablePython = runner
+		fix.Configure = func(tc *tools.ToolContext) { tc.Identity.Agent = "implement" }
 		largeContent := strings.Repeat("a", 80000) + "\n"
 		testutil.FailErr(t, "write large.md", os.WriteFile(filepath.Join(fix.Dir, "large.md"), []byte(largeContent), 0o600))
 
@@ -167,6 +170,7 @@ func TestLiveMarkdownItStdinEOFAndLargeFileStreams(t *testing.T) {
 	t.Run("markdown-it options and missing file error preserved", func(t *testing.T) {
 		fix := programtest.New(t, programtest.Options{})
 		fix.Runtime.PortablePython = runner
+		fix.Configure = func(tc *tools.ToolContext) { tc.Identity.Agent = "implement" }
 
 		raw, err := fix.Call(t, t.Context(), "markdown-it -v")
 		testutil.FailErr(t, "markdown-it -v", err)
@@ -402,20 +406,20 @@ func TestLivePythonCommandStreamsParityAndEdgeCases(t *testing.T) {
 		}))
 		defer srv.Close()
 
+		authority := pyhttpfixture.Authority(t, srv)
 		runner.mu.Lock()
-		runner.http.ReviewLoopback = func(_ context.Context, tc tools.ToolContext, _ map[string]any, _ uint16) (tools.ToolContext, error) {
-			return tc, nil
-		}
+		runner.http = authority
 		runner.mu.Unlock()
 
 		tc, _ := liveToolContext(t.TempDir(), t.TempDir(), "sess-http", "call-http")
+		tc.Local.LoopbackConnectPorts = authority.Tool.Local.LoopbackConnectPorts
 		var outBuf bytes.Buffer
 		resp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
 			CommandName:      "python3",
 			ProgramID:        "prog-http",
 			StageExecutionID: "stage-http",
 			Mode:             pythonruntime.ModeCode,
-			Code:             fmt.Sprintf("import requests\nr = requests.post(%q, data=b'x', timeout=5)\nprint(r.text)\n", srv.URL),
+			Code:             fmt.Sprintf("import requests\ntry:\n  r = requests.post(%q, data=b'x', timeout=5)\n  print(r.text)\nexcept Exception as e:\n  print(type(e).__name__)\n", srv.URL),
 			Stdout:           &outBuf,
 			Stderr:           io.Discard,
 			ToolCtx:          tc,

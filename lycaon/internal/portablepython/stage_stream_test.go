@@ -215,12 +215,12 @@ func TestStageStreamSecretsScreenedInPreviewAndRetainedStore(t *testing.T) {
 		t.Fatalf("expected truncated+redacted+retained preview, got truncated=%v redacted=%d artifact=%q",
 			resp.StdoutTruncated, resp.RedactedCount, resp.RetainedStdoutArtifactID)
 	}
-	retainedBytes, err := retained.Get(context.Background(), scope, resp.RetainedStdoutArtifactID)
+	retainedArtifact, err := retained.Get(context.Background(), scope, resp.RetainedStdoutArtifactID)
 	if err != nil {
 		t.Fatalf("read retained artifact: %v", err)
 	}
-	if strings.Contains(string(retainedBytes), secret) {
-		t.Fatalf("retained artifact leaked secret: %q", string(retainedBytes))
+	if strings.Contains(string(retainedArtifact.Data), secret) {
+		t.Fatalf("retained artifact leaked secret: %q", string(retainedArtifact.Data))
 	}
 }
 
