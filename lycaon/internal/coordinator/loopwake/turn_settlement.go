@@ -446,15 +446,19 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 		// Observed worker generation already advanced since eligibility was computed.
 		workerEligible = false
 	}
-	ordinaryEligible := workerEligible &&
+	otherwiseEligible := workerEligible &&
 		!facts.CloseoutBlocked &&
 		!facts.SideReply &&
 		!facts.HasLiveDependency &&
 		!facts.OpenRequiredProgress &&
 		!facts.ProgressReadUnknown &&
-		(facts.OrdinarySettled == nil || *facts.OrdinarySettled) &&
-		!l.Nudges.HasPendingLoopWakes(sessionID)
+		(facts.OrdinarySettled == nil || *facts.OrdinarySettled)
+	hasPendingLoopWakes := l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID)
+	ordinaryEligible := otherwiseEligible && !hasPendingLoopWakes
 
+	if otherwiseEligible && hasPendingLoopWakes {
+		return UserTurnSettleOnQuiescence
+	}
 	if facts.Origin == TurnOriginHost && ordinaryEligible {
 		return l.installIdleAfterHostSleep(ctx, sessionID, facts, elig, hasGen)
 	}
@@ -463,6 +467,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	}
 	if l.Nudges != nil {
 		l.Nudges.resetSettlementContinuations(sessionID)
+		l.Nudges.resetReadRetryAttempts(sessionID)
 	}
 	return UserTurnSettled
 }
@@ -577,6 +582,7 @@ func (l *Waits) installIdleAfterHostSleep(
 	}
 	if l.Nudges != nil {
 		l.Nudges.resetSettlementContinuations(sessionID)
+		l.Nudges.resetReadRetryAttempts(sessionID)
 	}
 	return UserTurnSettled
 }
