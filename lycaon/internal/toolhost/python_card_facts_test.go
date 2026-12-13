@@ -124,7 +124,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 
 	t.Run("refused before Python ran states no card facts", func(t *testing.T) {
 		t.Parallel()
-		runner := &portablePythonRunner{}
+		runner := &PortablePythonRunner{}
 		out := &tools.ToolInvocationOut{}
 		var tc tools.ToolContext
 		tc.Effects.Out = out

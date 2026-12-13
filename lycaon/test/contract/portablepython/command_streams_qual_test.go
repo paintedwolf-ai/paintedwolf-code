@@ -137,7 +137,7 @@ func (b qualByteCounterWriter) Write(p []byte) (int, error) {
 func TestNativeQual_CommandPythonStreams(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 	boundary := newCommandStreamsBoundary(t)
-	runner := toolhost.NewCommandPythonBridge(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
 
 	t.Run("markdown-it upstream pipe EOF produces exact 12 bytes HTML without fuel loop", func(t *testing.T) {
 		var received atomic.Int64
@@ -260,26 +260,25 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		testutil.FailErr(t, "unmarshal direct response", json.Unmarshal([]byte(directRaw), &directResp))
 
 		cmdTC, cmdOut := commandStreamsToolContext(dir, scratch, "fixture", "sess-parity", "call-command")
-		paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, cmdTC, "")
-		testutil.FailErr(t, "new program paths", err)
-		py3Op := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python3"}, runner, nil)
-		prep, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "helper.py"}, {Value: "a"}, {Value: "--b"}},
-			Invocation: toolcontract.OperationInvocation{
-				Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-parity", ExecutionID: "stage-parity"},
-			},
-		})
-		testutil.FailErr(t, "prepare command python3", err)
 		var cmdCaptured bytes.Buffer
-		res, err := prep.Invoke(t.Context(), cmdTC, commandprogram.Streams{
-			Input:  commandprogram.NullInput(),
-			Output: &cmdCaptured,
-			Error:  io.Discard,
+		cmdResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python3",
+			ProgramID:        "prog-parity",
+			StageExecutionID: "stage-parity",
+			Mode:             pythonruntime.ModeScript,
+			Script:           filepath.Join(dir, "helper.py"),
+			Args:             []string{"a", "--b"},
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            commandprogram.NullInput(),
+			Stdout:           &cmdCaptured,
+			Stderr:           io.Discard,
+			ToolCtx:          cmdTC,
 		})
 		testutil.FailErr(t, "invoke command python3", err)
-		if res.Status != 0 || !res.Complete {
-			t.Fatalf("unexpected command python3 result: %+v", res)
+		if cmdResp.ExitCode != 0 || !cmdResp.StageStdoutDelivered {
+			t.Fatalf("unexpected command python3 result: %+v", cmdResp)
 		}
 		if cmdCaptured.String() != directResp.Stdout {
 			t.Fatalf("command guest stdout %q != direct guest stdout %q", cmdCaptured.String(), directResp.Stdout)
@@ -310,19 +309,21 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 			}
 		}
 
-		scratchPrep, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: filepath.Join(scratch, "scratch_helper.py")}, {Value: "x"}, {Value: "y"}},
-			Invocation: toolcontract.OperationInvocation{
-				Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-parity", ExecutionID: "stage-scratch"},
-			},
-		})
-		testutil.FailErr(t, "prepare scratch script", err)
 		var scratchOut bytes.Buffer
-		_, err = scratchPrep.Invoke(t.Context(), cmdTC, commandprogram.Streams{
-			Input:  commandprogram.NullInput(),
-			Output: &scratchOut,
-			Error:  io.Discard,
+		_, err = runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python3",
+			ProgramID:        "prog-parity",
+			StageExecutionID: "stage-scratch",
+			Mode:             pythonruntime.ModeScript,
+			Script:           filepath.Join(scratch, "scratch_helper.py"),
+			Args:             []string{"x", "y"},
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            commandprogram.NullInput(),
+			Stdout:           &scratchOut,
+			Stderr:           io.Discard,
+			ToolCtx:          cmdTC,
 		})
 		testutil.FailErr(t, "invoke scratch script", err)
 		if scratchOut.String() != "scratch:x,y\n" {
@@ -334,39 +335,41 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		dir := t.TempDir()
 		scratch := t.TempDir()
 		tc, _ := commandStreamsToolContext(dir, scratch, "fixture", "sess-streams", "call-streams")
-		paths, err := projectpaths.NewProgramPaths(t.Context(), boundary, tc, "")
-		testutil.FailErr(t, "new program paths", err)
-		py3Op := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python3"}, runner, nil)
-		pyOp := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python"}, runner, nil)
 
 		var largeBytes int64
-		prepLarge, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `import sys; [sys.stdout.buffer.write(b"x"*4096) for _ in range(100)]`}},
-			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-large"}},
-		})
-		testutil.FailErr(t, "prepare large producer", err)
-		resLarge, err := prepLarge.Invoke(t.Context(), tc, commandprogram.Streams{
-			Input:  commandprogram.NullInput(),
-			Output: qualByteCounterWriter{n: &largeBytes},
-			Error:  io.Discard,
+		resLarge, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python3",
+			ProgramID:        "p1",
+			StageExecutionID: "s-large",
+			Mode:             pythonruntime.ModeCode,
+			Code:             `import sys; [sys.stdout.buffer.write(b"x"*4096) for _ in range(100)]`,
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            commandprogram.NullInput(),
+			Stdout:           qualByteCounterWriter{n: &largeBytes},
+			Stderr:           io.Discard,
+			ToolCtx:          tc,
 		})
 		testutil.FailErr(t, "invoke large producer", err)
-		if resLarge.Status != 0 || largeBytes != 409600 {
-			t.Fatalf("large producer status=%d bytes=%d, want status=0 bytes=409600", resLarge.Status, largeBytes)
+		if resLarge.ExitCode != 0 || largeBytes != 409600 {
+			t.Fatalf("large producer status=%d bytes=%d, want status=0 bytes=409600", resLarge.ExitCode, largeBytes)
 		}
 
 		var binBuf bytes.Buffer
-		prepBin, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `import sys; sys.stdout.buffer.write(b"\x00\xff\xfe\xe2\x9c\x93\x00\x80")`}},
-			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-bin"}},
-		})
-		testutil.FailErr(t, "prepare binary producer", err)
-		_, err = prepBin.Invoke(t.Context(), tc, commandprogram.Streams{
-			Input:  commandprogram.NullInput(),
-			Output: &binBuf,
-			Error:  io.Discard,
+		_, err = runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python3",
+			ProgramID:        "p1",
+			StageExecutionID: "s-bin",
+			Mode:             pythonruntime.ModeCode,
+			Code:             `import sys; sys.stdout.buffer.write(b"\x00\xff\xfe\xe2\x9c\x93\x00\x80")`,
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            commandprogram.NullInput(),
+			Stdout:           &binBuf,
+			Stderr:           io.Discard,
+			ToolCtx:          tc,
 		})
 		testutil.FailErr(t, "invoke binary producer", err)
 		wantBin := []byte{0x00, 0xff, 0xfe, 0xe2, 0x9c, 0x93, 0x00, 0x80}
@@ -375,21 +378,24 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		}
 
 		pr, pw := io.Pipe()
-		prepHead, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `for i in range(5000): print(f"row-{i}", flush=True)`}},
-			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-head"}},
-		})
-		testutil.FailErr(t, "prepare head producer", err)
-		doneCh := make(chan error, 1)
+		doneCh := make(chan command.PythonExecutionResponse, 1)
 		go func() {
 			defer pw.Close()
-			_, invokeErr := prepHead.Invoke(t.Context(), tc, commandprogram.Streams{
-				Input:  commandprogram.NullInput(),
-				Output: pw,
-				Error:  io.Discard,
+			respHead, _ := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+				InitiatingTool:   "command",
+				CommandName:      "python3",
+				ProgramID:        "p1",
+				StageExecutionID: "s-head",
+				Mode:             pythonruntime.ModeCode,
+				Code:             `for i in range(5000): print(f"row-{i}", flush=True)`,
+				RootPath:         dir,
+				RootID:           "root-1",
+				Stdin:            commandprogram.NullInput(),
+				Stdout:           pw,
+				Stderr:           io.Discard,
+				ToolCtx:          tc,
 			})
-			doneCh <- invokeErr
+			doneCh <- respHead
 		}()
 		line, readErr := bufio.NewReader(pr).ReadString('\n')
 		testutil.FailErr(t, "read first line", readErr)
@@ -397,21 +403,23 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		if line != "row-0\n" {
 			t.Fatalf("first line = %q, want %q", line, "row-0\n")
 		}
-		if invokeErr := <-doneCh; !errors.Is(invokeErr, commandprogram.ErrConsumerClosed) {
-			t.Fatalf("expected ErrConsumerClosed on early close, got %v", invokeErr)
+		if respHead := <-doneCh; !errors.Is(respHead.StageStdoutErr, commandprogram.ErrConsumerClosed) {
+			t.Fatalf("expected ErrConsumerClosed on early close, got %+v", respHead.StageStdoutErr)
 		}
 
 		var heredocOut bytes.Buffer
-		prepHeredoc, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python3",
-			Argv:        commandprogram.Fields{{Value: "python3"}},
-			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-heredoc"}},
-		})
-		testutil.FailErr(t, "prepare heredoc", err)
-		_, err = prepHeredoc.Invoke(t.Context(), tc, commandprogram.Streams{
-			Input:  io.NopCloser(strings.NewReader("print('heredoc-ok')\n")),
-			Output: &heredocOut,
-			Error:  io.Discard,
+		_, err = runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python3",
+			ProgramID:        "p1",
+			StageExecutionID: "s-heredoc",
+			Mode:             pythonruntime.ModeStdin,
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            io.NopCloser(strings.NewReader("print('heredoc-ok')\n")),
+			Stdout:           &heredocOut,
+			Stderr:           io.Discard,
+			ToolCtx:          tc,
 		})
 		testutil.FailErr(t, "invoke heredoc", err)
 		if heredocOut.String() != "heredoc-ok\n" {
@@ -419,16 +427,19 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		}
 
 		var pipeOut bytes.Buffer
-		prepPipe, err := pyOp.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
-			OperationID: "python",
-			Argv:        commandprogram.Fields{{Value: "python"}, {Value: "-c"}, {Value: `import sys; print(sys.stdin.read().upper())`}},
-			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-pipe"}},
-		})
-		testutil.FailErr(t, "prepare data pipe -c", err)
-		_, err = prepPipe.Invoke(t.Context(), tc, commandprogram.Streams{
-			Input:  io.NopCloser(strings.NewReader("abc")),
-			Output: &pipeOut,
-			Error:  io.Discard,
+		_, err = runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			InitiatingTool:   "command",
+			CommandName:      "python",
+			ProgramID:        "p1",
+			StageExecutionID: "s-pipe",
+			Mode:             pythonruntime.ModeCode,
+			Code:             `import sys; print(sys.stdin.read().upper())`,
+			RootPath:         dir,
+			RootID:           "root-1",
+			Stdin:            io.NopCloser(strings.NewReader("abc")),
+			Stdout:           &pipeOut,
+			Stderr:           io.Discard,
+			ToolCtx:          tc,
 		})
 		testutil.FailErr(t, "invoke data pipe -c", err)
 		if pipeOut.String() != "ABC\n" {
@@ -455,7 +466,7 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		defer srv.Close()
 
 		authority := pyhttpfixture.Authority(t, srv)
-		httpRunner := toolhost.NewCommandPythonBridge(svc, boundary, new(toolexecution.Secrets), authority)
+		httpRunner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), authority)
 
 		dir := t.TempDir()
 		tc, _ := commandStreamsToolContext(dir, t.TempDir(), toolprofiles.DefaultToolProfileID, "sess-http", "call-http")
