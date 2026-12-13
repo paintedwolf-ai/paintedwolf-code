@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -505,14 +506,26 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	if len(proj1) != 5 {
 		t.Fatalf("expected 5 initial projected rows, got %d", len(proj1))
 	}
+	prior1, ok := svc.continuity.priorSnapshot(sess.ID)
+	if !ok || prior1.LastRetainedOrd != 5 {
+		t.Fatalf("expected initial prior through ord 5, got ok=%v prior=%+v", ok, prior1)
+	}
 	appendAndReload(t, st, sess.ID, api.Message{ID: "a3", Role: api.MessageRoleAssistant, Content: "pure appended follow-up"})
 	proj2, err := svc.Project(ctx, sess)
 	testutil.FailErr(t, "pure append project", err)
-	if len(proj2) != 6 {
-		t.Fatalf("expected 6 projected rows after pure append, got %d", len(proj2))
+	if len(proj2) != 6 || proj2[5].ID != "a3" {
+		t.Fatalf("expected 6 projected rows ending in a3 after pure append, got %+v", proj2)
 	}
-	if dec, ok := svc.continuity.lastDecision(sess.ID); !ok || dec.State != HistoryContinuityPureAppend || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != "a3" {
-		t.Fatalf("expected PureAppend decision with 1 new row a3, got ok=%v dec=%+v", ok, dec)
+	for i := range proj1 {
+		if proj2[i].ID != proj1[i].ID || proj2[i].Content != proj1[i].Content {
+			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
+		}
+	}
+	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
+		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
+	}
+	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
+		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
 	}
 
 	// Now race concurrent Service.Project calls against concurrent edits, appends, and compaction publications.
@@ -784,14 +797,13 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		if !evalOld.regressed {
 			t.Fatalf("expected older snapshot to be flagged regressed, got %+v", evalOld)
 		}
-		if svc.continuity.commit(sess.ID, evalOld) {
-			t.Fatal("commit must reject regressed snapshot")
+		svc.continuity.commit(sess.ID, evalOld)
+		if priorAfterOld, ok := svc.continuity.priorSnapshot(sess.ID); !ok || priorAfterOld.TranscriptSeq != priorNewest.TranscriptSeq {
+			t.Fatalf("commit must reject regressed snapshot: prior changed from %d to %+v", priorNewest.TranscriptSeq, priorAfterOld)
 		}
 
 		// Interleaved reader 2: evaluated mid BEFORE newest committed, tries to commit AFTER.
-		if svc.continuity.commit(sess.ID, evalMidInFlight) {
-			t.Fatal("commit must reject stale in-flight snapshot after newer revision committed")
-		}
+		svc.continuity.commit(sess.ID, evalMidInFlight)
 
 		priorAfter, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
@@ -1574,4 +1586,502 @@ func TestLeadingExchangePairCompletenessAndLivePendingCall(t *testing.T) {
 			t.Fatalf("expected live pending exchange preserved through serialization (call=%v resA=%v)", sawCall, sawResA)
 		}
 	})
+}
+
+type fallbackCompactionOnly struct {
+	Compaction
+}
+
+func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
+	ctx := t.Context()
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
+
+	for _, mode := range []string{"snapshot", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, st := newCompactionManager(t, tightCfg)
+			if mode == "fallback" {
+				// Hide HistorySnapshotReader so projection runs loadBoundedCanonicalPromptHistory.
+				svc.compactionStore = fallbackCompactionOnly{Compaction: st.Compaction}
+			}
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			block := strings.Repeat("detail ", 35)
+			seed := make([]api.Message, 0, 30)
+			seed = append(seed, api.Message{
+				ID:      "opener-intent",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "primary user intent at ord 1",
+			})
+			for i := 2; i <= 30; i++ {
+				seed = append(seed, api.Message{
+					ID:      fmt.Sprintf("obs-%d", i),
+					Role:    api.MessageRoleAssistant,
+					Content: fmt.Sprintf("observation %d %s", i, block),
+				})
+			}
+			appendAndReload(t, st, sess.ID, seed...)
+
+			checkOrder := func(rows []api.Message, label string) int64 {
+				t.Helper()
+				if len(rows) < 3 {
+					t.Fatalf("%s: expected opener, notice, and tail, got %d rows", label, len(rows))
+				}
+				if rows[0].ID != "opener-intent" || rows[0].Ord != 1 {
+					t.Fatalf("%s: expected opener-intent at index 0, got %+v", label, rows[0])
+				}
+				if rows[1].ID != historyCoverageNoticeID {
+					t.Fatalf("%s: expected %s at index 1 after opener, got %+v", label, historyCoverageNoticeID, rows[1])
+				}
+				firstTailOrd := rows[2].Ord
+				from, through, ok := parseOmissionSignal(rows[1].HostSignalID)
+				if !ok || from != 2 || through != firstTailOrd-1 {
+					t.Fatalf("%s: omission signal (%q) = (%d..%d, ok=%v), want 2..%d (excluding retained ord 1)",
+						label, rows[1].HostSignalID, from, through, ok, firstTailOrd-1)
+				}
+				// Verify no retained row in rows overlaps the reported omission interval.
+				for _, r := range rows {
+					if r.Ord >= from && r.Ord <= through {
+						t.Fatalf("%s: reported omission [%d..%d] overlaps retained row ord=%d (%s)",
+							label, from, through, r.Ord, r.ID)
+					}
+				}
+				return firstTailOrd
+			}
+
+			proj1, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "initial project", err)
+			firstTail1 := checkOrder(proj1, "initial")
+
+			// Verify FitRequest reconciliation preserves the exact non-overlapping interval.
+			reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj1...)
+			reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			fitted1, err := svc.FitRequest(ctx, sess, proj1, modelcall.CompletionRequest{
+				Model:      "claude-sonnet",
+				Messages:   reqMsgs,
+				Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "notice-order-1"},
+			}, nil, nil)
+			testutil.FailErr(t, "fit request", err)
+			checkOrder(fitted1.Messages[1:], "fitted")
+
+			// Warm append must never flip opener-intent and host-history-coverage.
+			testutil.FailErr(t, "warm append", st.Transcript.AppendMessages(ctx, sess.ID,
+				api.Message{ID: "obs-31", Role: api.MessageRoleAssistant, Content: "warm follow-up"},
+			))
+			proj2, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "post-append project", err)
+			firstTail2 := checkOrder(proj2, "post-append")
+			if firstTail2 < firstTail1 {
+				t.Fatalf("tail start regressed from %d to %d", firstTail1, firstTail2)
+			}
+		})
+	}
+
+	t.Run("disjoint omission gaps around retained opener and surviving older intent", func(t *testing.T) {
+		svc, _ := newCompactionManager(t, tightCfg)
+		sess := &api.Session{ID: "disjoint-intent-sess"}
+		retained := []api.Message{
+			{ID: "opener-1", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "opener"},
+			{ID: "intent-5", Ord: 5, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "older surviving intent"},
+			{ID: "tail-20", Ord: 20, Role: api.MessageRoleAssistant, Content: "tail start"},
+			{ID: "tail-21", Ord: 21, Role: api.MessageRoleAssistant, Content: "tail end"},
+		}
+		notices, err := tailOmissionNotices(ctx, svc.recallAvailable, sess, 0, 20, retained)
+		testutil.FailErr(t, "build disjoint tail omission notices", err)
+		if len(notices) != 2 {
+			t.Fatalf("expected 2 disjoint omission notices ([2..4] and [6..19]), got %d", len(notices))
+		}
+		assembled := insertHistoryCoverageNotices(retained, notices, 20)
+		// Expected stable order: [ord 1, notice(2..4), ord 5, notice(6..19), ord 20, ord 21].
+		if len(assembled) != 6 ||
+			assembled[0].ID != "opener-1" ||
+			!messageview.IsHistoryCoverageNoticeID(assembled[1].ID) ||
+			assembled[2].ID != "intent-5" ||
+			!messageview.IsHistoryCoverageNoticeID(assembled[3].ID) ||
+			assembled[1].ID == assembled[3].ID ||
+			assembled[4].ID != "tail-20" ||
+			assembled[5].ID != "tail-21" {
+			t.Fatalf("unexpected assembled order or colliding notice IDs: %+v", assembled)
+		}
+		f1, t1, ok1 := parseOmissionSignal(assembled[1].HostSignalID)
+		f2, t2, ok2 := parseOmissionSignal(assembled[3].HostSignalID)
+		if !ok1 || f1 != 2 || t1 != 4 || !ok2 || f2 != 6 || t2 != 19 {
+			t.Fatalf("expected disjoint signals [2..4] and [6..19], got (%d..%d, %v) and (%d..%d, %v)",
+				f1, t1, ok1, f2, t2, ok2)
+		}
+
+		// Reconcile through restoreRequestOmissions (request_intent.go) and verify both
+		// disjoint notices remain exact, distinct, and strictly exclude retained ord 1 and 5.
+		reconciled, err := restoreRequestOmissions(ctx, nil, assembled, assembled, true)
+		testutil.FailErr(t, "reconcile disjoint notices", err)
+		if len(reconciled) != 6 ||
+			reconciled[0].ID != "opener-1" ||
+			reconciled[1].ID != assembled[1].ID ||
+			reconciled[2].ID != "intent-5" ||
+			reconciled[3].ID != assembled[3].ID ||
+			reconciled[4].ID != "tail-20" {
+			t.Fatalf("unexpected reconciled order: %+v", reconciled)
+		}
+		rf1, rt1, rok1 := parseOmissionSignal(reconciled[1].HostSignalID)
+		rf2, rt2, rok2 := parseOmissionSignal(reconciled[3].HostSignalID)
+		if !rok1 || rf1 != 2 || rt1 != 4 || !rok2 || rf2 != 6 || rt2 != 19 {
+			t.Fatalf("reconciled signals drifted: (%d..%d, %v) and (%d..%d, %v)",
+				rf1, rt1, rok1, rf2, rt2, rok2)
+		}
+
+		// Verify FitRequest + BreakLedger provenance has distinct SourceIDs for both notices.
+		reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, reconciled...)
+		reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+		fitted, err := svc.FitRequest(ctx, sess, reconciled, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "multi-notice-1"},
+		}, nil, nil)
+		testutil.FailErr(t, "fit multi-notice request", err)
+		seenSourceIDs := make(map[string]bool, len(fitted.Provenance.Sources))
+		noticeSources := 0
+		for _, src := range fitted.Provenance.Sources {
+			if seenSourceIDs[src.SourceID] {
+				t.Fatalf("duplicate SourceID %q in fitted provenance", src.SourceID)
+			}
+			seenSourceIDs[src.SourceID] = true
+			if src.RowKind == "omission_notice" {
+				noticeSources++
+			}
+		}
+		if noticeSources != 2 {
+			t.Fatalf("expected 2 distinct omission_notice provenance entries, got %d", noticeSources)
+		}
+		policy := providerprofile.PromptCachePolicy{
+			Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+			ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+		}
+		t0 := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+		ledger := providerwire.NewPromptCacheLedger()
+		obs := ledger.Observe(
+			observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"},
+			fitted, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400},
+			t0, t0.Add(time.Second), false,
+		)
+		testutil.FailErr(t, "validate multi-notice break ledger", providerwire.ValidateBreakLedger(obs))
+	})
+}
+
+func TestOmittedIntervalsInRangeLargeSparseOrdinals(t *testing.T) {
+	retained := []api.Message{
+		{ID: "r1", Ord: 1},
+		{ID: "r-mid", Ord: 500_000_000},
+		{ID: "r-dup", Ord: 500_000_000},
+	}
+	got := omittedIntervalsInRange(0, 1_000_000_000, retained)
+	if len(got) != 2 ||
+		got[0].From != 2 || got[0].Through != 499_999_999 ||
+		got[1].From != 500_000_001 || got[1].Through != 999_999_999 {
+		t.Fatalf("unexpected sparse intervals: %+v", got)
+	}
+}
+
+func TestTruncatedViewPathsExcludeRetainedEvidenceAndPreserveOrder(t *testing.T) {
+	ctx := t.Context()
+	tightCfg := compaction.DefaultCompactionConfig()
+	tightCfg.ModelContextWindow = 16384
+	tightCfg.HardCeilingTokens = 800
+	tightCfg.TargetTokens = 600
+
+	for _, mode := range []string{"snapshot", "fallback"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, st := newCompactionManager(t, tightCfg)
+			if mode == "fallback" {
+				svc.compactionStore = fallbackCompactionOnly{Compaction: st.Compaction}
+			}
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			block := strings.Repeat("evidence ", 30)
+			seed := make([]api.Message, 0, 35)
+			// ord 1..5 covered by compaction view.
+			for i := 1; i <= 5; i++ {
+				role := api.MessageRoleAssistant
+				if i == 1 {
+					role = api.MessageRoleUser
+				}
+				seed = append(seed, api.Message{ID: fmt.Sprintf("cov-%d", i), Role: role, Content: fmt.Sprintf("covered %d", i)})
+			}
+			// ord 6..9 omitted gap 1; ord 10 is the active user turn opener retained outside tail.
+			for i := 6; i <= 9; i++ {
+				seed = append(seed, api.Message{ID: fmt.Sprintf("gap1-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("gap1 %d %s", i, block)})
+			}
+			seed = append(seed, api.Message{
+				ID:      "active-intent-10",
+				Role:    api.MessageRoleUser,
+				Origin:  api.MessageOriginUser,
+				Content: "active user intent at ord 10",
+			})
+			for i := 11; i <= 35; i++ {
+				seed = append(seed, api.Message{ID: fmt.Sprintf("post-%d", i), Role: api.MessageRoleAssistant, Content: fmt.Sprintf("post %d %s", i, block)})
+			}
+			all := appendAndReload(t, st, sess.ID, seed...)
+
+			testutil.FailErr(t, "put compaction view covering 1..5", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+				Generation:        1,
+				CoveredThroughOrd: all[4].Ord,
+				CoveredThroughID:  all[4].ID,
+				SourceSeq:         all[len(all)-1].Seq,
+				Messages: []api.Message{{
+					ID:           "sum-1-5",
+					Role:         api.MessageRoleAssistant,
+					Content:      "Summary of 1..5",
+					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "Summary of 1..5"}},
+				}},
+			}))
+			sess, err = st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "reload session", err)
+
+			proj, err := svc.Project(ctx, sess)
+			testutil.FailErr(t, "project truncated view", err)
+
+			// Verify both disjoint gaps [6..9] and [11..firstTailOrd-1] are represented
+			// with distinct notice IDs and NEVER overlap retained active-intent-10 (ord 10).
+			var sawGap1, sawGap2, sawIntent10 bool
+			seenIDs := make(map[string]bool, len(proj))
+			for _, m := range proj {
+				if m.ID != "" && seenIDs[m.ID] {
+					t.Fatalf("duplicate message ID %q in projected view", m.ID)
+				}
+				seenIDs[m.ID] = true
+				if m.ID == "active-intent-10" && m.Ord == 10 {
+					sawIntent10 = true
+				}
+				if messageview.IsHistoryCoverageNoticeID(m.ID) {
+					from, through, ok := parseOmissionSignal(m.HostSignalID)
+					if !ok {
+						t.Fatalf("coverage notice missing valid signal: %+v", m)
+					}
+					if from <= 10 && through >= 10 {
+						t.Fatalf("omission notice [%d..%d] overlaps retained active-intent-10", from, through)
+					}
+					if from == 6 && through == 9 {
+						sawGap1 = true
+					}
+					if from == 11 && through > 11 {
+						sawGap2 = true
+					}
+				}
+			}
+			if !sawIntent10 || !sawGap1 || !sawGap2 {
+				t.Fatalf("expected active-intent-10 (%v) and disjoint gaps [6..9] (%v) and [11..*] (%v) in %+v",
+					sawIntent10, sawGap1, sawGap2, proj)
+			}
+
+			// Verify FitRequest preserves distinct provenance SourceIDs without collision.
+			reqMsgs := append([]api.Message{{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding}}, proj...)
+			reqMsgs[len(reqMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			fitted, err := svc.FitRequest(ctx, sess, proj, modelcall.CompletionRequest{
+				Model:      "claude-sonnet",
+				Messages:   reqMsgs,
+				Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "view-gaps-" + mode},
+			}, nil, nil)
+			testutil.FailErr(t, "fit truncated view request", err)
+			seenProv := make(map[string]bool, len(fitted.Provenance.Sources))
+			for _, src := range fitted.Provenance.Sources {
+				if seenProv[src.SourceID] {
+					t.Fatalf("duplicate provenance SourceID %q on %s path", src.SourceID, mode)
+				}
+				seenProv[src.SourceID] = true
+			}
+		})
+	}
+}
+
+func TestOrdinaryRowsWithNoticeIDsAreNeverTreatedAsHostCoverageNotices(t *testing.T) {
+	ctx := t.Context()
+	spoofUser := api.Message{
+		ID:      messageview.HistoryCoverageNoticeID,
+		Ord:     1,
+		Role:    api.MessageRoleUser,
+		Origin:  api.MessageOriginUser,
+		Content: "ordinary user message whose ID matches base notice",
+	}
+	spoofTool := api.Message{
+		ID:      "host-history-coverage:2:3",
+		Ord:     2,
+		Role:    api.MessageRoleTool,
+		Origin:  api.MessageOriginTool,
+		Content: "ordinary tool output whose ID matches suffixed notice",
+	}
+	if messageview.IsHistoryCoverageNotice(spoofUser) || messageview.IsHistoryCoverageNotice(spoofTool) {
+		t.Fatalf("user/tool rows must never satisfy IsHistoryCoverageNotice")
+	}
+
+	rows := []api.Message{spoofUser, spoofTool}
+	reconciled, err := restoreRequestOmissions(ctx, nil, rows, rows, true)
+	testutil.FailErr(t, "restoreRequestOmissions on spoofed IDs", err)
+	if len(reconciled) != 2 ||
+		reconciled[0].Role != api.MessageRoleUser || reconciled[0].Content != spoofUser.Content ||
+		reconciled[1].Role != api.MessageRoleTool || reconciled[1].Content != spoofTool.Content {
+		t.Fatalf("restoreRequestOmissions replaced ordinary user/tool rows: %+v", reconciled)
+	}
+}
+
+func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 8192
+	cfg.HardCeilingTokens = 1200
+	cfg.TargetTokens = 900
+
+	runCase := func(t *testing.T, idA, idB string) ([]int64, []modelcall.HistoryOmissionInterval) {
+		t.Helper()
+		svc, st := newCompactionManager(t, cfg)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		block := strings.Repeat("observation ", 40)
+		rows := make([]api.Message, 0, 26)
+		rows = append(rows, api.Message{
+			ID:      "opener",
+			Ord:     1,
+			Role:    api.MessageRoleUser,
+			Origin:  api.MessageOriginUser,
+			Content: "keep this opener",
+		})
+		for i := 2; i <= 23; i++ {
+			rows = append(rows, api.Message{
+				ID:      fmt.Sprintf("earlier-%d", i),
+				Ord:     int64(i),
+				Role:    api.MessageRoleAssistant,
+				Content: fmt.Sprintf("earlier %d %s", i, block),
+			})
+		}
+		// Place canonical rows with notice-like IDs in the surviving tail,
+		// including a host system row with Ord > 0 and an assistant row.
+		rows = append(rows,
+			api.Message{
+				ID:      idA,
+				Ord:     24,
+				Role:    api.MessageRoleSystem,
+				Origin:  api.MessageOriginHost,
+				Content: "canonical host row at ord 24",
+			},
+			api.Message{
+				ID:      idB,
+				Ord:     25,
+				Role:    api.MessageRoleAssistant,
+				Content: "canonical assistant row at ord 25",
+			},
+		)
+
+		frame := api.Message{
+			ID:                    "standing-sys",
+			Role:                  api.MessageRoleSystem,
+			Content:               "Standing frame.",
+			PromptCacheBreakpoint: api.PromptCacheTierStanding,
+		}
+		reqMsgs := append([]api.Message{frame}, rows...)
+		fitted, err := svc.FitRequest(ctx, sess, rows, modelcall.CompletionRequest{
+			Model:      "claude-sonnet",
+			Messages:   reqMsgs,
+			Provenance: &modelcall.PromptProvenance{AgentID: "coordinator", DispatchSeq: 1, AttemptID: "refit-" + idA},
+		}, fixedBudgets{window: cfg.ModelContextWindow}, nil)
+		testutil.FailErr(t, "forced refit", err)
+
+		var keptOrds []int64
+		var notices []modelcall.HistoryOmissionInterval
+		for _, m := range fitted.Messages {
+			if m.Ord > 0 {
+				keptOrds = append(keptOrds, m.Ord)
+			}
+			if messageview.IsHistoryCoverageNotice(m) {
+				from, through, ok := parseOmissionSignal(m.HostSignalID)
+				if !ok {
+					t.Fatalf("coverage notice missing valid signal: %+v", m)
+				}
+				notices = append(notices, modelcall.HistoryOmissionInterval{From: from, Through: through})
+			}
+		}
+		return keptOrds, notices
+	}
+
+	spoofOrds, spoofNotices := runCase(t, messageview.HistoryCoverageNoticeID, "host-history-coverage:2:3")
+	ctrlOrds, ctrlNotices := runCase(t, "ordinary-host-24", "ordinary-asst-25")
+
+	if len(spoofNotices) == 0 {
+		t.Fatal("expected forced refit to emit at least one omission notice")
+	}
+	if !slices.Equal(spoofOrds, ctrlOrds) {
+		t.Fatalf("retained ordinals diverged: spoof=%v control=%v", spoofOrds, ctrlOrds)
+	}
+	if !slices.Equal(spoofNotices, ctrlNotices) {
+		t.Fatalf("omission intervals diverged: spoof=%+v control=%+v", spoofNotices, ctrlNotices)
+	}
+	if !slices.Contains(spoofOrds, 24) || !slices.Contains(spoofOrds, 25) {
+		t.Fatalf("canonical rows 24 and 25 with notice-like IDs were dropped: %v", spoofOrds)
+	}
+}
+
+// ValidateHistoryContinuity is a test-only helper exercising Decision 002 with
+// an explicit compaction repository check (production uses single-transaction
+// ValidateHistoryContinuityFromSnapshot).
+func ValidateHistoryContinuity(
+	ctx context.Context,
+	compactionStore store.CompactionRepository,
+	sessionID string,
+	prior *PriorHistorySnapshot,
+	currentView *store.CompactionView,
+	canonical []api.Message,
+	renderingAuthority string,
+	now time.Time,
+	maxValidationLag time.Duration,
+) (HistoryContinuityDecision, error) {
+	if dec, stop := checkContinuityBounds(prior, maxCanonicalSeq(currentView, canonical), now, maxValidationLag); stop {
+		return dec, nil
+	}
+	if prior.RenderingAuthority != renderingAuthority {
+		return renderingAuthorityChangedDecision(prior), nil
+	}
+	viewCurrent := currentView != nil
+	if prior.CoveredThroughOrd > 0 {
+		if compactionStore == nil {
+			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
+		}
+		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
+		if err != nil {
+			return HistoryContinuityDecision{}, err
+		}
+		viewCurrent = cur
+	}
+	snap := store.HistorySnapshot{
+		TranscriptSeq: maxCanonicalSeq(currentView, canonical),
+		View:          currentView,
+		ViewCurrent:   viewCurrent,
+		Canonical:     canonical,
+	}
+	return validateContinuitySnapshotCore(prior, snap)
+}
+
+func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 {
+	var seq int64
+	if view != nil && view.SourceSeq > seq {
+		seq = view.SourceSeq
+	}
+	for _, m := range canonical {
+		if m.Seq > seq {
+			seq = m.Seq
+		}
+	}
+	return seq
+}
+
+func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, ok := c.sessions.Load(sessionID)
+	if !ok {
+		return PriorHistorySnapshot{}, false
+	}
+	return st.prior, true
 }

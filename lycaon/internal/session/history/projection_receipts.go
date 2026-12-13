@@ -196,15 +196,14 @@ func buildCutoffReceipts(
 			})
 		}
 		for _, row := range fitted {
-			if row.ID == historyCoverageNoticeID {
+			if messageview.IsHistoryCoverageNotice(row) {
 				receipts = append(receipts, modelcall.PromptChangeReceipt{
 					Kind:     modelcall.ReceiptOmissionInterval,
 					Tier:     modelcall.PromptSourceTierHistory,
-					SourceID: "history:" + historyCoverageNoticeID,
+					SourceID: "history:" + row.ID,
 					Reason:   cur.change,
 					Revision: rev,
 				})
-				break
 			}
 		}
 	}
@@ -389,7 +388,7 @@ func fittedRowKind(tier modelcall.PromptSourceTier, msg api.Message) string {
 	if messageview.IsCompactionSummary(msg.ContentParts) {
 		return "compaction_summary"
 	}
-	if msg.ID == historyCoverageNoticeID {
+	if messageview.IsHistoryCoverageNotice(msg) {
 		return "omission_notice"
 	}
 	if kind := strings.TrimSpace(string(msg.Kind)); kind != "" {

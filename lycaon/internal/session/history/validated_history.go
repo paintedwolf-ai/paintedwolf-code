@@ -1,7 +1,6 @@
 package history
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -173,45 +172,6 @@ func SnapshotFromHistorySnapshot(
 		snap.BoundaryID = hs.BoundaryRow.ID
 	}
 	return snap, nil
-}
-
-// ValidateHistoryContinuity evaluates Decision 002 using an explicit compaction
-// repository check when coverage is present. Storage errors propagate directly.
-func ValidateHistoryContinuity(
-	ctx context.Context,
-	compactionStore store.CompactionRepository,
-	sessionID string,
-	prior *PriorHistorySnapshot,
-	currentView *store.CompactionView,
-	canonical []api.Message,
-	renderingAuthority string,
-	now time.Time,
-	maxValidationLag time.Duration,
-) (HistoryContinuityDecision, error) {
-	if dec, stop := checkContinuityBounds(prior, maxCanonicalSeq(currentView, canonical), now, maxValidationLag); stop {
-		return dec, nil
-	}
-	if prior.RenderingAuthority != renderingAuthority {
-		return renderingAuthorityChangedDecision(prior), nil
-	}
-	viewCurrent := currentView != nil
-	if prior.CoveredThroughOrd > 0 {
-		if compactionStore == nil {
-			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
-		}
-		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
-		if err != nil {
-			return HistoryContinuityDecision{}, err
-		}
-		viewCurrent = cur
-	}
-	snap := store.HistorySnapshot{
-		TranscriptSeq: maxCanonicalSeq(currentView, canonical),
-		View:          currentView,
-		ViewCurrent:   viewCurrent,
-		Canonical:     canonical,
-	}
-	return validateContinuitySnapshotCore(prior, snap)
 }
 
 // ValidateHistoryContinuityFromSnapshot evaluates Decision 002 against one
@@ -560,17 +520,4 @@ func detectRetainedMutations(prior *PriorHistorySnapshot, byOrd map[int64]api.Me
 		}
 	}
 	return changedOrds, evictedOrds, nil
-}
-
-func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 {
-	var seq int64
-	if view != nil && view.SourceSeq > seq {
-		seq = view.SourceSeq
-	}
-	for _, m := range canonical {
-		if m.Seq > seq {
-			seq = m.Seq
-		}
-	}
-	return seq
 }
