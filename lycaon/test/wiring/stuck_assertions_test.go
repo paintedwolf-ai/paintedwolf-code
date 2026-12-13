@@ -140,4 +140,20 @@ func TestInspectSessionForwardProgressDistinguishesProducersFromStrandedStates(t
 			t.Fatalf("running producer did not report forward progress: %+v", st)
 		}
 	})
+
+	t.Run("nil worker queue does not dereference typed-nil ledger", func(t *testing.T) {
+		h := BuildForTest(t, WithoutCoordinatorLoop())
+		ctx := h.OwnerCtx(t, t.Context())
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, h.ProjectDir(t, "nil-queue"))
+		testutil.FailErr(t, "create session", err)
+		origQueue := h.Workers.Queue
+		h.Workers.Queue = nil
+		t.Cleanup(func() { h.Workers.Queue = origQueue })
+
+		st, err := inspectSessionForwardProgress(ctx, h, sess.ID)
+		testutil.FailErr(t, "inspectSessionForwardProgress nil queue", err)
+		if st.inFlightWorkers != 0 {
+			t.Fatalf("nil queue reported inFlightWorkers=%d, want 0", st.inFlightWorkers)
+		}
+	})
 }
