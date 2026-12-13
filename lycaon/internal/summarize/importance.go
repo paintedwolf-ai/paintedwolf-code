@@ -2,6 +2,7 @@ package summarize
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/textrank"
 )
@@ -19,6 +20,26 @@ type SubtreeImportance map[string]ChildImportance
 
 func importanceScore(c ChildImportance) int {
 	return c.DocLinks + c.FanIn
+}
+
+func childContaining(parent *SubtreeNode, targetPath string) *SubtreeNode {
+	if parent == nil || targetPath == "" {
+		return nil
+	}
+	targetPath = strings.TrimSuffix(targetPath, "/")
+	for _, c := range parent.Children {
+		if c == nil {
+			continue
+		}
+		p := strings.TrimSuffix(c.Path, "/")
+		if p == "" {
+			continue
+		}
+		if targetPath == p || strings.HasPrefix(targetPath, p+"/") {
+			return c
+		}
+	}
+	return nil
 }
 
 // RepresentativeFilePath returns one source file path under n (first file leaf).

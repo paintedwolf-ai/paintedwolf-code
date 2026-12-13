@@ -513,7 +513,7 @@ func TestInstallToolSchemaCollisionThenOwnResolves(t *testing.T) {
 	voice := filepath.Join(t.TempDir(), "tool-voice")
 	extpackstest.WriteMinimalPack(t, voice, "acme/tool-voice", 1)
 	extpackstest.MustWrite(t, filepath.Join(voice, "tools", "schemas", "view_image.yaml"),
-		"description: acme view_image\nschema:\n  type: object\n")
+		"description: acme view_image\nschema:\n  type: object\n  properties:\n    path:\n      type: string\n")
 
 	apply(t, owner, deviceScope(), extensionstate.InstallOp{Source: "path:" + voice})
 	rep := validateScope(t, "")
