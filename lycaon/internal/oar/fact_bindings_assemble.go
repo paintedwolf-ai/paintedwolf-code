@@ -71,6 +71,30 @@ func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts
 	return set, nil
 }
 
+// Environment returns the resolved oarcore.Environment this binding set was validated against.
+func (s *BindingSet) Environment() *oarcore.Environment {
+	if s == nil {
+		return nil
+	}
+	return s.env
+}
+
+// Anchors returns the sorted declared anchors of this binding set's environment.
+func (s *BindingSet) Anchors() []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.sortedAnchors)
+}
+
+// FactBindings returns a copy of the registered bindings for a declared scalar fact name.
+func (s *BindingSet) FactBindings(name string) []BindingRegistration {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.facts[name])
+}
+
 // FunctionBindings returns a copy of the registered bindings for a declared function name.
 func (s *BindingSet) FunctionBindings(name string) []BindingRegistration {
 	if s == nil {

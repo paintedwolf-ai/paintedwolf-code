@@ -1246,16 +1246,19 @@ tasks:
       - go run ./cmd/codegen-tool-command-equivalence --root . --check
 
   codegen:guidance-registry:
-    desc: Regenerate schemas/guidance_registry.json from stock pack policy/ dirs (never rewrites hint YAML)
+    desc: Regenerate schemas/guidance_registry.json, typed fact bindings, and docs/generated/host-facts.md from stock pack catalogs (never rewrites hint YAML)
     dir: '{{.GO_DIR}}'
     generates:
       - ../schemas/guidance_registry.json
       - internal/prompts/reader_facts.generated.go
+      - internal/workflow/review/facts.generated.go
+      - internal/oar/review_bindings.generated.go
+      - ../docs/generated/host-facts.md
     cmds:
       - go run ./cmd/codegen-guidance-registry --root .
 
   codegen:guidance-registry:check:
-    desc: Fail if guidance_registry.json is stale vs stock pack policy/
+    desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./cmd/codegen-guidance-registry --root . --check

@@ -4,7 +4,7 @@ Prompt assembly turns durable session facts and current host state into the boun
 
 **See also:** [Architecture](architecture.md#facts-projections-and-caches) · [Agent prompt templates](agent-prompt-template.md) · [Session](session.md#continuous-context-budgets) · [Grounding](grounding.md) · [Cost](cost.md#compaction-independence) · [Security](security.md#untrusted-content-inbound)
 
-**Machine truth:** `lycaon/internal/coordinator/assembly` · `lycaon/internal/session/promptassembly` · `lycaon/internal/llm/compaction` · `lycaon/internal/tokenest` · `compaction_views` in `lycaon/internal/db/schema.sql` · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml)
+**Machine truth:** `lycaon/internal/coordinator/assembly` · `lycaon/internal/session/promptassembly` · `lycaon/internal/llm/compaction` · `lycaon/internal/tokenest` · `compaction_views` in `lycaon/internal/db/schema.sql` · [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml) · [`docs/generated/host-facts.md`](generated/host-facts.md) (generated)
 
 ## Facts, projections and caches
 

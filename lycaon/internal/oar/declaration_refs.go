@@ -23,6 +23,7 @@ import (
 // the declaration, registration, projection, or publication side of the
 // pipeline. A name appearing there is not consumption.
 var declarationPlumbing = map[string]bool{
+	"docs/generated/host-facts.md":                                            true,
 	"lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml": true,
 	"lycaon/internal/oar/catalogue.go":                                        true,
 	"lycaon/internal/oar/occurrence_facts.go":                                 true,
