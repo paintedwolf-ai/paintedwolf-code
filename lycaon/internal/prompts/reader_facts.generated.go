@@ -224,6 +224,8 @@ var reservedReaderFactPrefixes = []string{
 // Typed scalar keys generated from platform/host/reader-facts.yaml.
 var (
 	ReaderFactAgentTools                     = ReaderScalarKey[[]map[string]any]{Name: "agent_tools", Type: "[]map[string]any"}
+	ReaderFactBundledPythonAvailable         = ReaderScalarKey[bool]{Name: "bundled_python_available", Type: "bool"}
+	ReaderFactBundledPythonPublicImports     = ReaderScalarKey[[]string]{Name: "bundled_python_public_imports", Type: "[]string"}
 	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
 	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
 	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}

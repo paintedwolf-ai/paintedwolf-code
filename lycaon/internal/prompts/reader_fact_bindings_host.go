@@ -132,6 +132,8 @@ func profileAndRunnerReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactProfileCommandExternalExec, buildSrc("command.externalExec"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileCommandNetworkEgress, buildSrc("command.networkEgress"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileHasCodeRewrite, buildSrc("code_rewrite or code-rewrite reachable"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderScalarBinding(ReaderFactBundledPythonAvailable, buildSrc("command offered && HostFacts.PythonServices.Runtime"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderScalarBinding(ReaderFactBundledPythonPublicImports, buildSrc("HostFacts.PythonServices.PublicImports when bundled Python available"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceExplicitZeroDistinct, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactPythonResolvesSecrets, buildSrc("PythonSession.RequestAuthority.ResolvesSecrets"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileHasManagedSecrets, buildSrc("all nativeSecretTools offered"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactProfileHasPageControls, buildSrc("hasToolFamily page"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),

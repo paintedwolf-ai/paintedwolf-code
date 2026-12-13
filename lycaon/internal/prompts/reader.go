@@ -171,7 +171,20 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 // CommandPythonOffer returns the resolved, request-captured typed Reader view
 // for rendering the provider-facing command tool description.
 func (r Reader) CommandPythonOffer() toolcontract.CommandPythonOfferView {
-	return toolcontract.CommandPythonOfferView{}
+	avail, ok := ReaderFactBundledPythonAvailable.Read(r.facts)
+	if !ok || !avail {
+		return toolcontract.CommandPythonOfferView{}
+	}
+	var imports []string
+	if raw, ok := ReaderFactBundledPythonPublicImports.Read(r.facts); ok && raw != nil {
+		imports = slices.Clone(raw)
+	}
+	resolvesSecrets, _ := ReaderFactPythonResolvesSecrets.Read(r.facts)
+	return toolcontract.CommandPythonOfferView{
+		BundledAvailable: true,
+		ResolvesSecrets:  resolvesSecrets,
+		PublicImports:    imports,
+	}
 }
 
 // Restricted derives the Reader of a request that offers only names from r's

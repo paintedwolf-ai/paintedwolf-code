@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func testReaderVocab(t *testing.T) ReaderFactVocabulary {
@@ -495,6 +496,120 @@ func TestReaderWithVisionAndReloadSkillSnapshotIsolation(t *testing.T) {
 	}
 	if active, ok := ReaderFamilyAgentHasSkill.ReadMember(v2Vars, customSkillNorm); !ok || !active {
 		t.Fatalf("v2 reader agent_has_skill_%s = (%v, %v), want (true, true)", customSkillNorm, active, ok)
+	}
+}
+
+func TestBundledPythonTypedReaderBindingsCaptureReloadAndAbsence(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	bindings, err := HostReaderBindings(eff)
+	if err != nil {
+		t.Fatalf("HostReaderBindings: %v", err)
+	}
+	availRegs := bindings.ScalarBindings(ReaderFactBundledPythonAvailable.Name)
+	if len(availRegs) != 1 || !availRegs[0].Applicability.AllRoles || availRegs[0].Absence != ReaderAbsenceZeroDefault {
+		t.Fatalf("unexpected bundled_python_available bindings: %+v", availRegs)
+	}
+	importRegs := bindings.ScalarBindings(ReaderFactBundledPythonPublicImports.Name)
+	if len(importRegs) != 1 || !importRegs[0].Applicability.AllRoles || importRegs[0].Absence != ReaderAbsenceExplicitZeroDistinct {
+		t.Fatalf("unexpected bundled_python_public_imports bindings: %+v", importRegs)
+	}
+
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(eff)
+
+	v2 := *eff
+	v2.Revision = eff.Revision + "-bundled-python-reload-v2"
+	v2.Loaded = maps.Clone(eff.Loaded)
+
+	for _, profileID := range []string{CoordinatorProfileID, "implement"} {
+		t.Run(profileID, func(t *testing.T) {
+			rPopulated, err := NewReader(HostFacts{
+				Catalog:   eff,
+				Profiles:  profiles,
+				Schemas:   schemas,
+				RootCount: 1,
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-v1",
+					PublicImports: []string{"fpdf", "google.protobuf", "pypdf"},
+				},
+			}, TurnProjection{ProfileID: profileID, Declared: true})
+			if err != nil {
+				t.Fatalf("NewReader(populated): %v", err)
+			}
+
+			rReloaded, err := NewReader(HostFacts{
+				Catalog:   &v2,
+				Profiles:  profiles,
+				Schemas:   schemas,
+				RootCount: 1,
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-v2",
+					PublicImports: []string{"openpyxl", "yaml"},
+				},
+			}, TurnProjection{ProfileID: profileID, Declared: true})
+			if err != nil {
+				t.Fatalf("NewReader(reloaded): %v", err)
+			}
+
+			rEmpty, err := NewReader(HostFacts{
+				Catalog:   eff,
+				Profiles:  profiles,
+				Schemas:   schemas,
+				RootCount: 1,
+				PythonServices: toolcontract.PythonServices{
+					Runtime:       true,
+					ImageID:       "img-empty",
+					PublicImports: []string{},
+				},
+			}, TurnProjection{ProfileID: profileID, Declared: true})
+			if err != nil {
+				t.Fatalf("NewReader(empty): %v", err)
+			}
+
+			rAbsent, err := NewReader(HostFacts{
+				Catalog:        eff,
+				Profiles:       profiles,
+				Schemas:        schemas,
+				RootCount:      1,
+				PythonServices: toolcontract.PythonServices{Runtime: false},
+			}, TurnProjection{ProfileID: profileID, Declared: true})
+			if err != nil {
+				t.Fatalf("NewReader(absent): %v", err)
+			}
+
+			offerPop := rPopulated.CommandPythonOffer()
+			if !offerPop.BundledAvailable || strings.Join(offerPop.PublicImports, ",") != "fpdf,google.protobuf,pypdf" {
+				t.Fatalf("populated offer = %+v", offerPop)
+			}
+			// Mutating caller slice must not mutate captured Reader facts.
+			offerPop.PublicImports[0] = "mutated"
+			if got := strings.Join(rPopulated.CommandPythonOffer().PublicImports, ","); got != "fpdf,google.protobuf,pypdf" {
+				t.Fatalf("captured offer mutated to %q", got)
+			}
+
+			offerReloaded := rReloaded.CommandPythonOffer()
+			if !offerReloaded.BundledAvailable || strings.Join(offerReloaded.PublicImports, ",") != "openpyxl,yaml" {
+				t.Fatalf("reloaded offer = %+v", offerReloaded)
+			}
+
+			offerEmpty := rEmpty.CommandPythonOffer()
+			if !offerEmpty.BundledAvailable || offerEmpty.PublicImports == nil || len(offerEmpty.PublicImports) != 0 {
+				t.Fatalf("empty offer must preserve non-nil empty slice, got %+v", offerEmpty)
+			}
+
+			offerAbsent := rAbsent.CommandPythonOffer()
+			if offerAbsent.BundledAvailable || offerAbsent.PublicImports != nil {
+				t.Fatalf("absent offer must be unavailable with nil imports, got %+v", offerAbsent)
+			}
+		})
 	}
 }
 
