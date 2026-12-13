@@ -324,6 +324,9 @@ func (m *Service) executePromptRun(
 }
 
 func (m *Service) recordPromptOutcome(ctx context.Context, sessionID string, result *promptloop.PromptRunResult) *promptresult.Result {
+	if result.Eligibility != nil {
+		m.Settlement.NoteEligibility(sessionID, result.Eligibility)
+	}
 	if result.IsCloseoutBlocked() {
 		m.Settlement.NoteCloseoutBlocked(sessionID, result.CloseoutBlocked)
 		if m.Guidance != nil {
@@ -336,5 +339,6 @@ func (m *Service) recordPromptOutcome(ctx context.Context, sessionID string, res
 		Outcome:         result.Outcome,
 		CloseoutBlocked: result.CloseoutBlocked,
 		OutputTruncated: result.OutputTruncated,
+		Eligibility:     result.Eligibility,
 	}
 }

@@ -3,8 +3,8 @@ id: PROGRESS_OPEN_BEFORE_CLOSEOUT
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.batch_ready_ignoring_progress, paintedwolf.next_steps, paintedwolf.progress_has_one_open_item, paintedwolf.progress_open_items, paintedwolf.synthesis_delay_count, paintedwolf.workers_idle]
-when: paintedwolf.workers_idle && paintedwolf.progress_open_items > 0 && paintedwolf.batch_ready_ignoring_progress && paintedwolf.synthesis_delay_count < 2
+requires_facts: [paintedwolf.next_steps, paintedwolf.progress_has_one_open_item, paintedwolf.progress_open_items, paintedwolf.workers_idle]
+when: paintedwolf.workers_idle && paintedwolf.progress_open_items > 0
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator

@@ -79,8 +79,6 @@ type WorkflowFacts struct {
 	BatchClosed                  bool
 	SynthesisWrapupToolForbidden bool
 	ReviewLoopActive             bool
-	BatchReadyIgnoringProgress   bool
-	SynthesisDelayCount          int64
 	ReviewVerdictGateOpen        bool
 	VerdictDelayCount            int64
 	CloseoutGatesOpen            bool
