@@ -206,7 +206,7 @@ func publishTypedSessionRoleFact(gc *GuardContext, decl *EngineDeclaration, out 
 	if err != nil {
 		return fmt.Errorf("oar session role binding: %w", err)
 	}
-	if err := PublishScalar(srcPub, SessionRoleFactKey, gc.SessionRoleObservation.role); err != nil {
+	if err := PublishFact(srcPub, SessionRoleFactKey, gc.SessionRoleObservation.role); err != nil {
 		return fmt.Errorf("oar session role binding: %w", err)
 	}
 	for name, val := range pub.Project() {
