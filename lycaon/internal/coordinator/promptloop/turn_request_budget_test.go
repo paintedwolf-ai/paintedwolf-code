@@ -97,7 +97,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 							if countContent(messages, advisoryText) == 1 {
 								policySawAdvisory++
 							}
-							return func(final []api.Message) func(tools.ToolOutput) *guidance.Refusal {
+							return func([]api.Message) tools.AgentPolicyCheck {
 								return nil
 							}, nil
 						},
@@ -213,7 +213,7 @@ func TestBuildTurnRequestBoundsOptionalToolsWithoutMutatingDurableState(t *testi
 			fitCalls, feedbackTakes, anchorCalls = 0, 0, 0
 			loop.Closeout.Deps.EvaluateContentAnchor = func(_ context.Context, _ *api.Session, _ string, _ oar.ContentObservation, _ string, _ map[string]any) (*guidance.Refusal, bool) {
 				anchorCalls++
-				return &guidance.Refusal{Code: "BLOCKED", Reason: "blocked"}, true
+				return &guidance.Refusal{Body: "blocked"}, true
 			}
 			if _, err := loop.Model.buildTurnRequest(t.Context(), sess, sess.ID, history, prompts.CoordinatorProfileID, 0, 20, false, &promptLoopTurnState{}); err == nil {
 				t.Fatal("expected refusal from EvaluateContentAnchor")
