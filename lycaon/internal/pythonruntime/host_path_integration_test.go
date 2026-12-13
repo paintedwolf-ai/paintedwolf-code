@@ -129,7 +129,7 @@ try:
     os.open("../sibling/data.txt", os.O_RDONLY)
     raise AssertionError("parent traversal should have failed")
 except OSError as e:
-    assert e.errno in (errno.EPERM, errno.EACCES, errno.ENOENT), e
+    assert e.errno == errno.EPERM, f"got errno {e.errno}, want EPERM ({errno.EPERM})"
 # Normalized absolute path to sibling succeeds.
 norm_sib = os.path.normpath(os.path.join(os.environ["PROJ"], "../sibling/data.txt"))
 assert open(norm_sib).read() == "sib-data"

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -148,6 +149,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					DocumentID:      target.DocumentID,
 					BackingIdentity: backingID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -172,6 +174,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
 					BackingIdentity: backingID,
 					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -201,14 +204,32 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Absent:           draft.Absent,
 			}
 			var mode fs.FileMode = 0o644
+			var dev, ino uint64
+			var atime, mtime time.Time
 			if lstatErr == nil {
 				mode = linfo.Mode()
+				mtime = linfo.ModTime().UTC()
+				if at, okAt := fseffect.AccessTime(linfo); okAt {
+					atime = at.UTC()
+				} else {
+					atime = mtime
+				}
+				if d, i, hasID := fspath.StatDevIno(linfo); hasID {
+					dev, ino = d, i
+					rev.BackingIdentity = strconv.FormatUint(d, 10) + ":" + strconv.FormatUint(i, 10)
+				}
+				rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
+				rev.HasModTime = true
 			}
 			return DocumentSnapshot{
-				Target:   resolved,
-				Revision: rev,
-				Bytes:    append([]byte(nil), draft.Bytes...),
-				Mode:     mode,
+				Target:     resolved,
+				Revision:   rev,
+				Bytes:      append([]byte(nil), draft.Bytes...),
+				Mode:       mode,
+				AccessTime: atime,
+				ModTime:    mtime,
+				Dev:        dev,
+				Inode:      ino,
 			}, pythonruntime.ErrnoSuccess
 		}
 	}
@@ -258,6 +279,7 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			DiskSHA256:       sha,
 			BackingIdentity:  backingID,
 			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
+			HasModTime:       true,
 		},
 	}, pythonruntime.ErrnoSuccess
 }

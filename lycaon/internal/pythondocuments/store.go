@@ -50,6 +50,7 @@ type DocumentRevision struct {
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
 	BackingIdentity  string `json:"backing_identity,omitempty"`
 	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
+	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
 	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
 }

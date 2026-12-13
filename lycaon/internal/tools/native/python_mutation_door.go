@@ -107,7 +107,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
 	d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
-	backingID, modNano := observeBackingMeta(target.Abs)
+	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
@@ -116,6 +116,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 			DiskSHA256:       res.SHA256,
 			BackingIdentity:  backingID,
 			ModTimeUnixNano:  modNano,
+			HasModTime:       hasMod,
 		},
 		BytesWritten: res.Bytes,
 	}, nil
@@ -436,7 +437,7 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
-	backingID, modNano := observeBackingMeta(target.Abs)
+	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
 	revStr := "meta:" + strconv.FormatInt(modNano, 10)
 	if req.BaseRevision.DiskSHA256 != "" {
 		revStr = "disk:" + req.BaseRevision.DiskSHA256 + "@mtime:" + strconv.FormatInt(modNano, 10)
@@ -450,22 +451,23 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 			DiskSHA256:       req.BaseRevision.DiskSHA256,
 			BackingIdentity:  backingID,
 			ModTimeUnixNano:  modNano,
+			HasModTime:       hasMod,
 			UnsavedDraft:     req.BaseRevision.UnsavedDraft,
 		},
 		BytesWritten: 0,
 	}, nil
 }
 
-func observeBackingMeta(abs string) (string, int64) {
+func observeBackingMeta(abs string) (string, int64, bool) {
 	info, err := os.Lstat(abs)
 	if err != nil {
-		return "", 0
+		return "", 0, false
 	}
 	backingID := ""
 	if dev, ino, ok := fspath.StatDevIno(info); ok {
 		backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
 	}
-	return backingID, info.ModTime().UnixNano()
+	return backingID, info.ModTime().UnixNano(), true
 }
 
 func (d *PythonMutationDoor) checkHeldMetadataRevision(
@@ -474,7 +476,7 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 	target pythonruntime.CanonicalTarget,
 	base pythondocuments.DocumentRevision,
 ) *pythonruntime.RevisionConflict {
-	info, err := current.Stat()
+	info, err := current.Lstat()
 	if err != nil {
 		if os.IsNotExist(err) {
 			return &pythonruntime.RevisionConflict{
@@ -497,18 +499,24 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 		}
 	}
 	if base.BackingIdentity != "" {
-		if dev, ino, ok := fspath.StatDevIno(info); ok {
-			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
-			if actualID != base.BackingIdentity {
-				return &pythonruntime.RevisionConflict{
-					Target:           target,
-					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
-					ActualRevision:   "id=" + actualID,
-				}
+		dev, ino, ok := fspath.StatDevIno(info)
+		if !ok {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+				ActualRevision:   "id=unavailable",
+			}
+		}
+		actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+		if actualID != base.BackingIdentity {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+				ActualRevision:   "id=" + actualID,
 			}
 		}
 	}
-	if base.ModTimeUnixNano != 0 && info.ModTime().UnixNano() != base.ModTimeUnixNano {
+	if base.HasModTime && info.ModTime().UnixNano() != base.ModTimeUnixNano {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity() + "|mtime=" + strconv.FormatInt(base.ModTimeUnixNano, 10),
@@ -520,21 +528,56 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 			return c
 		}
 	}
-	if base.UnsavedDraft && d.tctx.Source.EditorDocuments != nil {
-		if branch, berr := d.tctx.SourceBranch(target.RootID); berr == nil {
-			curRev := ""
-			_ = d.tctx.Source.EditorDocuments.VisitUnsavedDocuments(ctx, d.tctx.Identity.ProjectID, branch, target.RootID, target.RelPath, false, func(st tools.EditorDocumentState) error {
-				if st.RootID == target.RootID && st.Path == target.RelPath {
-					curRev = strconv.FormatInt(st.Revision, 10)
-				}
-				return nil
-			})
-			if base.DocumentRevision != "" && curRev != "" && curRev != base.DocumentRevision {
-				return &pythonruntime.RevisionConflict{
-					Target:           target,
-					ExpectedRevision: base.Identity(),
-					ActualRevision:   "editor-rev=" + curRev,
-				}
+	if base.UnsavedDraft || base.DocumentID != "" {
+		if d.tctx.Source.EditorDocuments == nil {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "editor=unavailable",
+			}
+		}
+		branch, berr := d.tctx.SourceBranch(target.RootID)
+		if berr != nil {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "branch=unavailable",
+			}
+		}
+		var matchedID, matchedRev string
+		visitErr := d.tctx.Source.EditorDocuments.VisitUnsavedDocuments(ctx, d.tctx.Identity.ProjectID, branch, target.RootID, target.RelPath, false, func(st tools.EditorDocumentState) error {
+			if st.RootID == target.RootID && st.Path == target.RelPath {
+				matchedID = st.ID
+				matchedRev = strconv.FormatInt(st.Revision, 10)
+			}
+			return nil
+		})
+		if visitErr != nil {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   fmt.Sprintf("editor-error:%v", visitErr),
+			}
+		}
+		if matchedID == "" {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "editor=absent",
+			}
+		}
+		if base.DocumentID != "" && matchedID != base.DocumentID {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "doc=" + matchedID + "|rev=" + matchedRev,
+			}
+		}
+		if base.DocumentRevision != "" && matchedRev != base.DocumentRevision {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "doc=" + matchedID + "|rev=" + matchedRev,
 			}
 		}
 	}
