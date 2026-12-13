@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -163,12 +164,7 @@ func representativeHostStateCells(t *testing.T, h *hookProducerHarness) []roleCe
 	workerStates, err := hoststate.WorkerStates(t.Context())
 	contractcheck.FailErr(t, "WorkerStates", err)
 
-	postures := []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet,
-	}
+	postures := sessionposture.AllSessionPostures()
 	modes := []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk}
 
 	var cells []roleCell

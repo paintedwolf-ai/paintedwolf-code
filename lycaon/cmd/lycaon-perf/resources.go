@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/descriptors"
 )
 
 type processResourceSample struct {
@@ -57,7 +58,7 @@ func (s *processResourceSampler) capture(ctx context.Context) {
 	rss, rssErr := currentRSSBytes(ctx, s.pid)
 	var fds int
 	var fdErr error
-	if runtime.GOOS != "linux" {
+	if !descriptors.ClassifiedDescriptorCapture {
 		fds, fdErr = currentFDCount(ctx, s.pid)
 	}
 	s.mu.Lock()
@@ -166,17 +167,6 @@ func parseRSSBytes(value string) (int64, error) {
 		return 0, fmt.Errorf("invalid process RSS measurement %q", value)
 	}
 	return kib * 1024, nil
-}
-
-func currentFDCount(ctx context.Context, pid int) (int, error) {
-	if runtime.GOOS != "darwin" {
-		return 0, fmt.Errorf("process descriptor measurement is unsupported on %s", runtime.GOOS)
-	}
-	out, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-Fn").Output() //nolint:gosec // PID belongs to the runner's child.
-	if err != nil {
-		return 0, fmt.Errorf("measure process descriptors: %w", err)
-	}
-	return parseFDCount(string(out))
 }
 
 func parseFDCount(output string) (int, error) {

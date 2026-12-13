@@ -57,6 +57,21 @@ func Move(ctx context.Context, path string) (Receipt, error) {
 
 // MoveTo moves path to dest (system Trash or agent recovery area) and records
 // its destination path and kernel entry identity without reading file contents.
+// NewReceipt builds a v1 trash receipt for the running platform.
+func NewReceipt(path, identity string) Receipt {
+	return Receipt{
+		FormatVersion: 1,
+		Platform:      runtime.GOOS,
+		Path:          path,
+		Identity:      identity,
+	}
+}
+
+// ValidForHost reports whether receipt is a well-formed v1 receipt for the running platform.
+func (r Receipt) ValidForHost() bool {
+	return r.FormatVersion == 1 && r.Platform == runtime.GOOS && filepath.IsAbs(r.Path) && r.Identity != ""
+}
+
 func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error) {
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
 		return Receipt{}, fmt.Errorf("trash requires an absolute path")
@@ -74,10 +89,8 @@ func MoveTo(ctx context.Context, path string, dest Destination) (Receipt, error)
 		}
 		return receipt, moveErr
 	}
-	receipt.FormatVersion = 1
-	receipt.Platform = runtime.GOOS
 	identity, identityErr := fspath.EntryIdentity(receipt.Path)
-	receipt.Identity = identity
+	receipt = NewReceipt(receipt.Path, identity)
 	return receipt, errors.Join(moveErr, identityErr)
 }
 
@@ -102,12 +115,7 @@ func moveToRecoveryArea(path string, dest Destination) (Receipt, error) {
 	moveErr := relocate(dest.source, target, identity)
 	published, publishedErr := fspath.EntryIdentity(targetPath)
 	if publishedErr == nil && published == identity {
-		return Receipt{
-			FormatVersion: 1,
-			Platform:      runtime.GOOS,
-			Path:          targetPath,
-			Identity:      identity,
-		}, moveErr
+		return NewReceipt(targetPath, identity), moveErr
 	}
 	if moveErr == nil {
 		moveErr = publishedErr
@@ -120,7 +128,7 @@ func RestoreWith(ctx context.Context, receipt Receipt, destination fseffect.Loca
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if receipt.FormatVersion != 1 || receipt.Platform != runtime.GOOS || !filepath.IsAbs(receipt.Path) || receipt.Identity == "" {
+	if !receipt.ValidForHost() {
 		return ErrUnavailable
 	}
 	identity, err := fspath.EntryIdentity(receipt.Path)

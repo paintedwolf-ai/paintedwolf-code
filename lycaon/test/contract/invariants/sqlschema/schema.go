@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -171,7 +172,7 @@ var enumColumns = []struct {
 	values        []string
 }{
 	{"people", "role", wirespec.GoEnumValues(api.PersonRoleOwner)},
-	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
+	{"sessions", "posture", wirespec.GoEnumValues(sessionposture.AllSessionPostures()...)},
 	{"sessions", "status", wirespec.GoEnumValues(api.SessionStatusPreparing, api.SessionStatusIdle, api.SessionStatusBusy, api.SessionStatusError)},
 	{"messages", "role", wirespec.GoEnumValues(api.MessageRoleUser, api.MessageRoleAssistant, api.MessageRoleTool, api.MessageRoleSystem)},
 	{"worker_jobs", "status", wirespec.GoEnumValues(api.AllWorkerStatusValues()...)},

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
@@ -178,7 +179,7 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 		}
 	}
 
-	for _, wantPosture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, wantPosture := range sessionposture.AllSessionPostures() {
 		if seenPostures[wantPosture] == 0 {
 			t.Errorf("missing posture %q in coordinator reach sweep", wantPosture)
 		}
@@ -222,7 +223,7 @@ func TestRenderedAskModeCoordinatorPromptsMatchOfferedTools(t *testing.T) {
 	unitCatalog, err := prompts.UnitCatalogForEngine(engine)
 	contractcheck.FailErr(t, "unit catalog", err)
 
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureBuild, api.SessionPostureOrchestrate, api.SessionPostureVet} {
+	for _, posture := range sessionposture.AllSessionPostures() {
 		for _, rootCount := range []int{0, 1, 2} {
 			for _, workflowActive := range []bool{false, true} {
 				if rootCount == 0 && workflowActive {

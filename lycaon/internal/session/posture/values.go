@@ -1,6 +1,7 @@
 package posture
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -16,15 +17,13 @@ func AllSessionPostures() []api.SessionPosture {
 	}
 }
 
-// ValidSessionPosture reports whether s is a known SessionPosture value.
+// Valid reports whether p is a known SessionPosture value.
+func Valid(p api.SessionPosture) bool {
+	return slices.Contains(AllSessionPostures(), p)
+}
+
+// ValidSessionPosture reports whether s is a known SessionPosture value after
+// trimming surrounding whitespace.
 func ValidSessionPosture(s string) bool {
-	switch api.SessionPosture(strings.TrimSpace(s)) {
-	case api.SessionPostureSpec,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-		api.SessionPostureVet:
-		return true
-	default:
-		return false
-	}
+	return Valid(api.SessionPosture(strings.TrimSpace(s)))
 }

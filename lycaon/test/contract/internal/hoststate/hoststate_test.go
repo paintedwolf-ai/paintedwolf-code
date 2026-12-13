@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -31,7 +32,11 @@ func TestHostStateEnumeratesAllPosturesSurfacesAndAgents(t *testing.T) {
 	for _, p := range postures {
 		postureIDs = append(postureIDs, string(p.ID))
 	}
-	wantPostures := []string{"build", "orchestrate", "spec", "vet"}
+	wantPostures := make([]string, 0, len(sessionposture.AllSessionPostures()))
+	for _, p := range sessionposture.AllSessionPostures() {
+		wantPostures = append(wantPostures, string(p))
+	}
+	slices.Sort(wantPostures)
 	if !slices.Equal(postureIDs, wantPostures) {
 		t.Fatalf("Postures = %v, want %v", postureIDs, wantPostures)
 	}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/fatih/semgroup"
@@ -20,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -196,12 +196,12 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 
 func scalibrCapabilities() *plugin.Capabilities {
 	osType := plugin.OSUnknown
-	switch runtime.GOOS {
-	case "linux":
+	switch (hostos.Host{}).CatalogPlatform() {
+	case hostos.CatalogLinux:
 		osType = plugin.OSLinux
-	case "darwin":
+	case hostos.CatalogMacOS:
 		osType = plugin.OSMac
-	case "windows":
+	case hostos.CatalogWindows:
 		osType = plugin.OSWindows
 	}
 	return &plugin.Capabilities{

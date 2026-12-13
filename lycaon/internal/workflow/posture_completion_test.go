@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -49,7 +50,7 @@ func finishPostureJourney(t *testing.T, mgr *RunManager, run *api.WorkflowRun, m
 }
 
 func TestWorkflowTerminalRestoresSessionPosture(t *testing.T) {
-	for _, baseline := range []api.SessionPosture{api.SessionPostureBuild, api.SessionPostureSpec, api.SessionPostureVet} {
+	for _, baseline := range sessionposture.AllSessionPostures() {
 		for _, mode := range []string{"initial", "transition", "advance", "final advance", "failed", "canceled", "interrupted"} {
 			t.Run(string(baseline)+"/"+mode, func(t *testing.T) {
 				mgr, sessions, _, _ := testManager(t)

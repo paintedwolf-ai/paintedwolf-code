@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -53,7 +54,7 @@ func TestCommandProfilesUseActualPostureAndPreserveRetainedPolicy(t *testing.T) 
 	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	input := []sandbox.ToolProfile{{ID: "coordinator", CommandEffects: all, DenyTools: []string{"fixture-denial"}}}
-	for _, posture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+	for _, posture := range sessionposture.AllSessionPostures() {
 		service := New(commandSessionFixture{posture: posture}, nil, nil)
 		service.SetPostureRegistry(registry)
 		output := service.ConstrainCommandProfiles(t.Context(), "session", input)
@@ -115,7 +116,7 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 		return 0
 	}
 
-	for _, parentPosture := range []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureBuild, api.SessionPostureOrchestrate} {
+	for _, parentPosture := range sessionposture.AllSessionPostures() {
 		if got := store.ChildSessionPosture(parentPosture, "implementer"); got != api.SessionPostureBuild {
 			t.Fatalf("implementer child posture under parent %s = %s, want build", parentPosture, got)
 		}
@@ -171,12 +172,7 @@ func TestConstrainCommandProfilesAskModeAndRoundAuthority(t *testing.T) {
 	input := append([]sandbox.ToolProfile(nil), shipped...)
 	input = append(input, sandbox.ToolProfile{ID: "no_command_effects", CommandEffects: 0})
 
-	for _, posture := range []api.SessionPosture{
-		api.SessionPostureSpec,
-		api.SessionPostureVet,
-		api.SessionPostureBuild,
-		api.SessionPostureOrchestrate,
-	} {
+	for _, posture := range sessionposture.AllSessionPostures() {
 		service := New(commandSessionFixture{posture: posture, mode: api.SessionModeAsk}, nil, nil)
 		service.SetPostureRegistry(registry)
 		narrowed := service.ConstrainCommandProfiles(t.Context(), "session", input)

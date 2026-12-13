@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 )
 
@@ -105,5 +106,18 @@ func TestFDMeasurementRequiresNumericDescriptors(t *testing.T) {
 	}
 	if count, err := parseFDCount("p123\nfcwd\nf0\nn/dev/null\nf42\nn/tmp/file\n"); err != nil || count != 2 {
 		t.Fatalf("numeric descriptor count = %d, %v", count, err)
+	}
+}
+
+func TestCurrentFDCountMatchesPlatformSupport(t *testing.T) {
+	count, err := currentFDCount(t.Context(), os.Getpid())
+	if runtime.GOOS == "darwin" {
+		if err != nil || count <= 0 {
+			t.Fatalf("currentFDCount on darwin = %d, %v; want positive count", count, err)
+		}
+		return
+	}
+	if err == nil {
+		t.Fatalf("currentFDCount on %s = %d, nil; want unsupported error", runtime.GOOS, count)
 	}
 }

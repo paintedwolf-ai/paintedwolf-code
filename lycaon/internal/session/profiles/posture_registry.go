@@ -193,7 +193,3 @@ func (r *PostureRegistry) List() []PostureSpec {
 	}
 	return out
 }
-
-// AllSessionPostures is the closed posture enum.
-
-// ValidSessionPosture reports whether s is a known SessionPosture value.

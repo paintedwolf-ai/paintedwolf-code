@@ -3,23 +3,17 @@ package sessionadmin
 import (
 	"testing"
 
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestValidSessionPosture(t *testing.T) {
-	cases := []struct {
-		mode  wire.SessionPosture
-		valid bool
-	}{
-		{wire.SessionPostureSpec, true},
-		{wire.SessionPostureVet, true},
-		{wire.SessionPostureOrchestrate, true},
-		{wire.SessionPostureBuild, true},
-		{wire.SessionPosture("bogus"), false},
-	}
-	for _, tc := range cases {
-		if got := validSessionPosture(tc.mode); got != tc.valid {
-			t.Fatalf("validSessionPosture(%q) = %v, want %v", tc.mode, got, tc.valid)
+	for _, mode := range sessionposture.AllSessionPostures() {
+		if !sessionposture.Valid(mode) {
+			t.Fatalf("sessionposture.Valid(%q) = false, want true", mode)
 		}
+	}
+	if sessionposture.Valid(wire.SessionPosture("bogus")) {
+		t.Fatal(`sessionposture.Valid("bogus") = true, want false`)
 	}
 }
