@@ -40,12 +40,12 @@ func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, mode
 	}
 	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, modelPath)
 	if err != nil {
-		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: policycode.CaptureDownloadDirDenied, Data: map[string]any{
 			"reason": "not_writable", "path": modelPath,
 		}}
 	}
 	if info, statErr := os.Stat(resolved.Abs); statErr != nil || !info.IsDir() {
-		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: policycode.CaptureDownloadDirDenied, Data: map[string]any{
 			"reason": "not_a_directory", "path": modelPath,
 		}}
 	}

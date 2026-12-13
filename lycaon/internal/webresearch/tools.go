@@ -64,11 +64,7 @@ type ToolDeps struct {
 }
 
 const (
-	webSearchDisabledCode               = "WEB_SEARCH_DISABLED"
 	webSearchDisabledObservation        = "search_disabled"
-	webSearchDisabledObservation = "search_disabled"
-	webSearchDuplicateQueryCode         = "WEB_SEARCH_DUPLICATE_QUERY"
-	webSearchProvidersFailedCode        = "WEB_SEARCH_PROVIDERS_FAILED"
 	webSearchProvidersFailedObservation = "web_search_providers_failed"
 
 	webSearchPeriodInvalidObservation = "period_invalid"
@@ -192,7 +188,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 			// The query identifies a search result spanning multiple hosts.
 			tctx.Effects.Out.RetrievedFrom = strings.Join(strings.Fields(query), " ")
 			if result.RepeatSearch {
-				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(webSearchDuplicateQueryCode, map[string]any{"tool": SearchToolName}, nil)
+				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
 			}
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil
