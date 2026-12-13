@@ -2114,14 +2114,6 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 	// real mid-turn local-process wait before OnTurnComplete cancels handoffs.
 	gatePath := filepath.Join(workspaceDir, "gate.txt")
 	testutil.FailErr(t, "mkfifo gate.txt", syscall.Mkfifo(gatePath, 0o600))
-	gateReleased := atomic.Bool{}
-	t.Cleanup(func() {
-		if !gateReleased.Load() {
-			if r, oErr := os.OpenFile(gatePath, os.O_RDONLY|syscall.O_NONBLOCK, 0); oErr == nil {
-				_ = r.Close()
-			}
-		}
-	})
 
 	promptErrCh := make(chan error, 1)
 	go func() {
@@ -2134,12 +2126,43 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		err error
 	}
 	gateOpenCh := make(chan gateOpenResult, 1)
+	writerDone := make(chan struct{})
 	go func() {
+		defer close(writerDone)
 		f, oErr := os.OpenFile(gatePath, os.O_WRONLY, 0)
 		gateOpenCh <- gateOpenResult{f: f, err: oErr}
 	}()
 
 	var gateW *os.File
+	gateClosed := atomic.Bool{}
+	t.Cleanup(func() {
+		// Keep a non-blocking reader open until the writer goroutine exits so
+		// any blocked O_WRONLY opener unblocks deterministically, then drain
+		// gateOpenCh and close any unconsumed writer FD.
+		var dummyR *os.File
+		select {
+		case <-writerDone:
+		default:
+			if r, oErr := os.OpenFile(gatePath, os.O_RDONLY|syscall.O_NONBLOCK, 0); oErr == nil {
+				dummyR = r
+			}
+			<-writerDone
+		}
+		select {
+		case res := <-gateOpenCh:
+			if res.f != nil {
+				_ = res.f.Close()
+			}
+		default:
+		}
+		if gateW != nil && !gateClosed.Swap(true) {
+			_ = gateW.Close()
+		}
+		if dummyR != nil {
+			_ = dummyR.Close()
+		}
+	})
+
 	select {
 	case res := <-gateOpenCh:
 		testutil.FailErr(t, "open gate.txt FIFO writer", res.err)
@@ -2159,15 +2182,18 @@ func runRealGroupedFailureRetryRefreshParity(t *testing.T) {
 		LeaseID:   "pc10-grouped-park-1",
 		Triggers:  []cacherefresh.WaitTriggerKind{cacherefresh.TriggerLocalProcess},
 	}) {
-		_ = gateW.Close()
-		gateReleased.Store(true)
+		if !gateClosed.Swap(true) {
+			_ = gateW.Close()
+		}
 		t.Fatalf("TransferToPark failed for (session=%s agent=%s)", sess.ID, coordAgentID)
 	}
 	clk.Advance(4*time.Minute + 35*time.Second)
 	refreshOut := llmSvc.CacheRefresh.Step(ctx, sess.ID, coordAgentID)
 	_, writeErr := gateW.WriteString("package sample\n\nfunc Anchor() string { return \"ok\" }\n")
-	closeErr := gateW.Close()
-	gateReleased.Store(true)
+	var closeErr error
+	if !gateClosed.Swap(true) {
+		closeErr = gateW.Close()
+	}
 	testutil.FailErr(t, "write gate.txt payload", writeErr)
 	testutil.FailErr(t, "close gate.txt writer", closeErr)
 	if !refreshOut.Attempted || !refreshOut.Succeeded || refreshOut.CallID == "" {
