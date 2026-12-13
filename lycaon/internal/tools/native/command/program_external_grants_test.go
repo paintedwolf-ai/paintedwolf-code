@@ -888,7 +888,7 @@ func TestPythonClusteredShortFlagsRoutingAndArgvPreservation(t *testing.T) {
 	raw, err := f.call(t, t.Context(), `python3 -uc 'print(42)'`)
 	testutil.FailErr(t, "auto -uc bundled", err)
 	out := decodeOutcome(t, raw)
-	if out.Status != 0 || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 0 || len(out.PythonRuntimes) != 1 || out.PythonRuntimes[0].RuntimeKind != "bundled" {
+	if out.Status != 0 || strings.TrimSpace(out.Stdout) != "ok:bundled" || stub.calls.Load() != 1 || countLinesFile(t, pathCount) != 0 {
 		t.Fatalf("auto -uc expected bundled once: stub=%d path=%d out=%+v", stub.calls.Load(), countLinesFile(t, pathCount), out)
 	}
 
