@@ -142,7 +142,21 @@ function compactFact(fact: ActionFact): string {
       return outcome(fact);
     case "steps": return fact.sequence?.length ? count(fact.sequence.length, "actions") : count(fact.count ?? 0, "steps");
     case "changed": return fact.added || fact.removed ? `+${fact.added ?? 0} −${fact.removed ?? 0}` : count(fact.files ?? 0, "files");
-    default: return formatFact(fact);
+    case "source_observation":
+    case "found":
+    case "took":
+    case "stopped_by":
+    case "network":
+    case "worker":
+    case "budget":
+    case "process":
+    case "captured":
+    case "containment":
+    case "loaded_by":
+      return formatFact(fact);
+    default:
+      fact.kind satisfies never;
+      return "";
   }
 }
 

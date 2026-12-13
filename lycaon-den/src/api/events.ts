@@ -302,7 +302,38 @@ function dispatchTopic(
     case "message":
       if (appStore) applyMessageEvent(appStore, envelope.data);
       break;
+    // Subscriber-only topics: delivered through handlers[envelope.topic] above.
+    case "agent_presence":
+    case "artifact":
+    case "attention":
+    case "board":
+    case "briefing":
+    case "cli_open":
+    case "cost":
+    case "editor_document":
+    case "file_briefing":
+    case "findings":
+    case "grounding":
+    case "model_policy":
+    case "oar":
+    case "preflight":
+    case "preview":
+    case "process":
+    case "progress":
+    case "project":
+    case "project_background":
+    case "providers":
+    case "queue":
+    case "settings":
+    case "source_changed":
+    case "source_index":
+    case "source_operation":
+    case "source_view":
+    case "watch.updated":
+    case "watch_run.updated":
+      break;
     default:
+      envelope satisfies never;
       break;
   }
 }
