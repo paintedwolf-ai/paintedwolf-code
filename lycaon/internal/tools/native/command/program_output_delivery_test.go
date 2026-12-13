@@ -10,13 +10,17 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -24,7 +28,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -347,5 +353,110 @@ func TestProgramDeliveryLimitRetainsExecutionOutcome(t *testing.T) {
 	parent.MergeChild(child, tools.MergeProgram)
 	if !parent.CommandStarted || parent.CommandDeliveryReject == nil || parent.CommandDeliveryReject.Data["command_exit_status"] != 7 {
 		t.Fatalf("call lost the program's invocation or delivery facts: %+v", parent.CommandDeliveryReject)
+	}
+}
+
+type partialFailWriter struct {
+	writes atomic.Int32
+	prefix []byte
+	err    error
+}
+
+func (w *partialFailWriter) Write(p []byte) (int, error) {
+	w.writes.Add(1)
+	take := min(len(p), 3)
+	w.prefix = append(w.prefix, p[:take]...)
+	return take, w.err
+}
+
+type stubManagedPythonRunner struct {
+	fn func(context.Context, PythonExecutionRequest) (PythonExecutionResponse, error)
+}
+
+func (s stubManagedPythonRunner) ExecuteCommand(ctx context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error) {
+	return s.fn(ctx, req)
+}
+
+func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
+	dir := t.TempDir()
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-nodbl"
+	tc.Identity.ToolCallID = "call-nodbl"
+	tc.Source.ActiveRootID = "root-1"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "root-1", Label: "repo", Path: dir}}
+	paths, err := projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
+	testutil.FailErr(t, "new program paths", err)
+
+	for _, tcCase := range []struct {
+		name     string
+		onStderr bool
+		stopCode string
+	}{
+		{name: "stdout partial write error without stop", onStderr: false, stopCode: ""},
+		{name: "stderr partial write error without stop", onStderr: true, stopCode: ""},
+		{name: "stdout partial write error preserves guest stop", onStderr: false, stopCode: string(pythonruntime.StopWorkLimitExceeded)},
+		{name: "stderr partial write error preserves guest stop", onStderr: true, stopCode: string(pythonruntime.StopWorkLimitExceeded)},
+	} {
+		t.Run(tcCase.name, func(t *testing.T) {
+			sinkErr := errors.New("downstream broken after prefix")
+			fw := &partialFailWriter{err: sinkErr}
+			runner := stubManagedPythonRunner{
+				fn: func(_ context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error) {
+					if tcCase.onStderr {
+						_, werr := io.WriteString(req.Stderr, "stderr-prefix-data")
+						return PythonExecutionResponse{
+							ExitCode:        1,
+							Stderr:          "stderr-prefix-data",
+							StageStderrUsed: true,
+							StageStderrErr:  werr,
+							ExecutionID:     "py-exec-nodbl",
+							ReceiptID:       "py-rcpt-nodbl",
+							StopCode:        tcCase.stopCode,
+							StopMsg:         "guest stop",
+						}, nil
+					}
+					_, werr := io.WriteString(req.Stdout, "stdout-prefix-data")
+					return PythonExecutionResponse{
+						ExitCode:        1,
+						Stdout:          "stdout-prefix-data",
+						StageStdoutUsed: true,
+						StageStdoutErr:  werr,
+						ExecutionID:     "py-exec-nodbl",
+						ReceiptID:       "py-rcpt-nodbl",
+						StopCode:        tcCase.stopCode,
+						StopMsg:         "guest stop",
+					}, nil
+				},
+			}
+			op := markdownItNativeOperation(toolcontract.CommandSpecification{Name: "markdown-it"}, runner, nil)
+			prep, err := op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+				OperationID: "markdown-it",
+				Argv:        commandprogram.Fields{{Value: "markdown-it"}, {Value: "in.md"}},
+				Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p-nodbl", ExecutionID: "s-nodbl"}},
+			})
+			testutil.FailErr(t, "prepare", err)
+
+			streams := commandprogram.Streams{Input: commandprogram.NullInput(), Output: io.Discard, Error: io.Discard}
+			if tcCase.onStderr {
+				streams.Error = fw
+			} else {
+				streams.Output = fw
+			}
+			res, invokeErr := prep.Invoke(t.Context(), tc, streams)
+			if fw.writes.Load() != 1 {
+				t.Fatalf("sink write count = %d, want 1 (must never double-write preview after partial failure)", fw.writes.Load())
+			}
+			if res.Evidence.OwnerRef != "py-rcpt-nodbl" || res.Evidence.EvidenceRef != "py-exec-nodbl" {
+				t.Fatalf("receipt/execution evidence not preserved: %+v", res.Evidence)
+			}
+			if tcCase.stopCode != "" {
+				reject := toolrejection.AsToolReject(invokeErr)
+				if reject == nil || reject.Code != tcCase.stopCode {
+					t.Fatalf("expected preserved guest stop %s, got %v", tcCase.stopCode, invokeErr)
+				}
+			} else if !errors.Is(invokeErr, sinkErr) {
+				t.Fatalf("expected sink error %v, got %v", sinkErr, invokeErr)
+			}
+		})
 	}
 }

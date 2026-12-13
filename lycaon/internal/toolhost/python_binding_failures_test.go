@@ -25,7 +25,7 @@ import (
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	// This service cannot execute a guest. Reaching it would return a runtime error.
-	runner := &portablePythonRunner{service: &portablepython.Service{}, boundary: f.Boundary, secrets: f.Runtime.Executor.Secrets}
+	runner := &PortablePythonRunner{service: &portablepython.Service{}, boundary: f.Boundary, secrets: f.Runtime.Executor.Secrets}
 	f.Runtime.PortablePython = runner
 	code := map[string]any{"code": "print('guest started')"}
 	other := errors.New("unrelated loader failure")
