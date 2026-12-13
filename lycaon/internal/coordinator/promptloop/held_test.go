@@ -381,7 +381,7 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
-	// Settled rejection path: a missing-handle recall(job.output) settles as
+	// Settled rejection path: a forbidden recall(job.output) settles as
 	// rejected via production settleRejectedInvocation and recovers once by identity.
 	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "missing-handle", "cursor": "0"}}}
 	testutil.FailErr(t, "append assistant bad job call", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
@@ -389,8 +389,8 @@ func runJobOutputSettlementRecoveryA7(
 		ToolCalls: []api.ToolCall{{ID: "call-job-bad", Name: "recall", Args: badArgs}},
 	}))
 	badTC := api.ToolCall{ID: "call-job-bad", Name: "recall", Args: badArgs}
-	badRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall missing job.output", nil,
-		badTC, baseTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
+	badRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall forbidden job.output", nil,
+		badTC, revokedTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
 	if badRun.receipt == nil || badRun.reject == nil {
 		t.Fatalf("expected rejected recall job.output with receipt, got receipt=%+v reject=%+v", badRun.receipt, badRun.reject)
 	}
@@ -403,8 +403,8 @@ func runJobOutputSettlementRecoveryA7(
 	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages bad", err)
 	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.toolMsg.ToolResult.Invocation.ID, badRun.reject.Code())
-	if jobDispatches.Load() != 2 {
-		t.Fatalf("recovery redispatched job.output: dispatches=%d, want 2 (1 ok + 1 rejected)", jobDispatches.Load())
+	if jobDispatches.Load() != 1 {
+		t.Fatalf("recovery or forbidden rejection dispatched job.output: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
 	// Rejection followed by same-occurrence retry must NOT hang (inflight was released
