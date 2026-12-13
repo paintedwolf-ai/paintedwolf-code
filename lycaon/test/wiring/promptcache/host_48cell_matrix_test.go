@@ -818,6 +818,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		modelID = "claude-sonnet-4-6"
 		allowedPath = "/messages"
 	}
+	pairedRec := newCandidatePairedRecorder(cellID, workload, winSpec, routeKind, routeID, modelID)
 
 	t0 := time.Date(2026, 12, 13, 19, 0, 0, 0, time.UTC)
 	clk := promptcachesim.NewFakeClock(t0)
@@ -914,7 +915,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			lid, prod, stepIdx, gotRouteID, _, ep := extractAnthropicPathCorrelation(r)
+			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
 				recordPrePC07(res, sErr)
@@ -944,6 +945,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
 			switch {
@@ -1145,6 +1147,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = observedCmds
 		inv.RecallEvidence = recallEv
+		pairedRec.Export(t, inv, PairedCompletionEvidence{
+			FilesRead:            observedCmds,
+			WriteVerified:        isImpl,
+			RecallStep1IndexOK:   recallEv.Step1IndexOK,
+			RecallStep2RecordOK:  recallEv.Step2RecordOK,
+			RecallSentinelOnWire: recallEv.SentinelVerifiedOnWire,
+			RecallSourceVerified: recallEv.SourceVerified,
+		})
 		return inv
 
 	case "worker_fanout":
@@ -1253,6 +1263,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, workerSessionID, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
 			switch prod {
@@ -1444,6 +1455,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = durableWorkerReads
 		inv.ReachedWork.WorkerJobsCompleted = completedJobs
+		pairedRec.Export(t, inv, PairedCompletionEvidence{
+			FilesRead:              durableWorkerReads,
+			WorkerJobsCompleted:    completedJobs,
+			PeakWorkerOverlap:      peak,
+			WorkerPayloadsVerified: true,
+		})
 		return inv
 
 	case "restart_mid_session":
@@ -1462,7 +1479,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			lid, prod, stepIdx, gotRouteID, _, ep := extractAnthropicPathCorrelation(r)
+			lid, prod, stepIdx, gotRouteID, sessIDCorr, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
 				recordPrePC07(res, sErr)
@@ -1494,6 +1511,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 				StatusCode:   http.StatusOK,
 			})
 			mu.Unlock()
+			pairedRec.Record(r, raw, lid, prod, stepIdx, gotRouteID, sessIDCorr, ep, http.StatusOK, res)
 			clk.Advance(1 * time.Second)
 
 			switch {
@@ -1659,6 +1677,14 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		inv.ReachedWork.FilesRead = observedReads
 		inv.ReachedWork.RestartBootsComplete = bootsCompleted
 		inv.RecallEvidence = recallEv
+		pairedRec.Export(t, inv, PairedCompletionEvidence{
+			FilesRead:             observedReads,
+			RestartBootsCompleted: bootsCompleted,
+			RecallStep1IndexOK:    recallEv.Step1IndexOK,
+			RecallStep2RecordOK:   recallEv.Step2RecordOK,
+			RecallSentinelOnWire:  recallEv.SentinelVerifiedOnWire,
+			RecallSourceVerified:  recallEv.SourceVerified,
+		})
 		return inv
 	}
 

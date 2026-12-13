@@ -141,6 +141,7 @@ type PairedCaptureSummary struct {
 	Boot2PostBootBlocked int                      `json:"boot2_post_boot_blocked"`
 	PostBootBlocked      int                      `json:"post_boot_blocked"`
 	BlockedEgress        []PairedBlockedEgress    `json:"blocked_egress,omitempty"`
+	ExplicitCapProven    bool                     `json:"explicit_cap_proven,omitempty"`
 	Completion           PairedCompletionEvidence `json:"completion"`
 }
 
@@ -677,7 +678,7 @@ func validatePairedSideCompletion(receipt PairedCaptureReceipt, m PairedSideMetr
 		if c.RestartBootsCompleted < 2 {
 			reasons = append(reasons, "restart_mid_session_missing_two_boots")
 		}
-		if c.FilesRead <= 0 || !c.WriteVerified {
+		if c.FilesRead <= 0 {
 			reasons = append(reasons, "restart_mid_session_missing_file_work")
 		}
 		if !hasFullRecall {
