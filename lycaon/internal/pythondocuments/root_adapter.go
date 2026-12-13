@@ -107,11 +107,10 @@ func (r *RootAdapter) Settle(ctx context.Context, cleanCompletion bool) (*python
 // overlay. Clean settlement publishes surviving explicit times through the
 // reviewed metadata door (set_times).
 func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim int64, followSymlinks bool) pythonruntime.Errno {
-	target, rootSpec, errno := a.resolvePath(rawPath)
+	target, _, errno := a.resolvePath(rawPath)
 	if errno != pythonruntime.ErrnoSuccess {
 		return errno
 	}
-	_ = rootSpec
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
 		return pythonruntime.ErrnoEROFS
 	}
@@ -306,69 +305,145 @@ func matchAbsPrefixWithFolding(candidate, base string, folding layeredfs.NameFol
 	return strings.Join(candParts[len(baseParts):], "/"), true
 }
 
-func (a *OverlayAdapter) anyMountFolds() layeredfs.NameFolding {
-	var combined layeredfs.NameFolding
-	for _, r := range a.mountList {
-		if r.Folding.Case {
-			combined.Case = true
-		}
-		if r.Folding.Unicode {
-			combined.Unicode = true
+func joinAbsPosix(base, rel string) string {
+	cleanBase := path.Clean(base)
+	if !strings.HasPrefix(cleanBase, "/") {
+		return ""
+	}
+	cleanRel := cleanRelPath(rel)
+	if cleanRel == "" {
+		return cleanBase
+	}
+	if cleanBase == "/" {
+		return "/" + cleanRel
+	}
+	return cleanBase + "/" + cleanRel
+}
+
+func (a *OverlayAdapter) checkDeniedAbsPath(cleaned string, folding layeredfs.NameFolding) bool {
+	if cleaned == "" {
+		return false
+	}
+	if pythonruntime.IsReservedGuestPath(cleaned) {
+		return true
+	}
+	for _, blocked := range a.blockedPaths {
+		if _, ok := matchAbsPrefixWithFolding(cleaned, blocked, folding); ok {
+			return true
 		}
 	}
-	return combined
+	if a.sharedTempPath != "" {
+		if _, ok := matchAbsPrefixWithFolding(cleaned, a.sharedTempPath, folding); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func absPathDepth(cleaned string) int {
+	trimmed := strings.TrimPrefix(path.Clean(cleaned), "/")
+	if trimmed == "" {
+		return 0
+	}
+	return strings.Count(trimmed, "/") + 1
+}
+
+func relPathDepth(rel string) int {
+	c := cleanRelPath(rel)
+	if c == "" {
+		return 0
+	}
+	return strings.Count(c, "/") + 1
+}
+
+func (a *OverlayAdapter) bestMountForSpelling(cleaned string) (best RootSpec, bestRel string, bestDepth int, found bool, conflict bool) {
+	bestDepth = -1
+	for _, r := range a.mountList {
+		for _, base := range []string{r.GuestPath, r.PhysicalDir} {
+			bp := path.Clean(base)
+			if bp == "" || !strings.HasPrefix(bp, "/") {
+				continue
+			}
+			rel, ok := matchAbsPrefixWithFolding(cleaned, bp, r.Folding)
+			if !ok {
+				continue
+			}
+			depth := absPathDepth(bp)
+			if depth > bestDepth {
+				best = r
+				bestRel = rel
+				bestDepth = depth
+				found = true
+				conflict = false
+			} else if depth == bestDepth && found && (r.ID != best.ID || r.Branch != best.Branch || r.ReadOnly != best.ReadOnly) {
+				conflict = true
+			}
+		}
+	}
+	return best, bestRel, bestDepth, found, conflict
 }
 
 // matchAbsoluteGuestPath resolves an absolute host-spelled guest path against
-// the mounted RootSpecs, refusing reserved guest subtrees, blocked ambiguous
-// paths, and the untracked shared temp directory.
+// the mounted RootSpecs, resolving both equivalent logical and physical
+// spellings for deny-list, shared-temp, and nested-mount authority checks.
 func (a *OverlayAdapter) matchAbsoluteGuestPath(absPath string) (pythonruntime.CanonicalTarget, RootSpec, bool, pythonruntime.Errno) {
 	cleaned := path.Clean(absPath)
 	if !strings.HasPrefix(cleaned, "/") {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 	}
-	if pythonruntime.IsReservedGuestPath(cleaned) {
+	if a.checkDeniedAbsPath(cleaned, layeredfs.NameFolding{}) {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
-	combinedFolding := a.anyMountFolds()
-	for _, blocked := range a.blockedPaths {
-		if _, ok := matchAbsPrefixWithFolding(cleaned, blocked, combinedFolding); ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
-		}
-	}
-	if a.sharedTempPath != "" {
-		if _, ok := matchAbsPrefixWithFolding(cleaned, a.sharedTempPath, combinedFolding); ok {
-			return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
-		}
-	}
 
-	var (
-		best    RootSpec
-		bestRel string
-		bestLen = -1
-		found   bool
-	)
-	for _, r := range a.mountList {
-		if gp := path.Clean(r.GuestPath); strings.HasPrefix(gp, "/") {
-			if rel, ok := matchAbsPrefixWithFolding(cleaned, gp, r.Folding); ok && len(gp) > bestLen {
-				best = r
-				bestRel = rel
-				bestLen = len(gp)
-				found = true
-			}
-		}
-		if pp := path.Clean(r.PhysicalDir); pp != "" && strings.HasPrefix(pp, "/") {
-			if rel, ok := matchAbsPrefixWithFolding(cleaned, pp, r.Folding); ok && len(pp) > bestLen {
-				best = r
-				bestRel = rel
-				bestLen = len(pp)
-				found = true
-			}
-		}
+	best, bestRel, _, found, conflict := a.bestMountForSpelling(cleaned)
+	if conflict {
+		return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
 	}
 	if !found {
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, false, pythonruntime.ErrnoSuccess
 	}
+
+	seen := make(map[string]struct{}, 4)
+	for {
+		equiv := []string{cleaned}
+		if lp := joinAbsPosix(best.GuestPath, bestRel); lp != "" {
+			equiv = append(equiv, lp)
+		}
+		if pp := joinAbsPosix(best.PhysicalDir, bestRel); pp != "" {
+			equiv = append(equiv, pp)
+		}
+		reselected := false
+		bestRelDepth := relPathDepth(bestRel)
+		for _, cand := range equiv {
+			if a.checkDeniedAbsPath(cand, best.Folding) {
+				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+			}
+			if _, ok := seen[cand]; ok {
+				continue
+			}
+			seen[cand] = struct{}{}
+			m2, rel2, _, found2, conflict2 := a.bestMountForSpelling(cand)
+			if conflict2 {
+				return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+			}
+			if found2 && (m2.ID != best.ID || m2.Branch != best.Branch) {
+				d2 := relPathDepth(rel2)
+				if d2 < bestRelDepth {
+					best = m2
+					bestRel = rel2
+					reselected = true
+					break
+				}
+				if d2 == bestRelDepth {
+					return pythonruntime.CanonicalTarget{}, RootSpec{}, true, pythonruntime.ErrnoEACCES
+				}
+			}
+		}
+		if !reselected {
+			break
+		}
+	}
+
 	return pythonruntime.CanonicalTarget{
 		Namespace: pythonruntime.NamespaceWorkspace,
 		RootID:    best.ID,

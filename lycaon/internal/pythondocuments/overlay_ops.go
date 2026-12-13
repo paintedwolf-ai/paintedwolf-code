@@ -10,7 +10,7 @@ import (
 )
 
 func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	target, rootSpec, errno := a.resolvePath(req.Path)
+	target, _, errno := a.resolvePath(req.Path)
 	if errno != pythonruntime.ErrnoSuccess {
 		return nil, errno
 	}
@@ -48,7 +48,6 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 	if isWrite && a.isTargetReadOnly(target) {
 		return nil, pythonruntime.ErrnoEROFS
 	}
-	_ = rootSpec
 	parentOpID := pythonruntime.ParentOperationID(ctx)
 
 	if target.Namespace == pythonruntime.NamespaceScratch {
