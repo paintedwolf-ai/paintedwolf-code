@@ -11,7 +11,6 @@ if _SCRIPTS_DIR not in sys.path:
 import vocab_catalog
 
 WORKER_STATUS_CANCELED = vocab_catalog.worker_canceled_status()
-import pathlib
 import re
 from episode_evidence import read, member
 

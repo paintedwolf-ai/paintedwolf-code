@@ -1,13 +1,14 @@
 """Shared declared-vocabulary loader for repository tooling and benchmark oracles.
 
-Reads closed enumerations, registries, provider metadata, decision catalogs,
-and SQLite schema declarations from their single source of truth on disk
-without requiring third-party YAML packages.
+Reads closed wire enumerations and group properties from the generated JSON
+artifact (``schemas/wire_vocabularies.generated.json``), alongside guidance/workflow
+registries, provider metadata, decision catalogs, and SQLite schema checks.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from functools import lru_cache
@@ -30,65 +31,80 @@ def _strip_yaml_scalar(raw: str) -> str:
     return value
 
 
-@lru_cache(maxsize=None)
-def load_wire_enum_entries(name: str) -> tuple[dict[str, str], ...]:
-    """Parse ``docs/openapi/vocab/<name>.yaml`` and return ordered value entries."""
-    path = repo_root() / "docs" / "openapi" / "vocab" / f"{name}.yaml"
+def wire_vocabularies_path() -> Path:
+    override = os.environ.get("PW_WIRE_VOCABULARIES_PATH", "").strip()
+    if override:
+        return Path(override)
+    return repo_root() / "schemas" / "wire_vocabularies.generated.json"
+
+
+@lru_cache(maxsize=8)
+def _load_wire_vocabularies_cached(path_str: str) -> dict:
+    path = Path(path_str)
     if not path.is_file():
-        raise FileNotFoundError(f"wire vocabulary declaration not found: {path}")
-    entries: list[dict[str, str]] = []
-    in_values = False
-    current: dict[str, str] | None = None
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            if stripped == "values:":
-                in_values = True
-                continue
-            if in_values:
-                break
-            continue
-        if not in_values:
-            continue
-        if stripped.startswith("- "):
-            if current is not None:
-                entries.append(current)
-            current = {}
-            rest = stripped[2:].strip()
-            if ":" in rest:
-                key, val = rest.split(":", 1)
-                current[key.strip()] = _strip_yaml_scalar(val)
-        elif current is not None and ":" in stripped:
-            key, val = stripped.split(":", 1)
-            current[key.strip()] = _strip_yaml_scalar(val)
-    if current is not None:
-        entries.append(current)
-    if not entries:
-        raise ValueError(f"wire vocabulary {name!r} declared no values in {path}")
-    for entry in entries:
-        if not entry.get("id"):
-            raise ValueError(f"wire vocabulary {name!r} has an entry without id in {path}")
-    return tuple(entries)
+        raise FileNotFoundError(f"generated wire vocabulary catalog not found: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    vocabs = data.get("vocabularies")
+    if not isinstance(vocabs, dict) or not vocabs:
+        raise ValueError(f"generated wire vocabulary catalog missing vocabularies mapping: {path}")
+    return vocabs
 
 
-@lru_cache(maxsize=None)
-def load_wire_enum(name: str) -> tuple[str, ...]:
+def load_wire_vocabularies(*, catalog_path: Path | None = None) -> dict:
+    path = catalog_path if catalog_path is not None else wire_vocabularies_path()
+    return _load_wire_vocabularies_cached(str(path.resolve()))
+
+
+def load_wire_enum(name: str, *, catalog_path: Path | None = None) -> tuple[str, ...]:
     """Return the ordered tuple of declared wire IDs for ``name``."""
-    return tuple(entry["id"] for entry in load_wire_enum_entries(name))
+    vocabs = load_wire_vocabularies(catalog_path=catalog_path)
+    entry = vocabs.get(name)
+    if not isinstance(entry, dict):
+        raise FileNotFoundError(f"wire vocabulary declaration not found: {name}")
+    values = entry.get("values")
+    if not isinstance(values, list) or not values:
+        raise ValueError(f"wire vocabulary {name!r} declared no values")
+    return tuple(str(v) for v in values)
 
 
-@lru_cache(maxsize=None)
-def load_wire_enum_set(name: str) -> frozenset[str]:
+def load_wire_enum_set(name: str, *, catalog_path: Path | None = None) -> frozenset[str]:
     """Return the frozenset of declared wire IDs for ``name``."""
-    return frozenset(load_wire_enum(name))
+    return frozenset(load_wire_enum(name, catalog_path=catalog_path))
 
 
-def require_declared_members(name: str, members: Iterable[str]) -> frozenset[str]:
+def load_wire_enum_group(
+    name: str,
+    group: str,
+    *,
+    catalog_path: Path | None = None,
+) -> frozenset[str]:
+    """Return the declared members of ``group`` on wire enum ``name``."""
+    vocabs = load_wire_vocabularies(catalog_path=catalog_path)
+    entry = vocabs.get(name)
+    if not isinstance(entry, dict):
+        raise FileNotFoundError(f"wire vocabulary declaration not found: {name}")
+    groups = entry.get("groups")
+    if not isinstance(groups, dict) or group not in groups:
+        raise ValueError(f"wire vocabulary {name!r} has no declared group {group!r}")
+    members = groups[group]
+    if not isinstance(members, list) or not members:
+        raise ValueError(f"wire vocabulary {name!r} group {group!r} has no members")
+    declared = frozenset(str(v) for v in (entry.get("values") or ()))
+    result = frozenset(str(m) for m in members)
+    unknown = sorted(result - declared)
+    if unknown:
+        raise ValueError(f"wire vocabulary {name!r} group {group!r} references undeclared value(s): {', '.join(unknown)}")
+    return result
+
+
+def require_declared_members(
+    name: str,
+    members: Iterable[str],
+    *,
+    catalog_path: Path | None = None,
+) -> frozenset[str]:
     """Validate that every member belongs to wire enum ``name`` and return a frozenset."""
-    declared = load_wire_enum_set(name)
+    declared = load_wire_enum_set(name, catalog_path=catalog_path)
     result = frozenset(members)
     unknown = sorted(result - declared)
     if unknown:
@@ -367,46 +383,44 @@ def nativegen_tier_short_names() -> tuple[str, ...]:
     return tuple(shorts)
 
 
-def worker_terminal_statuses() -> frozenset[str]:
-    """Terminal ``WorkerStatus`` values (validated against ``WorkerStatus.yaml``)."""
-    return require_declared_members("WorkerStatus", ("complete", "failed", "canceled"))
+def worker_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Terminal ``WorkerStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("WorkerStatus", "terminal", catalog_path=catalog_path)
 
 
-def worker_canceled_status() -> str:
-    """Declared canceled status from ``WorkerStatus.yaml``."""
-    return next(iter(require_declared_members("WorkerStatus", ("canceled",))))
+def worker_canceled_status(*, catalog_path: Path | None = None) -> str:
+    """Declared canceled status from ``WorkerStatus``."""
+    return next(iter(require_declared_members("WorkerStatus", ("canceled",), catalog_path=catalog_path)))
 
 
-def session_settled_statuses() -> frozenset[str]:
-    """Settled ``SessionStatus`` values (validated against ``SessionStatus.yaml``)."""
-    return require_declared_members("SessionStatus", ("idle", "error"))
+def session_settled_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Settled ``SessionStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SessionStatus", "settled", catalog_path=catalog_path)
 
 
-def session_active_statuses() -> frozenset[str]:
-    """Non-settled ``SessionStatus`` values (validated against ``SessionStatus.yaml``)."""
-    return load_wire_enum_set("SessionStatus") - session_settled_statuses()
+def session_active_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Working ``SessionStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SessionStatus", "working", catalog_path=catalog_path)
 
 
-def checkpoint_pending_statuses() -> frozenset[str]:
-    return require_declared_members("CheckpointStatus", ("pending",))
+def checkpoint_pending_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Open ``CheckpointStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("CheckpointStatus", "open", catalog_path=catalog_path)
 
 
-def checkpoint_terminal_statuses() -> frozenset[str]:
-    return load_wire_enum_set("CheckpointStatus") - checkpoint_pending_statuses()
+def checkpoint_terminal_statuses(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Terminal ``CheckpointStatus`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("CheckpointStatus", "terminal", catalog_path=catalog_path)
 
 
-def provider_transient_error_codes() -> frozenset[str]:
-    """Provider availability error codes validated against ``ApiErrorCode.yaml``."""
-    return require_declared_members(
-        "ApiErrorCode",
-        (
-            "provider_rate_limited",
-            "provider_overloaded",
-            "provider_server_error",
-            "provider_silent",
-            "provider_unreachable",
-        ),
-    )
+def provider_transient_error_codes(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Transient provider ``ApiErrorCode`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("ApiErrorCode", "provider_transient", catalog_path=catalog_path)
+
+
+def source_write_change_ops(*, catalog_path: Path | None = None) -> frozenset[str]:
+    """Write ``SourceChangeOp`` group from the generated wire vocabulary catalog."""
+    return load_wire_enum_group("SourceChangeOp", "write", catalog_path=catalog_path)
 
 
 def require_sqlite_columns(

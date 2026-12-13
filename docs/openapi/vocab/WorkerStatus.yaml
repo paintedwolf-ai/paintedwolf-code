@@ -2,6 +2,7 @@ name: WorkerStatus
 go_const_prefix: WorkerStatus
 groups:
   executing: The worker is queued for or running its leg, so the host stays awake for it.
+  terminal: The worker leg has reached a final settled outcome and will not run again.
 values:
   - id: pending
     groups: [executing]
@@ -9,6 +10,9 @@ values:
     groups: [executing]
   - id: waiting
   - id: complete
+    groups: [terminal]
   - id: failed
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]
   - id: held

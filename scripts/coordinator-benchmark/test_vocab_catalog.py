@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sqlite3
 import sys
+import tempfile
 import unittest
 
 BENCH_DIR = pathlib.Path(__file__).resolve().parent
@@ -72,6 +74,42 @@ class VocabCatalogTests(unittest.TestCase):
         self.assertEqual(present, frozenset({"id", "status"}))
         with self.assertRaises(RuntimeError):
             vc.require_sqlite_columns(conn, "sample", ("id", "missing_col"))
+
+    def test_group_changes_in_generated_json_drive_oracle_classification_without_python_edits(self) -> None:
+        base = json.loads(vc.wire_vocabularies_path().read_text(encoding="utf-8"))
+        # Mutate the generated JSON artifact: add a new terminal WorkerStatus, move a SessionStatus,
+        # add a new transient ApiErrorCode, and add a new SourceChangeOp write member.
+        mutated = json.loads(json.dumps(base))
+        mutated["vocabularies"]["WorkerStatus"]["values"].append("timed_out")
+        mutated["vocabularies"]["WorkerStatus"]["groups"]["terminal"].append("timed_out")
+        mutated["vocabularies"]["SessionStatus"]["values"].append("draining")
+        mutated["vocabularies"]["SessionStatus"]["groups"]["working"].append("draining")
+        mutated["vocabularies"]["SessionStatus"]["groups"]["settled"] = ["idle"]
+        mutated["vocabularies"]["ApiErrorCode"]["values"].append("provider_quota_burst")
+        mutated["vocabularies"]["ApiErrorCode"]["groups"]["provider_transient"].append("provider_quota_burst")
+        mutated["vocabularies"]["SourceChangeOp"]["values"].append("chmod")
+        mutated["vocabularies"]["SourceChangeOp"]["groups"]["write"].append("chmod")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = pathlib.Path(tmp) / "wire_vocabularies.generated.json"
+            catalog.write_text(json.dumps(mutated), encoding="utf-8")
+
+            self.assertIn("timed_out", vc.worker_terminal_statuses(catalog_path=catalog))
+            self.assertIn("draining", vc.session_active_statuses(catalog_path=catalog))
+            self.assertEqual(vc.session_settled_statuses(catalog_path=catalog), frozenset({"idle"}))
+            self.assertIn("provider_quota_burst", vc.provider_transient_error_codes(catalog_path=catalog))
+            self.assertIn("chmod", vc.source_write_change_ops(catalog_path=catalog))
+
+            # Undeclared group or group referencing an undeclared value fails closed.
+            with self.assertRaises(ValueError):
+                vc.load_wire_enum_group("WorkerStatus", "no_such_group", catalog_path=catalog)
+
+            broken = json.loads(json.dumps(base))
+            broken["vocabularies"]["WorkerStatus"]["groups"]["terminal"].append("ghost_status")
+            broken_path = pathlib.Path(tmp) / "broken.json"
+            broken_path.write_text(json.dumps(broken), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                vc.worker_terminal_statuses(catalog_path=broken_path)
 
 
 if __name__ == "__main__":

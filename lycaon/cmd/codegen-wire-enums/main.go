@@ -113,6 +113,16 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		outputs = append(outputs, outputFile{path: path, body: body, hint: "Den vocabulary groups"})
 	}
 
+	vocabJSON, err := renderVocabCatalogJSON(enums)
+	if err != nil {
+		return nil, err
+	}
+	outputs = append(outputs, outputFile{
+		path: filepath.Join(absRoot, "schemas", "wire_vocabularies.generated.json"),
+		body: vocabJSON,
+		hint: "JSON wire vocabulary catalog",
+	})
+
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})

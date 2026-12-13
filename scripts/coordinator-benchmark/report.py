@@ -31,7 +31,8 @@ import vocab_catalog
 
 UTILITY_CALL_KINDS = frozenset({'complete', 'prepare', 'summarize', 'utility'})
 INCOMPLETE_SESSION_STATUSES = (
-    (vocab_catalog.load_wire_enum_set("SessionStatus") - frozenset({"idle"}))
+    vocab_catalog.session_active_statuses()
+    | vocab_catalog.require_declared_members("SessionStatus", ("error",))
     | frozenset({"blocked", "running", "awaiting_input", "awaiting_approval"})
 )
 

@@ -12,7 +12,7 @@ if _SCRIPTS_DIR not in sys.path:
 import vocab_catalog
 
 WORKER_TERMINAL_STATUSES = vocab_catalog.worker_terminal_statuses()
-WRITE_CHANGE_OPS = vocab_catalog.require_declared_members("SourceChangeOp", ("create", "write", "rename"))
+WRITE_CHANGE_OPS = vocab_catalog.source_write_change_ops()
 RESOLVED_MERGE_STATUSES = frozenset({'', 'merged', 'rejected', 'aborted'})
 
 
