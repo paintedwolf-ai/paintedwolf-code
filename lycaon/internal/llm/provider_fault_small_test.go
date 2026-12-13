@@ -129,8 +129,7 @@ func TestStatusFaultsKeepTheirExistingSchedule(t *testing.T) {
 		BackoffMs:   []int{1000, 2000},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
-		Capacity: &providerretry.ProviderHTTPRetry{
-			MaxRetries: 2, MaxWaitMs: 60000, BackoffMs: []int{2000, 8000},
+		Capacity: &providerretry.ProviderCapacityMapping{
 			Statuses: []int{503}, WaitHeaders: []string{"Retry-After"},
 		},
 	}

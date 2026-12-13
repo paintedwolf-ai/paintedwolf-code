@@ -407,6 +407,10 @@ func sameProviderGeneration(expected, current *providerRegistrySnapshot, provide
 
 func (r *registryCore) providerRetryPolicy(entry CatalogEntry) providerretry.ProviderHTTPRetry {
 	policy := entry.HTTPRetry.Clone()
+	if r.catalog != nil {
+		policy = policy.BindCapacitySchedule(r.catalog.CapacityPolicy().Retry)
+	}
+	policy = policy.BindCapacityCoordinator(registryCapacityCoordinator{gate: &r.capacityGate})
 	policy = policy.BindRateGate(r.rateGate, entry.ID)
 	endpoint, err := url.Parse(entry.BaseURL)
 	if err != nil || endpoint.Hostname() == "" {

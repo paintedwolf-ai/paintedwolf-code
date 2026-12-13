@@ -91,7 +91,7 @@ func validateProviderHTTPRetryProfile(name string, profile providerHTTPRetryProf
 		}
 	}
 	if profile.HTTPRetry.Capacity == nil ||
-		profile.HTTPRetry.Capacity.MaxRetries < 1 ||
+		profile.HTTPRetry.Capacity.Disabled ||
 		!slices.Contains(profile.HTTPRetry.Capacity.Statuses, http.StatusServiceUnavailable) {
 		return fmt.Errorf("hosted http_retry_profile %q must have a capacity retry for HTTP 503", name)
 	}

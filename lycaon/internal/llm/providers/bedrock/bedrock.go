@@ -144,12 +144,15 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	model := p.ResolveModel(req)
 	input := p.buildConverseInput(req, model)
+	budget := providerretry.RequestDeliveryBudget(ctx, nil)
 	var lastErr error
 	var fault providerretry.Fault
-	var attempts int
+	var retryAfter time.Duration
 	retries := 0
-	for attempt := 0; ; attempt++ {
-		attempts = attempt + 1
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		admission, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).Admission(ctx)
 		if admitErr != nil {
 			return nil, admitErr
@@ -157,7 +160,9 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		obsCtx, readObs := httpclient.Observe(ctx)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
+		obs := readObs()
 		if err == nil {
+			budget.ObserveAttempt(obs.Delivered())
 			if err := admission.Succeeded(ctx); err != nil {
 				return nil, err
 			}
@@ -187,13 +192,14 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, failure.InterruptedResponse(ctx, p.id, model, err)
 		}
 		var sent bool
-		fault, sent = classifyConverse(ctx, readObs(), time.Since(started), err)
+		fault, sent = classifyConverse(ctx, obs, time.Since(started), err)
 		if fault.Kind == providerretry.FaultCanceled {
 			return nil, fault.Err
 		}
 		if !sent {
 			return nil, fmt.Errorf("bedrock: converse: %w", err)
 		}
+		fault.Delivery = budget.ObserveAttempt(obs.Delivered())
 		if fault.Kind == providerretry.FaultRateLimited && admission != nil {
 			if err := admission.Limited(ctx, nil, p.httpRetry); err != nil {
 				return nil, err
@@ -202,19 +208,50 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 				continue
 			}
 		}
+		if fault.Kind == providerretry.FaultCapacity {
+			delay, wakeAt, allowed, plannedRetryAfter := p.httpRetry.PlanCapacityRetry(ctx, budget, p.id, model, fault)
+			retryAfter = plannedRetryAfter
+			if !allowed {
+				break
+			}
+			expired, waitErr := p.httpRetry.WaitCapacityRetry(ctx, budget, p.id, model, fault, delay, wakeAt)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if expired {
+				break
+			}
+			continue
+		}
 		if !providerretry.ShouldRetryFault(p.httpRetry, retries, fault) {
 			break
+		}
+		lease := providerretry.DispatchLeaseFromContext(ctx)
+		if lease != nil {
+			lease.ReleaseForWait()
 		}
 		if waitErr := providerretry.AwaitFaultRetry(ctx, p.httpRetry, retries, fault); waitErr != nil {
 			return nil, waitErr
 		}
+		if lease != nil {
+			if reacquireErr := lease.ReacquireAfterWait(ctx); reacquireErr != nil {
+				return nil, reacquireErr
+			}
+		}
 		retries++
 	}
+	attempts := budget.Attempts()
 	if fault.Transport() {
 		return nil, providerretry.TransportFaultError(p.id, model, fault, attempts)
 	}
 	wrapped := fmt.Errorf("bedrock: converse: %w", lastErr)
-	return nil, providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	err = providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
+	if retryAfter > 0 {
+		if overloaded, ok := failure.AsProviderOverloaded(err); ok {
+			overloaded.RetryAfter = retryAfter
+		}
+	}
+	return nil, err
 }
 
 // classifyConverse maps a Converse failure onto providerretry's fault kinds:

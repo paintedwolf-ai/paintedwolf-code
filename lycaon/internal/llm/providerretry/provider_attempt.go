@@ -29,10 +29,11 @@ type ProviderAttempt struct {
 
 // RunProviderAttempts returns the first success or final fault.
 func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response, error) {
-	budget := requestDeliveryBudget(ctx)
+	nowFn := a.Policy.now
+	budget := RequestDeliveryBudget(ctx, nowFn)
 	var lastBody []byte
 	retries := 0
-	for attempt := 0; ; attempt++ {
+	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -41,11 +42,12 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
-		started := time.Now()
+		started := nowFn()
 		resp, err := a.Send(obsCtx)
 		obs := readObs()
-		fault := ClassifyAttempt(ctx, resp, obs, time.Since(started), err)
-		fault.Delivery = budget.observe(obs.Delivered())
+		finished := nowFn()
+		fault := ClassifyAttempt(ctx, resp, obs, finished.Sub(started), err)
+		fault.Delivery = budget.observeAt(obs.Delivered(), finished)
 		if fault.Kind == FaultNone {
 			if err := admission.Succeeded(ctx); err != nil {
 				_ = resp.Body.Close()
@@ -73,8 +75,22 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				continue
 			}
 		}
+		if fault.Kind == FaultCapacity && !a.Policy.waitsForAvailability(fault) {
+			delay, wakeAt, allowed, retryAfter := a.Policy.planCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault)
+			if !allowed {
+				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+			}
+			expired, waitErr := a.Policy.WaitCapacityRetry(ctx, budget, a.ProviderID, a.Model, fault, delay, wakeAt)
+			if waitErr != nil {
+				return nil, waitErr
+			}
+			if expired {
+				return nil, a.exhaustedWithRetryAfter(fault, lastBody, budget.Attempts(), retryAfter)
+			}
+			continue
+		}
 		if !ShouldRetryFault(a.Policy, retries, fault) {
-			return nil, a.exhausted(fault, lastBody, attempt+1)
+			return nil, a.exhausted(fault, lastBody, budget.Attempts())
 		}
 		delay := WaitForFault(a.Policy, retries, fault)
 		if a.Policy.waitsForAvailability(fault) && admission != nil {
@@ -82,11 +98,38 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				return nil, err
 			}
 		}
-		if waitErr := awaitFaultRetry(ctx, a.Policy, retries, fault, delay); waitErr != nil {
+		if waitErr := a.awaitWithLease(ctx, retries, fault, delay); waitErr != nil {
 			return nil, waitErr
 		}
 		retries++
 	}
+}
+
+func (a ProviderAttempt) awaitWithLease(ctx context.Context, retries int, fault Fault, delay time.Duration) error {
+	next := retries + 2
+	if fault.Delivery.Attempts != 0 {
+		next = fault.Delivery.Attempts + 1
+	}
+	ObserveRetry(ctx, RetryAttempt{
+		Delivery:    fault.Delivery,
+		Attempt:     next,
+		MaxAttempts: maxAttemptsForFault(a.Policy, fault),
+		Wait:        delay,
+		Status:      fault.Status,
+		Reason:      retryReasonForFault(fault),
+		Silence:     silenceOf(fault),
+	})
+	lease := DispatchLeaseFromContext(ctx)
+	if lease != nil {
+		lease.ReleaseForWait()
+	}
+	if err := a.Policy.sleepFn()(ctx, delay); err != nil {
+		return err
+	}
+	if lease != nil {
+		return lease.ReacquireAfterWait(ctx)
+	}
+	return nil
 }
 
 // refineFault reads only structured refusal fields.
@@ -121,6 +164,10 @@ func (a ProviderAttempt) refused(fault Fault, body []byte) error {
 }
 
 func (a ProviderAttempt) exhausted(fault Fault, body []byte, attempts int) error {
+	return a.exhaustedWithRetryAfter(fault, body, attempts, 0)
+}
+
+func (a ProviderAttempt) exhaustedWithRetryAfter(fault Fault, body []byte, attempts int, retryAfter time.Duration) error {
 	if fault.Transport() {
 		return TransportFaultError(a.ProviderID, a.Model, fault, attempts)
 	}
@@ -132,7 +179,17 @@ func (a ProviderAttempt) exhausted(fault Fault, body []byte, attempts int) error
 	if rejected, ok := AsProviderRequestRejected(err); ok {
 		rejected.responseBody = append([]byte(nil), body...)
 	}
-	if wait, ok := headerWait(a.Policy.WaitHeaders, fault.Header); ok {
+	wait := retryAfter
+	if wait <= 0 {
+		waitHeaders := a.Policy.WaitHeaders
+		if fault.Kind == FaultCapacity && a.Policy.Capacity != nil {
+			waitHeaders = a.Policy.Capacity.WaitHeaders
+		}
+		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, a.Policy.now()); ok {
+			wait = parsed
+		}
+	}
+	if wait > 0 {
 		declareRetryAfter(err, wait)
 	}
 	return err

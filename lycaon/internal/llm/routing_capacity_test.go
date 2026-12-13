@@ -71,26 +71,22 @@ func testRoutingWithProvider(t *testing.T, p modelcall.Provider, gate *CapacityG
 	})
 }
 
-func TestRoutingClientHoldsAfterOverload(t *testing.T) {
+func TestRoutingClientDoesNotReopenExhaustedOverload(t *testing.T) {
 	scripted := &scriptedStreamProvider{
 		id: "scripted",
-		fn: func(n int) (<-chan modelcall.StreamChunk, error) {
-			if n < 3 {
-				return nil, &failure.ProviderOverloadedError{ProviderID: "scripted", Status: 503, Detail: "busy"}
-			}
-			return okStream(), nil
+		fn: func(int) (<-chan modelcall.StreamChunk, error) {
+			return nil, &failure.ProviderOverloadedError{ProviderID: "scripted", Status: 503, Detail: "busy"}
 		},
 	}
 	client := testRoutingWithProvider(t, scripted, NewCapacityGate(testCapacityPolicy()))
-	out, err := client.Complete(context.Background(), modelcall.CompletionRequest{
+	_, err := client.Complete(context.Background(), modelcall.CompletionRequest{
 		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
 	})
-	testutil.FailErr(t, "Complete after holds", err)
-	if out.Content != "ok" {
-		t.Fatalf("content = %q", out.Content)
+	if _, ok := failure.AsProviderOverloaded(err); !ok {
+		t.Fatalf("err = %v want overloaded", err)
 	}
-	if scripted.calls != 3 {
-		t.Fatalf("calls = %d want 3 (open + 2 holds)", scripted.calls)
+	if scripted.calls != 1 {
+		t.Fatalf("calls = %d want 1 (routing must never reopen an exhausted capacity attempt)", scripted.calls)
 	}
 }
 

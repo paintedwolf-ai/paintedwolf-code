@@ -133,10 +133,7 @@ func TestHTTPRetryCapacitySchedule(t *testing.T) {
 		BackoffMs:   []int{1, 1, 1},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"Retry-After"},
-		Capacity: &ProviderHTTPRetry{
-			MaxRetries:  2,
-			MaxWaitMs:   1000,
-			BackoffMs:   []int{1, 1},
+		Capacity: &ProviderCapacityMapping{
 			Statuses:    []int{503},
 			WaitHeaders: []string{"Retry-After"},
 		},
@@ -147,11 +144,13 @@ func TestHTTPRetryCapacitySchedule(t *testing.T) {
 	if !ShouldRetry(policy, 2, 429) {
 		t.Fatal("throttle attempt 2 of 3 should retry")
 	}
-	if ShouldRetry(policy, 2, 503) {
-		t.Fatal("capacity max_retries 2 must stop at attempt 2")
-	}
 	if !ShouldRetry(policy, 1, 503) {
-		t.Fatal("capacity attempt 1 of 2 should retry")
+		t.Fatal("capacity status 503 should be eligible for host capacity retry")
+	}
+	disabled := policy.Clone()
+	disabled.Capacity.Disabled = true
+	if ShouldRetry(disabled, 0, 503) {
+		t.Fatal("disabled capacity mapping must not retry 503")
 	}
 	if retryReasonForFault(statusFault(429, nil)) != RetryReasonStatus {
 		t.Fatal("429 reason should be status")
@@ -193,10 +192,10 @@ func TestHTTPRetryCapacitySchedule(t *testing.T) {
 	if err := ValidateHTTPRetry(overlap); err == nil {
 		t.Fatal("expected overlap error")
 	}
-	nested := policy
-	nested.Capacity.Capacity = &ProviderHTTPRetry{Statuses: []int{500}}
-	if err := ValidateHTTPRetry(nested); err == nil {
-		t.Fatal("expected nested capacity error")
+	emptyCap := policy
+	emptyCap.Capacity = &ProviderCapacityMapping{}
+	if err := ValidateHTTPRetry(emptyCap); err == nil {
+		t.Fatal("expected empty capacity statuses error")
 	}
 }
 

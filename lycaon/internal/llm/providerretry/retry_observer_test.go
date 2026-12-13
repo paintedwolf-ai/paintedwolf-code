@@ -14,10 +14,7 @@ func retryTestPolicy() ProviderHTTPRetry {
 		BackoffMs:   []int{1, 1},
 		Statuses:    []int{429},
 		WaitHeaders: []string{"retry-after-ms"},
-		Capacity: &ProviderHTTPRetry{
-			MaxRetries:  2,
-			MaxWaitMs:   50,
-			BackoffMs:   []int{1, 1},
+		Capacity: &ProviderCapacityMapping{
 			Statuses:    []int{503},
 			WaitHeaders: []string{"retry-after-ms"},
 		},
