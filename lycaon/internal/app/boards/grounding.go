@@ -21,11 +21,13 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/recall"
+	scantoolapi "github.com/lycaon/lycaon/internal/scan/toolapi"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -144,6 +146,21 @@ func (r *Runtime) wireRecallTool() error {
 	}
 	if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
 		bindings.WorkflowReview = r.deps.Workflows.Manager.Assignments.View
+	}
+	if r.deps.Scanning != nil {
+		var accounting scantoolapi.InventoryAccounting
+		if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
+			accounting = r.deps.Workflows.Manager.Inventory
+		}
+		var settingsSvc *settings.Service
+		if r.deps.Settings != nil {
+			settingsSvc = r.deps.Settings.Service
+		}
+		scanHandlers := r.deps.Scanning.RecordViewHandlers(r.deps.Execution.Rejections, settingsSvc, accounting)
+		bindings.ScanList = scanHandlers.List
+		bindings.ScanSummary = scanHandlers.Summary
+		bindings.ScanFindings = scanHandlers.Findings
+		bindings.ScanCompare = scanHandlers.Compare
 	}
 	if err := native.BindRecallDomainViews(recallSvc, bindings); err != nil {
 		return fmt.Errorf("recall domain views: %w", err)

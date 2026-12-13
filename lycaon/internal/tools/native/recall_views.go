@@ -27,6 +27,10 @@ type DomainViewBindings struct {
 	WorkerHistory  DomainReaderFunc
 	SharedFindings DomainReaderFunc
 	WorkflowReview DomainReaderFunc
+	ScanList       DomainReaderFunc
+	ScanSummary    DomainReaderFunc
+	ScanFindings   DomainReaderFunc
+	ScanCompare    DomainReaderFunc
 }
 
 // WithRecallToolContext attaches the invocation's ToolContext to ctx so bound
@@ -83,6 +87,10 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		"worker.history":  bindings.WorkerHistory,
 		"shared.findings": bindings.SharedFindings,
 		"workflow.review": bindings.WorkflowReview,
+		"scan.list":       bindings.ScanList,
+		"scan.summary":    bindings.ScanSummary,
+		"scan.findings":   bindings.ScanFindings,
+		"scan.compare":    bindings.ScanCompare,
 	}
 	for viewName, reader := range readers {
 		if reader == nil {
@@ -134,6 +142,10 @@ func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) erro
 		WorkerHistory:  delegate("worker_history"),
 		SharedFindings: delegate("read_findings"),
 		WorkflowReview: delegate("read_review"),
+		ScanList:       delegate("scan_list"),
+		ScanSummary:    delegate("scan_summary"),
+		ScanFindings:   delegate("scan_query"),
+		ScanCompare:    delegate("scan_compare"),
 	})
 }
 
@@ -186,6 +198,27 @@ func buildCanonicalNextRequests(reg *recall.RecordRegistry, view string, params 
 			if asg, ok := params["assignment_id"].(string); ok && strings.TrimSpace(asg) != "" {
 				nextParams["assignment_id"] = asg
 			}
+		}
+	case "scan.findings":
+		if nextOff, ok := positiveInt64Field(obj, "next_offset"); ok {
+			nextParams = maps.Clone(params)
+			if nextParams == nil {
+				nextParams = map[string]any{}
+			}
+			nextParams["offset"] = nextOff
+			delete(nextParams, "cursor")
+			if invRev, ok := obj["inventory_revision"].(string); ok && strings.TrimSpace(invRev) != "" {
+				if subview, _ := nextParams["view"].(string); subview == "groups" || subview == "accounting" {
+					nextParams["inventory_revision"] = invRev
+				}
+			}
+		} else if cursor, _ := obj["next_cursor"].(string); strings.TrimSpace(cursor) != "" {
+			nextParams = maps.Clone(params)
+			if nextParams == nil {
+				nextParams = map[string]any{}
+			}
+			nextParams["cursor"] = cursor
+			delete(nextParams, "offset")
 		}
 	}
 	if nextParams == nil {

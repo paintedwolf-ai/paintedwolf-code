@@ -25,3 +25,30 @@ func nounFor(tool string) string {
 	}
 	return "target"
 }
+
+func recallRecordView(args map[string]any) string {
+	if args == nil {
+		return ""
+	}
+	rec, ok := args["record"].(map[string]any)
+	if !ok || rec == nil {
+		return ""
+	}
+	view, _ := rec["view"].(string)
+	return view
+}
+
+func recallScanViewPresentation(args map[string]any) (label, noun string, ok bool) {
+	switch recallRecordView(args) {
+	case "scan.list":
+		return "Scan list", "scan", true
+	case "scan.summary":
+		return "Scan results", "scan", true
+	case "scan.findings":
+		return "Scan findings", "scan", true
+	case "scan.compare":
+		return "Compare scans", "scan", true
+	default:
+		return "", "", false
+	}
+}

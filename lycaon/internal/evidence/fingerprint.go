@@ -171,10 +171,20 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 		populateSummarizeRecord(roots, &rec, content)
 		populateSummarizePackRecord(roots, &rec, content)
 	case "recall":
-		// Recall observes index results, not file contents.
-		rec.Fidelity = FidelityStructured
-		rec.Survey = true
-		populateRecallRecord(roots, &rec, content)
+		switch rec.Kind {
+		case "scan":
+			rec.Fidelity = FidelityStructured
+			populateScanArtifactRecord(roots, &rec, content)
+		case "provenance":
+			rec.Fidelity = FidelityStructured
+			addRecordPath(roots, &rec, recordParamStringArg(args, "path"), FidelityStructured)
+			captureRecordBody(&rec, content)
+		default:
+			// Recall observes index results, not file contents.
+			rec.Fidelity = FidelityStructured
+			rec.Survey = true
+			populateRecallRecord(roots, &rec, content)
+		}
 	case "skills_read":
 		// Skill paths are relative to the skill directory.
 		rec.Fidelity = FidelityStructured
@@ -215,6 +225,22 @@ func stringArg(args map[string]any, key string) string {
 		return ""
 	}
 	v, _ := args[key].(string)
+	return strings.TrimSpace(v)
+}
+
+func recordParamStringArg(args map[string]any, key string) string {
+	if args == nil {
+		return ""
+	}
+	rec, ok := args["record"].(map[string]any)
+	if !ok || rec == nil {
+		return ""
+	}
+	params, ok := rec["params"].(map[string]any)
+	if !ok || params == nil {
+		return ""
+	}
+	v, _ := params[key].(string)
 	return strings.TrimSpace(v)
 }
 

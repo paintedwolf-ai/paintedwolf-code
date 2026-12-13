@@ -2,6 +2,7 @@ package toolapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
@@ -322,6 +323,11 @@ func drilldownIntArg(args map[string]any, key string, def int) int {
 		return int(n)
 	case float64:
 		return int(n)
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i)
+		}
+		return def
 	default:
 		return def
 	}
