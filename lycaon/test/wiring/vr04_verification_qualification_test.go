@@ -601,12 +601,13 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		if len(before) != 1 {
 			t.Fatalf("A4 expected 1 settlement before duplicate wake delivery, got %d", len(before))
 		}
-		dupExit := 2
 		comp := bgprocess.Completion{
-			SessionID: sess.ID,
-			Handle:    "cmd#1",
-			ExitCode:  &dupExit,
-			Reason:    "exited",
+			SessionID:     sess.ID,
+			RootSessionID: sess.ID,
+			Handle:        "cmd#1",
+			ExitCode:      2,
+			OriginTool:    "command",
+			ToolCallID:    "a4-run",
 		}
 		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
 		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
