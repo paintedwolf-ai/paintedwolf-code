@@ -56,7 +56,7 @@ capacity:
 	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "2026-01" {
 		t.Fatalf("v1 cutoff = %q, want 2026-01", got)
 	}
-	openaiCache := providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheImplicit}
+	openaiCache := providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheNone {
 		t.Fatalf("v1 prompt cache mode = %q, want none", got)
 	}
@@ -102,8 +102,8 @@ capacity:
 	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheNone {
 		t.Fatalf("failed reload altered prompt cache mode = %q, want none", got)
 	}
-	if got := openaiCache.ForModel("reload-probe-bad").Mode; got != providerprofile.PromptCacheImplicit {
-		t.Fatalf("failed reload leaked prompt cache mode = %q, want implicit", got)
+	if got := openaiCache.ForModel("reload-probe-bad").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
+		t.Fatalf("failed reload leaked prompt cache mode = %q, want automatic_prefix", got)
 	}
 	if cat.CapacityPolicy().HoldMax != 2 {
 		t.Fatalf("failed reload altered HoldMax = %d, want 2", cat.CapacityPolicy().HoldMax)
@@ -142,8 +142,8 @@ capacity:
 	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
 		t.Fatalf("v3 cutoff = %q, want 2026-03", got)
 	}
-	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheImplicit {
-		t.Fatalf("valid replacement inherited stale v1 prompt cache rule: got %q, want implicit", got)
+	if got := openaiCache.ForModel("reload-probe-v1").Mode; got != providerprofile.PromptCacheAutomaticPrefix {
+		t.Fatalf("valid replacement inherited stale v1 prompt cache rule: got %q, want automatic_prefix", got)
 	}
 	if cat.CapacityPolicy().HoldMax != 3 {
 		t.Fatalf("v3 HoldMax = %d, want 3", cat.CapacityPolicy().HoldMax)
@@ -221,7 +221,7 @@ model_cutoff:
 model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
-    mode: explicit
+    mode: local_kv
 capacity:
   hold:
     max_holds: 3
@@ -275,15 +275,15 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		hasThink   bool
 		thinkStyle string
 		cutoff     string
-		cacheMode  providerprofile.PromptCacheMode
+		cacheMode  providerprofile.PromptCacheStyle
 		holdMax    int
 		hasNS      bool
 	}
 	defaultHoldMax := DefaultCapacityPolicy().HoldMax
 	validTuples := map[observedTuple]string{
-		{hasThink: true, thinkStyle: "effort_levels", cutoff: "2026-01", cacheMode: providerprofile.PromptCacheNone, holdMax: 2, hasNS: true}: "revA",
-		{hasThink: true, thinkStyle: "adaptive", cutoff: "2026-02", cacheMode: providerprofile.PromptCacheExplicit, holdMax: 3, hasNS: true}:  "revB",
-		{hasThink: false, thinkStyle: "", cutoff: "", cacheMode: providerprofile.PromptCacheImplicit, holdMax: defaultHoldMax, hasNS: true}:   "revC",
+		{hasThink: true, thinkStyle: "effort_levels", cutoff: "2026-01", cacheMode: providerprofile.PromptCacheNone, holdMax: 2, hasNS: true}:      "revA",
+		{hasThink: true, thinkStyle: "adaptive", cutoff: "2026-02", cacheMode: providerprofile.PromptCacheLocalKV, holdMax: 3, hasNS: true}:        "revB",
+		{hasThink: false, thinkStyle: "", cutoff: "", cacheMode: providerprofile.PromptCacheAutomaticPrefix, holdMax: defaultHoldMax, hasNS: true}: "revC",
 	}
 	readTuple := func() observedTuple {
 		rev := cat.Revision()
@@ -293,7 +293,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		}
 		think, ok := rev.MatchThinkingRule("anthropic/race-probe")
 		cutoff := rev.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "race-probe")
-		cache := rev.PromptCacheForModel(providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheImplicit}, "race-probe")
+		cache := rev.PromptCacheForModel(providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}, "race-probe")
 		return observedTuple{
 			hasThink:   ok,
 			thinkStyle: think.Style,
