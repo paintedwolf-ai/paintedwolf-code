@@ -3,13 +3,17 @@ package portablepython_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
@@ -120,20 +124,27 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 	})
 
 	t.Run("normal inherited locale succeeds on clean pytest with and without pytest.ini", func(t *testing.T) {
+		testutil.FailErr(t, "write test_clean_then_open.py", os.WriteFile(filepath.Join(apiDir, "test_clean_then_open.py"), []byte(
+			"def test_ok_with_later_open():\n    try:\n        open('/opt/later_explicit.txt')\n    except OSError:\n        pass\n    assert 1 + 1 == 2\n",
+		), 0o644))
+
+		var noIniAttempts int32
 		for _, tc := range []struct {
 			name    string
 			withIni bool
+			target  string
 		}{
-			{"with_ini", true},
-			{"without_ini", false},
+			{"with_ini", true, "test_clean.py"},
+			{"without_ini", false, "test_clean.py"},
+			{"without_ini_later_explicit_open", false, "test_clean_then_open.py"},
 		} {
 			iniPath := filepath.Join(apiDir, "pytest.ini")
 			if tc.withIni {
 				testutil.FailErr(t, "write pytest.ini", os.WriteFile(iniPath, []byte("[pytest]\n"), 0o644))
-			} else {
-				_ = os.Remove(iniPath)
+			} else if err := os.Remove(iniPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("remove pytest.ini: %v", err)
 			}
-			raw, callOut := invokeCmd(t, "pytest -q test_clean.py")
+			raw, callOut := invokeCmd(t, "pytest -q "+tc.target)
 			var cmdResult struct {
 				Status int `json:"status"`
 			}
@@ -141,11 +152,27 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 			if cmdResult.Status != 0 {
 				t.Fatalf("clean pytest (%s) failed: status=%d raw=%s", tc.name, cmdResult.Status, raw)
 			}
-			if callOut.Facts.PythonOutsidePaths != nil && callOut.Facts.PythonOutsidePaths.Summary != nil {
-				t.Logf("clean pytest (%s) inherited-locale observations: attempts=%d samples=%+v",
-					tc.name, callOut.Facts.PythonOutsidePaths.Summary.Attempts, callOut.Facts.PythonOutsidePaths.Summary.Samples)
-			} else {
-				t.Logf("clean pytest (%s) inherited-locale observations: none", tc.name)
+			obs := callOut.Facts.PythonOutsidePaths
+			if obs != nil && obs.Summary != nil {
+				t.Logf("clean pytest (%s) inherited-locale observations: attempts=%d hasOmitted=%v samples=%+v",
+					tc.name, obs.Summary.Attempts, obs.Summary.HasOmitted, obs.Summary.Samples)
+			}
+			if tc.name == "without_ini" && obs != nil && obs.Summary != nil {
+				noIniAttempts = obs.Summary.Attempts
+			}
+			if tc.name == "without_ini_later_explicit_open" {
+				if obs.Empty() || !obs.Summary.HasOmitted {
+					t.Fatalf("without_ini_later_explicit_open expected saturated HasOmitted=true, got %+v", obs)
+				}
+				if noIniAttempts > 0 && obs.Summary.Attempts <= noIniAttempts {
+					t.Fatalf("expected attempts to increase after later explicit open: baseline=%d got=%d", noIniAttempts, obs.Summary.Attempts)
+				}
+				gc := oar.NewGuardContext()
+				policyfacts.ObservePythonOutsidePaths(context.Background(), gc, obs)
+				pathsDisplay, _ := gc.ObservationData["python_outside_paths_display"].(string)
+				if !strings.HasSuffix(pathsDisplay, ", …") || len(pathsDisplay) > 128 {
+					t.Fatalf("expected bounded omission marker in screened display, got %q (len=%d)", pathsDisplay, len(pathsDisplay))
+				}
 			}
 		}
 	})

@@ -7,8 +7,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 const (
@@ -21,6 +23,21 @@ const (
 	pythonFoldersFallbackLabel   = "its mounted folders"
 	pythonWithheldOverlongLabel  = "(path over length limit)"
 )
+
+// ObservePythonOutsidePaths projects a tool invocation's aggregated
+// outside-path observations onto gc for PYTHON_PATH_OUTSIDE_FOLDERS.
+func ObservePythonOutsidePaths(ctx context.Context, gc *oar.GuardContext, obs *guidance.PythonOutsidePaths) {
+	if gc == nil || obs.Empty() {
+		return
+	}
+	attempts, pathsDisplay, foldersDisplay, readRoute := projectPythonOutsidePaths(ctx, obs)
+	gc.PutRejectData(toolrejection.PythonPathOutsideFoldersCode, map[string]any{
+		"python_outside_attempts":   attempts,
+		"python_outside_read_route": readRoute,
+	})
+	gc.ObservationData["python_outside_paths_display"] = pathsDisplay
+	gc.ObservationData["python_folders_display"] = foldersDisplay
+}
 
 // projectPythonOutsidePaths converts a tool invocation's aggregated outside-path
 // observations into the four bounded OAR facts for PYTHON_PATH_OUTSIDE_FOLDERS.
