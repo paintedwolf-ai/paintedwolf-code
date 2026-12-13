@@ -381,9 +381,11 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
-	// Settled rejection path: a forbidden recall(job.output) settles as
-	// rejected via production settleRejectedInvocation and recovers once by identity.
-	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "missing-handle", "cursor": "0"}}}
+	// Settled rejection path: a forbidden recall(job.output) against a known valid
+	// handle settles as rejected via production settleRejectedInvocation and recovers
+	// once by identity. Missing-handle reader behavior is separately covered in the
+	// native reader parity tests.
+	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hJob, "cursor": "0"}}}
 	testutil.FailErr(t, "append assistant bad job call", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
 		ID: "asst-job-bad", Role: api.MessageRoleAssistant,
 		ToolCalls: []api.ToolCall{{ID: "call-job-bad", Name: "recall", Args: badArgs}},
@@ -394,6 +396,9 @@ func runJobOutputSettlementRecoveryA7(
 	if badRun.receipt == nil || badRun.reject == nil {
 		t.Fatalf("expected rejected recall job.output with receipt, got receipt=%+v reject=%+v", badRun.receipt, badRun.reject)
 	}
+	if badRun.reject.Code() != "RECALL_RECORD_FORBIDDEN" {
+		t.Fatalf("expected RECALL_RECORD_FORBIDDEN rejection code, got %q", badRun.reject.Code())
+	}
 	badSettled := loop.Batch.settleRejectedInvocation(ctx, sess, sessionID, badTC, "asst-job-bad", badRun)
 	if badSettled.toolMsg.ToolResult == nil || badSettled.toolMsg.ToolResult.Invocation == nil {
 		t.Fatalf("settleRejectedInvocation missing receipt: %+v", badSettled.toolMsg)
@@ -402,16 +407,17 @@ func runJobOutputSettlementRecoveryA7(
 	testutil.FailErr(t, "RecoverSettledToolResults bad 2", recovery.RecoverSettledToolResults(ctx))
 	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages bad", err)
-	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.toolMsg.ToolResult.Invocation.ID, badRun.reject.Code())
+	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.toolMsg.ToolResult.Invocation.ID, "RECALL_RECORD_FORBIDDEN")
 	if jobDispatches.Load() != 1 {
 		t.Fatalf("recovery or forbidden rejection dispatched job.output: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
-	// Rejection followed by same-occurrence retry must NOT hang (inflight was released
-	// by settleRejectedInvocation) and must NOT re-dispatch the underlying reader.
+	// Rejection followed by same-occurrence retry with permissions restored (baseTC)
+	// must NOT hang (inflight was released by settleRejectedInvocation) and must NOT
+	// re-dispatch the underlying reader.
 	badRetryDone := make(chan toolInvocation, 1)
 	go func() {
-		badRetryDone <- loop.Tools.executeToolCall(ctx, sess, sessionID, "recall missing job.output retry", nil,
+		badRetryDone <- loop.Tools.executeToolCall(ctx, sess, sessionID, "recall forbidden job.output retry", nil,
 			badTC, baseTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
 	}()
 	select {
@@ -425,8 +431,8 @@ func runJobOutputSettlementRecoveryA7(
 	case <-time.After(3 * time.Second):
 		t.Fatal("same-occurrence retry after rejection hung (inflight slot leaked)")
 	}
-	if jobDispatches.Load() != 2 {
-		t.Fatalf("retry after rejection redispatched reader: dispatches=%d, want 2", jobDispatches.Load())
+	if jobDispatches.Load() != 1 {
+		t.Fatalf("retry after rejection redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 }
 
