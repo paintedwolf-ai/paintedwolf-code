@@ -433,69 +433,6 @@ func (e *EnumDef) validateTSGroups() error {
 	return nil
 }
 
-var groupName = regexp.MustCompile(`^[a-z][a-z0-9]*(_[a-z0-9]+)*$`)
-
-// validateGroups requires each group to be declared with its property, named
-// in snake_case, and to hold at least one value.
-func (e *EnumDef) validateGroups() error {
-	members := make(map[string]int, len(e.Groups))
-	for name, property := range e.Groups {
-		if !groupName.MatchString(name) {
-			return fmt.Errorf("group %q is not snake_case", name)
-		}
-		if strings.TrimSpace(property) == "" {
-			return fmt.Errorf("group %q needs a description of the property its values share", name)
-		}
-		members[name] = 0
-	}
-	for _, value := range e.Values {
-		seen := map[string]bool{}
-		for _, group := range value.Groups {
-			if _, ok := members[group]; !ok {
-				return fmt.Errorf("value %q names undeclared group %q", value.ID, group)
-			}
-			if seen[group] {
-				return fmt.Errorf("value %q names group %q twice", value.ID, group)
-			}
-			seen[group] = true
-			members[group]++
-		}
-	}
-	for name, count := range members {
-		if count == 0 {
-			return fmt.Errorf("group %q has no values", name)
-		}
-	}
-	return nil
-}
-
-// groupValues returns the values of one group in vocab order, or every value
-// when group is empty.
-func (e EnumDef) groupValues(group string) ([]EnumValue, error) {
-	if group == "" {
-		return e.Values, nil
-	}
-	if _, ok := e.Groups[group]; !ok {
-		return nil, fmt.Errorf("%s declares no group %q", e.Name, group)
-	}
-	var out []EnumValue
-	for _, value := range e.Values {
-		if slices.Contains(value.Groups, group) {
-			out = append(out, value)
-		}
-	}
-	return out, nil
-}
-
-func (e EnumDef) groupNames() []string {
-	names := make([]string, 0, len(e.Groups))
-	for name := range e.Groups {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
 // validateTSLabels requires complete label tables.
 func (e *EnumDef) validateTSLabels() error {
 	t := e.TSLabels

@@ -163,36 +163,6 @@ func renderGo(e EnumDef) ([]byte, error) {
 	return formatted, nil
 }
 
-// renderGoGroups emits one membership method per declared group.
-func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
-	for _, group := range e.groupNames() {
-		members, err := e.groupValues(group)
-		if err != nil {
-			return err
-		}
-		method := "Is" + snakeToExported(group)
-		b.WriteString("\n")
-		for _, line := range wrapComment(method+" reports whether the value is in the "+group+" group: "+strings.TrimSpace(e.Groups[group]), 76) {
-			b.WriteString("// " + line + "\n")
-		}
-		names := make([]string, len(members))
-		for i, value := range members {
-			name, err := e.constName(value)
-			if err != nil {
-				return err
-			}
-			names[i] = name
-		}
-		list := strings.Join(names, ", ")
-		fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.Name, method)
-		fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", list)
-		valuesFn := e.Name + snakeToExported(group) + "Values"
-		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
-		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.Name, e.Name, list)
-	}
-	return nil
-}
-
 func renderGoErrorRecovery(b *bytes.Buffer, e EnumDef) error {
 	b.WriteString("\n// Recovery returns the next action declared for the error code.\n")
 	b.WriteString("func (c ApiErrorCode) Recovery() string {\n\tswitch c {\n")
