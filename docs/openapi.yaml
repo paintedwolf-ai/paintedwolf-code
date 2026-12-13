@@ -34667,8 +34667,10 @@ components:
         - process_control
         - credential_store
         - host_execution
+        - local_port
         - local_listen
         - loopback_connect
+        - path
         - read_path
         - write_root
         - credential_file
