@@ -81,7 +81,7 @@ func newMatrixLoopbackCapture(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter)
+			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -305,7 +305,7 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	autoRoute := matrixRouteSpec{name: "automatic_prefix", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
 	claudeRoute := matrixRouteSpec{name: "direct_claude", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true}
@@ -679,7 +679,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	t.Run("all registered SessionProducerKinds traverse real ScreenOutbound and adapter capture", func(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC))

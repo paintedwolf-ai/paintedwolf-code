@@ -83,6 +83,17 @@ func formatSanitizedWireViolations(res *promptcachesim.SimResult) string {
 	return strings.Join(parts, ",")
 }
 
+func pc03OpenAIResidency() promptcachesim.ResidencyScenario {
+	return promptcachesim.ResidencyScenario{
+		Name:            "openai_automatic_warm",
+		AffinityMode:    "session_key",
+		ColdAfter:       10 * time.Minute,
+		BlockSizeTokens: 128,
+		EvictionPolicy:  "lru",
+		ReplicaCount:    1,
+	}
+}
+
 // simulateAnthropicWireStrict enforces the simulator's blocking wire rules
 // unconditionally (AllowTopLevelVolatileTail=false), never waiving violations
 // or writing into the simulator on a blocking error.
@@ -91,8 +102,9 @@ func simulateAnthropicWireStrict(
 	raw []byte,
 	claudeProf promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
+	opts promptcachesim.ParseOptions,
 ) (*promptcachesim.SimResult, error) {
-	parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+	parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, opts)
 	if pErr != nil {
 		return nil, fmt.Errorf("parse anthropic: %w", pErr)
 	}
@@ -381,7 +393,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-re04-smoke", func(s string) int { return max(1, len(s)/4) })
 		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 		var mu sync.Mutex
 		coordCallNum := 0
@@ -567,7 +579,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("pc03-re04-40call", func(s string) int { return max(1, len(s)/4) })
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	var mu sync.Mutex
 	coordCallNum := 0
@@ -754,7 +766,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("pc03-re04-restart", func(s string) int { return max(1, len(s)/4) })
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	var mu sync.Mutex
 	coordCallNum := 0
@@ -964,7 +976,7 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 				{"role": "user", "content": [{"type": "text", "text": "volatile tail state injection"}]}
 			]
 		}`)
-		res, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter)
+		res, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		if !errors.Is(err, promptcachesim.ErrWireViolation) {
 			t.Fatalf("expected ErrWireViolation, got %v", err)
 		}
@@ -986,7 +998,7 @@ func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
 		var capturedErr string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter)
+			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 			if sErr != nil {
 				capturedErr = sErr.Error()
 				http.Error(w, sErr.Error(), http.StatusBadRequest)

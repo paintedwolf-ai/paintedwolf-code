@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -267,12 +266,19 @@ func TestUtilityRequestStampsProducerKindAndPreservesPurpose(t *testing.T) {
 func TestUtilityResidualBudgetRefusesBeforeProviderSend(t *testing.T) {
 	provider := &namedStubProvider{id: "tiny-lite"}
 	reg := newTestRegistry()
-	reg.catalog = mustTestProviderCatalog(t, CatalogEntry{
-		ID:     "tiny-lite",
-		Kind:   "openai",
-		Models: []modelinfo.Entry{{ID: "tiny-model", ContextLength: 2048, MaxTokens: 512}},
-	})
-	testutil.FailErr(t, "register tiny-lite", reg.Register(provider))
+	reg.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+		Providers: map[string]modelcall.Provider{"tiny-lite": provider},
+		Entries: map[string]CatalogEntry{
+			"tiny-lite": {
+				ID:     "tiny-lite",
+				Kind:   "openai",
+				Models: []modelinfo.Entry{{ID: "tiny-model", ContextLength: 2048, MaxTokens: 512}},
+			},
+		},
+	}))
+	if got := reg.ContextLength("tiny-lite", "tiny-model"); got != 2048 {
+		t.Fatalf("ContextLength = %d, want 2048", got)
+	}
 	sum := &RegistrySummarizer{
 		Registry:     reg,
 		Purpose:      "warm_seed",

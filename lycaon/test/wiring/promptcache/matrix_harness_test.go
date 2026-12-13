@@ -151,7 +151,7 @@ func newFailClosedLoopbackServer(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter)
+			res, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter, promptcachesim.ParseOptions{HasVolatileTail: true})
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, f.openaiProfile, f.counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -233,7 +233,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 	}
 	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
 	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
-	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	t.Run("two byte-identical concurrent logical calls on same endpoint with overlap barrier and one retry", func(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
