@@ -120,11 +120,21 @@ export function createFilesTreeSource(props: SourceProps, deps: {
         failed,
         settled,
         locations: current?.intent.chat_id === chat ? current?.outside_locations ?? [] : [],
-        workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
       };
-    }, ({ project, chat, failed, settled, locations, workers }) => {
+    }, ({ project, chat, failed, settled, locations }) => {
       untrack(() => {
         recordChatLocations(project, locations, { chatId: chat, settled, failed });
+      });
+    });
+    createEffect(() => {
+      const current = state();
+      const chat = props.chatId;
+      return {
+        project: props.projectId,
+        workers: current?.intent.chat_id === chat ? current?.worker_workspaces ?? [] : [],
+      };
+    }, ({ project, workers }) => {
+      untrack(() => {
         recordWorkerWorkspaces(project, workers);
       });
     });
