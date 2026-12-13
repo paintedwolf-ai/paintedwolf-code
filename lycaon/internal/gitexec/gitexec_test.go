@@ -208,7 +208,7 @@ func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
 	testutil.FailErr(t, "read pinned layout", err)
 	lfsBin := bundledGitLFSBinary(t)
 	if st, err := os.Stat(lfsBin); err != nil || st.IsDir() || st.Mode()&0o111 == 0 {
-		t.Skip("bundled git-lfs missing — run ./task gitengine:fetch")
+		t.Fatalf("bundled git-lfs missing or not executable at %q (err=%v) — run ./task gitengine:fetch", lfsBin, err)
 	}
 
 	sentinelDir := t.TempDir()
@@ -217,15 +217,11 @@ func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
 	writeExecutable(t, filepath.Join(sentinelDir, "git-lfs"), fmt.Sprintf("#!/bin/sh\necho \"git-lfs $*\" >> %q\nexit 98\n", sentinelLog))
 	sentinelPath := sentinelDir + string(filepath.ListSeparator) + "/usr/bin:/bin"
 	t.Setenv("PATH", sentinelPath)
-	prevResolved := exec.ResolvedPathValue()
+	if prev := exec.ResolvedPathValue(); prev != "" {
+		t.Fatalf("unexpected pre-existing resolved PATH source: %q", prev)
+	}
 	exec.SetResolvedPathSource(func() string { return sentinelPath })
-	t.Cleanup(func() {
-		if prevResolved == "" {
-			exec.SetResolvedPathSource(nil)
-			return
-		}
-		exec.SetResolvedPathSource(func() string { return prevResolved })
-	})
+	t.Cleanup(func() { exec.SetResolvedPathSource(nil) })
 	if got := exec.EffectivePathValue(); got != sentinelPath {
 		t.Fatalf("EffectivePathValue() = %q, want %q", got, sentinelPath)
 	}
