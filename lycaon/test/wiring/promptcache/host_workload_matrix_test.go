@@ -472,7 +472,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
+		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client.RegisterEager(t, h, compaction.WindowSourceAuto, totalCalls+10)
 
 		workspaceDir := t.TempDir()
@@ -682,7 +682,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
+		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client.RegisterEager(t, h, compaction.WindowSourceExplicit, totalCalls+10)
 
 		workspaceDir := t.TempDir()
@@ -1000,7 +1000,7 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		h = wiring.BuildForTest(t, wiring.WithLLMClient(client), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client.RegisterEager(t, h, compaction.WindowSourceAuto, 30)
 		h.Start(t)
 
@@ -1305,7 +1305,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
 			},
 		}
-		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
+		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client1.RegisterEager(t, h1, compaction.WindowSourceAuto, totalCalls+10)
 
 		askMode := api.SessionModeAsk
@@ -1354,7 +1354,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		},
 	}
-	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
+	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2), wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 	client2.RegisterEager(t, h2, compaction.WindowSourceAuto, totalCalls+10)
 
 	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)

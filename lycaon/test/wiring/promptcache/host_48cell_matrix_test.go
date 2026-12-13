@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/decide/decidetest"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -428,8 +429,11 @@ func extractAnthropicRecallToolTarget(raw []byte) (string, int64, error) {
 			} `json:"entries"`
 		} `json:"history"`
 	}
-	if err := json.NewDecoder(strings.NewReader(pairedText[start:])).Decode(&payload); err != nil || payload.History == nil {
-		return "", 0, fmt.Errorf("decode paired anthropic recall history payload: %v", err)
+	if err := json.NewDecoder(strings.NewReader(pairedText[start:])).Decode(&payload); err != nil {
+		return "", 0, fmt.Errorf("decode paired anthropic recall history payload: %w", err)
+	}
+	if payload.History == nil {
+		return "", 0, fmt.Errorf("decode paired anthropic recall history payload: missing history")
 	}
 	type coord struct {
 		id  string
@@ -556,6 +560,30 @@ func countCompletionsByRole(attempts []ObservedWireAttempt) HostWorkloadCompleti
 	return out
 }
 
+func logHost48TokenBounds(t *testing.T, cellID string, attempts []ObservedWireAttempt) {
+	t.Helper()
+	var firstCoord, maxCoord, firstWorker, maxWorker int
+	for _, a := range attempts {
+		switch a.ProducerKind {
+		case modelcall.ProducerCoordinator:
+			if firstCoord == 0 {
+				firstCoord = a.InputTokens
+			}
+			if a.InputTokens > maxCoord {
+				maxCoord = a.InputTokens
+			}
+		case modelcall.ProducerWorker:
+			if firstWorker == 0 {
+				firstWorker = a.InputTokens
+			}
+			if a.InputTokens > maxWorker {
+				maxWorker = a.InputTokens
+			}
+		}
+	}
+	t.Logf("%s token bounds: first_coord=%d max_coord=%d first_worker=%d max_worker=%d", cellID, firstCoord, maxCoord, firstWorker, maxWorker)
+}
+
 func countCompletedCommandToolResults(msgs []api.Message) int {
 	n := 0
 	for _, m := range msgs {
@@ -568,10 +596,10 @@ func countCompletedCommandToolResults(msgs []api.Message) int {
 	return n
 }
 
-// verifyCompletedCommandReadSequence verifies that durable completed `command`
-// tool results in SQLite match the exact expected ordered list of `cat <path>`
-// reads with no duplicates or missing files.
-func verifyCompletedCommandReadSequence(t *testing.T, label string, msgs []api.Message, expectedPaths []string) int {
+// verifyCompletedCommandSequence verifies that durable completed `command`
+// tool results in SQLite match the exact expected ordered command strings with
+// no duplicates or missing steps.
+func verifyCompletedCommandSequence(t *testing.T, label string, msgs []api.Message, expectedCmds []string) int {
 	t.Helper()
 	var gotCmds []string
 	for _, m := range msgs {
@@ -582,16 +610,27 @@ func verifyCompletedCommandReadSequence(t *testing.T, label string, msgs []api.M
 			gotCmds = append(gotCmds, strings.TrimSpace(cmd))
 		}
 	}
-	if len(gotCmds) != len(expectedPaths) {
-		t.Fatalf("%s durable completed command reads = %d, want exact %d", label, len(gotCmds), len(expectedPaths))
+	if len(gotCmds) != len(expectedCmds) {
+		t.Fatalf("%s durable completed commands = %d, want exact %d", label, len(gotCmds), len(expectedCmds))
 	}
-	for i, wantPath := range expectedPaths {
-		wantCmd := "cat " + wantPath
+	for i, wantCmd := range expectedCmds {
 		if gotCmds[i] != wantCmd {
-			t.Fatalf("%s command read sequence mismatch at index %d: got %q, want %q", label, i, gotCmds[i], wantCmd)
+			t.Fatalf("%s command sequence mismatch at index %d: got %q, want %q", label, i, gotCmds[i], wantCmd)
 		}
 	}
 	return len(gotCmds)
+}
+
+// verifyCompletedCommandReadSequence verifies that durable completed `command`
+// tool results in SQLite match the exact expected ordered list of `cat <path>`
+// reads with no duplicates or missing files.
+func verifyCompletedCommandReadSequence(t *testing.T, label string, msgs []api.Message, expectedPaths []string) int {
+	t.Helper()
+	expectedCmds := make([]string, len(expectedPaths))
+	for i, p := range expectedPaths {
+		expectedCmds[i] = "cat " + p
+	}
+	return verifyCompletedCommandSequence(t, label, msgs, expectedCmds)
 }
 
 // verifyTwoStepRecallForRoute validates both recall steps against durable
@@ -838,17 +877,20 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 	switch workload {
 	case "implementation_long", "review_short":
-		// Full PC03 card scripts: 300 calls (Agent/Build) for implementation_long
-		// and 40 calls (Ask) for review_short.
+		// Full PC03 card scripts: 300 calls (Agent+Build with real mutating
+		// workspace write + progress closure) for implementation_long across
+		// all 6 windows (including 32K, using production deferred-tool surface
+		// via WithDecider), and 40 calls (Ask) for review_short.
+		isImpl := workload == "implementation_long"
 		totalCalls := 40
 		maxWait := 90 * time.Second
 		ctxTimeout := 120 * time.Second
-		if workload == "implementation_long" {
+		if isImpl {
 			totalCalls = 300
-			maxWait = 5 * time.Minute
-			ctxTimeout = 6 * time.Minute
+			maxWait = 7 * time.Minute
+			ctxTimeout = 8 * time.Minute
 		}
-		readTurns := totalCalls - 3 // reads + step1 recall + step2 recall + final answer
+		readTurns := totalCalls - 3 // reads (+ mutating write & progress close on impl) + 2-step recall + final answer
 		inv.DeclaredPhysicalSends = totalCalls + 1
 		hiddenSentinel := fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(winSpec.ID))
 		anchorPrefix := "H48Anchor"
@@ -898,11 +940,25 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			case prod != modelcall.ProducerCoordinator:
 				writeResp(w, raw, fmt.Sprintf("msg_h48_u_%d", stepIdx), res, nil, "H48 session")
 			case n <= readTurns:
-				writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
-					ID:   fmt.Sprintf("call_h48_%03d", n),
-					Name: "command",
-					Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
-				}}, "")
+				if isImpl && n == readTurns-1 {
+					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_h48_write_%03d", n),
+						Name: "command",
+						Args: map[string]any{"command": fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", winSpec.ID)},
+					}}, "")
+				} else if isImpl && n == readTurns {
+					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_h48_progress_%03d", n),
+						Name: "update_progress",
+						Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}},
+					}}, "")
+				} else {
+					writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_h48_%03d", n),
+						Name: "command",
+						Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
+					}}, "")
+				}
 			case n == readTurns+1:
 				writeResp(w, raw, fmt.Sprintf("msg_h48_%d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_h48_rec_idx_%03d", n),
@@ -944,7 +1000,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
-		h := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
+		h := wiring.BuildForTestAt(t, storeDir,
+			wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled),
+			wiring.WithDecider(&decidetest.Fake{}),
+		)
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, totalCalls+10)
 
 		workspaceDir := t.TempDir()
@@ -971,24 +1030,35 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 		}
 
-		// Use explicit Ask mode + Build posture for implementation_long (and Ask
-		// mode for review_short) so the standing prompt + tool schemas stay
-		// legally below the 32K physical window across all 6 window cells while
-		// admitting command and recall identically on every window.
-		askMode := api.SessionModeAsk
-		createReq := api.CreateSessionRequest{
-			Mode:       &askMode,
-			ProviderID: client.providerID,
-			Model:      client.modelID,
-		}
-		if workload == "implementation_long" {
-			createReq.Posture = api.SessionPostureBuild
+		var createReq api.CreateSessionRequest
+		if isImpl {
+			wiring.WriteTestProjectApprovalsAllowWrite(t, workspaceDir)
+			agentMode := api.SessionModeAgent
+			createReq = api.CreateSessionRequest{
+				Mode:       &agentMode,
+				Posture:    api.SessionPostureBuild,
+				ProviderID: client.providerID,
+				Model:      client.modelID,
+			}
+		} else {
+			askMode := api.SessionModeAsk
+			createReq = api.CreateSessionRequest{
+				Mode:       &askMode,
+				ProviderID: client.providerID,
+				Model:      client.modelID,
+			}
 		}
 		sess, err := h.CreateHarnessSession(t, createReq, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), ctxTimeout)
 		defer cancel()
+		if isImpl {
+			// Seed pending progress so CheckReachedMutationProgress admits the
+			// real workspace write at turn readTurns-1; turn readTurns closes
+			// row p1 ("done") so OpenProgress does not emit PROGRESS_OPEN_BEFORE_CLOSEOUT.
+			h.SeedProgress(t, ctx, sess.ID)
+		}
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
 
 		progressFn := func() int {
@@ -1041,19 +1111,39 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		if len(rep.Violations) > 0 {
 			t.Fatalf("%s reconciliation failed: %v", cellID, rep.Violations)
 		}
-		expectedPaths := make([]string, 0, readTurns)
+		expectedCmds := make([]string, 0, readTurns)
 		for i := 1; i <= readTurns; i++ {
-			expectedPaths = append(expectedPaths, fmt.Sprintf("pkg/mod%03d.go", i))
+			if isImpl && i == readTurns-1 {
+				expectedCmds = append(expectedCmds, fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", winSpec.ID))
+			} else if isImpl && i == readTurns {
+				// Turn readTurns calls update_progress to close p1, not command.
+				continue
+			} else {
+				expectedCmds = append(expectedCmds, fmt.Sprintf("cat pkg/mod%03d.go", i))
+			}
 		}
-		observedReads := verifyCompletedCommandReadSequence(t, cellID, msgs, expectedPaths)
+		observedCmds := verifyCompletedCommandSequence(t, cellID, msgs, expectedCmds)
+		if isImpl {
+			appliedRaw, rErr := os.ReadFile(filepath.Join(workspaceDir, "pkg", "impl_applied.go"))
+			testutil.FailErr(t, cellID+" read mutated pkg/impl_applied.go", rErr)
+			if !strings.Contains(string(appliedRaw), "// applied "+winSpec.ID) {
+				t.Fatalf("%s mutated pkg/impl_applied.go missing marker: %q", cellID, string(appliedRaw))
+			}
+		}
+		logHost48TokenBounds(t, cellID, observed)
 		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
-		inv.ReachedWork.FilesRead = observedReads
+		inv.ReachedWork.FilesRead = observedCmds
 		inv.RecallEvidence = recallEv
 		return inv
 
 	case "worker_fanout":
-		const expectedCoordSends = 2
+		// 4 coordinator sends in genuine Agent+Build (production deferred-tool
+		// implement_investigate surface via WithDecider, ~15,915 standing tokens):
+		// (1) request_tools("task") to load task, (2) fan out 3 parallel
+		// repo-researcher workers, (3) update_progress to close p1 cleanly,
+		// (4) final completion after all 3 finish.
+		const expectedCoordSends = 4
 		const expectedWorkerSends = 6
 		const expectedSendsPerJob = 2
 		inv.DeclaredPhysicalSends = expectedCoordSends + expectedWorkerSends + 1
@@ -1157,7 +1247,12 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 			switch prod {
 			case modelcall.ProducerCoordinator:
-				if n == 1 {
+				switch n {
+				case 1:
+					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_load_task", Name: "request_tools", Args: map[string]any{"need": "task"}},
+					}, "")
+				case 2:
 					taskA := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")
 					taskA["name"] = "worker-a"
 					taskB := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")
@@ -1169,7 +1264,11 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 						{ID: "call_wf_b", Name: "task", Args: taskB},
 						{ID: "call_wf_c", Name: "task", Args: taskC},
 					}, "")
-				} else {
+				case 3:
+					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_progress_done", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}},
+					}, "")
+				default:
 					writeResp(w, raw, fmt.Sprintf("msg_wf_%d", stepIdx), res, nil, "H48 worker fanout complete.")
 				}
 			case modelcall.ProducerWorker:
@@ -1224,7 +1323,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
-		h := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
+		h := wiring.BuildForTestAt(t, storeDir,
+			wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled),
+			wiring.WithDecider(&decidetest.Fake{}),
+		)
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, 30)
 		h.Start(t)
 
@@ -1233,13 +1335,13 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
 		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
 
-		// Use explicit Ask mode + Build posture: Build posture exposes `task`,
-		// Ask mode legally admits read-scoped repo-researcher workers
-		// (session_ask_admission_test.go:75) while keeping standing system +
-		// tool-schema tokens below 32K (unlike Agent+Build's ~33,111 tokens).
-		askMode := api.SessionModeAsk
+		// Genuine Agent+Build across all 6 windows: WithDecider keeps
+		// implement_investigate at its 11 floor tools (~15,915 tokens, fitting
+		// legally inside 32K with 4,096 reserve), request_tools("task") loads
+		// `task`, and turn 3 closes the seeded progress row p1 cleanly.
+		agentMode := api.SessionModeAgent
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
-			Mode:       &askMode,
+			Mode:       &agentMode,
 			Posture:    api.SessionPostureBuild,
 			ProviderID: client.providerID,
 			Model:      client.modelID,
@@ -1327,6 +1429,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 		if len(rep.Violations) > 0 {
 			t.Fatalf("%s reconciliation failed: %v", cellID, rep.Violations)
 		}
+		logHost48TokenBounds(t, cellID, observed)
 		inv.Outcome = HostCellOutcomePassedPositive
 		inv.ActualHostCompletions = countCompletionsByRole(observed)
 		inv.ReachedWork.FilesRead = durableWorkerReads
@@ -1461,7 +1564,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			return coordCalls
 		}
 		t.Run("boot1", func(t *testing.T) {
-			h1 := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
+			h1 := wiring.BuildForTestAt(t, storeDir,
+				wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled),
+				wiring.WithDecider(&decidetest.Fake{}),
+			)
 			c1 := registerHost48Route(t, h1, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b1", winSpec, totalCalls+10)
 			askMode := api.SessionModeAsk
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
@@ -1486,7 +1592,10 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			t.Fatalf("%s: aborting boot2 because boot1 failed", cellID)
 		}
 
-		h2 := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
+		h2 := wiring.BuildForTestAt(t, storeDir,
+			wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled),
+			wiring.WithDecider(&decidetest.Fake{}),
+		)
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
@@ -1561,13 +1670,10 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 	inventories := make([]HostWorkloadCellInventory, 0, 48)
 
 	for _, workload := range host48Workloads {
-		workload := workload
 		t.Run(workload, func(t *testing.T) {
 			for _, winSpec := range host48WindowSpecs {
-				winSpec := winSpec
 				t.Run(winSpec.ID, func(t *testing.T) {
 					for _, routeKind := range host48Routes {
-						routeKind := routeKind
 						t.Run(routeKind, func(t *testing.T) {
 							inv := runHost48Cell(t, cfg, workload, winSpec, routeKind)
 							wantOutcome := HostCellOutcomePassedPositive
