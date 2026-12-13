@@ -164,6 +164,13 @@ func profileAndRunnerReaderRegistrations() []ReaderBindingRegistration {
 }
 
 func roleSpecificReaderRegistrations() []ReaderBindingRegistration {
+	return slices.Concat(
+		roleScopeAndCardRegistrations(),
+		roleWorkerOutputRegistrations(),
+	)
+}
+
+func roleScopeAndCardRegistrations() []ReaderBindingRegistration {
 	coordApp := ReaderApplicability{Roles: []string{ReaderRoleCoordinator}}
 	workerApp := ReaderApplicability{Roles: []string{ReaderRoleWorker}}
 	coordSrc := func(kind ReaderFactSourceKind, desc string) ReaderFactSource {
@@ -172,81 +179,53 @@ func roleSpecificReaderRegistrations() []ReaderBindingRegistration {
 	workerSrc := func(kind ReaderFactSourceKind, desc string) ReaderFactSource {
 		return ReaderFactSource{Symbol: readerSourceWorkerFacts, Kind: kind, Description: desc}
 	}
-	pair := func(
-		coordReg, workerReg ReaderBindingRegistration,
-	) []ReaderBindingRegistration {
-		return []ReaderBindingRegistration{coordReg, workerReg}
-	}
-
-	var regs []ReaderBindingRegistration
-	addPair := func(items []ReaderBindingRegistration) {
-		regs = append(regs, items...)
-	}
-	addPair(pair(
+	return []ReaderBindingRegistration{
 		NewReaderScalarBinding(ReaderFactReadGlobs, coordSrc(ReaderSourceSurface, "Coordinator path scope read globs"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactReadGlobs, workerSrc(ReaderSourceDerived, "Worker empty read globs"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactWriteGlobs, coordSrc(ReaderSourceSurface, "Coordinator path scope write globs"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactWriteGlobs, workerSrc(ReaderSourceCatalog, "Worker profile.WriteGlobs"), workerApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactLaneSSyncTools, coordSrc(ReaderSourceDerived, "LaneSyncTools"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactLaneSSyncTools, workerSrc(ReaderSourceDerived, "Worker empty lane sync tools"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactVisualReviewCadence, coordSrc(ReaderSourceSurface, "Coordinator on_request cadence"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactVisualReviewCadence, workerSrc(ReaderSourceDerived, "Worker empty visual cadence"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactRequestableCapabilities, coordSrc(ReaderSourceDerived, "Coordinator requestable capability labels"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRequestableCapabilities, workerSrc(ReaderSourceDerived, "Worker requestable capability labels"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactSurfaceCardLabel, coordSrc(ReaderSourceSurface, "Surface card label"), coordApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactSurfaceCardLabel, workerSrc(ReaderSourceDerived, "Worker empty surface card label"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactSurfaceCardRule, coordSrc(ReaderSourceSurface, "Surface card rule"), coordApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactSurfaceCardRule, workerSrc(ReaderSourceDerived, "Worker empty surface card rule"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactSurfacePublishesText, coordSrc(ReaderSourceSurface, "Surface card PublishesText"), coordApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
 		NewReaderScalarBinding(ReaderFactSurfacePublishesText, workerSrc(ReaderSourceDerived, "Worker false surface publishes text"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
+	}
+}
+
+func roleWorkerOutputRegistrations() []ReaderBindingRegistration {
+	coordApp := ReaderApplicability{Roles: []string{ReaderRoleCoordinator}}
+	workerApp := ReaderApplicability{Roles: []string{ReaderRoleWorker}}
+	coordSrc := func(kind ReaderFactSourceKind, desc string) ReaderFactSource {
+		return ReaderFactSource{Symbol: readerSourceCoordinatorFacts, Kind: kind, Description: desc}
+	}
+	workerSrc := func(kind ReaderFactSourceKind, desc string) ReaderFactSource {
+		return ReaderFactSource{Symbol: readerSourceWorkerFacts, Kind: kind, Description: desc}
+	}
+	return []ReaderBindingRegistration{
 		NewReaderScalarBinding(ReaderFactCardMayEdit, coordSrc(ReaderSourceSurface, "Surface card MayEdit"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayEdit, workerSrc(ReaderSourceDerived, "Worker false card may edit"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactCardMayRun, coordSrc(ReaderSourceSurface, "Surface card MayRun"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayRun, workerSrc(ReaderSourceDerived, "Worker false card may run"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, coordSrc(ReaderSourceSurface, "Surface card MayDispatch"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardMayDispatch, workerSrc(ReaderSourceDerived, "Worker false card may dispatch"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactCardEditDeferred, coordSrc(ReaderSourceSurface, "Surface card EditDeferred"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardEditDeferred, workerSrc(ReaderSourceDerived, "Worker false card edit deferred"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactCardOnlyTools, coordSrc(ReaderSourceSurface, "Surface card OnlyTools"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCardOnlyTools, workerSrc(ReaderSourceDerived, "Worker empty card only tools"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactAgentTools, coordSrc(ReaderSourceDerived, "Coordinator empty agent tools"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactAgentTools, workerSrc(ReaderSourceDerived, "Worker offered tool arg views"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactWorkerCheckIns, coordSrc(ReaderSourceDerived, "Coordinator empty worker check-ins"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactWorkerCheckIns, workerSrc(ReaderSourceDerived, "Worker check-in tool views"), workerApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-	))
-	addPair(pair(
 		NewReaderScalarBinding(ReaderFactRejectCodes, coordSrc(ReaderSourceDerived, "Coordinator empty reject codes"), coordApp, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactRejectCodes, workerSrc(ReaderSourceCatalog, "Worker recoverable reject codes"), workerApp, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog),
-	))
-	return regs
+	}
 }
 
 func visualShowReaderRegistrations() []ReaderBindingRegistration {

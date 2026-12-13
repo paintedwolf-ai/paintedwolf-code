@@ -106,6 +106,12 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	workerVarsB, err := prompts.Vars(workerReaderB.WithVision(false), nil)
 	contractcheck.FailErr(t, "Vars(worker B)", err)
 
+	assertInterleavedSessionObservations(t, coordVarsA, workerVarsB, workerProfileID)
+	assertAllSixFamiliesPopulated(t, coordVarsA, workerVarsB)
+}
+
+func assertInterleavedSessionObservations(t *testing.T, coordVarsA, workerVarsB map[string]any, workerProfileID string) {
+	t.Helper()
 	// Independent domain assertions for session A (coordinator, agent mode, Git root, web search on).
 	assertContractScalar(t, coordVarsA, prompts.ReaderFactIsCoordinator, true)
 	assertContractScalar(t, coordVarsA, prompts.ReaderFactSessionMode, "agent")
@@ -146,9 +152,6 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	if !okA || !okB || scratchA == "" || scratchB == "" || scratchA == scratchB {
 		t.Fatalf("scratch dirs must be distinct non-empty session paths: A=%q B=%q", scratchA, scratchB)
 	}
-
-	// Verify all 6 Reader families are populated through typed accessors.
-	assertAllSixFamiliesPopulated(t, coordVarsA, workerVarsB)
 }
 
 func assertAllSixFamiliesPopulated(t *testing.T, coordVars, workerVars map[string]any) {
