@@ -453,3 +453,95 @@ func TestRealSynthesisOutOfOrderSameWatermarkMonotonicRevision(t *testing.T) {
 		t.Fatalf("late producer A overwrote newer same-watermark candidate: %+v", stagedAfterA.Continuation.Summary.Facts)
 	}
 }
+
+type failingGetPendingCompaction struct {
+	Compaction
+	getErr error
+}
+
+func (f *failingGetPendingCompaction) GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (*store.PendingCompactionEnrichment, bool, error) {
+	if f.getErr != nil {
+		return nil, false, f.getErr
+	}
+	return f.Compaction.GetPendingCompactionEnrichment(ctx, sessionID)
+}
+
+// TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation
+// verifies cold-open restart cleanup of a damaged pending row (reclaiming its
+// unreferenced spill while keeping active view intact) and error propagation
+// from nextEnrichmentRevision.
+func TestPendingEnrichmentRestartWithDamagedStageAndRevisionErrorPropagation(t *testing.T) {
+	ctx := t.Context()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "store.db")
+	sqlDB := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+	st := store.NewSQL(sqlDB)
+	st.SetDataDir(dataDir)
+	hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "ensure project dir", err)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	testutil.FailErr(t, "append messages", st.Transcript.AppendMessages(ctx, sess.ID,
+		api.Message{ID: "opener", Role: api.MessageRoleUser, Content: "task"},
+		api.Message{ID: "m1", Role: api.MessageRoleAssistant, Content: "work"},
+	))
+	msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read messages", err)
+
+	out := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("damaged restart spill ", 32)), 0)
+	damagedRel := out.SpillPath
+	damagedPath := tooloutput.DiskPath(hostDir, damagedRel)
+	settled := time.Now().Add(-2 * time.Minute)
+	testutil.FailErr(t, "age damaged spill", os.Chtimes(damagedPath, settled, settled))
+
+	testutil.FailErr(t, "publish gen 1", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: msgs[1].Ord,
+		CoveredThroughID:  msgs[1].ID,
+		SourceSeq:         msgs[1].Seq,
+		Messages:          []api.Message{{ID: "sum", Role: api.MessageRoleAssistant, Content: "baseline"}},
+	}))
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO pending_compaction_enrichments
+		(session_id, source_generation, episode_id, chunk_revision, covered_through_ord, covered_through_message_id, source_seq, view_json, tokens_before, tokens_after, created_at)
+		VALUES (?, 1, 'ep:1:corrupt', 777, ?, ?, ?, '{"format":99,"messages":[]}', 100, 50, '2026-01-01T00:00:00Z')`,
+		sess.ID, msgs[1].Ord, msgs[1].ID, msgs[1].Seq)
+	testutil.FailErr(t, "seed damaged pending row", err)
+	_, err = sqlDB.ExecContext(ctx, `INSERT INTO pending_compaction_spill_refs (session_id, project_id, rel_path) VALUES (?, ?, ?)`,
+		sess.ID, testdbseed.DefaultProjectID, damagedRel)
+	testutil.FailErr(t, "seed damaged spill ref", err)
+
+	// Restart with fresh store + Service: cold open Load cleans up the damaged
+	// stage, reclaims damagedRel, and preserves gen 1 active view.
+	restartedStore := store.NewSQL(sqlDB)
+	restartedStore.SetDataDir(dataDir)
+	restartedSvc := &Service{
+		sessionStore:    restartedStore.Sessions,
+		transcriptStore: restartedStore.Transcript,
+		compactionStore: restartedStore.Compaction,
+		recallAvailable: func(context.Context, *api.Session) bool { return true },
+	}
+	restartedSess, err := restartedStore.Sessions.Get(ctx, sess.ID)
+	testutil.FailErr(t, "get session after restart", err)
+
+	_, err = restartedSvc.Load(ctx, restartedSess)
+	testutil.FailErr(t, "cold open load with damaged pending row", err)
+	if restartedSess.CompactionGeneration != 1 {
+		t.Fatalf("generation = %d, want 1 preserved", restartedSess.CompactionGeneration)
+	}
+	if _, ok, err := restartedStore.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); err != nil || ok {
+		t.Fatalf("expected damaged row cleared on restart load, got ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Lstat(damagedPath); !os.IsNotExist(err) {
+		t.Fatalf("damaged row spill should have been reclaimed, got err=%v", err)
+	}
+
+	// Verify nextEnrichmentRevision propagates lookup errors instead of swallowing them.
+	lookupErr := errors.New("pending lookup storage error")
+	restartedSvc.compactionStore = &failingGetPendingCompaction{Compaction: restartedStore.Compaction, getErr: lookupErr}
+	if _, err := restartedSvc.nextEnrichmentRevision(ctx, sess.ID); !errors.Is(err, lookupErr) {
+		t.Fatalf("nextEnrichmentRevision error = %v, want %v", err, lookupErr)
+	}
+}

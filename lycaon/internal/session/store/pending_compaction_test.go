@@ -517,3 +517,164 @@ func TestPendingCompactionEnrichmentPropagatesNonStalenessErrors(t *testing.T) {
 		t.Fatalf("prior stage spill missing: %v", err)
 	}
 }
+
+func TestPendingCompactionEnrichmentDamagedRowCleanupAndConcurrentReplacement(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("restart cleans up damaged row, releases only unreferenced spills, and admits fresh stage", func(t *testing.T) {
+		dataDir := t.TempDir()
+		sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
+		testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+		st := NewSQL(sqlDB)
+		st.SetDataDir(dataDir)
+
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "ensure project data", err)
+
+		sharedOut := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("shared active spill ", 32)), 0)
+		damagedOut := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("damaged only spill ", 32)), 0)
+		sharedRel, damagedRel := sharedOut.SpillPath, damagedOut.SpillPath
+		sharedPath, damagedPath := tooloutput.DiskPath(hostDir, sharedRel), tooloutput.DiskPath(hostDir, damagedRel)
+		settled := time.Now().Add(-2 * time.Minute)
+		testutil.FailErr(t, "age shared spill", os.Chtimes(sharedPath, settled, settled))
+		testutil.FailErr(t, "age damaged spill", os.Chtimes(damagedPath, settled, settled))
+
+		// Active view owns sharedSpill at generation 1.
+		testutil.FailErr(t, "put active view", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
+			Generation: 1,
+			Messages: []api.Message{{
+				ID:         "sum",
+				Role:       api.MessageRoleTool,
+				Content:    "active: " + sharedRel,
+				ToolResult: &api.ToolResult{Content: sharedRel},
+			}},
+		}))
+
+		// Seed a damaged/incompatible pending row with a high chunk_revision (999)
+		// owning both sharedSpill and damagedOnlySpill.
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO pending_compaction_enrichments
+			(session_id, source_generation, episode_id, chunk_revision, covered_through_ord, covered_through_message_id, source_seq, view_json, tokens_before, tokens_after, created_at)
+			VALUES (?, 1, 'ep:1:damaged', 999, 0, NULL, 0, '{"format":99,"messages":[]}', 100, 50, '2026-01-01T00:00:00Z')`, sess.ID)
+		testutil.FailErr(t, "seed damaged pending row", err)
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO pending_compaction_spill_refs (session_id, project_id, rel_path) VALUES (?, ?, ?), (?, ?, ?)`,
+			sess.ID, testdbseed.DefaultProjectID, sharedRel,
+			sess.ID, testdbseed.DefaultProjectID, damagedRel)
+		testutil.FailErr(t, "seed damaged pending spill refs", err)
+
+		// Restart with a fresh store handle: damaged row must be surfaced (Corrupt=true), not hidden.
+		restarted := NewSQL(sqlDB)
+		restarted.SetDataDir(dataDir)
+		corrupt, ok, err := restarted.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+		testutil.FailErr(t, "read damaged row after restart", err)
+		if !ok || corrupt == nil || !corrupt.Corrupt || corrupt.ChunkRevision != 999 {
+			t.Fatalf("expected corrupt pending row surfaced, got ok=%v row=%+v", ok, corrupt)
+		}
+
+		// Conditional transactional cleanup via CAS discards the damaged row,
+		// releases only damagedOnlySpill, and preserves sharedSpill.
+		promoted, err := restarted.Compaction.PromotePendingCompactionEnrichment(ctx, sess.ID, *corrupt)
+		testutil.FailErr(t, "cleanup damaged row", err)
+		if promoted {
+			t.Fatal("damaged row must not promote")
+		}
+		if _, ok, err := restarted.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID); err != nil || ok {
+			t.Fatalf("expected damaged row discarded, got ok=%v err=%v", ok, err)
+		}
+		if _, err := os.Lstat(damagedPath); !os.IsNotExist(err) {
+			t.Fatalf("damaged-only spill should have been reclaimed, got err=%v", err)
+		}
+		if _, err := os.Lstat(sharedPath); err != nil {
+			t.Fatalf("shared active spill was wrongly reclaimed: %v", err)
+		}
+
+		// Fresh valid work with low ChunkRevision=1 stages and promotes cleanly.
+		fresh := PendingCompactionEnrichment{
+			SourceGeneration: 1,
+			EpisodeID:        "ep:1:damaged",
+			ChunkRevision:    1,
+			Messages:         []api.Message{{ID: "sum", Role: api.MessageRoleAssistant, Content: "fresh valid"}},
+		}
+		staged, err := restarted.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, fresh)
+		testutil.FailErr(t, "stage fresh valid candidate", err)
+		if !staged {
+			t.Fatal("expected fresh valid candidate to stage after damaged cleanup")
+		}
+		promoted, err = restarted.Compaction.PromotePendingCompactionEnrichment(ctx, sess.ID, fresh)
+		testutil.FailErr(t, "promote fresh valid candidate", err)
+		if !promoted {
+			t.Fatal("expected fresh valid candidate to promote")
+		}
+	})
+
+	t.Run("conditional cleanup preserves concurrently replaced valid row", func(t *testing.T) {
+		dataDir := t.TempDir()
+		sqlDB := testdbfixture.OpenPath(t, filepath.Join(dataDir, "store.db"))
+		testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
+		st := NewSQL(sqlDB)
+		st.SetDataDir(dataDir)
+
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+		hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "ensure project data", err)
+
+		freshOut := tooloutput.SpillWholeToolOutput(ctx, hostDir, tooloutput.Screened(strings.Repeat("concurrent valid spill ", 32)), 0)
+		freshRel := freshOut.SpillPath
+		freshPath := tooloutput.DiskPath(hostDir, freshRel)
+
+		testutil.FailErr(t, "put active view", st.Compaction.PutCompactionView(ctx, sess.ID, CompactionView{
+			Generation: 1,
+			Messages:   []api.Message{{ID: "sum", Role: api.MessageRoleAssistant, Content: "baseline"}},
+		}))
+
+		// Seed damaged row with high chunk_revision=500.
+		_, err = sqlDB.ExecContext(ctx, `INSERT INTO pending_compaction_enrichments
+			(session_id, source_generation, episode_id, chunk_revision, covered_through_ord, covered_through_message_id, source_seq, view_json, tokens_before, tokens_after, created_at)
+			VALUES (?, 1, 'ep:1:race', 500, 0, NULL, 0, '{"format":99,"messages":[]}', 100, 50, '2026-01-01T00:00:00Z')`, sess.ID)
+		testutil.FailErr(t, "seed damaged row", err)
+
+		// Reader 1 observes the damaged row before concurrent replacement.
+		corruptSnapshot, ok, err := st.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+		testutil.FailErr(t, "read damaged row", err)
+		if !ok || !corruptSnapshot.Corrupt {
+			t.Fatalf("expected corrupt snapshot, got ok=%v row=%+v", ok, corruptSnapshot)
+		}
+
+		// Concurrent producer stages a fresh valid row (even with the same
+		// episode/low revision, because damaged rows never block fresh work!).
+		validCandidate := PendingCompactionEnrichment{
+			SourceGeneration: 1,
+			EpisodeID:        "ep:1:race",
+			ChunkRevision:    1,
+			Messages: []api.Message{{
+				ID:         "sum",
+				Role:       api.MessageRoleTool,
+				Content:    "valid replacement: " + freshRel,
+				ToolResult: &api.ToolResult{Content: freshRel},
+			}},
+		}
+		staged, err := st.Compaction.StagePendingCompactionEnrichment(ctx, sess.ID, validCandidate)
+		testutil.FailErr(t, "replace damaged row with valid candidate", err)
+		if !staged {
+			t.Fatal("damaged high-revision row blocked fresh valid candidate")
+		}
+
+		// Reader 1 attempts conditional cleanup using its stale corruptSnapshot:
+		// must NOT delete the concurrently replaced valid row or its spill!
+		promoted, err := st.Compaction.PromotePendingCompactionEnrichment(ctx, sess.ID, *corruptSnapshot)
+		testutil.FailErr(t, "stale cleanup attempt", err)
+		if promoted {
+			t.Fatal("stale corrupt snapshot must not promote")
+		}
+		stillValid, ok, err := st.Compaction.GetPendingCompactionEnrichment(ctx, sess.ID)
+		testutil.FailErr(t, "verify valid replacement preserved", err)
+		if !ok || stillValid.Corrupt || stillValid.ChunkRevision != 1 {
+			t.Fatalf("concurrently replaced valid row was damaged or deleted: ok=%v row=%+v", ok, stillValid)
+		}
+		if _, err := os.Lstat(freshPath); err != nil {
+			t.Fatalf("valid replacement spill was wrongly reclaimed: %v", err)
+		}
+	})
+}

@@ -53,7 +53,6 @@ func (m *Service) scheduleSynthesis(ctx context.Context, sc *compaction.SimpleCo
 }
 
 func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *compaction.SimpleCompactor, info compaction.SessionInfo, originals []api.Message, snapshot store.CompactionView) {
-	chunkRevision := m.nextEnrichmentRevision(ctx, info.ID)
 	source := synthesisSource{
 		first: attemptSource{ord: originals[0].Ord, id: originals[0].ID},
 		last:  attemptSource{ord: originals[len(originals)-1].Ord, id: originals[len(originals)-1].ID},
@@ -67,6 +66,11 @@ func (m *Service) runSynthesis(ctx context.Context, token lifecycle.Turn, sc *co
 	calls := 0
 	var err error
 	defer func() { logSynthesisOutcome(ctx, info.ID, snapshot.Generation, source, calls, err) }()
+	chunkRevision, revErr := m.nextEnrichmentRevision(ctx, info.ID)
+	if revErr != nil {
+		err = revErr
+		return
+	}
 	beforeCall := func(callCtx context.Context) error {
 		if err := checkSynthesisSnapshot(callCtx, m.sessionStore, m.compactionStore, m.Model, info, snapshot); err != nil {
 			return err
@@ -133,7 +137,11 @@ func checkSynthesisSnapshot(ctx context.Context, sessions Sessions, compactions 
 }
 
 func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation) error {
-	return m.publishSynthesisWithRevision(ctx, info, snapshot, enriched, m.nextEnrichmentRevision(ctx, info.ID))
+	chunkRevision, err := m.nextEnrichmentRevision(ctx, info.ID)
+	if err != nil {
+		return err
+	}
+	return m.publishSynthesisWithRevision(ctx, info, snapshot, enriched, chunkRevision)
 }
 
 func (m *Service) publishSynthesisWithRevision(ctx context.Context, info compaction.SessionInfo, snapshot store.CompactionView, enriched *messageview.Continuation, chunkRevision int64) error {

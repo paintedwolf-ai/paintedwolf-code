@@ -31,12 +31,31 @@ type PendingCompactionEnrichment struct {
 	TokensBefore      int
 	TokensAfter       int
 	CreatedAt         time.Time
+	// Corrupt reports that a durable staged row exists but its stored
+	// projection payload is malformed, incompatible, or damaged and must be
+	// discarded transactionally by CAS before reuse.
+	Corrupt bool
 }
 
 var (
 	errPendingStageChanged = errors.New("pending compaction enrichment changed")
 	errPendingStageInvalid = errors.New("pending compaction enrichment invalidated")
+	errPendingStageCorrupt = errors.New("pending compaction enrichment corrupt")
 )
+
+func decodePendingProjection(viewJSON string) (compactionProjection, bool) {
+	var projection compactionProjection
+	if err := json.Unmarshal([]byte(viewJSON), &projection); err != nil {
+		return compactionProjection{}, false
+	}
+	if projection.Format != 1 ||
+		(projection.Continuation != nil && projection.Continuation.Format != messageview.ContinuationFormat) ||
+		hasDamagedContinuationProjection(projection) ||
+		len(projection.Messages) > messageview.MaxCompactionRows {
+		return compactionProjection{}, false
+	}
+	return projection, true
+}
 
 // StagePendingCompactionEnrichment durably stages a completed unadopted
 // enrichment candidate and takes ownership of its referenced spills.
@@ -138,6 +157,9 @@ func (s *sqlCompaction) StagePendingCompactionEnrichment(ctx context.Context, se
 }
 
 func shouldReplacePendingStage(ctx context.Context, qtx *db.Queries, sessionID string, existing db.GetPendingCompactionEnrichmentRow, candidate PendingCompactionEnrichment) (bool, error) {
+	if _, valid := decodePendingProjection(existing.ViewJson); !valid {
+		return true, nil
+	}
 	if int(existing.SourceGeneration) > candidate.SourceGeneration {
 		return false, nil
 	}
@@ -166,7 +188,9 @@ func shouldReplacePendingStage(ctx context.Context, qtx *db.Queries, sessionID s
 }
 
 // GetPendingCompactionEnrichment returns the session's staged candidate,
-// ok=false when none exists or its projection format is incompatible.
+// ok=false only when no row exists. Malformed, incompatible, or damaged rows
+// are surfaced with Corrupt=true so callers can discard them transactionally
+// by CAS without hiding their existence or spill ownership.
 func (s *sqlCompaction) GetPendingCompactionEnrichment(ctx context.Context, sessionID string) (*PendingCompactionEnrichment, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -178,16 +202,6 @@ func (s *sqlCompaction) GetPendingCompactionEnrichment(ctx context.Context, sess
 	if err != nil {
 		return nil, false, err
 	}
-	var projection compactionProjection
-	if err := json.Unmarshal([]byte(row.ViewJson), &projection); err != nil {
-		return nil, false, nil
-	}
-	if projection.Format != 1 || (projection.Continuation != nil && projection.Continuation.Format != messageview.ContinuationFormat) {
-		return nil, false, nil
-	}
-	if hasDamagedContinuationProjection(projection) {
-		return nil, false, nil
-	}
 	out := PendingCompactionEnrichment{
 		SourceGeneration:  int(row.SourceGeneration),
 		EpisodeID:         row.EpisodeID,
@@ -195,14 +209,18 @@ func (s *sqlCompaction) GetPendingCompactionEnrichment(ctx context.Context, sess
 		CoveredThroughOrd: row.CoveredThroughOrd,
 		CoveredThroughID:  db.StringFromNull(row.CoveredThroughMessageID),
 		SourceSeq:         row.SourceSeq,
-		Messages:          projection.Messages,
-		Continuation:      projection.Continuation,
 		TokensBefore:      int(row.TokensBefore),
 		TokensAfter:       int(row.TokensAfter),
 	}
 	if t, perr := db.ParseTime(row.CreatedAt); perr == nil {
 		out.CreatedAt = t
 	}
+	projection, valid := decodePendingProjection(row.ViewJson)
+	if !valid {
+		out.Corrupt = true
+		return &out, true, nil
+	}
+	out.Messages, out.Continuation = projection.Messages, projection.Continuation
 	return &out, true, nil
 }
 
@@ -234,17 +252,11 @@ func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, 
 		if !pendingStageMatches(cur, expected) {
 			return errPendingStageChanged
 		}
+		storedProjection, valid := decodePendingProjection(cur.ViewJson)
+		if !valid {
+			return errPendingStageCorrupt
+		}
 		if previousGeneration != int(cur.SourceGeneration) {
-			return errPendingStageInvalid
-		}
-		var storedProjection compactionProjection
-		if decErr := json.Unmarshal([]byte(cur.ViewJson), &storedProjection); decErr != nil {
-			return errPendingStageInvalid
-		}
-		if storedProjection.Format != 1 ||
-			(storedProjection.Continuation != nil && storedProjection.Continuation.Format != messageview.ContinuationFormat) ||
-			hasDamagedContinuationProjection(storedProjection) ||
-			len(storedProjection.Messages) > messageview.MaxCompactionRows {
 			return errPendingStageInvalid
 		}
 		view := CompactionView{
@@ -311,8 +323,14 @@ func (s *sqlCompaction) PromotePendingCompactionEnrichment(ctx context.Context, 
 	if errors.Is(err, errPendingStageChanged) {
 		return false, nil
 	}
+	if errors.Is(err, errPendingStageCorrupt) {
+		if discardErr := s.discardPendingEnrichmentCAS(ctx, sessionID, expected, true); discardErr != nil {
+			return false, discardErr
+		}
+		return false, nil
+	}
 	if errors.Is(err, errPendingStageInvalid) {
-		if discardErr := s.discardPendingEnrichmentCAS(ctx, sessionID, expected); discardErr != nil {
+		if discardErr := s.discardPendingEnrichmentCAS(ctx, sessionID, expected, false); discardErr != nil {
 			return false, discardErr
 		}
 		return false, nil
@@ -359,7 +377,7 @@ func (s *sqlCompaction) DiscardPendingCompactionEnrichment(ctx context.Context, 
 	return nil
 }
 
-func (s *sqlCompaction) discardPendingEnrichmentCAS(ctx context.Context, sessionID string, expected PendingCompactionEnrichment) error {
+func (s *sqlCompaction) discardPendingEnrichmentCAS(ctx context.Context, sessionID string, expected PendingCompactionEnrichment, onlyIfCorrupt bool) error {
 	core := s.core
 	unlock := core.lockMutation(sessionID)
 	defer unlock()
@@ -371,6 +389,21 @@ func (s *sqlCompaction) discardPendingEnrichmentCAS(ctx context.Context, session
 	defer func() { _ = tx.Rollback() }()
 	qtx := core.queries.WithTx(tx)
 
+	cur, err := qtx.GetPendingCompactionEnrichment(ctx, sessionID)
+	if db.IsNoRows(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !pendingStageMatches(cur, expected) {
+		return nil
+	}
+	if onlyIfCorrupt {
+		if _, valid := decodePendingProjection(cur.ViewJson); valid {
+			return nil
+		}
+	}
 	oldRows, err := qtx.ListSessionPendingCompactionSpillRefs(ctx, sessionID)
 	if err != nil {
 		return err
