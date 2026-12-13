@@ -253,7 +253,15 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		facts.ContentReplaced = true
 		return "", facts.WithOutcome(api.ToolResultOutcomeError)
 	}
-	delivered, facts = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, output, res)
+	deliverCtx := ctx
+	if res != nil && res.Decision != nil && raised.HasCode(res.Decision.Code) {
+		if sub := raised.FeedbackFor(res.Decision.Code).Subject; sub != nil {
+			meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
+			meta.RaisedSubject = sub
+			deliverCtx = guidance.WithAdvisoryDeliveryMeta(ctx, meta)
+		}
+	}
+	delivered, facts = m.feedback.DeliverPostToolResult(deliverCtx, oar.AnchorToolPost, output, res)
 	return delivered, facts
 }
 

@@ -2,6 +2,7 @@ package promptsource_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -239,30 +240,56 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 		})
 	}
 
-	// 1. Small (within-budget) warning with synthetic sensitive details + sensitive subject:
-	// replaces the matching raw raised entry in place without leaving a duplicate raw entry.
-	smallSubject := &api.FeedbackSubject{Kind: "file", ID: "/tmp/" + syntheticSecret + ".go"}
-	smallRaised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
-		"subject":                        map[string]any{"kind": "file", "id": smallSubject.ID},
-		"grep_input_path":                smallSubject.ID,
-		"grep_stop_line":                 1,
-		"grep_stop_resource":             "regex_work_steps",
-		"grep_lines_emitted_before_stop": 0,
-		"grep_stopped_count":             1,
-		"grep_stopped_inputs":            []string{smallSubject.ID + ":1"},
-		"grep_searched_files":            2,
-		"grep_matched_files":             1,
-	}, smallSubject)
-	smallOut, smallFacts := toolResults.EnrichTool(mkCtx("small"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", smallRaised, nil, 1)
-	if len(smallFacts.Feedback) != 1 {
-		t.Fatalf("small within-budget screen left duplicate raw feedback: len=%d %+v", len(smallFacts.Feedback), smallFacts.Feedback)
-	}
-	if strings.Contains(smallOut, syntheticSecret) || strings.Contains(fmt.Sprintf("%+v", smallFacts.Feedback), syntheticSecret) {
-		t.Fatalf("small within-budget EnrichTool leaked raw secret:\nout=%s\nfb=%+v", smallOut, smallFacts.Feedback)
+	assertNoSecretInFeedback := func(t *testing.T, label, out string, feedback []api.ToolFeedback) {
+		t.Helper()
+		if strings.Contains(out, syntheticSecret) {
+			t.Fatalf("%s leaked raw secret in inline output:\n%s", label, out)
+		}
+		rawJSON, err := json.Marshal(feedback)
+		testutil.FailErr(t, label+" marshal feedback", err)
+		if strings.Contains(string(rawJSON), syntheticSecret) {
+			t.Fatalf("%s leaked raw secret in serialized feedback:\n%s", label, string(rawJSON))
+		}
+		for _, item := range feedback {
+			if item.Subject != nil && (strings.Contains(item.Subject.Kind, syntheticSecret) || strings.Contains(item.Subject.ID, syntheticSecret)) {
+				t.Fatalf("%s leaked raw secret in Subject fields: %+v", label, item.Subject)
+			}
+		}
 	}
 
-	// 2. Overflowing warning with TWO same-code entries for DIFFERENT subjects:
-	// replaces only the matching subject in place and preserves the unaffected sibling occurrence & order.
+	// 1. Small (within-budget) warning where Subject exists ONLY on ToolFeedback
+	// (NOT duplicated into Details), alongside an unaffected nil-subject sibling:
+	// replaces only the matching non-nil subject entry in place and screens its Subject.
+	smallSubject := &api.FeedbackSubject{Kind: "file", ID: "/tmp/" + syntheticSecret + ".go"}
+	smallRaised := guidance.ToolResultFacts{}.
+		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+			"grep_input_path":                smallSubject.ID,
+			"grep_stop_line":                 1,
+			"grep_stop_resource":             "regex_work_steps",
+			"grep_lines_emitted_before_stop": 0,
+			"grep_stopped_count":             1,
+			"grep_stopped_inputs":            []string{smallSubject.ID + ":1"},
+			"grep_searched_files":            2,
+			"grep_matched_files":             1,
+		}, smallSubject).
+		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+			"note": "nil-subject sibling must stay untouched",
+		}, nil)
+	smallOut, smallFacts := toolResults.EnrichTool(mkCtx("small"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", smallRaised, nil, 1)
+	if len(smallFacts.Feedback) != 2 {
+		t.Fatalf("small within-budget screen expected 2 entries (replaced primary + untouched nil-subject sibling), got %d: %+v", len(smallFacts.Feedback), smallFacts.Feedback)
+	}
+	if smallFacts.Feedback[0].Subject == nil || smallFacts.Feedback[0].Subject.Kind != "file" {
+		t.Fatalf("primary screened subject missing: %+v", smallFacts.Feedback[0].Subject)
+	}
+	if smallFacts.Feedback[1].Subject != nil || smallFacts.Feedback[1].Details["note"] != "nil-subject sibling must stay untouched" {
+		t.Fatalf("nil-subject sibling was incorrectly replaced or altered: %+v", smallFacts.Feedback[1])
+	}
+	assertNoSecretInFeedback(t, "small within-budget EnrichTool", smallOut, smallFacts.Feedback)
+
+	// 2. Overflowing warning with TWO same-code entries for DIFFERENT subjects
+	// (Subject ONLY on ToolFeedback, NOT in Details): replaces only the matching
+	// subject in place and preserves the unaffected sibling occurrence & order.
 	longInputs := make([]string, 30)
 	for i := range longInputs {
 		longInputs[i] = fmt.Sprintf("pkg/sub_%02d/%s.go:%d", i, syntheticSecret, i+1)
@@ -271,7 +298,6 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 	siblingSubj := &api.FeedbackSubject{Kind: "file", ID: "sibling.go"}
 	multiRaised := guidance.ToolResultFacts{}.
 		WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
-			"subject":                        map[string]any{"kind": "file", "id": "primary.go"},
 			"grep_input_path":                longInputs[0],
 			"grep_stop_line":                 1,
 			"grep_stop_resource":             "regex_work_steps",
@@ -297,12 +323,11 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 	if overflowFacts.Feedback[1].Subject == nil || overflowFacts.Feedback[1].Subject.ID != "sibling.go" || overflowFacts.Feedback[1].Details["note"] != "unaffected sibling occurrence" {
 		t.Fatalf("unaffected sibling occurrence was dropped or altered: %+v", overflowFacts.Feedback[1])
 	}
-	if strings.Contains(overflowOut, syntheticSecret) || strings.Contains(fmt.Sprintf("%+v", overflowFacts.Feedback), syntheticSecret) {
-		t.Fatalf("overflow EnrichTool leaked raw secret:\nout=%s\nfb=%+v", overflowOut, overflowFacts.Feedback)
-	}
+	assertNoSecretInFeedback(t, "overflow EnrichTool", overflowOut, overflowFacts.Feedback)
 
-	// 3. Screening unavailable: replaces raw entry with fail-closed details AND nil Subject
-	// so sensitive subject text cannot be reintroduced from decision.Data.
+	// 3. Screening unavailable with Subject ONLY on ToolFeedback: replaces the
+	// matching raw entry with fail-closed details AND nil Subject while preserving
+	// the unaffected nil-subject sibling.
 	fbSvc.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
 		DataDir:                dataDir,
 		OutputViews:            views,
@@ -310,16 +335,17 @@ func TestEnrichToolReplacesMatchingFeedbackByTrustedIdentityAndScreensSubjects(t
 		ScreenText:             nil,
 	})
 	unavailOut, unavailFacts := toolResults.EnrichTool(mkCtx("unavail"), sess, "command", map[string]any{"command": "grep x ."}, "ok\n", smallRaised, nil, 1)
-	if len(unavailFacts.Feedback) != 1 {
-		t.Fatalf("fail-closed EnrichTool left duplicate raw feedback: %+v", unavailFacts.Feedback)
+	if len(unavailFacts.Feedback) != 2 {
+		t.Fatalf("fail-closed EnrichTool expected 2 entries (replaced primary + preserved sibling), got %d: %+v", len(unavailFacts.Feedback), unavailFacts.Feedback)
 	}
 	if unavailFacts.Feedback[0].Subject != nil {
-		t.Fatalf("fail-closed EnrichTool reintroduced Subject from unscreened decision.Data: %+v", unavailFacts.Feedback[0].Subject)
+		t.Fatalf("fail-closed EnrichTool reintroduced Subject from unscreened ToolFeedback: %+v", unavailFacts.Feedback[0].Subject)
 	}
 	if unavailFacts.Feedback[0].Details["advisory_detail_unavailable_reason"] != "screening_unavailable" {
 		t.Fatalf("expected screening_unavailable, got %+v", unavailFacts.Feedback[0].Details)
 	}
-	if strings.Contains(unavailOut, syntheticSecret) || strings.Contains(fmt.Sprintf("%+v", unavailFacts.Feedback), syntheticSecret) {
-		t.Fatalf("fail-closed EnrichTool leaked raw secret:\nout=%s\nfb=%+v", unavailOut, unavailFacts.Feedback)
+	if unavailFacts.Feedback[1].Details["note"] != "nil-subject sibling must stay untouched" {
+		t.Fatalf("fail-closed EnrichTool altered unaffected sibling: %+v", unavailFacts.Feedback[1])
 	}
+	assertNoSecretInFeedback(t, "fail-closed EnrichTool", unavailOut, unavailFacts.Feedback)
 }

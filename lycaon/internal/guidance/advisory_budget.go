@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -315,6 +317,7 @@ type AdvisoryDeliveryMeta struct {
 	Revision         string
 	SessionOutputDir string
 	Budget           *AdvisoryBudget
+	RaisedSubject    *api.FeedbackSubject
 }
 
 type advisoryDeliveryMetaKey struct{}

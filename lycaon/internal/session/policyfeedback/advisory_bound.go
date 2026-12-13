@@ -77,7 +77,10 @@ func (m *Service) boundOptionalPostInvokeWarn(
 	meta AdvisoryDeliveryMeta,
 ) boundedWarnOutcome {
 	rawDetails := Details(decision.Rule, decision.Data)
-	origSubject := Subject("", decision.Data)
+	origSubject := meta.RaisedSubject
+	if origSubject == nil {
+		origSubject = Subject("", decision.Data)
+	}
 	itemCap := guidance.OptionalPostInvokeCeiling(decision.Code)
 	ceiling := meta.Budget.RemainingFor(itemCap, needsSep)
 
@@ -100,7 +103,11 @@ func (m *Service) boundOptionalPostInvokeWarn(
 		slog.WarnContext(ctx, "advisory details screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
 		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
 	}
-	screenedSubject := Subject("", screenedDetails)
+	screenedSubject, err := screenFeedbackSubject(origSubject, screenInline)
+	if err != nil {
+		slog.WarnContext(ctx, "advisory subject screening failed closed", "code", decision.Code, "session_id", meta.SessionID, "error", err)
+		return m.failClosedScreeningOutcome(ctx, decision, origSubject, ceiling, needsSep, meta)
+	}
 
 	if ceiling > 0 && len(screenedInitial) <= ceiling && utf8.ValidString(screenedInitial) {
 		if meta.Budget != nil {
@@ -158,6 +165,21 @@ func (m *Service) failClosedScreeningOutcome(
 		meta.Budget.Record(fixed, needsSep)
 	}
 	return boundedWarnOutcome{text: fixed, details: safeDetails, origSubject: origSubject, overflow: true, retention: ret}
+}
+
+func screenFeedbackSubject(sub *api.FeedbackSubject, screen func(string) (string, error)) (*api.FeedbackSubject, error) {
+	if sub == nil {
+		return nil, nil
+	}
+	kind, err := screen(sub.Kind)
+	if err != nil {
+		return nil, err
+	}
+	id, err := screen(sub.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &api.FeedbackSubject{Kind: kind, ID: id}, nil
 }
 
 func screenDetailsMap(details map[string]any, screen func(string) (string, error)) (map[string]any, error) {
