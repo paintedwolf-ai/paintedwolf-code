@@ -464,7 +464,11 @@ def _confirm_parked_lease(
     timeout_s: float,
     dump_state: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
-    """Confirm parked state via independent storage (wait_leases status='armed') or SSE wait-lease frame."""
+    """Confirm parked state from authoritative wait_leases storage for session_id.
+
+    No declared EventTopic emits a wait-lease frame; sse_path is retained for
+    diagnostics only and is never accepted as proof of a parked lease.
+    """
     guard = TimerGuard(
         timeout_s,
         phase="c01.confirm_parked_lease",
@@ -473,29 +477,26 @@ def _confirm_parked_lease(
     )
 
     def check_parked() -> dict[str, Any] | None:
+        if not session_id:
+            return None
         snap = StorageObserver(db_path).snapshot(session_id)
         leases = snap.get("tables", {}).get("wait_leases") or []
-        armed = [l for l in leases if l.get("status") == "armed"]
-        if armed:
-            return {"source": "storage", "lease": armed[-1]}
-        if sse_path.is_file():
-            for line in sse_path.read_text(encoding="utf-8", errors="replace").splitlines():
-                raw = line.strip()
-                if not raw:
-                    continue
-                try:
-                    frame = json.loads(raw)
-                except ValueError:
-                    continue
-                if not isinstance(frame, dict):
-                    continue
-                topic = str(frame.get("topic") or frame.get("event") or "")
-                data = frame.get("data") if isinstance(frame.get("data"), dict) else frame
-                if "wait_lease" in topic and data.get("active") is True:
-                    return {"source": "sse", "frame": frame}
-        return None
+        armed = [
+            lease
+            for lease in leases
+            if lease.get("session_id") == session_id
+            and lease.get("status") == "armed"
+            and bool(lease.get("id"))
+        ]
+        if not armed:
+            return None
+        return {
+            "source": "storage",
+            "lease": armed[-1],
+            "sse_diagnostic_present": sse_path.is_file(),
+        }
 
-    return guard.poll(check_parked, detail="armed wait_lease not observed in storage or SSE")
+    return guard.poll(check_parked, detail="armed wait_lease not observed in authoritative storage")
 
 
 def run_case(
