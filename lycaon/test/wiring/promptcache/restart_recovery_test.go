@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -490,7 +491,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 				if m.ID == "opener" {
 					openerIdx = i
 				}
-				if m.ID == "host-history-coverage" {
+				if messageview.IsHistoryCoverageNotice(m) {
 					noticeIdx = i
 				}
 				if firstTailIdx < 0 && m.Ord > 1 {
@@ -633,7 +634,7 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			firstTailIdx := -1
 			var firstTailOrd int64
 			for i, m := range rows {
-				if m.ID == "host-history-coverage" {
+				if messageview.IsHistoryCoverageNotice(m) {
 					noticeIndices = append(noticeIndices, i)
 				}
 				if m.ID == "later-intent" {
@@ -667,6 +668,32 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 				if (m.Ord >= 1 && m.Ord <= 5) || (m.Ord >= 7 && m.Ord <= firstTailOrd-1) {
 					t.Fatalf("%s: disjoint omission notices overlap retained row ord=%d (%s)", label, m.Ord, m.ID)
 				}
+			}
+			// Verify PromptProvenance classifies both disjoint notices as
+			// omission_notice with distinct SourceIDs.
+			provMsgs := make([]api.Message, 0, len(rows)+1)
+			provMsgs = append(provMsgs, api.Message{
+				Role:                  api.MessageRoleSystem,
+				Content:               "standing",
+				PromptCacheBreakpoint: api.PromptCacheTierStanding,
+			})
+			provMsgs = append(provMsgs, rows...)
+			provMsgs[len(provMsgs)-1].PromptCacheBreakpoint = api.PromptCacheTierHistory
+			prov := modelcall.BuildPromptProvenance(provMsgs, nil, "disjoint-intent", orchestration.ProfileCoordinator, "wf:1")
+			omissionIDs := map[string]bool{}
+			for _, src := range prov.Sources {
+				if src.RowKind == "omission_notice" {
+					if src.Tier != modelcall.PromptSourceTierHistory {
+						t.Fatalf("%s: omission notice %q classified in tier %q, want history", label, src.SourceID, src.Tier)
+					}
+					if omissionIDs[src.SourceID] {
+						t.Fatalf("%s: duplicate omission_notice SourceID %q in PromptProvenance", label, src.SourceID)
+					}
+					omissionIDs[src.SourceID] = true
+				}
+			}
+			if len(omissionIDs) != 2 {
+				t.Fatalf("%s: PromptProvenance expected 2 distinct omission_notice SourceIDs, got %d (%v)", label, len(omissionIDs), omissionIDs)
 			}
 			var b strings.Builder
 			for _, m := range rows {
