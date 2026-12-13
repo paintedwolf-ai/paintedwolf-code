@@ -66,18 +66,18 @@ type Registry struct {
 
 // processTable serializes admission, process state, and teardown across services.
 type processTable struct {
-	mu               sync.Mutex
-	drains           map[string]*sessionDrain
-	sessions         map[string]map[string]*Process
-	projectProcs     map[string]map[string]*Process
-	projectRevisions map[string]int64
-	workDirs         map[string]string
-	ports            map[string][]string
-	pids             map[string][]int
-	detachingRoots   map[string][]string
-	deletingProjects map[string]bool
-	deletingSessions map[string]bool
-	closed           bool
+	mu                  sync.Mutex
+	drains              map[string]*sessionDrain
+	sessions            map[string]map[string]*Process
+	projectProcs        map[string]map[string]*Process
+	projectRevisions    map[string]int64
+	workDirs            map[string]string
+	ports               map[string][]string
+	pids                map[string][]int
+	detachingRoots      map[string][]string
+	deletingProjects    map[string]bool
+	deletingSessions    map[string]bool
+	closed              bool
 	maxBackground       int
 	maxAwaited          int
 	maxRecent           int

@@ -90,10 +90,10 @@ func TestWaitOutputIdleSemanticsAndProfileEnforcement(t *testing.T) {
 		lastActivity time.Time
 	}
 	handles := map[string]*handleState{
-		"job-idle":    {sessionID: "sess-1", running: true, hasOutput: true, lastActivity: time.Now().Add(-500 * time.Millisecond)},
-		"job-silent":  {sessionID: "sess-1", running: true, hasOutput: false},
-		"job-ended":   {sessionID: "sess-1", running: false, hasOutput: false},
-		"job-other":   {sessionID: "sess-2", running: true, hasOutput: true, lastActivity: time.Now().Add(-500 * time.Millisecond)},
+		"job-idle":   {sessionID: "sess-1", running: true, hasOutput: true, lastActivity: time.Now().Add(-500 * time.Millisecond)},
+		"job-silent": {sessionID: "sess-1", running: true, hasOutput: false},
+		"job-ended":  {sessionID: "sess-1", running: false, hasOutput: false},
+		"job-other":  {sessionID: "sess-2", running: true, hasOutput: true, lastActivity: time.Now().Add(-500 * time.Millisecond)},
 	}
 
 	deps := busyWaitLoopDeps()

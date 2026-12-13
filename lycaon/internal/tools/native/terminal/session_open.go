@@ -37,15 +37,15 @@ type OpenResult struct {
 	OutputPath  string                     `json:"output_path,omitempty"`
 	NextRequest *recall.RecordContinuation `json:"next_request,omitempty"`
 	Observe     terminalObserveMode        `json:"observe"`
-	Surface  string                  `json:"surface,omitempty"`
-	State    *terminalSnapshotState  `json:"state,omitempty"`
-	Snapshot *terminalSnapshotGrid   `json:"snapshot,omitempty"`
-	Coverage *terminalScreenCoverage `json:"coverage,omitempty"`
-	Delta    *TerminalReadResult     `json:"delta,omitempty"`
-	Caption  string                  `json:"caption,omitempty"`
-	Mime     string                  `json:"mime,omitempty"`
-	Width    int                     `json:"width,omitempty"`
-	Height   int                     `json:"height,omitempty"`
+	Surface     string                     `json:"surface,omitempty"`
+	State       *terminalSnapshotState     `json:"state,omitempty"`
+	Snapshot    *terminalSnapshotGrid      `json:"snapshot,omitempty"`
+	Coverage    *terminalScreenCoverage    `json:"coverage,omitempty"`
+	Delta       *TerminalReadResult        `json:"delta,omitempty"`
+	Caption     string                     `json:"caption,omitempty"`
+	Mime        string                     `json:"mime,omitempty"`
+	Width       int                        `json:"width,omitempty"`
+	Height      int                        `json:"height,omitempty"`
 	confine.Report
 	toolcontract.LaunchDrafts
 	Receipt *surveyreceipt.Receipt `json:"receipt,omitempty"`

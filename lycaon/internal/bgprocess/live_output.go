@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,10 @@ import (
 const (
 	liveOutputCoalesceWindow = 40 * time.Millisecond
 	liveOutputSchemaVersion  = 1
+
+	// Bounded safe diagnostic codes written to status.json on finalization/retention failure.
+	diagRetentionFailed    = "retention_failed"
+	diagFinalizationFailed = "finalization_failed"
 )
 
 // LiveOutputFileMeta binds one materialized output file to a specific status
@@ -43,7 +48,7 @@ type LiveOutputStatus struct {
 	Running                bool                          `json:"running"`
 	Interrupted            bool                          `json:"interrupted,omitempty"`
 	FinalizationIncomplete bool                          `json:"finalization_incomplete,omitempty"`
-	RetentionError         string                        `json:"retention_error,omitempty"`
+	RetentionDiagnostic    string                        `json:"retention_diagnostic,omitempty"`
 	AwaitingApproval       bool                          `json:"awaiting_approval,omitempty"`
 	ExitCode               *int                          `json:"exit_code,omitempty"`
 	TerminationReason      string                        `json:"termination_reason,omitempty"`
@@ -99,7 +104,9 @@ type LiveOutputSink interface {
 //   - closed / finalized are lock-free atomics used to fence writes after disposal.
 //   - timerMu ONLY guards timer and dirty and is NEVER held while calling into
 //     jobs.mu, publishMu, or pubMu.
-//   - pubMu serializes publications per handle and is NEVER acquired by stop().
+//   - pubMu serializes publications per handle. stop() is called ONLY outside
+//     jobs.mu and drains pubMu so no in-flight rename or budget update can
+//     complete after disposal returns.
 type liveOutputState struct {
 	closed    atomic.Bool
 	finalized atomic.Bool
@@ -110,6 +117,9 @@ type liveOutputState struct {
 
 	pubMu      sync.Mutex
 	generation uint64
+	// testBeforeWriteHook is an optional package-internal hook used by tests to
+	// synchronize deterministic mid-publication disposal and concurrency checks.
+	testBeforeWriteHook func()
 }
 
 func (s *liveOutputState) stop() {
@@ -124,6 +134,10 @@ func (s *liveOutputState) stop() {
 	}
 	s.dirty = false
 	s.timerMu.Unlock()
+	// Drain any in-flight publishLiveOutput outside jobs.mu so no rename or
+	// budget accounting can outlive disposal.
+	s.pubMu.Lock()
+	s.pubMu.Unlock() //nolint:staticcheck // intentional barrier to drain in-flight publication
 }
 
 // SetLiveOutputSink attaches the live output file sink for @output/jobs and
@@ -166,25 +180,10 @@ func (r *Output) releaseLiveBudget(sessionID, handle string) {
 	}
 }
 
-func (r *Output) availableLiveBudget(sessionID, handle string, maxSessionBytes int64) int64 {
-	if maxSessionBytes <= 0 {
-		return 0
-	}
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	var otherUsed int64
-	for h, n := range r.liveBudget[sessionID] {
-		if h != handle {
-			otherUsed += n
-		}
-	}
-	if otherUsed >= maxSessionBytes {
-		return 0
-	}
-	return maxSessionBytes - otherUsed
-}
-
-func (r *Output) recordLiveBudget(sessionID, handle string, used int64) {
+// reserveLiveBudget atomically reserves up to desired bytes for handle within
+// maxSessionBytes across all competing handles in sessionID before any file
+// write begins. It returns the granted budget and the handle's prior charge.
+func (r *Output) reserveLiveBudget(sessionID, handle string, desired, maxSessionBytes int64) (granted, prev int64) {
 	r.liveBudgetMu.Lock()
 	defer r.liveBudgetMu.Unlock()
 	if r.liveBudget == nil {
@@ -193,7 +192,50 @@ func (r *Output) recordLiveBudget(sessionID, handle string, used int64) {
 	if r.liveBudget[sessionID] == nil {
 		r.liveBudget[sessionID] = make(map[string]int64)
 	}
-	r.liveBudget[sessionID][handle] = used
+	prev = r.liveBudget[sessionID][handle]
+	if maxSessionBytes <= 0 {
+		r.liveBudget[sessionID][handle] = desired
+		return desired, prev
+	}
+	var otherUsed int64
+	for h, n := range r.liveBudget[sessionID] {
+		if h != handle {
+			otherUsed += n
+		}
+	}
+	avail := maxSessionBytes - otherUsed
+	if avail < 0 {
+		avail = 0
+	}
+	granted = desired
+	if granted > avail {
+		granted = avail
+	}
+	r.liveBudget[sessionID][handle] = granted
+	return granted, prev
+}
+
+func (r *Output) adjustLiveBudget(sessionID, handle string, actual int64) {
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	if r.liveBudget == nil || r.liveBudget[sessionID] == nil {
+		return
+	}
+	if _, exists := r.liveBudget[sessionID][handle]; !exists {
+		return
+	}
+	r.liveBudget[sessionID][handle] = actual
+}
+
+// sessionLiveBudgetTotal returns the current aggregate charged bytes for sessionID.
+func (r *Output) sessionLiveBudgetTotal(sessionID string) int64 {
+	r.liveBudgetMu.Lock()
+	defer r.liveBudgetMu.Unlock()
+	var total int64
+	for _, n := range r.liveBudget[sessionID] {
+		total += n
+	}
+	return total
 }
 
 // OutputPathForHandle returns the stable @output/jobs/<host-id>/ or
@@ -280,7 +322,15 @@ func (r *Output) finalizeLiveOutput(ctx context.Context, proc *Process) error {
 	if sink == nil || silent {
 		return nil
 	}
-	return r.publishLiveOutput(ctx, proc, true)
+	err := r.publishLiveOutput(ctx, proc, true)
+	if err != nil {
+		slog.WarnContext(ctx, "live output finalization incomplete",
+			"session_id", proc.SessionID,
+			"handle", proc.Handle,
+			"error", err,
+		)
+	}
+	return err
 }
 
 func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize bool) error {
@@ -399,27 +449,35 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		)
 	}
 
-	// Enforce aggregate per-session byte cap across competing handles; clip
-	// network.jsonl on whole-line JSONL boundaries and preserve newest diagnostics.
+	// Atomically reserve aggregate session byte budget BEFORE writing any file
+	// so competing handles cannot concurrently overcommit MaxSessionBytes.
+	var desiredBytes int64
+	for _, f := range dataFiles {
+		desiredBytes += int64(len(f.Content))
+	}
+	maxBytes := sink.MaxSessionBytes()
+	granted, prevBudget := r.reserveLiveBudget(proc.SessionID, proc.Handle, desiredBytes, maxBytes)
 	capped := false
-	if maxBytes := sink.MaxSessionBytes(); maxBytes > 0 {
-		avail := r.availableLiveBudget(proc.SessionID, proc.Handle, maxBytes)
-		var total int64
-		for _, f := range dataFiles {
-			total += int64(len(f.Content))
-		}
-		if total > avail {
-			capped = true
-			clipDataFilesToBudget(dataFiles, avail)
-		}
+	if maxBytes > 0 && desiredBytes > granted {
+		capped = true
+		clipDataFilesToBudget(dataFiles, granted)
+	}
+
+	if hook := st.testBeforeWriteHook; hook != nil {
+		hook()
+	}
+	if st.closed.Load() {
+		r.releaseLiveBudget(proc.SessionID, proc.Handle)
+		return nil
 	}
 
 	st.generation++
 	gen := st.generation
 
-	// 1. Atomically replace each data file first (fenced against concurrent disposal).
+	// 1. Atomically replace each data file first; track written bytes so partial
+	// failures remain charged to the session budget.
 	fileMetas := make(map[string]LiveOutputFileMeta, len(dataFiles))
-	var publishedBytes int64
+	var writtenBytes int64
 	for _, f := range dataFiles {
 		if st.closed.Load() {
 			r.releaseLiveBudget(proc.SessionID, proc.Handle)
@@ -427,9 +485,15 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		}
 		liveFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: f.Leaf}
 		if err := scratch.PublishLiveOutputFile(outputDir, liveFile, bytes.NewReader(f.Content)); err != nil {
+			r.adjustLiveBudget(proc.SessionID, proc.Handle, max(prevBudget, writtenBytes))
+			if finalize {
+				// Best-effort ended status with bounded safe diagnostic so a stale
+				// "live" status is not stranded when status.json itself is writable.
+				r.publishFallbackEndedStatus(outputDir, subdir, kindName, proc, gen, hasExit, exitCode, reason, fileMetas)
+			}
 			return fmt.Errorf("publish live %s: %w", f.Leaf, err)
 		}
-		publishedBytes += int64(len(f.Content))
+		writtenBytes += int64(len(f.Content))
 		rel, _ := liveFile.Path()
 		fileMetas[f.Leaf] = LiveOutputFileMeta{
 			Path:       "@output/" + rel,
@@ -438,6 +502,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			Generation: gen,
 		}
 	}
+	r.adjustLiveBudget(proc.SessionID, proc.Handle, writtenBytes)
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
 	stateStr := "live"
@@ -494,8 +559,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	statusBytes = append(statusBytes, '\n')
 
 	// 3. On finalization, retain final screened files + status durably BEFORE
-	// publishing ended status.json. On retention error, record honest failure
-	// diagnostics in status.json and do not mark finalized.
+	// publishing ended status.json. On retention error, record bounded safe
+	// diagnostic code (never raw err.Error()) and do not mark finalized.
 	var retainErr error
 	if finalize {
 		allFiles := append(append([]LiveEndedFile(nil), dataFiles...), LiveEndedFile{
@@ -517,7 +582,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		}); err != nil {
 			retainErr = err
 			status.FinalizationIncomplete = true
-			status.RetentionError = err.Error()
+			status.RetentionDiagnostic = diagRetentionFailed
 			if reEncoded, mErr := json.MarshalIndent(status, "", "  "); mErr == nil {
 				statusBytes = append(reEncoded, '\n')
 			}
@@ -534,11 +599,46 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	if err := scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(statusBytes)); err != nil {
 		return fmt.Errorf("publish live status.json: %w", err)
 	}
-	r.recordLiveBudget(proc.SessionID, proc.Handle, publishedBytes)
 	if finalize && retainErr == nil {
 		st.finalized.Store(true)
 	}
 	return retainErr
+}
+
+func (r *Output) publishFallbackEndedStatus(
+	outputDir, subdir, kindName string,
+	proc *Process,
+	gen uint64,
+	hasExit bool,
+	exitCode int,
+	reason TerminationReason,
+	files map[string]LiveOutputFileMeta,
+) {
+	status := LiveOutputStatus{
+		SchemaVersion:          liveOutputSchemaVersion,
+		Kind:                   kindName,
+		Handle:                 proc.Handle,
+		SessionID:              proc.SessionID,
+		Generation:             gen,
+		State:                  "ended",
+		Running:                false,
+		FinalizationIncomplete: true,
+		RetentionDiagnostic:    diagFinalizationFailed,
+		TerminationReason:      string(reason),
+		FinishedAt:             time.Now().UTC().Format(time.RFC3339Nano),
+		Files:                  files,
+	}
+	if hasExit {
+		code := exitCode
+		status.ExitCode = &code
+	}
+	encoded, err := json.MarshalIndent(status, "", "  ")
+	if err != nil {
+		return
+	}
+	encoded = append(encoded, '\n')
+	statusFile := scratch.LiveOutputFile{Subdir: subdir, HostID: proc.Handle, Leaf: "status.json"}
+	_ = scratch.PublishLiveOutputFile(outputDir, statusFile, bytes.NewReader(encoded))
 }
 
 func clipDataFilesToBudget(files []LiveEndedFile, budget int64) {

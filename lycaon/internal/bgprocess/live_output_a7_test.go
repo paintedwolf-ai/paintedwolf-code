@@ -405,8 +405,13 @@ func TestLiveOutputFinalizationDeferAndFailureDiagnostics(t *testing.T) {
 		t.Fatal("finalized must remain false after retention failure")
 	}
 	stFail := readStatusJSON(t, statusPath)
-	if !stFail.FinalizationIncomplete || !strings.Contains(stFail.RetentionError, "injected blobstore failure") {
-		t.Fatalf("expected honest failure diagnostics in status.json, got %+v", stFail)
+	if !stFail.FinalizationIncomplete || stFail.RetentionDiagnostic != diagRetentionFailed {
+		t.Fatalf("expected bounded safe failure diagnostic in status.json, got %+v", stFail)
+	}
+	rawFail, err := os.ReadFile(statusPath)
+	testutil.FailErr(t, "read status.json after retention failure", err)
+	if strings.Contains(string(rawFail), "injected blobstore failure") {
+		t.Fatalf("raw Go error string must not leak into status.json: %s", string(rawFail))
 	}
 
 	// Clear retention failure and retry finalization: succeeds cleanly.
@@ -418,7 +423,7 @@ func TestLiveOutputFinalizationDeferAndFailureDiagnostics(t *testing.T) {
 		t.Fatal("expected finalized=true after successful retry")
 	}
 	stDone := readStatusJSON(t, statusPath)
-	if stDone.State != "ended" || stDone.FinalizationIncomplete || stDone.RetentionError != "" {
+	if stDone.State != "ended" || stDone.FinalizationIncomplete || stDone.RetentionDiagnostic != "" {
 		t.Fatalf("expected clean ended status after retry, got %+v", stDone)
 	}
 }
@@ -432,18 +437,18 @@ func TestLiveOutputAggregateSessionBudgetAndValidJSONL(t *testing.T) {
 	reg.SetLiveOutputSink(sink)
 
 	proc1 := &Process{
-		Handle:    "job-cap-1",
-		SessionID: "sess-cap",
-		ProjectID: "proj-1",
-		running:   true,
+		Handle:              "job-cap-1",
+		SessionID:           "sess-cap",
+		ProjectID:           "proj-1",
+		running:             true,
 		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
 	}
 	proc2 := &Process{
-		Handle:    "job-cap-2",
-		SessionID: "sess-cap",
-		ProjectID: "proj-1",
-		running:   true,
+		Handle:              "job-cap-2",
+		SessionID:           "sess-cap",
+		ProjectID:           "proj-1",
+		running:             true,
 		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
 	}
@@ -502,11 +507,11 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 
 	// 1. PTY with OSC and DCS openers evicted before their payloads finish.
 	ptyProc := &Process{
-		Handle:    "pty-evict-vt",
-		SessionID: "sess-vt",
-		ProjectID: "proj-1",
-		kind:      processKindPTY,
-		running:   true,
+		Handle:              "pty-evict-vt",
+		SessionID:           "sess-vt",
+		ProjectID:           "proj-1",
+		kind:                processKindPTY,
+		running:             true,
 		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 		processIOState:      processIOState{buffer: NewRingBuffer(48)},
 	}
@@ -527,10 +532,10 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 
 	// 2. Split synthetic secret across two distinct publication ticks.
 	jobProc := &Process{
-		Handle:    "job-split-tick",
-		SessionID: "sess-vt",
-		ProjectID: "proj-1",
-		running:   true,
+		Handle:              "job-split-tick",
+		SessionID:           "sess-vt",
+		ProjectID:           "proj-1",
+		running:             true,
 		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
 		processIOState:      processIOState{buffer: NewRingBuffer(1024)},
 	}
@@ -563,4 +568,123 @@ func TestLiveOutputVTCrossingEvictionAndSplitSecretTicks(t *testing.T) {
 		t.Fatalf("expected generation to advance: %d <= %d", stGen2.Generation, stGen1.Generation)
 	}
 	verifyFileDigest(t, jobOutPath, stGen2.Files["output.txt"], stGen2.Generation)
+}
+
+func TestLiveOutputOverlappingBudgetReservation(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	const sessionCap int64 = 160
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-overlap": outDir}, maxBytes: sessionCap}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 4096}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	proc1 := &Process{
+		Handle:              "job-ov-1",
+		SessionID:           "sess-overlap",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+	proc2 := &Process{
+		Handle:              "job-ov-2",
+		SessionID:           "sess-overlap",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(4096)},
+	}
+	proc1.buffer.Append("stdout", []byte(strings.Repeat("1", 100)))
+	proc2.buffer.Append("stdout", []byte(strings.Repeat("2", 100)))
+
+	// Hold proc1 right after atomic budget reservation and before file writes while proc2 publishes.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	proc1.liveOut.testBeforeWriteHook = func() {
+		close(entered)
+		<-release
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		testutil.FailErr(t, "publish proc1", reg.Output.publishLiveOutput(ctx, proc1, false))
+	}()
+	<-entered
+	testutil.FailErr(t, "publish proc2 concurrently", reg.Output.publishLiveOutput(ctx, proc2, false))
+	close(release)
+	wg.Wait()
+
+	st1 := readStatusJSON(t, filepath.Join(outDir, "jobs", proc1.Handle, "status.json"))
+	st2 := readStatusJSON(t, filepath.Join(outDir, "jobs", proc2.Handle, "status.json"))
+	totalOnDisk := st1.Files["output.txt"].Bytes + st2.Files["output.txt"].Bytes
+	if totalOnDisk > sessionCap {
+		t.Fatalf("overlapping writers overcommitted session cap: %d > %d (p1=%d, p2=%d)", totalOnDisk, sessionCap, st1.Files["output.txt"].Bytes, st2.Files["output.txt"].Bytes)
+	}
+	if !st2.Capped {
+		t.Fatalf("expected overlapping second writer to be capped, got %+v", st2)
+	}
+}
+
+func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
+	ctx := t.Context()
+	outDir := t.TempDir()
+	sink := &testLiveOutputSink{dirs: map[string]string{"sess-disp": outDir}, maxBytes: 1024}
+	projector := captureprojection.New(secretmatch.NewWithLiterals(nil), nil)
+	reg := NewRegistry(Config{RingBufferBytes: 1024}, Hooks{Projector: projector})
+	reg.SetLiveOutputSink(sink)
+
+	proc := &Process{
+		Handle:              "job-mid-disp",
+		SessionID:           "sess-disp",
+		ProjectID:           "proj-1",
+		running:             true,
+		processRuntimeState: processRuntimeState{startedAt: time.Now().UTC(), done: make(chan struct{})},
+		processIOState:      processIOState{buffer: NewRingBuffer(1024)},
+	}
+	reg.jobs.mu.Lock()
+	reg.jobs.sessions["sess-disp"] = map[string]*Process{proc.Handle: proc}
+	reg.jobs.mu.Unlock()
+	proc.buffer.Append("stdout", []byte("should not be written after disposal"))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	proc.liveOut.testBeforeWriteHook = func() {
+		close(entered)
+		<-release
+	}
+
+	pubDone := make(chan struct{})
+	go func() {
+		defer close(pubDone)
+		_ = reg.Output.publishLiveOutput(ctx, proc, false)
+	}()
+	<-entered
+
+	// Start removal mid-publication; stop() must drain pubMu before returning.
+	removeDone := make(chan struct{})
+	go func() {
+		defer close(removeDone)
+		reg.jobs.remove("sess-disp", proc.Handle)
+	}()
+
+	// Give remove a moment to reach stop() and verify it blocks until pubMu drains.
+	select {
+	case <-removeDone:
+		t.Fatal("remove returned before in-flight publish drained pubMu")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	close(release)
+	<-pubDone
+	<-removeDone
+
+	if _, err := os.Stat(filepath.Join(outDir, "jobs", proc.Handle, "status.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected fenced disposal to prevent status.json creation, stat err = %v", err)
+	}
+	if got := reg.Output.sessionLiveBudgetTotal("sess-disp"); got != 0 {
+		t.Fatalf("expected zero session live budget after mid-publication disposal, got %d", got)
+	}
 }
