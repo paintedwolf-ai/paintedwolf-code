@@ -39,6 +39,34 @@ func (f failingOutputViewRepairer) EnsureSessionViews(context.Context, string, s
 	return f.err
 }
 
+func publishA6TestView(t *testing.T, f *programtest.Fixture, dataDir, occurrenceKey, payload string) (outputviews.View, string) {
+	t.Helper()
+	projectID := testdbseed.DefaultProjectID
+	hostDir, err := project.EnsureHostDataDir(dataDir, projectID)
+	testutil.FailErr(t, "ensure host data dir", err)
+	blobRel := tooloutput.ToolOutputSpillRelPath(payload)
+	_, err = (blobstore.Store{Root: hostDir}).PutAt(t.Context(), blobRel, strings.NewReader(payload), bytebound.Materialization(64<<20))
+	testutil.FailErr(t, "store retained blob", err)
+	sum := sha256.Sum256([]byte(payload))
+
+	mgr := outputviews.New(f.Database, dataDir)
+	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
+		SessionID:      f.Session,
+		ProjectID:      projectID,
+		OccurrenceKey:  occurrenceKey,
+		BlobRelPath:    blobRel,
+		BlobSHA256:     hex.EncodeToString(sum[:]),
+		Representation: "json",
+		Complete:       true,
+		RetainedBytes:  int64(len(payload)),
+		OriginalBytes:  int64(len(payload)),
+		Origin:         "tool_result",
+		OutputDir:      f.OutputDir,
+	})
+	testutil.FailErr(t, "publish view", err)
+	return view, filepath.Join(f.OutputDir, filepath.FromSlash(view.RelPath))
+}
+
 func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 	workspace := t.TempDir()
 	outputDir := t.TempDir()
@@ -66,7 +94,6 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 	if _, exposed := pyReq.Environment[projectroot.VirtualOutputLabel]; exposed {
 		t.Fatalf("expected output env var to be withheld on EnsureSessionViews failure, got %+v", pyReq.Environment)
 	}
-	// Unaffected workspace root remains available.
 	foundWorkspace := false
 	for _, root := range pyReq.Roots {
 		if root.ID == "primary" {
@@ -78,42 +105,20 @@ func TestOutputViewsWithholdPythonMountOnRepairFailure(t *testing.T) {
 	}
 }
 
-func TestOutputViewsA6ActualInstalledAndPythonReadersAfterRestart(t *testing.T) {
+// TestOutputViewsA6ActualInstalledReaderAfterRestart runs independently of
+// Portable Python so installed-reader verification is never gated on a guest image.
+func TestOutputViewsA6ActualInstalledReaderAfterRestart(t *testing.T) {
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()
-	projectID := testdbseed.DefaultProjectID
-	payload := "{\n  \"status\": \"recovered-a6\",\n  \"count\": 42\n}\n"
-	hostDir, err := project.EnsureHostDataDir(dataDir, projectID)
-	testutil.FailErr(t, "ensure host data dir", err)
-	blobRel := tooloutput.ToolOutputSpillRelPath(payload)
-	_, err = (blobstore.Store{Root: hostDir}).PutAt(t.Context(), blobRel, strings.NewReader(payload), bytebound.Materialization(64<<20))
-	testutil.FailErr(t, "store retained blob", err)
-	sum := sha256.Sum256([]byte(payload))
+	payload := "{\n  \"status\": \"recovered-installed-a6\",\n  \"count\": 7\n}\n"
+	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-installed-1", payload)
 
-	mgr := outputviews.New(f.Database, dataDir)
-	view, err := mgr.Publish(t.Context(), outputviews.PublishRequest{
-		SessionID:      f.Session,
-		ProjectID:      projectID,
-		OccurrenceKey:  "a6-readers-1",
-		BlobRelPath:    blobRel,
-		BlobSHA256:     hex.EncodeToString(sum[:]),
-		Representation: "json",
-		Complete:       true,
-		RetainedBytes:  int64(len(payload)),
-		OriginalBytes:  int64(len(payload)),
-		Origin:         "tool_result",
-		OutputDir:      f.OutputDir,
-	})
-	testutil.FailErr(t, "publish view", err)
-	derivedAbs := filepath.Join(f.OutputDir, filepath.FromSlash(view.RelPath))
-
-	// 1. Delete + tamper derived view, simulate restart with fresh manager, and
-	// read through an actual admitted installed program (`external -- /bin/cat "$output/..."`).
+	// Tamper with derived view (same length), restart manager, and read via an
+	// actual admitted installed program (`external -- /bin/cat "$output/..."`).
 	testutil.FailErr(t, "chmod derived", os.Chmod(derivedAbs, 0o600))
 	testutil.FailErr(t, "tamper derived", os.WriteFile(derivedAbs, []byte(strings.Repeat("Z", len(payload))), 0o444))
-	restarted := outputviews.New(f.Database, dataDir)
 	f.Context = func(_ string, tc *tools.ToolContext) {
-		tc.Host.SessionOutputViews = restarted
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
 	}
 	rawInstalled, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
 	testutil.FailErr(t, "run installed cat on repaired view", err)
@@ -122,33 +127,78 @@ func TestOutputViewsA6ActualInstalledAndPythonReadersAfterRestart(t *testing.T) 
 		t.Fatalf("installed program read: status=%d stdout=%q want %q stderr=%q", outInstalled.Status, outInstalled.Stdout, payload, outInstalled.Stderr)
 	}
 
-	// 2. Delete derived view, simulate another restart, and read through an
-	// actual Portable Python guest using os.environ["output"].
+	// Delete derived view completely, restart manager again, and verify installed reader recovers it.
+	testutil.FailErr(t, "delete derived view", os.Remove(derivedAbs))
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
+	}
+	rawAfterDelete, err := f.Call(t, t.Context(), `external -- /bin/cat "$output/`+view.RelPath+`"`)
+	testutil.FailErr(t, "run installed cat after delete", err)
+	outAfterDelete := decodeProgramOutcome(t, rawAfterDelete)
+	if outAfterDelete.Status != 0 || outAfterDelete.Stdout != payload {
+		t.Fatalf("installed program read after delete: status=%d stdout=%q want %q stderr=%q", outAfterDelete.Status, outAfterDelete.Stdout, payload, outAfterDelete.Stderr)
+	}
+}
+
+// TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart verifies actual
+// Portable Python guest recovery through BOTH direct `python` and embedded
+// `command` (`pytest`), plus fail-closed @output withholding on repair failure.
+func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 	image, imgErr := portablepython.DiscoverImageDir()
 	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
-		t.Skip("staged portable Python image unavailable")
+		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
 	}
 	testutil.FailErr(t, "discover Python runtime", imgErr)
+
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "create Python service", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+
+	f := programtest.New(t, programtest.Options{})
+	dataDir := t.TempDir()
+	payload := "{\n  \"status\": \"recovered-python-a6\",\n  \"count\": 42\n}\n"
+	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-python-1", payload)
 
 	runner := &portablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}}
 	services.SetPortablePython(svc)
 	services.setProgramExecutor(f.Runtime.Executor)
+	f.Runtime.PortablePython = runner
 
-	testutil.FailErr(t, "delete derived before python guest", os.Remove(derivedAbs))
+	// 1. Direct `python` caller after deleting derived view and restarting manager.
+	testutil.FailErr(t, "delete derived before direct python", os.Remove(derivedAbs))
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
 	}
 	pyCode := `import json, os; d = json.load(open(os.path.join(os.environ["output"], "` + view.RelPath + `"))); print(d["status"], d["count"])`
 	rawPy, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": pyCode}, runner.Run)
-	testutil.FailErr(t, "run Portable Python guest on repaired view", err)
+	testutil.FailErr(t, "run direct Portable Python guest on repaired view", err)
 	var pyOut portablepython.ToolResponse
-	testutil.FailErr(t, "decode Python guest result", json.Unmarshal([]byte(rawPy), &pyOut))
-	if strings.TrimSpace(pyOut.Stdout) != "recovered-a6 42" {
-		t.Fatalf("python guest stdout=%q stderr=%q want %q", pyOut.Stdout, pyOut.Stderr, "recovered-a6 42")
+	testutil.FailErr(t, "decode direct Python guest result", json.Unmarshal([]byte(rawPy), &pyOut))
+	if strings.TrimSpace(pyOut.Stdout) != "recovered-python-a6 42" {
+		t.Fatalf("direct python guest stdout=%q stderr=%q want %q", pyOut.Stdout, pyOut.Stderr, "recovered-python-a6 42")
+	}
+
+	// 2. Embedded Python via `command` (`pytest`) after tampering derived view and restarting manager.
+	testutil.FailErr(t, "chmod derived", os.Chmod(derivedAbs, 0o600))
+	testutil.FailErr(t, "tamper derived before embedded python", os.WriteFile(derivedAbs, []byte(strings.Repeat("Q", len(payload))), 0o444))
+	probe := `import json, os
+
+def test_read_repaired_output_view():
+    path = os.path.join(os.environ["output"], "` + view.RelPath + `")
+    data = json.load(open(path))
+    assert data["status"] == "recovered-python-a6"
+    assert data["count"] == 42
+`
+	testutil.FailErr(t, "seed pytest output view probe", os.WriteFile(filepath.Join(f.Dir, "test_output_view_a6.py"), []byte(probe), 0o600))
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
+	}
+	rawCmdPy, err := f.Call(t, t.Context(), "pytest -s -q test_output_view_a6.py")
+	testutil.FailErr(t, "run embedded Python (pytest) via command", err)
+	outCmdPy := decodeProgramOutcome(t, rawCmdPy)
+	if outCmdPy.Status != 0 || !strings.Contains(outCmdPy.Stdout, "1 passed") {
+		t.Fatalf("embedded python (pytest) status=%d stdout=%q stderr=%q", outCmdPy.Status, outCmdPy.Stdout, outCmdPy.Stderr)
 	}
 
 	// 3. When EnsureSessionViews fails, actual Portable Python guest cannot see
