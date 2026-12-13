@@ -184,6 +184,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 	t3 := t2.Add(1 * time.Minute)
 
 	t.Run("compacted history with old-only workers and new unrelated pending plan does not revive old controls", func(t *testing.T) {
+		t.Parallel()
 		database := testdbfixture.Open(t, "aff-compacted-old.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
@@ -215,6 +216,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 	})
 
 	t.Run("compacted history with old partial and current workers scopes strictly to current workers", func(t *testing.T) {
+		t.Parallel()
 		database := testdbfixture.Open(t, "aff-compacted-mixed.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
@@ -264,6 +266,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 	})
 
 	t.Run("genuine continuation after compaction preserves controls for active intent workers", func(t *testing.T) {
+		t.Parallel()
 		database := testdbfixture.Open(t, "aff-compacted-cont.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
@@ -294,6 +297,7 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 	})
 
 	t.Run("plan-free history preserves acknowledged partial and clears settled complete", func(t *testing.T) {
+		t.Parallel()
 		database := testdbfixture.Open(t, "aff-planfree.db")
 		testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 		services := worker.NewSQLServices(database, 1)
@@ -320,9 +324,21 @@ func TestAffordanceScopeAndReaderSessionAffordancesEndToEnd(t *testing.T) {
 	})
 }
 
-func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
+type prodBatchFixture struct {
+	root        string
+	sess        *api.Session
+	coord       workerrecords.Actor
+	records     *workerrecords.Store
+	reg         *tools.DefaultRegistry
+	ops         *workerops.Service
+	policyMetas []tools.ToolMeta
+	profiles    []sandbox.ToolProfile
+	workerIDs   []string
+	history     []api.Message
+}
+
+func setupProdBatchFixture(t *testing.T) *prodBatchFixture {
+	t.Helper()
 	database := testdbfixture.Open(t, "prod-batch-integration.db")
 	testdbseed.InsertSession(t, database, "coord", testdbseed.DefaultProjectID)
 	root := t.TempDir()
@@ -367,7 +383,6 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 		Plan:    plantest.New(t, plantest.Deps(records)),
 	}))
 
-	// Verify production instruct_worker schema comes from the real catalog.
 	instDef, ok := reg.Definition(worker.InstructWorkerTool)
 	if !ok {
 		t.Fatal("production instruct_worker definition missing from DefaultRegistry")
@@ -376,24 +391,45 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 	if !ok {
 		t.Fatal("production worker_history definition missing from DefaultRegistry")
 	}
-	policyMetas := []tools.ToolMeta{
-		{Name: "command", ReadOnlyHint: true},
-		{Name: "request_tools", ReadOnlyHint: true},
-		instDef.Meta,
-		histDef.Meta,
-	}
-
-	sess := &api.Session{ID: "coord", ProjectID: testdbseed.DefaultProjectID, AgentType: prompts.CoordinatorProfileID, WorkspacePath: root, Posture: api.SessionPostureBuild}
-	outcomeState := workeroutcomes.NewState(workeroutcomes.StatePorts{
-		Workers:         services.Queue,
-		SessionStore:    staticSessionStore{sess: sess},
-		TranscriptStore: staticTranscript{messages: history},
-		Progress:        staticProgress{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
-	})
-	wireRealAffordances(outcomeState, ops.Reader)
-
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load tool profiles", err)
+	sess := &api.Session{
+		ID:            "coord",
+		ProjectID:     testdbseed.DefaultProjectID,
+		AgentType:     prompts.CoordinatorProfileID,
+		WorkspacePath: root,
+		Posture:       api.SessionPostureBuild,
+	}
+	return &prodBatchFixture{
+		root:    root,
+		sess:    sess,
+		coord:   coord,
+		records: records,
+		reg:     reg,
+		ops:     ops,
+		policyMetas: []tools.ToolMeta{
+			{Name: "command", ReadOnlyHint: true},
+			{Name: "request_tools", ReadOnlyHint: true},
+			instDef.Meta,
+			histDef.Meta,
+		},
+		profiles:  profiles,
+		workerIDs: workerIDs,
+		history:   history,
+	}
+}
+
+func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	f := setupProdBatchFixture(t)
+
+	outcomeState := workeroutcomes.NewState(workeroutcomes.StatePorts{
+		SessionStore:    staticSessionStore{sess: f.sess},
+		TranscriptStore: staticTranscript{messages: f.history},
+		Progress:        staticProgress{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
+	})
+	wireRealAffordances(outcomeState, f.ops.Reader)
 
 	// One assistant response containing:
 	// - 5 valid directions (w1..w5) using ONLY production worker + instructions args,
@@ -420,7 +456,6 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 		},
 	}
 
-	var persisted []api.Message
 	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Limits: func(context.Context, *api.Session) settings.SessionLimits {
@@ -429,13 +464,13 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
-			Tools:  reg,
-			Policy: staticPolicy{metas: policyMetas},
+			Tools:  f.reg,
+			Policy: staticPolicy{metas: f.policyMetas},
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return h, nil
 			},
 			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
-				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, nil
+				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
 			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {
 				aff := outcomeState.AffordancesForSession(ctx, s, h)
@@ -449,9 +484,7 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 				}
 			},
 		},
-		Model: promptloop.ModelDeps{
-			LLM: llm,
-		},
+		Model: promptloop.ModelDeps{LLM: llm},
 		Closeout: promptloop.CloseoutDeps{
 			EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) { return nil, nil },
 		},
@@ -459,34 +492,37 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			AfterToolRun: func(ctx context.Context, _ *api.Session, tool string, args map[string]any, output string, succeeded bool, _ *tools.ToolInvocationOut) string {
 				// Close w6 mid-batch right after w5 succeeds.
 				if tool == worker.InstructWorkerTool && succeeded && args["worker"] == "w5" {
-					_, closeErr := records.Close(ctx, coord, workerrecords.Op{ID: "close-w6-mid-batch"}, workerIDs[5], "closed mid-batch")
+					_, closeErr := f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-w6-mid-batch"}, f.workerIDs[5], "closed mid-batch")
 					testutil.FailErr(t, "close w6 mid-batch", closeErr)
 				}
 				return output
 			},
 		},
 		Projection: promptloop.ProjectionDeps{
-			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {
-				persisted = append(persisted, msgs...)
-				return nil
-			},
-			UpdateMessage: func(context.Context, string, string, api.Message) error { return nil },
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
 		},
 	})
 
-	_, err = loop.Run(ctx, promptloop.PromptRunInput{
-		SessionID:  sess.ID,
-		Session:    sess,
-		History:    history,
+	_, err := loop.Run(ctx, promptloop.PromptRunInput{
+		SessionID:  f.sess.ID,
+		Session:    f.sess,
+		History:    f.history,
 		ProfileID:  prompts.CoordinatorProfileID,
 		UserPrompt: "finish audit",
 		ToolCtx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, Agent: prompts.CoordinatorProfileID},
-			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: root, IsPrimary: true}}},
+			Identity: tools.InvocationIdentity{SessionID: f.sess.ID, ProjectID: testdbseed.DefaultProjectID, Agent: prompts.CoordinatorProfileID},
+			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 		},
 	})
 	testutil.FailErr(t, "PromptLoop.Run", err)
 
+	verifyProductionBatchReceipts(t, ctx, f, llm)
+	verifyFailedAffordanceReadBlocksStandingInstruct(t, ctx, f)
+}
+
+func verifyProductionBatchReceipts(t *testing.T, ctx context.Context, f *prodBatchFixture, llm *scriptedLLM) {
+	t.Helper()
 	// 1. Inspect the actual fitted provider request sent to the LLM:
 	// Production instruct_worker schema must require [worker, instructions].
 	if len(llm.requests) < 1 {
@@ -507,11 +543,11 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 	}
 
 	// 2. Verify durable SQLite worker_operations receipts and worker_rounds:
-	// w1..w5 each have exactly 2 rounds (round 1 settled + round 2 started with distinct job IDs); w6 has only round 1.
+	// w1..w5 each have 2 rounds (round 1 settled + round 2 with distinct job IDs); w6 has only round 1.
 	seenJobs := map[string]bool{}
 	for i := range 5 {
 		opID := fmt.Sprintf("instruct_worker:coord:call-%d", i+1)
-		kind, raw, ok, err := records.Operation(ctx, coord, opID)
+		kind, raw, ok, err := f.records.Operation(ctx, f.coord, opID)
 		testutil.FailErr(t, "read operation "+opID, err)
 		if !ok || kind != "start_round" {
 			t.Fatalf("operation %s = (ok=%v, kind=%q), want start_round", opID, ok, kind)
@@ -522,28 +558,31 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			t.Fatalf("unexpected round start receipt for %s: %+v", opID, receipt)
 		}
 		seenJobs[receipt.JobID] = true
-		rounds, err := records.Rounds(ctx, coord, workerIDs[i])
+		rounds, err := f.records.Rounds(ctx, f.coord, f.workerIDs[i])
 		testutil.FailErr(t, "rounds w"+fmt.Sprint(i+1), err)
 		if len(rounds) != 2 {
 			t.Fatalf("w%d has %d rounds, want exactly 2 (no duplicate from replay or stale call)", i+1, len(rounds))
 		}
 	}
-	w6Rounds, err := records.Rounds(ctx, coord, workerIDs[5])
+	w6Rounds, err := f.records.Rounds(ctx, f.coord, f.workerIDs[5])
 	testutil.FailErr(t, "rounds w6", err)
 	if len(w6Rounds) != 1 {
 		t.Fatalf("closed w6 has %d rounds, want 1", len(w6Rounds))
 	}
+}
 
+func verifyFailedAffordanceReadBlocksStandingInstruct(t *testing.T, ctx context.Context, f *prodBatchFixture) {
+	t.Helper()
 	// 3. Verify failed affordance read with standing instruct_worker activation cannot target an unobserved round.
 	standingLedger := turnload.NewLedger()
-	standingLedger.BeginTurn(sess.ID, turnload.TurnOpening{
+	standingLedger.BeginTurn(f.sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
 		Immediate:        []string{"command", "request_tools"},
 		Loadable:         []string{worker.InstructWorkerTool, worker.WorkerHistoryTool},
 		Authorized:       []string{"command", "request_tools", worker.InstructWorkerTool, worker.WorkerHistoryTool},
 		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
 	}, turnload.Decision{})
-	standingLedger.Activate(sess.ID, []string{worker.InstructWorkerTool}, "keep worker control")
+	standingLedger.Activate(f.sess.ID, []string{worker.InstructWorkerTool}, "keep worker control")
 
 	failingOutcomeState := workeroutcomes.NewState(workeroutcomes.StatePorts{})
 	failingOutcomeState.SetWorkerAffordances(func(context.Context, string, workeroutcomes.AffordanceScope) (workeroutcomes.AffordanceSnapshot, error) {
@@ -563,14 +602,14 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
 				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 			},
-			Tools:       reg,
-			Policy:      staticPolicy{metas: policyMetas},
+			Tools:       f.reg,
+			Policy:      staticPolicy{metas: f.policyMetas},
 			LoadedTools: standingLedger.Active,
 			BuildMessages: func(_ context.Context, _ *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return h, nil
 			},
 			HostFacts: func(context.Context, *api.Session) (prompts.HostFacts, error) {
-				return prompts.HostFacts{Profiles: profiles, RootCount: 1, WebSearch: true}, nil
+				return prompts.HostFacts{Profiles: f.profiles, RootCount: 1, WebSearch: true}, nil
 			},
 			WorkerAffordances: func(ctx context.Context, s *api.Session, h []api.Message) promptloop.WorkerToolAffordances {
 				aff := failingOutcomeState.AffordancesForSession(ctx, s, h)
@@ -593,24 +632,24 @@ func TestProductionInstructWorkerOneResponseBatchIntegration(t *testing.T) {
 			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
 		},
 	})
-	_, err = unreadableLoop.Run(ctx, promptloop.PromptRunInput{
-		SessionID:  sess.ID,
-		Session:    sess,
-		History:    history,
+	_, err := unreadableLoop.Run(ctx, promptloop.PromptRunInput{
+		SessionID:  f.sess.ID,
+		Session:    f.sess,
+		History:    f.history,
 		ProfileID:  prompts.CoordinatorProfileID,
 		UserPrompt: "continue",
 		ToolCtx: tools.ToolContext{
-			Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, Agent: prompts.CoordinatorProfileID},
-			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: root, IsPrimary: true}}},
+			Identity: tools.InvocationIdentity{SessionID: f.sess.ID, ProjectID: testdbseed.DefaultProjectID, Agent: prompts.CoordinatorProfileID},
+			Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
 		},
 	})
 	testutil.FailErr(t, "unreadable PromptLoop.Run", err)
-	w2Rounds, err := records.Rounds(ctx, coord, workerIDs[1])
+	w2Rounds, err := f.records.Rounds(ctx, f.coord, f.workerIDs[1])
 	testutil.FailErr(t, "rounds w2 after unreadable", err)
 	if len(w2Rounds) != 2 {
 		t.Fatalf("failed affordance read created an unobserved round on w2: rounds=%d, want 2", len(w2Rounds))
 	}
-	if _, _, exists, err := records.Operation(ctx, coord, "instruct_worker:coord:call-unreadable"); err != nil || exists {
+	if _, _, exists, err := f.records.Operation(ctx, f.coord, "instruct_worker:coord:call-unreadable"); err != nil || exists {
 		t.Fatalf("unreadable call must not record a worker operation: exists=%v err=%v", exists, err)
 	}
 }

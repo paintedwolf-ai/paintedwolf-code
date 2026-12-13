@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,7 +76,7 @@ type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, e
 // affordance derivation.
 type AffordanceScope struct {
 	ActiveIntentSince  time.Time
-	ActiveIntentJobIDs map[string]bool
+	ActiveIntentJobIDs []string
 	HasPlan            bool
 	HasPendingPlan     bool
 	ResumedAssignment  bool
@@ -166,13 +167,10 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 	}
 	addActiveJob := func(id string) {
 		id = strings.TrimSpace(id)
-		if id == "" {
+		if id == "" || slices.Contains(scope.ActiveIntentJobIDs, id) {
 			return
 		}
-		if scope.ActiveIntentJobIDs == nil {
-			scope.ActiveIntentJobIDs = make(map[string]bool)
-		}
-		scope.ActiveIntentJobIDs[id] = true
+		scope.ActiveIntentJobIDs = append(scope.ActiveIntentJobIDs, id)
 	}
 	for i := since; i < len(history); i++ {
 		msg := history[i]

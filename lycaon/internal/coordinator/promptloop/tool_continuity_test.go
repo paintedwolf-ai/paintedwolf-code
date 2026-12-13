@@ -313,8 +313,31 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 	if byCall["call-stale"] == nil || !strings.Contains(byCall["call-stale"].Content, "round_changed") {
 		t.Fatalf("stale w1 result = %+v", byCall["call-stale"])
 	}
+}
 
-	// 3. Failed affordance read with standing instruct_worker activation must NOT target an unobserved round.
+func TestFailedAffordanceReadBlocksStandingInstructWorkerInBatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dispatched := 0
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register instruct_worker", reg.RegisterDefinition(tools.Definition{
+		Meta:     instructWorkerTestMeta(),
+		Contract: toolcontract.Contract{Owner: "worker"},
+		Handler: func(_ context.Context, _ map[string]any, tctx tools.ToolContext) (string, error) {
+			if tctx.Turn.TurnWorkerRoster.Unreadable {
+				return "", errors.New("roster_unreadable")
+			}
+			dispatched++
+			return `{"outcome":"started"}`, nil
+		},
+	}))
+	allMetas := []tools.ToolMeta{
+		{Name: "command", ReadOnlyHint: true},
+		{Name: "request_tools", ReadOnlyHint: true},
+		instructWorkerTestMeta(),
+		{Name: "worker_history", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
+	}
+	sess := &api.Session{ID: "s-unreadable", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureBuild}
 	standingLedger := turnload.NewLedger()
 	standingLedger.BeginTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: "u1",
@@ -348,12 +371,15 @@ func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testi
 	}
 	stUnreadable.turnToolPlan = reqUnreadable.ToolPlan
 	stUnreadable.turnWorkerRoster = reqUnreadable.WorkerRoster
+	baseToolCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+	}
 	unreadableOutcome, err := unreadableLoop.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, []api.ToolCall{
 		{ID: "call-unreadable", Name: "instruct_worker", Args: map[string]any{"worker": "w2", "instructions": "blind steer"}},
 	}, baseToolCtx, nil, "continue", "asst-2", reqUnreadable.SurfaceID, stUnreadable)
 	testutil.FailErr(t, "executeToolCallsInTurn unreadable", err)
-	if dispatchedJobs["w2"] != 1 {
-		t.Fatalf("failed affordance read dispatched an unobserved round on w2: dispatched=%d", dispatchedJobs["w2"])
+	if dispatched != 0 {
+		t.Fatalf("failed affordance read dispatched an unobserved round: %d", dispatched)
 	}
 	foundUnreadableErr := false
 	for _, msg := range unreadableOutcome.history {

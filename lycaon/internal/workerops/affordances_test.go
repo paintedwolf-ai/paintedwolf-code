@@ -44,6 +44,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("no workers yields empty affordances", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		// Close the default fixture worker so the session has no active/reusable workers.
 		_, err := f.records.Close(ctx, f.coord, op("close-default"), f.workerID, "done")
@@ -56,6 +57,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("acknowledged partial worker in active plan-free intent offers instruct_worker and worker_history", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		intentStart := time.Now().UTC().Add(-time.Second)
 		f.round(t, "job-1", "partial", "")
@@ -64,7 +66,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 
 		aff, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
 			ActiveIntentSince:  intentStart,
-			ActiveIntentJobIDs: map[string]bool{"job-1": true},
+			ActiveIntentJobIDs: []string{"job-1"},
 		})
 		testutil.FailErr(t, "affordances", err)
 		if got := aff.ToolNames(); !slices.Equal(got, []string{"instruct_worker", "worker_history"}) {
@@ -76,6 +78,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("old partial or failed worker resolved directly by terminal plan clears affordances", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.round(t, "job-1", "partial", "")
 		_, err := f.records.AccountResult(ctx, f.coord, op("acct-1"), "result-job-1")
@@ -87,7 +90,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 		resolved, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
 			HasPlan:            true,
 			HasPendingPlan:     false,
-			ActiveIntentJobIDs: map[string]bool{"job-1": true, "job-2": true},
+			ActiveIntentJobIDs: []string{"job-1", "job-2"},
 		})
 		testutil.FailErr(t, "resolved plan affordances", err)
 		if got := resolved.ToolNames(); len(got) != 0 {
@@ -96,6 +99,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("superseded assignment and unrelated new progress cannot inherit stale partial worker", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.round(t, "job-old", "partial", "")
 		_, err := f.records.AccountResult(ctx, f.coord, op("acct-old"), "result-job-old")
@@ -114,6 +118,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("settled complete worker clears affordances unless assignment is resumed", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.round(t, "job-1", "complete", "")
 		_, err := f.records.AccountResult(ctx, f.coord, op("acct-1"), "result-job-1")
@@ -126,7 +131,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 		}
 
 		resumed, err := f.svc.Reader.SessionAffordances(ctx, f.coord, workerops.AffordanceScope{
-			ActiveIntentJobIDs: map[string]bool{"job-1": true},
+			ActiveIntentJobIDs: []string{"job-1"},
 			ResumedAssignment:  true,
 		})
 		testutil.FailErr(t, "resumed affordances", err)
@@ -143,6 +148,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("closed worker clears affordances and is excluded from observed rounds", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.round(t, "job-1", "partial", "")
 		_, err := f.records.Close(ctx, f.coord, op("close-1"), f.workerID, "done")
@@ -156,6 +162,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("parked working worker includes wait and worker_cancel", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.job(t, "job-1", api.WorkerStatusWaiting, "")
 		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
@@ -170,6 +177,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("asking worker includes answer_decision wait and worker_cancel", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.job(t, "job-1", api.WorkerStatusHeld, "")
 		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
@@ -185,6 +193,7 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 	})
 
 	t.Run("prerequisite held worker offers cancel and history but not wait or instruct", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.job(t, "job-1", api.WorkerStatusHeld, "")
 		_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
