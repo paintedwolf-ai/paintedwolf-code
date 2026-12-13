@@ -119,6 +119,10 @@ type Invocation struct {
 // Validate checks that exactly one execution mode is configured with its
 // required payload.
 func (inv Invocation) Validate() error {
+	if inv.Mode != ModeCode && inv.Code != "" || inv.Mode != ModeScript && inv.Script != "" ||
+		inv.Mode != ModeModule && inv.Module != "" || inv.Mode != ModeCLI && (inv.CLI != "" || inv.ConsoleEntry != "") {
+		return errors.New("invocation payload conflicts with execution mode")
+	}
 	switch inv.Mode {
 	case ModeCode:
 		if inv.Code == "" {

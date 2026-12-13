@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -67,56 +66,29 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 	return roots, specs
 }
 
-// resolvePythonScript maps a command operand to its mounted guest path.
-func resolvePythonScript(tc tools.ToolContext, raw string) (string, error) {
-	operand := raw
-	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, operand); matched {
-		if err != nil {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "command"})
-		}
-		operand = expanded
+// The command frame has already resolved the operand. Project its bound
+// path onto the most specific guest mount without interpreting shell syntax.
+func pythonGuestScript(req portablepython.ToolRequest) string {
+	if !filepath.IsAbs(req.Script) {
+		return req.Script
 	}
-	if rest, ok := strings.CutPrefix(operand, "@"); ok {
-		label, sub, _ := strings.Cut(rest, "/")
-		if label == projectroot.VirtualScratchLabel || label == projectroot.VirtualOutputLabel {
-			return formatGuestRootPath(label, sub), nil
+	result, depth := req.Script, 0
+	for _, root := range req.Roots {
+		if len(root.Dir) <= depth {
+			continue
 		}
-		for _, root := range tc.Source.Roots {
-			if !root.Outside && root.Path != "" && root.Label != "" && strings.EqualFold(root.Label, label) {
-				return formatGuestRootPath(root.Label, sub), nil
-			}
+		rel, ok := relWithinDir(root.Dir, req.Script)
+		if !ok {
+			continue
 		}
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "command"})
-	}
-	if filepath.IsAbs(operand) {
-		if scratchDir := strings.TrimSpace(tc.Host.SessionScratchDir); scratchDir != "" {
-			if rel, ok := relWithinDir(scratchDir, operand); ok {
-				return formatGuestRootPath(projectroot.VirtualScratchLabel, rel), nil
-			}
-		}
-		if outputDir := strings.TrimSpace(tc.Host.SessionOutputDir); outputDir != "" {
-			if rel, ok := relWithinDir(outputDir, operand); ok {
-				return formatGuestRootPath(projectroot.VirtualOutputLabel, rel), nil
-			}
-		}
-		for _, r := range tc.Source.Roots {
-			if r.Outside || r.Path == "" {
-				continue
-			}
-			dir, err := tools.CallerRootDir(tc, r)
-			if err != nil {
-				continue
-			}
-			if rel, ok := relWithinDir(dir, operand); ok {
-				lbl := r.Label
-				if lbl == "" {
-					lbl = r.ID
-				}
-				return formatGuestRootPath(lbl, rel), nil
+		for _, spec := range req.RootSpecs {
+			if spec.ID == root.ID {
+				result, depth = formatGuestRootPath(spec.Label, rel), len(root.Dir)
+				break
 			}
 		}
 	}
-	return operand, nil
+	return result
 }
 
 func relWithinDir(base, candidate string) (string, bool) {

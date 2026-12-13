@@ -449,7 +449,6 @@ type ToolRequest struct {
 	Script       string
 	Module       string
 	CLI          string
-	consoleEntry string
 	CWD          string
 	Args         []string
 	Env          map[string]string
@@ -520,6 +519,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return nil, errors.New("portable python service is not initialized")
 	}
 
+	entry := pythonruntime.Invocation{Mode: req.Mode, Code: req.Code, Script: req.Script, Module: req.Module, CLI: req.CLI}
+	if err := entry.Validate(); err != nil {
+		return nil, err
+	}
 	execID := strings.TrimSpace(req.ExecutionID)
 	if execID == "" {
 		execID = s.newDurableExecutionID()
@@ -557,19 +560,19 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		if err != nil {
 			return nil, fmt.Errorf("open verified Python packages: %w", err)
 		}
-		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		consoleEntry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
 		if err := root.Close(); err != nil {
 			return nil, fmt.Errorf("close verified Python packages: %w", err)
 		}
 		if diagnostic != nil {
 			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
 		}
-		req.consoleEntry = entry
+		entry.ConsoleEntry = consoleEntry
 	}
-	return s.executeToolInvocation(ctx, req, execID)
+	return s.executeToolInvocation(ctx, req, execID, entry)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string, inv pythonruntime.Invocation) (*ToolResponse, error) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -656,33 +659,15 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch)
-	inv := pythonruntime.Invocation{
-		ExecutionID:      execID,
-		Actor:            req.Actor,
-		View:             req.View,
-		InterpreterFlags: append([]string(nil), req.Stage.InterpreterFlags...),
-		Surface:          req.Surface,
-		Mode:             req.Mode,
-		Code:             req.Code,
-		Script:           req.Script,
-		Module:           req.Module,
-		CLI:              req.CLI,
-		ConsoleEntry:     req.consoleEntry,
-		CWD:              guestCWD,
-		Args:             req.Args,
-		Env:              req.Env,
-		Stdin:            req.Stdin,
-		Stdout:           streams.stdout,
-		Stderr:           streams.stderr,
-		Limits:           limits,
-		Workspace:        overlay,
-		Observer:         observer,
-		StopLatch:        stopLatch,
-		ExtraSysMounts: map[string]experimentalsys.FS{
-			GuestHTTPBridgeMount: httpBridgeFS,
-		},
-		HTTPBridgePath: GuestHTTPBridgePath,
-	}
+	inv.ExecutionID = execID
+	inv.Actor, inv.View, inv.Surface = req.Actor, req.View, req.Surface
+	inv.InterpreterFlags = append([]string(nil), req.Stage.InterpreterFlags...)
+	inv.CWD, inv.Args, inv.Env = guestCWD, req.Args, req.Env
+	inv.Stdin, inv.Stdout, inv.Stderr = req.Stdin, streams.stdout, streams.stderr
+	inv.Limits, inv.Workspace = limits, overlay
+	inv.Observer, inv.StopLatch = observer, stopLatch
+	inv.ExtraSysMounts = map[string]experimentalsys.FS{GuestHTTPBridgeMount: httpBridgeFS}
+	inv.HTTPBridgePath = GuestHTTPBridgeMount
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
