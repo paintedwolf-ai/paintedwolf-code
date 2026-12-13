@@ -373,8 +373,8 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 
 	t.Run("partial_scan_exclusion_coordinator_and_worker", func(t *testing.T) {
 		packDir := writeProfileOverridePack(t, "partial-scan-deny", map[string]string{
-			"coordinator":      "id: coordinator\ndescription: coordinator without scan_query\ncommand_effects: [read_only]\ntools:\n  recall: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\ndeny_tools:\n  - scan_query\n",
-			"explore_readonly": "id: explore_readonly\ndescription: worker without scan_query\ncommand_effects: [read_only]\ntools:\n  recall: sticky\n  complete_leg: sticky\nrecall_views: [scan.list, scan.summary, scan.findings, scan.compare]\ndeny_tools:\n  - scan_query\n",
+			"coordinator":      "id: coordinator\ndescription: coordinator without scan.findings\ncommand_effects: [read_only]\ntools:\n  recall: sticky\n  skills_read: sticky\nrecall_views: [scan.list, scan.summary, scan.compare]\n",
+			"explore_readonly": "id: explore_readonly\ndescription: worker without scan.findings\ncommand_effects: [read_only]\ntools:\n  recall: sticky\n  complete_leg: sticky\n  skills_read: sticky\nrecall_views: [scan.list, scan.summary, scan.compare]\n",
 		})
 		for _, tc := range []struct {
 			name string
@@ -409,8 +409,8 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 
 	t.Run("excluded_recall_and_scans_coordinator_and_worker", func(t *testing.T) {
 		packDir := writeProfileOverridePack(t, "deny-all-recall-scans", map[string]string{
-			"coordinator":      "id: coordinator\ndescription: coordinator without recall or scans\ncommand_effects: [read_only]\ntools:\n  ask_user: sticky\ndeny_tools:\n  - recall\n  - scan_list\n  - scan_summary\n  - scan_query\n  - scan_compare\n",
-			"explore_readonly": "id: explore_readonly\ndescription: worker without recall or scans\ncommand_effects: [read_only]\ntools:\n  complete_leg: sticky\ndeny_tools:\n  - recall\n  - scan_list\n  - scan_summary\n  - scan_query\n  - scan_compare\n",
+			"coordinator":      "id: coordinator\ndescription: coordinator without recall or scans\ncommand_effects: [read_only]\ntools:\n  ask_user: sticky\n  skills_read: sticky\ndeny_tools:\n  - recall\n",
+			"explore_readonly": "id: explore_readonly\ndescription: worker without recall or scans\ncommand_effects: [read_only]\ntools:\n  complete_leg: sticky\n  skills_read: sticky\ndeny_tools:\n  - recall\n",
 		})
 		for _, tc := range []struct {
 			name string
@@ -431,54 +431,38 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 		}
 	})
 
-	t.Run("legacy_scan_only_without_generic_recall", func(t *testing.T) {
-		for _, tc := range []struct {
-			name        string
-			profileYAML string
-		}{
-			{
-				name:        "legacy_operation_grant",
-				profileYAML: "id: coordinator\ndescription: legacy scan_summary only\ncommand_effects: [read_only]\ntools:\n  scan_summary: sticky\n",
-			},
-			{
-				name:        "view_only_without_recall",
-				profileYAML: "id: coordinator\ndescription: view-only scan.summary\ncommand_effects: [read_only]\ntools: {}\nrecall_views: [scan.summary]\n",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				packDir := writeProfileOverridePack(t, "legacy-"+tc.name, map[string]string{
-					"coordinator": tc.profileYAML,
-				})
-				offered, results, scanID := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
-					return []api.ToolCall{
-						scanSummaryCall("call-summary", scanID),
-						genericQueryCall,
-						historyCall,
-						scanFindingsCall("call-findings", scanID),
-					}
-				})
-				meta, ok := findOfferedTool(offered, "recall")
-				if !ok {
-					t.Fatalf("expected record-only recall offered, got %v", wiring.SortedToolNamesFromMeta(offered))
-				}
-				assertRecordOnlySchemaAgreement(t, meta, []string{"scan.summary"})
-				assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
-				assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
-				assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
-				assertRecallRejectedWithCode(t, results, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
-			})
+	t.Run("view_only_without_generic_recall", func(t *testing.T) {
+		packDir := writeProfileOverridePack(t, "view-only-scan-summary", map[string]string{
+			"coordinator": "id: coordinator\ndescription: view-only scan.summary without generic recall\ncommand_effects: [read_only]\ntools:\n  skills_read: sticky\nrecall_views: [scan.summary]\n",
+		})
+		offered, results, scanID := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
+			return []api.ToolCall{
+				scanSummaryCall("call-summary", scanID),
+				genericQueryCall,
+				historyCall,
+				scanFindingsCall("call-findings", scanID),
+			}
+		})
+		meta, ok := findOfferedTool(offered, "recall")
+		if !ok {
+			t.Fatalf("expected record-only recall offered, got %v", wiring.SortedToolNamesFromMeta(offered))
 		}
+		assertRecordOnlySchemaAgreement(t, meta, []string{"scan.summary"})
+		assertRecallRecordCompleted(t, results, "call-summary", "scan.summary", scanID)
+		assertRecallRejectedWithCode(t, results, genericQueryCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
+		assertRecallRejectedWithCode(t, results, historyCall.ID, "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED", "TOOL_ARGS_INVALID")
+		assertRecallRejectedWithCode(t, results, "call-findings", "TOOL_PROFILE_DENIED", "RECALL_SCOPE_NOT_PERMITTED")
 	})
 
 	t.Run("record_only_last_view_removed_omits_recall", func(t *testing.T) {
 		packDir := writeProfileOverridePack(t, "record-only-last-view-denied", map[string]string{
-			"coordinator": "id: coordinator\ndescription: record-only profile with its last view denied\ncommand_effects: [read_only]\ntools: {}\nrecall_views: [scan.summary]\ndeny_tools:\n  - scan_summary\n",
+			"coordinator": "id: coordinator\ndescription: record-only profile with recall explicitly denied\ncommand_effects: [read_only]\ntools:\n  skills_read: sticky\nrecall_views: [scan.summary]\ndeny_tools:\n  - recall\n",
 		})
 		offered, results, _ := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
 			return []api.ToolCall{scanSummaryCall("call-summary", scanID)}
 		})
 		if _, ok := findOfferedTool(offered, "recall"); ok {
-			t.Fatalf("expected recall omitted when last record-only view is denied, got %v", wiring.SortedToolNamesFromMeta(offered))
+			t.Fatalf("expected recall omitted when record-only recall is denied, got %v", wiring.SortedToolNamesFromMeta(offered))
 		}
 		assertRecallRejectedWithCode(t, results, "call-summary", "TOOL_NOT_OFFERED", "TOOL_PROFILE_DENIED")
 	})
