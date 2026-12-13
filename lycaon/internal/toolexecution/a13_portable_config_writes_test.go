@@ -10,8 +10,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/testdbfixture"
+	"github.com/lycaon/lycaon/internal/db/testdbseed"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/programtest"
@@ -38,11 +44,16 @@ import (
 type a13CheckpointMgr struct {
 	hitl.CheckpointManager
 	status hitl.DecisionStatus
-	req    hitl.CheckpointRequest
+	reqs   []hitl.CheckpointRequest
+}
+
+func (m *a13CheckpointMgr) reset(status hitl.DecisionStatus) {
+	m.status = status
+	m.reqs = nil
 }
 
 func (m *a13CheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
-	m.req = req
+	m.reqs = append(m.reqs, req)
 	return &hitl.CheckpointResponse{CheckpointID: "chk-a13", Status: hitl.DecisionStatusPending}, nil
 }
 
@@ -66,6 +77,10 @@ type a13Harness struct {
 	t            *testing.T
 	fixture      *programtest.Fixture
 	sec          *testsecret.Fixture
+	secDB        *db.Store
+	secVault     *credentialstore.Store
+	secFP        *secretmatch.Fingerprinter
+	checkpoints  *a13CheckpointMgr
 	matcher      *secretmatch.Matcher
 	resolveCalls atomic.Int64
 	resolveOK    atomic.Int64
@@ -102,7 +117,27 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 		}
 	}
 
-	h.sec = testsecret.New(t, "proj-a13", "sess-a13", "sess-a13")
+	h.secDB = testdbfixture.Open(t, "secrets.db")
+	testdbseed.InsertProject(t, h.secDB, "proj-a13")
+	testdbseed.InsertSession(t, h.secDB, "sess-a13", "proj-a13")
+	h.secVault = credentialstoretest.Open(t, credentialstore.Slot{
+		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
+		Namespace: credentialstore.NamespaceManagedSecrets,
+		Context:   "a13 boundary fixture",
+	}, func(id string) bool { _, err := uuid.Parse(id); return err == nil })
+	secFP, err := secretmatch.NewFingerprinter(bytes.Repeat([]byte{0x5a}, 32))
+	testutil.FailErr(t, "create secret fingerprinter", err)
+	h.secFP = secFP
+	secSvc := secretcap.NewWithStore(h.secDB, h.secVault, nil)
+	secSvc.SetFingerprinter(secFP)
+	h.sec = &testsecret.Fixture{
+		Service: secSvc,
+		Access: secretcap.ResolveContext{
+			ProjectID: "proj-a13", ChatSessionID: "sess-a13", SessionID: "sess-a13",
+		},
+		PersonID:      testdbseed.OwnerID(t, h.secDB),
+		Fingerprinter: secFP,
+	}
 	h.oldRef = h.sec.Put(t, "OLD_KEY", h.oldVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	h.newRef = h.sec.Put(t, "NEW_KEY", h.newVal, secretcap.ScopeChat, secretcap.OriginGenerated).Reference
 	otherSec := testsecret.New(t, "proj-a13", "other-chat", "other-chat")
@@ -141,7 +176,8 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	executor.Secrets.SetSecretMatcher(m)
 	executor.Secrets.SetSecretResolver(h.sec.Service)
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
-	executor.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
+	h.checkpoints = &a13CheckpointMgr{status: hitl.DecisionStatusApproved}
+	executor.Approvals.SetCheckpointManager(t.Context(), h.checkpoints, nil)
 	f.Runtime.Executor = executor
 
 	writeTool := &native.WriteTool{Boundary: f.Boundary}
@@ -580,3 +616,151 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 
 var _ = hitl.DecisionStatusApproved
 var _ = api.CheckpointKindToolApproval
+
+// TestA13ApprovalPreviewDeclineAndRestartReceipts verifies that:
+// 1. Approval requests and previews for managed sed and yq retain managed
+//    references and contain zero resolved secret bytes.
+// 2. A declined checkpoint stops before resolution with zero lookups, zero
+//    mutation, and zero leaked bytes.
+// 3. Durable secret-use receipts and screening custody survive a host restart
+//    (fresh secretcap.Service + fresh secretmatch.Matcher on the same DB/vault)
+//    with zero plaintext secret bytes in durable receipts.
+func TestA13ApprovalPreviewDeclineAndRestartReceipts(t *testing.T) {
+	h := newA13Harness(t, sandbox.ToolProfile{})
+	envPath := filepath.Join(h.fixture.Dir, "app.env")
+	yamlPath := filepath.Join(h.fixture.Dir, "config.yaml")
+	declinedEnvPath := filepath.Join(h.fixture.Dir, "declined.env")
+	declinedYAMLPath := filepath.Join(h.fixture.Dir, "declined.yaml")
+
+	envSeed := "API_KEY=" + h.oldVal + "\n"
+	yamlSeed := "database:\n  password: " + `"` + strings.ReplaceAll(strings.ReplaceAll(h.oldVal, `\`, `\\`), `"`, `\"`) + `"` + "\n"
+	testutil.FailErr(t, "seed app.env", os.WriteFile(envPath, []byte(envSeed), 0o600))
+	testutil.FailErr(t, "seed config.yaml", os.WriteFile(yamlPath, []byte(yamlSeed), 0o600))
+	testutil.FailErr(t, "seed declined.env", os.WriteFile(declinedEnvPath, []byte(envSeed), 0o600))
+	testutil.FailErr(t, "seed declined.yaml", os.WriteFile(declinedYAMLPath, []byte(yamlSeed), 0o600))
+
+	// 1. Approved managed sed: inspect approval request & preview.
+	h.checkpoints.reset(hitl.DecisionStatusApproved)
+	out, raw, err := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
+	testutil.FailErr(t, "approved sed", err)
+	if out.Status != 0 {
+		t.Fatalf("approved sed failed: status=%d raw=%s", out.Status, raw)
+	}
+	if len(h.checkpoints.reqs) == 0 {
+		t.Fatalf("expected approval checkpoint request for managed sed, got 0")
+	}
+	sedReqBytes, err := json.Marshal(h.checkpoints.reqs)
+	testutil.FailErr(t, "marshal sed approval reqs", err)
+	sedReqJSON := string(sedReqBytes)
+	if !strings.Contains(sedReqJSON, h.oldRef) || !strings.Contains(sedReqJSON, h.newRef) {
+		t.Fatalf("sed approval request missing managed refs: %s", sedReqJSON)
+	}
+	exposure.Absent(t, sedReqJSON+"\n"+raw, h.oldVal, h.newVal)
+
+	// 2. Approved managed yq: inspect approval request & preview.
+	h.checkpoints.reset(hitl.DecisionStatusApproved)
+	out, raw, err = h.run(t.Context(), `yq -i --arg old "$OLD" --arg v "$NEW" 'select(.database.password == $old) | .database.password = $v' config.yaml`)
+	testutil.FailErr(t, "approved yq", err)
+	if out.Status != 0 {
+		t.Fatalf("approved yq failed: status=%d raw=%s", out.Status, raw)
+	}
+	if len(h.checkpoints.reqs) == 0 {
+		t.Fatalf("expected approval checkpoint request for managed yq, got 0")
+	}
+	yqReqBytes, err := json.Marshal(h.checkpoints.reqs)
+	testutil.FailErr(t, "marshal yq approval reqs", err)
+	yqReqJSON := string(yqReqBytes)
+	if !strings.Contains(yqReqJSON, h.oldRef) || !strings.Contains(yqReqJSON, h.newRef) {
+		t.Fatalf("yq approval request missing managed refs: %s", yqReqJSON)
+	}
+	exposure.Absent(t, yqReqJSON+"\n"+raw, h.oldVal, h.newVal)
+
+	// 3. Declined checkpoint for managed sed: zero resolutions, zero writes.
+	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.resolveCalls.Store(0)
+	out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" declined.env`)
+	if runErr == nil && out.Status == 0 {
+		t.Fatalf("expected declined sed to fail, got status=0 raw=%s", raw)
+	}
+	if h.resolveCalls.Load() != 0 {
+		t.Fatalf("declined sed triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+	}
+	if len(h.checkpoints.reqs) == 0 {
+		t.Fatalf("expected approval checkpoint request for declined sed, got 0")
+	}
+	declinedEnvAfter, err := os.ReadFile(declinedEnvPath)
+	testutil.FailErr(t, "read declined.env", err)
+	if string(declinedEnvAfter) != envSeed {
+		t.Fatalf("declined.env mutated despite rejected checkpoint")
+	}
+	declinedSedReq, err := json.Marshal(h.checkpoints.reqs)
+	testutil.FailErr(t, "marshal declined sed reqs", err)
+	exposure.Absent(t, string(declinedSedReq)+"\n"+raw, h.oldVal, h.newVal)
+
+	// 4. Declined checkpoint for managed yq: zero resolutions, zero writes.
+	h.checkpoints.reset(hitl.DecisionStatusRejected)
+	h.resolveCalls.Store(0)
+	out, raw, runErr = h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' declined.yaml`)
+	if runErr == nil && out.Status == 0 {
+		t.Fatalf("expected declined yq to fail, got status=0 raw=%s", raw)
+	}
+	if h.resolveCalls.Load() != 0 {
+		t.Fatalf("declined yq triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+	}
+	if len(h.checkpoints.reqs) == 0 {
+		t.Fatalf("expected approval checkpoint request for declined yq, got 0")
+	}
+	declinedYAMLAfter, err := os.ReadFile(declinedYAMLPath)
+	testutil.FailErr(t, "read declined.yaml", err)
+	if string(declinedYAMLAfter) != yamlSeed {
+		t.Fatalf("declined.yaml mutated despite rejected checkpoint")
+	}
+	declinedYQReq, err := json.Marshal(h.checkpoints.reqs)
+	testutil.FailErr(t, "marshal declined yq reqs", err)
+	exposure.Absent(t, string(declinedYQReq)+"\n"+raw, h.oldVal, h.newVal)
+
+	// 5. Simulated restart: fresh secretcap.Service on the same durable DB/vault.
+	restarted := secretcap.NewWithStore(h.secDB, h.secVault, nil)
+	restarted.SetFingerprinter(h.secFP)
+	uses, err := restarted.Uses(t.Context(), "proj-a13", h.newRef, 0)
+	testutil.FailErr(t, "restarted uses", err)
+	handedOff := 0
+	for _, item := range uses.Items {
+		if item.Delivery == secretcap.DeliveryHandedOff {
+			handedOff++
+		}
+	}
+	if handedOff < 2 {
+		t.Fatalf("expected >=2 durable DeliveryHandedOff receipts after restart, got %d (%+v)", handedOff, uses.Items)
+	}
+	usesJSON, err := json.Marshal(uses)
+	testutil.FailErr(t, "marshal durable uses", err)
+	exposure.Absent(t, string(usesJSON), h.oldVal, h.newVal)
+
+	// Verify screening custody survives restart and masks re-reads of both files.
+	testutil.FailErr(t, "remember after restart", restarted.RememberProjectValues(t.Context(), "proj-a13", "sess-a13"))
+	if !restarted.Protects("proj-a13", h.newVal) {
+		t.Fatalf("restarted service lost protection for written secret")
+	}
+	freshMatcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "fresh matcher", err)
+	freshMatcher.SetFingerprinter(h.secFP)
+	freshMatcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		managed := restarted.DurableScreeningValues("proj-a13")
+		out := make([]secretmatch.HarvestedValue, 0, len(managed))
+		for _, v := range managed {
+			out = append(out, secretmatch.HarvestedValue{
+				Name: v.Name, Container: v.Origin, Secret: v.Secret,
+				Fingerprint: h.secFP.Fingerprint(v.Secret), RuleID: v.RuleID,
+				Title: v.Title, Source: v.Source, Retired: v.Retired, NonDisclosable: true,
+			})
+		}
+		return out
+	})
+	for _, path := range []string{envPath, yamlPath} {
+		diskBytes, err := os.ReadFile(path)
+		testutil.FailErr(t, "read after restart", err)
+		masked, _ := freshMatcher.ProjectLabeledWhere(t.Context(), "", string(diskBytes), func(secretmatch.Match) bool { return true })
+		exposure.Absent(t, masked, h.newVal)
+	}
+}
