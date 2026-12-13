@@ -338,7 +338,8 @@ func TestCT11EditorDraftRoutingSyntaxHealthAndConflicts(t *testing.T) {
 				t.Fatalf("unsaved draft = %q, want %q", got, brokenOne)
 			}
 
-			// Subcase B: Non-improving repair on dirty unsaved draft absent on disk rejects with MUTATION_REPAIR_NOT_IMPROVED and mutation_new_path=false.
+			// Subcase B: Non-improving repair on dirty unsaved draft absent on disk
+			// rejects with MUTATION_REPAIR_NOT_IMPROVED and mutation_new_path=false.
 			docs2 := newRebaseCapableEditorStub()
 			docs2.docs["r1/unsaved.go"] = &tools.EditorDocumentText{
 				ID:       "doc-unsaved-2",
