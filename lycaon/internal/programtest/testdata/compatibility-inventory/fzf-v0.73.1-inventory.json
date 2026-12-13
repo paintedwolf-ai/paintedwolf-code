@@ -3164,5 +3164,1431 @@
       "denied_fixture": "A11-ambient-env-ignored",
       "owner": "IS04"
     }
+  ],
+  "actions": [
+    {
+      "canonical": "ignore",
+      "aliases": [],
+      "spellings": [
+        "ignore"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-ignore",
+      "fixture_id": "oracle-fzf-action-ignore"
+    },
+    {
+      "canonical": "beginning-of-line",
+      "aliases": [],
+      "spellings": [
+        "beginning-of-line"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-beginning-of-line",
+      "fixture_id": "oracle-fzf-action-beginning-of-line"
+    },
+    {
+      "canonical": "abort",
+      "aliases": [],
+      "spellings": [
+        "abort"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-abort",
+      "fixture_id": "oracle-fzf-action-abort"
+    },
+    {
+      "canonical": "accept",
+      "aliases": [],
+      "spellings": [
+        "accept"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-accept",
+      "fixture_id": "oracle-fzf-action-accept"
+    },
+    {
+      "canonical": "accept-non-empty",
+      "aliases": [],
+      "spellings": [
+        "accept-non-empty"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-accept-non-empty",
+      "fixture_id": "oracle-fzf-action-accept-non-empty"
+    },
+    {
+      "canonical": "accept-or-print-query",
+      "aliases": [],
+      "spellings": [
+        "accept-or-print-query"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-accept-or-print-query",
+      "fixture_id": "oracle-fzf-action-accept-or-print-query"
+    },
+    {
+      "canonical": "print-query",
+      "aliases": [],
+      "spellings": [
+        "print-query"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-print-query",
+      "fixture_id": "oracle-fzf-action-print-query"
+    },
+    {
+      "canonical": "refresh-preview",
+      "aliases": [],
+      "spellings": [
+        "refresh-preview"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-refresh-preview",
+      "fixture_id": "oracle-fzf-action-refresh-preview"
+    },
+    {
+      "canonical": "replace-query",
+      "aliases": [],
+      "spellings": [
+        "replace-query"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-replace-query",
+      "fixture_id": "oracle-fzf-action-replace-query"
+    },
+    {
+      "canonical": "backward-char",
+      "aliases": [],
+      "spellings": [
+        "backward-char"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-char",
+      "fixture_id": "oracle-fzf-action-backward-char"
+    },
+    {
+      "canonical": "backward-delete-char",
+      "aliases": [],
+      "spellings": [
+        "backward-delete-char"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-delete-char",
+      "fixture_id": "oracle-fzf-action-backward-delete-char"
+    },
+    {
+      "canonical": "backward-word",
+      "aliases": [],
+      "spellings": [
+        "backward-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-word",
+      "fixture_id": "oracle-fzf-action-backward-word"
+    },
+    {
+      "canonical": "backward-subword",
+      "aliases": [],
+      "spellings": [
+        "backward-subword"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-subword",
+      "fixture_id": "oracle-fzf-action-backward-subword"
+    },
+    {
+      "canonical": "clear-screen",
+      "aliases": [],
+      "spellings": [
+        "clear-screen"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-clear-screen",
+      "fixture_id": "oracle-fzf-action-clear-screen"
+    },
+    {
+      "canonical": "delete-char",
+      "aliases": [],
+      "spellings": [
+        "delete-char"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-delete-char",
+      "fixture_id": "oracle-fzf-action-delete-char"
+    },
+    {
+      "canonical": "deselect",
+      "aliases": [],
+      "spellings": [
+        "deselect"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-deselect",
+      "fixture_id": "oracle-fzf-action-deselect"
+    },
+    {
+      "canonical": "end-of-line",
+      "aliases": [],
+      "spellings": [
+        "end-of-line"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-end-of-line",
+      "fixture_id": "oracle-fzf-action-end-of-line"
+    },
+    {
+      "canonical": "cancel",
+      "aliases": [],
+      "spellings": [
+        "cancel"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-cancel",
+      "fixture_id": "oracle-fzf-action-cancel"
+    },
+    {
+      "canonical": "clear-query",
+      "aliases": [],
+      "spellings": [
+        "clear-query"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-clear-query",
+      "fixture_id": "oracle-fzf-action-clear-query"
+    },
+    {
+      "canonical": "clear-multi",
+      "aliases": [
+        "clear-selection"
+      ],
+      "spellings": [
+        "clear-multi",
+        "clear-selection"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-clear-multi",
+      "fixture_id": "oracle-fzf-action-clear-multi"
+    },
+    {
+      "canonical": "forward-char",
+      "aliases": [],
+      "spellings": [
+        "forward-char"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-forward-char",
+      "fixture_id": "oracle-fzf-action-forward-char"
+    },
+    {
+      "canonical": "forward-word",
+      "aliases": [],
+      "spellings": [
+        "forward-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-forward-word",
+      "fixture_id": "oracle-fzf-action-forward-word"
+    },
+    {
+      "canonical": "forward-subword",
+      "aliases": [],
+      "spellings": [
+        "forward-subword"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-forward-subword",
+      "fixture_id": "oracle-fzf-action-forward-subword"
+    },
+    {
+      "canonical": "jump",
+      "aliases": [],
+      "spellings": [
+        "jump"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-jump",
+      "fixture_id": "oracle-fzf-action-jump"
+    },
+    {
+      "canonical": "jump-accept",
+      "aliases": [],
+      "spellings": [
+        "jump-accept"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-jump-accept",
+      "fixture_id": "oracle-fzf-action-jump-accept"
+    },
+    {
+      "canonical": "kill-line",
+      "aliases": [],
+      "spellings": [
+        "kill-line"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-kill-line",
+      "fixture_id": "oracle-fzf-action-kill-line"
+    },
+    {
+      "canonical": "kill-word",
+      "aliases": [],
+      "spellings": [
+        "kill-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-kill-word",
+      "fixture_id": "oracle-fzf-action-kill-word"
+    },
+    {
+      "canonical": "kill-subword",
+      "aliases": [],
+      "spellings": [
+        "kill-subword"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-kill-subword",
+      "fixture_id": "oracle-fzf-action-kill-subword"
+    },
+    {
+      "canonical": "unix-line-discard",
+      "aliases": [
+        "line-discard"
+      ],
+      "spellings": [
+        "unix-line-discard",
+        "line-discard"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-unix-line-discard",
+      "fixture_id": "oracle-fzf-action-unix-line-discard"
+    },
+    {
+      "canonical": "unix-word-rubout",
+      "aliases": [
+        "word-rubout"
+      ],
+      "spellings": [
+        "unix-word-rubout",
+        "word-rubout"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-unix-word-rubout",
+      "fixture_id": "oracle-fzf-action-unix-word-rubout"
+    },
+    {
+      "canonical": "yank",
+      "aliases": [],
+      "spellings": [
+        "yank"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-yank",
+      "fixture_id": "oracle-fzf-action-yank"
+    },
+    {
+      "canonical": "backward-kill-word",
+      "aliases": [],
+      "spellings": [
+        "backward-kill-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-kill-word",
+      "fixture_id": "oracle-fzf-action-backward-kill-word"
+    },
+    {
+      "canonical": "backward-kill-subword",
+      "aliases": [],
+      "spellings": [
+        "backward-kill-subword"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-backward-kill-subword",
+      "fixture_id": "oracle-fzf-action-backward-kill-subword"
+    },
+    {
+      "canonical": "toggle-down",
+      "aliases": [],
+      "spellings": [
+        "toggle-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-down",
+      "fixture_id": "oracle-fzf-action-toggle-down"
+    },
+    {
+      "canonical": "toggle-up",
+      "aliases": [],
+      "spellings": [
+        "toggle-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-up",
+      "fixture_id": "oracle-fzf-action-toggle-up"
+    },
+    {
+      "canonical": "toggle-in",
+      "aliases": [],
+      "spellings": [
+        "toggle-in"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-in",
+      "fixture_id": "oracle-fzf-action-toggle-in"
+    },
+    {
+      "canonical": "toggle-out",
+      "aliases": [],
+      "spellings": [
+        "toggle-out"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-out",
+      "fixture_id": "oracle-fzf-action-toggle-out"
+    },
+    {
+      "canonical": "toggle-all",
+      "aliases": [],
+      "spellings": [
+        "toggle-all"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-all",
+      "fixture_id": "oracle-fzf-action-toggle-all"
+    },
+    {
+      "canonical": "toggle-search",
+      "aliases": [],
+      "spellings": [
+        "toggle-search"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-search",
+      "fixture_id": "oracle-fzf-action-toggle-search"
+    },
+    {
+      "canonical": "toggle-track",
+      "aliases": [],
+      "spellings": [
+        "toggle-track"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-track",
+      "fixture_id": "oracle-fzf-action-toggle-track"
+    },
+    {
+      "canonical": "toggle-track-current",
+      "aliases": [],
+      "spellings": [
+        "toggle-track-current"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-track-current",
+      "fixture_id": "oracle-fzf-action-toggle-track-current"
+    },
+    {
+      "canonical": "toggle-input",
+      "aliases": [],
+      "spellings": [
+        "toggle-input"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-input",
+      "fixture_id": "oracle-fzf-action-toggle-input"
+    },
+    {
+      "canonical": "hide-input",
+      "aliases": [],
+      "spellings": [
+        "hide-input"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-hide-input",
+      "fixture_id": "oracle-fzf-action-hide-input"
+    },
+    {
+      "canonical": "show-input",
+      "aliases": [],
+      "spellings": [
+        "show-input"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-show-input",
+      "fixture_id": "oracle-fzf-action-show-input"
+    },
+    {
+      "canonical": "toggle-header",
+      "aliases": [],
+      "spellings": [
+        "toggle-header"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-header",
+      "fixture_id": "oracle-fzf-action-toggle-header"
+    },
+    {
+      "canonical": "toggle-wrap",
+      "aliases": [],
+      "spellings": [
+        "toggle-wrap"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-wrap",
+      "fixture_id": "oracle-fzf-action-toggle-wrap"
+    },
+    {
+      "canonical": "toggle-wrap-word",
+      "aliases": [],
+      "spellings": [
+        "toggle-wrap-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-wrap-word",
+      "fixture_id": "oracle-fzf-action-toggle-wrap-word"
+    },
+    {
+      "canonical": "toggle-multi-line",
+      "aliases": [],
+      "spellings": [
+        "toggle-multi-line"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-multi-line",
+      "fixture_id": "oracle-fzf-action-toggle-multi-line"
+    },
+    {
+      "canonical": "toggle-hscroll",
+      "aliases": [],
+      "spellings": [
+        "toggle-hscroll"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-hscroll",
+      "fixture_id": "oracle-fzf-action-toggle-hscroll"
+    },
+    {
+      "canonical": "toggle-raw",
+      "aliases": [],
+      "spellings": [
+        "toggle-raw"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-raw",
+      "fixture_id": "oracle-fzf-action-toggle-raw"
+    },
+    {
+      "canonical": "enable-raw",
+      "aliases": [],
+      "spellings": [
+        "enable-raw"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-enable-raw",
+      "fixture_id": "oracle-fzf-action-enable-raw"
+    },
+    {
+      "canonical": "disable-raw",
+      "aliases": [],
+      "spellings": [
+        "disable-raw"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-disable-raw",
+      "fixture_id": "oracle-fzf-action-disable-raw"
+    },
+    {
+      "canonical": "show-header",
+      "aliases": [],
+      "spellings": [
+        "show-header"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-show-header",
+      "fixture_id": "oracle-fzf-action-show-header"
+    },
+    {
+      "canonical": "hide-header",
+      "aliases": [],
+      "spellings": [
+        "hide-header"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-hide-header",
+      "fixture_id": "oracle-fzf-action-hide-header"
+    },
+    {
+      "canonical": "track",
+      "aliases": [
+        "track-current"
+      ],
+      "spellings": [
+        "track",
+        "track-current"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-track",
+      "fixture_id": "oracle-fzf-action-track"
+    },
+    {
+      "canonical": "untrack-current",
+      "aliases": [],
+      "spellings": [
+        "untrack-current"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-untrack-current",
+      "fixture_id": "oracle-fzf-action-untrack-current"
+    },
+    {
+      "canonical": "select",
+      "aliases": [],
+      "spellings": [
+        "select"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-select",
+      "fixture_id": "oracle-fzf-action-select"
+    },
+    {
+      "canonical": "select-all",
+      "aliases": [],
+      "spellings": [
+        "select-all"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-select-all",
+      "fixture_id": "oracle-fzf-action-select-all"
+    },
+    {
+      "canonical": "deselect-all",
+      "aliases": [],
+      "spellings": [
+        "deselect-all"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-deselect-all",
+      "fixture_id": "oracle-fzf-action-deselect-all"
+    },
+    {
+      "canonical": "close",
+      "aliases": [],
+      "spellings": [
+        "close"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-close",
+      "fixture_id": "oracle-fzf-action-close"
+    },
+    {
+      "canonical": "toggle",
+      "aliases": [],
+      "spellings": [
+        "toggle"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle",
+      "fixture_id": "oracle-fzf-action-toggle"
+    },
+    {
+      "canonical": "down",
+      "aliases": [],
+      "spellings": [
+        "down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-down",
+      "fixture_id": "oracle-fzf-action-down"
+    },
+    {
+      "canonical": "down-match",
+      "aliases": [],
+      "spellings": [
+        "down-match"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-down-match",
+      "fixture_id": "oracle-fzf-action-down-match"
+    },
+    {
+      "canonical": "up",
+      "aliases": [],
+      "spellings": [
+        "up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-up",
+      "fixture_id": "oracle-fzf-action-up"
+    },
+    {
+      "canonical": "up-match",
+      "aliases": [],
+      "spellings": [
+        "up-match"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-up-match",
+      "fixture_id": "oracle-fzf-action-up-match"
+    },
+    {
+      "canonical": "first",
+      "aliases": [
+        "top"
+      ],
+      "spellings": [
+        "first",
+        "top"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-first",
+      "fixture_id": "oracle-fzf-action-first"
+    },
+    {
+      "canonical": "last",
+      "aliases": [],
+      "spellings": [
+        "last"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-last",
+      "fixture_id": "oracle-fzf-action-last"
+    },
+    {
+      "canonical": "best",
+      "aliases": [],
+      "spellings": [
+        "best"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-best",
+      "fixture_id": "oracle-fzf-action-best"
+    },
+    {
+      "canonical": "page-up",
+      "aliases": [],
+      "spellings": [
+        "page-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-page-up",
+      "fixture_id": "oracle-fzf-action-page-up"
+    },
+    {
+      "canonical": "page-down",
+      "aliases": [],
+      "spellings": [
+        "page-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-page-down",
+      "fixture_id": "oracle-fzf-action-page-down"
+    },
+    {
+      "canonical": "half-page-up",
+      "aliases": [],
+      "spellings": [
+        "half-page-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-half-page-up",
+      "fixture_id": "oracle-fzf-action-half-page-up"
+    },
+    {
+      "canonical": "half-page-down",
+      "aliases": [],
+      "spellings": [
+        "half-page-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-half-page-down",
+      "fixture_id": "oracle-fzf-action-half-page-down"
+    },
+    {
+      "canonical": "prev-history",
+      "aliases": [
+        "previous-history"
+      ],
+      "spellings": [
+        "prev-history",
+        "previous-history"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-prev-history",
+      "fixture_id": "oracle-fzf-action-prev-history"
+    },
+    {
+      "canonical": "next-history",
+      "aliases": [],
+      "spellings": [
+        "next-history"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-next-history",
+      "fixture_id": "oracle-fzf-action-next-history"
+    },
+    {
+      "canonical": "up-selected",
+      "aliases": [
+        "prev-selected"
+      ],
+      "spellings": [
+        "up-selected",
+        "prev-selected"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-up-selected",
+      "fixture_id": "oracle-fzf-action-up-selected"
+    },
+    {
+      "canonical": "down-selected",
+      "aliases": [
+        "next-selected"
+      ],
+      "spellings": [
+        "down-selected",
+        "next-selected"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-down-selected",
+      "fixture_id": "oracle-fzf-action-down-selected"
+    },
+    {
+      "canonical": "show-preview",
+      "aliases": [],
+      "spellings": [
+        "show-preview"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-show-preview",
+      "fixture_id": "oracle-fzf-action-show-preview"
+    },
+    {
+      "canonical": "hide-preview",
+      "aliases": [],
+      "spellings": [
+        "hide-preview"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-hide-preview",
+      "fixture_id": "oracle-fzf-action-hide-preview"
+    },
+    {
+      "canonical": "toggle-preview",
+      "aliases": [],
+      "spellings": [
+        "toggle-preview"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-preview",
+      "fixture_id": "oracle-fzf-action-toggle-preview"
+    },
+    {
+      "canonical": "toggle-preview-wrap",
+      "aliases": [],
+      "spellings": [
+        "toggle-preview-wrap"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-preview-wrap",
+      "fixture_id": "oracle-fzf-action-toggle-preview-wrap"
+    },
+    {
+      "canonical": "toggle-preview-wrap-word",
+      "aliases": [],
+      "spellings": [
+        "toggle-preview-wrap-word"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-preview-wrap-word",
+      "fixture_id": "oracle-fzf-action-toggle-preview-wrap-word"
+    },
+    {
+      "canonical": "toggle-sort",
+      "aliases": [],
+      "spellings": [
+        "toggle-sort"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-toggle-sort",
+      "fixture_id": "oracle-fzf-action-toggle-sort"
+    },
+    {
+      "canonical": "offset-up",
+      "aliases": [],
+      "spellings": [
+        "offset-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-offset-up",
+      "fixture_id": "oracle-fzf-action-offset-up"
+    },
+    {
+      "canonical": "offset-down",
+      "aliases": [],
+      "spellings": [
+        "offset-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-offset-down",
+      "fixture_id": "oracle-fzf-action-offset-down"
+    },
+    {
+      "canonical": "offset-middle",
+      "aliases": [],
+      "spellings": [
+        "offset-middle"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-offset-middle",
+      "fixture_id": "oracle-fzf-action-offset-middle"
+    },
+    {
+      "canonical": "preview-top",
+      "aliases": [],
+      "spellings": [
+        "preview-top"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-top",
+      "fixture_id": "oracle-fzf-action-preview-top"
+    },
+    {
+      "canonical": "preview-bottom",
+      "aliases": [],
+      "spellings": [
+        "preview-bottom"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-bottom",
+      "fixture_id": "oracle-fzf-action-preview-bottom"
+    },
+    {
+      "canonical": "preview-up",
+      "aliases": [],
+      "spellings": [
+        "preview-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-up",
+      "fixture_id": "oracle-fzf-action-preview-up"
+    },
+    {
+      "canonical": "preview-down",
+      "aliases": [],
+      "spellings": [
+        "preview-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-down",
+      "fixture_id": "oracle-fzf-action-preview-down"
+    },
+    {
+      "canonical": "preview-page-up",
+      "aliases": [],
+      "spellings": [
+        "preview-page-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-page-up",
+      "fixture_id": "oracle-fzf-action-preview-page-up"
+    },
+    {
+      "canonical": "preview-page-down",
+      "aliases": [],
+      "spellings": [
+        "preview-page-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-page-down",
+      "fixture_id": "oracle-fzf-action-preview-page-down"
+    },
+    {
+      "canonical": "preview-half-page-up",
+      "aliases": [],
+      "spellings": [
+        "preview-half-page-up"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-half-page-up",
+      "fixture_id": "oracle-fzf-action-preview-half-page-up"
+    },
+    {
+      "canonical": "preview-half-page-down",
+      "aliases": [],
+      "spellings": [
+        "preview-half-page-down"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-preview-half-page-down",
+      "fixture_id": "oracle-fzf-action-preview-half-page-down"
+    },
+    {
+      "canonical": "enable-search",
+      "aliases": [],
+      "spellings": [
+        "enable-search"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-enable-search",
+      "fixture_id": "oracle-fzf-action-enable-search"
+    },
+    {
+      "canonical": "disable-search",
+      "aliases": [],
+      "spellings": [
+        "disable-search"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-disable-search",
+      "fixture_id": "oracle-fzf-action-disable-search"
+    },
+    {
+      "canonical": "put",
+      "aliases": [],
+      "spellings": [
+        "put"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-put",
+      "fixture_id": "oracle-fzf-action-put"
+    },
+    {
+      "canonical": "bell",
+      "aliases": [],
+      "spellings": [
+        "bell"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-bell",
+      "fixture_id": "oracle-fzf-action-bell"
+    },
+    {
+      "canonical": "exclude",
+      "aliases": [],
+      "spellings": [
+        "exclude"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-exclude",
+      "fixture_id": "oracle-fzf-action-exclude"
+    },
+    {
+      "canonical": "exclude-multi",
+      "aliases": [],
+      "spellings": [
+        "exclude-multi"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-exclude-multi",
+      "fixture_id": "oracle-fzf-action-exclude-multi"
+    },
+    {
+      "canonical": "bg-cancel",
+      "aliases": [],
+      "spellings": [
+        "bg-cancel"
+      ],
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go:parseActionList",
+      "comparison_id": "A13-action-bg-cancel",
+      "fixture_id": "oracle-fzf-action-bg-cancel"
+    }
   ]
 }

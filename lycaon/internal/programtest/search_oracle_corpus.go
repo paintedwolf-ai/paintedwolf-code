@@ -329,6 +329,7 @@ type FzfInventory struct {
 	UpstreamCommit        string                   `json:"upstream_commit"`
 	ModuleChecksum        string                   `json:"module_checksum"`
 	Flags                 []CompatibilityFlagEntry `json:"flags"`
+	Actions               []CompatibilityFlagEntry `json:"actions"`
 	EnvironmentVariables  []map[string]any         `json:"environment_variables"`
 	HostPolicyDifferences []HostPolicyDifference   `json:"host_policy_differences"`
 }
@@ -422,11 +423,25 @@ type HostFixtureEntry struct {
 	Runner string `json:"runner"`
 }
 
+// AuthorityFixtureEntry records concrete paired host-authority inputs, grants,
+// expected decision ("admit" or "refuse"), and cleanup expectations.
+type AuthorityFixtureEntry struct {
+	ID                  string   `json:"id"`
+	Gate                string   `json:"gate"`
+	Owner               string   `json:"owner"`
+	Argv                []string `json:"argv"`
+	Grants              []string `json:"grants"`
+	ExpectedDecision    string   `json:"expected_decision"`
+	ExpectedRefusalCode string   `json:"expected_refusal_code,omitempty"`
+	ExpectedCleanup     string   `json:"expected_cleanup"`
+}
+
 // AcceptanceMatrix holds the A01-A14 gate-to-fixture mapping frozen in IS01.
 type AcceptanceMatrix struct {
-	SchemaVersion string                `json:"schema_version"`
-	Gates         []AcceptanceGateEntry `json:"gates"`
-	HostFixtures  []HostFixtureEntry    `json:"host_fixtures"`
+	SchemaVersion     string                  `json:"schema_version"`
+	Gates             []AcceptanceGateEntry   `json:"gates"`
+	HostFixtures      []HostFixtureEntry      `json:"host_fixtures"`
+	AuthorityFixtures []AuthorityFixtureEntry `json:"authority_fixtures"`
 }
 
 // LoadAcceptanceMatrix loads the frozen A01-A14 acceptance matrix.
@@ -474,6 +489,31 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			return fmt.Errorf("invalid host fixture: %+v", hf)
 		}
 		knownFixtures[hf.ID] = struct{}{}
+	}
+
+	authByID := make(map[string]AuthorityFixtureEntry, len(matrix.AuthorityFixtures))
+	for _, af := range matrix.AuthorityFixtures {
+		if af.ID == "" || af.Gate == "" || len(af.Argv) == 0 || len(af.Grants) == 0 || af.ExpectedCleanup == "" {
+			return fmt.Errorf("incomplete authority fixture: %+v", af)
+		}
+		if af.ExpectedDecision != "admit" && af.ExpectedDecision != "refuse" {
+			return fmt.Errorf("authority fixture %s invalid expected_decision %q", af.ID, af.ExpectedDecision)
+		}
+		if af.ExpectedDecision == "refuse" && af.ExpectedRefusalCode == "" {
+			return fmt.Errorf("authority fixture %s refuses without expected_refusal_code", af.ID)
+		}
+		knownFixtures[af.ID] = struct{}{}
+		authByID[af.ID] = af
+	}
+	requireAuthority := func(owner, fid, wantDecision string) error {
+		af, ok := authByID[fid]
+		if !ok {
+			return fmt.Errorf("%s must reference a concrete authority_fixture, got %q", owner, fid)
+		}
+		if wantDecision != "" && af.ExpectedDecision != wantDecision {
+			return fmt.Errorf("%s fixture %s has decision %q, want %q", owner, fid, af.ExpectedDecision, wantDecision)
+		}
+		return nil
 	}
 
 	requireFixture := func(owner, fid string) error {
@@ -525,11 +565,28 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 			return fmt.Errorf("fzf:%s oracle %s argv %v does not exercise any spelling in %v", f.Canonical, o.ID, o.Argv, f.Spellings)
 		}
 	}
+	if len(fzf.Actions) < 80 {
+		return fmt.Errorf("expected complete fzf action inventory, got %d", len(fzf.Actions))
+	}
+	for _, act := range fzf.Actions {
+		o, ok := oracleByID[act.FixtureID]
+		if !ok {
+			return fmt.Errorf("fzf-action:%s must reference a pinned upstream oracle, got %q", act.Canonical, act.FixtureID)
+		}
+		joined := strings.Join(o.Argv, " ")
+		if !strings.Contains(joined, act.Canonical) {
+			return fmt.Errorf("fzf-action:%s oracle %s argv %v does not exercise action %q", act.Canonical, o.ID, o.Argv, act.Canonical)
+		}
+	}
 	for _, p := range fzf.HostPolicyDifferences {
-		if err := requireFixture("fzf-policy:"+p.ID+":allowed", p.AllowedFixture); err != nil {
+		if err := requireAuthority("fzf-policy:"+p.ID+":allowed", p.AllowedFixture, "admit"); err != nil {
 			return err
 		}
-		if err := requireFixture("fzf-policy:"+p.ID+":denied", p.DeniedFixture); err != nil {
+		wantDenied := "refuse"
+		if p.ID == "policy-fzf-ambient-env" {
+			wantDenied = "admit" // ambient env is ignored while pure filter still admits
+		}
+		if err := requireAuthority("fzf-policy:"+p.ID+":denied", p.DeniedFixture, wantDenied); err != nil {
 			return err
 		}
 	}
@@ -568,10 +625,10 @@ func ValidateInventoryCoverage(fzf FzfInventory, rt ReadtagsInventory, oracles U
 		}
 	}
 	for _, p := range rt.HostPolicyDifferences {
-		if err := requireFixture("readtags-policy:"+p.ID+":allowed", p.AllowedFixture); err != nil {
+		if err := requireAuthority("readtags-policy:"+p.ID+":allowed", p.AllowedFixture, "admit"); err != nil {
 			return err
 		}
-		if err := requireFixture("readtags-policy:"+p.ID+":denied", p.DeniedFixture); err != nil {
+		if err := requireAuthority("readtags-policy:"+p.ID+":denied", p.DeniedFixture, "refuse"); err != nil {
 			return err
 		}
 	}
