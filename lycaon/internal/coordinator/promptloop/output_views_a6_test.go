@@ -200,11 +200,15 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	// recall truncates so must NOT advertise full recovery), and one >256 KiB cap
 	// (evidence truncated so must NOT advertise full recovery).
 	parSmall := "parallel-write-body-" + strings.Repeat("p", 1024)
-	var manyLines strings.Builder
+	manyRanges := make([]map[string]any, 0, recall.BodyMaxLines+10)
 	for i := 1; i <= recall.BodyMaxLines+10; i++ {
-		fmt.Fprintf(&manyLines, "%d | line-%03d-%s\n", i, i, strings.Repeat("l", 16))
+		manyRanges = append(manyRanges, map[string]any{
+			"offset":   i,
+			"end_line": i,
+			"content":  fmt.Sprintf("line-%03d-%s", i, strings.Repeat("l", 16)),
+		})
 	}
-	parManyLinesJSON, err := json.Marshal(map[string]any{"path": "long.txt", "content": manyLines.String()})
+	parManyLinesJSON, err := json.Marshal(map[string]any{"path": "long.txt", "ranges": manyRanges})
 	testutil.FailErr(t, "marshal many-lines read", err)
 	parTooLarge := `{"path":"big.go","content":"` + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096) + `"}`
 
