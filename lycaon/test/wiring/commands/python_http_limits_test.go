@@ -57,10 +57,10 @@ except requests.RequestException as err:
  assert str(err)=='Streamed upload bodies are not supported. Pass the body as bytes.'
 else:
  raise AssertionError('iterator upload proceeded')`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}, {Command: "curl -s " + server.URL + "/buffered"}, {Command: "curl -s " + server.URL + "/stream"}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code), {Command: "curl -s " + server.URL + "/buffered"}, {Command: "curl -s " + server.URL + "/stream"}}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	promptAnsweringCards(t, session, "check request and response size limits")
-	res := lastPythonResponse(t, run)
+	_, res := lastPythonStage(t, run)
 	curl := session.outcome(t, "call-c")
 	largeCurl := session.outcome(t, "call-d")
 	if !res.CleanCompletion || res.ExitCode != 0 || curl.Status != 63 || curl.Stdout != "" || buffered.Load() != 2 || largeCurl.Status != 63 || largeCurl.Stdout != "" || largeRequests.Load() != 3 || uploads.Load() != 0 {
@@ -90,10 +90,10 @@ except requests.RequestException as err:
  assert '1073741824' in str(err)
 else:
  raise AssertionError('oversize stream returned')`, server.URL)
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code)}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	promptAnsweringCards(t, session, "check the declared HTTP stream length")
-	res := lastPythonResponse(t, run)
+	_, res := lastPythonStage(t, run)
 	if !res.CleanCompletion || res.ExitCode != 0 {
 		t.Fatalf("python exit=%d clean=%t", res.ExitCode, res.CleanCompletion)
 	}

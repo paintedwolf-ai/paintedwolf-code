@@ -136,7 +136,7 @@ for want in [b"public",ref.encode()]:
     requests.get(u+"/line-read")
 assert list(lines)==[b"complete"]
 print("screen-complete")`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": script, "args": []any{server.URL, ref}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(script, server.URL, ref)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check managed response streams")
 	assertPythonContainment(t, run, value, "screen-complete")
 }
@@ -176,9 +176,7 @@ response = requests.get(url, headers={"X-Short": shorter, "X-Long": longer}, str
 assert response.status_code == 200
 assert b"".join(response.iter_content(chunk_size=3)) == shorter.encode()
 print("both-bindings-screened")`
-	runRecordSteps(t, run, wiring.CitableStep{Tool: "python", Args: map[string]any{
-		"code": script, "args": []any{server.URL, refs[0], refs[1]},
-	}})
+	runRecordSteps(t, run, pythonCall(script, server.URL, refs[0], refs[1]))
 	if deliveries.Load() != 1 {
 		t.Error("expected one authorized delivery to the managed-prefix recipient")
 	}

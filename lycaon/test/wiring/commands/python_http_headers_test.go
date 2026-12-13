@@ -52,7 +52,7 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 		t.Fatal("grant failed")
 	}
 	py := func(code string) wiring.CitableStep {
-		return wiring.CitableStep{Tool: "python", Args: map[string]any{"code": fmt.Sprintf("import requests\nurl=%q\n", server.URL) + code}}
+		return pythonCall(fmt.Sprintf("import requests\nurl=%q\n", server.URL) + code)
 	}
 	curl := func(args, path string) wiring.CitableStep {
 		return wiring.CitableStep{Command: "curl -s --cacert ca.pem " + args + " " + server.URL + path}
@@ -69,14 +69,14 @@ func TestPythonAndCurlNativeHeaderReview(t *testing.T) {
 		}
 		return "send_unchanged"
 	})
-	result := lastPythonResponse(t, run)
+	_, result := lastPythonStage(t, run)
 	outcomes := run.outcomes(t)
-	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Upgrade" || len(outcomes) != 6 || outcomes[5].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
+	if result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || result.Stop.ControlledHeader != "Upgrade" || len(outcomes) != 9 || outcomes[7].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" || outcomes[8].stopCode != "HTTP_REQUEST_HEADER_CONTROLLED" {
 		t.Fatalf("reserved header: python=%v curl=%v", result.Stop, outcomes)
 	}
-	for _, outcome := range outcomes[:5] {
+	for _, outcome := range outcomes[:7] {
 		if outcome.stopCode != "" {
-			t.Fatalf("curl stopped: %v", outcome)
+			t.Fatalf("command stopped: %v", outcome)
 		}
 	}
 	mu.Lock()
@@ -112,12 +112,12 @@ func TestPythonAndCurlHostOverrideOnDeniedRoute(t *testing.T) {
 		t.Fatal("origin grant failed")
 	}
 	run.script.Steps = []wiring.CitableStep{
-		{Tool: "python", Args: map[string]any{"code": fmt.Sprintf("import requests; requests.get(%q, headers={'Host':'virtual.example'})", origin.URL)}},
+		pythonCall(fmt.Sprintf("import requests; requests.get(%q, headers={'Host':'virtual.example'})", origin.URL)),
 		{Command: "curl -sL -H 'Host: virtual.example' " + origin.URL},
 	}
 	session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 	promptAnsweringCards(t, session, "compare the refused redirect with a Host override")
-	python := lastPythonResponse(t, run)
+	_, python := lastPythonStage(t, run)
 	curl := session.outcome(t, "call-c")
 	if python.Stop == nil || python.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" || curl.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || originHits.Load() != 2 || destinationHits.Load() != 0 {
 		t.Fatalf("Host override on refused route: python=%v curl=%s origin=%d destination=%d", python.Stop, curl.StopCode, originHits.Load(), destinationHits.Load())

@@ -177,11 +177,11 @@ else:
  raise AssertionError('stalled read returned')`
 			}
 			code := fmt.Sprintf("import requests\nurl=%q\n%s\nprint('complete')", server.URL+"/lifetime?query_marker=omitted", script)
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code}}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(code)}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			testutil.FailErr(t, "run script", session.prompt(t.Context()))
-			res := lastPythonResponse(t, run)
-			if !res.CleanCompletion || res.ExitCode != 0 || strings.TrimSpace(res.Stdout) != "complete" {
+			resProgram, res := lastPythonStage(t, run)
+			if !res.CleanCompletion || res.ExitCode != 0 || strings.TrimSpace(resProgram.Stdout) != "complete" {
 				t.Fatalf("Python exit=%d stop=%v", res.ExitCode, res.Stop)
 			}
 			testutil.AwaitClosed(t, "receiver observes response closed", closed)

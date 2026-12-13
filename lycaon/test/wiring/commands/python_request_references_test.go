@@ -128,7 +128,7 @@ for stream in [False, True]:
 assert len(sys.argv[2])==59
 print("placements-complete")`
 	run.script.Steps = []wiring.CitableStep{
-		{Tool: "python", Args: map[string]any{"code": strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), "args": []any{server.URL, ref}}},
+		pythonCall(strings.ReplaceAll(script, "LITERAL", strconv.Quote(ref)), server.URL, ref),
 		{Command: "curl -s -u 'a:b:pw' " + server.URL + "/literal-user"},
 		{Command: "curl -s -u ':" + ref + "' " + server.URL + "/empty-user"},
 		{Command: "curl -s -u '" + ref + ":pw' " + server.URL + "/ref-user"},

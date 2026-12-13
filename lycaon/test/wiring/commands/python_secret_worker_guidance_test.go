@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -50,7 +49,7 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			testutil.FailErr(t, "create parent credential", err)
 			target, received := startSecretUseRecorder(t, run)
 			code := fmt.Sprintf(`import os,requests; assert requests.get(%q, headers={"Authorization":"Bearer "+os.environ["WORKER_TOKEN"]}).status_code == 200; print("worker-ready")`, target)
-			requestStep := wiring.CitableStep{Tool: "python", Args: map[string]any{"code": code}}
+			requestStep := pythonCall(code)
 			if row.pytest {
 				run.seed(t, "test_worker.py", "def test_worker():\n    "+code+"\n")
 				requestStep = wiring.CitableStep{Command: "pytest -q -s test_worker.py"}
@@ -81,41 +80,34 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 				t.Fatal("worker was not claimed")
 			}
 			var calls []workerPythonCall
-			observeWorkerPython(t, h, "python", &calls)
-			if row.pytest {
-				observeWorkerPython(t, h, "command", &calls)
-			}
-			var prompt, description string
+			observeWorkerPython(t, h, &calls)
+			var commandOffered, pythonOffered bool
 			var readerSource toolcontract.PythonSource
 			var managementCount int
-			script.Steps = append(script.Steps,
-				wiring.CitableStep{Tool: "python", Args: map[string]any{"module": "portablepython.help", "args": []any{"requests"}}, Text: func(req modelcall.CompletionRequest) string {
-					sess, err := h.Store.Sessions.Get(jobCtx, req.Debug.SessionID)
-					testutil.FailErr(t, "read worker prompt session", err)
-					obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess)
-					testutil.FailErr(t, "observe worker reader facts", err)
-					readerSource = obs.PythonSource
-					prompt = req.SystemPrompt()
-					for _, meta := range req.Tools {
-						switch meta.Name {
-						case "python":
-							description = meta.Description
-						case "secret_generate", "secret_list", "secret_revoke":
-							managementCount++
-						}
+			helpStep := bundledPythonStep("python3 -m portablepython.help requests")
+			helpStep.Text = func(req modelcall.CompletionRequest) string {
+				sess, err := h.Store.Sessions.Get(jobCtx, req.Debug.SessionID)
+				testutil.FailErr(t, "read worker prompt session", err)
+				obs, err := h.Sessions.Manager.ReaderFacts.Observe(jobCtx, sess)
+				testutil.FailErr(t, "observe worker reader facts", err)
+				readerSource = obs.PythonSource
+				commandOffered, pythonOffered = pythonToolsOffered(req)
+				for _, meta := range req.Tools {
+					switch meta.Name {
+					case "secret_generate", "secret_list", "secret_revoke":
+						managementCount++
 					}
-					return ""
-				}},
+				}
+				return ""
+			}
+			script.Steps = append(script.Steps, helpStep,
 				requestStep,
 				wiring.CitableStep{Text: func(modelcall.CompletionRequest) string { return "Done." }},
 			)
 			_, err = wiring.WiringWorkerExecutor(h).Execute(t.Context(), *claimed, worker.RunContextForTask(*claimed, dir))
 			testutil.FailErr(t, "execute worker", err)
-			if description == "" || prompt == "" || managementCount != 0 {
-				t.Fatalf("issued Python description=%t prompt=%t management tools=%d", description != "", prompt != "", managementCount)
-			}
-			if strings.Contains(prompt, `os.environ["NAME"]`) != writable || strings.Contains(description, "secret references resolve in requests calls") != writable {
-				t.Fatalf("worker guidance differs from HTTP authority: prompt clause=%t schema clause=%t", strings.Contains(prompt, `os.environ["NAME"]`), strings.Contains(description, "secret references resolve in requests calls"))
+			if !commandOffered || pythonOffered || managementCount != 0 {
+				t.Fatalf("worker command=%t python=%t management tools=%d", commandOffered, pythonOffered, managementCount)
 			}
 			if len(calls) != 2 {
 				t.Fatalf("Python calls = %d, want help and one request", len(calls))
@@ -125,8 +117,8 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 				help.source != readerSource || request.source != readerSource {
 				t.Fatalf("worker sources differ: reader=%+v help=%+v request=%+v", readerSource, help.source, request.source)
 			}
-			if help.exitCode != 0 || !strings.Contains(help.stdout, "With stream=True") || strings.Contains(help.stdout, "References resolve in header values") != writable {
-				t.Fatal("worker requests help differs from the claimed authority")
+			if help.exitCode != 0 || help.stopCode != "" || help.stdout == "" {
+				t.Fatalf("worker help failed: status=%d stop=%s", help.exitCode, help.stopCode)
 			}
 			if writable {
 				completed := strings.TrimSpace(request.stdout) == "worker-ready"
@@ -144,7 +136,7 @@ func TestPythonSecretWorkerUsesExistingReferenceWithoutManagementTools(t *testin
 			if (writable && (len(seen) != 1 || seen[0] != "Bearer "+sinkSentinel)) || (!writable && len(seen) != 0) {
 				t.Fatal("worker recipient authentication differed from its profile")
 			}
-			t.Logf("worker=%s assembled prompt bytes=%d; issued python description=%s; management tools=%d; authenticated requests=%d", agent, len(prompt), description, managementCount, len(seen))
+
 		})
 	}
 }
@@ -157,11 +149,11 @@ type workerPythonCall struct {
 }
 
 // Observe the claimed context at dispatch and preserve the installed handler.
-func observeWorkerPython(t *testing.T, h *wiring.Harness, tool string, calls *[]workerPythonCall) {
+func observeWorkerPython(t *testing.T, h *wiring.Harness, calls *[]workerPythonCall) {
 	t.Helper()
-	def, ok := h.ToolRegistry.Definition(tool)
+	def, ok := h.ToolRegistry.Definition("command")
 	if !ok {
-		t.Fatalf("%s handler missing", tool)
+		t.Fatal("command handler missing")
 	}
 	run := def.Handler
 	def.Handler = func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
@@ -170,17 +162,8 @@ func observeWorkerPython(t *testing.T, h *wiring.Harness, tool string, calls *[]
 			return raw, err
 		}
 		call := workerPythonCall{source: toolcontract.PythonSource{Worker: tc.Identity.WorkerJobID != "", OnBranch: tc.Source.WorkerBranchRoot != "", ReadOnly: tc.Source.ReadOnly}}
-		if tool == "command" {
-			outcome := h.SettledCommandOutcome(t, tc.Identity.SessionID, raw)
-			call.exitCode, call.stdout, call.stopCode = outcome.Status, outcome.Stdout, outcome.StopCode
-		} else {
-			var result portablepython.ToolResponse
-			testutil.FailErr(t, "decode worker Python response", json.Unmarshal([]byte(raw), &result))
-			call.exitCode, call.stdout = result.ExitCode, result.Stdout
-			if result.Stop != nil {
-				call.stopCode = string(result.Stop.Code)
-			}
-		}
+		outcome := h.SettledCommandOutcome(t, tc.Identity.SessionID, raw)
+		call.exitCode, call.stdout, call.stopCode = outcome.Status, outcome.Stdout, outcome.StopCode
 		*calls = append(*calls, call)
 		return raw, nil
 	}

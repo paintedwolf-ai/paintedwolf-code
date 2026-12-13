@@ -69,7 +69,7 @@ func TestManagedVariableCurlAndPythonShareRequestOwners(t *testing.T) {
 	const curl = `curl -sS -u admin:"$GRAFANA_PASS" `
 	results := runRecordSteps(t, run,
 		wiring.CitableStep{Command: curl + "--data-binary @payload.txt " + first.URL + "/body"},
-		recordScript("import os, requests\nwith open('payload.txt','rb') as f:\n    r=requests.post("+strconv.Quote(first.URL+"/body")+",auth=('admin',os.environ['GRAFANA_PASS']),data=f.read())\nprint(r.text)"),
+		pythonCall("import os, requests\nwith open('payload.txt','rb') as f:\n    r=requests.post("+strconv.Quote(first.URL+"/body")+",auth=('admin',os.environ['GRAFANA_PASS']),data=f.read())\nprint(r.text)"),
 		wiring.CitableStep{Command: curl + first.URL + "/limit | wc -c"},
 		wiring.CitableStep{Command: curl + "-L " + first.URL + "/redirect"},
 	)
