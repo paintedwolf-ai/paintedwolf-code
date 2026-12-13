@@ -78,6 +78,7 @@ type Catalog struct {
 	now         func() time.Time
 	build       func(context.Context, []Root, walkPolicy) (Snapshot, error)
 	Literals    *LiteralSearch
+	Captures    *CaptureIndex
 }
 
 type scopeRegistration struct {
@@ -132,6 +133,7 @@ func New() *Catalog {
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Directories = &Directories{trees: catalog.Trees}
 	catalog.Trees.Directories = catalog.Directories
+	catalog.Captures = NewCaptureIndex(catalog.Literals, backgroundwork.Process(), defaultCaptureCacheEntries, defaultCaptureCacheBytes)
 	return catalog
 }
 
