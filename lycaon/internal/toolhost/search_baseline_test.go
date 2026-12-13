@@ -1,0 +1,388 @@
+package toolhost
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/workcount"
+)
+
+// TestIS01BaseBehaviorSnapshot exercises current (unaccelerated) portable rg --files
+// and find over the adversarial corpus and decoy boundary through the production
+// toolhost entry, verifying exact independent expectations and optionally persisting
+// lossless raw-byte receipts when PW_IS01_RECEIPT_DIR is set.
+func TestIS01BaseBehaviorSnapshot(t *testing.T) {
+	f := newPerfFixture(t, nil)
+	manifest := programtest.GenerateAdversarialCorpus(t, f.Dir)
+
+	cases := []struct {
+		name           string
+		program        string
+		wantStatus     int
+		mustContain    []string
+		mustNotContain []string
+		wantEmpty      bool
+	}{
+		{
+			name:           "rg-files-all",
+			program:        "rg --files",
+			wantStatus:     0,
+			mustContain:    []string{"kept.go", "a-b/x.go", "dir.go/nested.go", "demo.c"},
+			mustNotContain: []string{"ignored.go", ".hidden.go", "build_ignored/skip.go"},
+		},
+		{
+			name:           "rg-files-glob-go",
+			program:        "rg --files -g '*.go'",
+			wantStatus:     0,
+			mustContain:    []string{"kept.go", "a-b/x.go", "a.b/x.go", "a_b/x.go", "dir.go/nested.go"},
+			mustNotContain: []string{"demo.c", "ignored.go", ".hidden.go"},
+		},
+		{
+			name:       "rg-files-nomatch",
+			program:    "rg --files -g '*zzz_nomatch*'",
+			wantStatus: 1,
+			wantEmpty:  true,
+		},
+		{
+			name:           "rg-files-neg-glob",
+			program:        "rg --files -g '!*.c'",
+			wantStatus:     0,
+			mustContain:    []string{"kept.go", "demo.py"},
+			mustNotContain: []string{"demo.c"},
+		},
+		{
+			name:        "find-all",
+			program:     "find .",
+			wantStatus:  0,
+			mustContain: []string{".", "./kept.go", "./.hidden.go", "./ignored.go", "./dir.go"},
+		},
+		{
+			name:           "find-type-f",
+			program:        "find . -type f",
+			wantStatus:     0,
+			mustContain:    []string{"./kept.go", "./dir.go/nested.go", "./demo.c"},
+			mustNotContain: []string{"./link_to_demo.c\n"},
+		},
+		{
+			name:           "find-type-d",
+			program:        "find . -type d",
+			wantStatus:     0,
+			mustContain:    []string{".", "./dir.go", "./a-b"},
+			mustNotContain: []string{"./kept.go"},
+		},
+		{
+			name:       "find-nomatch",
+			program:    "find . -name '*zzz_nomatch*'",
+			wantStatus: 0,
+			wantEmpty:  true,
+		},
+	}
+
+	type baseRecord struct {
+		Name         string                               `json:"name"`
+		Program      string                               `json:"program"`
+		Source       string                               `json:"source"`
+		RawStdoutHex string                               `json:"raw_stdout_hex"`
+		RawStderrHex string                               `json:"raw_stderr_hex"`
+		StdoutSHA256 string                               `json:"stdout_sha256"`
+		Outcome      programtest.NormalizedProgramOutcome `json:"outcome"`
+		Duration     string                               `json:"duration"`
+	}
+	records := make([]baseRecord, 0, len(cases))
+	for _, tc := range cases {
+		start := time.Now()
+		raw, err := f.Call(t, context.Background(), tc.program)
+		testutil.FailErr(t, "call "+tc.name, err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal "+tc.name, json.Unmarshal([]byte(raw), &out))
+
+		if out.Status != tc.wantStatus {
+			t.Fatalf("%s: status=%d, want %d (stderr=%q)", tc.name, out.Status, tc.wantStatus, out.Stderr)
+		}
+		if tc.wantEmpty && len(out.Stdout) != 0 {
+			t.Fatalf("%s: expected empty stdout, got %q", tc.name, out.Stdout)
+		}
+		for _, want := range tc.mustContain {
+			if !strings.Contains(out.Stdout, want) {
+				t.Fatalf("%s: stdout missing expected %q\nstdout=%q", tc.name, want, out.Stdout)
+			}
+		}
+		for _, forbid := range tc.mustNotContain {
+			if strings.Contains(out.Stdout, forbid) {
+				t.Fatalf("%s: stdout unexpectedly contained %q\nstdout=%q", tc.name, forbid, out.Stdout)
+			}
+		}
+		rawBytes := []byte(out.Stdout)
+		sum := sha256.Sum256(rawBytes)
+		records = append(records, baseRecord{
+			Name:         tc.name,
+			Program:      tc.program,
+			Source:       "actual_base",
+			RawStdoutHex: hex.EncodeToString(rawBytes),
+			RawStderrHex: hex.EncodeToString([]byte(out.Stderr)),
+			StdoutSHA256: hex.EncodeToString(sum[:]),
+			Outcome:      programtest.NormalizeProgramOutcome(out),
+			Duration:     time.Since(start).String(),
+		})
+	}
+
+	// Exercise scale-corpus 50%-match subset and sibling/denied decoy boundaries.
+	scaleParent := t.TempDir()
+	scaleManifest := programtest.GenerateScaleCorpus(t, scaleParent, programtest.ScaleCorpusOptions{
+		Dirs:             10,
+		FilesPerDir:      20,
+		TargetCount:      10,
+		SharedPrefixDecl: 50,
+		IncludeDecoys:    true,
+	})
+	if scaleManifest.HalfMatchCount < 90 || scaleManifest.HalfMatchCount > 105 {
+		t.Fatalf("expected ~50%% half-match subset of 200 files (minus 10 targets), got %d", scaleManifest.HalfMatchCount)
+	}
+	fScale := newPerfFixture(t, nil)
+	scaleManifest2 := programtest.GenerateScaleCorpus(t, fScale.Dir, programtest.ScaleCorpusOptions{
+		Dirs:             10,
+		FilesPerDir:      20,
+		TargetCount:      10,
+		SharedPrefixDecl: 50,
+		IncludeDecoys:    true,
+	})
+	rawHalf, err := fScale.Call(t, context.Background(), "rg --files -g '*half_*' checkout")
+	testutil.FailErr(t, "rg half subset", err)
+	var halfOut command.ProgramOutcome
+	testutil.FailErr(t, "unmarshal half subset", json.Unmarshal([]byte(rawHalf), &halfOut))
+	if halfOut.Status != 0 {
+		t.Fatalf("half subset status=%d stderr=%q", halfOut.Status, halfOut.Stderr)
+	}
+	halfLines := strings.Split(strings.TrimSpace(halfOut.Stdout), "\n")
+	if len(halfLines) != scaleManifest2.HalfMatchCount {
+		t.Fatalf("half subset count=%d, want %d", len(halfLines), scaleManifest2.HalfMatchCount)
+	}
+	for _, line := range halfLines {
+		if strings.Contains(line, "sibling-checkout") || strings.Contains(line, "denied-root") {
+			t.Fatalf("decoy leaked into checkout-scoped search: %s", line)
+		}
+	}
+
+	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
+		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
+		payload, err := json.MarshalIndent(map[string]any{
+			"adversarial_hash": manifest.DeterministicHash,
+			"platform_notes":   manifest.PlatformNotes,
+			"records":          records,
+		}, "", "  ")
+		testutil.FailErr(t, "marshal base snapshot", err)
+		testutil.FailErr(t, "write base snapshot", os.WriteFile(filepath.Join(receiptDir, "base-behavior-snapshot.json"), payload, 0o644))
+	}
+}
+
+// TestIS01CatalogStorageBaseline builds the real persistent sourcecatalog SQLite
+// index, locates its backing DB through IndexReader, measures peak WAL during
+// writes and checkpointed DB bytes separately, verifies the actual sqlite_master
+// schema has zero path-trigram tables/postings, and records build work counters.
+func TestIS01CatalogStorageBaseline(t *testing.T) {
+	parent := t.TempDir()
+	manifest := programtest.GenerateScaleCorpus(t, parent, programtest.ScaleCorpusOptions{
+		Dirs:             20,
+		FilesPerDir:      50,
+		TargetCount:      10,
+		SharedPrefixDecl: 50,
+		IncludeDecoys:    true,
+	})
+
+	cacheDir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cacheDir)
+	catalog := sourcecatalog.New()
+	root := sourcecatalog.Root{ID: "r1", Path: manifest.RootDir}
+
+	// Sample peak WAL bytes concurrently while the cold persistent index builds.
+	var peakWAL atomic.Int64
+	stopPoll := make(chan struct{})
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		ticker := time.NewTicker(2 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			_ = filepath.Walk(cacheDir, func(path string, info os.FileInfo, err error) error {
+				if err == nil && !info.IsDir() && strings.HasSuffix(path, "-wal") {
+					sz := info.Size()
+					for {
+						cur := peakWAL.Load()
+						if sz <= cur || peakWAL.CompareAndSwap(cur, sz) {
+							break
+						}
+					}
+				}
+				return nil
+			})
+			select {
+			case <-stopPoll:
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+
+	beforeWalks := workcount.For("catalog_walks_completed").Count(root.Path)
+	coldStart := time.Now()
+	// OpenIndex triggers the persistent TreeStores SQLite build.
+	var reader *sourcecatalog.IndexReader
+	var status sourcecatalog.TreeStatus
+	var err error
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+		reader, status, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 500*time.Millisecond)
+		testutil.FailErr(t, "open persistent index", err)
+		if reader != nil && status.Complete {
+			break
+		}
+		if reader != nil {
+			_ = reader.Close()
+			reader = nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	coldDur := time.Since(coldStart)
+	close(stopPoll)
+	<-pollDone
+
+	if reader == nil || !status.Complete {
+		t.Fatalf("persistent index did not reach Complete state: status=%+v", status)
+	}
+	afterWalks := workcount.For("catalog_walks_completed").Count(root.Path)
+
+	indexDBPath, structureFile := reader.StorageFiles()
+	if indexDBPath == "" {
+		_ = reader.Close()
+		t.Fatal("IndexReader.StorageFiles returned empty indexDB path")
+	}
+	schemaObjs, err := reader.SchemaObjects(t.Context())
+	testutil.FailErr(t, "read sqlite_master schema objects", err)
+	fileCount, err := reader.FileCount(t.Context(), sourcecatalog.FileScope{Audience: sourcecatalog.AgentAudience, IncludeHidden: true})
+	testutil.FailErr(t, "read indexed file count", err)
+	testutil.FailErr(t, "close index reader", reader.Close())
+
+	if fileCount != manifest.Files {
+		t.Fatalf("indexed file count=%d, want %d", fileCount, manifest.Files)
+	}
+	for _, obj := range schemaObjs {
+		lower := strings.ToLower(obj)
+		if strings.Contains(lower, "trigram") || strings.Contains(lower, "gram") {
+			t.Fatalf("unexpected persistent trigram schema object found: %s", obj)
+		}
+	}
+
+	// Verify backing DB exists on disk, checkpoint WAL, and measure checkpointed DB size.
+	preInfo, err := os.Stat(indexDBPath)
+	testutil.FailErr(t, "stat index db", err)
+	if walInfo, werr := os.Stat(indexDBPath + "-wal"); werr == nil {
+		if sz := walInfo.Size(); sz > peakWAL.Load() {
+			peakWAL.Store(sz)
+		}
+	}
+	dbConn, err := sql.Open("sqlite", indexDBPath)
+	testutil.FailErr(t, "open index db for checkpoint", err)
+	var busy, logPages, checkpointed int
+	testutil.FailErr(t, "wal_checkpoint(TRUNCATE)", dbConn.QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logPages, &checkpointed))
+	testutil.FailErr(t, "close checkpoint conn", dbConn.Close())
+
+	postInfo, err := os.Stat(indexDBPath)
+	testutil.FailErr(t, "stat checkpointed index db", err)
+	var structBytes int64
+	if sInfo, serr := os.Stat(structureFile); serr == nil {
+		structBytes = sInfo.Size()
+	}
+
+	t.Logf("IS01 storage baseline: files=%d walks_delta=%d cold=%s pre_db=%d checkpointed_db=%d peak_wal=%d struct_bytes=%d schema_objects=%d",
+		fileCount, afterWalks-beforeWalks, coldDur, preInfo.Size(), postInfo.Size(), peakWAL.Load(), structBytes, len(schemaObjs))
+
+	if receiptDir := os.Getenv("PW_IS01_RECEIPT_DIR"); receiptDir != "" {
+		testutil.FailErr(t, "mkdir receiptDir", os.MkdirAll(receiptDir, 0o755))
+		payload, err := json.MarshalIndent(map[string]any{
+			"fixture_sha256":         manifest.FixtureSHA256,
+			"files":                  fileCount,
+			"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
+			"walks_completed_delta":  afterWalks - beforeWalks,
+			"index_db_pre_bytes":     preInfo.Size(),
+			"index_db_checked_bytes": postInfo.Size(),
+			"peak_wal_bytes":         peakWAL.Load(),
+			"structure_file_bytes":   structBytes,
+			"schema_objects":         schemaObjs,
+		}, "", "  ")
+		testutil.FailErr(t, "marshal storage baseline", err)
+		testutil.FailErr(t, "write storage baseline", os.WriteFile(filepath.Join(receiptDir, "storage-baseline.json"), payload, 0o644))
+	}
+}
+
+// BenchmarkIS01CommandSearchBaseline records pre-optimization base latency on
+// the deterministic seed-701 scale corpus (10k files default; 100k via PW_IS01_SCALE=100k).
+func BenchmarkIS01CommandSearchBaseline(b *testing.B) {
+	dirs := 100
+	if os.Getenv("PW_IS01_SCALE") == "100k" {
+		dirs = 1000
+	}
+	for _, indexed := range []bool{false, true} {
+		b.Run(fmt.Sprintf("scale=%dk/indexed=%v", dirs/10, indexed), func(b *testing.B) {
+			var catalog *sourcecatalog.Catalog
+			if indexed {
+				catalog = sourcecatalog.New()
+			}
+			f := newPerfFixture(b, catalog)
+			manifest := programtest.GenerateScaleCorpus(b, f.Dir, programtest.ScaleCorpusOptions{
+				Dirs:             dirs,
+				FilesPerDir:      100,
+				TargetCount:      10,
+				SharedPrefixDecl: 250,
+				IncludeDecoys:    true,
+			})
+			if indexed {
+				root := sourcecatalog.Root{ID: "r1", Path: f.Dir}
+				for deadline := time.Now().Add(60 * time.Second); time.Now().Before(deadline); {
+					reader, status, err := catalog.Trees.OpenIndex(b.Context(), "project", root, 500*time.Millisecond)
+					testutil.FailErr(b, "warm persistent index", err)
+					if reader != nil {
+						_ = reader.Close()
+						if status.Complete {
+							break
+						}
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}
+			shapes := []struct {
+				name    string
+				program string
+			}{
+				{"rg-files-selective", "rg --files -g '*crossbar_target*' checkout"},
+				{"rg-files-nomatch", "rg --files -g '*zzz_nomatch*' checkout"},
+				{"rg-files-half", "rg --files -g '*half_*' checkout"},
+				{"find-name-selective", "find checkout -name '*crossbar_target*'"},
+				{"find-type-f-selective", "find checkout -type f -name '*crossbar_target*'"},
+			}
+			b.Logf("fixture=%s files=%d half=%d", manifest.FixtureSHA256[:12], manifest.Files, manifest.HalfMatchCount)
+			for _, s := range shapes {
+				b.Run(s.name, func(b *testing.B) {
+					f.run(b, s.program)
+					b.ReportAllocs()
+					b.ResetTimer()
+					for b.Loop() {
+						f.run(b, s.program)
+					}
+				})
+			}
+		})
+	}
+}

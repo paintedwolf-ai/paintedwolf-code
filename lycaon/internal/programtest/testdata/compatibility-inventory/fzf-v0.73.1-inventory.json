@@ -1,0 +1,2959 @@
+{
+  "schema_version": "1",
+  "command": "fzf",
+  "upstream_version": "v0.73.1",
+  "upstream_tag_object": "d3be1c9bfd547be77995536f0d374dcdfe9929dd",
+  "upstream_commit": "ce4bef75954bebd87e0886435bcf8c6904328ab0",
+  "module_checksum": "h1:Ni9jaVMxsehcx9IwJ4ZAL/sr2c4dOEg1DHIAwPUVlyo=",
+  "flags": [
+    {
+      "canonical": "--man",
+      "spellings": [
+        "--man"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-man"
+    },
+    {
+      "canonical": "--bash",
+      "spellings": [
+        "--bash"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-bash"
+    },
+    {
+      "canonical": "--zsh",
+      "spellings": [
+        "--zsh"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-zsh"
+    },
+    {
+      "canonical": "--fish",
+      "spellings": [
+        "--fish"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-fish"
+    },
+    {
+      "canonical": "--nushell",
+      "spellings": [
+        "--nushell"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-nushell"
+    },
+    {
+      "canonical": "--help",
+      "spellings": [
+        "-h",
+        "--help"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-help"
+    },
+    {
+      "canonical": "--version",
+      "spellings": [
+        "--version"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "help"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A04-help-version"
+    },
+    {
+      "canonical": "--no-winpty",
+      "spellings": [
+        "--no-winpty"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-winpty"
+    },
+    {
+      "canonical": "--tmux",
+      "spellings": [
+        "--tmux",
+        "--popup"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-tmux"
+    },
+    {
+      "canonical": "--no-tmux",
+      "spellings": [
+        "--no-tmux",
+        "--no-popup"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-tmux"
+    },
+    {
+      "canonical": "--tty-default",
+      "spellings": [
+        "--tty-default"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-tty-default"
+    },
+    {
+      "canonical": "--no-tty-default",
+      "spellings": [
+        "--no-tty-default"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-tty-default"
+    },
+    {
+      "canonical": "--force-tty-in",
+      "spellings": [
+        "--force-tty-in"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-force-tty-in"
+    },
+    {
+      "canonical": "--no-force-tty-in",
+      "spellings": [
+        "--no-force-tty-in"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-force-tty-in"
+    },
+    {
+      "canonical": "--proxy-script",
+      "spellings": [
+        "--proxy-script"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-proxy-script"
+    },
+    {
+      "canonical": "--extended",
+      "spellings": [
+        "-x",
+        "--extended"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-extended"
+    },
+    {
+      "canonical": "--exact",
+      "spellings": [
+        "-e",
+        "--exact"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-exact"
+    },
+    {
+      "canonical": "--extended-exact",
+      "spellings": [
+        "--extended-exact"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-extended-exact"
+    },
+    {
+      "canonical": "--no-extended",
+      "spellings": [
+        "--no-extended"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-no-extended"
+    },
+    {
+      "canonical": "--no-exact",
+      "spellings": [
+        "--no-exact"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-exact"
+    },
+    {
+      "canonical": "--query",
+      "spellings": [
+        "-q",
+        "--query"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-query"
+    },
+    {
+      "canonical": "--filter",
+      "spellings": [
+        "-f",
+        "--filter"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-filter"
+    },
+    {
+      "canonical": "--literal",
+      "spellings": [
+        "--literal"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-literal"
+    },
+    {
+      "canonical": "--no-literal",
+      "spellings": [
+        "--no-literal"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-literal"
+    },
+    {
+      "canonical": "--algo",
+      "spellings": [
+        "--algo"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-algo"
+    },
+    {
+      "canonical": "--scheme",
+      "spellings": [
+        "--scheme"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-scheme"
+    },
+    {
+      "canonical": "--expect",
+      "spellings": [
+        "--expect"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-expect"
+    },
+    {
+      "canonical": "--no-expect",
+      "spellings": [
+        "--no-expect"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-expect"
+    },
+    {
+      "canonical": "--enabled",
+      "spellings": [
+        "--enabled",
+        "--no-phony"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-enabled"
+    },
+    {
+      "canonical": "--phony",
+      "spellings": [
+        "--disabled",
+        "--phony"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-phony"
+    },
+    {
+      "canonical": "--no-input",
+      "spellings": [
+        "--no-input"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-input"
+    },
+    {
+      "canonical": "--tiebreak",
+      "spellings": [
+        "--tiebreak"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-tiebreak"
+    },
+    {
+      "canonical": "--bind",
+      "spellings": [
+        "--bind"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-bind"
+    },
+    {
+      "canonical": "--color",
+      "spellings": [
+        "--color"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-color"
+    },
+    {
+      "canonical": "--toggle-sort",
+      "spellings": [
+        "--toggle-sort"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-toggle-sort"
+    },
+    {
+      "canonical": "--delimiter",
+      "spellings": [
+        "-d",
+        "--delimiter"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-delimiter"
+    },
+    {
+      "canonical": "--nth",
+      "spellings": [
+        "-n",
+        "--nth"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-nth"
+    },
+    {
+      "canonical": "--freeze-left",
+      "spellings": [
+        "--freeze-left"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-freeze-left"
+    },
+    {
+      "canonical": "--freeze-right",
+      "spellings": [
+        "--freeze-right"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-freeze-right"
+    },
+    {
+      "canonical": "--with-nth",
+      "spellings": [
+        "--with-nth"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-with-nth"
+    },
+    {
+      "canonical": "--accept-nth",
+      "spellings": [
+        "--accept-nth"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-accept-nth"
+    },
+    {
+      "canonical": "--sort",
+      "spellings": [
+        "-s",
+        "--sort"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-sort"
+    },
+    {
+      "canonical": "--no-sort",
+      "spellings": [
+        "--no-sort"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-no-sort"
+    },
+    {
+      "canonical": "--raw",
+      "spellings": [
+        "--raw"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-raw"
+    },
+    {
+      "canonical": "--no-raw",
+      "spellings": [
+        "--no-raw"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-raw"
+    },
+    {
+      "canonical": "--track",
+      "spellings": [
+        "--track"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-track"
+    },
+    {
+      "canonical": "--no-track",
+      "spellings": [
+        "--no-track"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-track"
+    },
+    {
+      "canonical": "--id-nth",
+      "spellings": [
+        "--id-nth"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-id-nth"
+    },
+    {
+      "canonical": "--no-id-nth",
+      "spellings": [
+        "--no-id-nth"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-id-nth"
+    },
+    {
+      "canonical": "--tac",
+      "spellings": [
+        "--tac"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-tac"
+    },
+    {
+      "canonical": "--no-tac",
+      "spellings": [
+        "--no-tac"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-no-tac"
+    },
+    {
+      "canonical": "--tail",
+      "spellings": [
+        "--tail"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-tail"
+    },
+    {
+      "canonical": "--no-tail",
+      "spellings": [
+        "--no-tail"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-tail"
+    },
+    {
+      "canonical": "--smart-case",
+      "spellings": [
+        "--smart-case"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-smart-case"
+    },
+    {
+      "canonical": "--ignore-case",
+      "spellings": [
+        "-i",
+        "--ignore-case"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-ignore-case"
+    },
+    {
+      "canonical": "--no-ignore-case",
+      "spellings": [
+        "--no-ignore-case"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-ignore-case"
+    },
+    {
+      "canonical": "--multi",
+      "spellings": [
+        "-m",
+        "--multi"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-multi"
+    },
+    {
+      "canonical": "--no-multi",
+      "spellings": [
+        "--no-multi"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-multi"
+    },
+    {
+      "canonical": "--ansi",
+      "spellings": [
+        "--ansi"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-ansi"
+    },
+    {
+      "canonical": "--no-ansi",
+      "spellings": [
+        "--no-ansi"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-no-ansi"
+    },
+    {
+      "canonical": "--no-mouse",
+      "spellings": [
+        "--no-mouse"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-mouse"
+    },
+    {
+      "canonical": "--no-color",
+      "spellings": [
+        "--no-color"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-color"
+    },
+    {
+      "canonical": "--no-256",
+      "spellings": [
+        "--no-256"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-256"
+    },
+    {
+      "canonical": "--black",
+      "spellings": [
+        "--black"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-black"
+    },
+    {
+      "canonical": "--no-black",
+      "spellings": [
+        "--no-black"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-black"
+    },
+    {
+      "canonical": "--bold",
+      "spellings": [
+        "--bold"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-bold"
+    },
+    {
+      "canonical": "--no-bold",
+      "spellings": [
+        "--no-bold"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-bold"
+    },
+    {
+      "canonical": "--layout",
+      "spellings": [
+        "--layout"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-layout"
+    },
+    {
+      "canonical": "--reverse",
+      "spellings": [
+        "--reverse"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-reverse"
+    },
+    {
+      "canonical": "--no-reverse",
+      "spellings": [
+        "--no-reverse"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-reverse"
+    },
+    {
+      "canonical": "--cycle",
+      "spellings": [
+        "--cycle"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-cycle"
+    },
+    {
+      "canonical": "--highlight-line",
+      "spellings": [
+        "--highlight-line"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-highlight-line"
+    },
+    {
+      "canonical": "--no-highlight-line",
+      "spellings": [
+        "--no-highlight-line"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-highlight-line"
+    },
+    {
+      "canonical": "--no-cycle",
+      "spellings": [
+        "--no-cycle"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-cycle"
+    },
+    {
+      "canonical": "--wrap",
+      "spellings": [
+        "--wrap"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-wrap"
+    },
+    {
+      "canonical": "--no-wrap",
+      "spellings": [
+        "--no-wrap"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-wrap"
+    },
+    {
+      "canonical": "--wrap-word",
+      "spellings": [
+        "--wrap-word"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-wrap-word"
+    },
+    {
+      "canonical": "--no-wrap-word",
+      "spellings": [
+        "--no-wrap-word"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-wrap-word"
+    },
+    {
+      "canonical": "--wrap-sign",
+      "spellings": [
+        "--wrap-sign"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-wrap-sign"
+    },
+    {
+      "canonical": "--multi-line",
+      "spellings": [
+        "--multi-line"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-multi-line"
+    },
+    {
+      "canonical": "--no-multi-line",
+      "spellings": [
+        "--no-multi-line"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-multi-line"
+    },
+    {
+      "canonical": "--keep-right",
+      "spellings": [
+        "--keep-right"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-keep-right"
+    },
+    {
+      "canonical": "--no-keep-right",
+      "spellings": [
+        "--no-keep-right"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-no-keep-right"
+    },
+    {
+      "canonical": "--hscroll",
+      "spellings": [
+        "--hscroll"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-hscroll"
+    },
+    {
+      "canonical": "--no-hscroll",
+      "spellings": [
+        "--no-hscroll"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-hscroll"
+    },
+    {
+      "canonical": "--hscroll-off",
+      "spellings": [
+        "--hscroll-off"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-hscroll-off"
+    },
+    {
+      "canonical": "--scroll-off",
+      "spellings": [
+        "--scroll-off"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-scroll-off"
+    },
+    {
+      "canonical": "--filepath-word",
+      "spellings": [
+        "--filepath-word"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-filepath-word"
+    },
+    {
+      "canonical": "--no-filepath-word",
+      "spellings": [
+        "--no-filepath-word"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-filepath-word"
+    },
+    {
+      "canonical": "--info",
+      "spellings": [
+        "--info"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-info"
+    },
+    {
+      "canonical": "--info-command",
+      "spellings": [
+        "--info-command"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-info-command"
+    },
+    {
+      "canonical": "--no-info-command",
+      "spellings": [
+        "--no-info-command"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-info-command"
+    },
+    {
+      "canonical": "--no-info",
+      "spellings": [
+        "--no-info"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-info"
+    },
+    {
+      "canonical": "--inline-info",
+      "spellings": [
+        "--inline-info"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-inline-info"
+    },
+    {
+      "canonical": "--no-inline-info",
+      "spellings": [
+        "--no-inline-info"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-inline-info"
+    },
+    {
+      "canonical": "--separator",
+      "spellings": [
+        "--separator"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-separator"
+    },
+    {
+      "canonical": "--no-separator",
+      "spellings": [
+        "--no-separator"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-separator"
+    },
+    {
+      "canonical": "--ghost",
+      "spellings": [
+        "--ghost"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-ghost"
+    },
+    {
+      "canonical": "--scrollbar",
+      "spellings": [
+        "--scrollbar"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-scrollbar"
+    },
+    {
+      "canonical": "--no-scrollbar",
+      "spellings": [
+        "--no-scrollbar"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-scrollbar"
+    },
+    {
+      "canonical": "--jump-labels",
+      "spellings": [
+        "--jump-labels"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-jump-labels"
+    },
+    {
+      "canonical": "--select-1",
+      "spellings": [
+        "-1",
+        "--select-1"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-select-1"
+    },
+    {
+      "canonical": "--no-select-1",
+      "spellings": [
+        "--no-select-1"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-select-1"
+    },
+    {
+      "canonical": "--exit-0",
+      "spellings": [
+        "-0",
+        "--exit-0"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-exit-0"
+    },
+    {
+      "canonical": "--no-exit-0",
+      "spellings": [
+        "--no-exit-0"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-exit-0"
+    },
+    {
+      "canonical": "--read0",
+      "spellings": [
+        "--read0"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-read0"
+    },
+    {
+      "canonical": "--no-read0",
+      "spellings": [
+        "--no-read0"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-read0"
+    },
+    {
+      "canonical": "--print0",
+      "spellings": [
+        "--print0"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-print0"
+    },
+    {
+      "canonical": "--no-print0",
+      "spellings": [
+        "--no-print0"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-print0"
+    },
+    {
+      "canonical": "--print-query",
+      "spellings": [
+        "--print-query"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-print-query"
+    },
+    {
+      "canonical": "--no-print-query",
+      "spellings": [
+        "--no-print-query"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-print-query"
+    },
+    {
+      "canonical": "--prompt",
+      "spellings": [
+        "--prompt"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-prompt"
+    },
+    {
+      "canonical": "--gutter",
+      "spellings": [
+        "--gutter"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-gutter"
+    },
+    {
+      "canonical": "--gutter-raw",
+      "spellings": [
+        "--gutter-raw"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-gutter-raw"
+    },
+    {
+      "canonical": "--pointer",
+      "spellings": [
+        "--pointer"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-pointer"
+    },
+    {
+      "canonical": "--marker",
+      "spellings": [
+        "--marker"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-marker"
+    },
+    {
+      "canonical": "--marker-multi-line",
+      "spellings": [
+        "--marker-multi-line"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-marker-multi-line"
+    },
+    {
+      "canonical": "--sync",
+      "spellings": [
+        "--sync"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-sync"
+    },
+    {
+      "canonical": "--async",
+      "spellings": [
+        "--no-sync",
+        "--async"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-async"
+    },
+    {
+      "canonical": "--no-history",
+      "spellings": [
+        "--no-history"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-history"
+    },
+    {
+      "canonical": "--history",
+      "spellings": [
+        "--history"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-history"
+    },
+    {
+      "canonical": "--history-size",
+      "spellings": [
+        "--history-size"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-history-size"
+    },
+    {
+      "canonical": "--no-header",
+      "spellings": [
+        "--no-header"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header"
+    },
+    {
+      "canonical": "--no-header-lines",
+      "spellings": [
+        "--no-header-lines"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header-lines"
+    },
+    {
+      "canonical": "--header",
+      "spellings": [
+        "--header"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header"
+    },
+    {
+      "canonical": "--header-lines",
+      "spellings": [
+        "--header-lines"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-lines"
+    },
+    {
+      "canonical": "--no-footer",
+      "spellings": [
+        "--no-footer"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-footer"
+    },
+    {
+      "canonical": "--footer",
+      "spellings": [
+        "--footer"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-footer"
+    },
+    {
+      "canonical": "--header-first",
+      "spellings": [
+        "--header-first"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-first"
+    },
+    {
+      "canonical": "--no-header-first",
+      "spellings": [
+        "--no-header-first"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header-first"
+    },
+    {
+      "canonical": "--gap",
+      "spellings": [
+        "--gap"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-gap"
+    },
+    {
+      "canonical": "--no-gap",
+      "spellings": [
+        "--no-gap"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-gap"
+    },
+    {
+      "canonical": "--gap-line",
+      "spellings": [
+        "--gap-line"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-gap-line"
+    },
+    {
+      "canonical": "--no-gap-line",
+      "spellings": [
+        "--no-gap-line"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-gap-line"
+    },
+    {
+      "canonical": "--ellipsis",
+      "spellings": [
+        "--ellipsis"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-ellipsis"
+    },
+    {
+      "canonical": "--preview",
+      "spellings": [
+        "--preview"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview"
+    },
+    {
+      "canonical": "--no-preview",
+      "spellings": [
+        "--no-preview"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-preview"
+    },
+    {
+      "canonical": "--preview-window",
+      "spellings": [
+        "--preview-window"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview-window"
+    },
+    {
+      "canonical": "--no-preview-border",
+      "spellings": [
+        "--no-preview-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-preview-border"
+    },
+    {
+      "canonical": "--preview-border",
+      "spellings": [
+        "--preview-border"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview-border"
+    },
+    {
+      "canonical": "--preview-wrap-sign",
+      "spellings": [
+        "--preview-wrap-sign"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview-wrap-sign"
+    },
+    {
+      "canonical": "--height",
+      "spellings": [
+        "--height"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-height"
+    },
+    {
+      "canonical": "--min-height",
+      "spellings": [
+        "--min-height"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-min-height"
+    },
+    {
+      "canonical": "--no-height",
+      "spellings": [
+        "--no-height"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-height"
+    },
+    {
+      "canonical": "--no-margin",
+      "spellings": [
+        "--no-margin"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-margin"
+    },
+    {
+      "canonical": "--no-padding",
+      "spellings": [
+        "--no-padding"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-padding"
+    },
+    {
+      "canonical": "--no-border",
+      "spellings": [
+        "--no-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-border"
+    },
+    {
+      "canonical": "--border",
+      "spellings": [
+        "--border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-border"
+    },
+    {
+      "canonical": "--list-border",
+      "spellings": [
+        "--list-border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-list-border"
+    },
+    {
+      "canonical": "--no-list-border",
+      "spellings": [
+        "--no-list-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-list-border"
+    },
+    {
+      "canonical": "--no-list-label",
+      "spellings": [
+        "--no-list-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-list-label"
+    },
+    {
+      "canonical": "--list-label",
+      "spellings": [
+        "--list-label"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-list-label"
+    },
+    {
+      "canonical": "--list-label-pos",
+      "spellings": [
+        "--list-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-list-label-pos"
+    },
+    {
+      "canonical": "--no-header-border",
+      "spellings": [
+        "--no-header-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header-border"
+    },
+    {
+      "canonical": "--header-border",
+      "spellings": [
+        "--header-border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-border"
+    },
+    {
+      "canonical": "--no-header-lines-border",
+      "spellings": [
+        "--no-header-lines-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header-lines-border"
+    },
+    {
+      "canonical": "--header-lines-border",
+      "spellings": [
+        "--header-lines-border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-lines-border"
+    },
+    {
+      "canonical": "--no-header-label",
+      "spellings": [
+        "--no-header-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-header-label"
+    },
+    {
+      "canonical": "--header-label",
+      "spellings": [
+        "--header-label"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-label"
+    },
+    {
+      "canonical": "--header-label-pos",
+      "spellings": [
+        "--header-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-header-label-pos"
+    },
+    {
+      "canonical": "--no-footer-border",
+      "spellings": [
+        "--no-footer-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-footer-border"
+    },
+    {
+      "canonical": "--footer-border",
+      "spellings": [
+        "--footer-border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-footer-border"
+    },
+    {
+      "canonical": "--no-footer-label",
+      "spellings": [
+        "--no-footer-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-footer-label"
+    },
+    {
+      "canonical": "--footer-label",
+      "spellings": [
+        "--footer-label"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-footer-label"
+    },
+    {
+      "canonical": "--footer-label-pos",
+      "spellings": [
+        "--footer-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-footer-label-pos"
+    },
+    {
+      "canonical": "--no-input-border",
+      "spellings": [
+        "--no-input-border"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-input-border"
+    },
+    {
+      "canonical": "--input-border",
+      "spellings": [
+        "--input-border"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-input-border"
+    },
+    {
+      "canonical": "--no-input-label",
+      "spellings": [
+        "--no-input-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-input-label"
+    },
+    {
+      "canonical": "--input-label",
+      "spellings": [
+        "--input-label"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-input-label"
+    },
+    {
+      "canonical": "--input-label-pos",
+      "spellings": [
+        "--input-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-input-label-pos"
+    },
+    {
+      "canonical": "--no-border-label",
+      "spellings": [
+        "--no-border-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-border-label"
+    },
+    {
+      "canonical": "--border-label",
+      "spellings": [
+        "--border-label"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-border-label"
+    },
+    {
+      "canonical": "--border-label-pos",
+      "spellings": [
+        "--border-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-border-label-pos"
+    },
+    {
+      "canonical": "--no-preview-label",
+      "spellings": [
+        "--no-preview-label"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-preview-label"
+    },
+    {
+      "canonical": "--preview-label",
+      "spellings": [
+        "--preview-label"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview-label"
+    },
+    {
+      "canonical": "--preview-label-pos",
+      "spellings": [
+        "--preview-label-pos"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-preview-label-pos"
+    },
+    {
+      "canonical": "--style",
+      "spellings": [
+        "--style"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-style"
+    },
+    {
+      "canonical": "--no-unicode",
+      "spellings": [
+        "--no-unicode"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-unicode"
+    },
+    {
+      "canonical": "--unicode",
+      "spellings": [
+        "--unicode"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-unicode"
+    },
+    {
+      "canonical": "--ambidouble",
+      "spellings": [
+        "--ambidouble"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-ambidouble"
+    },
+    {
+      "canonical": "--no-ambidouble",
+      "spellings": [
+        "--no-ambidouble"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-ambidouble"
+    },
+    {
+      "canonical": "--margin",
+      "spellings": [
+        "--margin"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-margin"
+    },
+    {
+      "canonical": "--padding",
+      "spellings": [
+        "--padding"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-padding"
+    },
+    {
+      "canonical": "--tabstop",
+      "spellings": [
+        "--tabstop"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-tabstop"
+    },
+    {
+      "canonical": "--with-shell",
+      "spellings": [
+        "--with-shell"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A11-core-with-shell"
+    },
+    {
+      "canonical": "--listen",
+      "spellings": [
+        "--listen",
+        "--listen-unsafe"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-listen"
+    },
+    {
+      "canonical": "--no-listen",
+      "spellings": [
+        "--no-listen",
+        "--no-listen-unsafe"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-listen"
+    },
+    {
+      "canonical": "--clear",
+      "spellings": [
+        "--clear"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-clear"
+    },
+    {
+      "canonical": "--no-clear",
+      "spellings": [
+        "--no-clear"
+      ],
+      "negated": true,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-no-clear"
+    },
+    {
+      "canonical": "--walker",
+      "spellings": [
+        "--walker"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-walker"
+    },
+    {
+      "canonical": "--walker-root",
+      "spellings": [
+        "--walker-root"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-walker-root"
+    },
+    {
+      "canonical": "--walker-skip",
+      "spellings": [
+        "--walker-skip"
+      ],
+      "negated": false,
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-effect-walker-skip"
+    },
+    {
+      "canonical": "--threads",
+      "spellings": [
+        "--threads"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-threads"
+    },
+    {
+      "canonical": "--bench",
+      "spellings": [
+        "--bench"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-bench"
+    },
+    {
+      "canonical": "--profile-cpu",
+      "spellings": [
+        "--profile-cpu"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-profile-cpu"
+    },
+    {
+      "canonical": "--profile-mem",
+      "spellings": [
+        "--profile-mem"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-profile-mem"
+    },
+    {
+      "canonical": "--profile-block",
+      "spellings": [
+        "--profile-block"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-profile-block"
+    },
+    {
+      "canonical": "--profile-mutex",
+      "spellings": [
+        "--profile-mutex"
+      ],
+      "negated": false,
+      "owner": "IS04",
+      "modes": [
+        "interactive",
+        "filter_ignored"
+      ],
+      "upstream_ref": "junegunn/fzf@v0.73.1:src/options.go",
+      "comparison_id": "A13-ui-profile-mutex"
+    }
+  ],
+  "environment_variables": [
+    {
+      "name": "FZF_DEFAULT_OPTS",
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive",
+        "effect"
+      ],
+      "notes": "Parsed before CLI argv from authorized invocation environment; ignored if ambient outside invocation env",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-fzf_default_opts"
+    },
+    {
+      "name": "FZF_DEFAULT_OPTS_FILE",
+      "owner": "IS04",
+      "modes": [
+        "filter",
+        "interactive",
+        "effect"
+      ],
+      "notes": "Authorized option-file snapshot bound by revision before dispatch; reprepare on change",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-fzf_default_opts_file"
+    },
+    {
+      "name": "FZF_DEFAULT_COMMAND",
+      "owner": "IS09",
+      "modes": [
+        "interactive",
+        "effect"
+      ],
+      "notes": "Effect-capable default input launcher when stdin is a TTY; requires command execution authority",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-fzf_default_command"
+    },
+    {
+      "name": "FZF_API_KEY",
+      "owner": "IS09",
+      "modes": [
+        "effect"
+      ],
+      "notes": "Listener authentication key when --listen is admitted",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-fzf_api_key"
+    },
+    {
+      "name": "NO_COLOR",
+      "owner": "IS04",
+      "modes": [
+        "interactive"
+      ],
+      "notes": "Disables ANSI color styling in interactive UI",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-no_color"
+    },
+    {
+      "name": "SHELL",
+      "owner": "IS09",
+      "modes": [
+        "effect"
+      ],
+      "notes": "Default shell for preview/execute callbacks, routed through confined host command dispatch",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-shell"
+    },
+    {
+      "name": "TERM",
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "notes": "Terminal capability hint on held PTY",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-term"
+    },
+    {
+      "name": "TMUX",
+      "owner": "IS09",
+      "modes": [
+        "effect"
+      ],
+      "notes": "Tmux popup helper environment; requires confined helper dispatch when installed and authorized",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-tmux"
+    },
+    {
+      "name": "ZELLIJ",
+      "owner": "IS09",
+      "modes": [
+        "effect"
+      ],
+      "notes": "Zellij environment detection",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-zellij"
+    },
+    {
+      "name": "RUNEWIDTH_EASTASIAN",
+      "owner": "IS04",
+      "modes": [
+        "interactive"
+      ],
+      "notes": "East Asian ambiguous rune width display setting",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-runewidth_eastasian"
+    },
+    {
+      "name": "ESCDELAY",
+      "owner": "IS09",
+      "modes": [
+        "interactive"
+      ],
+      "notes": "Escape key disambiguation delay in interactive PTY",
+      "upstream_ref": "junegunn/fzf@v0.73.1",
+      "comparison_id": "A11-env-escdelay"
+    }
+  ],
+  "host_policy_differences": [
+    {
+      "id": "policy-fzf-listener",
+      "feature": "--listen / --listen-unsafe",
+      "existing_rule": "network_bind / sandbox_network_deny",
+      "trigger": "Any effective invocation enabling --listen or --listen-unsafe via argv, FZF_DEFAULT_OPTS, or FZF_DEFAULT_OPTS_FILE",
+      "allowed_fixture": "A13-listener-allowed",
+      "denied_fixture": "A13-listener-denied",
+      "owner": "IS09"
+    },
+    {
+      "id": "policy-fzf-history",
+      "feature": "--history",
+      "existing_rule": "filesystem_write_authority",
+      "trigger": "Effective --history path write target checked against session write grants before dispatch",
+      "allowed_fixture": "A13-history-allowed",
+      "denied_fixture": "A13-history-denied",
+      "owner": "IS09"
+    },
+    {
+      "id": "policy-fzf-callbacks",
+      "feature": "--preview / --bind execute|reload|become|transform",
+      "existing_rule": "command_execution_authority_and_revocation",
+      "trigger": "Command-bearing action evaluated through admitted host command dispatch; reauthorized on every callback",
+      "allowed_fixture": "A13-callback-allowed",
+      "denied_fixture": "A13-callback-denied-and-revoked",
+      "owner": "IS09"
+    },
+    {
+      "id": "policy-fzf-clipboard",
+      "feature": "clipboard actions / OSC52 / helper",
+      "existing_rule": "host_clipboard_or_helper_authority",
+      "trigger": "Clipboard write or external helper invocation requires corresponding host capability",
+      "allowed_fixture": "A13-clipboard-allowed",
+      "denied_fixture": "A13-clipboard-denied",
+      "owner": "IS09"
+    },
+    {
+      "id": "policy-fzf-ambient-env",
+      "feature": "Ambient FZF_DEFAULT_OPTS / FZF_DEFAULT_OPTS_FILE",
+      "existing_rule": "invocation_environment_isolation",
+      "trigger": "Only invocation-authorized environment and bound option-file revision are consulted; ambient host process env is ignored",
+      "allowed_fixture": "A11-invocation-env-allowed",
+      "denied_fixture": "A11-ambient-env-ignored",
+      "owner": "IS04"
+    }
+  ]
+}
