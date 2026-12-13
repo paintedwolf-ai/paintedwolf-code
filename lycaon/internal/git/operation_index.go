@@ -64,13 +64,17 @@ var ErrUnsafeGitStorage = errors.New("git: unsafe repository storage path")
 // maxFastOperationIndexBytes bounds the in-memory fast-path read of .git/index.
 // Legitimate indexes larger than this budget decline the fast path (ok=false, err=nil)
 // and fall back to bundled git ls-files instead of being rejected as unsafe.
-var maxFastOperationIndexBytes int64 = 16 << 20
+const maxFastOperationIndexBytes int64 = 16 << 20
 
 // Conflict resolution replaces stages 1–3 with stage 0, even when file bytes match.
 func readOperationIndex(ctx context.Context, dir string, opts gitexec.Opts, paths ...string) (operationIndex, error) {
+	return readOperationIndexWithLimit(ctx, dir, opts, maxFastOperationIndexBytes, paths...)
+}
+
+func readOperationIndexWithLimit(ctx context.Context, dir string, opts gitexec.Opts, maxBytes int64, paths ...string) (operationIndex, error) {
 	if opts.IndexFile == "" && ctx.Err() == nil {
 		if len(paths) == 0 {
-			fast, ok, err := readOperationIndexFast(dir)
+			fast, ok, err := readOperationIndexFastWithLimit(dir, maxBytes)
 			if err != nil {
 				return nil, err
 			}
@@ -121,6 +125,8 @@ func indexModeToFileMode(mode uint32) os.FileMode {
 	return gitFileMode(fileMode)
 }
 
+// verifyRepoIndexConfinement performs a preflight check rejecting symlinked or
+// non-regular index files before falling back to bundled git ls-files.
 func verifyRepoIndexConfinement(dir string) error {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.GitDir == "" {
@@ -128,7 +134,7 @@ func verifyRepoIndexConfinement(dir string) error {
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
-		return nil
+		return fmt.Errorf("open git dir: %w", err)
 	}
 	defer func() { _ = gitRoot.Close() }()
 	linfo, err := gitRoot.Lstat("index")
@@ -141,10 +147,6 @@ func verifyRepoIndexConfinement(dir string) error {
 	return nil
 }
 
-func readOperationIndexFast(dir string) (operationIndex, bool, error) {
-	return readOperationIndexFastWithLimit(dir, maxFastOperationIndexBytes)
-}
-
 func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex, bool, error) {
 	repo, ok := gitrepo.Discover(dir)
 	if !ok || repo.GitDir == "" {
@@ -152,7 +154,7 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	}
 	gitRoot, err := os.OpenRoot(repo.GitDir)
 	if err != nil {
-		return nil, false, nil
+		return nil, false, fmt.Errorf("open git dir: %w", err)
 	}
 	defer func() { _ = gitRoot.Close() }()
 	linfo, err := gitRoot.Lstat("index")
@@ -165,10 +167,13 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return nil, false, fmt.Errorf("%w: index", ErrUnsafeGitStorage)
 	}
+	if maxBytes <= 0 {
+		return nil, false, nil
+	}
 	if shared, err := filepath.Glob(filepath.Join(repo.GitDir, "sharedindex.*")); err != nil || len(shared) > 0 {
 		return nil, false, nil
 	}
-	if maxBytes > 0 && linfo.Size() > maxBytes {
+	if linfo.Size() > maxBytes {
 		return nil, false, nil
 	}
 	f, err := gitRoot.Open("index")
@@ -183,15 +188,11 @@ func readOperationIndexFastWithLimit(dir string, maxBytes int64) (operationIndex
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(linfo, openedInfo) {
 		return nil, false, fmt.Errorf("%w: index", ErrUnsafeGitStorage)
 	}
-	if maxBytes > 0 && openedInfo.Size() > maxBytes {
+	if openedInfo.Size() > maxBytes {
 		return nil, false, nil
 	}
-	var reader io.Reader = f
-	if maxBytes > 0 {
-		reader = io.LimitReader(f, maxBytes+1)
-	}
-	raw, err := io.ReadAll(reader)
-	if err != nil || (maxBytes > 0 && int64(len(raw)) > maxBytes) {
+	raw, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || int64(len(raw)) > maxBytes {
 		return nil, false, nil
 	}
 	if len(raw) < 32 || string(raw[:4]) != "DIRC" {
@@ -251,7 +252,7 @@ func readLooseGitObject(dir, oid string) (string, []byte, bool, error) {
 	}
 	commonRoot, err := os.OpenRoot(repo.CommonDir)
 	if err != nil {
-		return "", nil, false, nil
+		return "", nil, false, fmt.Errorf("open git common dir: %w", err)
 	}
 	defer func() { _ = commonRoot.Close() }()
 	shardRel := filepath.Join("objects", oid[:2])

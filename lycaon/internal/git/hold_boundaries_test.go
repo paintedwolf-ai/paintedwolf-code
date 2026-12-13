@@ -228,7 +228,7 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	// Positive: valid v2 DIRC index in normal repo.
 	validIndex := buildTestV2Index(t, "dir/file.txt", oid, 0)
 	testutil.FailErr(t, "write valid index", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
-	idx, ok, err := readOperationIndexFast(repoDir)
+	idx, ok, err := readOperationIndexFastWithLimit(repoDir, maxFastOperationIndexBytes)
 	testutil.FailErr(t, "readOperationIndexFast valid", err)
 	if !ok || len(idx) != 1 || idx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
 		t.Fatalf("readOperationIndexFast valid = (%+v, %v)", idx, ok)
@@ -237,15 +237,17 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	// Positive: valid v2 DIRC index in linked worktree (repo.CommonDir != repo.GitDir).
 	wtDir, wtGitDir, _ := seedLinkedWorktreeDir(t)
 	testutil.FailErr(t, "write linked wt index", os.WriteFile(filepath.Join(wtGitDir, "index"), validIndex, 0o644))
-	wtIdx, ok, err := readOperationIndexFast(wtDir)
+	wtIdx, ok, err := readOperationIndexFastWithLimit(wtDir, maxFastOperationIndexBytes)
 	testutil.FailErr(t, "readOperationIndexFast linked worktree", err)
 	if !ok || len(wtIdx) != 1 || wtIdx[operationIndexKey{"dir/file.txt", 0}].oid != oid {
 		t.Fatalf("readOperationIndexFast linked worktree = (%+v, %v)", wtIdx, ok)
 	}
 
-	// Ordinary fast-path miss: over-budget index declines fast path (ok=false, err=nil).
-	if _, ok, err := readOperationIndexFastWithLimit(repoDir, 16); err != nil || ok {
-		t.Fatalf("over-budget index = (ok=%v, err=%v), want (false, nil)", ok, err)
+	// Ordinary fast-path misses: over-budget and nonpositive limits decline fast path without unbounded read.
+	for _, limit := range []int64{16, 0, -1} {
+		if _, ok, err := readOperationIndexFastWithLimit(repoDir, limit); err != nil || ok {
+			t.Fatalf("limit=%d index = (ok=%v, err=%v), want (false, nil)", limit, ok, err)
+		}
 	}
 
 	// Safety refusal: symlinked repo.GitDir/index escaping repo.GitDir returns ErrUnsafeGitStorage.
@@ -253,26 +255,26 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	testutil.FailErr(t, "write outside index", os.WriteFile(outsideIndex, validIndex, 0o600))
 	testutil.FailErr(t, "remove index", os.Remove(filepath.Join(gitDir, "index")))
 	testutil.FailErr(t, "symlink index outside", os.Symlink(outsideIndex, filepath.Join(gitDir, "index")))
-	if _, ok, err := readOperationIndexFast(repoDir); ok || !errors.Is(err, ErrUnsafeGitStorage) {
+	if _, ok, err := readOperationIndexFastWithLimit(repoDir, maxFastOperationIndexBytes); ok || !errors.Is(err, ErrUnsafeGitStorage) {
 		t.Fatalf("symlinked index = (ok=%v, err=%v), want (false, ErrUnsafeGitStorage)", ok, err)
 	}
 	testutil.FailErr(t, "remove symlink index", os.Remove(filepath.Join(gitDir, "index")))
 
 	// Ordinary fast-path misses: count > 100000, bad header, sharedindex.*, non-repo.
 	testutil.FailErr(t, "write oversized count index", os.WriteFile(filepath.Join(gitDir, "index"), buildTestV2Index(t, "a.txt", oid, 100001), 0o644))
-	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+	if _, ok, err := readOperationIndexFastWithLimit(repoDir, maxFastOperationIndexBytes); err != nil || ok {
 		t.Fatalf("count > 100000 = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 	testutil.FailErr(t, "write corrupt index", os.WriteFile(filepath.Join(gitDir, "index"), []byte("NOT_DIRC_HEADER_DATA_PADDING_123456"), 0o644))
-	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+	if _, ok, err := readOperationIndexFastWithLimit(repoDir, maxFastOperationIndexBytes); err != nil || ok {
 		t.Fatalf("non-DIRC header = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 	testutil.FailErr(t, "write valid index again", os.WriteFile(filepath.Join(gitDir, "index"), validIndex, 0o644))
 	testutil.FailErr(t, "write sharedindex", os.WriteFile(filepath.Join(gitDir, "sharedindex."+oid), []byte("DIRC"), 0o644))
-	if _, ok, err := readOperationIndexFast(repoDir); err != nil || ok {
+	if _, ok, err := readOperationIndexFastWithLimit(repoDir, maxFastOperationIndexBytes); err != nil || ok {
 		t.Fatalf("sharedindex.* = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
-	if _, ok, err := readOperationIndexFast(t.TempDir()); err != nil || ok {
+	if _, ok, err := readOperationIndexFastWithLimit(t.TempDir(), maxFastOperationIndexBytes); err != nil || ok {
 		t.Fatalf("non-repo = (ok=%v, err=%v), want (false, nil)", ok, err)
 	}
 
@@ -283,18 +285,14 @@ func TestOperationIndexValidationBoundaries(t *testing.T) {
 	testutil.FailErr(t, "write a.txt", os.WriteFile(filepath.Join(realRepo, "a.txt"), []byte("hello\n"), 0o644))
 	gittest.CommitAll(t, realRepo, "initial")
 
-	origLimit := maxFastOperationIndexBytes
-	maxFastOperationIndexBytes = 16
-	t.Cleanup(func() { maxFastOperationIndexBytes = origLimit })
-
-	fallbackEntries, err := readOperationIndex(ctx, realRepo, hermeticOpts(0))
+	fallbackEntries, err := readOperationIndexWithLimit(ctx, realRepo, hermeticOpts(0), 16)
 	testutil.FailErr(t, "over-budget readOperationIndex fallback", err)
 	wantOID := fallbackEntries[operationIndexKey{"a.txt", 0}].oid
 	if !validObjectID(wantOID) {
 		t.Fatalf("fallback readOperationIndex missing a.txt OID: %+v", fallbackEntries)
 	}
 	gotOID, err := (&Manager{}).IndexBlobOID(ctx, realRepo, "a.txt")
-	testutil.FailErr(t, "over-budget IndexBlobOID fallback", err)
+	testutil.FailErr(t, "IndexBlobOID positive", err)
 	if gotOID != wantOID {
 		t.Fatalf("IndexBlobOID = %q, want %q", gotOID, wantOID)
 	}
