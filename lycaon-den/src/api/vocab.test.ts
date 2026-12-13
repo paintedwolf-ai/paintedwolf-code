@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parseTSEnumUnions } from "./openapi-sync.ts";
+import { parse as parseYAML } from "yaml";
+import { openAPIBundlePath, parseTSEnumUnions } from "./openapi-sync.ts";
 import type { EventTopic, MessageKind, SessionStatus, SourceEncoding } from "./types.ts";
 import * as vocab from "./vocab.generated.ts";
 import {
@@ -11,6 +12,19 @@ import {
   SESSION_STATUS,
   SOURCE_ENCODING,
 } from "./vocab.generated.ts";
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+type OpenAPIDocument = {
+  components?: {
+    schemas?: Record<string, { type?: unknown; enum?: unknown }>;
+  };
+};
+
+type VocabDeclaration = {
+  name?: unknown;
+  values?: Array<string | { id?: unknown }>;
+};
 
 function toScreamingSnake(name: string): string {
   return name
@@ -21,24 +35,75 @@ function toScreamingSnake(name: string): string {
     .toUpperCase();
 }
 
+function loadOpenAPIStringEnums(): Map<string, string[]> {
+  const doc = parseYAML(readFileSync(openAPIBundlePath(), "utf8")) as OpenAPIDocument;
+  const schemas = doc.components?.schemas ?? {};
+  const out = new Map<string, string[]>();
+  for (const [name, schema] of Object.entries(schemas)) {
+    if (schema?.type !== "string" || !Array.isArray(schema.enum)) continue;
+    out.set(
+      name,
+      schema.enum.map((v) => String(v)),
+    );
+  }
+  return out;
+}
+
+function loadVocabDeclarations(): Map<string, string[]> {
+  const vocabDir = join(repoRoot, "docs/openapi/vocab");
+  const files = readdirSync(vocabDir)
+    .filter((f) => f.endsWith(".yaml"))
+    .sort();
+  const out = new Map<string, string[]>();
+  for (const file of files) {
+    const decl = parseYAML(readFileSync(join(vocabDir, file), "utf8")) as VocabDeclaration;
+    if (typeof decl?.name !== "string" || !Array.isArray(decl.values)) {
+      throw new Error(`invalid vocab declaration in docs/openapi/vocab/${file}`);
+    }
+    const values = decl.values.map((entry) =>
+      typeof entry === "string" ? entry : String(entry?.id ?? ""),
+    );
+    out.set(decl.name, values);
+  }
+  return out;
+}
+
 describe("generated Den vocab value constants", () => {
-  it("exports an exact constant namespace for every OpenAPI string enum in types.ts", () => {
+  it("matches every OpenAPI string enum and vocab declaration bidirectionally", () => {
+    const openapiEnums = loadOpenAPIStringEnums();
+    const vocabDecls = loadVocabDeclarations();
     const typesPath = join(dirname(fileURLToPath(import.meta.url)), "types.ts");
     const tsEnums = parseTSEnumUnions(readFileSync(typesPath, "utf8"));
-    expect(tsEnums.size).toBeGreaterThan(200);
+
+    expect(openapiEnums.size).toBeGreaterThan(0);
+    expect(vocabDecls.size).toBeGreaterThan(0);
+
+    // Every docs/openapi/vocab/*.yaml declaration must match docs/openapi.yaml.
+    for (const [name, declaredValues] of vocabDecls) {
+      expect(
+        openapiEnums.get(name),
+        `vocab declaration ${name} missing or mismatched in docs/openapi.yaml`,
+      ).toEqual(declaredValues);
+    }
+
+    // docs/openapi.yaml string enums and types.ts string unions must match bidirectionally.
+    expect([...tsEnums.keys()].sort()).toEqual([...openapiEnums.keys()].sort());
 
     const exported = vocab as Record<string, Record<string, string>>;
     const expectedExportNames = new Set<string>();
 
-    for (const [schemaName, wireValues] of tsEnums) {
+    // Forward check: every declared OpenAPI string enum and wire member is present.
+    for (const [schemaName, wireValues] of openapiEnums) {
+      expect(tsEnums.get(schemaName), `types.ts mismatch for ${schemaName}`).toEqual(wireValues);
       const constName = toScreamingSnake(schemaName);
       expectedExportNames.add(constName);
       const table = exported[constName];
       expect(table, `missing vocab constant export ${constName} for ${schemaName}`).toBeDefined();
-      expect(Object.values(table ?? {})).toEqual(wireValues);
+      expect(Object.values(table ?? {}), `member mismatch for ${constName}`).toEqual(wireValues);
     }
 
-    expect(new Set(Object.keys(exported))).toEqual(expectedExportNames);
+    // Reverse check: no undeclared or stale namespace exists in vocab.generated.ts.
+    expect([...Object.keys(exported)].sort()).toEqual([...expectedExportNames].sort());
   });
 
   it("preserves exact literal types and wire values", () => {
