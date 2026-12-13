@@ -198,7 +198,7 @@ it.each(pauseReasons)("publishes and clears %s within its project", async (reaso
           })),
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
-          enabled_standing_total: 0,
+          sequence: 1, runs: [], enabled_standing_total: 0,
         }),
       }),
       PROJ_ID,
