@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -286,14 +287,15 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 	})
 
 	// 5. Committed wire cap enforcement with prepended handle tags:
-	//    (a) near-cap structured JSON fits cleanly without corrupting JSON, and
-	//    (b) impossible-to-fit cap fails closed with TOOL_RESULT_TOO_LARGE.
+	//    (a) near-cap structured JSON fits cleanly with valid JSON & stdout,
+	//    (b) unshrinkable structured JSON fails closed with bounded refusal, and
+	//    (c) impossible-to-fit cap propagates an explicit TOOL_RESULT_TOO_LARGE error.
 	t.Run("committed_wire_cap_with_handles_and_impossible_cap", func(t *testing.T) {
 		handle := "ev:00000000-0000-0000-0000-000000000001"
 		jsonBody := `{"stdout":"UTF8_SENTINEL ` + strings.Repeat("abc", 120) + `","status":0}`
 		tagged := guidance.PrependHandleTag(jsonBody, handle) + "\n\nSpilled to `tool-output/x.txt`\nCode: TOOL_OUTPUT_TRUNCATED"
 
-		// (a) Near-cap: fits within 512 bytes preserving handle, sentinel, and valid JSON.
+		// (a) Near-cap: fits within 512 bytes preserving handle, valid JSON, stdout sentinel, and code.
 		loopFit, _ := buildLoop(t, 512)
 		msgFit := api.Message{
 			ID:              "m-fit",
@@ -310,16 +312,56 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 				Outcome:    api.ToolResultOutcomeCompleted,
 			},
 		}
-		loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit)
+		testutil.FailErr(t, "near-cap committed wire cap", loopFit.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgFit))
 		if gotBytes := toolWireProjectionBytes(msgFit); gotBytes > 512 {
 			t.Fatalf("near-cap projected wire bytes = %d exceeds 512", gotBytes)
 		}
-		if !strings.Contains(msgFit.Content, "UTF8_SENTINEL") || !strings.Contains(msgFit.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
-			t.Fatalf("near-cap fit lost sentinel or truncation code: %q", msgFit.Content)
+		if !strings.Contains(msgFit.Content, "Code: TOOL_OUTPUT_TRUNCATED") {
+			t.Fatalf("near-cap fit lost truncation code: %q", msgFit.Content)
+		}
+		// Extract the JSON body between handle tag and banner and verify valid JSON + stdout.
+		afterTag := strings.TrimPrefix(msgFit.Content, guidance.PrependHandleTag("", handle))
+		sep := strings.LastIndex(afterTag, "\n\n")
+		if sep <= 0 {
+			t.Fatalf("expected structured JSON body before banner: %q", msgFit.Content)
+		}
+		var parsedCmd struct {
+			Stdout string `json:"stdout"`
+			Status int    `json:"status"`
+		}
+		testutil.FailErr(t, "unmarshal fitted command JSON", json.Unmarshal([]byte(afterTag[:sep]), &parsedCmd))
+		if !strings.Contains(parsedCmd.Stdout, "UTF8_SENTINEL") {
+			t.Fatalf("fitted command JSON stdout missing sentinel: %q", parsedCmd.Stdout)
 		}
 
-		// (b) Impossible cap: fails closed with explicit TOOL_RESULT_TOO_LARGE refusal.
-		loopTiny, _ := buildLoop(t, 48)
+		// (b) Unshrinkable structured JSON at mid cap (140 bytes): never drops JSON while
+		//     claiming completed; emits bounded TOOL_RESULT_TOO_LARGE refusal within cap.
+		loopMid, _ := buildLoop(t, 140)
+		msgMid := api.Message{
+			ID:              "m-mid",
+			Role:            api.MessageRoleTool,
+			Origin:          api.MessageOriginTool,
+			Authority:       api.ContentAuthorityNone,
+			TrustTier:       api.ContentTrustTierUntrusted,
+			Content:         tagged,
+			EvidenceHandles: []string{handle},
+			ToolResult: &api.ToolResult{
+				Tool:       "command",
+				ToolCallID: "tc-mid",
+				Content:    tagged,
+				Outcome:    api.ToolResultOutcomeCompleted,
+			},
+		}
+		testutil.FailErr(t, "mid-cap bounded refusal", loopMid.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgMid))
+		if gotBytes := toolWireProjectionBytes(msgMid); gotBytes > 140 {
+			t.Fatalf("mid-cap bounded refusal wire bytes = %d exceeds 140", gotBytes)
+		}
+		if msgMid.ToolResult.Outcome != api.ToolResultOutcomeRejected || !slices.Contains(msgMid.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
+			t.Fatalf("mid-cap expected rejected %s, got outcome=%q codes=%v", tooloutput.ToolResultTooLargeCode, msgMid.ToolResult.Outcome, msgMid.ToolResult.Codes)
+		}
+
+		// (c) Impossible cap (12 bytes < data header overhead): must propagate explicit error.
+		loopTiny, _ := buildLoop(t, 12)
 		msgTiny := api.Message{
 			ID:              "m-tiny",
 			Role:            api.MessageRoleTool,
@@ -335,12 +377,8 @@ func TestFitToolOutputProvenanceFramingBoundaries(t *testing.T) {
 				Outcome:    api.ToolResultOutcomeCompleted,
 			},
 		}
-		loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny)
-		if msgTiny.ToolResult.Outcome != api.ToolResultOutcomeRejected {
-			t.Fatalf("impossible cap expected rejected outcome, got %q", msgTiny.ToolResult.Outcome)
-		}
-		if !slices.Contains(msgTiny.ToolResult.Codes, tooloutput.ToolResultTooLargeCode) {
-			t.Fatalf("impossible cap missing %s code: %v", tooloutput.ToolResultTooLargeCode, msgTiny.ToolResult.Codes)
+		if err := loopTiny.Batch.enforceCommittedToolWireCap(t.Context(), sess, "command", &msgTiny); err == nil || !strings.Contains(err.Error(), tooloutput.ToolResultTooLargeCode) {
+			t.Fatalf("impossible cap expected explicit %s error, got %v", tooloutput.ToolResultTooLargeCode, err)
 		}
 	})
 }

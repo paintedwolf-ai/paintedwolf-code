@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -266,24 +267,25 @@ func (l *toolBatch) fitToolOutputToProjectedWire(
 
 // enforceCommittedToolWireCap verifies a committed tool result still fits
 // within the session's effective wire cap after post-fit handle enrichment.
-// It never byte-cuts structured JSON and never returns silently over-cap: if
-// valid structured fitting cannot fit, it fails closed with an explicit bounded
-// TOOL_RESULT_TOO_LARGE refusal.
-func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message) {
+// It never byte-cuts structured JSON, never drops all structured JSON while
+// reporting completed, and never exits silently over-cap: if valid fitting
+// cannot fit, it emits a bounded TOOL_RESULT_TOO_LARGE refusal (or propagates
+// an explicit delivery error when even the minimal refusal exceeds the cap).
+func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.Session, toolName string, stored *api.Message) error {
 	if l == nil || stored == nil {
-		return
+		return nil
 	}
 	effectiveMaxBytes, _ := l.toolResultLimits(ctx, sess)
 	if tooloutput.IsOverlayPromoteTool(toolName) {
 		effectiveMaxBytes = tooloutput.OverlayToolResultMaxBytes(effectiveMaxBytes)
 	}
 	if effectiveMaxBytes <= 0 {
-		return
+		return nil
 	}
 	for pass := 0; pass < 3; pass++ {
 		actual := toolWireProjectionBytes(*stored)
 		if actual <= effectiveMaxBytes {
-			return
+			return nil
 		}
 		excess := actual - effectiveMaxBytes
 		content := stored.Content
@@ -308,21 +310,24 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 			banner = rest[sep:]
 		}
 		targetBody := len(body) - excess
+		if targetBody <= 0 {
+			break
+		}
 		var trimmedBody string
-		if targetBody > 0 {
-			if tooloutput.IsStructuredToolJSON(body) {
-				// Never byte-cut structured JSON; only accept a valid FitWireJSON result.
-				if fitted, ok := tooloutput.FitWireJSON(body, targetBody); ok {
-					trimmedBody = fitted
-				}
+		if tooloutput.IsStructuredToolJSON(body) {
+			// Never byte-cut or drop all structured JSON while reporting completed.
+			fitted, ok := tooloutput.FitWireJSON(body, targetBody)
+			if !ok || strings.TrimSpace(fitted) == "" {
+				break
+			}
+			trimmedBody = fitted
+		} else {
+			const suffix = runeclamp.TruncatedSuffix
+			base := strings.TrimSuffix(body, suffix)
+			if targetBody <= len(suffix) {
+				trimmedBody = runeclamp.CutBytes(base, targetBody)
 			} else {
-				const suffix = runeclamp.TruncatedSuffix
-				base := strings.TrimSuffix(body, suffix)
-				if targetBody <= len(suffix) {
-					trimmedBody = runeclamp.CutBytes(base, targetBody)
-				} else {
-					trimmedBody = runeclamp.CutBytes(base, targetBody-len(suffix)) + suffix
-				}
+				trimmedBody = runeclamp.CutBytes(base, targetBody-len(suffix)) + suffix
 			}
 		}
 		next := prefix.String() + trimmedBody + banner
@@ -337,26 +342,32 @@ func (l *toolBatch) enforceCommittedToolWireCap(ctx context.Context, sess *api.S
 			stored.ToolResult.Content = next
 		}
 	}
-	// Fail closed: never return silently over-cap. Replace with a bounded
-	// explicit TOOL_RESULT_TOO_LARGE refusal that fits the wire cap.
-	if toolWireProjectionBytes(*stored) > effectiveMaxBytes {
-		refusal := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes)
-		stored.Content = refusal
-		if stored.ToolResult != nil {
-			stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
-			stored.ToolResult.Content = refusal
-			if !strings.Contains(strings.Join(stored.ToolResult.Codes, ","), tooloutput.ToolResultTooLargeCode) {
-				stored.ToolResult.Codes = append(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode)
-			}
-			// Trim oversized feedback/invocation metadata only if refusal itself exceeds cap.
-			if toolWireProjectionBytes(*stored) > effectiveMaxBytes {
-				overhead := toolWireProjectionBytes(*stored) - len(refusal)
-				if effectiveMaxBytes > overhead {
-					bounded := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes-overhead)
-					stored.Content = bounded
-					stored.ToolResult.Content = bounded
-				}
+	if toolWireProjectionBytes(*stored) <= effectiveMaxBytes {
+		return nil
+	}
+	// Fail closed: emit a bounded TOOL_RESULT_TOO_LARGE delivery refusal and
+	// verify its final projected wire bytes fit; otherwise propagate an error.
+	refusal := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes)
+	stored.Content = refusal
+	if stored.ToolResult != nil {
+		stored.ToolResult.Outcome = api.ToolResultOutcomeRejected
+		stored.ToolResult.Content = refusal
+		if !strings.Contains(strings.Join(stored.ToolResult.Codes, ","), tooloutput.ToolResultTooLargeCode) {
+			stored.ToolResult.Codes = append(stored.ToolResult.Codes, tooloutput.ToolResultTooLargeCode)
+		}
+	}
+	if got := toolWireProjectionBytes(*stored); got > effectiveMaxBytes {
+		overhead := got - len(refusal)
+		if effectiveMaxBytes > overhead {
+			bounded := fitCompactTruncationIndicator(tooloutput.ToolResultTooLargeCode, effectiveMaxBytes-overhead)
+			stored.Content = bounded
+			if stored.ToolResult != nil {
+				stored.ToolResult.Content = bounded
 			}
 		}
 	}
+	if finalBytes := toolWireProjectionBytes(*stored); finalBytes > effectiveMaxBytes {
+		return fmt.Errorf("%s: projected wire size %d exceeds effective cap %d", tooloutput.ToolResultTooLargeCode, finalBytes, effectiveMaxBytes)
+	}
+	return nil
 }

@@ -979,20 +979,22 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 45*time.Second)
 	defer cancel()
 
-	// Seed legitimate prior conversation history (~207,000 tokens > 196,608) in SQLite
-	// using 120 normal-sized messages (< ChunkTokenThreshold=1800 each) so background
-	// chunk compaction does not rewrite them between turns.
-	priorChunk := strings.Repeat("alpha beta gamma delta ", 300) // 6,900 bytes (~1,725 tokens)
+	// Seed legitimate prior conversation history (> 196,608 tokens) in SQLite using
+	// 120 distinct equal-length messages (< ChunkTokenThreshold=1800 each) so
+	// background chunk compaction does not rewrite them and any missing/duplicate
+	// row on the wire is caught immediately.
+	priorTail := strings.Repeat("alpha beta gamma delta ", 299) // 6,877 bytes
 	priorMsgs := make([]api.Message, 0, 120)
 	for i := 0; i < 120; i++ {
 		role := api.MessageRoleUser
 		if i%2 == 1 {
 			role = api.MessageRoleAssistant
 		}
+		rowTag := fmt.Sprintf("[row-%03d-anchor-marker]", i+1) // 23 bytes -> total 6,900 bytes
 		priorMsgs = append(priorMsgs, api.Message{
 			ID:      fmt.Sprintf("prior-%03d", i+1),
 			Role:    role,
-			Content: priorChunk,
+			Content: rowTag + priorTail,
 		})
 	}
 	testutil.FailErr(t, "seed prior >196608 history", h.Store.Transcript.AppendMessages(ctx, sess.ID, priorMsgs...))
@@ -1019,9 +1021,13 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	// per-message normalization (120 x 6,899/4 = 206,880 + userPrompt 37/4 = 9 -> 206,889).
 	priorHistoryTokens := 0
 	for _, m := range priorMsgs {
-		priorHistoryTokens += counter.Count(strings.TrimSpace(m.Content))
+		toks, cErr := counter.Count(strings.TrimSpace(m.Content))
+		testutil.FailErr(t, "count seeded history message tokens", cErr)
+		priorHistoryTokens += toks
 	}
-	priorHistoryTokens += counter.Count(strings.TrimSpace(userPrompt))
+	promptToks, cErr := counter.Count(strings.TrimSpace(userPrompt))
+	testutil.FailErr(t, "count user prompt tokens", cErr)
+	priorHistoryTokens += promptToks
 	if priorHistoryTokens <= 196608 {
 		t.Fatalf("scripted priorHistoryTokens=%d must exceed 196608 floor", priorHistoryTokens)
 	}
@@ -1211,16 +1217,59 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)
 	}
 
-	// Verify every intended scripted row (120 seeded prior messages + user prompt)
-	// reached the Anthropic adapter before declaring a full history cache read.
-	var send2Wire struct {
-		Messages []json.RawMessage `json:"messages"`
+	// Verify every intended scripted row (120 distinct seeded prior messages + user
+	// prompt) reached the Anthropic adapter in exact order and role on BOTH sends
+	// before declaring a full history cache read.
+	verifyOrderedSeededWireRows := func(label string, rawBody []byte) {
+		var wire struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		testutil.FailErr(t, "unmarshal "+label+" wire messages", json.Unmarshal(rawBody, &wire))
+		wantCount := len(priorMsgs) + 1
+		if len(wire.Messages) < wantCount {
+			t.Fatalf("%s wire messages = %d, want at least %d", label, len(wire.Messages), wantCount)
+		}
+		extractMsgText := func(raw json.RawMessage) string {
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				return s
+			}
+			var blks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			testutil.FailErr(t, "unmarshal message content blocks", json.Unmarshal(raw, &blks))
+			var sb strings.Builder
+			for _, b := range blks {
+				if b.Type == "text" {
+					sb.WriteString(b.Text)
+				}
+			}
+			return sb.String()
+		}
+		for i, want := range priorMsgs {
+			got := wire.Messages[i]
+			if got.Role != string(want.Role) {
+				t.Fatalf("%s msg[%d] role = %q, want %q", label, i, got.Role, want.Role)
+			}
+			gotText := extractMsgText(got.Content)
+			wantText := strings.TrimSpace(want.Content)
+			if gotText != wantText {
+				t.Fatalf("%s msg[%d] text mismatch (len got=%d want=%d, prefix got=%q want=%q)",
+					label, i, len(gotText), len(wantText), gotText[:min(40, len(gotText))], wantText[:min(40, len(wantText))])
+			}
+		}
+		promptMsg := wire.Messages[len(priorMsgs)]
+		if promptMsg.Role != string(api.MessageRoleUser) || extractMsgText(promptMsg.Content) != userPrompt {
+			t.Fatalf("%s prompt msg[%d] = (role=%q text=%q), want (user, %q)",
+				label, len(priorMsgs), promptMsg.Role, extractMsgText(promptMsg.Content), userPrompt)
+		}
 	}
-	testutil.FailErr(t, "unmarshal send 2 wire messages", json.Unmarshal(send2.RawBody, &send2Wire))
-	if len(send2Wire.Messages) < len(priorMsgs)+1 {
-		t.Fatalf("send 2 wire messages = %d, expected at least %d (all seeded rows + user prompt)",
-			len(send2Wire.Messages), len(priorMsgs)+1)
-	}
+	verifyOrderedSeededWireRows("send1", send1.RawBody)
+	verifyOrderedSeededWireRows("send2", send2.RawBody)
 
 	// Prove standing and history tier hits on send 2 strictly from matched "read"
 	// intervals in simRes.Intervals against the exact independently derived end of
