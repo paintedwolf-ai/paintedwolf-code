@@ -526,32 +526,94 @@ tools:
 }
 
 func runCT02WorkerIsolation(t *testing.T) {
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "load stock profiles", err)
-	byID := map[string]sandbox.ToolProfile{}
-	for _, p := range profiles {
-		byID[p.ID] = p
+	var calls atomic.Int32
+	scripted := llmtest.NewKickDrivenMock(llmtest.KickDrivenConfig{
+		Fallback: func(_ context.Context, _ llmtest.Snapshot) modelcall.Completion {
+			switch calls.Add(1) {
+			case 1:
+				return modelcall.Completion{
+					ToolCalls: []wire.ToolCall{{
+						ID:   "ct02-worker-retired",
+						Name: "code_rewrite",
+						Args: map[string]any{"path": "a.go", "pattern": "1", "rewrite": "2"},
+					}},
+				}
+			case 2:
+				return modelcall.Completion{
+					ToolCalls: []wire.ToolCall{{
+						ID:   "ct02-worker-coord-only",
+						Name: "task",
+						Args: map[string]any{"agent_type": "implementer", "prompt": "nested"},
+					}},
+				}
+			case 3:
+				return modelcall.Completion{
+					ToolCalls: []wire.ToolCall{{
+						ID:   "ct02-worker-allowed",
+						Name: "command",
+						Args: map[string]any{"command": "printf 'worker-ok\\n'"},
+					}},
+				}
+			default:
+				return modelcall.Completion{Content: "Worker isolation probe complete."}
+			}
+		},
+	})
+	rec := llmtest.NewRecordingClient(scripted)
+	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+	h.Start(t)
+
+	dir := t.TempDir()
+	WriteTestProjectApprovalsAllowWrite(t, dir)
+	parent, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create parent session", err)
+
+	child, err := h.Sessions.Manager.Workers.SpawnChild(t.Context(), parent.ID, wire.SpawnChildRequest{
+		AgentType: "implementer",
+		Prompt:    "worker isolation probe",
+	})
+	testutil.FailErr(t, "spawn implementer worker", err)
+	_, err = h.DB.ExecContext(t.Context(),
+		`INSERT INTO worker_jobs (id, project_id, workspace_path, parent_session_id, child_session_id, agent_type, prompt, brief, execution_target, status, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, 'worker isolation probe', 'worker isolation probe', 'local', 'running', ?)`,
+		"ct02-worker-iso-job", parent.ProjectID, dir, parent.ID, child.ID, "implementer", time.Now().UTC().Format(time.RFC3339),
+	)
+	testutil.FailErr(t, "insert worker_jobs row", err)
+
+	ct02PromptAndWait(t, h, child.ID, "run worker isolation probe")
+	reqs := conversationRequests(rec)
+	if len(reqs) < 4 {
+		t.Fatalf("expected >= 4 worker requests, got %d", len(reqs))
 	}
-	for _, workerID := range []string{"explore_readonly", "implement", "worker_readonly"} {
-		prof, ok := byID[workerID]
-		if !ok {
-			t.Fatalf("missing stock profile %q", workerID)
-		}
-		if _, hasCodeRewrite := prof.Tools["code_rewrite"]; hasCodeRewrite {
-			t.Fatalf("worker profile %q still allows retired code_rewrite", workerID)
-		}
-		if _, hasTask := prof.Tools["task"]; hasTask {
-			t.Fatalf("worker profile %q unexpectedly allows coordinator tool task", workerID)
-		}
-		if _, hasInstruct := prof.Tools["instruct_worker"]; hasInstruct {
-			t.Fatalf("worker profile %q unexpectedly allows coordinator tool instruct_worker", workerID)
+	offered := ct02OfferedNames(reqs[0])
+	if !slices.Contains(offered, "command") {
+		t.Fatalf("worker offer missing positive control command: %v", offered)
+	}
+	for _, forbidden := range []string{"code_rewrite", "task", "instruct_worker"} {
+		if slices.Contains(offered, forbidden) {
+			t.Fatalf("worker offer unexpectedly exposed %q: %v", forbidden, offered)
 		}
 	}
+	retOutcome, retCode, retBody := ct02FindToolResult(t, h, child.ID, reqs, "ct02-worker-retired")
+	if retOutcome != string(wire.ToolResultOutcomeRejected) || retCode != "TOOL_NOT_OFFERED" {
+		t.Fatalf("worker forced code_rewrite got outcome=%q code=%q body=%q, want rejected/TOOL_NOT_OFFERED", retOutcome, retCode, retBody)
+	}
+	coordOutcome, coordCode, coordBody := ct02FindToolResult(t, h, child.ID, reqs, "ct02-worker-coord-only")
+	if coordOutcome != string(wire.ToolResultOutcomeRejected) || coordCode != "TOOL_NOT_OFFERED" {
+		t.Fatalf("worker forced task got outcome=%q code=%q body=%q, want rejected/TOOL_NOT_OFFERED", coordOutcome, coordCode, coordBody)
+	}
+	okOutcome, okCode, okBody := ct02FindToolResult(t, h, child.ID, reqs, "ct02-worker-allowed")
+	if okOutcome != string(wire.ToolResultOutcomeCompleted) {
+		t.Fatalf("worker allowed command got outcome=%q code=%q body=%q, want completed", okOutcome, okCode, okBody)
+	}
+	t.Logf("worker_isolation: offered=%d retired=%s/%s coord_only=%s/%s allowed=%s",
+		len(offered), retOutcome, retCode, coordOutcome, coordCode, okOutcome)
 }
 
 func runCT02A3SurfacesAndHandles(t *testing.T) {
 	t.Run("coordinator_phases_and_ask_exclude_resource_controls", runCT02A3PhasesAndAsk)
 	t.Run("retained_job_and_pty_handles_promote_controls", runCT02A3RetainedJobAndPTY)
+	t.Run("restored_session_omits_stale_resource_controls", runCT02A3RestoredSession)
 	t.Run("deferred_request_tools_loads_active_not_resource_exclusive", runCT02A3DeferredRequestTools)
 }
 
@@ -795,6 +857,85 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 			}
 		}
 	})
+}
+
+func runCT02A3RestoredSession(t *testing.T) {
+	storeDir := t.TempDir()
+	projectDir := t.TempDir()
+	WriteTestProjectApprovalsAllowWrite(t, projectDir)
+	binary, err := os.Executable()
+	testutil.FailErr(t, "locate portable test fixture binary", err)
+
+	var sessionID string
+	t.Run("first_boot_promotes_retained_handle", func(t *testing.T) {
+		rec1 := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: "before restart", FollowUpText: "before restart ok"}},
+		}))
+		h1 := BuildForTestAt(t, storeDir, WithLLMClient(rec1), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h1.Start(t)
+		sess, createErr := h1.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, projectDir)
+		testutil.FailErr(t, "create session", createErr)
+		sessionID = sess.ID
+
+		bg := h1.Sessions.Manager.Processes.Background
+		handle, startErr := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+			SessionID: sess.ID,
+			ProjectID: sess.ProjectID,
+			Request: hostcmd.Request{
+				ProjectDir: projectDir,
+				Launch:     lycexec.HostLaunch("ct02 restart job"),
+				Stages:     []lycexec.Stage{{Name: binary, Args: []string{"-test.run=^$"}}},
+			},
+			Runner: hostcmd.NewRunner(),
+			Mode:   bgprocess.JobModeBackground,
+		})
+		testutil.FailErr(t, "start job before restart", startErr)
+		testutil.WaitFor(t, "job settles into retained handle", func() bool {
+			known, running := bg.State(sess.ID, handle)
+			return known && !running && len(bg.ActiveJobs(sess.ID)) == 0 && bg.HasPipelineHandles(sess.ID)
+		})
+		ct02PromptAndWait(t, h1, sess.ID, "before restart")
+		reqs1 := conversationRequests(rec1)
+		if len(reqs1) == 0 {
+			t.Fatal("expected request before restart")
+		}
+		beforeOffered := ct02OfferedNames(reqs1[len(reqs1)-1])
+		if !slices.Contains(beforeOffered, "command_output") || !slices.Contains(beforeOffered, "command_stop") {
+			t.Fatalf("expected retained handle to promote command_output/command_stop before restart: %v", beforeOffered)
+		}
+	})
+
+	rec2 := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+		Responses: []llm.MockResponseEntry{{Pattern: "after restart", FollowUpText: "after restart ok"}},
+	}))
+	h2 := BuildForTestAt(t, storeDir, WithLLMClient(rec2), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+	h2.Start(t)
+	reopened, err := h2.Store.Sessions.Get(t.Context(), sessionID)
+	testutil.FailErr(t, "reopen persisted session", err)
+	if reopened.ID != sessionID {
+		t.Fatalf("reopened session %q, want %q", reopened.ID, sessionID)
+	}
+	ct02PromptAndWait(t, h2, sessionID, "after restart")
+	reqs2 := conversationRequests(rec2)
+	if len(reqs2) == 0 {
+		t.Fatal("expected request after restart")
+	}
+	afterOffered := ct02OfferedNames(reqs2[len(reqs2)-1])
+	for _, want := range []string{"command", "terminal_open", "wait"} {
+		if !slices.Contains(afterOffered, want) {
+			t.Fatalf("restored session missing launcher %q: %v", want, afterOffered)
+		}
+	}
+	for _, stale := range []string{
+		"command_output", "command_stop",
+		"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close",
+		"held_result", "held_stop",
+	} {
+		if slices.Contains(afterOffered, stale) {
+			t.Fatalf("restored session unexpectedly offered stale handle-gated tool %q: %v", stale, afterOffered)
+		}
+	}
+	t.Logf("restored_session: session=%s offered=%d launchers_ok=true stale_controls_absent=true", sessionID, len(afterOffered))
 }
 
 func runCT02A3DeferredRequestTools(t *testing.T) {
