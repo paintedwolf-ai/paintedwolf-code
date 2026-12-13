@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -36,16 +35,7 @@ type Service struct {
 	// Lifecycle publishes occupied utility calls onto the session llm topic.
 	Lifecycle          CallLifecycle
 	Preparation        ConversationPreparation
-	utilityCallsPolicy atomic.Uint32
-}
-
-// SetUtilityCallsPolicy configures this host's utility-call dispatch policy and
-// returns the previous value without mutating process-global state.
-func (s *Service) SetUtilityCallsPolicy(policy UtilityCallsPolicy) UtilityCallsPolicy {
-	if s == nil {
-		return UtilityCallsDefault
-	}
-	return UtilityCallsPolicy(s.utilityCallsPolicy.Swap(uint32(policy)))
+	utilityCallsPolicy UtilityCallsPolicy
 }
 
 // UtilityCallsEnabled reports whether background utility calls may dispatch to
@@ -54,7 +44,7 @@ func (s *Service) UtilityCallsEnabled() bool {
 	if s == nil {
 		return ProviderUtilityCallsEnabled()
 	}
-	return UtilityCallsPolicy(s.utilityCallsPolicy.Load()).Enabled()
+	return s.utilityCallsPolicy.Enabled()
 }
 
 type PolicyValidationError struct{ Err error }

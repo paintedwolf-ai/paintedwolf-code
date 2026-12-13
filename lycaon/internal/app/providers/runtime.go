@@ -52,12 +52,9 @@ func (b *Runtime) Build(ctx context.Context, options Options, database *db.Store
 		b.Client = llm.WrapLLMClientIfDebug(b.Client, "mock")
 	}
 
-	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime)
+	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime, options.UtilityCalls)
 	if err != nil {
 		return fmt.Errorf("llm service: %w", err)
-	}
-	if options.UtilityCalls != llm.UtilityCallsDefault {
-		b.Service.SetUtilityCallsPolicy(options.UtilityCalls)
 	}
 	service := b.Service
 	resources.Track("llm-service", 45, service.Close)
