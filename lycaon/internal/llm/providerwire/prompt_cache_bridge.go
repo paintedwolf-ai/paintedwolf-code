@@ -172,7 +172,7 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 	if req.ControlCapture != nil {
 		credGen = req.ControlCapture.CredentialGeneration()
 	}
-	raw, _ := json.Marshal([10]string{
+	raw, err := json.Marshal([10]string{
 		sess,
 		strings.TrimSpace(req.Debug.ParentSessionID),
 		scope.AgentID,
@@ -184,6 +184,9 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 		namespace,
 		credGen,
 	})
+	if err != nil {
+		return ""
+	}
 	return string(raw)
 }
 
@@ -268,7 +271,10 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if histIdx < 0 {
 		return
 	}
-	curDigest := projectedRequestPrefixDigest(req, policy, histIdx)
+	curDigest, ok := projectedRequestPrefixDigest(req, policy, histIdx)
+	if !ok {
+		return
+	}
 	prior, hasPrior := globalPriorBoundaryStore.lookup(key, priorBoundaryNow())
 	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, emittedHistoryMarkers, policy, usage, prior, hasPrior, curDigest)
 	if !ok {
@@ -320,7 +326,7 @@ func (s *priorBoundaryStore) lookup(key string, now time.Time) (PriorBoundaryRec
 	return rec, true
 }
 
-func projectedPrefixDigest(prefix []api.Message) [sha256.Size]byte {
+func projectedPrefixDigest(prefix []api.Message) ([sha256.Size]byte, bool) {
 	type row struct {
 		ID        string
 		Role      api.MessageRole
@@ -342,13 +348,20 @@ func projectedPrefixDigest(prefix []api.Message) [sha256.Size]byte {
 			Reasoning: m.ModelReasoning,
 		}
 	}
-	raw, _ := json.Marshal(rows)
-	return sha256.Sum256(raw)
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(raw), true
 }
 
-func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, endIdx int) [sha256.Size]byte {
+func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, endIdx int) ([sha256.Size]byte, bool) {
 	if endIdx < 0 || endIdx >= len(req.Messages) {
-		return [sha256.Size]byte{}
+		return [sha256.Size]byte{}, false
+	}
+	msgsDigest, ok := projectedPrefixDigest(req.Messages[:endIdx+1])
+	if !ok {
+		return [sha256.Size]byte{}, false
 	}
 	type toolSchema struct {
 		Name, Description string
@@ -367,7 +380,7 @@ func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy provid
 		Recovery       bool
 		Format         *modelcall.ResponseFormat
 	}{
-		MessagesDigest: projectedPrefixDigest(req.Messages[:endIdx+1]),
+		MessagesDigest: msgsDigest,
 		Tools:          tools,
 		Policy:         policy.ForModel(req.Model),
 		Think:          req.Think,
@@ -375,8 +388,11 @@ func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy provid
 		Recovery:       req.ReasoningRecovery,
 		Format:         req.ResponseFormat,
 	}
-	raw, _ := json.Marshal(payload)
-	return sha256.Sum256(raw)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return [sha256.Size]byte{}, false
+	}
+	return sha256.Sum256(raw), true
 }
 
 // ProjectedWirePosition describes one adapter-projected wire content block in
@@ -460,12 +476,14 @@ func prioritizeStandingAndHistory(bps []PromptCacheBreakpoint, maxSlots int) []P
 	}
 	var standing, currentHistory *PromptCacheBreakpoint
 	for i := range bps {
-		if bps[i].Tier == api.PromptCacheTierStanding {
+		switch bps[i].Tier {
+		case api.PromptCacheTierStanding:
 			bp := bps[i]
 			standing = &bp
-		} else if bps[i].Tier == api.PromptCacheTierHistory {
+		case api.PromptCacheTierHistory:
 			bp := bps[i]
 			currentHistory = &bp
+		default:
 		}
 	}
 	var kept []PromptCacheBreakpoint
@@ -542,17 +560,16 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		res.Constraint = BridgePriorNotSurviving
 		return res
 	}
-	if in.PriorPrefixDigest != ([sha256.Size]byte{}) {
-		var curDigest [sha256.Size]byte
-		if in.Request != nil {
-			curDigest = projectedRequestPrefixDigest(*in.Request, in.Policy, priorIdx)
-		} else {
-			curDigest = projectedPrefixDigest(in.Messages[:priorIdx+1])
-		}
-		if curDigest != in.PriorPrefixDigest {
-			res.Constraint = BridgePriorNotSurviving
-			return res
-		}
+	var curDigest [sha256.Size]byte
+	var digestOK bool
+	if in.Request != nil {
+		curDigest, digestOK = projectedRequestPrefixDigest(*in.Request, in.Policy, priorIdx)
+	} else {
+		curDigest, digestOK = projectedPrefixDigest(in.Messages[:priorIdx+1])
+	}
+	if !digestOK || (in.PriorPrefixDigest != ([sha256.Size]byte{}) && curDigest != in.PriorPrefixDigest) {
+		res.Constraint = BridgePriorNotSurviving
+		return res
 	}
 	if priorIdx == curHistIdx {
 		res.Constraint = BridgeCoincidentBoundary
