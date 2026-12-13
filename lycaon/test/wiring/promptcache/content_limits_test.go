@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/zstdcodec"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -163,11 +164,10 @@ func (c *pc10AnthropicLoopbackClient) Stream(ctx context.Context, req modelcall.
 	}
 	ch := make(chan modelcall.StreamChunk, 1)
 	ch <- modelcall.StreamChunk{
-		Content:    comp.Content,
-		ToolCalls:  comp.ToolCalls,
-		Usage:      comp.Usage,
-		Done:       true,
-		StopReason: comp.StopReason,
+		Content:   comp.Content,
+		ToolCalls: comp.ToolCalls,
+		Usage:     comp.Usage,
+		Done:      true,
 	}
 	close(ch)
 	return ch, nil
@@ -385,7 +385,7 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	testutil.FailErr(t, "load oar schemas", err)
 	rules, err := loader.LoadEffectivePolicy()
 	testutil.FailErr(t, "load effective oar policy", err)
-	pipeline := oar.NewGuardPipeline(rules)
+	pipeline := oar.NewGuardPipeline(rules, loader, oar.NewCounterStore())
 
 	exactRunes := strings.Repeat("🐺", 16384)
 	if len(exactRunes) != 65536 || utf8.RuneCountInString(exactRunes) != 16384 {
@@ -682,7 +682,7 @@ func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {
 				ArtifactIDs: []string{"art-1", "art-2"}, // 2 * 1600 = 3200 media tokens
 			},
 		},
-		Tools: []api.ToolMeta{{
+		Tools: []tools.ToolMeta{{
 			Name:        "read",
 			Description: "read a file",
 			ArgsSchema:  map[string]any{"type": "object"},
