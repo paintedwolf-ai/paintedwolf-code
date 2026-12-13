@@ -577,7 +577,10 @@ func TestCacheRefreshHeadroomGuardConcurrencyAndFailClosed(t *testing.T) {
 	rootSum, err := tracker.Summary(t.Context(), wire.CostScopeSession, rootSess.ID, "")
 	testutil.FailErr(t, "root spend summary after refresh settlement", err)
 	if rootSum.EstimatedNanoUsd != settledCost || rootSum.Workers.TaskCount != 0 ||
-		rootSum.Coordinator.EstimatedNanoUsd+rootSum.Workers.EstimatedNanoUsd+rootSum.Summarizer.EstimatedNanoUsd != rootSum.EstimatedNanoUsd {
+		rootSum.Summarizer.EstimatedNanoUsd != 0 ||
+		rootSum.CacheRefresh == nil || rootSum.CacheRefresh.EstimatedNanoUsd != settledCost ||
+		rootSum.Coordinator.EstimatedNanoUsd+rootSum.Workers.EstimatedNanoUsd+
+			rootSum.Summarizer.EstimatedNanoUsd+rootSum.CacheRefresh.EstimatedNanoUsd != rootSum.EstimatedNanoUsd {
 		t.Fatalf("unexpected root summary after child refresh settlement: %+v", rootSum)
 	}
 	// Smaller reservation ($0.40) fits ($0.50 + $0.40 <= $1.00).
