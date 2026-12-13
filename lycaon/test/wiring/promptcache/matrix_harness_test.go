@@ -411,7 +411,10 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 
 	t.Run("fail-closed transport guard blocks external non-loopback endpoints", func(t *testing.T) {
 		client := &http.Client{Transport: &logicalTagTransport{base: http.DefaultTransport, logicalID: "ext-1", producer: modelcall.ProducerCoordinator, stepIndex: 1}}
-		_, err := client.Post("https://api.anthropic.com/v1/messages", "application/json", strings.NewReader(`{}`))
+		resp, err := client.Post("https://api.anthropic.com/v1/messages", "application/json", strings.NewReader(`{}`))
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		if err == nil || !strings.Contains(err.Error(), "fail-closed isolation") {
 			t.Fatalf("expected external endpoint refusal before dial, got %v", err)
 		}

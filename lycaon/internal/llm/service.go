@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	providercredentials "github.com/lycaon/lycaon/internal/llm/credentials"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -33,8 +34,27 @@ type Service struct {
 	// Refusals records pairs a host declined to serve.
 	Refusals *providerretry.ModelRefusalGate
 	// Lifecycle publishes occupied utility calls onto the session llm topic.
-	Lifecycle   CallLifecycle
-	Preparation ConversationPreparation
+	Lifecycle          CallLifecycle
+	Preparation        ConversationPreparation
+	utilityCallsPolicy atomic.Uint32
+}
+
+// SetUtilityCallsPolicy configures this host's utility-call dispatch policy and
+// returns the previous value without mutating process-global state.
+func (s *Service) SetUtilityCallsPolicy(policy UtilityCallsPolicy) UtilityCallsPolicy {
+	if s == nil {
+		return UtilityCallsDefault
+	}
+	return UtilityCallsPolicy(s.utilityCallsPolicy.Swap(uint32(policy)))
+}
+
+// UtilityCallsEnabled reports whether background utility calls may dispatch to
+// configured providers on this host.
+func (s *Service) UtilityCallsEnabled() bool {
+	if s == nil {
+		return ProviderUtilityCallsEnabled()
+	}
+	return UtilityCallsPolicy(s.utilityCallsPolicy.Load()).Enabled()
 }
 
 type PolicyValidationError struct{ Err error }
