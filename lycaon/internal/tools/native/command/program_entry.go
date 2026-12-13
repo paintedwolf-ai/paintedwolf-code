@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -89,7 +90,7 @@ type ProgramRuntime struct {
 	mu                 sync.Mutex
 	outputs            map[string]*invocation.ProgramOutputRetention
 	resources          map[string]*sessionOutputResources
-	verifiedCmdOutputs map[string]map[string]verifiedCmdOutputStat
+	verifiedCmdOutputs *scratch.BoundedStatCache
 	cmdVerifyHashes    atomic.Int64
 	cmdVerifyRepairs   atomic.Int64
 }

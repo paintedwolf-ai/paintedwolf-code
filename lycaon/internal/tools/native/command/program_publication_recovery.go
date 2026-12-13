@@ -126,46 +126,32 @@ func (r *ProgramRuntime) CommandOutputRepairStats() (hashes, repairs int64) {
 	return r.cmdVerifyHashes.Load(), r.cmdVerifyRepairs.Load()
 }
 
-type verifiedCmdOutputStat struct {
-	key    cmdOutputStatKey
-	blobID string
-}
-
-func (r *ProgramRuntime) matchesCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) bool {
-	if blobID == "" {
-		return false
-	}
-	key, ok := cmdOutputStatKeyFromInfo(info)
-	if !ok {
-		return false
+// ForgetCommandOutputCache retires cached stat entries for sessionID on session disposal.
+func (r *ProgramRuntime) ForgetCommandOutputCache(sessionID string) {
+	if r == nil {
+		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	sess := r.verifiedCmdOutputs[sessionID]
-	if sess == nil {
-		return false
-	}
-	cached, exists := sess[rel]
-	return exists && cached.blobID == blobID && cached.key == key
+	cache := r.verifiedCmdOutputs
+	r.mu.Unlock()
+	cache.ForgetSession(sessionID)
 }
 
-func (r *ProgramRuntime) recordCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) {
-	if blobID == "" {
-		return
-	}
-	key, ok := cmdOutputStatKeyFromInfo(info)
-	if !ok {
-		return
-	}
+func (r *ProgramRuntime) cmdOutputCache() *scratch.BoundedStatCache {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.verifiedCmdOutputs == nil {
-		r.verifiedCmdOutputs = make(map[string]map[string]verifiedCmdOutputStat)
+		r.verifiedCmdOutputs = scratch.NewBoundedStatCache()
 	}
-	if r.verifiedCmdOutputs[sessionID] == nil {
-		r.verifiedCmdOutputs[sessionID] = make(map[string]verifiedCmdOutputStat)
-	}
-	r.verifiedCmdOutputs[sessionID][rel] = verifiedCmdOutputStat{key: key, blobID: blobID}
+	return r.verifiedCmdOutputs
+}
+
+func (r *ProgramRuntime) matchesCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) bool {
+	return r.cmdOutputCache().Matches(sessionID, rel, blobID, info)
+}
+
+func (r *ProgramRuntime) recordCachedCmdOutput(sessionID, rel, blobID string, info os.FileInfo) {
+	r.cmdOutputCache().Record(sessionID, rel, blobID, info)
 }
 
 func (r *ProgramRuntime) verifyAndRepairCommandFile(ctx context.Context, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile, alwaysVerifyDigest bool) error {

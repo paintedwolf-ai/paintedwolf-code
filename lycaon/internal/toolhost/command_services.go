@@ -383,6 +383,7 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 // admission and draining its registered jobs.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
 	if programs := r.programs(); programs != nil {
+		programs.ForgetCommandOutputCache(sessionID)
 		return programs.Supervisor.DisposeSession(ctx, sessionID)
 	}
 	return nil

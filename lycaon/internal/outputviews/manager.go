@@ -99,18 +99,12 @@ type Manager struct {
 	lockMu sync.Mutex
 	locks  map[string]*refLock
 
-	cacheMu  sync.RWMutex
-	verified map[string]map[string]verifiedViewStat
+	verified *scratch.BoundedStatCache
 }
 
 type refLock struct {
 	mu    sync.Mutex
 	users int
-}
-
-type verifiedViewStat struct {
-	key    fileStatKey
-	sha256 string
 }
 
 // New creates an output view lifecycle manager backed by database and dataDir.
@@ -120,7 +114,7 @@ func New(database db.Handle, dataDir string, opts ...Option) *Manager {
 		dataDir:         strings.TrimSpace(dataDir),
 		maxSessionBytes: DefaultMaxSessionOutputBytes,
 		locks:           make(map[string]*refLock),
-		verified:        make(map[string]map[string]verifiedViewStat),
+		verified:        scratch.NewBoundedStatCache(),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -374,9 +368,7 @@ func (m *Manager) ForgetSession(sessionID string) {
 	if m == nil {
 		return
 	}
-	m.cacheMu.Lock()
-	delete(m.verified, sessionID)
-	m.cacheMu.Unlock()
+	m.verified.ForgetSession(sessionID)
 }
 
 func (m *Manager) listPendingBatch(ctx context.Context, after string, limit int) ([]View, error) {

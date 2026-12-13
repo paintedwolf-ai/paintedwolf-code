@@ -253,18 +253,24 @@ func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
 		t.Fatalf("repeated clean launches rehashed/rewrote: hashes %d->%d repairs=%d", hashes1, hashes2, repairs2)
 	}
 
-	// Same-length tamper on stdout triggers verified repair and restores exact bytes.
+	// Same-length in-place tamper preserving original mtime and 0444 mode
+	// still invalidates ctime on the warm runtime and triggers verified repair.
 	wantStdout := "alpha-stdout\n"
+	origInfo, err := os.Lstat(stdoutAbs)
+	testutil.FailErr(t, "lstat stdout before tamper", err)
 	testutil.FailErr(t, "chmod stdout", os.Chmod(stdoutAbs, 0o600))
-	testutil.FailErr(t, "same-length tamper stdout", os.WriteFile(stdoutAbs, []byte(strings.Repeat("X", len(wantStdout))), 0o444))
+	testutil.FailErr(t, "same-length tamper stdout", os.WriteFile(stdoutAbs, []byte(strings.Repeat("X", len(wantStdout))), 0o600))
+	testutil.FailErr(t, "restore original mtime", os.Chtimes(stdoutAbs, origInfo.ModTime(), origInfo.ModTime()))
+	testutil.FailErr(t, "restore readonly mode", os.Chmod(stdoutAbs, 0o444))
 	testutil.FailErr(t, "repair tampered stdout", f.Runtime.EnsureCommandOutputViews(t.Context(), f.Session, f.OutputDir))
 	_, repairs3 := f.Runtime.CommandOutputRepairStats()
 	if repairs3 != 1 {
-		t.Fatalf("expected exactly 1 repair after same-length tamper, got %d", repairs3)
+		t.Fatalf("expected exactly 1 repair after mtime-preserving same-length tamper, got %d", repairs3)
 	}
 	gotStdout, err := os.ReadFile(stdoutAbs)
 	testutil.FailErr(t, "read repaired stdout", err)
 	if string(gotStdout) != wantStdout {
 		t.Fatalf("repaired stdout = %q want %q", string(gotStdout), wantStdout)
 	}
+	f.Runtime.ForgetCommandOutputCache(f.Session)
 }

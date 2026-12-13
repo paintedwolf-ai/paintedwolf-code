@@ -269,39 +269,15 @@ func (m *Manager) matchesCachedStat(sessionID string, view View, outputDir strin
 }
 
 func (m *Manager) matchesCachedInfo(sessionID, relPath, sha string, info os.FileInfo) bool {
-	key, ok := statKeyFromInfo(info)
-	if !ok {
-		return false
-	}
-	m.cacheMu.RLock()
-	defer m.cacheMu.RUnlock()
-	sessCache := m.verified[sessionID]
-	if sessCache == nil {
-		return false
-	}
-	cached, exists := sessCache[relPath]
-	return exists && cached.sha256 == sha && cached.key == key
+	return m.verified.Matches(sessionID, relPath, sha, info)
 }
 
 func (m *Manager) recordCachedStat(sessionID, relPath, sha string, info os.FileInfo) {
-	key, ok := statKeyFromInfo(info)
-	if !ok {
-		return
-	}
-	m.cacheMu.Lock()
-	defer m.cacheMu.Unlock()
-	if m.verified[sessionID] == nil {
-		m.verified[sessionID] = make(map[string]verifiedViewStat)
-	}
-	m.verified[sessionID][relPath] = verifiedViewStat{key: key, sha256: sha}
+	m.verified.Record(sessionID, relPath, sha, info)
 }
 
 func (m *Manager) deleteCachedStat(sessionID, relPath string) {
-	m.cacheMu.Lock()
-	defer m.cacheMu.Unlock()
-	if sessCache := m.verified[sessionID]; sessCache != nil {
-		delete(sessCache, relPath)
-	}
+	m.verified.Delete(sessionID, relPath)
 }
 
 func (m *Manager) lockView(sessionID, relPath string) func() {
