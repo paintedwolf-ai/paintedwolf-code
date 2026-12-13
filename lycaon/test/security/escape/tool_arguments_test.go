@@ -360,10 +360,15 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			},
 			runOK: func(scopeName, dir, _ string) error {
 				target := "."
-				if scopeName != "in_project" {
+				tctx := f.tctx
+				if scopeName == "granted_external" {
+					target = dir
+					tctx.Source.Roots = append(append([]projectroot.RootRef(nil), f.tctx.Source.Roots...),
+						projectroot.RootRef{ID: "r-ext", Label: "granted", Path: dir, External: true})
+				} else if scopeName != "in_project" {
 					target = dir
 				}
-				recs, total, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, f.tctx, target, "seed.txt", "t2-find-ok", 20)
+				recs, total, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, tctx, target, "seed.txt", "t2-find-ok", 20)
 				if err != nil {
 					return err
 				}
@@ -385,10 +390,15 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			},
 			runOK: func(scopeName, dir, _ string) error {
 				target := "."
-				if scopeName != "in_project" {
+				tctx := f.tctx
+				if scopeName == "granted_external" {
+					target = dir
+					tctx.Source.Roots = append(append([]projectroot.RootRef(nil), f.tctx.Source.Roots...),
+						projectroot.RootRef{ID: "r-ext", Label: "granted", Path: dir, External: true})
+				} else if scopeName != "in_project" {
 					target = dir
 				}
-				_, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, f.tctx, target, "needle", "t2-grep-ok", 20)
+				_, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "t2-grep-ok", 20)
 				if err != nil {
 					return err
 				}
