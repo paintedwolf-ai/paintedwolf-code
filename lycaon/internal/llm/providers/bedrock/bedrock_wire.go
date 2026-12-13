@@ -13,6 +13,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Prepare projects a completion onto the Bedrock Converse input.
+func (p *Provider) Prepare(req modelcall.CompletionRequest) *bedrockruntime.ConverseInput {
+	return p.buildConverseInput(req, p.ResolveModel(req))
+}
+
 // ProjectMessages projects host messages onto Converse. Only the preamble
 // becomes standing system content; later system rows are user text so host
 // state stays in conversation order. Each checkpoint follows the last block
