@@ -910,6 +910,7 @@ func ParseIndependentTariffRates(uncached, write5m, write1h, cacheRead, output s
 // IndependentReferenceChargeNanoUSD computes exact expected USD charge in
 // nanoUSD (1e9 per USD, rounded half-up) directly from disjoint billing bins,
 // output tokens, and published per-1K tariff rates without reusing internal/cost.
+// Fails closed on unknown write TTLs, nil rates for any used bin, and int64 overflow.
 func IndependentReferenceChargeNanoUSD(bins promptcachesim.BillingBins, outputTokens int, tariff IndependentTariffRates) (int64, error) {
 	if err := bins.VerifyConservation(); err != nil {
 		return 0, err
@@ -917,29 +918,55 @@ func IndependentReferenceChargeNanoUSD(bins promptcachesim.BillingBins, outputTo
 	if outputTokens < 0 {
 		return 0, fmt.Errorf("negative output tokens: %d", outputTokens)
 	}
+	for ttl, count := range bins.WriteByTTL {
+		if count <= 0 {
+			continue
+		}
+		if ttl != 5*time.Minute && ttl != time.Hour {
+			return 0, fmt.Errorf("unknown cache write TTL %s (%d tokens)", ttl, count)
+		}
+	}
 	// Sum token * per1KRate across all disjoint charge buckets (including
-	// zero-output cache refreshes where outputTokens == 0).
+	// zero-output cache refreshes where outputTokens == 0). Explicit zero
+	// rates (*big.Rat == 0) are allowed; nil rates on used bins fail closed.
 	sumPer1K := new(big.Rat)
-	addTerm := func(tokens int, rate *big.Rat) {
-		if tokens == 0 || rate == nil {
-			return
+	addTerm := func(label string, tokens int, rate *big.Rat) error {
+		if tokens == 0 {
+			return nil
+		}
+		if rate == nil {
+			return fmt.Errorf("missing/nil tariff rate for used %s bin (%d tokens)", label, tokens)
+		}
+		if rate.Sign() < 0 {
+			return fmt.Errorf("negative tariff rate for %s bin: %s", label, rate.RatString())
 		}
 		sumPer1K.Add(sumPer1K, new(big.Rat).Mul(big.NewRat(int64(tokens), 1), rate))
+		return nil
 	}
-	addTerm(bins.Uncached, tariff.UncachedInputPer1K)
-	addTerm(bins.WriteByTTL[5*time.Minute], tariff.Write5mPer1K)
-	addTerm(bins.WriteByTTL[time.Hour], tariff.Write1hPer1K)
-	addTerm(bins.Read, tariff.CacheReadPer1K)
-	addTerm(outputTokens, tariff.OutputPer1K)
+	if err := addTerm("uncached", bins.Uncached, tariff.UncachedInputPer1K); err != nil {
+		return 0, err
+	}
+	if err := addTerm("write_5m", bins.WriteByTTL[5*time.Minute], tariff.Write5mPer1K); err != nil {
+		return 0, err
+	}
+	if err := addTerm("write_1h", bins.WriteByTTL[time.Hour], tariff.Write1hPer1K); err != nil {
+		return 0, err
+	}
+	if err := addTerm("cache_read", bins.Read, tariff.CacheReadPer1K); err != nil {
+		return 0, err
+	}
+	if err := addTerm("output", outputTokens, tariff.OutputPer1K); err != nil {
+		return 0, err
+	}
 
 	// Convert (USD * 1000) to nanoUSD: multiply by 1_000_000 (since 1e9 / 1e3 = 1e6).
 	nanoRat := new(big.Rat).Mul(sumPer1K, big.NewRat(1_000_000, 1))
-	return roundRatHalfUpInt64(nanoRat), nil
+	return roundRatHalfUpInt64(nanoRat)
 }
 
-func roundRatHalfUpInt64(r *big.Rat) int64 {
+func roundRatHalfUpInt64(r *big.Rat) (int64, error) {
 	if r == nil || r.Sign() == 0 {
-		return 0
+		return 0, nil
 	}
 	num := new(big.Int).Set(r.Num())
 	den := new(big.Int).Set(r.Denom())
@@ -949,7 +976,56 @@ func roundRatHalfUpInt64(r *big.Rat) int64 {
 	} else {
 		num.Sub(num, half)
 	}
-	return new(big.Int).Quo(num, den).Int64()
+	q := new(big.Int).Quo(num, den)
+	if !q.IsInt64() {
+		return 0, fmt.Errorf("nanoUSD charge overflows int64: %s", q.String())
+	}
+	return q.Int64(), nil
+}
+
+// LedgerCallReceipt mirrors one SQLite llm_calls row for independent parity checks.
+type LedgerCallReceipt struct {
+	ID                 string
+	Caller             string
+	Status             string
+	PromptTokens       int
+	CompletionTokens   int
+	CacheReadTokens    int
+	CacheWriteTokens   int
+	CacheWrite1HTokens int
+	EstimatedNanoUSD   int64
+	Unpriced           int
+	RateSnapshotJSON   string
+}
+
+// VerifyLedgerRowParity asserts exact token, RateSnapshot, and nanoUSD parity
+// between one persisted SQLite llm_calls row and the independent reference
+// calculation from captured wire bins + published tariff rates.
+func VerifyLedgerRowParity(row LedgerCallReceipt, wireBins promptcachesim.BillingBins, outputTokens int, tariff IndependentTariffRates) error {
+	if row.Status != "reported" || row.Unpriced != 0 {
+		return fmt.Errorf("call %s: status=%q unpriced=%d want reported/0", row.ID, row.Status, row.Unpriced)
+	}
+	snap := strings.TrimSpace(row.RateSnapshotJSON)
+	if snap == "" || snap == "{}" {
+		return fmt.Errorf("call %s: missing persisted rate_snapshot (%q)", row.ID, row.RateSnapshotJSON)
+	}
+	if row.PromptTokens != wireBins.TotalInput ||
+		row.CompletionTokens != outputTokens ||
+		row.CacheReadTokens != wireBins.Read ||
+		row.CacheWriteTokens != wireBins.TotalWrites() ||
+		row.CacheWrite1HTokens != wireBins.WriteByTTL[time.Hour] {
+		return fmt.Errorf("call %s: tokens=(prompt=%d comp=%d read=%d write=%d write1h=%d) != wire=(total=%d comp=%d read=%d write=%d write1h=%d)",
+			row.ID, row.PromptTokens, row.CompletionTokens, row.CacheReadTokens, row.CacheWriteTokens, row.CacheWrite1HTokens,
+			wireBins.TotalInput, outputTokens, wireBins.Read, wireBins.TotalWrites(), wireBins.WriteByTTL[time.Hour])
+	}
+	wantNano, err := IndependentReferenceChargeNanoUSD(wireBins, outputTokens, tariff)
+	if err != nil {
+		return fmt.Errorf("call %s: independent charge error: %w", row.ID, err)
+	}
+	if row.EstimatedNanoUSD != wantNano {
+		return fmt.Errorf("call %s: llm_calls.estimated_nano_usd=%d != independent reference %d", row.ID, row.EstimatedNanoUSD, wantNano)
+	}
+	return nil
 }
 
 func usesMultiRoutePricing(ref []WorkloadStepSpec) bool {

@@ -499,8 +499,8 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			content = []map[string]any{{
 				"type":  "tool_use",
 				"id":    toolUseID,
-				"name":  "read",
-				"input": map[string]any{"path": "utf8.txt"},
+				"name":  "command",
+				"input": map[string]any{"command": "cat utf8.txt"},
 			}}
 		} else {
 			content = []map[string]any{{"type": "text", "text": "UTF8_DONE"}}
@@ -614,6 +614,9 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		t.Fatalf("captured wire tool_result (including last byte of truncation notice) = %d bytes, exceeds cap %d", totalBytes, capBytes)
 	}
 	joined := strings.Join(blocks, "")
+	if !strings.Contains(joined, startSentinel) {
+		t.Fatalf("captured wire tool_result missing start sentinel (command output not present): %q", joined)
+	}
 	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") {
 		t.Fatalf("truncation notice missing from bounded wire tool_result: %q", joined)
 	}
@@ -825,8 +828,8 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			content = []map[string]any{{
 				"type":  "tool_use",
 				"id":    toolUseID,
-				"name":  "read",
-				"input": map[string]any{"path": "huge.txt"},
+				"name":  "command",
+				"input": map[string]any{"command": "cat huge.txt"},
 			}}
 		} else {
 			content = []map[string]any{{"type": "text", "text": "EXPLICIT_1M_DONE"}}
@@ -1051,6 +1054,9 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("captured send 2 tool_result = %d bytes, exceeds derived cap %d", aggBytes, derivedToolCapBytes)
 	}
 	joined := strings.Join(blocks, "")
+	if !strings.Contains(joined, startSentinel) {
+		t.Fatalf("captured send 2 tool_result missing start sentinel (command output not present)")
+	}
 	if !strings.Contains(joined, "Code: TOOL_OUTPUT_TRUNCATED") {
 		t.Fatalf("captured send 2 tool_result missing TOOL_OUTPUT_TRUNCATED notice")
 	}
