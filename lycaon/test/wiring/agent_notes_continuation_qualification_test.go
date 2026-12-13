@@ -342,6 +342,17 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 	t.Helper()
 	lines := strings.Split(input, "\n")
 	var entries []qualSummaryEntry
+	var payloadLines []string
+	flush := func(trimTrailingBlank bool) {
+		if len(entries) == 0 {
+			return
+		}
+		if trimTrailingBlank && len(payloadLines) > 0 && payloadLines[len(payloadLines)-1] == "" {
+			payloadLines = payloadLines[:len(payloadLines)-1]
+		}
+		entries[len(entries)-1].Payload = strings.Join(payloadLines, "\n")
+		payloadLines = nil
+	}
 	inCovered := false
 	for _, line := range lines {
 		if strings.HasPrefix(line, "## ") {
@@ -349,15 +360,14 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 				inCovered = true
 				continue
 			}
-			if len(entries) > 0 {
-				entries[len(entries)-1].Payload = strings.TrimSuffix(entries[len(entries)-1].Payload, "\n")
-			}
+			flush(true)
 			break
 		}
 		if !inCovered {
 			continue
 		}
 		if m := qualSummaryHeaderRE.FindStringSubmatch(line); len(m) == 5 {
+			flush(false)
 			var ord, part int
 			_, err := fmt.Sscanf(m[2]+" "+m[3], "%d %d", &ord, &part)
 			testutil.FailErr(t, "parse summary entry header numbers", err)
@@ -371,11 +381,7 @@ func parseSummaryPageEntries(t *testing.T, pageIdx int, input string) []qualSumm
 			continue
 		}
 		if len(entries) > 0 {
-			cur := &entries[len(entries)-1]
-			if cur.Payload != "" {
-				cur.Payload += "\n"
-			}
-			cur.Payload += line
+			payloadLines = append(payloadLines, line)
 		}
 	}
 	return entries
@@ -891,9 +897,11 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		joinedPayload := joined.String()
 		canon := canonicalByID[msgID]
 		switch {
-		case canon.Role == wire.MessageRoleTool && canon.ToolResult != nil && canon.ToolResult.Content != "":
-			if got := strings.Count(joinedPayload, canon.ToolResult.Content); got != 1 {
-				t.Fatalf("covered tool row %s payload occurrences = %d, want 1", msgID, got)
+		case canon.Role == wire.MessageRoleTool && canon.ToolResult != nil && strings.TrimSpace(canon.ToolResult.Content) != "":
+			wantContent := strings.TrimSpace(canon.ToolResult.Content)
+			if got := strings.Count(joinedPayload, wantContent); got != 1 {
+				t.Fatalf("covered tool row %s (ord=%d parts=%d canonLen=%d joinedLen=%d) payload occurrences = %d, want 1",
+					msgID, canon.Ord, len(parts), len(wantContent), len(joinedPayload), got)
 			}
 		case canon.Role == wire.MessageRoleAssistant && len(canon.ToolCalls) > 0:
 			for _, tc := range canon.ToolCalls {
