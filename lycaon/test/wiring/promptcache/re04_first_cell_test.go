@@ -696,7 +696,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 				if n > 1 {
 					targetPath = fmt.Sprintf("module_extra_%d.go", n-1)
 				}
-				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, fmt.Sprintf("call_re04_%d", n), "read", map[string]any{"path": targetPath}, "")
+				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, fmt.Sprintf("call_re04_%d", n), "command", map[string]any{"command": "cat " + targetPath}, "")
 			} else {
 				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "Inspected module.go: exported symbol is ComputeCacheAnchor.")
 			}
@@ -738,6 +738,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect module.go and report its exported symbol.")
 		testutil.FailErr(t, "submit prompt", err)
 
+		var lastToolDiag string
 		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
@@ -745,8 +746,14 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			for _, m := range msgs {
 				if m.Role == api.MessageRoleTool && m.ToolResult != nil {
 					toolBody := m.Content + "\n" + m.ToolResult.Content
+					preview := strings.TrimSpace(toolBody)
+					if len(preview) > 120 {
+						preview = preview[:120]
+					}
+					lastToolDiag = fmt.Sprintf("id=%q tool=%q outcome=%q body=%q",
+						m.ToolResult.ToolCallID, m.ToolResult.Tool, m.ToolResult.Outcome, preview)
 					if m.ToolResult.ToolCallID == "call_re04_1" &&
-						m.ToolResult.Tool == "read" &&
+						m.ToolResult.Tool == "command" &&
 						m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
 						strings.Contains(toolBody, "ComputeCacheAnchor") {
 						sawRealReadResult = true
@@ -766,6 +773,9 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		reads := cacheReads
 		wireSawTool := sawToolResultOnNextWire
 		mu.Unlock()
+		if !sawRealReadResult || !wireSawTool {
+			t.Logf("smoke tool diagnostic: sawRead=%v sawWireTool=%v lastTool={%s}", sawRealReadResult, wireSawTool, lastToolDiag)
+		}
 		return out, reads, sawRealReadResult, wireSawTool, sawFinalAnswer
 	}
 
@@ -911,13 +921,14 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		if prod != modelcall.ProducerCoordinator {
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "ok")
 		} else if n < cell.ExpectedCoordinatorSends-1 {
-			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "read", map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)}, "")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%02d.go", n)}, "")
 		} else if n == cell.ExpectedCoordinatorSends-1 {
 			// Exercise the offered `recall` recovery path against persisted session history.
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_%02d", n), "recall", map[string]any{
 				"history": map[string]any{
 					"through_ord": 200,
 					"search":      "ReviewAnchor01",
+					"body_runes":  1000,
 				},
 			}, "")
 		} else {
@@ -956,7 +967,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		if i == 1 {
 			hidden = "\nconst hiddenReviewSentinel = \"HIDDEN_SENTINEL_REV_6183\"\n"
 		}
-		body := fmt.Sprintf("package reviewpkg\n\n// Module %02d exported review symbol.\nfunc ReviewAnchor%02d() string { return \"anchor-%02d\" }\n%s", i, i, i, hidden)
+		body := fmt.Sprintf("package reviewpkg\n\n// source: pkg/mod%02d.go\nfunc ReviewAnchor%02d() string { return \"anchor-%02d\" }\n%s", i, i, i, hidden)
 		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%02d.go", i)), []byte(body), 0o600))
 	}
 
@@ -1114,7 +1125,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		case prod != modelcall.ProducerCoordinator:
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "ok")
 		case n == 1:
-			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "call_restart_read_1", "read", map[string]any{"path": "module.go"}, "")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "call_restart_read_1", "command", map[string]any{"command": "cat module.go"}, "")
 		case n == 2:
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Pre-restart inspection found RestartAnchor.")
 		default:

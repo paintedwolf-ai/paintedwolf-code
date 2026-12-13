@@ -243,8 +243,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			case n < totalCalls-1:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_%03d", n),
-					Name: "read",
-					Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+					Name: "command",
+					Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 				}}, "")
 			case n == totalCalls-1:
 				// Search by ImplAnchor001 (NOT the hidden sentinel!) to prove recall recovers the hidden value.
@@ -255,6 +255,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 						"history": map[string]any{
 							"through_ord": 900,
 							"search":      "ImplAnchor001",
+							"body_runes":  1000,
 						},
 					},
 				}}, "")
@@ -295,7 +296,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			if i == 1 {
 				hiddenLine = fmt.Sprintf("const hiddenImplValue = %q\n", hiddenSentinel)
 			}
-			body := fmt.Sprintf("package implpkg\n\nfunc ImplAnchor%03d() string { return \"impl-%03d\" }\n%s%s", i, i, hiddenLine, moduleFiller)
+			body := fmt.Sprintf("package implpkg\n\n// source: pkg/mod%03d.go\nfunc ImplAnchor%03d() string { return \"impl-%03d\" }\n%s%s", i, i, i, hiddenLine, moduleFiller)
 			testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 		}
 
@@ -421,8 +422,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			case n <= readTurns:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_1m_%02d", n),
-					Name: "read",
-					Args: map[string]any{"path": fmt.Sprintf("pkg/large%02d.go", n)},
+					Name: "command",
+					Args: map[string]any{"command": fmt.Sprintf("cat pkg/large%02d.go", n)},
 				}}, "")
 			case n == readTurns+1:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
@@ -432,6 +433,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 						"history": map[string]any{
 							"through_ord": 200,
 							"search":      "ExplicitAnchor01",
+							"body_runes":  1000,
 						},
 					},
 				}}, "")
@@ -470,7 +472,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			if i == 1 {
 				hiddenLine = fmt.Sprintf("const hiddenExplicitValue = %q\n", hiddenSentinel)
 			}
-			body := fmt.Sprintf("package largepkg\n\nfunc ExplicitAnchor%02d() string { return \"explicit-%02d\" }\n%s%s", i, i, hiddenLine, filler)
+			body := fmt.Sprintf("package largepkg\n\n// source: pkg/large%02d.go\nfunc ExplicitAnchor%02d() string { return \"explicit-%02d\" }\n%s%s", i, i, i, hiddenLine, filler)
 			testutil.FailErr(t, fmt.Sprintf("write pkg/large%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("large%02d.go", i)), []byte(body), 0o600))
 		}
 
@@ -732,14 +734,14 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				if sendsForJob == 1 {
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
-						Name: "read",
-						Args: map[string]any{"path": readPath},
+						Name: "command",
+						Args: map[string]any{"command": "cat " + readPath},
 					}}, "")
 				} else if faultMode == "extra_worker_send" && jobID == "worker_a" && sendsForJob == 2 {
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_extra_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_extra_%d", jobID, stepIdx),
-						Name: "read",
-						Args: map[string]any{"path": "worker_extra.go"},
+						Name: "command",
+						Args: map[string]any{"command": "cat worker_extra.go"},
 					}}, "")
 				} else {
 					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
@@ -946,8 +948,8 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		case n < restartCall:
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
-				Name: "read",
-				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+				Name: "command",
+				Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 			}}, "")
 		case n == restartCall:
 			// Checkpoint intentionally omits hiddenSentinel so only Boot 1's mod001.go tool result holds it.
@@ -955,8 +957,8 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		case n < totalCalls-1:
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
-				Name: "read",
-				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+				Name: "command",
+				Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 			}}, "")
 		case n == totalCalls-1:
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
@@ -966,6 +968,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 					"history": map[string]any{
 						"through_ord": 900,
 						"search":      "RestartAnchor001",
+						"body_runes":  1000,
 					},
 				},
 			}}, "")
@@ -984,7 +987,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		if i == 1 {
 			hiddenLine = fmt.Sprintf("const hiddenRestartValue = %q\n", hiddenSentinel)
 		}
-		body := fmt.Sprintf("package restartpkg\n\nfunc RestartAnchor%03d() string { return \"restart-%03d\" }\n%s", i, i, hiddenLine)
+		body := fmt.Sprintf("package restartpkg\n\n// source: pkg/mod%03d.go\nfunc RestartAnchor%03d() string { return \"restart-%03d\" }\n%s", i, i, i, hiddenLine)
 		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
 	}
 
