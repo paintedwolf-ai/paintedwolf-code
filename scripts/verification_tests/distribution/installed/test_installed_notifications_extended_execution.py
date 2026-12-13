@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 from linux_release.installed_cases import app as app_mod, desktop, desktop_notifications_extended as ne
-from linux_release.installed_cases.records import CaseUnavailable
+from linux_release.installed_cases import notification_chat as chat, notification_delivery as delivery
+from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 BINDING = {
     "source_commit": "0" * 40,
@@ -267,7 +268,8 @@ class IsolatedNotificationsBusTests(unittest.TestCase):
 
 
 class ExtendedNotificationExecutionTests(unittest.TestCase):
-    def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None, window_ok: bool = True) -> dict:
+    def _exec(self, case: str, *, app: _FakeApp | None = None, bus: _FakeBus | None = None,
+              window_ok: bool = True, activation=None, delivered=None) -> dict:
         app = app or _FakeApp()
         bus = bus or _FakeBus()
         win = {"visible": window_ok, "defunct": not window_ok, "sensitive": window_ok}
@@ -277,6 +279,8 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 mock.patch.object(ne, "InstalledApp", return_value=app) as app_cls,
                 mock.patch.object(ne, "_IsolatedNotificationsBus", return_value=bus),
                 mock.patch.object(ne, "interactive_window", return_value=win),
+                mock.patch.object(ne, "notification_chat", side_effect=activation),
+                mock.patch.object(ne, "notification_delivery", side_effect=delivered),
                 mock.patch.object(
                     ne,
                     "_open_notifications_settings_and_trigger",
@@ -353,12 +357,44 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
         self.assertEqual(unhealthy["status"], "failed")
 
+    def test_trigger_selects_visible_test_button_and_refuses_duplicate_or_stale_controls(self):
+        ui = mock.MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_PUSH_BUTTON = 43
+        ui.windows.return_value = [({"pid": 71}, object())]
+
+        def button(name):
+            node = mock.MagicMock()
+            node.name = name
+            node.getRole.return_value = 43
+            node.queryAction.return_value.nActions = 1
+            node.queryAction.return_value.doAction.return_value = True
+            return node
+
+        send, settings = button("Send test notification"), button("Settings")
+        with mock.patch.object(ne, "DesktopUI", return_value=ui), mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]):
+            ui.descendants.return_value = [settings, send]
+            self.assertTrue(ne._open_notifications_settings_and_trigger(_FakeApp())["clicked_send_test"])
+            settings.queryAction.assert_not_called()
+            send.queryAction.return_value.doAction.assert_called_once_with(0)
+            ui.descendants.return_value = [send, button("Send test notification")]
+            result = ne._open_notifications_settings_and_trigger(_FakeApp())
+            self.assertEqual(result["ambiguous_control"], "Send test notification")
+            send.queryAction.return_value.doAction.assert_called_once()
+            ui.windows.side_effect = CaseUnavailable("normal-native-window-observation-deadline")
+            result = ne._open_notifications_settings_and_trigger(_FakeApp())
+            self.assertEqual(result["inventory_error"], "normal-native-window-observation-deadline")
+            self.assertFalse(result["clicked_send_test"])
+
     def test_atspi_settings_trigger_and_wait_helpers(self):
         clicked: list[str] = []
 
         class _Node:
             def __init__(self, name: str):
                 self.name = name
+
+            def getRole(self):
+                return 43
 
             def queryAction(self):
                 name = self.name
@@ -373,6 +409,8 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 return _Act()
 
         class _FakeUI:
+            api = type("API", (), {"ROLE_PUSH_BUTTON": 43, "ROLE_PAGE_TAB": 37, "ROLE_TOGGLE_BUTTON": 60})
+
             def __init__(self, app):
                 self.app = app
                 self._stage = 0
@@ -398,6 +436,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne, "DesktopUI", _FakeUI),
+            mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]),
             mock.patch.object(ne.time, "sleep", return_value=None),
         ):
             steps = ne._open_notifications_settings_and_trigger(_FakeApp())
@@ -410,28 +449,213 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         bus = _FakeBus(events=[{"method": "Notify", "id": 1}])
         self.assertEqual(len(ne._wait_for_notify_count(bus, 1, timeout=0.1)), 1)
 
-    def test_activation_token_and_chat_honest_unverified_and_negative_controls(self):
-        bus = _FakeBus()
-        partial = self._exec("activation-token-and-chat", bus=bus)
+    def test_activation_requires_observed_chat_routing_and_complete_capture(self):
+        case = "activation-token-and-chat"
+        partial = self._exec(case, activation=CaseUnavailable('no measured X11 desktop'))
         self.assertEqual(partial["status"], "unverified")
-        self.assertTrue(bus.emitted)
+        self.assertEqual(partial["observations"]["reason"], "no measured X11 desktop")
+        self.assertEqual(self._exec(case, activation=CaseFailed('no routed chat'))["status"], "failed")
+        self.assertEqual(self._exec(case, app=_FakeApp(crash_on_second_check=True))["status"], "failed")
+        self.assertEqual(self._exec(case, window_ok=False)["status"], "failed")
+        self.assertEqual(self._exec(case, app=_FakeApp(capture_complete=False))["status"], "failed")
+        accepted = self._exec(case)
+        self.assertEqual(accepted["status"], "passed")
         self.assertEqual(
-            partial["observations"]["sub_assertions"]["installed_app_handles_activation_and_action_signals"],
-            "passed",
+            accepted["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"], "passed",
         )
 
-        # Observing Notify alone without focus/chat-routing proof MUST NOT falsely pass (Decisions 080/083/095)
-        still_unverified = self._exec("activation-token-and-chat", bus=_FakeBus(events=[{"method": "Notify", "id": 1}]))
-        self.assertEqual(still_unverified["status"], "unverified")
-        self.assertIn(
-            "unverified",
-            still_unverified["observations"]["sub_assertions"]["installed_app_activation_and_chat_navigation"],
-        )
+    def test_delivery_and_replacement_requires_both_native_delivery_and_withdrawal(self):
+        case = 'delivery-and-replacement'
+        self.assertEqual(self._exec(case, delivered=CaseUnavailable('missing native window'))['status'], 'unverified')
+        self.assertEqual(self._exec(case, delivered=CaseFailed('first notification retained'))['status'], 'failed')
+        self.assertEqual(self._exec(case, app=_FakeApp(capture_complete=False))['status'], 'failed')
+        accepted = self._exec(case)
+        self.assertEqual(accepted['status'], 'passed')
+        self.assertEqual(accepted['observations']['sub_assertions']['installed_app_notification_delivery_and_replacement'], 'passed')
 
-        # Broken-app negative controls: crash on signal / defunct window / incomplete capture -> failed
-        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(crash_on_second_check=True))["status"], "failed")
-        self.assertEqual(self._exec("activation-token-and-chat", window_ok=False)["status"], "failed")
-        self.assertEqual(self._exec("activation-token-and-chat", app=_FakeApp(capture_complete=False))["status"], "failed")
+    def test_delivery_holds_the_actual_turn_after_composer_submission(self):
+        events = []
+        ui, provider, turn, bus = (mock.MagicMock() for _ in range(4))
+        bus.events.return_value = []
+        provider.finished.wait.return_value = True
+        turn.submit.side_effect = lambda: events.append('send')
+        provider.release.set.side_effect = lambda: events.append('release')
+        ui._active_x11_window.return_value = 'other'
+        notice = {'id': 7}
+        with (
+            mock.patch.object(delivery, '_background_owned_window', return_value='owned'),
+            mock.patch.object(delivery.time, 'sleep', side_effect=lambda seconds: events.append(seconds)),
+            mock.patch.object(delivery, '_finished_notice', return_value=notice),
+        ):
+            self.assertEqual(delivery._background_turn(ui, {}, 'xdotool', {}, provider, turn, bus),
+                             ('owned', notice))
+        self.assertEqual(events[:3], ['send', 5, 'release'])
+        provider.finished.wait.assert_called_once_with(20)
+
+    def test_delivery_binds_two_withdrawals_to_the_owned_chat_window(self):
+        app, bus, ui, provider, turn = [mock.MagicMock() for _ in range(5)]
+        for resource in (ui, provider, turn):
+            resource.__enter__.return_value = resource
+        identity = {'pid': 91}
+        environment = {'DISPLAY': ':3'}
+        observations = {'initial': {'interactive_window': {'ui_identity': identity}}}
+        turn.session_id = 'owned-session'
+        ui._x11_session_env.return_value = environment
+        ui._descendant_pids.return_value = [91, 92]
+        ui._activate_x11_window.return_value = 'owned-window'
+        ui._x11_window_is_owned_active.return_value = True
+        provider.errors = []
+        bus.events.return_value = []
+        notifications = [dict(id=value) for value in (7, 9)]
+        with (
+            mock.patch.object(delivery.shutil, 'which', return_value='/usr/bin/xdotool'),
+            mock.patch.object(delivery, 'DesktopUI', return_value=ui),
+            mock.patch.object(delivery, 'GuiToolTurn', return_value=turn),
+            mock.patch.object(delivery, '_HeldCompletion', return_value=provider),
+            mock.patch.object(delivery, '_background_turn', side_effect=[
+                ('owned-window', notice) for notice in notifications
+            ]),
+            mock.patch.object(delivery, '_wait_withdrawal') as withdraw,
+        ):
+            delivery.notification_delivery(app, bus, observations)
+        self.assertEqual(observations['session_id'], 'owned-session')
+        self.assertEqual(observations['first_withdrawal'], 7)
+        self.assertEqual(observations['second_withdrawal'], 9)
+        self.assertEqual(withdraw.call_args_list, [mock.call(bus, 0, 7), mock.call(bus, 0, 9)])
+        self.assertEqual(ui._activate_x11_window.call_args_list, [
+            mock.call(environment, '/usr/bin/xdotool', window_id='owned-window', pids=[91, 92]),
+        ] * 2)
+
+    def test_withdrawal_requires_the_exact_new_notification_id(self):
+        initial = {'method': 'CloseNotification', 'id': 7}
+        foreign = {'method': 'CloseNotification', 'id': 8}
+        with mock.patch.object(delivery.time, 'monotonic', side_effect=[0, 1]):
+            delivery._wait_withdrawal(_FakeBus(events=[initial, foreign, initial]), 1, 7)
+        with mock.patch.object(delivery.time, 'monotonic', side_effect=[0, 1, 15]), \
+                mock.patch.object(delivery.time, 'sleep'):
+            with self.assertRaisesRegex(CaseFailed, 'withdraw its exact notification'):
+                delivery._wait_withdrawal(_FakeBus(events=[initial, foreign]), 1, 7)
+
+    def test_activation_uses_exact_notification_id_and_requires_focus_and_reply(self):
+        app, bus, ui, turn, provider = [mock.MagicMock() for _ in range(5)]
+        for resource in (ui, turn, provider):
+            resource.__enter__.return_value = resource
+        turn.session_id = 'owned-session'
+        provider.finished.wait.return_value = True
+        provider.errors = []
+        ui._x11_session_env.return_value = {'DISPLAY': ':7'}
+        ui._active_x11_window.return_value = 'other'
+        observations = {'initial': {'interactive_window': {'ui_identity': {'pid': 99}}}}
+        notice = {'id': 19}
+        with (
+            mock.patch.object(chat, 'DesktopUI', return_value=ui),
+            mock.patch.object(chat, 'GuiToolTurn', return_value=turn),
+            mock.patch.object(chat, '_HeldCompletion', return_value=provider),
+            mock.patch.object(chat.shutil, 'which', return_value='/usr/bin/xdotool'),
+            mock.patch.object(chat, '_background_owned_window', return_value='owned'),
+            mock.patch.object(chat, '_finished_notice', return_value=notice),
+            mock.patch.object(chat, '_await_activated_chat') as verify,
+            mock.patch.object(chat.time, 'sleep'),
+            mock.patch.object(chat.subprocess, 'run', return_value=SimpleNamespace(stdout='710\n')),
+        ):
+            chat.notification_chat(app, bus, observations)
+        ui.click.assert_called_once_with('New chat')
+        bus.emit_activation_and_action.assert_called_once_with(19, token='pw-qualification_TIME710')
+        verify.assert_called_once_with(ui, {'DISPLAY': ':7'}, '/usr/bin/xdotool', 'owned', {'pid': 99},
+                                       {'session_id': 'owned-session'})
+        self.assertEqual(observations['notify_event'], notice)
+        self.assertTrue(observations['activation_signals_observed'])
+
+    def test_activation_fails_if_window_is_active_but_original_reply_never_appears(self):
+        ui = mock.MagicMock()
+        ui._x11_window_is_owned_active.return_value = True
+        ui.windows.return_value = [(None, object())]
+        ui.descendants.return_value = []
+        observations = {}
+        with mock.patch.object(chat.time, 'monotonic', side_effect=[0, 1, 20]), \
+                mock.patch.object(chat.time, 'sleep'):
+            with self.assertRaisesRegex(CaseFailed, 'restore the completed chat'):
+                chat._await_activated_chat(ui, {}, 'xdotool', 'owned', {'pid': 99}, observations)
+        self.assertTrue(observations['owned_window_raised'])
+        self.assertFalse(observations['visible_fixture_reply'])
+
+    def test_activation_reply_can_be_accessible_text_with_no_element_name(self):
+        ui, node = mock.MagicMock(), mock.MagicMock()
+        node.name = ''
+        node.getRole.return_value = ui.api.ROLE_PARAGRAPH
+        text = node.queryText.return_value
+        text.characterCount = len(chat._RESULT)
+        text.getText.return_value = chat._RESULT
+        self.assertTrue(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = False
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = True
+        text.getText.return_value = 'another chat'
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+
+    def test_activation_never_minimizes_a_foreign_x11_window(self):
+        ui = mock.Mock()
+        ui._active_x11_window.return_value = '17'
+        ui._x11_window_is_owned_active.return_value = False
+        with mock.patch.object(chat.subprocess, 'run') as run:
+            with self.assertRaisesRegex(CaseUnavailable, 'not the measured active X11 window'):
+                chat._background_owned_window(ui, {}, 'xdotool', {'pid': 13})
+        run.assert_not_called()
+
+    def test_held_completion_only_renames_a_released_final_reply(self):
+        provider = chat._HeldCompletion()
+        with (
+            mock.patch.object(provider.release, 'wait', side_effect=[True, False]) as wait,
+            mock.patch.object(chat.ProviderFixture, 'completion', side_effect=[
+                {'choices': [{'message': {'content': None}}]},
+                {'choices': [{'message': {'content': 'Fixture complete.'}}]},
+                {'choices': [{'message': {'content': 'Fixture complete.'}}]},
+            ]),
+        ):
+            self.assertIsNone(provider.completion({})['choices'][0]['message']['content'])
+            self.assertFalse(provider.finished.is_set())
+            self.assertEqual(provider.completion({})['choices'][0]['message']['content'], chat._RESULT)
+            self.assertTrue(provider.finished.is_set())
+            with self.assertRaisesRegex(ValueError, 'did not release'):
+                provider.completion({})
+        self.assertEqual(wait.call_args_list, [mock.call(30), mock.call(30)])
+
+    def test_background_window_requires_an_observed_focus_change(self):
+        ui = mock.MagicMock()
+        ui._active_x11_window.side_effect = ['owned', 'owned', 'other']
+        with (
+            mock.patch.object(chat.subprocess, 'run') as run,
+            mock.patch.object(chat.time, 'monotonic', side_effect=[0, 1, 2]),
+            mock.patch.object(chat.time, 'sleep'),
+        ):
+            self.assertEqual(chat._background_owned_window(ui, {}, 'xdotool', {}), 'owned')
+        run.assert_called_once_with(['xdotool', 'windowminimize', 'owned'], env={},
+                                    capture_output=True, check=True, timeout=5)
+
+    def test_reply_requires_visible_exact_accessible_content(self):
+        ui, node = mock.MagicMock(), mock.MagicMock()
+        node.name = chat._RESULT
+        self.assertTrue(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = False
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        ui.visible.return_value = True
+        node.name = ''
+        node.getRole.return_value = -1
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+        node.getRole.return_value = ui.api.ROLE_TEXT
+        node.queryText.side_effect = NotImplementedError
+        self.assertFalse(chat._shows_fixture_reply(ui, node))
+
+    def test_finished_notice_requires_an_app_delivered_actionable_identity(self):
+        event = {'method': 'Notify', 'summary': 'Painted Wolf Code', 'body': 'Finished — Fixture',
+                 'id': 12, 'replaces_id': 0, 'actions': ['default', 'Open']}
+        with mock.patch.object(chat.time, 'monotonic', side_effect=[0, 20]):
+            self.assertEqual(chat._finished_notice(_FakeBus(events=[event]), 0, 0), event)
+        for events in ([{**event, 'actions': []}], [event, event], [{**event, 'summary': 'Foreign app'}]):
+            with self.subTest(events=events), mock.patch.object(chat.time, 'monotonic', side_effect=[0, 20]), \
+                    mock.patch.object(chat.time, 'sleep'):
+                with self.assertRaises(CaseFailed):
+                    chat._finished_notice(_FakeBus(events=events), 0, 0)
 
     def test_case_unavailable_before_app_launch_stays_unverified(self):
         class _FailingBus:

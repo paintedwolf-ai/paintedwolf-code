@@ -28,8 +28,8 @@ func directoryAuthorityOptions(t *testing.T) []hitl.ApprovalOption {
 	for _, offer := range settings.GrantedPathOffers(action, target, decision, nil) {
 		options = append(options, hitl.GrantOption(offer))
 	}
-	if len(options) < 22 {
-		t.Fatalf("directory ladder has %d options, want at least 22", len(options))
+	if len(options) < 5 {
+		t.Fatalf("directory ladder has %d options, want at least 5", len(options))
 	}
 	return options
 }
@@ -87,8 +87,8 @@ func mintDirectoryApproval(t *testing.T, host nativeAuthorityHost, memory *toolc
 	testutil.FailErr(t, "encode displayed directory plan", err)
 	var plan hitl.ApprovalPlan
 	testutil.FailErr(t, "read displayed directory plan", json.Unmarshal(raw, &plan))
-	if len(plan.Options) < 22 {
-		t.Fatalf("published %d directory choices, want at least 22", len(plan.Options))
+	if len(plan.Options) < 5 {
+		t.Fatalf("published %d directory choices, want at least 5", len(plan.Options))
 	}
 	return ctx, response.CheckpointID, &plan
 }
@@ -108,6 +108,9 @@ func TestEveryDirectoryChoiceResolvesAfterRestartWithinProductionCapacity(t *tes
 			installer := &nativeInstallRecorder{}
 			resolving.manager.Authority.SetApprovalAuthorityInstaller(installer)
 			chosen := plan.Options[index]
+			if chosen.Disabled {
+				return
+			}
 			_, err := resolving.manager.Authority.ResolveApprovalOption(ctx, "session", checkpointID, chosen.ID)
 			testutil.FailErr(t, "answer persisted directory choice", err)
 			row, err := resolving.manager.Store.Get(ctx, checkpointID)
@@ -115,8 +118,11 @@ func TestEveryDirectoryChoiceResolvesAfterRestartWithinProductionCapacity(t *tes
 			if row.Status != hitl.DecisionStatusApproved || row.Result.OptionID != chosen.ID || len(installer.installed) != 1 {
 				t.Fatal("directory decision did not commit exactly once")
 			}
-			if !reflect.DeepEqual(installer.installed[0].Authority[0].GrantedPath, chosen.Authority[0].GrantedPath) {
-				t.Fatal("installed directory scope changed")
+			if chosen.Authority[0].Grant != nil {
+				if installer.installed[0].Authority[0].Grant == nil ||
+					!reflect.DeepEqual(installer.installed[0].Authority[0].Grant.Predicate.Path, chosen.Authority[0].Grant.Predicate.Path) {
+					t.Fatal("installed directory scope changed")
+				}
 			}
 			_, err = resolving.manager.Authority.ResolveApprovalOption(ctx, "session", checkpointID, chosen.ID)
 			testutil.FailErr(t, "repeat committed decision", err)

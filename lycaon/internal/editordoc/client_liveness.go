@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
 )
 
 // PresenceGrace preserves presence across brief stream interruptions.
@@ -12,6 +14,7 @@ const PresenceGrace = 5 * time.Second
 // ClientLiveness binds presence to event stream lifetimes.
 type ClientLiveness struct {
 	grace   time.Duration
+	clock   commandprogram.Clock
 	release func(clientID string)
 
 	mu      sync.Mutex
@@ -20,12 +23,14 @@ type ClientLiveness struct {
 }
 
 type presenceExpiry struct {
-	timer *time.Timer
+	cancel func() bool
 }
 
-func NewClientLiveness(grace time.Duration, release func(clientID string)) *ClientLiveness {
+// NewClientLiveness releases a client's presence once its grace has passed on clock.
+func NewClientLiveness(grace time.Duration, clock commandprogram.Clock, release func(clientID string)) *ClientLiveness {
 	return &ClientLiveness{
 		grace:   grace,
+		clock:   clock,
 		release: release,
 		streams: make(map[string]int),
 		expiry:  make(map[string]*presenceExpiry),
@@ -40,7 +45,7 @@ func (c *ClientLiveness) Connected(clientID string) func() {
 	}
 	c.mu.Lock()
 	if expiry := c.expiry[clientID]; expiry != nil {
-		expiry.timer.Stop()
+		expiry.cancel()
 		delete(c.expiry, clientID)
 	}
 	c.streams[clientID]++
@@ -72,7 +77,7 @@ func (c *ClientLiveness) disconnected(clientID string) {
 		return
 	}
 	expiry := &presenceExpiry{}
-	expiry.timer = time.AfterFunc(c.grace, func() { c.expire(clientID, expiry) })
+	expiry.cancel = c.clock.AfterFunc(c.grace, func() { c.expire(clientID, expiry) })
 	c.expiry[clientID] = expiry
 }
 

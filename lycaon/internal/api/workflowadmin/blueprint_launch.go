@@ -164,7 +164,6 @@ func (s *BlueprintRoutes) HandleLaunchBlueprint(w http.ResponseWriter, r *http.R
 		s.Topology.StartOrchestratedTopologyForRun(r.Context(), sess.ID, run)
 		resp.WorkflowRunID = run.ID
 	}
-	s.SessionAdmin.PublishSessionCreated(r.Context(), sess)
 	keepSession = true
 	httpio.WriteJSON(w, http.StatusCreated, resp)
 }

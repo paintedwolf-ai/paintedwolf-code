@@ -111,7 +111,7 @@ class RefusalTests(unittest.TestCase):
         self.assertIsNone(cancel.refusal(status, member, force=True))
 
     def test_an_adverse_health_observation_is_enough_on_its_own(self):
-        for state in sorted(cancel.ADVERSE_HEALTH):
+        for state in sorted(cancel.ADVERSE_STATES):
             with self.subTest(state=state):
                 stuck = entry(TICKET, "test:integration", "running", health={"state": state})
                 self.assertIsNone(cancel.refusal(self.status(stuck), stuck, force=False))
@@ -386,6 +386,35 @@ class LifecycleTests(unittest.TestCase):
                     with patch.object(sys, "argv", ["test-execution.py", "cancel", "--", "x",
                                                     "--reason", "y"]):
                         execution.main()
+
+    def test_reclaim_collects_recorded_run_root_across_temp_volumes(self):
+        from artifact_paths import run_root
+        from verification_lifecycle import run_lease
+
+        admitted_tmp = self.root / "admitted-temp-volume"
+        canceler_tmp = self.root / "canceler-temp-volume"
+        admitted_tmp.mkdir(parents=True)
+        canceler_tmp.mkdir(parents=True)
+        admitted_root = run_root({"TMPDIR": str(admitted_tmp)})
+        run, run_lease_file = run_lease.create(admitted_root, "stage")
+        run_lease_file.close()
+        self.assertTrue(run.exists())
+        (self.queue.root / "cross-volume.lease").write_text("")
+        (self.queue.root / "legacy-entry.lease").write_text("")
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "mount_points", return_value=[]):
+            cancel.reclaim(self.queue, {"ticket": "cross-volume", "run_root": str(admitted_root)})
+        self.assertFalse(run.exists())
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "collect_runs") as collect:
+            cancel.reclaim(self.queue, {"ticket": "legacy-entry"})
+        collect.assert_called_once_with(frozenset(), Path(f"/tmp/paintedwolf-test-runs-{os.getuid()}"))
 
 
 if __name__ == "__main__":

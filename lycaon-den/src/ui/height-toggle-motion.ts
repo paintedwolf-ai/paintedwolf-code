@@ -134,8 +134,10 @@ export function animateHeightToggle(
 
   const startHeight = shell.getBoundingClientRect().height;
   const radius = computedRadius(shell);
-  // Read before the lock writes, so a collapse shares the start height's layout.
+  // Read before the lock writes, so collapse and press-anchor declaration share one layout pass.
   const collapsedHeight = opening ? 0 : ctrl.collapsedHeight();
+  const declared = scrollport?.declareHeightChange(shell, ctrl.direction);
+  const endHeightChange: (() => void) | undefined = declared ? () => declared.end() : undefined;
 
   shell.dataset.animating = "true";
   shell.style.height = `${startHeight}px`;
@@ -144,7 +146,6 @@ export function animateHeightToggle(
   // The clip keeps rounded overflow stable during interpolation.
   shell.style.clipPath = roundedInset(radius);
   let stopAnimation: (() => void) | undefined;
-  let endHeightChange: (() => void) | undefined;
   const state = {
     opening,
     waitingForBody: opening && ctrl.deferOpeningMeasurement === true,
@@ -158,7 +159,10 @@ export function animateHeightToggle(
   heightToggleAnimations.set(shell, state);
   // Keep the replacement lock while the previous animation settles.
   previous?.supersede();
-  if (heightToggleAnimations.get(shell) !== state) return;
+  if (heightToggleAnimations.get(shell) !== state) {
+    endHeightChange?.();
+    return;
+  }
 
   if (opening) {
     delete shell.dataset.closing;
@@ -183,8 +187,6 @@ export function animateHeightToggle(
     }
     state.waitingForBody = false;
     const endHeight = opening ? shell.scrollHeight : collapsedHeight;
-    const change = scrollport?.declareHeightChange(shell, ctrl.direction);
-    endHeightChange = change ? () => change.end() : undefined;
     const opacity = ctrl.opacity;
     const keyframes: Keyframe[] | PropertyIndexedKeyframes = opacity
       ? heightKeyframes(startHeight, endHeight, opacity)

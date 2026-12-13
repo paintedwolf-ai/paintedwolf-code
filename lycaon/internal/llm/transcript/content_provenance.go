@@ -8,8 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ContentAudience selects what a notice says about text accompanying tool calls,
@@ -26,29 +26,26 @@ const (
 	AudiencePrivate ContentAudience = "private"
 )
 
+// audienceToolTextNotices defines every ContentAudience by the tool-text
+// notice it appends to the authority notice; nil appends none.
+var audienceToolTextNotices = map[ContentAudience]*string{
+	AudienceUtility:   nil,
+	AudiencePublisher: &publisherToolTextNotice,
+	AudiencePrivate:   &privateToolTextNotice,
+}
+
 // ContentAuthorityNotice loads the instruction/data notice for an audience,
 // panicking if unavailable.
 func ContentAuthorityNotice(audience ContentAudience) string {
 	loadContentAuthority()
-	switch audience {
-	case AudiencePublisher:
-		return contentAuthorityNotice + " " + publisherToolTextNotice
-	case AudiencePrivate:
-		return contentAuthorityNotice + " " + privateToolTextNotice
-	case AudienceUtility:
-		return contentAuthorityNotice
-	default:
+	toolText, ok := audienceToolTextNotices[audience]
+	if !ok {
 		panic(fmt.Errorf("unknown content audience %q", audience))
 	}
-}
-
-func isContentAuthorityNotice(content string) bool {
-	for _, audience := range []ContentAudience{AudienceUtility, AudiencePublisher, AudiencePrivate} {
-		if content == ContentAuthorityNotice(audience) {
-			return true
-		}
+	if toolText == nil {
+		return contentAuthorityNotice
 	}
-	return false
+	return contentAuthorityNotice + " " + *toolText
 }
 
 // CheckpointRejectionNotice frames a human denial even without free-text guidance.
@@ -128,9 +125,6 @@ var (
 	contentAuthorityErr       error
 )
 
-// ContentAuthorityNoticeSource marks the content part that carries the authority notice.
-const ContentAuthorityNoticeSource = "content_authority_notice"
-
 const (
 	checkpointDenialSource   = "checkpoint_denial"
 	checkpointGuidanceSource = "checkpoint_guidance"
@@ -195,23 +189,29 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 }
 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
+	notice := contentAuthorityNoticePart(audience)
 	return api.Message{
-		Role:      api.MessageRoleSystem,
-		Content:   ContentAuthorityNotice(audience),
-		Origin:    api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
+		Role:         api.MessageRoleSystem,
+		Content:      notice.Content,
+		ContentParts: []api.MessageContentPart{notice},
+		Origin:       api.MessageOriginHost,
+		Authority:    api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ModelProjected: true,
 	}
 }
 
-func HasAuthorityNotice(msg api.Message) bool {
-	if msg.Role == api.MessageRoleSystem && msg.Origin == api.MessageOriginHost &&
-		msg.Authority == api.ContentAuthoritySystem && isContentAuthorityNotice(msg.Content) {
-		return true
+func contentAuthorityNoticePart(audience ContentAudience) api.MessageContentPart {
+	return api.MessageContentPart{
+		Content: ContentAuthorityNotice(audience), Origin: api.MessageOriginHost,
+		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceAuthorityNotice,
 	}
+}
+
+// HasAuthorityNotice reports whether msg carries the host's authority notice part.
+func HasAuthorityNotice(msg api.Message) bool {
 	for _, part := range msg.ContentParts {
-		if part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthoritySystem &&
-			part.Source == ContentAuthorityNoticeSource && isContentAuthorityNotice(part.Content) {
+		if part.Source == api.ContentSourceAuthorityNotice && part.Origin == api.MessageOriginHost &&
+			part.Authority == api.ContentAuthoritySystem {
 			return true
 		}
 	}
@@ -219,10 +219,7 @@ func HasAuthorityNotice(msg api.Message) bool {
 }
 
 func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.Message {
-	parts := []api.MessageContentPart{{
-		Content: ContentAuthorityNotice(audience), Origin: api.MessageOriginHost,
-		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: ContentAuthorityNoticeSource,
-	}}
+	parts := []api.MessageContentPart{contentAuthorityNoticePart(audience)}
 	parts = append(parts, api.MessageTextParts(msg)...)
 	msg.ContentParts = parts
 	msg.Content = ProjectContentParts(msg.Role, parts)
@@ -273,7 +270,7 @@ func checkpointDecisionParts(msg api.Message) []api.MessageContentPart {
 
 func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageContentPart {
 	decision.Guidance = ""
-	body, err := surveyjson.Marshal(struct {
+	body, err := literaljson.Marshal(struct {
 		Decision api.CheckpointDecisionMeta `json:"human_checkpoint"`
 	}{Decision: decision})
 	if err != nil {
@@ -286,12 +283,14 @@ func checkpointReceiptParts(decision api.CheckpointDecisionMeta) []api.MessageCo
 	}}
 }
 
+// ProjectContentParts renders parts as model text. Policy feedback entries are
+// host data read for retention, so the model sees only their rendered guidance.
 func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) string {
 	var out []string
 	for _, raw := range parts {
 		part := raw
 		content := strings.TrimSpace(part.Content)
-		if content == "" {
+		if content == "" || part.Source == api.ContentSourcePolicyFeedback {
 			continue
 		}
 		if contentPartIsInstruction(part.Authority) {

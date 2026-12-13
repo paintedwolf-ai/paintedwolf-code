@@ -43,6 +43,7 @@ describe("buildWorkerEvidenceFallbackView", () => {
         },
         {
           id: "job-1",
+          label: "path-explorer",
           agent_type: "path-explorer",
           status: "complete",
           created_at: "2026-01-01T00:00:00Z",
@@ -64,6 +65,7 @@ describe("buildWorkerEvidenceFallbackView", () => {
       },
       {
         id: "job-1",
+        label: "path-explorer",
         agent_type: "path-explorer",
         status: "complete",
         created_at: "2026-01-01T00:00:00Z",
@@ -85,6 +87,7 @@ describe("buildWorkerEvidenceFallbackView", () => {
       undefined,
       {
         id: "job-fail",
+        label: "code-reviewer",
         agent_type: "code-reviewer",
         status: "failed" as const,
         created_at: "2026-01-01T00:00:00Z",
@@ -114,6 +117,7 @@ describe("buildWorkerEvidenceFallbackView", () => {
       },
       {
         id: "job-3",
+        label: "implementer",
         agent_type: "implementer",
         status: "complete",
         created_at: "2026-01-01T00:00:00Z",

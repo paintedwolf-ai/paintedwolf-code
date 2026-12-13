@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -66,7 +67,7 @@ func publishableToolName(name string) bool {
 // stockToolProfiles loads the shipped tool profiles the inject surface reads.
 func stockToolProfiles(t *testing.T) []sandbox.ToolProfile {
 	t.Helper()
-	profiles, err := sandbox.LoadToolProfilesWithCatalog(contractcheck.StockCatalog(t))
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load stock tool profiles", err)
 	if len(profiles) == 0 {
 		t.Fatal("no bundled tool profiles loaded")

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,7 +70,7 @@ func elevatedQuietEffects(segment string) []api.ElevatedAccessEffect {
 		effect = api.ElevatedAccessEffectProcessControl
 	case subject == "credential_store":
 		effect = api.ElevatedAccessEffectCredentialStore
-	case strings.HasPrefix(subject, "socket:"):
+	case strings.HasPrefix(subject, gate.UnobservedSocketsPrefix):
 		effect = api.ElevatedAccessEffectLocalService
 	default:
 		return nil

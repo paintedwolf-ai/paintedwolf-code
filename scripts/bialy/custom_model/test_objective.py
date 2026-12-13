@@ -4,7 +4,7 @@ import unittest
 import torch
 import torch.nn.functional as F
 
-from objective import dpo, scores
+from objective import scores
 
 
 class Objective(unittest.TestCase):
@@ -40,17 +40,6 @@ class Objective(unittest.TestCase):
             total, nll = scores(model, {"input_ids": ids[0].tolist(), "labels": labels[0].tolist()}, "cpu")
         torch.testing.assert_close(total, expected, rtol=1e-5, atol=1e-5)
         torch.testing.assert_close(nll, -expected / 5, rtol=1e-5, atol=1e-5)
-
-    def test_dpo_freezes_reference_and_rewards_chosen(self):
-        chosen, rejected = torch.tensor(-3.,requires_grad=True), torch.tensor(-4.,requires_grad=True)
-        rc, rr = torch.tensor(-3.,requires_grad=True), torch.tensor(-4.,requires_grad=True)
-        value = dpo(chosen,rejected,rc,rr,-chosen/3,0.1,0)
-        self.assertAlmostEqual(float(value.detach()), float(torch.log(torch.tensor(2.))), places=6)
-        value.backward()
-        self.assertLess(float(chosen.grad),0)
-        self.assertGreater(float(rejected.grad),0)
-        self.assertIsNone(rc.grad)
-        self.assertIsNone(rr.grad)
 
 
 if __name__ == "__main__":

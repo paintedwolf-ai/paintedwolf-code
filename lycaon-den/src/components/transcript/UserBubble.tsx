@@ -11,6 +11,7 @@ import {
   type TranscriptAttachmentChip,
 } from "../../chat/transcript/content/user-message-parts.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { workerWorkspaceDescriptor, workerWorkspaceStateCopy } from "../../files/source/worker-workspaces.ts";
 import { markdownProjectPathLinkContextMenu } from "../../chat/markdown/markdown-project-path-link.ts";
 import { ContextMenu } from "../ContextMenu.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
@@ -51,6 +52,8 @@ export function UserBubble(props: {
   /** Host timestamp, or the local seat instant while pending. */
   ts?: string;
   viewContext?: ViewContext | null;
+  /** Who wrote the message when it was not the person reading. */
+  attribution?: "Coordinator";
 }) {
   const chatDestination = useChatDestinationScope();
   const { bindTranscriptEntry } = useTranscriptEntry(() => ({
@@ -87,6 +90,19 @@ export function UserBubble(props: {
   const openPath = (target: Partial<ViewPlaceTarget> & { path: string }) => {
     const projectId = props.projectId?.trim();
     if (!projectId) return;
+    let expectedIncarnation: string | undefined;
+    if (target.workspaceKey) {
+      const descriptor = workerWorkspaceDescriptor(projectId, target.workspaceKey);
+      if (descriptor && descriptor.state !== "ready") {
+        chipNotices?.publish({
+          severity: "warning",
+          title: `${target.workerName ?? descriptor.worker_name ?? "Worker"} workspace unavailable`,
+          message: workerWorkspaceStateCopy(descriptor.state) || "This worker workspace is no longer available.",
+        });
+        return;
+      }
+      expectedIncarnation = descriptor?.incarnation;
+    }
     void openSourceLocation({
       intent: "permanent",
       projectId,
@@ -94,6 +110,9 @@ export function UserBubble(props: {
       activeRootId: props.activeRootId,
       path: target.path,
       fileId: target.fileId,
+      workspaceKey: target.workspaceKey,
+      workerLabel: target.workerName,
+      expectedIncarnation,
       entryKind: target.entryKind,
       line: target.startLine,
       endLine: target.endLine,
@@ -113,10 +132,13 @@ export function UserBubble(props: {
   const places = createMemo(() => (props.viewContext ? viewPlaces(props.viewContext) : []));
   return (
     <div class="user-turn">
+      <Show when={props.attribution}>
+        {(author) => <span class="den-user-attribution" data-testid="transcript-user-attribution">{author()}</span>}
+      </Show>
       <article
         ref={bindTranscriptEntry}
         class={["bubble bubble--user", { "bubble--reserved": props.pending?.kind === "queue_send" }]}
-        aria-label="You"
+        aria-label={props.attribution ?? "You"}
         data-testid={props.pending ? "pending-send-bubble" : "transcript-article-user"}
         data-operation-id={props.pending?.operationId}
         data-pending-kind={props.pending?.kind}

@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -18,7 +19,7 @@ import (
 )
 
 func TestBundledCatalogIsHostDefinedOnBothPlatforms(t *testing.T) {
-	for _, platform := range []string{PlatformmacOS, PlatformLinux} {
+	for _, platform := range []string{string(hostos.CatalogMacOS), string(hostos.CatalogLinux)} {
 		t.Run(platform, func(t *testing.T) {
 			t.Setenv("LYCAON_TEST", "1")
 			defer SetHostProductPlatformForTest(platform)()
@@ -97,7 +98,7 @@ func publishIncludedModelFixture(t *testing.T, registry *Registry, provider mode
 		Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
 		DefaultID: current.defaultID,
 	}))
-	registry.discovery = discovery.NewCache(nil)
+	registry.discovery = discovery.NewCache(nil, nil)
 	t.Cleanup(func() { _ = registry.discovery.Close(context.Background()) })
 	entry := nativegen.DefaultModelEntry()
 	entry.ContextLength = 16384

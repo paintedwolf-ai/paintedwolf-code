@@ -106,18 +106,16 @@ export function transcriptRowEstimatedHeight(
   item: Pick<TranscriptItem, "kind"> & { sectionOrder?: readonly unknown[] },
 ): number {
   switch (item.kind) {
-    case "worker_file_edit":
-    case "file_edit": return 120;
+    case "worker_file_edit": return 120;
     case "activity_group": return collapsedActivityGroupHeightPx(item.sectionOrder?.length ?? 1);
-    case "activity_span": return 64;
-    case "worker_group": return 136;
     case "blueprint_card": return 160;
     case "workflow_feedback":
     case "workflow_explain":
     case "checkpoint": return 40;
     case "progress_complete":
     case "progress_update": return 56;
-    case "workflow_boundary": return 32;
+    case "workflow_boundary":
+    case "host_notice": return 32;
     case "time_marker": return 24;
     case "unread_marker": return 16;
     case "turn_tail": return 20;
@@ -574,6 +572,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     const keys = itemKeys();
     return (index: number) => keys[index] ?? index;
   });
+  let boundScrollElement: HTMLElement | null = null;
   const virtualizer = createElementVirtualizer({
     get count() {
       return opts.items().length;
@@ -594,7 +593,10 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     // Each adjustment is relative to the current virtual offset.
     scrollToFn: (offset, { adjustments, behavior }, instance) => {
       if (adjustments === undefined) {
-        opts.revealOffset(offset, behavior === "smooth");
+        const attaching = instance.scrollElement !== boundScrollElement;
+        boundScrollElement = instance.scrollElement;
+        // A core clamp retry has no requested behavior. The scrollport already owns that correction.
+        if (attaching || behavior !== undefined) opts.revealOffset(offset, behavior === "smooth");
         return;
       }
       if (measurementDepth > 0) {
@@ -863,6 +865,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
   const setOptions = virtualizer.setOptions;
   let measuredBasis = untrack(() => opts.estimateBasis?.());
   virtualizer.setOptions = (next) => {
+    if (!next.getScrollElement()) boundScrollElement = null;
     synchronizeScrollOffset();
     const anchor = readingAnchor(virtualizer);
     const countBefore = virtualizer.options.count;

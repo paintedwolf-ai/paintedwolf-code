@@ -69,7 +69,7 @@ func grantTransferPorts(t *testing.T, run *secretSinkRun, listeners ...net.Liste
 	for _, l := range listeners {
 		ports = append(ports, l.Addr().(*net.TCPAddr).AddrPort().Port())
 	}
-	if !run.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(run.session, ports, "HTTP transfer", "fixture", nil) {
+	if !grantLoopbackConnect(run.h, run.session, ports, "HTTP transfer") {
 		t.Fatal("loopback grant failed")
 	}
 }

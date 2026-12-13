@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Validate relative markdown links + heading anchors under docs/.
+# Validate relative markdown links and heading anchors under docs/, and links
+# into docs/ from the AGENTS.md files, READMEs, and shipped config.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

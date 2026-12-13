@@ -289,10 +289,10 @@ def create(root: Path, kind: str) -> tuple[Path, IO]:
     # Creation and collection share a lock until the new directory is leased.
     with (root / ".collection.lock").open("a") as collection:
         fcntl.flock(collection, fcntl.LOCK_EX)
-        run = Path(tempfile.mkdtemp(prefix=f"{kind}.lease.", dir=root))
+        run = Path(tempfile.mkdtemp(prefix=f"{kind[:1]}.", dir=root))
         lease = (run / ".lease").open("w")
         fcntl.flock(lease, fcntl.LOCK_EX)
-    (run / "tmp").mkdir()
+    (run / "t").mkdir()
     return run, lease
 
 
@@ -305,7 +305,7 @@ def operation_temp(kind: str, root: Path | None = None) -> Iterator[tuple[Path, 
     root = run_root(os.environ) if root is None else root
     run, lease = create(root, kind)
     try:
-        yield run / "tmp", lease.fileno()
+        yield run / "t", lease.fileno()
     finally:
         lease.close()
         remove(root, run)

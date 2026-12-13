@@ -11,12 +11,10 @@ func TestWriteRootPreparationApprovesOnlyTheOwnedReadLease(t *testing.T) {
 	checkpoint := wire.CheckpointEvent{ToolApproval: &wire.ToolApprovalPayload{
 		ToolCallID: "folder-inspection",
 		Plan: wire.ApprovalPlan{
-			DirectoryScopes: []string{"/private/var/folders/leaf", "/private/var/folders", "/"},
+			PathSubjects: []wire.ApprovalPathSubject{{Path: "/private/var/folders/leaf", Access: wire.ApprovalPathAccessRead, Folder: true}},
 			Options: []wire.ApprovalOption{
 				{ID: "once", Kind: wire.ApprovalOptionKindCurrentAction, Rung: wire.ApprovalOptionRungOnce, DecisionAction: wire.ApprovalOptionDecisionApprove},
-				{ID: "unscoped-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DecisionAction: wire.ApprovalOptionDecisionApprove},
-				{ID: "parent-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DirectoryScope: "/private/var/folders", DecisionAction: wire.ApprovalOptionDecisionApprove},
-				{ID: "read-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DirectoryScope: "/private/var/folders/leaf", DecisionAction: wire.ApprovalOptionDecisionApprove},
+				{ID: "read-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DecisionAction: wire.ApprovalOptionDecisionApprove},
 			},
 		},
 	}}
@@ -34,13 +32,13 @@ func TestWriteRootPreparationApprovesOnlyTheOwnedReadLease(t *testing.T) {
 	}
 	checkpoint.ToolApproval.JoinedCount = 1
 	checkpoint.ToolApproval.Plan.Options = append(checkpoint.ToolApproval.Plan.Options, wire.ApprovalOption{
-		ID: "duplicate-read-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DirectoryScope: "/private/var/folders/leaf", DecisionAction: wire.ApprovalOptionDecisionApprove,
+		ID: "duplicate-read-lease", Kind: wire.ApprovalOptionKindLease, Scope: wire.ApprovalGrantScopeChat, Rung: wire.ApprovalOptionRungChat, DecisionAction: wire.ApprovalOptionDecisionApprove,
 	})
 	if got := fixtureApprovalOption(fixture, checkpoint); got != "" {
 		t.Fatalf("ambiguous duplicate lease matched: %q", got)
 	}
-	checkpoint.ToolApproval.Plan.Options = checkpoint.ToolApproval.Plan.Options[:4]
-	checkpoint.ToolApproval.Plan.Options[3].Disabled = true
+	checkpoint.ToolApproval.Plan.Options = checkpoint.ToolApproval.Plan.Options[:2]
+	checkpoint.ToolApproval.Plan.Options[1].Disabled = true
 	if got := fixtureApprovalOption(fixture, checkpoint); got != "" {
 		t.Fatalf("unavailable lease fell back to an insufficient option: %q", got)
 	}

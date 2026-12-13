@@ -51,9 +51,8 @@
       2
     ],
     "find_calls": 1,
-    "glob_calls": 0,
     "find_result_cardinality": [
-      4
+      2
     ]
   },
   "survey": {

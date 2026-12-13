@@ -5,9 +5,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -90,6 +92,28 @@ func TestPresenceExpiryNeverDiscardsDocumentWork(t *testing.T) {
 	testutil.FailErr(t, "read after expiration", err)
 	if len(current.Participants) != 0 || current.Draft != accepted.Document.Draft || !current.Dirty || current.Revision != accepted.Document.Revision {
 		t.Fatalf("presence expiration changed durable work: %+v", current)
+	}
+}
+
+func TestPresenceExpiresOnThePresenceClock(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"a.txt": "base"})
+	clock := programtest.NewManualClock()
+	f.service.SetPresenceClock(clock)
+	d := f.open(t, "a.txt")
+	replicaForTest(t, f, d, "window")
+	changes := len(*f.changes)
+	participants := func() int {
+		current, err := f.service.CurrentSnapshot(t.Context(), f.project.ID, d.ID)
+		testutil.FailErr(t, "read presence", err)
+		return len(current.Participants)
+	}
+	clock.Advance(participantTTL - time.Nanosecond)
+	if participants() != 1 || len(*f.changes) != changes {
+		t.Fatal("presence expired before its time on the presence clock")
+	}
+	clock.Advance(time.Nanosecond)
+	if participants() != 0 || len(*f.changes) != changes+1 {
+		t.Fatalf("expiry left %d participants and %d new events, want 0 and 1", participants(), len(*f.changes)-changes)
 	}
 }
 

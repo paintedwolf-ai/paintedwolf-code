@@ -58,7 +58,7 @@ func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T
 		Name:           "api-builder",
 		AgentType:      "implementer",
 		ScopeMode:      workerrecords.ScopeWrite,
-		Brief:          "build api",
+		Charter:        api.WorkerTaskCharter{Goal: "build api"},
 		ChildSessionID: "child-1",
 		WorkflowRunID:  "run-1",
 		Files:          []string{"internal/api.go"},

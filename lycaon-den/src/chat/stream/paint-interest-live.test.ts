@@ -101,7 +101,7 @@ describe("paint interest live streams", () => {
       sessionActivity: {},
       messages: [{ id: "message-1", role: "assistant", status: "streaming", content: "" }],
       workerTranscripts: {
-        "worker-1": { rows: [{ id: "row-1", role: "assistant", status: "streaming", content: "" }] },
+        "child-1": { rows: [{ id: "row-1", role: "assistant", status: "streaming", content: "" }] },
       },
     };
     const [shown, setShown] = createSignal(true);
@@ -109,8 +109,7 @@ describe("paint interest live streams", () => {
       bindPaintInterestLiveStreams({
         appStore: { state } as unknown as AppStore,
         client: () => client,
-        paintedWorker: () =>
-          shown() ? { workerId: "worker-1", childSessionId: "child-1" } : null,
+        paintedWorkerSession: () => (shown() ? "child-1" : null),
       });
       return rootDispose;
     });

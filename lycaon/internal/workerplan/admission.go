@@ -216,12 +216,13 @@ func (s *Service) ResolvePlannedWorkflowWork(ctx context.Context, sessionID, wor
 	if err != nil || !found {
 		return spawn.WorkflowWork{}, false, err
 	}
+	charter := w.Charter
 	return spawn.WorkflowWork{
 		RunID:     w.WorkflowRunID,
 		Phase:     w.WorkflowPhase,
 		AgentType: w.AgentType,
 		Scope:     &api.TaskScope{Mode: api.TaskScopeMode(w.ScopeMode), Paths: append([]string(nil), w.Files...)},
-		Charter:   &api.WorkerTaskCharter{Goal: w.Brief, DoneWhen: append([]string(nil), w.Criteria...)},
+		Charter:   &charter,
 	}, true, nil
 }
 

@@ -4,20 +4,10 @@ import {
   isDenTranscriptMessage,
   isInternalTranscriptMessage,
   isInternalTranscriptUserMessage,
-  isWorkflowBoundaryMessage,
 } from "./message-transcript.ts";
 
 describe("message-transcript", () => {
   it("treats transcript-visible workflow_boundary as Den chat", () => {
-    expect(
-      isWorkflowBoundaryMessage({
-        id: "b1",
-        role: "system", origin: "host" as const, authority: "system" as const, trust_tier: "trusted" as const,
-        content: "",
-        kind: "workflow_boundary",
-        created_at: "t",
-      }),
-    ).toBe(true);
     expect(
       isDenTranscriptMessage({
         id: "b1",

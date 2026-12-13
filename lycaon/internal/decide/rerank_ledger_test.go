@@ -12,7 +12,7 @@ func TestRerankLedgerSumsAnsweredCallsOnly(t *testing.T) {
 	}
 	engine := Engine{Name: "Bialy", Model: "mmbert-base", Head: "code-rank"}
 	ledger.Record(Outcome{Site: SiteSummarizeDefinitions, Engine: engine, Candidates: 40, Scored: 24, Elapsed: 90 * time.Millisecond})
-	ledger.Record(Outcome{Site: SiteSummarizeStructure, Candidates: 12, Abstained: true, Reason: "nothing to rank", Elapsed: time.Millisecond})
+	ledger.Record(Outcome{Site: SiteSummarizeStructure, Candidates: 12, Abstained: true, Reason: AbstainNothingToRank, Elapsed: time.Millisecond})
 	ledger.Record(Outcome{Site: SiteSummarizeStructure, Engine: engine, Candidates: 30, Scored: 24, Elapsed: 60 * time.Millisecond})
 	got := ledger.Receipt()
 	if got == nil {
@@ -26,7 +26,7 @@ func TestRerankLedgerSumsAnsweredCallsOnly(t *testing.T) {
 	}
 
 	abstaining := NewRerankLedger()
-	abstaining.Record(Outcome{Site: SiteWebPages, Abstained: true, Reason: "engine unavailable"})
+	abstaining.Record(Outcome{Site: SiteWebPages, Abstained: true, Reason: AbstainEngineUnavailable})
 	if abstaining.Receipt() != nil {
 		t.Fatal("a ledger of abstentions must carry no receipt")
 	}

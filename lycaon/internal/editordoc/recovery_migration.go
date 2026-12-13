@@ -107,13 +107,13 @@ func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryT
 				if v == "" {
 					continue
 				}
-				cell = s.text(&id, binding, &v)
+				cell = s.text(ctx, &id, binding, &v)
 				raw = []byte(v)
 			case []byte:
 				if len(v) == 0 {
 					continue
 				}
-				cell = s.bytes(&id, rev, binding, &v)
+				cell = s.bytes(ctx, &id, rev, binding, &v)
 				raw = v
 			default:
 				return false, fmt.Errorf("unexpected storage type %T for %s", v, col)

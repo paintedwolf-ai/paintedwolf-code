@@ -456,11 +456,8 @@ func TestModelSecretScreenPublicHitCannotMaskUnknownHit(t *testing.T) {
 func TestModelSecretScreenWithholdSendsNothingAndCarriesGuidance(t *testing.T) {
 	m := modelScreenMatcher(t)
 	req := modelSecretRequest()
-	ctx := modelcall.WithResidentPreparation(t.Context(), func() {})
-	screen := NewModelSecretScreen(m, func(approvalCtx context.Context, _ secretmatch.Alert) (secretmatch.Resolution, error) {
-		if modelcall.HasResidentPreparation(approvalCtx) {
-			t.Fatal("held resident during approval")
-		}
+	ctx := t.Context()
+	screen := NewModelSecretScreen(m, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
 		return secretmatch.Resolution{Decision: secretmatch.Withhold, Guidance: "use the staging key"}, nil
 	})
 	got, err := screen.Screen(ctx, ScreenDestination{ID: "provider", Label: "Provider"}, req)

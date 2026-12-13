@@ -34,20 +34,33 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	var released []migrations.Baseline
-	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
-		return nil, fmt.Errorf("decode released schemas: %w", err)
-	}
-	resultPaths := migrations.ToolResultPaths()
-	steps := []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
-	}
-	registry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
+	released, err := ReleasedBaselines()
 	if err != nil {
 		return nil, err
 	}
-	return registry.WithCheckpointFamilyScopes(current)
+	return migrations.New(current, released, []migrations.Step{
+		migrations.SourceNamespace(), migrations.PresenceAuthenticators(), migrations.ToolResultPaths(), migrations.Revision5(),
+	})
+}
+
+// ReleasedBaselines lists the schema revisions some released build holds.
+// Only release preparation adds to the list.
+func ReleasedBaselines() ([]migrations.Released, error) {
+	var released []migrations.Released
+	if err := json.Unmarshal(releasedBaselinesJSON, &released); err != nil {
+		return nil, fmt.Errorf("decode released schemas: %w", err)
+	}
+	return released, nil
+}
+
+// CurrentReleaseRecord is the record release preparation adds to
+// released-baselines.json when it seals the current revision.
+func CurrentReleaseRecord(ctx context.Context) (migrations.Released, error) {
+	registry, err := schemaRegistry(ctx)
+	if err != nil {
+		return migrations.Released{}, err
+	}
+	return registry.ReleaseRecord(), nil
 }
 
 // CurrentBaseline identifies the fresh-install schema.

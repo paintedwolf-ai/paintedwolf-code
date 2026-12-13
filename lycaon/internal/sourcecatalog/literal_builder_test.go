@@ -7,7 +7,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/litprefilter"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 func assertLiteralBuilder(t *testing.T, input []byte, chunk int) {
@@ -27,7 +27,7 @@ func assertLiteralBuilder(t *testing.T, input []byte, chunk int) {
 		}
 		return
 	}
-	folded := litprefilter.AppendCanonicalFold(nil, input)
+	folded := gconfig.AppendFoldedKeyword(nil, input)
 	want := newLiteralBloom(int64(len(input)))
 	for i := 0; i+2 < len(folded); i++ {
 		want.add([3]byte{folded[i], folded[i+1], folded[i+2]})

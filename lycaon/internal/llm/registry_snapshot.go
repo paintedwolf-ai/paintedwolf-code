@@ -1,13 +1,11 @@
 package llm
 
 import (
-	"errors"
 	"sort"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
-	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -202,18 +200,4 @@ func (s *providerRegistrySnapshot) cloneProviders() map[string]modelcall.Provide
 		out[id] = provider
 	}
 	return out
-}
-
-// The exact adapter being measured or decorated must own the failed native
-// request, even if the same configured provider ID was replaced concurrently.
-func (s *providerRegistrySnapshot) checkRecoveryTarget(target *modelcall.RecoveryTarget, id, model string) error {
-	if target == nil {
-		return nil
-	}
-	if s != nil && target.Provider == id && target.Model == model && target.Artifact != "" {
-		if _, ok := providerAdapter(s.providers[id]).(*nativegen.Provider); ok {
-			return nil
-		}
-	}
-	return errors.New("recovery target no longer selects the original native provider and model")
 }

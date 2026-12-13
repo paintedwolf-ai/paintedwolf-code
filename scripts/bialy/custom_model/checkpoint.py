@@ -1,12 +1,10 @@
-"""Durable run-local checkpoints and interruption-safe reference scores."""
+"""Durable run-local checkpoints."""
 from contextlib import contextmanager
 import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import shutil
-import sqlite3
 import uuid
 
 from common import digest, file_digest
@@ -105,34 +103,6 @@ class Checkpoints:
                 shutil.rmtree(obsolete)
         sync_directory(self.root)
         return target
-
-
-class ReferenceCache:
-    def __init__(self, path, identity):
-        self.identity = identity
-        self.db = sqlite3.connect(path)
-        self.db.execute("PRAGMA synchronous=FULL")
-        self.db.execute("CREATE TABLE IF NOT EXISTS scores(key TEXT PRIMARY KEY, value REAL NOT NULL, digest TEXT NOT NULL)")
-        if self.db.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-            raise ValueError("reference cache is corrupt; preserve it and rebuild the cache")
-
-    def get(self, key):
-        row = self.db.execute("SELECT value,digest FROM scores WHERE key=?", (key,)).fetchone()
-        if row is None:
-            return None
-        value, checksum = row
-        if not math.isfinite(value) or checksum != digest([self.identity,key,value]):
-            return None
-        return value
-
-    def put(self, key, value):
-        if not math.isfinite(value):
-            raise ValueError("reference score is not finite")
-        with self.db:
-            self.db.execute("INSERT OR REPLACE INTO scores VALUES(?,?,?)", (key,value,digest([self.identity,key,value])))
-
-    def close(self):
-        self.db.close()
 
 
 @contextmanager

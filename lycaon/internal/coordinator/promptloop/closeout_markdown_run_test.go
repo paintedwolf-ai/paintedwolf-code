@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -100,12 +101,12 @@ func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdow
 	deps.Closeout.CitationRoots = func(context.Context, *api.Session) evidence.CitationRoots { return evidence.CitationRoots{} }
 	deps.Closeout.EvaluateCloseoutBlock = func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
 		if gc.Rejection.RejectObservation == guidance.PresentationObservation(guidance.PresentImageUnobservedCode) {
-			return &oar.Decision{Code: guidance.PresentImageUnobservedCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.PresentImageUnobservedCode]}, nil
+			return &oar.Decision{Code: guidance.PresentImageUnobservedCode, Effect: oarcore.EffectBlock, Data: gc.RejectData[guidance.PresentImageUnobservedCode]}, nil
 		}
 		if len(gc.Grounding.UnobservedCitedHandles) == 0 {
 			return nil, nil
 		}
-		return &oar.Decision{Code: guidance.SynthHandleNotInLegsCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthHandleNotInLegsCode]}, nil
+		return &oar.Decision{Code: guidance.SynthHandleNotInLegsCode, Effect: oarcore.EffectBlock, Data: gc.RejectData[guidance.SynthHandleNotInLegsCode]}, nil
 	}
 	deps.Closeout.CloseoutStallState = func(context.Context, string) guidance.RetainedCloseout { return r.retained }
 	deps.Closeout.NoteCloseoutGroundingReject = func(_ context.Context, _, code, key string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (int, string) {
@@ -330,7 +331,7 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 			evaluate := r.deps.Closeout.EvaluateCloseoutBlock
 			r.deps.Closeout.EvaluateCloseoutBlock = func(ctx context.Context, sess *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
 				if gc.Grounding.CitationUnverifiable {
-					return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
+					return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oarcore.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
 				}
 				return evaluate(ctx, sess, gc)
 			}
@@ -422,7 +423,7 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 	evaluate := r.deps.Closeout.EvaluateCloseoutBlock
 	r.deps.Closeout.EvaluateCloseoutBlock = func(ctx context.Context, sess *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
 		if gc.Grounding.CitationUnverifiable {
-			return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
+			return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oarcore.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
 		}
 		return evaluate(ctx, sess, gc)
 	}

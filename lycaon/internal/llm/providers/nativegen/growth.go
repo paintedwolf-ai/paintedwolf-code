@@ -16,7 +16,7 @@ func mayGrowKV(method string, target any) bool {
 	return false
 }
 
-func (p *Runtime) checkGrowth(plan resourcePlan, m memoryObservation, warning *memoryEnvelope) error {
+func (p *Runtime) checkGrowth(plan resourcePlan, m memoryObservation) error {
 	if m.AllocatedDeviceBytes > plan.DeviceReservationBytes || m.KVBytes > plan.KVCapacityBytes {
 		return errors.New("native generation: measured allocation exceeds admitted memory")
 	}
@@ -25,12 +25,12 @@ func (p *Runtime) checkGrowth(plan resourcePlan, m memoryObservation, warning *m
 	// reusable device allocations are overlapping credits.
 	growth := min(plan.KVCapacityBytes-m.KVBytes+plan.WorkspaceBytes+plan.AllocatorCacheBytes,
 		plan.DeviceReservationBytes-m.AllocatedDeviceBytes)
-	available, underWarning, err := p.loadBudget(warning, m.AllocatedDeviceBytes)
+	available, err := p.liveLoadBudget()
 	if err != nil {
 		return atMemoryPhase(err, "kv_growth", growth)
 	}
 	if available < growth {
-		return headroomRefusal("kv_growth", "macOS has too little memory headroom for generation", available, growth, underWarning)
+		return headroomRefusal("kv_growth", "macOS has too little memory headroom for generation", available, growth, false)
 	}
 	return nil
 }

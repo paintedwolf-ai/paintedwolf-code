@@ -2,7 +2,6 @@ package turnload
 
 import (
 	"context"
-	"errors"
 	"math"
 	"sort"
 	"time"
@@ -91,11 +90,11 @@ func Decide(ctx context.Context, d decide.Decider, spec TurnSpec, state State, c
 	candidates = spec.Tools.Candidates(candidates)
 	out := Decision{Candidates: candidates}
 	if d == nil || !d.Available() {
-		out.Abstained, out.Reason, out.Failure = true, "engine unavailable", RankingUnavailable
+		out.Abstained, out.Reason, out.Failure = true, string(decide.AbstainEngineUnavailable), RankingUnavailable
 		return out
 	}
 	if len(candidates) == 0 {
-		out.Abstained, out.Reason = true, "nothing to decide"
+		out.Abstained, out.Reason = true, string(decide.AbstainNothingToRank)
 		return out
 	}
 	callCtx, cancel := context.WithTimeout(ctx, spec.Deadline())
@@ -126,14 +125,9 @@ func Decide(ctx context.Context, d decide.Decider, spec TurnSpec, state State, c
 }
 
 func abstainReason(err error) string {
-	switch {
-	case errors.Is(err, decide.ErrDisabled):
-		return "engine disabled"
-	case errors.Is(err, decide.ErrUnavailable):
-		return "engine unavailable"
-	case errors.Is(err, decide.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
-		return "deadline exceeded"
-	default:
-		return "engine fault: " + err.Error()
+	reason := decide.AbstainReasonFor(err)
+	if reason == decide.AbstainEngineFault {
+		return string(reason) + ": " + err.Error()
 	}
+	return string(reason)
 }

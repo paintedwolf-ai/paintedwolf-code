@@ -58,7 +58,7 @@ func TestCloseoutGatesPassedAnchoredSecurityEvidence(t *testing.T) {
 		Name:           "leg-1",
 		AgentType:      "implementer",
 		ScopeMode:      workerrecords.ScopeWrite,
-		Brief:          "Verify landed source",
+		Charter:        api.WorkerTaskCharter{Goal: "Verify landed source"},
 		ChildSessionID: "child-closeout",
 		BlueprintPath:  "plans/test.md",
 		WorkflowRunID:  "run-closeout",

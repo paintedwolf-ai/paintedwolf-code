@@ -65,7 +65,8 @@ def host_temp(environment):
 
 
 def run_root(environment):
-    return host_temp(environment) / f"paintedwolf-test-runs-{os.getuid()}"
+    # Compact directory name keeps physical AF_UNIX socket paths within platform sun_path limits.
+    return host_temp(environment) / f"pw-r-{os.getuid()}"
 
 
 def lock_root(repo_root):

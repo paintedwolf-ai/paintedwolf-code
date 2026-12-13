@@ -56,7 +56,7 @@ func newContextQualEnv(t *testing.T) *contextQualEnv {
 
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
 		Name: "parser-worker", AgentType: "repo-researcher", ScopeMode: "read",
-		ChildSessionID: "child-worker", Brief: "BRIEF_TOKEN_V1",
+		ChildSessionID: "child-worker", Charter: api.WorkerTaskCharter{Goal: "BRIEF_TOKEN_V1"},
 	})
 	testutil.FailErr(t, "create worker", err)
 
@@ -169,7 +169,7 @@ func TestMultiRoundWorkerContextAcrossCompactionFitAndBriefReplacement(t *testin
 	e.insertJob(t, "job-r2", "implementer")
 	_, err = e.records.StartRound(t.Context(), e.coord, workerrecords.Op{ID: "start-r2"}, e.workerID, workerrecords.RoundStart{
 		JobID: "job-r2", ExecutionTarget: "local", Instruction: "INSTR_R2_UTF8_FIX",
-		Brief: "BRIEF_TOKEN_V2", AgentType: "implementer", ScopeMode: "write",
+		Goal: "BRIEF_TOKEN_V2", AgentType: "implementer", ScopeMode: "write",
 	})
 	testutil.FailErr(t, "start r2", err)
 	_, err = e.records.RecordPreparation(t.Context(), e.coord, workerrecords.Op{ID: "prep-r2"}, e.workerID, workerrecords.Preparation{

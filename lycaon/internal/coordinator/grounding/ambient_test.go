@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -84,7 +85,7 @@ func TestAmbientGroundingDeliversOnceWithoutBlockingAndResetsCounters(t *testing
 	const sessionID = "ambient-lifecycle"
 	var notices []*oar.Decision
 	coord.Pipeline.SetAdvisorySink(func(_ context.Context, _ string, anchor string, d *oar.Decision) error {
-		if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oar.EffectNudge {
+		if anchor != oar.AnchorCoordinatorPostTurn || d.Effect != oarcore.EffectNudge {
 			t.Fatalf("ambient decision changed boundary or effect: %s %+v", anchor, d)
 		}
 		notices = append(notices, d)

@@ -23,9 +23,11 @@ type quoteToken struct {
 
 type lexicalSyntax struct {
 	supported bool
-	lines     []lineToken
-	blocks    []blockToken
-	quotes    []quoteToken
+	// markup grammars parse <!-- --> comments as ordinary text nodes.
+	markup bool
+	lines  []lineToken
+	blocks []blockToken
+	quotes []quoteToken
 }
 
 func lexicalComments(language string, src []byte) ([]comment, bool) {
@@ -230,7 +232,7 @@ func lexicalSyntaxFor(language string) lexicalSyntax {
 			quotes:    single,
 		}
 	case "html", "markdown", "xml":
-		return lexicalSyntax{supported: true, blocks: []blockToken{{start: "<!--", end: "-->"}}}
+		return lexicalSyntax{supported: true, markup: true, blocks: []blockToken{{start: "<!--", end: "-->"}}}
 	case "lua":
 		return lexicalSyntax{
 			supported: true,
