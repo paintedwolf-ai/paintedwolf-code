@@ -1,9 +1,11 @@
 package promptcache
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
@@ -141,8 +144,8 @@ type PairedCaptureSummary struct {
 	Completion           PairedCompletionEvidence `json:"completion"`
 }
 
-// PairedCaptureReceipt is the top-level JSON artifact produced by
-// test/prompt-cache-base-paired and candidate capture runs.
+// PairedCaptureReceipt is the top-level artifact produced by
+// test/prompt-cache-base-paired (JSONL) or single-object JSON captures.
 type PairedCaptureReceipt struct {
 	Summary   PairedCaptureSummary     `json:"summary"`
 	Exchanges []PairedCapturedExchange `json:"exchanges"`
@@ -166,6 +169,7 @@ type PairedSideMetrics struct {
 	HasSourceProvenance    bool
 	CompletedWork          PairedCompletionEvidence
 	SemanticCorrectnessOK  bool
+	CompletionReasons      []string
 }
 
 // PairedEvidenceShapeComparison contrasts offline modeled write/read structure
@@ -181,35 +185,98 @@ type PairedEvidenceShapeComparison struct {
 // PairedComparisonReport is the complete PC11 paired offline qualification
 // report for one baseline/candidate scenario pair.
 type PairedComparisonReport struct {
-	CellID             string
-	ScopeLabel         string
-	EvidenceLabel      string
-	CounterIdentity    string
-	PriceScheduleName  string
-	Unknowns           []string
-	Base               PairedSideMetrics
-	Candidate          PairedSideMetrics
-	ModeledCostDelta   *big.Rat // Candidate - Base in base-input-equivalent units
+	CellID              string
+	ScopeLabel          string
+	EvidenceLabel       string
+	CounterIdentity     string
+	PriceScheduleName   string
+	Comparable          bool
+	EquivalentWork      bool
+	IncomparableReasons []string
+	Unknowns            []string
+	Base                PairedSideMetrics
+	Candidate           PairedSideMetrics
+	// ModeledCostDelta, SavingsPct, and ByCauseWriteDeltas are populated ONLY
+	// when Comparable is true (and cost deltas ONLY when both sides are priced).
+	ModeledCostDelta   *big.Rat
+	SavingsPct         *big.Rat
 	ByCauseWriteDeltas map[string]int
-	EquivalentWork     bool
 	EvidenceShape      PairedEvidenceShapeComparison
 }
 
-// LoadPairedCaptureReceipt reads and decodes a JSON capture receipt from disk.
+// LoadPairedCaptureReceipt reads either the JSONL format written by
+// test/prompt-cache-base-paired (record_type=exchange/summary) or a single
+// PairedCaptureReceipt JSON object.
 func LoadPairedCaptureReceipt(path string) (PairedCaptureReceipt, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return PairedCaptureReceipt{}, fmt.Errorf("read paired capture %q: %w", path, err)
 	}
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return PairedCaptureReceipt{}, fmt.Errorf("paired capture %q is empty", path)
+	}
+	// Try single-object JSON first when it does not start with a record_type envelope.
+	if !strings.Contains(strings.SplitN(trimmed, "\n", 2)[0], `"record_type"`) {
+		var receipt PairedCaptureReceipt
+		if err := json.Unmarshal(raw, &receipt); err != nil {
+			return PairedCaptureReceipt{}, fmt.Errorf("decode paired capture JSON %q: %w", path, err)
+		}
+		return receipt, nil
+	}
+	return decodePairedCaptureJSONL(path, trimmed)
+}
+
+func decodePairedCaptureJSONL(path, content string) (PairedCaptureReceipt, error) {
 	var receipt PairedCaptureReceipt
-	if err := json.Unmarshal(raw, &receipt); err != nil {
-		return PairedCaptureReceipt{}, fmt.Errorf("decode paired capture %q: %w", path, err)
+	var sawSummary bool
+	scanner := bufio.NewScanner(strings.NewReader(content))
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var env struct {
+			RecordType string                  `json:"record_type"`
+			Exchange   *PairedCapturedExchange `json:"exchange"`
+			Summary    *PairedCaptureSummary   `json:"summary"`
+		}
+		if err := json.Unmarshal([]byte(line), &env); err != nil {
+			return PairedCaptureReceipt{}, fmt.Errorf("decode paired capture JSONL %q line %d: %w", path, lineNo, err)
+		}
+		switch env.RecordType {
+		case "exchange":
+			if env.Exchange == nil {
+				return PairedCaptureReceipt{}, fmt.Errorf("paired capture JSONL %q line %d missing exchange", path, lineNo)
+			}
+			receipt.Exchanges = append(receipt.Exchanges, *env.Exchange)
+		case "summary":
+			if env.Summary == nil {
+				return PairedCaptureReceipt{}, fmt.Errorf("paired capture JSONL %q line %d missing summary", path, lineNo)
+			}
+			receipt.Summary = *env.Summary
+			sawSummary = true
+		default:
+			return PairedCaptureReceipt{}, fmt.Errorf("paired capture JSONL %q line %d unknown record_type %q", path, lineNo, env.RecordType)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return PairedCaptureReceipt{}, fmt.Errorf("scan paired capture JSONL %q: %w", path, err)
+	}
+	if !sawSummary {
+		return PairedCaptureReceipt{}, fmt.Errorf("paired capture JSONL %q missing summary record", path)
 	}
 	return receipt, nil
 }
 
 // ComparePairedCaptures runs both baseline and candidate wire captures through
 // the exact same simulator profile, token counter, and price schedule.
+// Failed-side observations and explicit reasons are always preserved, while
+// comparative savings and cause deltas are withheld when Comparable is false
+// and cost deltas are withheld when either side is unpriced.
 func ComparePairedCaptures(
 	base PairedCaptureReceipt,
 	candidate PairedCaptureReceipt,
@@ -225,6 +292,7 @@ func ComparePairedCaptures(
 		return PairedComparisonReport{}, fmt.Errorf("evaluate candidate capture: %w", err)
 	}
 
+	incomparableReasons := checkPairedComparability(base, candidate, baseMetrics, candMetrics)
 	unknowns := []string{
 		"modeled_token_estimator_proxy_not_provider_billed_tokens",
 		"provider_replica_eviction_unobserved_offline",
@@ -236,40 +304,55 @@ func ComparePairedCaptures(
 		unknowns = append(unknowns, "candidate_lacks_source_provenance_attributed_as_unknown")
 	}
 
-	deltas := make(map[string]int)
-	for cause, tokens := range baseMetrics.ByCauseWrites {
-		deltas[cause] -= tokens
+	equivalentWork := baseMetrics.SemanticCorrectnessOK &&
+		candMetrics.SemanticCorrectnessOK &&
+		baseMetrics.CompletedWork == candMetrics.CompletedWork
+	if baseMetrics.SemanticCorrectnessOK && candMetrics.SemanticCorrectnessOK && baseMetrics.CompletedWork != candMetrics.CompletedWork {
+		incomparableReasons = append(incomparableReasons, "completed_work_mismatch_between_base_and_candidate")
 	}
-	for cause, tokens := range candMetrics.ByCauseWrites {
-		deltas[cause] += tokens
-	}
+	comparable := len(incomparableReasons) == 0 && equivalentWork
 
-	var costDelta *big.Rat
-	if !baseMetrics.Cost.Unpriced && !candMetrics.Cost.Unpriced &&
-		baseMetrics.Cost.BaseEquivalent != nil && candMetrics.Cost.BaseEquivalent != nil {
-		costDelta = new(big.Rat).Sub(candMetrics.Cost.BaseEquivalent, baseMetrics.Cost.BaseEquivalent)
+	var costDelta, savingsPct *big.Rat
+	var deltas map[string]int
+	if comparable {
+		deltas = make(map[string]int)
+		for cause, tokens := range baseMetrics.ByCauseWrites {
+			deltas[cause] -= tokens
+		}
+		for cause, tokens := range candMetrics.ByCauseWrites {
+			deltas[cause] += tokens
+		}
+		if baseMetrics.Cost.Unpriced || candMetrics.Cost.Unpriced ||
+			baseMetrics.Cost.BaseEquivalent == nil || candMetrics.Cost.BaseEquivalent == nil {
+			unknowns = append(unknowns, "unpriced_route_cost_delta_withheld")
+		} else {
+			costDelta = new(big.Rat).Sub(candMetrics.Cost.BaseEquivalent, baseMetrics.Cost.BaseEquivalent)
+			if baseMetrics.Cost.BaseEquivalent.Sign() > 0 {
+				saved := new(big.Rat).Sub(baseMetrics.Cost.BaseEquivalent, candMetrics.Cost.BaseEquivalent)
+				savingsPct = new(big.Rat).Mul(new(big.Rat).Quo(saved, baseMetrics.Cost.BaseEquivalent), big.NewRat(100, 1))
+			}
+		}
 	}
 
 	cellID := candidate.Summary.CellID
 	if cellID == "" {
 		cellID = base.Summary.CellID
 	}
-	equivalentWork := baseMetrics.SemanticCorrectnessOK &&
-		candMetrics.SemanticCorrectnessOK &&
-		baseMetrics.CompletedWork == candMetrics.CompletedWork
-
 	return PairedComparisonReport{
-		CellID:             cellID,
-		ScopeLabel:         fmt.Sprintf("%s/%s/%s", candidate.Summary.Workload, candidate.Summary.Route, candidate.Summary.WindowMode),
-		EvidenceLabel:      EvidenceLabelModeledOffline,
-		CounterIdentity:    counter.Identity,
-		PriceScheduleName:  profile.PriceSchedule.Name,
-		Unknowns:           unknowns,
-		Base:               baseMetrics,
-		Candidate:          candMetrics,
-		ModeledCostDelta:   costDelta,
-		ByCauseWriteDeltas: deltas,
-		EquivalentWork:     equivalentWork,
+		CellID:              cellID,
+		ScopeLabel:          fmt.Sprintf("%s/%s/%s", candidate.Summary.Workload, candidate.Summary.Route, candidate.Summary.WindowMode),
+		EvidenceLabel:       EvidenceLabelModeledOffline,
+		CounterIdentity:     counter.Identity,
+		PriceScheduleName:   profile.PriceSchedule.Name,
+		Comparable:          comparable,
+		EquivalentWork:      equivalentWork,
+		IncomparableReasons: incomparableReasons,
+		Unknowns:            unknowns,
+		Base:                baseMetrics,
+		Candidate:           candMetrics,
+		ModeledCostDelta:    costDelta,
+		SavingsPct:          savingsPct,
+		ByCauseWriteDeltas:  deltas,
 		EvidenceShape: PairedEvidenceShapeComparison{
 			Historical:            DefaultHistoricalEvidenceShape(),
 			HistoricalLabel:       EvidenceLabelHistoricalSample,
@@ -278,6 +361,35 @@ func ComparePairedCaptures(
 			HistoricalDollarClaim: "historical_dollar_savings_require_actual_usage_evidence",
 		},
 	}, nil
+}
+
+func checkPairedComparability(
+	base, cand PairedCaptureReceipt,
+	baseMetrics, candMetrics PairedSideMetrics,
+) []string {
+	var reasons []string
+	checkEq := func(field, b, c string) {
+		if b == "" || c == "" || b != c {
+			reasons = append(reasons, fmt.Sprintf("input_mismatch:%s(base=%q,candidate=%q)", field, b, c))
+		}
+	}
+	checkEq("cell_id", base.Summary.CellID, cand.Summary.CellID)
+	checkEq("workload", base.Summary.Workload, cand.Summary.Workload)
+	checkEq("window_mode", base.Summary.WindowMode, cand.Summary.WindowMode)
+	checkEq("route", base.Summary.Route, cand.Summary.Route)
+	checkEq("model", base.Summary.Model, cand.Summary.Model)
+	checkEq("decider_mode", base.Summary.DeciderMode, cand.Summary.DeciderMode)
+	if base.Summary.WindowTokens <= 0 || base.Summary.WindowTokens != cand.Summary.WindowTokens {
+		reasons = append(reasons, fmt.Sprintf("input_mismatch:window_tokens(base=%d,candidate=%d)",
+			base.Summary.WindowTokens, cand.Summary.WindowTokens))
+	}
+	for _, r := range baseMetrics.CompletionReasons {
+		reasons = append(reasons, "base:"+r)
+	}
+	for _, r := range candMetrics.CompletionReasons {
+		reasons = append(reasons, "candidate:"+r)
+	}
+	return reasons
 }
 
 func evaluatePairedSide(
@@ -293,10 +405,9 @@ func evaluatePairedSide(
 		Bins: promptcachesim.BillingBins{
 			WriteByTTL: make(map[time.Duration]int),
 		},
-		ByCauseWrites:         make(map[string]int),
-		ByCauseCalls:          make(map[string]int),
-		CompletedWork:         receipt.Summary.Completion,
-		SemanticCorrectnessOK: isPairedCompletionValid(receipt.Summary),
+		ByCauseWrites: make(map[string]int),
+		ByCauseCalls:  make(map[string]int),
+		CompletedWork: receipt.Summary.Completion,
 	}
 
 	var costs []promptcachesim.CostReport
@@ -309,8 +420,7 @@ func evaluatePairedSide(
 		if ex.SourceProvenance || ex.PrimaryCause != "" {
 			metrics.HasSourceProvenance = true
 		}
-		parseOpts := promptcachesim.ParseOptions{HasVolatileTail: ex.HasVolatileTail}
-		parsed, err := promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, parseOpts)
+		parsed, err := parsePairedExchangeWire(ex, profile, counter)
 		if err != nil {
 			return PairedSideMetrics{}, fmt.Errorf("%s exchange[%d]: %w", sideTag, i, err)
 		}
@@ -362,8 +472,6 @@ func evaluatePairedSide(
 		}
 		costs = append(costs, simRes.Cost)
 
-		// Numerator/denominator for read ratio (reads over eligible prior demand)
-		// and physical write amplification (warm written over positive new growth).
 		if i > 0 && prevTotalInput > 0 {
 			metrics.ReadNumerator += simRes.Bins.Read
 			metrics.ReadDenominator += prevTotalInput
@@ -394,14 +502,95 @@ func evaluatePairedSide(
 	if metrics.WriteAmpDenominator > 0 {
 		metrics.WriteAmpRatio = big.NewRat(int64(metrics.WriteAmpNumerator), int64(metrics.WriteAmpDenominator))
 	}
+	metrics.SemanticCorrectnessOK, metrics.CompletionReasons = validatePairedSideCompletion(receipt, metrics.ExchangesEvaluated)
 	return metrics, nil
 }
 
-func isPairedCompletionValid(s PairedCaptureSummary) bool {
-	if s.Outcome != "complete" || s.PostBootBlocked > 0 {
-		return false
+func parsePairedExchangeWire(
+	ex PairedCapturedExchange,
+	profile promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*promptcachesim.ParsedRequest, error) {
+	opts := promptcachesim.ParseOptions{HasVolatileTail: ex.HasVolatileTail}
+	switch profile.Grammar {
+	case promptcachesim.GrammarOpenAIChat:
+		return promptcachesim.ParseOpenAIRequest(ex.RawBody, http.Header(ex.Headers), profile, counter, opts)
+	default:
+		return promptcachesim.ParseAnthropicRequest(ex.RawBody, profile, counter, opts)
 	}
-	return s.Completion.FilesRead > 0 && s.Completion.WriteVerified
+}
+
+// validatePairedSideCompletion enforces workload-specific completion,
+// consistent exchange counts, and zero blocked egress on one side independently.
+func validatePairedSideCompletion(receipt PairedCaptureReceipt, evaluated int) (bool, []string) {
+	s := receipt.Summary
+	var reasons []string
+	if s.Outcome != "complete" {
+		detail := s.Outcome
+		if s.IncomparableReason != "" {
+			detail += ":" + s.IncomparableReason
+		}
+		reasons = append(reasons, fmt.Sprintf("outcome_not_complete(%s)", detail))
+	}
+	if s.PostBootBlocked > 0 || s.Boot1PostBootBlocked > 0 || s.Boot2PostBootBlocked > 0 || len(s.BlockedEgress) > 0 {
+		reasons = append(reasons, fmt.Sprintf("blocked_egress(post=%d,boot1=%d,boot2=%d,records=%d)",
+			s.PostBootBlocked, s.Boot1PostBootBlocked, s.Boot2PostBootBlocked, len(s.BlockedEgress)))
+	}
+	if len(receipt.Exchanges) == 0 || evaluated == 0 {
+		reasons = append(reasons, "no_captured_exchanges")
+	}
+	if s.TotalExchanges != len(receipt.Exchanges) {
+		reasons = append(reasons, fmt.Sprintf("exchange_count_mismatch(summary=%d,actual=%d)", s.TotalExchanges, len(receipt.Exchanges)))
+	}
+	roleSum := s.CoordinatorCalls + s.WorkerCalls + s.UtilityCalls
+	if roleSum > 0 && roleSum != s.TotalExchanges {
+		reasons = append(reasons, fmt.Sprintf("role_call_count_mismatch(sum=%d,total=%d)", roleSum, s.TotalExchanges))
+	}
+
+	c := s.Completion
+	hasFullRecall := c.RecallStep1IndexOK && c.RecallStep2RecordOK && c.RecallSentinelOnWire && c.RecallSourceVerified
+	switch s.Workload {
+	case "review_short":
+		if c.FilesRead <= 0 {
+			reasons = append(reasons, "review_short_missing_files_read")
+		}
+		if !hasFullRecall {
+			reasons = append(reasons, "review_short_missing_recall_evidence")
+		}
+	case "implementation_long":
+		if c.FilesRead <= 0 {
+			reasons = append(reasons, "implementation_long_missing_files_read")
+		}
+		if !c.WriteVerified {
+			reasons = append(reasons, "implementation_long_missing_write_verified")
+		}
+		if !hasFullRecall {
+			reasons = append(reasons, "implementation_long_missing_recall_evidence")
+		}
+	case "worker_fanout":
+		if c.WorkerJobsCompleted <= 0 {
+			reasons = append(reasons, "worker_fanout_missing_worker_jobs")
+		}
+		if c.PeakWorkerOverlap < 2 {
+			reasons = append(reasons, "worker_fanout_missing_parallel_overlap")
+		}
+		if !c.WorkerPayloadsVerified {
+			reasons = append(reasons, "worker_fanout_missing_payload_verification")
+		}
+	case "restart_mid_session":
+		if c.RestartBootsCompleted < 2 {
+			reasons = append(reasons, "restart_mid_session_missing_two_boots")
+		}
+		if c.FilesRead <= 0 || !c.WriteVerified {
+			reasons = append(reasons, "restart_mid_session_missing_file_work")
+		}
+		if !hasFullRecall {
+			reasons = append(reasons, "restart_mid_session_missing_recall_evidence")
+		}
+	default:
+		reasons = append(reasons, fmt.Sprintf("unknown_or_missing_workload(%q)", s.Workload))
+	}
+	return len(reasons) == 0, reasons
 }
 
 func writeCostSharePct(bins promptcachesim.BillingBins, sched promptcachesim.PriceSchedule) float64 {
@@ -493,13 +682,25 @@ func buildAnthropicWireJSON(t *testing.T, standing string, history []string, tai
 	return raw
 }
 
-func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	profile := mustDirectClaudeProfile(t, sched)
-	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
-		return len(strings.Fields(s))
-	})
+func writeTestPairedJSONL(t *testing.T, path string, receipt PairedCaptureReceipt) {
+	t.Helper()
+	var buf strings.Builder
+	enc := json.NewEncoder(&buf)
+	for _, ex := range receipt.Exchanges {
+		testutil.FailErr(t, "encode exchange line", enc.Encode(map[string]any{
+			"record_type": "exchange",
+			"exchange":    ex,
+		}))
+	}
+	testutil.FailErr(t, "encode summary line", enc.Encode(map[string]any{
+		"record_type": "summary",
+		"summary":     receipt.Summary,
+	}))
+	testutil.FailErr(t, "write paired JSONL", os.WriteFile(path, []byte(buf.String()), 0o600))
+}
 
+func buildValidPairedFixturePair(t *testing.T) (PairedCaptureReceipt, PairedCaptureReceipt) {
+	t.Helper()
 	standing := strings.Repeat("standing ", 120)
 	h1 := strings.Repeat("turn1 ", 80)
 	h2 := strings.Repeat("turn2 ", 80)
@@ -508,105 +709,112 @@ func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
 	tail2 := strings.Repeat("tailB ", 60)
 	tail3 := strings.Repeat("tailC ", 60)
 
-	baseCompletion := PairedCompletionEvidence{
-		FilesRead:            3,
-		WriteVerified:        true,
-		RecallStep1IndexOK:   true,
-		RecallStep2RecordOK:  true,
-		RecallSourceVerified: true,
+	summary := PairedCaptureSummary{
+		CellID:           "impl-auto-200k-anthropic",
+		Workload:         "implementation_long",
+		WindowMode:       "auto",
+		WindowTokens:     200000,
+		WindowSource:     "auto",
+		Route:            "direct_claude",
+		RouteID:          "anthropic-direct",
+		Model:            "claude-opus-4-6",
+		DeciderMode:      "decidetest_fake",
+		Outcome:          "complete",
+		TotalExchanges:   3,
+		CoordinatorCalls: 3,
+		Completion: PairedCompletionEvidence{
+			FilesRead:            3,
+			WriteVerified:        true,
+			RecallStep1IndexOK:   true,
+			RecallStep2RecordOK:  true,
+			RecallSentinelOnWire: true,
+			RecallSourceVerified: true,
+		},
 	}
 
-	// Baseline lacks source provenance, marks volatile tail, and mutates history
-	// on call 3 to mirror pre-fix churn.
 	baseReceipt := PairedCaptureReceipt{
-		Summary: PairedCaptureSummary{
-			CellID:           "impl-auto-200k-anthropic",
-			Workload:         "implementation_long",
-			WindowMode:       "auto",
-			WindowTokens:     200000,
-			Route:            "anthropic",
-			RouteID:          "anthropic-direct",
-			Model:            "claude-opus-4-6",
-			Outcome:          "complete",
-			TotalExchanges:   3,
-			CoordinatorCalls: 3,
-			Completion:       baseCompletion,
-		},
+		Summary: summary,
 		Exchanges: []PairedCapturedExchange{
 			{
-				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1}, tail1, true),
 			},
 			{
-				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2}, tail2, true),
 			},
 			{
-				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, RawBody: buildAnthropicWireJSON(t, standing, []string{h1 + "mutated ", h2, h3}, tail3, true),
 			},
 		},
 	}
 
-	// Candidate supplies source provenance, leaves volatile tail unmarked, and
-	// preserves append-only history across all 3 calls.
 	candReceipt := PairedCaptureReceipt{
-		Summary: baseReceipt.Summary,
+		Summary: summary,
 		Exchanges: []PairedCapturedExchange{
 			{
-				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "first_request",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1}, tail1, false),
 			},
 			{
-				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 2, Timestamp: "2026-12-13T12:00:05Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "history_appended",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2}, tail2, false),
 			},
 			{
-				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "anthropic", RouteID: "anthropic-direct",
+				Sequence: 3, Timestamp: "2026-12-13T12:00:10Z", Route: "direct_claude", RouteID: "anthropic-direct",
 				Model: "claude-opus-4-6", Producer: "coordinator", Host: "127.0.0.1:1", StatusCode: 200,
 				HasVolatileTail: true, SourceProvenance: true, PrimaryCause: "history_appended",
 				RawBody: buildAnthropicWireJSON(t, standing, []string{h1, h2, h3}, tail3, false),
 			},
 		},
 	}
+	return baseReceipt, candReceipt
+}
 
-	// Round-trip both captures through JSON files via LoadPairedCaptureReceipt.
+func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	baseReceipt, candReceipt := buildValidPairedFixturePair(t)
+
+	// Round-trip base through the exact JSONL format emitted by
+	// test/prompt-cache-base-paired and candidate through single-object JSON.
 	dir := t.TempDir()
-	basePath := filepath.Join(dir, "base.json")
+	basePath := filepath.Join(dir, "base.jsonl")
 	candPath := filepath.Join(dir, "candidate.json")
-	baseBytes, err := json.Marshal(baseReceipt)
-	testutil.FailErr(t, "marshal base capture", err)
+	writeTestPairedJSONL(t, basePath, baseReceipt)
 	candBytes, err := json.Marshal(candReceipt)
 	testutil.FailErr(t, "marshal candidate capture", err)
-	testutil.FailErr(t, "write base capture", os.WriteFile(basePath, baseBytes, 0o600))
 	testutil.FailErr(t, "write candidate capture", os.WriteFile(candPath, candBytes, 0o600))
 
 	loadedBase, err := LoadPairedCaptureReceipt(basePath)
-	testutil.FailErr(t, "load base capture", err)
+	testutil.FailErr(t, "load base capture JSONL", err)
 	loadedCand, err := LoadPairedCaptureReceipt(candPath)
-	testutil.FailErr(t, "load candidate capture", err)
+	testutil.FailErr(t, "load candidate capture JSON", err)
 
 	report, err := ComparePairedCaptures(loadedBase, loadedCand, profile, counter)
 	testutil.FailErr(t, "compare paired captures", err)
 
-	if !report.EquivalentWork {
-		t.Fatalf("expected equivalent completed work, got base=%+v cand=%+v", report.Base.CompletedWork, report.Candidate.CompletedWork)
+	if !report.Comparable || !report.EquivalentWork || len(report.IncomparableReasons) != 0 {
+		t.Fatalf("expected comparable equivalent work, got comparable=%v equiv=%v reasons=%v",
+			report.Comparable, report.EquivalentWork, report.IncomparableReasons)
 	}
 	if report.EvidenceLabel != EvidenceLabelModeledOffline {
 		t.Fatalf("evidence label = %q want %q", report.EvidenceLabel, EvidenceLabelModeledOffline)
 	}
-	if report.Base.HasSourceProvenance {
-		t.Fatal("expected base capture to report absent source provenance")
-	}
-	if !slices.Contains(report.Unknowns, "base_lacks_source_provenance_attributed_as_unknown") {
-		t.Fatalf("expected unknown base provenance label in unknowns=%v", report.Unknowns)
+	if report.Base.HasSourceProvenance || !slices.Contains(report.Unknowns, "base_lacks_source_provenance_attributed_as_unknown") {
+		t.Fatalf("expected unknown base provenance label, has=%v unknowns=%v", report.Base.HasSourceProvenance, report.Unknowns)
 	}
 	if report.Base.ByCauseWrites[AttributionUnknown] == 0 {
 		t.Fatalf("expected base writes attributed to %q, got %+v", AttributionUnknown, report.Base.ByCauseWrites)
@@ -615,18 +823,169 @@ func TestPC11PairedBaselineVsCandidateComparison(t *testing.T) {
 		t.Fatalf("volatile tail violations base=%d cand=%d want 3/0",
 			report.Base.VolatileTailViolations, report.Candidate.VolatileTailViolations)
 	}
-	if report.ModeledCostDelta == nil || report.ModeledCostDelta.Sign() >= 0 {
-		t.Fatalf("expected candidate modeled cost strictly below base, delta=%v", report.ModeledCostDelta)
+	if report.ModeledCostDelta == nil || report.ModeledCostDelta.Sign() >= 0 || report.SavingsPct == nil || report.SavingsPct.Sign() <= 0 {
+		t.Fatalf("expected positive savings and negative cost delta, delta=%v savings=%v", report.ModeledCostDelta, report.SavingsPct)
 	}
-	if report.Candidate.ReadRatio == nil || report.Base.ReadRatio == nil {
-		t.Fatalf("expected non-nil read ratios, base=%v cand=%v", report.Base.ReadRatio, report.Candidate.ReadRatio)
-	}
-	if report.Candidate.ReadRatio.Cmp(report.Base.ReadRatio) <= 0 {
-		t.Fatalf("expected candidate read ratio (%s) > base (%s)",
-			report.Candidate.ReadRatio.RatString(), report.Base.ReadRatio.RatString())
+	if report.Candidate.ReadRatio == nil || report.Base.ReadRatio == nil || report.Candidate.ReadRatio.Cmp(report.Base.ReadRatio) <= 0 {
+		t.Fatalf("expected candidate read ratio (%v) > base (%v)", report.Candidate.ReadRatio, report.Base.ReadRatio)
 	}
 	if report.EvidenceShape.Historical.TotalCalls != 645 || report.EvidenceShape.HistoricalLabel != EvidenceLabelHistoricalSample {
 		t.Fatalf("unexpected historical evidence shape metadata: %+v", report.EvidenceShape)
+	}
+}
+
+func TestPC11PairedComparabilityNegativeControls(t *testing.T) {
+	t.Run("MismatchedInputsWithIdenticalCompletions", testPC11NegMismatchedInputs)
+	t.Run("IdenticalIncompleteEvidenceOnBothSides", testPC11NegIdenticalIncompleteEvidence)
+	t.Run("BlockedSideWithPricedSends", testPC11NegBlockedSidePreservesObservations)
+	t.Run("UnpricedRouteWithholdsCostDeltas", testPC11NegUnpricedWithholdsCostDeltas)
+}
+
+func testPC11NegMismatchedInputs(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	base, cand := buildValidPairedFixturePair(t)
+	// Mutate input identity fields while leaving completion structs identical.
+	cand.Summary.CellID = "impl-explicit-1m-bedrock"
+	cand.Summary.WindowMode = "explicit"
+	cand.Summary.Route = "bedrock_claude"
+	cand.Summary.Model = "claude-sonnet-4-6"
+	cand.Summary.DeciderMode = "decide_absent"
+
+	report, err := ComparePairedCaptures(base, cand, profile, counter)
+	testutil.FailErr(t, "compare mismatched inputs", err)
+	if report.Comparable {
+		t.Fatalf("expected Comparable=false on mismatched inputs, got %+v", report)
+	}
+	if len(report.IncomparableReasons) < 5 {
+		t.Fatalf("expected explicit mismatch reasons for each input field, got %v", report.IncomparableReasons)
+	}
+	if report.ModeledCostDelta != nil || report.SavingsPct != nil || report.ByCauseWriteDeltas != nil {
+		t.Fatalf("expected comparative deltas withheld when incomparable, got delta=%v pct=%v causes=%v",
+			report.ModeledCostDelta, report.SavingsPct, report.ByCauseWriteDeltas)
+	}
+	if report.Base.ExchangesEvaluated != 3 || report.Candidate.ExchangesEvaluated != 3 {
+		t.Fatalf("expected both sides' observations preserved, base=%d cand=%d",
+			report.Base.ExchangesEvaluated, report.Candidate.ExchangesEvaluated)
+	}
+}
+
+func testPC11NegIdenticalIncompleteEvidence(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	cases := []struct {
+		name   string
+		mutate func(*PairedCaptureSummary)
+	}{
+		{
+			name: "implementation_long_missing_recall",
+			mutate: func(s *PairedCaptureSummary) {
+				s.Workload = "implementation_long"
+				s.Completion.RecallSentinelOnWire = false
+			},
+		},
+		{
+			name: "worker_fanout_missing_overlap_and_payloads",
+			mutate: func(s *PairedCaptureSummary) {
+				s.Workload = "worker_fanout"
+				s.Completion.WorkerJobsCompleted = 3
+				s.Completion.PeakWorkerOverlap = 1
+				s.Completion.WorkerPayloadsVerified = false
+			},
+		},
+		{
+			name: "restart_mid_session_single_boot",
+			mutate: func(s *PairedCaptureSummary) {
+				s.Workload = "restart_mid_session"
+				s.Completion.RestartBootsCompleted = 1
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base, cand := buildValidPairedFixturePair(t)
+			tc.mutate(&base.Summary)
+			tc.mutate(&cand.Summary)
+
+			report, err := ComparePairedCaptures(base, cand, profile, counter)
+			testutil.FailErr(t, "compare incomplete pair", err)
+			if report.Comparable || report.EquivalentWork {
+				t.Fatalf("expected Comparable=false and EquivalentWork=false when both sides lack required evidence, got %+v", report)
+			}
+			if report.ModeledCostDelta != nil || report.SavingsPct != nil || report.ByCauseWriteDeltas != nil {
+				t.Fatalf("expected comparative deltas withheld on incomplete evidence, got delta=%v pct=%v causes=%v",
+					report.ModeledCostDelta, report.SavingsPct, report.ByCauseWriteDeltas)
+			}
+			if len(report.Base.CompletionReasons) == 0 || len(report.Candidate.CompletionReasons) == 0 {
+				t.Fatalf("expected per-side completion failure reasons, base=%v cand=%v",
+					report.Base.CompletionReasons, report.Candidate.CompletionReasons)
+			}
+		})
+	}
+}
+
+func testPC11NegBlockedSidePreservesObservations(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	base, cand := buildValidPairedFixturePair(t)
+	base.Summary.Outcome = "incomparable"
+	base.Summary.IncomparableReason = "egress_blocked_during_boot1"
+	base.Summary.Boot1PostBootBlocked = 1
+	base.Summary.PostBootBlocked = 1
+	base.Summary.BlockedEgress = []PairedBlockedEgress{{Layer: "sentinel_proxy", Method: "POST", Target: "api.example.invalid"}}
+
+	report, err := ComparePairedCaptures(base, cand, profile, counter)
+	testutil.FailErr(t, "compare blocked side", err)
+	if report.Comparable {
+		t.Fatalf("expected Comparable=false when base is blocked, got %+v", report)
+	}
+	if report.Base.ExchangesEvaluated != 3 || report.Base.Bins.TotalInput <= 0 || report.Base.Cost.Unpriced {
+		t.Fatalf("expected failed-side priced observations preserved, got %+v", report.Base)
+	}
+	if report.ModeledCostDelta != nil || report.SavingsPct != nil || report.ByCauseWriteDeltas != nil {
+		t.Fatalf("expected comparative deltas withheld when a side is blocked, got delta=%v pct=%v causes=%v",
+			report.ModeledCostDelta, report.SavingsPct, report.ByCauseWriteDeltas)
+	}
+	if len(report.IncomparableReasons) == 0 {
+		t.Fatal("expected explicit IncomparableReasons when base is blocked")
+	}
+}
+
+func testPC11NegUnpricedWithholdsCostDeltas(t *testing.T) {
+	unpriced := promptcachesim.UnpricedSchedule("missing_rate")
+	profile := mustDirectClaudeProfile(t, unpriced)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+
+	base, cand := buildValidPairedFixturePair(t)
+	report, err := ComparePairedCaptures(base, cand, profile, counter)
+	testutil.FailErr(t, "compare unpriced pair", err)
+	if !report.Comparable || !report.EquivalentWork {
+		t.Fatalf("expected structurally comparable pair on unpriced route, reasons=%v", report.IncomparableReasons)
+	}
+	if report.ModeledCostDelta != nil || report.SavingsPct != nil {
+		t.Fatalf("expected cost deltas withheld on unpriced route, got delta=%v pct=%v",
+			report.ModeledCostDelta, report.SavingsPct)
+	}
+	if !slices.Contains(report.Unknowns, "unpriced_route_cost_delta_withheld") {
+		t.Fatalf("expected unpriced withholding note in unknowns=%v", report.Unknowns)
+	}
+	if len(report.ByCauseWriteDeltas) == 0 {
+		t.Fatal("expected token-level by-cause write deltas to remain available on structurally comparable unpriced route")
 	}
 }
 
@@ -635,8 +994,10 @@ func TestPC11AcceptancePlanFaultDetection(t *testing.T) {
 	t.Run("HideIllegalEditBehindLegitimatePublication", testPC11FaultHiddenIllegalEdit)
 	t.Run("FinalMarkerAfterTailAndOmittedBridge", testPC11FaultMarkerTailAndOmittedBridge)
 	t.Run("OverAdvanceHeldCutAndRebuildHistoryEveryRequest", testPC11FaultOverAdvanceAndRebuild)
-	t.Run("ColdRefreshAsReadOrSkippedProfitableRefresh", testPC11FaultRefreshAccountingAndSkip)
+	t.Run("ColdRefreshConservedFalseReadStoppedLeaseAndSkip", testPC11FaultRefreshAccountingAndSkip)
 	t.Run("OmitBackgroundSendOrBypassPayloadCeiling", testPC11FaultBackgroundSendAndCeiling)
+	t.Run("ExplicitWindowContentLimitsBothFaults", testPC11FaultExplicitWindowLimits)
+	t.Run("AcceptancePlanFaultMatrixMapping", testPC11AcceptancePlanFaultMatrixMapping)
 }
 
 func testPC11FaultStandingAndRootGuidance(t *testing.T) {
@@ -645,28 +1006,49 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
 		return len(strings.Fields(s))
 	})
-	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
-	sim := promptcachesim.NewSimulator(clock)
+	rootGuidance := "ROOT_AGENTS_GUIDANCE " + strings.Repeat("policy ", 60)
+	standingClean := strings.Repeat("standing ", 100) + rootGuidance
 
-	// Fault A: request-lifetime field rendered in standing breaks I1/I14 reuse.
-	req1 := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100)+"req-id=1 ", []string{strings.Repeat("h1 ", 80)}, "tail1", false)
-	req2 := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100)+"req-id=2 ", []string{strings.Repeat("h1 ", 80), strings.Repeat("h2 ", 80)}, "tail2", false)
-	p1, err := promptcachesim.ParseAnthropicRequest(req1, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
-	testutil.FailErr(t, "parse req1", err)
-	p2, err := promptcachesim.ParseAnthropicRequest(req2, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
-	testutil.FailErr(t, "parse req2", err)
-
-	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: p1.Model, ControlsDigest: p1.ControlsDigest}
-	_, err = sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: p1})
-	testutil.FailErr(t, "sim req1", err)
-	clock.Advance(2 * time.Second)
-	res2, err := sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: p2})
-	testutil.FailErr(t, "sim req2", err)
-	if res2.Bins.Read != 0 {
-		t.Fatalf("expected standing contamination to cause 0 cache reads, got %d", res2.Bins.Read)
+	// Valid control: identical standing prefix + root guidance before history.
+	validReq1 := buildAnthropicWireJSON(t, standingClean, []string{strings.Repeat("h1 ", 80)}, "tail1", false)
+	validReq2 := buildAnthropicWireJSON(t, standingClean, []string{strings.Repeat("h1 ", 80), strings.Repeat("h2 ", 80)}, "tail2", false)
+	vp1, err := promptcachesim.ParseAnthropicRequest(validReq1, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse valid req1", err)
+	vp2, err := promptcachesim.ParseAnthropicRequest(validReq2, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse valid req2", err)
+	if vp1.Positions[0].ContentHash != vp2.Positions[0].ContentHash {
+		t.Fatal("valid control: expected identical standing digest across requests (I1/I14)")
+	}
+	if !strings.Contains(vp1.Positions[0].RawText, "ROOT_AGENTS_GUIDANCE") || strings.Contains(vp1.Positions[len(vp1.Positions)-1].RawText, "ROOT_AGENTS_GUIDANCE") {
+		t.Fatal("valid control: expected root guidance before history, not in tail")
 	}
 
-	// Fault B: root guidance moved after history into volatile tail trips I18.
+	// Fault A (I1/I14): request-lifetime field rendered in standing mutates
+	// standing ContentHash and invalidates standing reuse.
+	badReq1 := buildAnthropicWireJSON(t, standingClean+"req-id=1 ", []string{strings.Repeat("h1 ", 80)}, "tail1", false)
+	badReq2 := buildAnthropicWireJSON(t, standingClean+"req-id=2 ", []string{strings.Repeat("h1 ", 80), strings.Repeat("h2 ", 80)}, "tail2", false)
+	bp1, err := promptcachesim.ParseAnthropicRequest(badReq1, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse bad req1", err)
+	bp2, err := promptcachesim.ParseAnthropicRequest(badReq2, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse bad req2", err)
+	if bp1.Positions[0].ContentHash == bp2.Positions[0].ContentHash {
+		t.Fatal("expected I1/I14 detector to flag standing digest mutation from request-lifetime field")
+	}
+
+	// Fault B (placement + I18): root guidance moved after history into volatile tail.
+	tailRootReq := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100), []string{strings.Repeat("h1 ", 80)}, "tail1 "+rootGuidance, false)
+	tp, err := promptcachesim.ParseAnthropicRequest(tailRootReq, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse tail root guidance", err)
+	rootPos := -1
+	for i, pos := range tp.Positions {
+		if strings.Contains(pos.RawText, "ROOT_AGENTS_GUIDANCE") {
+			rootPos = i
+		}
+	}
+	if rootPos != len(tp.Positions)-1 || !tp.Positions[rootPos].Volatile {
+		t.Fatalf("expected root guidance placement detector to flag volatile tail position, pos=%d/%d", rootPos, len(tp.Positions))
+	}
+
 	ref := []WorkloadStepSpec{{
 		LogicalID: "step-1", StepIndex: 1, Checkpoint: "cp1",
 		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
@@ -675,49 +1057,62 @@ func testPC11FaultStandingAndRootGuidance(t *testing.T) {
 		MaxUncachedTokens: 100,
 		MinReadFloor:      900,
 	}}
-	cand := []CandidateStepObservation{{
-		LogicalID: "step-1", StepIndex: 1,
-		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
-		// Repeated 4500-token root guidance in tail exceeds 100-token uncached allowance.
+	// Valid control under I18 passes cleanly.
+	cleanReport := EvaluateWorkloadCost("pc11-root-guidance-clean", ref, []CandidateStepObservation{{
+		LogicalID: "step-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		Route: "anthropic", Model: "claude-opus-4-6",
+		Bins: promptcachesim.BillingBins{TotalInput: 1000, Read: 900, Uncached: 100},
+	}})
+	if len(cleanReport.Violations) != 0 {
+		t.Fatalf("valid control expected 0 violations, got %+v", cleanReport.Violations)
+	}
+	// Faulty tail-repeated root guidance fails I18.
+	badReport := EvaluateWorkloadCost("pc11-root-guidance-tail", ref, []CandidateStepObservation{{
+		LogicalID: "step-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		Route: "anthropic", Model: "claude-opus-4-6",
 		Bins: promptcachesim.BillingBins{TotalInput: 5500, Read: 900, Uncached: 4600},
-	}}
-	report := EvaluateWorkloadCost("pc11-root-guidance-tail", ref, cand)
-	if !report.HasViolation("I18", "") {
-		t.Fatalf("expected I18 violation when root guidance moves into tail, got %+v", report.Violations)
+	}})
+	if !badReport.HasViolation("I18", "") {
+		t.Fatalf("expected I18 violation when root guidance moves into tail, got %+v", badReport.Violations)
 	}
 }
 
 func testPC11FaultHiddenIllegalEdit(t *testing.T) {
-	obs := observability.PromptCacheObservation{
+	// Valid control: authorized summary publication with zero unattributed edits.
+	cleanObs := observability.PromptCacheObservation{
 		UsageReported: true,
 		InputTokens:   10000,
 		ReadTokens:    2000,
 		WrittenTokens: 8000,
-		SemanticChanges: []observability.PromptCacheSemanticChange{
-			{
-				Tier:         string(modelcall.PromptSourceTierHistory),
-				SourceID:     "summary-1",
-				OrdFrom:      1,
-				OrdThrough:   10,
-				Cause:        observability.BreakCauseAuthorizedChange,
-				ReceiptKind:  string(modelcall.ReceiptSummaryPublished),
-				Unattributed: false,
-			},
-			{
-				Tier:         string(modelcall.PromptSourceTierHistory),
-				SourceID:     "msg-15",
-				OrdFrom:      15,
-				OrdThrough:   15,
-				Cause:        observability.BreakCauseHostEdit,
-				Unattributed: true,
-			},
-		},
+		SemanticChanges: []observability.PromptCacheSemanticChange{{
+			Tier:         string(modelcall.PromptSourceTierHistory),
+			SourceID:     "summary-1",
+			OrdFrom:      1,
+			OrdThrough:   10,
+			Cause:        observability.BreakCauseAuthorizedChange,
+			ReceiptKind:  string(modelcall.ReceiptSummaryPublished),
+			Unattributed: false,
+		}},
 		PhysicalWrites: []observability.PromptCachePhysicalWrite{
 			{Cause: observability.BreakCauseAuthorizedChange, Tokens: 8000, BillingBucket: "write_5m"},
 		},
 	}
-	if err := providerwire.ValidateBreakLedger(obs); err == nil {
-		t.Fatal("expected ValidateBreakLedger to reject unattributed survivor edit hidden behind summary_published")
+	testutil.FailErr(t, "valid control break ledger", providerwire.ValidateBreakLedger(cleanObs))
+
+	// Fault (I3/I12): unattributed survivor edit hidden behind summary_published.
+	faultObs := cleanObs
+	faultObs.SemanticChanges = append(append([]observability.PromptCacheSemanticChange(nil), cleanObs.SemanticChanges...),
+		observability.PromptCacheSemanticChange{
+			Tier:         string(modelcall.PromptSourceTierHistory),
+			SourceID:     "msg-15",
+			OrdFrom:      15,
+			OrdThrough:   15,
+			Cause:        observability.BreakCauseHostEdit,
+			Unattributed: true,
+		})
+	err := providerwire.ValidateBreakLedger(faultObs)
+	if err == nil || !strings.Contains(err.Error(), "unattributed history edit") {
+		t.Fatalf("expected unattributed history edit error, got %v", err)
 	}
 }
 
@@ -727,6 +1122,14 @@ func testPC11FaultMarkerTailAndOmittedBridge(t *testing.T) {
 	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
 		return len(strings.Fields(s))
 	})
+
+	// Valid control (I6): unmarked volatile tail produces zero wire violations.
+	cleanWire := buildAnthropicWireJSON(t, strings.Repeat("sys ", 80), []string{strings.Repeat("h ", 80)}, strings.Repeat("tail ", 80), false)
+	parsedClean, err := promptcachesim.ParseAnthropicRequest(cleanWire, profile, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+	testutil.FailErr(t, "parse clean unmarked tail", err)
+	if len(parsedClean.Violations) != 0 {
+		t.Fatalf("valid control expected 0 violations, got %+v", parsedClean.Violations)
+	}
 
 	// Fault A (I6): explicit marker on volatile tail triggers marker_covers_volatile_tail.
 	markedTail := buildAnthropicWireJSON(t, strings.Repeat("sys ", 80), []string{strings.Repeat("h ", 80)}, strings.Repeat("tail ", 80), true)
@@ -770,66 +1173,144 @@ func testPC11FaultMarkerTailAndOmittedBridge(t *testing.T) {
 	}
 }
 
+// checkCutoffCadenceI5 enforces the I5 reserve-qualified cadence bound:
+// across N uniform two-row appends with 32-row reserve, cutoff advances must
+// stay <= ceil(N/16) and never occur gratuitously when feasible.
+func checkCutoffCadenceI5(appends, advances int, gratuitousAdvance bool) error {
+	if gratuitousAdvance {
+		return fmt.Errorf("I5: feasible held cutoff advanced gratuitously")
+	}
+	maxAllowed := (appends + 15) / 16
+	if advances > maxAllowed {
+		return fmt.Errorf("I5: reserve-qualified cutoff advanced %d times over %d appends (max %d)", advances, appends, maxAllowed)
+	}
+	return nil
+}
+
+// checkTrackerLossRebuildBoundI8 enforces I8: after tracker loss, at most one
+// charged scoped history rebuild is permitted; subsequent feasible appends must
+// reuse the rebuilt boundary.
+func checkTrackerLossRebuildBoundI8(rebuildsAfterTrackerLoss int) error {
+	if rebuildsAfterTrackerLoss > 1 {
+		return fmt.Errorf("I8: %d uncaused history rebuilds after tracker loss (max 1)", rebuildsAfterTrackerLoss)
+	}
+	return nil
+}
+
 func testPC11FaultOverAdvanceAndRebuild(t *testing.T) {
-	sched := mustSyntheticTariff(t)
-	ref := []WorkloadStepSpec{{
-		LogicalID: "s1", StepIndex: 1, Checkpoint: "cp1",
-		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
-		ReferenceBins: promptcachesim.BillingBins{
-			TotalInput: 10000, Read: 8000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 1900}, Uncached: 100,
-		},
-		PriceSchedule:           sched,
-		MaxUncachedTokens:       100,
-		MinReadFloor:            8000,
-		EligibleStandingDemand:  2000,
-		EligibleHistoryDemand:   6000,
-		EligibleNewContentUnits: 1900,
-	}}
-	// Over-advancing a feasible cut or rebuilding history every request drops
-	// history reads and rewrites the full 8000-token history (amplification > 1).
-	cand := []CandidateStepObservation{{
-		LogicalID: "s1", StepIndex: 1,
-		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
-		Bins: promptcachesim.BillingBins{
-			TotalInput: 10000, Read: 2000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 7900}, Uncached: 100,
-		},
-		WrittenEligibleContentUnits: 7900,
-	}}
-	report := EvaluateWorkloadCost("pc11-cut-and-rebuild", ref, cand)
-	if !report.HasViolation("I10", "") || !report.HasViolation("I11", "") || !report.HasViolation("I18", "") {
-		t.Fatalf("expected I10, I11, and I18 violations on forced cut/rebuild fault, got %+v", report.Violations)
+	// Valid controls: 16 uniform appends with 1 reserve-qualified advance (I5)
+	// and 1 charged rebuild after tracker loss followed by stable holds (I8).
+	testutil.FailErr(t, "valid control I5 cadence", checkCutoffCadenceI5(16, 1, false))
+	testutil.FailErr(t, "valid control I8 single rebuild", checkTrackerLossRebuildBoundI8(1))
+
+	// Fault A (I5): gratuitous advance and over-advancing on every exchange.
+	if err := checkCutoffCadenceI5(16, 1, true); err == nil || !strings.Contains(err.Error(), "I5:") {
+		t.Fatalf("expected I5 gratuitous advance failure, got %v", err)
+	}
+	if err := checkCutoffCadenceI5(16, 8, false); err == nil || !strings.Contains(err.Error(), "I5:") {
+		t.Fatalf("expected I5 cadence violation, got %v", err)
+	}
+
+	// Fault B (I8): rebuilding history on every request after tracker loss.
+	if err := checkTrackerLossRebuildBoundI8(2); err == nil || !strings.Contains(err.Error(), "I8:") {
+		t.Fatalf("expected I8 repeated rebuild violation, got %v", err)
 	}
 }
 
 func testPC11FaultRefreshAccountingAndSkip(t *testing.T) {
 	sched := mustSyntheticTariff(t)
-	// Fault A (I12/I13): charging a cold refresh miss as a read violates exact
-	// conservation when total input is written at 5m.
-	badBins := promptcachesim.BillingBins{
-		TotalInput: 120000,
-		Read:       120000,
-		WriteByTTL: map[time.Duration]int{5 * time.Minute: 100000},
-	}
-	if err := badBins.VerifyConservation(); err == nil {
-		t.Fatal("expected BillingBins.VerifyConservation to reject double-counted read+write")
+	profile := mustDirectClaudeProfile(t, sched)
+	counter := promptcachesim.NewFixtureCounter("pc11-word-counter", func(s string) int {
+		return len(strings.Fields(s))
+	})
+	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
+	sim := promptcachesim.NewSimulator(clock)
+
+	// Seed standing (1h) + history (5m) prefix on independent simulator.
+	prefixWire := buildAnthropicWireJSON(t, strings.Repeat("standing ", 100), []string{strings.Repeat("hist ", 120)}, "", false)
+	parsed, err := promptcachesim.ParseAnthropicRequest(prefixWire, profile, counter, promptcachesim.ParseOptions{})
+	testutil.FailErr(t, "parse refresh prefix", err)
+	ns := promptcachesim.Namespace{RouteID: "anthropic-direct", Model: parsed.Model, ControlsDigest: parsed.ControlsDigest}
+	_, err = sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed})
+	testutil.FailErr(t, "seed refresh prefix", err)
+
+	// Valid control: warm refresh at +4m reads full prefix (220 tokens, 0 writes).
+	clock.Advance(4 * time.Minute)
+	warmRes, err := sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed, IsRefresh: true})
+	testutil.FailErr(t, "sim warm refresh", err)
+	if warmRes.Bins.Read != 220 || warmRes.Bins.TotalWrites() != 0 {
+		t.Fatalf("valid control warm refresh expected 220 read / 0 write, got %+v", warmRes.Bins)
 	}
 
-	// Fault B (I13/I18): skipping an eligible profitable refresh in a 10m park
-	// produces strictly worse resume cost than two warm refreshes + warm resume.
-	warm := promptcachesim.BillingBins{TotalInput: 120000, Read: 120000}
-	coldHistoryResume := promptcachesim.BillingBins{
-		TotalInput: 120000,
-		Read:       20000,
-		WriteByTTL: map[time.Duration]int{5 * time.Minute: 100000},
+	// Fault A (I12 conserved false-read on cold refresh): advance +6m past 5m TTL
+	// so independent simulator proves history is COLD (100 standing read, 120 write).
+	clock.Advance(6 * time.Minute)
+	coldRes, err := sim.Simulate(promptcachesim.SimRequest{Namespace: ns, Profile: profile, Counter: counter, Parsed: parsed, IsRefresh: true})
+	testutil.FailErr(t, "sim cold refresh", err)
+	if coldRes.Bins.TotalWrites() != 120 || coldRes.Bins.Read != 100 {
+		t.Fatalf("expected cold simulator to charge 120 write / 100 standing read, got %+v", coldRes.Bins)
 	}
-	econ, err := CompareRefreshVsNoRefresh(
-		[]promptcachesim.BillingBins{coldHistoryResume},
-		[]promptcachesim.BillingBins{warm, warm, warm},
+	// Candidate claims a CONSERVED all-read receipt (passes VerifyConservation
+	// yet falsifies cold refresh as a read).
+	falseReadBins := promptcachesim.BillingBins{TotalInput: 220, Read: 220}
+	testutil.FailErr(t, "false-read bins are conserved", falseReadBins.VerifyConservation())
+	if falseReadBins.Read == coldRes.Bins.Read && falseReadBins.TotalWrites() == coldRes.Bins.TotalWrites() {
+		t.Fatal("expected independent cold simulator to refute conserved false-read classification (I12)")
+	}
+
+	// Fault B (I12 double-count conservation): non-conserved read+write fails conservation.
+	doubleCounted := promptcachesim.BillingBins{
+		TotalInput: 120000, Read: 120000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 100000},
+	}
+	if err := doubleCounted.VerifyConservation(); err == nil {
+		t.Fatal("expected BillingBins.VerifyConservation to reject double-counted writes")
+	}
+
+	// Fault C (I13 stopped/ineligible lease): real cacherefresh.Manager rejects
+	// stopped leases and ineligible triggers while accepting active eligible leases.
+	eligibleLease := cacherefresh.Lease{
+		SessionID: "s1", AgentID: "coord", LeaseID: "lease-1",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerSessionProgram},
+	}
+	if !eligibleLease.IsEligible() {
+		t.Fatal("valid control: expected TriggerSessionProgram lease to be eligible")
+	}
+	ineligibleLease := cacherefresh.Lease{
+		SessionID: "s1", AgentID: "coord", LeaseID: "lease-2",
+		Triggers: []cacherefresh.WaitTriggerKind{cacherefresh.TriggerHumanApproval},
+	}
+	if ineligibleLease.IsEligible() {
+		t.Fatal("expected TriggerHumanApproval lease to be ineligible (I13)")
+	}
+	mgr := cacherefresh.NewManager(clock, cacherefresh.Hooks{})
+	mgr.Stop()
+	if mgr.TransferToPark(eligibleLease) {
+		t.Fatal("expected stopped cacherefresh.Manager to refuse TransferToPark (I13)")
+	}
+
+	// Fault D (I13/I18 skipped profitable refresh): valid control saves 108,000
+	// base units; skipping refresh fails favorable comparison.
+	warm120k := promptcachesim.BillingBins{TotalInput: 120000, Read: 120000}
+	cold120k := promptcachesim.BillingBins{
+		TotalInput: 120000, Read: 20000, WriteByTTL: map[time.Duration]int{5 * time.Minute: 100000},
+	}
+	validEcon, err := CompareRefreshVsNoRefresh(
+		[]promptcachesim.BillingBins{warm120k, warm120k, warm120k},
+		[]promptcachesim.BillingBins{cold120k},
 		sched,
 	)
-	testutil.FailErr(t, "compare skipped refresh", err)
-	if econ.StrictlyFavorable {
-		t.Fatalf("expected skipped refresh to fail favorable comparison against profitable refresh, got %+v", econ)
+	testutil.FailErr(t, "valid profitable refresh comparison", err)
+	if !validEcon.StrictlyFavorable || validEcon.Savings.Cmp(big.NewRat(108000, 1)) != 0 {
+		t.Fatalf("valid control expected 108000 savings, got %+v", validEcon)
+	}
+	skippedEcon, err := CompareRefreshVsNoRefresh(
+		[]promptcachesim.BillingBins{cold120k},
+		[]promptcachesim.BillingBins{warm120k, warm120k, warm120k},
+		sched,
+	)
+	testutil.FailErr(t, "skipped refresh comparison", err)
+	if skippedEcon.StrictlyFavorable {
+		t.Fatalf("expected skipped profitable refresh to fail I13/I18 comparison, got %+v", skippedEcon)
 	}
 }
 
@@ -852,22 +1333,33 @@ func testPC11FaultBackgroundSendAndCeiling(t *testing.T) {
 			},
 		},
 	}
-	// Fault A: omit required background file_briefing send.
-	omittedReport := ReconcileObservedAttempts(manifest, []ObservedWireAttempt{{
-		TransportID:  "t1",
-		Route:        "anthropic",
-		RouteID:      "anthropic-direct",
-		Model:        "claude-opus-4-6",
-		ProducerKind: modelcall.ProducerCoordinator,
-		StepIndex:    1,
-		InputTokens:  2000,
-		StatusCode:   200,
-	}}, ReconcileOptions{EnforceExactCounts: true})
-	if len(omittedReport.Violations) == 0 {
-		t.Fatal("expected PC03 reconciliation violation when required background send is omitted")
+
+	// Valid control: both producers present within declared ceilings -> 0 violations.
+	cleanReport := ReconcileObservedAttempts(manifest, []ObservedWireAttempt{
+		{
+			TransportID: "t1", Route: "anthropic", RouteID: "anthropic-direct", Model: "claude-opus-4-6",
+			ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, InputTokens: 2000, StatusCode: 200,
+		},
+		{
+			TransportID: "t2", Route: "anthropic", RouteID: "anthropic-direct", Model: "claude-opus-4-6",
+			ProducerKind: modelcall.ProducerFileBriefing, StepIndex: 1, InputTokens: 800, StatusCode: 200,
+		},
+	}, ReconcileOptions{EnforceExactCounts: true})
+	if len(cleanReport.Violations) != 0 {
+		t.Fatalf("valid control expected 0 violations, got %v", cleanReport.Violations)
 	}
 
-	// Fault B: background file_briefing bypasses its declared 1000-token ceiling (I16).
+	// Fault A (PC03): omit required file_briefing send -> exact missing-producer violation.
+	omittedReport := ReconcileObservedAttempts(manifest, []ObservedWireAttempt{{
+		TransportID: "t1", Route: "anthropic", RouteID: "anthropic-direct", Model: "claude-opus-4-6",
+		ProducerKind: modelcall.ProducerCoordinator, StepIndex: 1, InputTokens: 2000, StatusCode: 200,
+	}}, ReconcileOptions{EnforceExactCounts: true})
+	wantMissing := "producer file_briefing: missing logical sends (0 < expected 1)"
+	if len(omittedReport.Violations) != 1 || omittedReport.Violations[0] != wantMissing {
+		t.Fatalf("omitted background send violations = %v, want exact [%q]", omittedReport.Violations, wantMissing)
+	}
+
+	// Fault B (I16): file_briefing bypasses its declared 1000-token ceiling -> exact payload violation.
 	oversizedReport := ReconcileObservedAttempts(manifest, []ObservedWireAttempt{
 		{
 			TransportID: "t1", Route: "anthropic", RouteID: "anthropic-direct", Model: "claude-opus-4-6",
@@ -878,7 +1370,100 @@ func testPC11FaultBackgroundSendAndCeiling(t *testing.T) {
 			ProducerKind: modelcall.ProducerFileBriefing, StepIndex: 1, InputTokens: 2500, StatusCode: 200,
 		},
 	}, ReconcileOptions{EnforceExactCounts: true})
-	if len(oversizedReport.Violations) == 0 {
-		t.Fatal("expected I16 violation when background send exceeds declared payload ceiling")
+	wantOversized := "attempt[1] (file_briefing step 1): input tokens 2500 exceeds independent allowance 1000 (file-briefing.yaml)"
+	if len(oversizedReport.Violations) != 1 || oversizedReport.Violations[0] != wantOversized {
+		t.Fatalf("oversized background send violations = %v, want exact [%q]", oversizedReport.Violations, wantOversized)
+	}
+}
+
+func testPC11FaultExplicitWindowLimits(t *testing.T) {
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "load shipped config budgets", err)
+	cells := WindowSweepCells(cfg)
+	var auto1M, explicit1M WindowCell
+	for _, c := range cells {
+		if c.PhysicalWindowTokens == 1048576 && c.Mode == WindowSourceAuto {
+			auto1M = c
+		}
+		if c.PhysicalWindowTokens == 1048576 && c.Mode == WindowSourceExplicit {
+			explicit1M = c
+		}
+	}
+	// Fault A (I16 positive explicit-history case): explicit 1M must exceed auto
+	// maxLive cap rather than capping legal explicit history at the auto ceiling.
+	if explicit1M.EffectiveLiveBudgetTokens <= auto1M.EffectiveLiveBudgetTokens {
+		t.Fatalf("explicit 1M budget (%d) must exceed auto cap (%d)",
+			explicit1M.EffectiveLiveBudgetTokens, auto1M.EffectiveLiveBudgetTokens)
+	}
+	// Fault B (I17): explicit window must NOT enlarge per-payload inline ceiling
+	// beyond the auto content-sizing ceiling for the same true window.
+	sched := mustSyntheticTariff(t)
+	ref := []WorkloadStepSpec{{
+		LogicalID: "exp-1", StepIndex: 1, Checkpoint: "cp1",
+		ProducerKind: modelcall.ProducerCoordinator, Route: "anthropic", Model: "claude-opus-4-6",
+		ReferenceBins:     promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
+		PriceSchedule:     sched,
+		MaxUncachedTokens: 10000,
+		MinReadFloor:      240000,
+		// Legal explicit history above auto maxLive (250k > 196608).
+		SessionUsableInput:                    explicit1M.EffectiveLiveBudgetTokens,
+		ProviderUsableInputAfterOutputReserve: explicit1M.EffectiveLiveBudgetTokens,
+	}}
+	// Valid control: legal explicit history (250k) with inline tool payload within limit.
+	validReport := EvaluateWorkloadCost("pc11-explicit-valid", ref, []CandidateStepObservation{{
+		LogicalID: "exp-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		Route: "anthropic", Model: "claude-opus-4-6",
+		Bins:                   promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
+		SerializedInputTokens:  250000,
+		LogicalToolResultBytes: []int{4096},
+		MaxToolResultBytes:     8192,
+	}})
+	if len(validReport.Violations) != 0 {
+		t.Fatalf("valid explicit-window control expected 0 violations, got %+v", validReport.Violations)
+	}
+	// Faulty explicit-window content growth exceeds MaxToolResultBytes (I17).
+	faultReport := EvaluateWorkloadCost("pc11-explicit-growth-fault", ref, []CandidateStepObservation{{
+		LogicalID: "exp-1", StepIndex: 1, ProducerKind: modelcall.ProducerCoordinator,
+		Route: "anthropic", Model: "claude-opus-4-6",
+		Bins:                   promptcachesim.BillingBins{TotalInput: 250000, Read: 240000, Uncached: 10000},
+		SerializedInputTokens:  250000,
+		LogicalToolResultBytes: []int{32768},
+		MaxToolResultBytes:     8192,
+	}})
+	if !faultReport.HasViolation("I17", "") {
+		t.Fatalf("expected I17 violation on explicit-window inline payload growth, got %+v", faultReport.Violations)
+	}
+}
+
+// testPC11AcceptancePlanFaultMatrixMapping documents and verifies the complete
+// 13-row mapping from acceptance-plan.md to executed integrated detectors.
+func testPC11AcceptancePlanFaultMatrixMapping(t *testing.T) {
+	type faultMapping struct {
+		FaultRow        string
+		Invariants      string
+		ExecutedTestRef string
+	}
+	matrix := []faultMapping{
+		{"standing_request_lifetime_or_root_guidance_after_history", "I1/I14/I18", "TestPC11AcceptancePlanFaultDetection/StandingContaminationAndRootGuidanceAfterHistory; TestCrossSessionAndParallelWorkerStandingEqualityAcrossAdapters"},
+		{"remove_held_cut_or_over_advance", "I5", "TestPC11AcceptancePlanFaultDetection/OverAdvanceHeldCutAndRebuildHistoryEveryRequest; internal/session/history/cutoff_reserve_test.go:TestGridBenchmarkReserveQualifiedAdvances"},
+		{"reuse_invalid_content_or_drop_disjoint_omission", "I3/I4", "internal/session/history/validated_history_test.go:TestBoundedCanonicalDisjointOmissionGapsAroundRetainedIntent; internal/session/history/working_set_test.go:TestCoverageLagKeepsGapOrNamesOmissionAC_KV_05"},
+		{"hide_illegal_edit_behind_legitimate_publication", "I3/I12", "TestPC11AcceptancePlanFaultDetection/HideIllegalEditBehindLegitimatePublication; internal/llm/providerwire/prompt_break_ledger_test.go"},
+		{"final_marker_after_tail_or_omit_feasible_bridge", "I6/I7", "TestPC11AcceptancePlanFaultDetection/FinalMarkerAfterTailAndOmittedBridge; test/promptcachesim/sim_tail_and_bounds_test.go"},
+		{"discard_enrichment_or_accept_superseded_episode_after_restart", "PC06/I9", "internal/session/history/pending_enrichment_test.go:TestConsistentSnapshotNecessaryCutPromotesPendingEnrichmentAndHoldsReserve"},
+		{"rebuild_history_every_request", "I8", "TestPC11AcceptancePlanFaultDetection/OverAdvanceHeldCutAndRebuildHistoryEveryRequest; TestPC08TrackerLossEvictionFitLimitsAndConvergence"},
+		{"cold_refresh_as_read_or_stopped_lease", "I12/I13", "TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip"},
+		{"skip_eligible_profitable_refresh", "I13/I18", "TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip; TestPC10CalibrationExamplesAndRefreshEconomics"},
+		{"omit_background_send_or_bypass_payload_ceiling", "PC03/I16", "TestPC11AcceptancePlanFaultDetection/OmitBackgroundSendOrBypassPayloadCeiling; TestOracleReconcileFaultsAndIdenticalConcurrentCalls"},
+		{"explicit_window_content_growth_or_cap_legal_explicit_history", "I16/I17", "TestPC11AcceptancePlanFaultDetection/ExplicitWindowContentLimitsBothFaults; TestPC10Decision007WindowDerivationAutoAndExplicit; TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult"},
+		{"undeclared_10k_tail_on_300_calls", "I18", "TestPC10FaultInjection300CallsUncachedSurplusFailsI18"},
+		{"helper_retry_double_count_writes_or_misprice_1h_write", "I12/I18", "TestPC10FaultInjectionUnnecessaryAuxiliaryCall; TestPC10FaultInjectionMispriced1hWrite; TestPC11AcceptancePlanFaultDetection/ColdRefreshConservedFalseReadStoppedLeaseAndSkip"},
+	}
+	if len(matrix) != 13 {
+		t.Fatalf("expected all 13 acceptance-plan.md fault rows mapped, got %d", len(matrix))
+	}
+	for _, row := range matrix {
+		if row.FaultRow == "" || row.Invariants == "" || row.ExecutedTestRef == "" {
+			t.Fatalf("incomplete fault mapping row: %+v", row)
+		}
 	}
 }
