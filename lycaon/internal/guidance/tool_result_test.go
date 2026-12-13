@@ -30,16 +30,16 @@ func TestComposeToolResultCompleted(t *testing.T) {
 // Every raised code reaches the wire in raise order.
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode(policycode.BoardEmptySkipToVerify).
+		WithCode(policycode.RepoMapEmpty).
 		WithCode(policycode.OverlayPromoteSpill)
 	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != policycode.BoardEmptySkipToVerify.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
+	if tr.Codes[0] != policycode.RepoMapEmpty.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
-	if tr.PrimaryCode() != policycode.BoardEmptySkipToVerify.String() {
+	if tr.PrimaryCode() != policycode.RepoMapEmpty.String() {
 		t.Fatalf("primary = %q want the first raised", tr.PrimaryCode())
 	}
 }
