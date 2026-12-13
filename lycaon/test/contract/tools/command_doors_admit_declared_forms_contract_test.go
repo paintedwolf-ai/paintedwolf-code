@@ -218,12 +218,15 @@ func commandSamples(spec toolcontract.CommandSpecification, family [][]string) [
 		conditions = append(conditions, operation.When...)
 	}
 	for _, condition := range conditions {
-		var words []string
+		words := make([]string, 0, condition.MinOperands+len(condition.AnyOption))
 		for _, option := range condition.AnyOption {
 			words = append(words, optionWords(spec, option)...)
 		}
 		if len(condition.FirstOperand) > 0 {
-			words = append([]string{condition.FirstOperand[0]}, words...)
+			words = append(words, condition.FirstOperand[0])
+		}
+		for i := min(1, len(condition.FirstOperand)); i < condition.MinOperands; i++ {
+			words = append(words, "ref")
 		}
 		add(words)
 	}
