@@ -319,7 +319,7 @@ func TestBindPythonRootPolicyPublishWriteImplementInvestigate(t *testing.T) {
 	wsDir := t.TempDir()
 	var baseTC tools.ToolContext
 	baseTC.Identity.SessionID = "sess-write"
-	baseTC.Identity.ProfileID = toolcontract.CoordinatorProfileID
+	baseTC.Turn.ProfileID = toolcontract.CoordinatorProfileID
 	baseTC.Source.ActiveRootID = "ws"
 	baseTC.Source.Roots = []projectroot.RootRef{{ID: "ws", Label: "ws", Path: wsDir}}
 	baseTC.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
