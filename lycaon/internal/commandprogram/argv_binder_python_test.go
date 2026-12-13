@@ -192,6 +192,7 @@ func TestBindPythonArgvShortFlagClustering(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := BindPythonArgv(tc.argv)
 			if err != nil {
 				t.Fatalf("BindPythonArgv(%v): %v", tc.argv, err)
