@@ -334,10 +334,8 @@ func TestCostSummaryAndProjectReportCacheRefreshMixedCallers(t *testing.T) {
 	childID := "child-sess"
 	refreshOnlyID := "refresh-only-sess"
 	testdbseed.InsertSession(t, sqlDB, rootID, projectID)
-	testdbseed.InsertSession(t, sqlDB, childID, projectID)
+	testdbseed.InsertChildSession(t, sqlDB, childID, rootID)
 	testdbseed.InsertSession(t, sqlDB, refreshOnlyID, projectID)
-	_, err := sqlDB.ExecContext(ctx, `UPDATE sessions SET parent_session_id = ? WHERE id = ?`, rootID, childID)
-	testutil.FailErr(t, "link child session", err)
 
 	for _, evt := range []UsageEvent{
 		{
