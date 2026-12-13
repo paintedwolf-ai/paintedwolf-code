@@ -169,23 +169,38 @@ func TestValidateInvocationMounts(t *testing.T) {
 func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	activeDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
+	lease, err := createLeasedScratchDir(root)
 	if err != nil {
-		t.Fatalf("MkdirTemp active: %v", err)
+		t.Fatalf("createLeasedScratchDir: %v", err)
 	}
+	defer lease.Release()
+	activeDir := lease.Dir()
+
+	// Guest cleanup of temp contents inside activeDir cannot remove or touch the
+	// sibling lease file outside activeDir.
+	ctfs, err := NewConfinedTempFS(activeDir, false, nil)
+	if err != nil {
+		t.Fatalf("NewConfinedTempFS: %v", err)
+	}
+	defer func() { _ = ctfs.Close() }()
+	f, errno := ctfs.OpenFile("scratch.tmp", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o600)
+	if errno != 0 {
+		t.Fatalf("open scratch.tmp: %v", errno)
+	}
+	_ = f.Close()
+	if uerr := ctfs.Unlink("scratch.tmp"); uerr != 0 {
+		t.Fatalf("unlink scratch.tmp: %v", uerr)
+	}
+
+	// Create an orphaned directory (no active lease).
 	orphanDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
 	if err != nil {
 		t.Fatalf("MkdirTemp orphan: %v", err)
 	}
-	lease, err := acquireScratchLease(activeDir)
-	if err != nil {
-		t.Fatalf("acquireScratchLease: %v", err)
-	}
-	defer lease.Release()
 
-	removed, err := CleanupStaleScratch(root)
+	removed, err := CleanOrphanedScratchDirs(root)
 	if err != nil {
-		t.Fatalf("CleanupStaleScratch: %v", err)
+		t.Fatalf("CleanOrphanedScratchDirs: %v", err)
 	}
 	if removed != 1 {
 		t.Fatalf("removed = %d, want 1 (orphan only)", removed)

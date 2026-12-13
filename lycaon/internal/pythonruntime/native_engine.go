@@ -378,25 +378,19 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 		tempGuestPath   = strings.TrimSpace(inv.TempGuestPath)
 	)
 	if inv.TempHostFS == nil {
-		invScratch, err = os.MkdirTemp(r.scratchRoot, "pw-py-scratch-*")
-		if err != nil {
-			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
-		}
-		lease, leaseErr := acquireScratchLease(invScratch)
+		lease, leaseErr := createLeasedScratchDir(r.scratchRoot)
 		if leaseErr != nil {
-			_ = os.RemoveAll(invScratch)
-			return nil, fmt.Errorf("acquire per-invocation scratch lease: %w", leaseErr)
+			return nil, leaseErr
 		}
+		invScratch = lease.Dir()
 		privateTempFS, err = NewConfinedTempFS(invScratch, false, nil)
 		if err != nil {
 			lease.Release()
-			_ = os.RemoveAll(invScratch)
 			return nil, fmt.Errorf("open confined per-invocation scratch dir: %w", err)
 		}
 		defer func() {
 			_ = privateTempFS.Close()
 			lease.Release()
-			_ = os.RemoveAll(invScratch)
 		}()
 		if tempGuestPath == "" {
 			tempGuestPath = filepath.ToSlash(invScratch)
