@@ -30,6 +30,7 @@ func TestReleasedBaselinesUpgradePendingCompactionTables(t *testing.T) {
 				var fkErrors int
 				rows, err := reader.QueryContext(ctx, `PRAGMA foreign_key_check`)
 				testutil.FailErr(t, "foreign_key_check", err)
+				defer func() { _ = rows.Close() }()
 				for rows.Next() {
 					fkErrors++
 				}
