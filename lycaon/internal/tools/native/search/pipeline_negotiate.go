@@ -8,6 +8,8 @@ import (
 
 	fzf "github.com/junegunn/fzf/src"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -470,22 +472,186 @@ func (r *grepRun) collectRgTypedCandidates(
 	}, ""
 }
 
-// tryReadtagsTypedPipeline negotiates a generated readtags --project-tags -> fzf
-// pipeline with field-1 / subsequence pushdown and exact logical byte accounting.
-func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []tagEntry, ledger *rtMemoryLedger) (bool, error) {
-	if inv.owners.PlanMode == PlanModeForceOff {
-		return false, nil
+// tryReadtagsPreloadTypedPipeline negotiates with a private downstream fzf
+// BEFORE loading all project declarations, using a warm SQLite aggregate
+// summary + B-tree prefix index lookup when fzf supplies an ASCII field-1
+// prefix (e.g. `readtags --project-tags -l -e -n | fzf --nth=1 -f '^Prefix'`).
+// Returns (sender, false, nil) if negotiation succeeded but preload pushdown
+// declined, allowing tryReadtagsTypedPipeline to reuse sender after load.
+func tryReadtagsPreloadTypedPipeline(
+	inv *invocation,
+	opts readtagsOptions,
+	ledger *rtMemoryLedger,
+) (*commandprogram.TypedPipeSender, bool, error) {
+	if inv.owners.PlanMode == PlanModeForceOff || inv.owners.Catalog == nil || inv.owners.Catalog.Trees == nil {
+		return nil, false, nil
 	}
 	prod, ok := inv.rawOutput.(commandprogram.TypedPipeProducer)
 	if !ok {
-		return false, nil
+		return nil, false, nil
 	}
 	sender, ok := prod.NegotiateTypedProducer(inv.ctx, commandprogram.TypedPipeProducerSpec{
 		Producer:  "readtags_project_tags",
 		Delimiter: '\n',
 	})
 	if !ok {
+		return nil, false, nil
+	}
+
+	cons := sender.Consumer
+	if cons.Consumer != "fzf" || cons.Delimiter != '\n' || cons.Tail > 0 || cons.Ansi {
+		sender.Decline("consumer_options_incompatible")
+		return nil, false, nil
+	}
+	if cons.ExactField1Prefix == "" {
+		return sender, false, nil
+	}
+
+	cwd := inv.paths.Cwd()
+	if cwd.External || cwd.Root.Path == "" || cwd.Root.External {
+		sender.Decline("outside_attached_checkout")
+		return nil, false, nil
+	}
+	subtree := filepath.ToSlash(strings.TrimSpace(cwd.ScopeRel))
+	if subtree != "" && subtree != "." {
+		return sender, false, nil
+	}
+	drafts, err := collectSessionDeclarationDrafts(inv)
+	if err != nil || len(drafts) > 0 {
+		return sender, false, nil
+	}
+	if boundary := inv.owners.Revisions.Boundary; boundary != nil {
+		rf, rfErr := boundary.CompileReadFilter(inv.ctx, cwd.Root.Path, inv.tc.ProfileID())
+		if rfErr != nil || rf != nil {
+			return sender, false, nil
+		}
+	}
+
+	root := sourcecatalog.Root{ID: cwd.Root.ID, Path: cwd.Root.Path}
+	if root.ID == "" {
+		root.ID = root.Path
+	}
+	extractor := projectsource.DefaultDeclarationExtractor()
+	summaryQuery := sourcecatalog.DeclarationQuery{
+		ProjectID: inv.tc.Identity.ProjectID,
+		Root:      root,
+		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
+		Extractor: extractor,
+	}
+	summary, warmOK, err := inv.owners.Catalog.Trees.SummarizeWarmDeclarations(inv.ctx, summaryQuery, opts.extFields, opts.lineNumber)
+	if err != nil || !warmOK {
+		return sender, false, nil
+	}
+	streamLimit := inv.owners.streamBytes()
+	if streamLimit > 0 && summary.LogicalBytes > streamLimit {
+		sender.Decline("stream_bytes_crossing")
+		return nil, false, nil
+	}
+	if cons.RecordMaxBytes > 0 && summary.MaxRecordBytes > cons.RecordMaxBytes {
+		sender.Decline("record_bytes_crossing")
+		return nil, false, nil
+	}
+
+	admits := func(relPath string) bool { return !protectedpath.IsCredentialFile(relPath) }
+	prefixQuery := sourcecatalog.DeclarationQuery{
+		ProjectID: inv.tc.Identity.ProjectID,
+		Root:      root,
+		Scope:     sourcecatalog.FileScope{IncludeHidden: true},
+		Extractor: extractor,
+		Prefix:    cons.ExactField1Prefix,
+		FoldCase:  cons.PrefixCaseInsensitive,
+		Admits:    admits,
+		AdmitsDir: admits,
+		RowBudget: ledger.reserveHeld,
+	}
+	res, err := inv.owners.Catalog.Trees.EnumerateDeclarations(inv.ctx, prefixQuery)
+	if err != nil || res.Incomplete || len(res.Errors) > 0 {
+		return sender, false, nil
+	}
+
+	candLedger := newRTMemoryLedger(inv.ctx, inv.owners.Revisions.Memory)
+	defer candLedger.close()
+
+	candidates := make([]commandprogram.TypedPipeRecord, 0, len(res.Declarations))
+	var materializedBytes int64
+	for i, row := range res.Declarations {
+		if inv.ctx.Err() != nil {
+			sender.Decline("canceled")
+			return nil, false, nil
+		}
+		if !matchesReadtagsField1(row.Name, cons) {
+			continue
+		}
+		entry := tagEntry{
+			Name:              row.Name,
+			File:              row.Path,
+			AddressLine:       int64(row.Line),
+			HasNumericAddress: true,
+			Kind:              row.Kind,
+		}
+		recLen := exactTagLineLen(entry, opts.extFields, opts.lineNumber, opts.escape)
+		if memErr := candLedger.reserveHeld(recLen + 32); memErr != nil {
+			sender.Decline("memory_limit_crossing")
+			return nil, false, nil
+		}
+		line := formatTagLine(entry, opts.extFields, opts.lineNumber, opts.escape)
+		raw := strings.TrimSuffix(line, "\n")
+		candidates = append(candidates, commandprogram.TypedPipeRecord{
+			Raw:   []byte(raw),
+			Index: int32(i),
+		})
+		materializedBytes += int64(len(line))
+	}
+
+	plan := commandprogram.TypedPipePlan{
+		Mode:                "indexed_readtags_fzf",
+		Reason:              "warm_declarations_index_prefix_pushdown",
+		LogicalBytes:        summary.LogicalBytes,
+		MaterializedBytes:   materializedBytes,
+		TotalLogicalRecords: summary.TotalRows,
+		CandidateRecords:    int64(len(candidates)),
+	}
+	if acceptErr := sender.Accept(plan); acceptErr != nil {
+		return nil, false, nil
+	}
+	if inv.owners.OnPipelinePlan != nil {
+		inv.owners.OnPipelinePlan(plan)
+	}
+
+	var sendErr error
+	for _, rec := range candidates {
+		if err := sender.Send(inv.ctx, rec); err != nil {
+			sendErr = err
+			break
+		}
+	}
+	sender.Close(sendErr)
+	return nil, true, sendErr
+}
+
+// tryReadtagsTypedPipeline negotiates a generated readtags --project-tags -> fzf
+// pipeline with field-1 / subsequence pushdown and exact logical byte accounting.
+func tryReadtagsTypedPipeline(inv *invocation, opts readtagsOptions, selected []tagEntry, ledger *rtMemoryLedger, existing *commandprogram.TypedPipeSender) (bool, error) {
+	if inv.owners.PlanMode == PlanModeForceOff {
+		if existing != nil {
+			existing.Decline("plan_force_off")
+		}
 		return false, nil
+	}
+	sender := existing
+	if sender == nil {
+		prod, ok := inv.rawOutput.(commandprogram.TypedPipeProducer)
+		if !ok {
+			return false, nil
+		}
+		var negOK bool
+		sender, negOK = prod.NegotiateTypedProducer(inv.ctx, commandprogram.TypedPipeProducerSpec{
+			Producer:  "readtags_project_tags",
+			Delimiter: '\n',
+		})
+		if !negOK {
+			return false, nil
+		}
 	}
 
 	cons := sender.Consumer
