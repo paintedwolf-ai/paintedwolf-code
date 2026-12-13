@@ -655,8 +655,10 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 			return localPortDenialCode(target), ""
 		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
 			return isolation.CodeLocalNetworkDenied, ""
-		case api.ApprovalTargetKindAction, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
-			api.ApprovalTargetKindSecret, api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
+		case api.ApprovalTargetKindAction, api.ApprovalTargetKindActionSet, api.ApprovalTargetKindTool,
+			api.ApprovalTargetKindHostResource, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
+			api.ApprovalTargetKindSecret, api.ApprovalTargetKindSecretRecipient,
+			api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
 			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}

@@ -61,11 +61,15 @@ type ApprovalTargetKind string
 
 const (
 	ApprovalTargetKindAction            ApprovalTargetKind = "action"
+	ApprovalTargetKindActionSet         ApprovalTargetKind = "action_set"
+	ApprovalTargetKindTool              ApprovalTargetKind = "tool"
+	ApprovalTargetKindHostResource      ApprovalTargetKind = "host_resource"
 	ApprovalTargetKindPackage           ApprovalTargetKind = "package"
 	ApprovalTargetKindSocket            ApprovalTargetKind = "socket"
 	ApprovalTargetKindDestination       ApprovalTargetKind = "destination"
 	ApprovalTargetKindDirectIP          ApprovalTargetKind = "direct_ip"
 	ApprovalTargetKindSecret            ApprovalTargetKind = "secret"
+	ApprovalTargetKindSecretRecipient   ApprovalTargetKind = "secret_recipient"
 	ApprovalTargetKindProcessInventory  ApprovalTargetKind = "process_inventory"
 	ApprovalTargetKindProcess           ApprovalTargetKind = "process"
 	ApprovalTargetKindProcessControl    ApprovalTargetKind = "process_control"
