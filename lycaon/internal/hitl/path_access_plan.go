@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -155,6 +157,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		}
 		canon := pathgrant.Canonical(s.Path)
 		if canon == "" || canon != s.Path {
+			if _, statErr := os.Lstat(s.Path); errors.Is(statErr, fs.ErrPermission) {
+				return nil, &PathAccessRecoveryError{Reason: PathRecoveryTargetInaccessible, Path: s.Path, Err: statErr}
+			}
 			return nil, fmt.Errorf("path subject %q is not canonical", s.Path)
 		}
 		if len(canon) > pathgrant.MaxCanonicalPathBytes {

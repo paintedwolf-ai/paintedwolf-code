@@ -461,3 +461,96 @@ func TestPathAccessEndToEndCheckpointSubmissionToGrantStoreRecovery(t *testing.T
 		t.Fatalf("vanished tempParent was recreated during ancestor grant: %v", statErr)
 	}
 }
+
+func TestPathAccessPostOfferExistingTargetBecomesInaccessible(t *testing.T) {
+	actions := loadTestCheckpointActions(t)
+
+	for _, tc := range []struct {
+		name      string
+		lockChild bool
+	}{
+		{"ancestor becomes inaccessible after offer", false},
+		{"existing leaf directory becomes inaccessible after offer", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve base", err)
+			workspace := filepath.Join(base, "workspace")
+			testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+			ancestor := filepath.Join(base, "ancestor")
+			existingLeaf := filepath.Join(ancestor, "existing-dir")
+			testutil.FailErr(t, "mkdir existingLeaf", os.MkdirAll(existingLeaf, 0o700))
+
+			database := testdbfixture.Open(t, "post-offer-inaccessible.db")
+			testdbseed.InsertSessionWithRoot(t, database, "sess-inacc", testdbseed.DefaultProjectID, workspace)
+			ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+			g, _, writeRT := newPathGateFixture(t)
+			inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+			checkpoints := hitl.NewCheckpoints(
+				hitl.NewSQLStore(database),
+				&events.Publisher{Hub: events.NewMemoryHub()},
+				authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+			)
+			checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+
+			// Existing directory (len(Create) == 0), initially accessible at offer time.
+			subj, err := pathgrant.BoundaryRefusalSubject(existingLeaf, pathgrant.AccessWrite, true)
+			testutil.FailErr(t, "BoundaryRefusalSubject", err)
+			if len(subj.Create) != 0 {
+				t.Fatalf("existing directory unexpectedly has Create=%v", subj.Create)
+			}
+			identities, err := hitl.CapturePathIdentities(subj)
+			testutil.FailErr(t, "CapturePathIdentities", err)
+
+			action := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": existingLeaf}},
+				Scope: hitl.ActionScope{
+					ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+					SessionID: "sess-inacc", RootSessionID: "sess-inacc",
+				},
+			}
+			plan, err := hitl.PathAccessPlan(
+				[]pathgrant.Subject{subj},
+				action,
+				hitl.WithPathIdentities(subj.Path, identities),
+				hitl.WithPathAfterRefusal(true),
+			)
+			testutil.FailErr(t, "PathAccessPlan", err)
+
+			pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+				SessionID:      "sess-inacc",
+				Kind:           wire.CheckpointKindToolApproval,
+				Title:          plan.Subject.Title,
+				ToolCallID:     "call-inacc",
+				ProjectID:      testdbseed.DefaultProjectID,
+				Type:           hitl.DecisionTypeApprove,
+				ProposedAction: &action,
+				ApprovalPlan:   plan,
+			})
+			testutil.FailErr(t, "RequestCheckpoint", err)
+
+			// Target or its ancestor becomes inaccessible AFTER offer, BEFORE submission.
+			lockPath := ancestor
+			if tc.lockChild {
+				lockPath = existingLeaf
+			}
+			testutil.FailErr(t, "chmod 0000 after offer", os.Chmod(lockPath, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(lockPath, 0o700) })
+
+			_, err = checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-inacc", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}))
+			if err == nil {
+				t.Fatal("submission unexpectedly succeeded for post-offer inaccessible existing target")
+			}
+			var pathErr *hitl.PathAccessRecoveryError
+			if !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryTargetInaccessible {
+				t.Fatalf("err = %v, want PathAccessRecoveryError(%q)", err, hitl.PathRecoveryTargetInaccessible)
+			}
+			// Typed 409 approval_path_unavailable (target_inaccessible), never HTTP 500.
+			assertTypedPathUnavailableHTTP(t, actions, err, hitl.PathRecoveryTargetInaccessible)
+			if len(g.ListGrants("sess-inacc")) != 0 || len(writeRT.SessionWriteRoots("sess-inacc", testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("inaccessible target persisted grants: %+v", g.ListGrants("sess-inacc"))
+			}
+		})
+	}
+}
