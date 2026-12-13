@@ -60,6 +60,15 @@ Deleting bytes must produce an explainable unavailable state, not make a durable
 
 Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar/occurrence_facts.go` and the command catalog.
 
+### Portable Python outside-path advisory
+
+`PYTHON_PATH_OUTSIDE_FOLDERS` (`tool.post_invoke`, `effect: warn`, `x-paintedwolf-category: advisory`, `x-paintedwolf-emit: guard:python`) is an additive `agent-public` advisory emitted for both direct `python` and managed `command` invocations whenever Portable Python refuses one or more post-activation filesystem operations against paths outside its mounted folders (never emitted when a slash attachment is mounted or on ordinary commands without Python runs). Its four host occurrence facts are:
+
+- `paintedwolf.python_outside_attempts` (`int`): saturating 32-bit positive count of refused outside-path operations across all Python runs in the tool call (ceiling `2,147,483,647`).
+- `paintedwolf.python_outside_paths_display` (`string`): screened, quoted, control-escaped display of up to 8 distinct first-seen refused paths, truncated on valid UTF-8 boundaries with an omission marker within 128 UTF-8 bytes.
+- `paintedwolf.python_folders_display` (`string`): usable document folder variables for the invocation with the active folder first, within 80 UTF-8 bytes including any omission marker, or `"its mounted folders"` when none apply.
+- `paintedwolf.python_outside_read_route` (`string`): recovery route enum (`"command"` when `command` with native `cat` is offered, `"read"` when `read` is offered, otherwise `"attach"`).
+
 ## Layered worker workspaces, checkpoints, and retention
 
 A worker's private changes are published as immutable checkpoints: a change set with its bases, repository state and retention references, published only after the worker's writes are quiesced and flushed, so later writes cannot alter a published result. Checkpoints and the transition journals for publication and promotion are persistent recovery state; startup recovery loads the last fully published checkpoint, and releasing a mount, changing adapters or failing a promotion never deletes the only copy of a worker's result. Runtime mounts (Linux FUSE, macOS loopback NFS), connections, handles and disposable caches are ephemeral and are reconstructed from validated metadata and retained checkpoints. The machine sources are `lycaon/internal/layeredfs` (including its `recovery` package), `lycaon/internal/workspace` and `lycaon/internal/workspacebaseline`.

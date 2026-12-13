@@ -188,8 +188,9 @@ type ExecutionResult struct {
 	CleanCompletion bool              `json:"clean_completion"`
 	Stop            *TerminalStop     `json:"stop,omitempty"`
 	Usage           ResourceUsage     `json:"usage"`
-	Settlement      *SettlementReport `json:"settlement,omitempty"`
-	GuestStderr     string            `json:"guest_stderr,omitempty"`
+	Settlement      *SettlementReport   `json:"settlement,omitempty"`
+	OutsidePaths    *OutsidePathSummary `json:"-"`
+	GuestStderr     string              `json:"guest_stderr,omitempty"`
 	Diagnostics     []string          `json:"diagnostics,omitempty"`
 }
 

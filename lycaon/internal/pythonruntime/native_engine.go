@@ -369,6 +369,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	}
 	meter := NewWorkMeter(inv.Limits.MaxGuestWork, inv.Limits.MaxHostWork, inv.Limits.MaxStagedBytes, latch)
 	gate := resolveInvocationViewGate(r.useTrustedBootstrap, inv)
+	outsideRecorder := NewOutsidePathRecorder(gate)
 	accounting := NewExecutionAccounting()
 
 	var (
@@ -399,7 +400,7 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
 
-	preopens, err := r.buildPreopens(execCtx, inv, gate, accounting, latch, meter, invScratch, tempGuestPath)
+	preopens, err := r.buildPreopens(execCtx, inv, gate, outsideRecorder, accounting, latch, meter, invScratch, tempGuestPath)
 	if err != nil {
 		return nil, err
 	}
@@ -455,10 +456,11 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 
 	meter.SetGuestWork(runRes.GuestWorkUsed)
 	res := &ExecutionResult{
-		ExecutionID: inv.ExecutionID,
-		Backend:     BackendNativeAOT,
-		EngineTag:   r.identity.EngineTag,
-		GuestStderr: stderrCapture.String(),
+		ExecutionID:  inv.ExecutionID,
+		Backend:      BackendNativeAOT,
+		EngineTag:    r.identity.EngineTag,
+		OutsidePaths: outsideRecorder.Summary(),
+		GuestStderr:  stderrCapture.String(),
 		Usage: ResourceUsage{
 			GuestWork:       meter.GuestWork(),
 			HostWork:        meter.HostWork(),
@@ -593,6 +595,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 	execCtx context.Context,
 	inv Invocation,
 	gate *ViewGate,
+	outsideRecorder *OutsidePathRecorder,
 	accounting *ExecutionAccounting,
 	latch *StopLatch,
 	meter *WorkMeter,
@@ -604,6 +607,9 @@ func (r *NativeEngineRuntime) buildPreopens(
 		return nil, err
 	}
 	var out []nativePreopen
+	if !hasSlashMount(docMounts, inv.ExtraSysMounts) {
+		out = append(out, nativePreopen{guestPath: "/", fs: newRefusingRootFS(outsideRecorder)})
+	}
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
 		if stdlibAbs, err := resolveInsideDir(r.imageDir, r.manifest.Interpreter.StdlibPath); err == nil {
