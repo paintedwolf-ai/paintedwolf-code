@@ -26,6 +26,12 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   }, project.id);
   const stage = page.getByTestId("project-running-view");
   await sizeActivity(stage, 560, 744);
+  const edit = stage.getByTestId("standing-watch-edit-24");
+  await expect(edit).toHaveCount(0);
+  await sizeActivity(stage, 561, 744);
+  await expect(edit).toBeVisible();
+  await sizeActivity(stage, 560, 744);
+  await expect(edit).toHaveCount(0);
   const scroll = stage.getByTestId("activity-list-viewport");
   const frame = stage.locator(".den-stage-activity-scroll");
   await expect(frame.locator(":scope > .os-scrollbar-vertical")).toHaveCount(1);

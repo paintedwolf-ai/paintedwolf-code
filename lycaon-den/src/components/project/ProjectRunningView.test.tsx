@@ -59,6 +59,7 @@ function makeProcess(
 }
 
 const emptyList = {
+  sequence: 1, runs: [],
   daily_spend_cap_nano_usd: 0, has_unpriced_standing_watch: false, enabled_standing_total: 0, watches: [],
 };
 const emptyClient = stubClient({ listProjectWatches: async () => emptyList });
@@ -634,6 +635,48 @@ describe("ProjectRunningView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Return to Activity" }));
     openRunningStage({ projectId, sessionId });
     await waitFor(() => expect(screen.getByTestId(`project-running-group-${sessionId}`).contains(document.activeElement)).toBe(true));
+  });
+
+  it("isolates overlapping row actions, keeps the focused row through updates and restores focus on deletion", async () => {
+    const { projectId, standing, standingId } = reviewFixture();
+    const other = { ...standing, watch_id: "other", name: "Other" };
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    applyProjectBackgroundSnapshot(projectId, { revision: 1, processes: [] });
+    await refreshProjectWatches(emptyClient, projectId);
+    upsertStandingWatchInStore(standing);
+    upsertStandingWatchInStore(other);
+    const first = deferred<StandingWatch>();
+    const second = deferred<StandingWatch>();
+    const client = stubClient({
+      pauseStandingWatch: (_project, id) => id === standingId ? first.promise : second.promise,
+      deleteStandingWatch: async () => undefined,
+    });
+    render(() => <ProjectRunningView projectId={projectId} appStore={appStore} client={client} onOpenSession={vi.fn()} />);
+    const trigger = (id: string) => screen.getByTestId<HTMLButtonElement>(`standing-watch-menu-${id}-trigger`);
+    const select = async (id: string, action: string) => {
+      fireEvent.click(trigger(id));
+      fireEvent.click(await screen.findByTestId(`standing-watch-${action}-${id}`));
+    };
+    const disclosure = screen.getByTestId(`standing-watch-select-${standingId}`);
+    disclosure.focus();
+    upsertStandingWatchInStore({ ...standing, name: "Changed", revision: standing.revision + 1 });
+    flush();
+    expect(disclosure.textContent).toContain("Changed");
+    expect(document.activeElement).toBe(disclosure);
+    await select(standingId, "pause");
+    await select(other.watch_id, "pause");
+    first.reject(new Error("Host refused"));
+    const error = await screen.findByTestId(`standing-watch-row-error-${standingId}`);
+    expect(trigger(standingId).disabled).toBe(false);
+    expect(trigger(other.watch_id).disabled).toBe(true);
+    second.resolve({ ...other, state: "paused", revision: other.revision + 1 });
+    await waitFor(() => expect(trigger(other.watch_id).disabled).toBe(false));
+    expect(error.isConnected).toBe(true);
+    await select(other.watch_id, "delete");
+    await waitFor(() => expect(document.activeElement).toBe(disclosure));
+    await select(standingId, "delete");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("activity-new-standing-watch")));
   });
 
   it("keeps a dirty revision through refresh, disconnection, host conflict and confirmed reload", async () => {
