@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SessionJobs puts a program's & jobs in the session's process registry, so
@@ -49,20 +50,20 @@ type SessionJobs struct {
 	beforeSetStop func(handle string)
 }
 
-func jobActivityState(result toolcontract.ProducerResult, err error) string {
+func jobActivityState(result toolcontract.ProducerResult, err error) api.CommandActivityState {
 	switch result.Terminal {
 	case toolcontract.ProducerCompleted:
 	case toolcontract.ProducerInterrupted:
-		return "interrupted"
+		return api.CommandActivityStateInterrupted
 	case toolcontract.ProducerRefused:
-		return "refused"
+		return api.CommandActivityStateRefused
 	case toolcontract.ProducerFailed:
-		return "failed"
+		return api.CommandActivityStateFailed
 	}
 	if err == nil && (result.Status == 0 || (result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication)) {
-		return "completed"
+		return api.CommandActivityStateCompleted
 	}
-	return "failed"
+	return api.CommandActivityStateFailed
 }
 
 type jobWaiter struct{ unblock func() }
@@ -233,7 +234,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 				status := j.signalStatus(handle)
 				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}
 				j.record(handle, result, ctx.Err())
-				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: "interrupted"}, ctx.Err()
+				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: api.CommandActivityStateInterrupted}, ctx.Err()
 			}
 			result, err := run(ctx, handle, commandprogram.Streams{Input: commandprogram.NullInput(), Output: stdout, Error: stderr})
 			if ctx.Err() != nil && (result.Terminal == "" || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {

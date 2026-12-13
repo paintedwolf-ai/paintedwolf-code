@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from capture import verify_capture_files
+from capture_storage import ledger_path, outcomes_directory, preparation_directory, projects_directory
 import math
 import pathlib
 import subprocess
@@ -112,7 +113,7 @@ def observed_controls(case, rows):
     return [controls[key] for key in sorted(controls)]
 
 
-def orchestration_checks(capture, case, spec, operation, outside=None):
+def orchestration_checks(capture, case, spec, operation, outside=None, source=ROOT):
     """Tier-2 obligations, each declared on the manifest operation and read from host facts."""
     checks = []
     if (spec.get('setup') or {}).get('dispatches'):
@@ -124,7 +125,7 @@ def orchestration_checks(capture, case, spec, operation, outside=None):
     if operation.get('capability'):
         checks.extend(capability_checks(capture, case, operation['capability']))
     if operation.get('closeout_method'):
-        checks.extend(method_checks(capture, case, operation['closeout_method']))
+        checks.extend(method_checks(capture, case, operation['closeout_method'], source=source))
     if operation.get('cited_findings'):
         checks.extend(cited_finding_checks(capture, case, operation['cited_findings']))
     if spec.get('sandbox') == 'write_root':
@@ -200,7 +201,7 @@ def outcome_checks(capture, case, spec, source, workers=(), outside=None):
     if operation.get('progress'):
         checks.extend(progress_checks(capture, case, operation['progress']))
     if not case.get('invalid_artifact'):
-        checks.extend(orchestration_checks(capture, case, spec, operation, outside))
+        checks.extend(orchestration_checks(capture, case, spec, operation, outside, source=source))
     ids = [check['id'] for check in checks]
     duplicates = sorted({name for name in ids if ids.count(name) > 1})
     if duplicates:
@@ -268,13 +269,13 @@ def captured_trial(record, item, config, suite, seen, source):
 
 def measurement_inputs(capture):
     evidence = [capture / name for name in ['report.json', 'configuration.json', 'suite.json', 'llm-requests.jsonl']]
-    evidence.extend(p for p in [capture / 'store.db', capture / 'runtime-verified.json'] if p.exists())
+    evidence.extend(p for p in [ledger_path(capture), capture / 'runtime-verified.json'] if p.exists())
     evidence.extend(sorted((capture / 'episode-evidence').glob('*.json')))
-    evidence.extend(sorted((capture / 'conversation-preparation').glob('*.json')))
+    evidence.extend(sorted(preparation_directory(capture).glob('*.json')))
     evidence.extend(p for p in (capture / 'graded-project').rglob('*') if p.is_file())
     evidence.extend(p for p in (capture / 'graded-outside').rglob('*') if p.is_file())
-    evidence.extend(sorted((capture / 'worker-scripts' / 'outcomes').glob('*.json')))
-    evidence.extend(sorted((capture / 'projects').glob('*/evidence/*/tests/verify.jsonl')))
+    evidence.extend(sorted(outcomes_directory(capture).glob('*.json')))
+    evidence.extend(sorted(projects_directory(capture).glob('*/evidence/*/tests/verify.jsonl')))
     return evidence
 
 

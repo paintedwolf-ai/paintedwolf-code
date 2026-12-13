@@ -37,7 +37,7 @@ func runEvalTrainingContract(args []string) error {
 func runEvalTrainingBundle(args []string) error {
 	flags := flag.NewFlagSet("eval training-bundle", flag.ContinueOnError)
 	var req episode.BundleRequest
-	flags.StringVar(&req.Capture, "capture", "", "closed application capture directory")
+	flags.StringVar(&req.Ledger, "ledger", "", "closed application ledger")
 	flags.StringVar(&req.Captures, "captures", "", "training capture directory of that application")
 	flags.StringVar(&req.Project, "project", "", "retained delivered project directory")
 	flags.StringVar(&req.SessionID, "session", "", "root session id")
@@ -45,8 +45,8 @@ func runEvalTrainingBundle(args []string) error {
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if req.Capture == "" || req.Captures == "" || req.SessionID == "" || req.Out == "" || flags.NArg() != 0 {
-		return errors.New("eval training-bundle requires --capture, --captures, --session and --out")
+	if req.Ledger == "" || req.Captures == "" || req.SessionID == "" || req.Out == "" || flags.NArg() != 0 {
+		return errors.New("eval training-bundle requires --ledger, --captures, --session and --out")
 	}
 	manifest, err := episode.WriteBundle(context.Background(), req)
 	if err != nil {

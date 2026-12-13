@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -242,9 +243,12 @@ func (h *Handler) HandleReissueFirstPrompt(w http.ResponseWriter, r *http.Reques
 func (h *Handler) stopFirstTurn(ctx context.Context, rec homestart.Record) error {
 	release := h.deps.FirstTurns.LockAdmission(rec.SessionID)
 	defer release()
-	latest, err := h.deps.Store.FirstTurnIsLatestLive(ctx, rec)
+	status, latest, err := h.deps.Store.FirstTurnLatestStatus(ctx, rec)
 	if err != nil || !latest {
 		return err
+	}
+	if live := sessionstore.PromptSubmissionStatus(status); !slices.Contains(sessionstore.AllPromptSubmissionStatuses(), live) || live.Terminal() {
+		return nil
 	}
 	err = h.deps.FirstTurns.Abort(ctx, rec.SessionID, "user stopped")
 	if errors.Is(err, sessionstore.ErrSessionNotFound) {

@@ -63,7 +63,7 @@ func (s *Workspace) resolveNavigationPath(ctx context.Context, p *project.Projec
 	} else {
 		ref = project.ResolveNavigation(ctx, p, []wire.NavigationReference{ref})[0]
 	}
-	if ref.Status == wire.NavigationResolved && file.FileID != "" && (file.State == "absent" || ref.RootID != file.RootID || ref.Path != file.Path) {
+	if ref.Status == wire.NavigationResolved && file.FileID != "" && (file.State == wire.SourceVersionStateAbsent || ref.RootID != file.RootID || ref.Path != file.Path) {
 		ref.Status = wire.NavigationUnavailable
 	}
 	if ref.Status != wire.NavigationMissing || s.SourceLedger == nil {
@@ -112,7 +112,7 @@ func (s *Workspace) readDeletedSource(ctx context.Context, p *project.Project, r
 		return nil, projectsource.ErrSourceNotFound
 	}
 	side := mapSourceComparisonSide(previous)
-	if side.Availability == "available" {
+	if side.Availability == wire.SourceContentAvailabilityAvailable {
 		if screenCtx, _, err := secretview.ProjectContext(s.ManagedSecrets, ctx, p.ID); err == nil {
 			side.SecretScreen = secretview.ScreenText(s.SecretSpans, screenCtx, side.Content)
 		}

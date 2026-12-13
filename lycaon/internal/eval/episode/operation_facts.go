@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,7 +108,7 @@ func (receiptSource) Identity() SourceIdentity {
 func (s receiptSource) Operations(_ context.Context, receipt api.InvocationReceipt, sessionID, messageID string) ([]Operation, error) {
 	op := receiptOperation(s.Identity(), receipt, sessionID, messageID)
 	switch {
-	case receipt.Status == api.InvocationStatusCompleted && receipt.SourceVerdict != "" && receipt.SourceVerdict != "passed":
+	case receipt.Status == api.InvocationStatusCompleted && receipt.SourceVerdict != "" && receipt.SourceVerdict != api.SourceVerdictPassed:
 		op.SemanticOutcome, op.FailureCode = OutcomeFailure, "source_verdict_"+receipt.SourceVerdict
 	case receipt.Status == api.InvocationStatusCompleted:
 		op.SemanticOutcome = OutcomeSuccess
@@ -177,7 +178,7 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 	children := make([]Operation, 0, len(executions))
 	allSettled, allSucceeded := true, true
 	effects := EffectsNone
-	if program.ProgressState == "unknown" {
+	if program.ProgressState == api.CommandProgramProgressStateUnknown {
 		effects = EffectsUnknown
 	}
 	for _, execution := range executions {
@@ -191,13 +192,16 @@ func (s programSource) Operations(ctx context.Context, receipt api.InvocationRec
 		parent.Settlement = Settled
 	}
 	parent.EffectState = effects
-	switch {
-	case program.State == "completed" && program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded && program.ProgressState != "unknown":
-		parent.SemanticOutcome = OutcomeSuccess
-	case program.State == "completed" || program.State == "failed" || program.State == "rejected":
-		parent.SemanticOutcome, parent.FailureCode = OutcomeFailure, program.StopCode
-	default:
-		parent.SemanticOutcome, parent.FailureCode = OutcomeUnknown, program.StopCode
+	parent.SemanticOutcome, parent.FailureCode = OutcomeUnknown, program.StopCode
+	switch program.State {
+	case api.CommandProgramStateCompleted:
+		parent.SemanticOutcome = OutcomeFailure
+		if program.StatusCode != nil && *program.StatusCode == 0 && allSucceeded && program.ProgressState != api.CommandProgramProgressStateUnknown {
+			parent.SemanticOutcome = OutcomeSuccess
+		}
+	case api.CommandProgramStateFailed, api.CommandProgramStateRejected:
+		parent.SemanticOutcome = OutcomeFailure
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting, api.CommandProgramStateInterrupted:
 	}
 	return append([]Operation{parent}, children...), nil
 }
@@ -209,20 +213,23 @@ func executionOperation(identity SourceIdentity, execution api.CommandExecutionR
 		Invoked: execution.OwnerInvoked, Settlement: Unsettled, SemanticOutcome: OutcomeUnknown,
 		FailureCode: execution.StopCode, SourceRevision: execution.PublishedRevision,
 	}
-	switch execution.State {
-	case "completed", "refused", "failed", "interrupted":
+	if execution.State.IsTerminal() {
 		op.Settlement = Settled
 	}
-	switch {
-	case execution.State == "completed" && execution.StatusCode != nil && *execution.StatusCode == 0:
-		op.SemanticOutcome, op.FailureCode = OutcomeSuccess, ""
-	case execution.State == "completed" || execution.State == "refused" || execution.State == "failed":
+	switch execution.State {
+	case api.CommandExecutionStateCompleted:
 		op.SemanticOutcome = OutcomeFailure
+		if execution.StatusCode != nil && *execution.StatusCode == 0 {
+			op.SemanticOutcome, op.FailureCode = OutcomeSuccess, ""
+		}
+	case api.CommandExecutionStateRefused, api.CommandExecutionStateFailed:
+		op.SemanticOutcome = OutcomeFailure
+	case api.CommandExecutionStatePrepared, api.CommandExecutionStateWaiting, api.CommandExecutionStateRunning, api.CommandExecutionStateInterrupted:
 	}
-	switch execution.EffectCertainty {
-	case "none":
+	switch toolcontract.EffectCertainty(execution.EffectCertainty) {
+	case toolcontract.NoEffect:
 		op.EffectState = EffectsNone
-	case "completed":
+	case toolcontract.EffectCompleted:
 		op.EffectState = EffectsKnown
 	default:
 		op.EffectState = EffectsUnknown

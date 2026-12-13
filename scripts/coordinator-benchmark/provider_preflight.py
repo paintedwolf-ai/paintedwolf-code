@@ -61,7 +61,7 @@ def probe(run, private, model, cancelled):
                    '--provider', model['provider'], '--model', model['model'], '--role', model.get('role','coordinator'),
                    '--rate-state', str(run/'provider-rate-state')]
         exit_record = execute(attempt, isolated_command(command, run/'source'), run/'source', cancelled)
-        cleanup_private_config(attempt / 'probe/application/config', exit_record)
+        cleanup_private_config(attempt / 'probe/application', exit_record)
         result = attempt/'probe/result.json'
         unknown = exit_record['kind'] == 'execution_unknown'
         if result.exists() and not unknown:

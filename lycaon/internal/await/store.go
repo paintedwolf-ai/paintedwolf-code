@@ -21,7 +21,7 @@ type CalendarSpec struct {
 
 type Condition struct {
 	Kind         string        `json:"kind"`
-	Outcome      string        `json:"outcome,omitempty"`
+	Outcome      Outcome       `json:"outcome,omitempty"`
 	Code         string        `json:"code,omitempty"`
 	Handles      []string      `json:"handles,omitempty"`
 	Handle       string        `json:"handle,omitempty"`

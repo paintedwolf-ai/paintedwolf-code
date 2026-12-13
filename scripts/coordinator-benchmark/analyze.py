@@ -12,7 +12,7 @@ import report
 import sampling as structure
 from progress import save
 from snapshot import file_hash
-from capture_storage import closed_ledger
+from capture_storage import closed_ledger, ledger_path, preparation_directory
 from ledger import instant
 
 FIELDS = ['input', 'output', 'cache_read', 'cache_write', 'cache_write_1h']
@@ -122,7 +122,7 @@ body{font:16px/1.6 system-ui;background:#fbfaf7;color:#25342d;max-width:1200px;m
 
 
 def cost_observation(capture, rates=None):
-    database=capture/'store.db'
+    database=ledger_path(capture)
     entry=None
     raw=capture/'report.json'
     if raw.exists():
@@ -131,7 +131,7 @@ def cost_observation(capture, rates=None):
         if cases and not entry and cases[0].get('session_id'):
             import uuid
             session=str(uuid.UUID(cases[0]['session_id']))
-            receipt=capture/'conversation-preparation'/(session+'.entry.json')
+            receipt=preparation_directory(capture)/(session+'.entry.json')
             if receipt.exists(): entry=json.loads(receipt.read_text())['entry_at']
     result={'priced_usd':0.0,'unpriced_calls':0,'calls':0,'prompt_tokens':0,'completion_tokens':0,'repriced_calls':0,'phases':{}}
     if not database.exists(): return result
@@ -164,8 +164,8 @@ def cost_observation(capture, rates=None):
 
 def spending(run, rates=None):
     totals={'priced_usd':0.0,'unpriced_calls':0,'calls':0,'prompt_tokens':0,'completion_tokens':0,'repriced_calls':0}
-    for database in (run/'captures').glob('episode-*/attempt-*/capture/store.db'):
-        cost=cost_observation(database.parent,rates)
+    for capture in (run/'captures').glob('episode-*/attempt-*/capture'):
+        cost=cost_observation(capture,rates)
         for key in totals: totals[key]+=cost[key]
     probes=preflight_spending(run,rates)
     for key in totals: totals[key]+=probes[key]
@@ -188,7 +188,7 @@ def analyze(run, rates=None):
             result=report.captured_trial(record,item,models[item['model']]['configuration'],suite,seen,source)
         except (ValueError,RuntimeError,OSError,sqlite3.Error) as exc:
             result={'outcome':'unmeasured','reason':str(exc)}
-        costs=[cost_observation(path.parent,rates) for path in (run/'captures'/f"episode-{item['index']:03}").glob('attempt-*/capture/store.db')]
+        costs=[cost_observation(capture,rates) for capture in (run/'captures'/f"episode-{item['index']:03}").glob('attempt-*/capture')]
         trials.append({**item,'measurement':result,'cost':{
             key:sum(cost[key] for cost in costs) for key in ['priced_usd','unpriced_calls','calls','prompt_tokens','completion_tokens','repriced_calls']}})
     summaries=[]

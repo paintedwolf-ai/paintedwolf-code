@@ -142,7 +142,7 @@ def episode(run, plan, private, item, cancelled):
     if not (attempt / 'command.json').exists():
         local_probe(lambda: verify_runtime(model['configuration'], private / 'resolved'), cancelled)
     exit_record = execute(attempt, command_for(run, plan, private, item, capture), source, cancelled)
-    cleanup_private_config(capture / 'config', exit_record)
+    cleanup_private_config(capture, exit_record)
     path = capture / 'report.json'
     raw = json.loads(path.read_text()) if path.exists() else None
     setup_path = capture / 'setup-failure.json'
