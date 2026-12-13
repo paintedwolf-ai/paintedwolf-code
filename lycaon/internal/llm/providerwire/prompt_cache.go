@@ -66,8 +66,10 @@ func ProjectPromptCache(req modelcall.CompletionRequest, policy providerprofile.
 
 // ProjectPromptCacheForRoute derives the cache controls one request sends for a
 // specific provider route ID so prior-boundary bridge lookups are isolated by
-// route, model, agent, and credential namespace.
-func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities) PromptCacheProjection {
+// route, model, agent, and credential namespace. Adapters with multi-block wire
+// projections pass their ProjectedWirePosition sequence so lookback distance
+// and bridge representability match the exact serialized wire blocks.
+func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionRequest, policy providerprofile.PromptCachePolicy, caps modelinfo.ModelCapabilities, projected ...ProjectedWirePosition) PromptCacheProjection {
 	policy = policy.ForModel(req.Model)
 	switch policy.Mode {
 	case providerprofile.PromptCacheExplicitBreakpoints:
@@ -80,6 +82,7 @@ func ProjectPromptCacheForRoute(providerID string, req modelcall.CompletionReque
 			rules := explicitProfileBridgeRules(policy, req.Model)
 			plan := PlanCheckpointsWithBridge(BridgePlanInput{
 				Messages:             req.Messages,
+				ProjectedPositions:   projected,
 				BaseBreakpoints:      base,
 				MaxSlots:             rules.MaxSlots,
 				LookbackLimit:        rules.LookbackLimit,

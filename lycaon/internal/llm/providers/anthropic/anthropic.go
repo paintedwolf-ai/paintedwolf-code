@@ -89,21 +89,28 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	if req.ControlCapture != nil {
 		req.ControlCapture.RecordCredentialGeneration(nonsecretCredentialDigest(p.apiKey))
 	}
-	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
-	breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 	var system []ContentBlock
 	var messages []anthropicMessage
-	if req.Provenance != nil || req.ControlCapture != nil {
+	var proj providerwire.PromptCacheProjection
+	if p.profile.PromptCache.ForModel(model).Mode == providerprofile.PromptCacheExplicitBreakpoints || req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []anthropicBlockOrigin
-		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
-		attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, nil, vision, req.Debug.SessionID, p.id, model)
+		positions := anthropicProjectedWirePositions(system, messages, sysOrigins, msgOrigins)
+		proj = providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities(), positions...)
+		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
+		applyAnthropicBreakpoints(system, messages, sysOrigins, msgOrigins, breakpoints)
+		if req.Provenance != nil {
+			attachWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		}
 		if req.ControlCapture != nil {
 			if actualIdx, markedCount, ok := lastMarkedMessageSourceIndex(messages, msgOrigins); ok && actualIdx >= 0 && actualIdx < len(preparedMsgs) {
 				req.ControlCapture.RecordEmittedHistoryBoundary(actualIdx, preparedMsgs[actualIdx].ID, markedCount)
 			}
 		}
 	} else {
+		proj = providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+		breakpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.AnthropicExplicitBreakpointLimit)
 		system, messages = ProjectMessages(preparedMsgs, breakpoints, vision, req.Debug.SessionID, p.id, model)
 	}
 

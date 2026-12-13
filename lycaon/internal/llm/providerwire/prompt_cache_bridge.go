@@ -373,10 +373,22 @@ func projectedRequestPrefixDigest(req modelcall.CompletionRequest, policy provid
 	return sha256.Sum256(raw)
 }
 
+// ProjectedWirePosition describes one adapter-projected wire content block in
+// prefix order (system blocks, then message blocks) so explicit-checkpoint
+// lookback distance and marker representability follow the exact serialized
+// wire sequence rather than logical api.Message row counts.
+type ProjectedWirePosition struct {
+	SourceIndex   int
+	Section       string
+	CollapsedKind string
+	Markable      bool
+}
+
 // BridgePlanInput captures the resolved profile rules and prior surviving
 // history boundary needed to decide whether a bridge checkpoint is required.
 type BridgePlanInput struct {
 	Messages             []api.Message
+	ProjectedPositions   []ProjectedWirePosition
 	BaseBreakpoints      []PromptCacheBreakpoint
 	MaxSlots             int
 	LookbackLimit        int // 20 for Direct/Bedrock Claude (0..19 hit, >=20 needs bridge); 0 for exact-only (Nova)
@@ -555,7 +567,33 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 		return res
 	}
 
-	dist := collapsedPositionDistance(in.Messages, priorIdx, curHistIdx, in.CollapseLikeToolRuns)
+	var dist int
+	if len(in.ProjectedPositions) > 0 {
+		priorPos := resolveMarkableWirePosition(in.ProjectedPositions, priorIdx)
+		if priorPos < 0 || in.ProjectedPositions[priorPos].SourceIndex != priorIdx {
+			res.Constraint = BridgeIneligiblePosition
+			return res
+		}
+		curPos := resolveMarkableWirePosition(in.ProjectedPositions, curHistIdx)
+		if curPos < 0 {
+			res.Constraint = BridgeIneligiblePosition
+			return res
+		}
+		if priorPos >= curPos {
+			res.Constraint = BridgeCoincidentBoundary
+			return res
+		}
+		for _, bp := range base {
+			if resolveMarkableWirePosition(in.ProjectedPositions, bp.Index) == priorPos {
+				res.Constraint = BridgeCoincidentBoundary
+				return res
+			}
+		}
+		collapsed := assignProjectedCollapsedIndices(in.ProjectedPositions, in.CollapseLikeToolRuns)
+		dist = collapsed[curPos] - collapsed[priorPos]
+	} else {
+		dist = collapsedPositionDistance(in.Messages, priorIdx, curHistIdx, in.CollapseLikeToolRuns)
+	}
 	res.Distance = dist
 	// PC02 lookupExplicitMarker counts the current block itself:
 	// distances 0..(LookbackLimit-1) hit without a bridge; distance >= LookbackLimit
@@ -588,6 +626,35 @@ func PlanCheckpointsWithBridge(in BridgePlanInput) BridgePlanResult {
 
 func isLegalBridgePosition(m api.Message) bool {
 	return m.Role != api.MessageRoleSystem
+}
+
+func resolveMarkableWirePosition(positions []ProjectedWirePosition, msgIdx int) int {
+	for i := len(positions) - 1; i >= 0; i-- {
+		if positions[i].SourceIndex <= msgIdx && positions[i].Markable {
+			return i
+		}
+	}
+	return -1
+}
+
+func assignProjectedCollapsedIndices(positions []ProjectedWirePosition, collapseLikeToolRuns bool) []int {
+	collapsed := make([]int, len(positions))
+	for i := range positions {
+		if i == 0 {
+			collapsed[i] = 0
+			continue
+		}
+		prev := positions[i-1]
+		if collapseLikeToolRuns &&
+			positions[i].CollapsedKind != "" &&
+			positions[i].CollapsedKind == prev.CollapsedKind &&
+			positions[i].Section == prev.Section {
+			collapsed[i] = collapsed[i-1]
+			continue
+		}
+		collapsed[i] = collapsed[i-1] + 1
+	}
+	return collapsed
 }
 
 func collapsedPositionDistance(messages []api.Message, fromIdx, toIdx int, collapseLikeToolRuns bool) int {
