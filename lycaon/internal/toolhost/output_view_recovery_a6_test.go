@@ -293,7 +293,7 @@ print("ws=" + open("ok.txt").read().strip())`
 	// invoking EnsureSessionViews exactly once.
 	directEmbedCalls := 0
 	embedTC := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
+		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "fixture"},
 		Source: tools.InvocationSource{
 			Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}},
 			ActiveRootID: "r1",
