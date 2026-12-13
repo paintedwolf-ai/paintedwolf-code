@@ -40,19 +40,13 @@ import (
 const dc06SessionHardContextTokens = 200000
 
 type dc06ScriptedClient struct {
-	mu           sync.Mutex
-	steps        []modelcall.StreamChunk
-	idx          int
-	reqs         []modelcall.CompletionRequest
-	completeReqs []modelcall.CompletionRequest
+	mu    sync.Mutex
+	steps []modelcall.StreamChunk
+	idx   int
+	reqs  []modelcall.CompletionRequest
 }
 
-func (c *dc06ScriptedClient) Complete(_ context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	// Keep non-stream utility calls (e.g., async session auto-title) isolated
-	// from turn Stream requests so background naming cannot race c.reqs indices.
-	c.mu.Lock()
-	c.completeReqs = append(c.completeReqs, req)
-	c.mu.Unlock()
+func (c *dc06ScriptedClient) Complete(_ context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return &modelcall.Completion{Content: "Done."}, nil
 }
 
