@@ -373,6 +373,12 @@ func (s *VerificationBindingStore) ListVerificationSettlements(ctx context.Conte
 	return out, rows.Err()
 }
 
+// executedChildWhere is the single durable rule for whether a program executed
+// a non-root child operation. Prepared/uninvoked rows (owner_invoked = 0) and
+// the program root row itself are excluded across both live settlement and
+// reopen reconciliation.
+const executedChildWhere = `e.owner_invoked = 1 AND e.id <> p.root_execution_id`
+
 // ListUnsettledTerminalObjectives finds terminal bound programs that lack a
 // verification_settlements row so reopen/projection can durably reconcile them
 // without re-executing anything.
@@ -388,9 +394,9 @@ func (s *VerificationBindingStore) ListUnsettledTerminalObjectives(ctx context.C
 		       o.display_name, o.declared_at, o.admitted_at,
 		       p.state, p.status_code, p.stop_code, p.detail_ref, COALESCE(p.settled_at, ''),
 		       (SELECT COUNT(*) FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id),
+		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`),
 		       COALESCE((SELECT e.id FROM invocation_program_executions e
-		         WHERE e.program_id = o.program_id AND e.owner_invoked = 1 AND e.id <> p.root_execution_id
+		         WHERE e.program_id = o.program_id AND `+executedChildWhere+`
 		         ORDER BY e.ordinal DESC LIMIT 1), '')
 		FROM invocation_program_objectives o
 		JOIN invocation_programs p ON p.id = o.program_id
@@ -440,14 +446,20 @@ func (s *VerificationBindingStore) ListUnsettledTerminalObjectives(ctx context.C
 	return out, rows.Err()
 }
 
-// HasProgramExecutions reports whether programID recorded any child execution.
+// HasProgramExecutions reports whether programID recorded any owner-invoked
+// non-root child execution using the same durable rule as reconciliation.
 func (s *VerificationBindingStore) HasProgramExecutions(ctx context.Context, programID string) (bool, error) {
 	if s == nil || s.database == nil || programID == "" {
 		return false, nil
 	}
 	var exists int
 	err := s.database.QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM invocation_program_executions WHERE program_id = ?)`,
+		`SELECT EXISTS(
+			SELECT 1
+			FROM invocation_program_executions e
+			JOIN invocation_programs p ON p.id = e.program_id
+			WHERE e.program_id = ? AND `+executedChildWhere+`
+		)`,
 		programID,
 	).Scan(&exists)
 	return exists != 0, err

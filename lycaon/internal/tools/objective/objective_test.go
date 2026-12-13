@@ -601,6 +601,62 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 	}
 }
 
+func seedRefusalProgramRows(t *testing.T, storeDB *db.DB, programID, receiptID, toolCallID, src string, includeInvokedZeroChild bool) {
+	t.Helper()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	srcHash := textfile.StringSHA256(src)
+	_, err := storeDB.ExecContext(t.Context(), `
+		INSERT OR IGNORE INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
+		VALUES ('turn-1', 'entry-turn-1', 'sess-1', 'user', 'user', 'user', 'trusted', 'message', 'verify', 1, 1, ?),
+		       ('asst-1', 'entry-asst-1', 'sess-1', 'assistant', 'model', 'none', 'untrusted', 'message', 'running', 2, 2, ?)`, now, now)
+	testutil.FailErr(t, "seed refusal messages", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_receipts (id, project_id, session_id, assistant_message_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, invoked, started_at)
+		VALUES (?, ?, 'sess-1', 'asst-1', ?, 'command', 'cd', 'ad', 'processes', 'durable_job', 'recoverable', 'job', 'owner', 'rejected', 0, ?)`,
+		receiptID, testdbseed.DefaultProjectID, toolCallID, now)
+	testutil.FailErr(t, "seed refusal receipt", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, status_code, stop_code, started_at, settled_at)
+		VALUES (?, ?, ?, 1, 'cat', 'submitted', ?, 'output:src', 1, 'output:src', 1, 'rejected', 126, 'SURVEY_PATH_ESCAPE', ?, ?)`,
+		programID, receiptID, "root-"+programID, srcHash, now, now)
+	testutil.FailErr(t, "seed refusal program", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_sources (program_id, source_unit_id, source_id, revision, representation, sha256, start_byte, end_byte, detail_ref)
+		VALUES (?, 'submitted', 'submitted', ?, 'utf8-no-bom', ?, 0, ?, 'output:src')`,
+		programID, srcHash, srcHash, len(src))
+	testutil.FailErr(t, "seed refusal source", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_nodes (program_id, node_id, source_unit_id, start_byte, end_byte, line, column_number, state)
+		VALUES (?, 'node-1', 'submitted', 0, ?, 1, 1, 'reached')`,
+		programID, len(src))
+	testutil.FailErr(t, "seed refusal node", err)
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_definitions (program_id, definition_digest, operation_id, owner, lifecycle, definition_json)
+		VALUES (?, 'def-1', 'command', 'processes', 'durable_job', '{}')`, programID)
+	testutil.FailErr(t, "seed refusal definition", err)
+	// Program root row (excluded by e.id <> p.root_execution_id).
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
+		VALUES (?, ?, 'node-1', 0, '', 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-0', 'ref-0', ?, 'rejected', 'processes', 'durable_job', 1, 126, 0, 0, 'no_effect', ?, ?)`,
+		"root-"+programID, programID, src, now, now)
+	testutil.FailErr(t, "seed root execution row", err)
+	ordinal := 1
+	if includeInvokedZeroChild {
+		_, err = storeDB.ExecContext(t.Context(), `
+			INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
+			VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ok', 'ref-ok', 'echo ok', 'completed', 'processes', 'durable_job', 1, 0, 1, 1, 'no_effect', ?, ?)`,
+			"child-ok-"+programID, programID, ordinal, "root-"+programID, now, now)
+		testutil.FailErr(t, "seed owner-invoked zero-exit child", err)
+		ordinal++
+	}
+	// Prepared/uninvoked child refused before owner invocation (owner_invoked = 0, nonzero status).
+	_, err = storeDB.ExecContext(t.Context(), `
+		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
+		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'no_effect', ?, ?)`,
+		"child-refused-"+programID, programID, ordinal, "root-"+programID, now, now)
+	testutil.FailErr(t, "seed prepared uninvoked refused child", err)
+}
+
 func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *testing.T) {
 	storeDB := testdbfixture.Open(t, "pre-exec-refusal.db")
 	testdbseed.InsertWorkflowRun(t, storeDB, "run-1", "sess-1", testdbseed.DefaultProjectID)
@@ -620,14 +676,23 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	testutil.FailErr(t, "seed progress", err)
 	obj := added.Snapshot.Rows[0].Verification.Objective
 	binding := invocation.ProgramObjectiveBinding{
-		ProgramID:      "prog-denied-1",
-		SessionID:      "sess-1",
-		RootSessionID:  "sess-1",
-		ToolCallID:     "call-denied-1",
-		ToolName:       "command",
-		RunDisposition: "exact",
-		Objective:      obj,
+		ProgramID: "prog-denied-1", SessionID: "sess-1", RootSessionID: "sess-1",
+		ToolCallID: "call-denied-1", ToolName: "command", RunDisposition: "exact", Objective: obj,
 	}
+	seedRefusalProgramRows(t, storeDB, "prog-denied-1", "rec-denied-1", "call-denied-1", "touch /etc/vr04-denied-probe", false)
+	testutil.FailErr(t, "record denied binding", bindings.RecordProgramObjective(t.Context(), binding))
+
+	hasExec, err := bindings.HasProgramExecutions(t.Context(), "prog-denied-1")
+	testutil.FailErr(t, "check HasProgramExecutions for prepared uninvoked refusal", err)
+	if hasExec {
+		t.Fatal("expected prepared/uninvoked refusal row and root row to NOT count as executed children")
+	}
+	unsettled, err := bindings.ListUnsettledTerminalObjectives(t.Context(), "sess-1")
+	testutil.FailErr(t, "list unsettled for prepared refusal", err)
+	if len(unsettled) != 1 || unsettled[0].ExecutedChildNo != 0 {
+		t.Fatalf("expected reconciliation ExecutedChildNo=0 for prepared refusal, got %+v", unsettled)
+	}
+
 	var tc tools.ToolContext
 	tc.Identity.SessionID = "sess-1"
 	tc.Identity.ToolCallID = "call-denied-1"
@@ -635,15 +700,10 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 
 	settler := Settler{Recorder: recorder, ProgressStore: pstore}
+	// Even when NonzeroCount reflects the refused prepared row, durable owner_invoked=0 keeps it unstarted.
 	err = settler.SettleProgram(t.Context(), &binding, "touch /etc/vr04-denied-probe", tc, TerminalOutcome{
-		ProgramID:           "prog-denied-1",
-		State:               "rejected",
-		Status:              126,
-		HasAdmittedActivity: true,
-		CompletedEffects:    0,
-		UncertainEffects:    0,
-		NonzeroCount:        0,
-		RefusalCode:         "SURVEY_PATH_ESCAPE",
+		ProgramID: "prog-denied-1", State: "rejected", Status: 126,
+		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 0, NonzeroCount: 1, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
 	testutil.FailErr(t, "settle pre-execution confinement refusal", err)
 
@@ -657,20 +717,28 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 		t.Fatalf("expected unstarted with omitted verdict and SURVEY_PATH_ESCAPE, got %+v", got)
 	}
 
-	// Post-child refusal (at least one executed child) stays distinct as executed/unverifiable.
+	// Real owner-invoked zero-exit child followed by refusal (0 effects, NonzeroCount=0) stays executed/unverifiable.
 	postChildBinding := binding
 	postChildBinding.ProgramID = "prog-post-child-refusal"
 	postChildBinding.ToolCallID = "call-post-child-refusal"
+	seedRefusalProgramRows(t, storeDB, "prog-post-child-refusal", "rec-post-child", "call-post-child-refusal", "echo ok && touch /etc/vr04-denied-probe", true)
+	testutil.FailErr(t, "record post-child binding", bindings.RecordProgramObjective(t.Context(), postChildBinding))
+
+	hasExec, err = bindings.HasProgramExecutions(t.Context(), "prog-post-child-refusal")
+	testutil.FailErr(t, "check HasProgramExecutions for owner-invoked zero-exit child", err)
+	if !hasExec {
+		t.Fatal("expected owner-invoked zero-exit child to count as executed")
+	}
+	unsettled, err = bindings.ListUnsettledTerminalObjectives(t.Context(), "sess-1")
+	testutil.FailErr(t, "list unsettled for post-child refusal", err)
+	if len(unsettled) != 1 || unsettled[0].ExecutedChildNo != 1 {
+		t.Fatalf("expected reconciliation ExecutedChildNo=1 for post-child refusal, got %+v", unsettled)
+	}
+
 	tc.Identity.ToolCallID = "call-post-child-refusal"
 	err = settler.SettleProgram(t.Context(), &postChildBinding, "echo ok && touch /etc/vr04-denied-probe", tc, TerminalOutcome{
-		ProgramID:           "prog-post-child-refusal",
-		State:               "rejected",
-		Status:              126,
-		HasAdmittedActivity: true,
-		CompletedEffects:    0,
-		UncertainEffects:    0,
-		NonzeroCount:        1,
-		RefusalCode:         "SURVEY_PATH_ESCAPE",
+		ProgramID: "prog-post-child-refusal", State: "rejected", Status: 126,
+		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 0, NonzeroCount: 0, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
 	testutil.FailErr(t, "settle post-child refusal", err)
 	settlements, err = bindings.ListVerificationSettlements(t.Context(), "sess-1")
