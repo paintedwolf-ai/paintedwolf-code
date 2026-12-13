@@ -162,7 +162,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"cookie_jar_name", oarcore.TypeString, FactTierHost, ""},
 	{"token_jar_name", oarcore.TypeString, FactTierHost, ""},
 
-	{"grep_nested_repeat", oarcore.TypeBool, FactTierHost, ""},
 	{"grep_input_path", oarcore.TypeString, FactTierHost, ""},
 	{"grep_stop_line", oarcore.TypeInt, FactTierHost, ""},
 	{"grep_record_bytes", oarcore.TypeInt, FactTierHost, ""},
@@ -259,7 +258,6 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"closeout_scan_pending", oarcore.TypeBool, FactTierHost, ""},
 	{"closeout_scan_failed", oarcore.TypeBool, FactTierHost, ""},
 	{"unmet_criteria", oarcore.TypeListString, FactTierHost, ""},
-	{"missing_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"can_request_tools", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_loadable", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_retired_to_content", oarcore.TypeBool, FactTierHost, ""},

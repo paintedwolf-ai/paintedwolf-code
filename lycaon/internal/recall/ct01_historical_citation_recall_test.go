@@ -125,6 +125,51 @@ func TestHistoricalOrientationCitationsGroundRecallCompactAndRender(t *testing.T
 	}
 
 	// 2. Seed persisted command-backed summarize and survey_repo messages into recall.
+	summarizeMsg, surveyMsg := buildHistoricalOrientationMessages(patchedNative)
+	f.seed(t, search.ProjectToolMessage(projectID, coordinatorSession, summarizeMsg, "summarize")...)
+	f.seed(t, search.ProjectToolMessage(projectID, coordinatorSession, surveyMsg, "survey_repo")...)
+
+	// Recall by historical handle and tool identity.
+	recalledAnchor := f.answer(t, coordinator(), "handle:summarize#2", recall.WidenDefault)
+	if recalledAnchor.Resolution != recall.ResolutionMatched || len(recalledAnchor.Hits) != 1 || recalledAnchor.Hits[0].Handle != "summarize#2" {
+		t.Fatalf("recall handle:summarize#2 = %+v", recalledAnchor)
+	}
+	if !reflect.DeepEqual(recalledAnchor.Hits[0].Body, anchorRecords[1].Body) {
+		t.Fatalf("recalled anchor body = %v, want %v", recalledAnchor.Hits[0].Body, anchorRecords[1].Body)
+	}
+	recalledSurvey := f.answer(t, coordinator(), "handle:survey#1", recall.WidenDefault)
+	if recalledSurvey.Resolution != recall.ResolutionMatched || len(recalledSurvey.Hits) != 1 || recalledSurvey.Hits[0].Tool != "survey_repo" {
+		t.Fatalf("recall handle:survey#1 = %+v", recalledSurvey)
+	}
+
+	// Compaction, provider projection, and Den action cards preserve receipts, handles, and subjects.
+	for _, tc := range []struct {
+		msg         api.Message
+		wantSubject string
+	}{
+		{summarizeMsg, "summarize --path audit.go --focus 'explain Alpha'"},
+		{surveyMsg, "repo-map --path internal/auth --bundle layout_overview"},
+	} {
+		ctxMsg := compaction.ContextMessageFromAPI(tc.msg)
+		roundTripped := compaction.ContextMessageToAPI(ctxMsg)
+		if roundTripped.ToolResult == nil || roundTripped.ToolResult.Invocation == nil || roundTripped.ToolResult.CommandProgram == nil {
+			t.Fatalf("compaction dropped receipts for %s: %+v", tc.msg.ToolResult.Tool, roundTripped.ToolResult)
+		}
+		if roundTripped.ToolResult.Invocation.Tool != tc.msg.ToolResult.Tool {
+			t.Fatalf("compaction altered tool identity: got %q want %q", roundTripped.ToolResult.Invocation.Tool, tc.msg.ToolResult.Tool)
+		}
+		projected := transcript.Project([]api.Message{tc.msg})
+		if len(projected) == 0 || !strings.Contains(projected[len(projected)-1].Content, tc.msg.Content) {
+			t.Fatalf("provider projection dropped content for %s", tc.msg.ToolResult.Tool)
+		}
+		card := actioncard.ForActivity(*tc.msg.ToolResult.CommandProgram, tc.msg.ToolResult.CommandProgram.Activities[0], *tc.msg.ToolResult, nil)
+		if card.Ran.Text != tc.wantSubject {
+			t.Fatalf("Den card Ran.Text = %q, want %q", card.Ran.Text, tc.wantSubject)
+		}
+	}
+}
+
+func buildHistoricalOrientationMessages(patchedNative string) (api.Message, api.Message) {
 	status := 0
 	summarizeMsg := api.Message{
 		ID:              "hist-summarize-1",
@@ -196,45 +241,5 @@ func TestHistoricalOrientationCitationsGroundRecallCompactAndRender(t *testing.T
 			},
 		},
 	}
-	f.seed(t, search.ProjectToolMessage(projectID, coordinatorSession, summarizeMsg, "summarize")...)
-	f.seed(t, search.ProjectToolMessage(projectID, coordinatorSession, surveyMsg, "survey_repo")...)
-
-	// Recall by historical handle and tool identity.
-	recalledAnchor := f.answer(t, coordinator(), "handle:summarize#2", recall.WidenDefault)
-	if recalledAnchor.Resolution != recall.ResolutionMatched || len(recalledAnchor.Hits) != 1 || recalledAnchor.Hits[0].Handle != "summarize#2" {
-		t.Fatalf("recall handle:summarize#2 = %+v", recalledAnchor)
-	}
-	if !reflect.DeepEqual(recalledAnchor.Hits[0].Body, anchorRecords[1].Body) {
-		t.Fatalf("recalled anchor body = %v, want %v", recalledAnchor.Hits[0].Body, anchorRecords[1].Body)
-	}
-	recalledSurvey := f.answer(t, coordinator(), "handle:survey#1", recall.WidenDefault)
-	if recalledSurvey.Resolution != recall.ResolutionMatched || len(recalledSurvey.Hits) != 1 || recalledSurvey.Hits[0].Tool != "survey_repo" {
-		t.Fatalf("recall handle:survey#1 = %+v", recalledSurvey)
-	}
-
-	// Compaction, provider projection, and Den action cards preserve receipts, handles, and subjects.
-	for _, tc := range []struct {
-		msg         api.Message
-		wantSubject string
-	}{
-		{summarizeMsg, "summarize --path audit.go --focus 'explain Alpha'"},
-		{surveyMsg, "repo-map --path internal/auth --bundle layout_overview"},
-	} {
-		ctxMsg := compaction.ContextMessageFromAPI(tc.msg)
-		roundTripped := compaction.ContextMessageToAPI(ctxMsg)
-		if roundTripped.ToolResult == nil || roundTripped.ToolResult.Invocation == nil || roundTripped.ToolResult.CommandProgram == nil {
-			t.Fatalf("compaction dropped receipts for %s: %+v", tc.msg.ToolResult.Tool, roundTripped.ToolResult)
-		}
-		if roundTripped.ToolResult.Invocation.Tool != tc.msg.ToolResult.Tool {
-			t.Fatalf("compaction altered tool identity: got %q want %q", roundTripped.ToolResult.Invocation.Tool, tc.msg.ToolResult.Tool)
-		}
-		projected := transcript.Project([]api.Message{tc.msg})
-		if len(projected) == 0 || !strings.Contains(projected[len(projected)-1].Content, tc.msg.Content) {
-			t.Fatalf("provider projection dropped content for %s", tc.msg.ToolResult.Tool)
-		}
-		card := actioncard.ForActivity(*tc.msg.ToolResult.CommandProgram, tc.msg.ToolResult.CommandProgram.Activities[0], *tc.msg.ToolResult, nil)
-		if card.Ran.Text != tc.wantSubject {
-			t.Fatalf("Den card Ran.Text = %q, want %q", card.Ran.Text, tc.wantSubject)
-		}
-	}
+	return summarizeMsg, surveyMsg
 }

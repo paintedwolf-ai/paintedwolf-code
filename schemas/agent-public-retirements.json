@@ -607,6 +607,12 @@
       "paintedwolf.bare_repo_scope": [
         "paintedwolf.next_steps"
       ],
+      "paintedwolf.grep_nested_repeat": [
+        "paintedwolf.limit_id"
+      ],
+      "paintedwolf.missing_paths": [
+        "paintedwolf.next_steps"
+      ],
       "paintedwolf.sample_identifiers": [
         "paintedwolf.next_steps"
       ]
@@ -828,6 +834,9 @@
       ],
       "SUMMARIZE_NO_INPUT": [
         "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_GLOB_INVALID": [
+        "COMMAND_OPERAND_INVALID"
       ],
       "SUMMARIZE_NO_MATERIAL": [
         "TOOL_NOT_OFFERED"

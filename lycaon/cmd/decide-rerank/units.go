@@ -216,36 +216,6 @@ func loadCorpus(unitsPath, name, root string) (*corpus, error) {
 	return c, nil
 }
 
-// filesUnder lists the corpus files inside dir in path order, as a gather
-// would, keeping the target inside the limit. Path order matters: a site's
-// stable sort keeps input order on ties, so the target must not be placed
-// where a tie would favour it.
-func (c *corpus) filesUnder(dir, target string, limit int) []string {
-	prefix := strings.TrimSuffix(path.Clean(dir), "/") + "/"
-	if dir == "." || dir == "" {
-		prefix = ""
-	}
-	var out []string
-	for _, f := range c.files {
-		if strings.HasPrefix(f, prefix) {
-			out = append(out, f)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		kept := out[:limit]
-		if !slices.Contains(kept, target) {
-			kept = append(kept[:limit-1], target)
-			sort.Strings(kept)
-		}
-		out = kept
-	}
-	return out
-}
-
-func (c *corpus) read(rel string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(c.root, filepath.FromSlash(rel)))
-}
-
 func writeJSONL[T any](name string, rows []T) (err error) {
 	if err := os.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		return err

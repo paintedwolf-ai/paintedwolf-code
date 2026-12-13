@@ -13,6 +13,34 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func retiredCoordinatorContext(t *testing.T, sessionID string, loadableCommand bool) (*api.Session, tools.ToolContext) {
+	t.Helper()
+	base, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
+	testutil.FailErr(t, "compile implement_investigate surface", err)
+	plan := base
+	if loadableCommand {
+		immediate := make([]string, 0, len(base.ImmediateNames())+1)
+		for _, name := range base.ImmediateNames() {
+			if name != "command" {
+				immediate = append(immediate, name)
+			}
+		}
+		if !slices.Contains(immediate, "request_tools") {
+			immediate = append(immediate, "request_tools")
+		}
+		plan = toolsurface.Compile(immediate, append(base.DeferredNames(), "command"))
+	}
+	sess := &api.Session{ID: sessionID, WorkspacePath: t.TempDir()}
+	return sess, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
+		Turn: tools.InvocationTurn{
+			TurnSurfaceID:        "implement_investigate",
+			TurnOfferedToolNames: plan.ImmediateNames(),
+			TurnToolPlan:         plan,
+		},
+	}
+}
+
 // A1: Retired orientation tools dispatch through the real promptloop tool
 // boundary, choose literal TOOL_NOT_OFFERED, and emit typed recovery facts
 // matching the receiving request's compiled reach for command, independently
@@ -43,17 +71,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		{
 			name: "coordinator-callable-successor",
 			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
-				plan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
-				testutil.FailErr(t, "compile implement_investigate surface", err)
-				sess := &api.Session{ID: "s-callable", WorkspacePath: t.TempDir()}
-				return sess, tools.ToolContext{
-					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
-					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement_investigate",
-						TurnOfferedToolNames: plan.ImmediateNames(),
-						TurnToolPlan:         plan,
-					},
-				}
+				return retiredCoordinatorContext(t, "s-callable", false)
 			},
 			wantCommandReach:   toolreach.Callable,
 			wantRetiredCommand: true,
@@ -61,28 +79,7 @@ func TestRetiredOrientationToolsRecoverByRequestReach(t *testing.T) {
 		{
 			name: "coordinator-loadable-successor",
 			build: func(t *testing.T) (*api.Session, tools.ToolContext) {
-				base, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 1)
-				testutil.FailErr(t, "compile implement_investigate surface", err)
-				immediate := make([]string, 0, len(base.ImmediateNames())+1)
-				for _, name := range base.ImmediateNames() {
-					if name != "command" {
-						immediate = append(immediate, name)
-					}
-				}
-				if !slices.Contains(immediate, "request_tools") {
-					immediate = append(immediate, "request_tools")
-				}
-				deferred := append(base.DeferredNames(), "command")
-				plan := toolsurface.Compile(immediate, deferred)
-				sess := &api.Session{ID: "s-loadable", WorkspacePath: t.TempDir()}
-				return sess, tools.ToolContext{
-					Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: "coordinator"},
-					Turn: tools.InvocationTurn{
-						TurnSurfaceID:        "implement_investigate",
-						TurnOfferedToolNames: plan.ImmediateNames(),
-						TurnToolPlan:         plan,
-					},
-				}
+				return retiredCoordinatorContext(t, "s-loadable", true)
 			},
 			wantCommandReach:   toolreach.Loadable,
 			wantRetiredCommand: true,

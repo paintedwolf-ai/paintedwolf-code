@@ -75,7 +75,7 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 		}
 		windows := &tools.ProgramWindows{}
 		ctx := tools.WithProgramWindows(t.Context(), windows)
-		tools.RecordProgramWindow(ctx, w)
+		windows.Record(w)
 		run := &programRun{
 			tc:            tc,
 			parentReceipt: "resp-1",

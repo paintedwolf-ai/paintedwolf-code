@@ -119,9 +119,23 @@ func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 func surveyedPaths(t *testing.T, branchRoot string) map[string]bool {
 	t.Helper()
 	found := map[string]bool{}
-	err := workspace.OverlaySurveyWalk(t.Context(), branchRoot, sandbox.SurveyOptions{}, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		found[entry.Rel] = true
-		return sandbox.SurveyContinue, nil
+	err := filepath.WalkDir(branchRoot, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == branchRoot {
+			return nil
+		}
+		rel, err := filepath.Rel(branchRoot, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".paintedwolf") {
+			return filepath.SkipDir
+		}
+		found[rel] = true
+		return nil
 	})
 	testutil.FailErr(t, "survey branch", err)
 	return found

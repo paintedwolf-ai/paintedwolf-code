@@ -833,8 +833,6 @@ host_facts:
    type: string
  - name: paintedwolf.token_jar_name
    type: string
- - name: paintedwolf.grep_nested_repeat
-   type: bool
  - name: paintedwolf.grep_input_path
    type: string
    observation: Path of the grep input whose record search stopped on a work or memory budget.
@@ -1019,8 +1017,6 @@ host_facts:
  - name: paintedwolf.closeout_scan_failed
    type: bool
  - name: paintedwolf.unmet_criteria
-   type: list<string>
- - name: paintedwolf.missing_paths
    type: list<string>
  - name: paintedwolf.can_request_tools
    type: bool
