@@ -145,7 +145,7 @@ func TestTruncateToolResultForSessionGenericSpillsInHostData(t *testing.T) {
 func TestSpillRecoveryUsesRetainedByteBudget(t *testing.T) {
 	for _, path := range []string{"", "tool-output/retained.txt"} {
 		for _, size := range []int{1, 8 << 20, (8 << 20) + 1} {
-			vars := spillHintVars(t.Context(), "", tooloutput.WireSpillOutcome{SpillPath: path, SpillBytes: size, OriginalBytes: size + 100}, nil, "", "", nil)
+			vars := spillHintVars(tooloutput.WireSpillOutcome{SpillPath: path, SpillBytes: size, OriginalBytes: size + 100}, nil, "")
 			cap, ok := vars["max_file_bytes"].(int)
 			if !ok || cap <= 0 {
 				t.Fatalf("missing read input budget: %#v", vars)
