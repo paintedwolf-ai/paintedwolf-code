@@ -202,6 +202,16 @@ func (e *ct02EditorHost) exactToolResult(t *testing.T, callID string) (outcome, 
 	return "missing_evidence", "", ""
 }
 
+func (e *ct02EditorHost) waitForToolResult(t *testing.T, callID string) (outcome, rejectCode, content string) {
+	t.Helper()
+	testutil.WaitFor(t, "tool result for "+callID, func() bool {
+		outcome, rejectCode, content = e.exactToolResult(t, callID)
+		return outcome != "missing_evidence"
+	})
+	WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
+	return outcome, rejectCode, content
+}
+
 func assertUnrelatedLookalikesPreserved(t *testing.T, got string) {
 	t.Helper()
 	for _, want := range []string{
@@ -250,9 +260,7 @@ EOF`
 		}}, false)
 
 		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
-		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
-
-		outcome, code, body := e.exactToolResult(t, "ed-verb-cmd-1")
+		outcome, code, body := e.waitForToolResult(t, "ed-verb-cmd-1")
 		if outcome != string(wire.ToolResultOutcomeCompleted) {
 			t.Fatalf("scoped_patch_via_shipped_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
 		}
@@ -290,9 +298,7 @@ print("PYTHON_SCOPED_PATCH_OK")
 		e.requirePortablePython(t)
 
 		e.invokeSelectionVerb(t, "src/calc.go", 12, 14, "computeScore")
-		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
-
-		outcome, code, body := e.exactToolResult(t, "ed-verb-py-1")
+		outcome, code, body := e.waitForToolResult(t, "ed-verb-py-1")
 		if outcome != string(wire.ToolResultOutcomeCompleted) || !strings.Contains(body, "PYTHON_SCOPED_PATCH_OK") {
 			t.Fatalf("scoped_patch_via_python_selection_verb outcome=%q code=%q body=%q", outcome, code, body)
 		}
@@ -443,9 +449,7 @@ print("UNIQUE_SELECTION_APPLIED")
 
 		// 1. Two plausible matches must refuse with AMBIGUOUS_SELECTION and leave the file untouched.
 		e.invokeSelectionVerb(t, "src/ambiguous.go", 3, 9, "")
-		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
-
-		ambigOutcome, _, ambigBody := e.exactToolResult(t, "ed-ambig-py-refuse")
+		ambigOutcome, _, ambigBody := e.waitForToolResult(t, "ed-ambig-py-refuse")
 		if !strings.Contains(ambigBody, "AMBIGUOUS_SELECTION: matches=2") {
 			t.Fatalf("ambiguous Python probe missing AMBIGUOUS_SELECTION: matches=2 (outcome=%q):\n%s", ambigOutcome, ambigBody)
 		}
@@ -468,9 +472,7 @@ print("UNIQUE_SELECTION_APPLIED")
 		e2.requirePortablePython(t)
 
 		e2.invokeSelectionVerb(t, "src/ambiguous.go", 7, 9, "beta")
-		WaitForSessionIdleGate(t, e2.h, t.Context(), e2.sess.ID)
-
-		uniqOutcome, uniqCode, uniqBody := e2.exactToolResult(t, "ed-ambig-py-unique")
+		uniqOutcome, uniqCode, uniqBody := e2.waitForToolResult(t, "ed-ambig-py-unique")
 		if uniqOutcome != string(wire.ToolResultOutcomeCompleted) || !strings.Contains(uniqBody, "UNIQUE_SELECTION_APPLIED") {
 			t.Fatalf("unique control outcome=%q code=%q body=%q, want completed/UNIQUE_SELECTION_APPLIED", uniqOutcome, uniqCode, uniqBody)
 		}
@@ -519,9 +521,7 @@ EOF`},
 		siblingDoc := e.openAndDirtyDraft(t, "src/other.go", siblingDraft)
 
 		e.invokeSelectionVerb(t, "src/calc.go", 12, 15, "computeScore")
-		WaitForSessionIdleGate(t, e.h, t.Context(), e.sess.ID)
-
-		okOutcome, okCode, okBody := e.exactToolResult(t, "ed-draft-ok")
+		okOutcome, okCode, okBody := e.waitForToolResult(t, "ed-draft-ok")
 		if okOutcome != string(wire.ToolResultOutcomeCompleted) {
 			t.Fatalf("pinned dirty draft patch outcome=%q code=%q body=%q, want completed", okOutcome, okCode, okBody)
 		}
