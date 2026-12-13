@@ -706,7 +706,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
 	}
 
-	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch, req.HTTP.DestinationScreener)
+	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch)
 	inv := pythonruntime.Invocation{
 		ExecutionID:  execID,
 		Actor:        req.Actor,
@@ -781,9 +781,8 @@ type invocationStreams struct {
 func (s *Service) prepareInvocationStreams(
 	req ToolRequest,
 	streamingStage bool,
-	explicitOutputLimit int,
+	explicitOutputLimit int64,
 	stopLatch *pythonruntime.StopLatch,
-	screener secretcap.DestinationScreener,
 ) invocationStreams {
 	inlineBudget := req.InlineBudgetBytes
 	if inlineBudget <= 0 {
@@ -808,13 +807,13 @@ func (s *Service) prepareInvocationStreams(
 	out.stdout = out.stdoutBuf
 	out.stderr = out.stderrBuf
 	if req.StageStreams.Stdout != nil {
-		out.stdoutStage = newStageStreamWriter(req.StageStreams.Stdout, retentionLimit, screener)
+		out.stdoutStage = newStageStreamWriter(req.StageStreams.Stdout, retentionLimit, req.HTTP.DestinationScreener)
 		out.stdout = out.stdoutStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		out.stdout = pythonruntime.NewSealedWriter(out.stdoutBuf, stopLatch, DefaultMaxOutputBytes)
 	}
 	if req.StageStreams.Stderr != nil {
-		out.stderrStage = newStageStreamWriter(req.StageStreams.Stderr, retentionLimit, screener)
+		out.stderrStage = newStageStreamWriter(req.StageStreams.Stderr, retentionLimit, req.HTTP.DestinationScreener)
 		out.stderr = out.stderrStage
 	} else if streamingStage && explicitOutputLimit <= 0 {
 		out.stderr = pythonruntime.NewSealedWriter(out.stderrBuf, stopLatch, DefaultMaxOutputBytes)
