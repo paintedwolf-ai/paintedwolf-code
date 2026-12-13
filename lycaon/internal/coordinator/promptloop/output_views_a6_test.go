@@ -412,3 +412,110 @@ func TestOutputViewsA6MandatoryRefusalRedactionAndBinaryMetadata(t *testing.T) {
 		t.Fatalf("expected json view for structured text accompanying binary artifact, got %q", outPath)
 	}
 }
+
+func TestOutputViewsA6DuplicateBannerInPayloadPreservedOnSerialAndParallelCommit(t *testing.T) {
+	loop, sess, outputDir, _, _, sqlDB, dataDir := setupOutputViewLoop(t, 0)
+	recallOnlyCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
+	recallSvc := recall.NewService(sqlDB, dataDir)
+	caller := recall.Caller{SessionID: sess.ID, ProjectID: sess.ProjectID}
+
+	checkCommitted := func(t *testing.T, label string, stored api.Message, duplicateInPayload, wantRaw string) {
+		t.Helper()
+		if len(stored.EvidenceHandles) != 1 {
+			t.Fatalf("%s: expected 1 evidence handle, got %+v", label, stored.EvidenceHandles)
+		}
+		h := stored.EvidenceHandles[0]
+		wantFooterNeedle := `recall(query="handle:` + h + `")`
+		for _, view := range []struct {
+			name string
+			body string
+		}{
+			{"persisted", stored.Content},
+			{"provider-visible", stored.ToolResult.Content},
+		} {
+			// The duplicate banner inside the payload prefix must remain byte-for-byte intact.
+			firstIdx := strings.Index(view.body, duplicateInPayload)
+			if firstIdx < 0 {
+				t.Fatalf("%s (%s): payload duplicate banner was mutated or lost: %q", label, view.name, view.body)
+			}
+			// The updated host footer must appear AFTER the untouched payload copy.
+			footerIdx := strings.LastIndex(view.body, wantFooterNeedle)
+			if footerIdx < 0 || footerIdx <= firstIdx {
+				t.Fatalf("%s (%s): host footer not updated after payload copy (firstIdx=%d footerIdx=%d): %q", label, view.name, firstIdx, footerIdx, view.body)
+			}
+			// The stale banner must NOT remain at the trailing host footer.
+			if strings.HasSuffix(view.body, duplicateInPayload) {
+				t.Fatalf("%s (%s): host footer remained stale: %q", label, view.name, view.body)
+			}
+		}
+		// Real recall query resolves the exact retained screened body.
+		recalled, err := recallSvc.Answer(t.Context(), recall.Request{Query: "handle:" + h, Caller: caller})
+		testutil.FailErr(t, label+": recall handle", err)
+		if recalled.Resolution != recall.ResolutionMatched || len(recalled.Hits) != 1 || recalled.Hits[0].BodyTruncated || strings.Join(recalled.Hits[0].Body, "\n") != wantRaw {
+			t.Fatalf("%s: recall mismatch: %+v", label, recalled)
+		}
+	}
+
+	// 1. Serial commit: payload preview contains an exact copy of initialBanner
+	// (plus real retrieval datamark framing check on a second serial call).
+	rawSerial := "serial-body-" + strings.Repeat("s", 1024)
+	projSerial := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "write",
+		toolResultStorageProjection{content: rawSerial}, rawSerial,
+		256, 1<<20, sess,
+		toolOutputFitMeta{toolCallID: "call-dup-ser", occurrenceKey: "occ-dup-ser", sessionOutputDir: outputDir},
+	)
+	dupBannerSerial := projSerial.spill.initialBanner
+	// Prepend an exact copy of initialBanner into the untrusted payload preview
+	// while keeping the real host footer at the end.
+	serialRun := toolInvocation{content: dupBannerSerial + "\n" + projSerial.content, facts: projSerial.facts}
+	serialMsg := loop.Tools.composeToolResultMessage(recallOnlyCtx, sess, sess.ID, api.ToolCall{ID: "call-dup-ser", Name: "write", Args: map[string]any{"path": "dup_serial.go"}}, "asst-dup-1", api.MessageOriginTool, &serialRun)
+	lastTS := time.Now().UTC()
+	st := &promptLoopTurnState{}
+	hist, err := loop.Batch.persistClassifiedToolOutcome(recallOnlyCtx, sess.ID, sess, nil, toolCallOutcome{
+		toolName:       "write",
+		toolArgs:       map[string]any{"path": "dup_serial.go"},
+		toolMsg:        serialMsg,
+		handleEligible: true,
+		spill:          projSerial.spill,
+	}, &lastTS, st)
+	testutil.FailErr(t, "serial commit with duplicate banner in payload", err)
+	checkCommitted(t, "serial", hist[0], dupBannerSerial, rawSerial)
+
+	// 2. Parallel commit: payload preview contains an exact copy of initialBanner.
+	rawPar := "parallel-body-" + strings.Repeat("p", 1024)
+	projPar := loop.Tools.truncateToolResultForSessionWithMeta(
+		recallOnlyCtx, "write",
+		toolResultStorageProjection{content: rawPar}, rawPar,
+		256, 1<<20, sess,
+		toolOutputFitMeta{toolCallID: "call-dup-par", occurrenceKey: "occ-dup-par", sessionOutputDir: outputDir},
+	)
+	dupBannerPar := projPar.spill.initialBanner
+	parRun := toolInvocation{content: dupBannerPar + "\n" + projPar.content, facts: projPar.facts}
+	parCall := api.ToolCall{ID: "call-dup-par", Name: "write", Args: map[string]any{"path": "dup_par.go"}}
+	parMsg := loop.Tools.composeToolResultMessage(recallOnlyCtx, sess, sess.ID, parCall, "asst-dup-2", api.MessageOriginTool, &parRun)
+	parCommit := newParallelBatchCommit(hist, []api.ToolCall{parCall}, &lastTS, nil, 0, st, sess, sess.ID)
+	parOut := toolCallOutcome{
+		index:          0,
+		toolName:       "write",
+		toolArgs:       parCall.Args,
+		toolMsg:        parMsg,
+		handleEligible: true,
+		spill:          projPar.spill,
+	}
+	loop.Batch.appendParallelResult(recallOnlyCtx, parCommit, &parOut)
+	testutil.FailErr(t, "parallel commit with duplicate banner in payload", parOut.err)
+	testutil.FailErr(t, "finish parallel commit", loop.Batch.finishParallelToolOutcomes(recallOnlyCtx, parCommit, []toolCallOutcome{parOut}))
+	checkCommitted(t, "parallel", parOut.persistedStored[0], dupBannerPar, rawPar)
+
+	// 3. Retrieval datamark-framed message with duplicate banner inside payload
+	// also updates strictly at the host closing boundary.
+	framedContent := loop.Tools.composeToolResultMessage(recallOnlyCtx, sess, sess.ID, api.ToolCall{ID: "call-dup-ret", Name: "write", Args: map[string]any{"path": "dup_ret.go"}}, "asst-dup-3", api.MessageOriginRetrieval, &serialRun)
+	refreshedFramed := loop.Tools.refreshSpillBannerForEvidenceHandle(recallOnlyCtx, sess.ID, hist[0].EvidenceHandles[0], framedContent.Content, projSerial.spill)
+	if !strings.Contains(refreshedFramed, dupBannerSerial) {
+		t.Fatalf("datamark-framed duplicate payload banner was mutated: %q", refreshedFramed)
+	}
+	if !strings.Contains(refreshedFramed, `recall(query="handle:`+hist[0].EvidenceHandles[0]+`")`) {
+		t.Fatalf("datamark-framed host footer was not updated: %q", refreshedFramed)
+	}
+}
