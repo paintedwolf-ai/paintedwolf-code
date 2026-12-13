@@ -2,6 +2,7 @@ package oar
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -624,7 +625,7 @@ cause: "{{ paintedwolf.review_reason }}"
 				reloaded.HostFacts[i].ReviewDetail = ""
 			}
 		}
-		reloaded.bindings = nil
+		reloaded.resolved = nil
 
 		prev := InstalledEngineDeclaration()
 		InstallEngineDeclaration(&reloaded)
@@ -647,4 +648,62 @@ cause: "{{ paintedwolf.review_reason }}"
 			t.Fatal("reloaded declaration without review_reason binding should reject ReviewObservation")
 		}
 	})
+}
+
+func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
+	t.Parallel()
+	installed := InstalledEngineDeclaration()
+	if installed == nil {
+		t.Fatal("InstalledEngineDeclaration returned nil")
+	}
+	if installed.resolved == nil {
+		t.Fatal("InstalledEngineDeclaration must eagerly populate resolved host bindings")
+	}
+	baseSet, err := installed.HostBindingSet()
+	if err != nil {
+		t.Fatalf("HostBindingSet(installed): %v", err)
+	}
+
+	// Clone declaration without pre-populated resolved cache and exercise concurrent readers.
+	cloned := *installed
+	cloned.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
+	for i := range cloned.HostFacts {
+		if cloned.HostFacts[i].Name == "paintedwolf.review_reason" {
+			cloned.HostFacts[i].ReviewDetail = ""
+		}
+	}
+	cloned.resolved = nil
+
+	const readers = 8
+	sets := make([]*BindingSet, readers)
+	var wg sync.WaitGroup
+	for i := range readers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			s, err := cloned.HostBindingSet()
+			if err != nil {
+				t.Errorf("concurrent HostBindingSet(cloned): %v", err)
+				return
+			}
+			sets[idx] = s
+			_ = reservedReviewFactNames(&cloned)
+		}(i)
+	}
+	wg.Wait()
+
+	if sets[0] == nil || sets[0] == baseSet {
+		t.Fatal("cloned declaration must resolve its own distinct cached BindingSet")
+	}
+	for i := 1; i < readers; i++ {
+		if sets[i] != sets[0] {
+			t.Fatalf("concurrent reader %d got distinct BindingSet pointer", i)
+		}
+	}
+	if reservedReviewFactNames(&cloned)["paintedwolf.review_reason"] {
+		t.Fatal("cloned declaration without review_reason review_detail must not reserve paintedwolf.review_reason")
+	}
+	if !reservedReviewFactNames(installed)["paintedwolf.review_reason"] {
+		t.Fatal("installed declaration must retain paintedwolf.review_reason in its precomputed reserved set")
+	}
 }
