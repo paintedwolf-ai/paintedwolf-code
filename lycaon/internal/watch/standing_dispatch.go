@@ -517,12 +517,44 @@ func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 
 func pruneCompletedStandingWatches(ctx context.Context, s *Store, now time.Time) error {
 	cutoff := now.Add(-CompletedRetentionWindow).UTC().Format(time.RFC3339Nano)
-	if _, err := s.db.ExecContext(ctx, `UPDATE watch_runs SET prompt_snapshot='',gate_snapshot_json=NULL,execution_json=NULL WHERE ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z') AND (prompt_snapshot!='' OR gate_snapshot_json IS NOT NULL OR execution_json IS NOT NULL)`, cutoff); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z')`, cutoff)
-	return err
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET prompt_snapshot='',gate_snapshot_json=NULL,execution_json=NULL WHERE ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z') AND (prompt_snapshot!='' OR gate_snapshot_json IS NOT NULL OR execution_json IS NOT NULL)`, cutoff); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z') RETURNING project_id, watch_id, revision`, cutoff)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	type retirement struct {
+		project, watch string
+		revision       int
+	}
+	var deleted []retirement
+	for rows.Next() {
+		var r retirement
+		if err := rows.Scan(&r.project, &r.watch, &r.revision); err != nil {
+			return err
+		}
+		deleted = append(deleted, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, r := range deleted {
+		if err := publishWatchEventTx(ctx, s.standing, tx, "watch.updated", r.project, "", r.watch, "", r.revision+1); err != nil {
+			return err
+		}
+	}
+	if len(deleted) == 0 {
+		return tx.Commit()
+	}
+	return commitStandingTx(s.standing, tx)
 }
 
 func getWatchRunByID(ctx context.Context, s *Store, runID string) (WatchRun, error) {
