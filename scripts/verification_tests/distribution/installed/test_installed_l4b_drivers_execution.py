@@ -118,7 +118,8 @@ class InstalledL4bDriversTests(unittest.TestCase):
             def submit(self):
                 pass
 
-            def wait(self):
+            def wait(self, *, include_result=False):
+                assert include_result is True
                 payload = (self.project / 'fixture.txt').read_bytes()
                 digest = hashlib.sha256(payload).hexdigest()
                 saved = self.project / 'chosen-downloads' / 'qualification-attachment.txt'
