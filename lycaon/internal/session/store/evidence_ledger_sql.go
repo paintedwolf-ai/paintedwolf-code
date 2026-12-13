@@ -161,7 +161,7 @@ func (ev *sqlEvidence) ResolveEvidenceHandleFull(ctx context.Context, sessionID,
 		return false
 	}
 	rec := evidence.Record{Handle: handle}
-	if !ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 {
+	if ev.core.unmarshalEvidenceBody(projectID, blobSHA, &rec) || len(rec.Body) == 0 {
 		return false
 	}
 	body := strings.Join(rec.Body, "\n")

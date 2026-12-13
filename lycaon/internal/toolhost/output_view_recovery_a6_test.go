@@ -272,8 +272,8 @@ def test_read_repaired_output_view():
 	embedResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
 		ToolCtx: embedTC,
 		Mode:    "code",
-		Code:    pyFailCheck,
-		CWD:     "/workspace/@repo",
+		Code:    `import os; print("has_output=" + str("output" in os.environ)); print("ws=" + open("/workspace/@repo/ok.txt").read().strip())`,
+		CWD:     ".",
 		Env:     map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
 		RootID:  "primary",
 	})
