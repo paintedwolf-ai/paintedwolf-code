@@ -3,6 +3,7 @@ package workeroutcomes
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,6 +43,7 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 	t3 := t2.Add(2 * time.Minute)
 
 	t.Run("superseded intent followed by late partial delivery and unrelated pending plan does not revive old job", func(t *testing.T) {
+		t.Parallel()
 		var gotScope AffordanceScope
 		st := NewState(StatePorts{
 			Workers: stubCycleLedger{tasks: map[string]*api.WorkerTask{
@@ -73,7 +75,7 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 		if gotScope.ResumedAssignment {
 			t.Fatal("superseded user intent must not set ResumedAssignment")
 		}
-		if gotScope.ActiveIntentJobIDs["job-old"] {
+		if slices.Contains(gotScope.ActiveIntentJobIDs, "job-old") {
 			t.Fatalf("late summary for superseded job-old leaked into ActiveIntentJobIDs: %+v", gotScope.ActiveIntentJobIDs)
 		}
 		if !gotScope.ActiveIntentSince.Equal(t2) {
@@ -82,6 +84,7 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 	})
 
 	t.Run("compacted history recovers canonical intent and does not blanket-adopt without provenance", func(t *testing.T) {
+		t.Parallel()
 		var gotScope AffordanceScope
 		st := NewState(StatePorts{
 			Progress: stubProgressReader{snap: progress.NewSnapshot("run-1", progress.Row{ID: "p2", Label: "remaining", State: progress.ProgressStatePending})},
@@ -101,6 +104,7 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 	})
 
 	t.Run("genuine adoption in active intent records active job provenance", func(t *testing.T) {
+		t.Parallel()
 		var gotScope AffordanceScope
 		st := NewState(StatePorts{
 			Workers: stubCycleLedger{tasks: map[string]*api.WorkerTask{
@@ -120,12 +124,13 @@ func TestAffordancesForSessionHistoryProvenanceCompactionAndFailures(t *testing.
 			}},
 		}
 		st.AffordancesForSession(ctx, sess, history)
-		if !gotScope.ActiveIntentJobIDs["job-adopted"] {
+		if !slices.Contains(gotScope.ActiveIntentJobIDs, "job-adopted") {
 			t.Fatalf("adopted job missing from ActiveIntentJobIDs: %+v", gotScope.ActiveIntentJobIDs)
 		}
 	})
 
 	t.Run("failed affordance read marks ObservationFailed and leaves ObservedKnown false", func(t *testing.T) {
+		t.Parallel()
 		st := NewState(StatePorts{})
 		st.SetWorkerAffordances(func(context.Context, string, AffordanceScope) (AffordanceSnapshot, error) {
 			return AffordanceSnapshot{}, errors.New("db unavailable")

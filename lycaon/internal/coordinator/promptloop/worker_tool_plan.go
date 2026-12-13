@@ -98,8 +98,9 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
+	isCoordinator := !sess.IsWorkerChild() && guard.IsCoordinatorProfile(profileID)
 	surfaceID := ""
-	if guard.IsCoordinatorProfile(profileID) {
+	if isCoordinator {
 		turnProfile, implState := l.resolveTurnProfile(ctx, sess, history, frame)
 		if st != nil {
 			st.turnImplState = implState
@@ -120,10 +121,10 @@ func (l *promptContext) coordinatorToolsForTurn(
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
 	activated := l.activeDeferredTools(sess)
-	if profileID == prompts.CoordinatorProfileID {
+	if isCoordinator && profileID == prompts.CoordinatorProfileID {
 		all = l.appendActivatedOpenWorldMetas(all, activated)
 	}
-	if profileID != prompts.CoordinatorProfileID {
+	if !isCoordinator || profileID != prompts.CoordinatorProfileID {
 		all = l.askEnabledMCPMetas(ctx, sess, all)
 		plan := l.compileWorkerToolPlan(ctx, sess, all, activated)
 		if sess != nil && sess.Mode == api.SessionModeAsk {

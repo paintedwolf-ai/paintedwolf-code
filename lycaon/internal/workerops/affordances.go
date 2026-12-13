@@ -3,6 +3,7 @@ package workerops
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,7 +90,7 @@ type AffordanceScope struct {
 	// ResumedAssignment.
 	ActiveIntentSince time.Time
 	// ActiveIntentJobIDs names worker job IDs observed in the active intent.
-	ActiveIntentJobIDs map[string]bool
+	ActiveIntentJobIDs []string
 	// HasPlan is true when the session has a progress plan with rows.
 	HasPlan bool
 	// HasPendingPlan is true when the progress plan still has pending rows.
@@ -193,6 +194,8 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 	switch snap.View.State {
 	case workerstate.Working, workerstate.Delivered:
 		return true
+	case workerstate.Planned, workerstate.Waiting, workerstate.Asking, workerstate.Recovering, workerstate.Closed:
+		return false
 	case workerstate.Failed, workerstate.Idle:
 		// A terminal plan with zero pending rows settles earlier partials/failures
 		// (resolved directly or descoped) so stale workers do not linger.
@@ -234,10 +237,10 @@ func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 		return false
 	}
 	if len(scope.ActiveIntentJobIDs) > 0 {
-		if scope.ActiveIntentJobIDs[strings.TrimSpace(latest.JobID)] {
+		if slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(latest.JobID)) {
 			return true
 		}
-		if res, hasRes := snap.LatestResult(); hasRes && scope.ActiveIntentJobIDs[strings.TrimSpace(res.JobID)] {
+		if res, hasRes := snap.LatestResult(); hasRes && slices.Contains(scope.ActiveIntentJobIDs, strings.TrimSpace(res.JobID)) {
 			return true
 		}
 		return false

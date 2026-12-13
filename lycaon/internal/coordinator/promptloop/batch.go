@@ -241,6 +241,39 @@ type toolBatchOutcome struct {
 	planItemCompleted    bool
 }
 
+func applyTurnStateToToolContext(
+	ctx context.Context,
+	baseToolCtx *tools.ToolContext,
+	history []api.Message,
+	turnSurfaceID string,
+	st *promptLoopTurnState,
+) (context.Context, inject.CoordinatorTurnFrame, inject.Machine) {
+	if baseToolCtx.Source.EditorDocuments != nil {
+		baseToolCtx.Source.EditorReadBases = tools.NewAgentReadBases(
+			baseToolCtx.Source.EditorDocuments.FreezeAgentReads(baseToolCtx.Identity.ProjectID, baseToolCtx.Identity.SessionID),
+		)
+	}
+	baseToolCtx.Turn.TurnSurfaceID = strings.TrimSpace(turnSurfaceID)
+	baseToolCtx.Turn.UserIntentID = currentUserIntentID(history)
+	if st == nil {
+		return ctx, inject.CoordinatorTurnFrame{}, inject.Machine{}
+	}
+	frame := st.coordinatorFrame
+	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
+	baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+	baseToolCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
+		Known:      st.turnWorkerRoster.Known,
+		Unreadable: st.turnWorkerRoster.Unreadable,
+		Rounds:     maps.Clone(st.turnWorkerRoster.Rounds),
+	}
+	baseToolCtx.Turn.TurnPrograms = st.turnPrograms
+	baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
+	baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
+	baseToolCtx.Turn.Reader = st.reader
+	baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
+	return tools.WithAgentPolicy(ctx, st.output.policyCheck), frame, st.machine
+}
+
 func (l *toolBatch) executeToolCallsInTurn(
 	ctx context.Context,
 	sess *api.Session,
@@ -273,32 +306,9 @@ func (l *toolBatch) executeToolCallsInTurn(
 			return result, err
 		}
 	}
-	if baseToolCtx.Source.EditorDocuments != nil {
-		baseToolCtx.Source.EditorReadBases = tools.NewAgentReadBases(baseToolCtx.Source.EditorDocuments.FreezeAgentReads(baseToolCtx.Identity.ProjectID, baseToolCtx.Identity.SessionID))
-	}
-	baseToolCtx.Turn.TurnSurfaceID = strings.TrimSpace(turnSurfaceID)
-	baseToolCtx.Turn.UserIntentID = currentUserIntentID(history)
-	frame := inject.CoordinatorTurnFrame{}
-	machine := inject.Machine{}
-	if st != nil {
-		frame = st.coordinatorFrame
-		machine = st.machine
-	}
-	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
-	if st != nil {
-		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
-		baseToolCtx.Turn.TurnWorkerRoster = tools.TurnWorkerRoster{
-			Known:      st.turnWorkerRoster.Known,
-			Unreadable: st.turnWorkerRoster.Unreadable,
-			Rounds:     maps.Clone(st.turnWorkerRoster.Rounds),
-		}
-		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
-		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
-		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
-		baseToolCtx.Turn.Reader = st.reader
-		baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
-		ctx = tools.WithAgentPolicy(ctx, st.output.policyCheck)
-	}
+	var frame inject.CoordinatorTurnFrame
+	var machine inject.Machine
+	ctx, frame, machine = applyTurnStateToToolContext(ctx, &baseToolCtx, history, turnSurfaceID, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false
