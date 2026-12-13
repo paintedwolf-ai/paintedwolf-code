@@ -45,7 +45,7 @@ type NativeEngineRuntime struct {
 	memLimitPgs         uint32
 }
 
-func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *verifiedImage) (Runtime, error) {
+func newNativeEngineRuntime(ctx context.Context, cfg RuntimeConfig, verified *verifiedImage) (Runtime, error) {
 	goos, goarch := pythonnative.HostPlatform()
 	if !pythonnative.NativeAOTSupported() {
 		return nil, &NativeEngineVerificationError{
@@ -100,7 +100,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 			Err:     err,
 		}
 	}
-	libPath, err := VerifyEngineDir(bundled, engineDir, goos, goarch, art)
+	libPath, err := VerifyEngineDir(ctx, bundled, engineDir, goos, goarch, art)
 	if err != nil {
 		return nil, &NativeEngineVerificationError{
 			Stage:   "artifact",
@@ -128,7 +128,7 @@ func newNativeEngineRuntime(_ context.Context, cfg RuntimeConfig, verified *veri
 	}
 	reported := nativeIdentityToGo(rawID)
 
-	verifiedID, err := VerifyNativeEngineHandshake(HandshakeVerificationInput{
+	verifiedID, err := VerifyNativeEngineHandshake(ctx, HandshakeVerificationInput{
 		BundledManifest:       bundled,
 		EngineDir:             engineDir,
 		ImageDir:              cfg.ImageDir,

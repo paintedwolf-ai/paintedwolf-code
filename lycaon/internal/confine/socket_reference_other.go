@@ -4,6 +4,8 @@ package confine
 
 import "os"
 
+type socketGrantPlatform struct{}
+
 func prepareCredentialSocket(c Confinement) (Confinement, func(), error) {
 	return c, func() {}, nil
 }

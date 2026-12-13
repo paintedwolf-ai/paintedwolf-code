@@ -17,6 +17,10 @@ import (
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
+type socketGrantPlatform struct {
+	credentialRead bool
+}
+
 func prepareCredentialSocket(c Confinement) (Confinement, func(), error) {
 	if !c.CredentialStore {
 		return c, func() {}, nil
@@ -40,7 +44,7 @@ func prepareCredentialSocket(c Confinement) (Confinement, func(), error) {
 		}
 	}
 	if !found {
-		c.SocketGrants = append(c.SocketGrants, SocketGrant{ApprovedPath: path, ResolvedPath: path, Binding: lease.Binding(), credentialRead: true})
+		c.SocketGrants = append(c.SocketGrants, SocketGrant{ApprovedPath: path, ResolvedPath: path, Binding: lease.Binding(), socketGrantPlatform: socketGrantPlatform{credentialRead: true}})
 	}
 	if len(c.SocketGrants) > MaxSocketGrants {
 		lease.Close()

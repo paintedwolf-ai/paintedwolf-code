@@ -13,6 +13,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// networkTestHooks carries in-process synchronization seams; it is never
+// read from a plan or configuration and carries no authorization.
+type networkTestHooks struct {
+	beforeSocketConnect func()
+}
+
 // OwnSocketReferences validates the outer helper's inherited destinations and
 // prevents their inheritance by the inner helper or target.
 func OwnSocketReferences(plan Plan) (func(), error) {

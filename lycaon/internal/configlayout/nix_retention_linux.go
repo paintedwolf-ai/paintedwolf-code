@@ -18,6 +18,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type nixRetentionState struct {
+	lock *os.File
+}
+
 // RetainRunningNix registers only this application's indirect root. The lock
 // separates live sessions from roots left by a crashed process.
 func RetainRunningNix(ctx context.Context) (*NixRetention, error) {
@@ -128,7 +132,7 @@ func retainNix(ctx context.Context, layout *nixgeneration.Layout, directory stri
 		release()
 		return nil, errors.New("nix did not register the running generation root")
 	}
-	return &NixRetention{LockPath: lockPath, lock: file, release: release}, nil
+	return &NixRetention{LockPath: lockPath, nixRetentionState: nixRetentionState{lock: file}, release: release}, nil
 }
 
 func lockNixRegistry(directory string) (*os.File, error) {

@@ -14,8 +14,14 @@ const codesignTimeout = 30 * time.Second
 
 // RunCodesign invokes Apple's /usr/bin/codesign through the typed process door
 // and returns combined stdout/stderr output.
-func RunCodesign(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), codesignTimeout)
+func RunCodesign(ctx context.Context, args ...string) ([]byte, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, codesignTimeout)
 	defer cancel()
 	cmd, cleanup, err := execpkg.PrepareCommand(ctx, "/usr/bin/codesign", args, execpkg.ExecOpts{
 		Launch: execpkg.HostLaunch("bundle_verification"),

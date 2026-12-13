@@ -1,11 +1,13 @@
 package pythonruntime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -59,7 +61,7 @@ type signedDarwinEngineFixture struct {
 	art                  *EngineReleaseArtifact
 	validBinding         signedEngineBinding
 	verifiedDevIDTargets *[]string
-	okRunner             func(args ...string) ([]byte, error)
+	okRunner             func(ctx context.Context, args ...string) ([]byte, error)
 }
 
 func setupSignedDarwinEngineFixture(t *testing.T) *signedDarwinEngineFixture {
@@ -101,7 +103,7 @@ func setupSignedDarwinEngineFixture(t *testing.T) *signedDarwinEngineFixture {
 	hostExecutablePath = func() (string, error) { return hostPath, nil }
 
 	var verified []string
-	okRunner := func(args ...string) ([]byte, error) {
+	okRunner := func(_ context.Context, args ...string) ([]byte, error) {
 		if args[0] == "--verify" {
 			for i := 0; i < len(args)-1; i++ {
 				if args[i] == "-R" && args[i+1] == "="+developerIDApplicationRequirement {
@@ -133,7 +135,7 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 
 	// 1. Positive supported signed release case -> PASS and enforce Developer ID Application
 	//    requirement on app bundle, host executable, and engine dylib.
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err != nil {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err != nil {
 		t.Fatalf("expected valid bound Developer ID dylib inside signed .app to pass, got %v", err)
 	}
 	if len(*fx.verifiedDevIDTargets) != 3 {
@@ -143,7 +145,7 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 	// 1b. Non-Developer-ID signing class (e.g. Apple Development certificate with valid
 	//     TeamIdentifier and Timestamp that passes plain --verify --strict) MUST fail
 	//     the Apple Developer ID Application code requirement (-R).
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "--verify" {
 			for i := 0; i < len(args)-1; i++ {
 				if args[i] == "-R" && strings.HasSuffix(args[len(args)-1], "libpw_cpython_wasi.dylib") {
@@ -152,9 +154,9 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 			}
 			return nil, nil
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "Developer ID Application code requirement") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "Developer ID Application code requirement") {
 		t.Fatalf("expected non-Developer-ID certificate class to fail requirement check, got %v", err)
 	}
 	codesignCommandRunner = fx.okRunner
@@ -166,7 +168,7 @@ func TestVerifySignedDarwinEngineBindingPositiveAndCertClass(t *testing.T) {
 	if sha256Hex(otherSignedBytes) == fx.signedSHA {
 		t.Fatal("test setup error: swapped build must have distinct digest")
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "bound signed_sha256") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "bound signed_sha256") {
 		t.Fatalf("expected swapped same-publisher build to fail exact signed_sha256 binding, got %v", err)
 	}
 }
@@ -178,7 +180,7 @@ func TestVerifySignedDarwinEngineBindingTrustAndSignatureFailClosed(t *testing.T
 	badProd := fx.validBinding
 	badProd.ProducerSHA256 = strings.Repeat("b", 64)
 	writeSignedBindingFile(t, fx.engineDir, badProd)
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "producer_sha256") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "producer_sha256") {
 		t.Fatalf("expected producer_sha256 mismatch failure, got %v", err)
 	}
 	writeSignedBindingFile(t, fx.engineDir, fx.validBinding)
@@ -187,70 +189,70 @@ func TestVerifySignedDarwinEngineBindingTrustAndSignatureFailClosed(t *testing.T
 	if err := os.Remove(filepath.Join(fx.engineDir, signedEngineBindingFileName)); err != nil {
 		t.Fatalf("remove signed engine binding: %v", err)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "signed engine binding unavailable") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "signed engine binding unavailable") {
 		t.Fatalf("expected missing binding failure, got %v", err)
 	}
 	writeSignedBindingFile(t, fx.engineDir, fx.validBinding)
 
 	// 5. hostExecutablePath error -> MUST FAIL CLOSED (never succeed on missing trust info).
 	hostExecutablePath = func() (string, error) { return "", errors.New("cannot resolve self") }
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "host executable path unavailable") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "host executable path unavailable") {
 		t.Fatalf("expected hostExecutablePath error to fail closed, got %v", err)
 	}
 	hostExecutablePath = func() (string, error) { return fx.hostPath, nil }
 
 	// 6. Host codesign inspection error -> MUST FAIL CLOSED.
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "-dvv" && args[1] == fx.hostPath {
 			return []byte("code object is not signed at all"), errors.New("exit status 1")
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "host executable codesign -dvv failed") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "host executable codesign -dvv failed") {
 		t.Fatalf("expected host codesign inspection failure to fail closed, got %v", err)
 	}
 
 	// 7. Tampered enclosing .app bundle seal -> FAIL CLOSED.
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "--verify" && strings.HasSuffix(args[len(args)-1], "Painted Wolf Code.app") {
 			return []byte("a sealed resource is missing or invalid"), errors.New("exit status 1")
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "enclosing app bundle") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "enclosing app bundle") {
 		t.Fatalf("expected tampered .app seal failure, got %v", err)
 	}
 
 	// 8. Ad-hoc dylib signature -> FAIL CLOSED.
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "-dvv" && strings.HasSuffix(args[1], "libpw_cpython_wasi.dylib") {
 			return []byte("Signature=adhoc\nTeamIdentifier=not set\n"), nil
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "non-adhoc Developer ID") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "non-adhoc Developer ID") {
 		t.Fatalf("expected ad-hoc refusal, got %v", err)
 	}
 
 	// 9. Mismatched TeamIdentifier between dylib and host -> FAIL CLOSED.
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "-dvv" && strings.HasSuffix(args[1], "libpw_cpython_wasi.dylib") {
 			return formatDevIDOutput(args[1], "OTHER99999", "Dec 6, 2026 at 4:20:00 AM"), nil
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "TeamIdentifier") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "TeamIdentifier") {
 		t.Fatalf("expected TeamIdentifier mismatch failure, got %v", err)
 	}
 
 	// 10. Missing secure Timestamp -> FAIL CLOSED.
-	codesignCommandRunner = func(args ...string) ([]byte, error) {
+	codesignCommandRunner = func(ctx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "-dvv" && strings.HasSuffix(args[1], "libpw_cpython_wasi.dylib") {
 			return formatDevIDOutput(args[1], "TEAM123456", ""), nil
 		}
-		return fx.okRunner(args...)
+		return fx.okRunner(ctx, args...)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "Timestamp") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "Timestamp") {
 		t.Fatalf("expected missing Timestamp failure, got %v", err)
 	}
 }
@@ -263,7 +265,7 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 	looseLib := filepath.Join(looseDir, "libpw_cpython_wasi.dylib")
 	writeFakeMachOBytes(t, looseLib, 0x01)
 	writeSignedBindingFile(t, looseDir, fx.validBinding)
-	if err := verifySignedDarwinEngineFile(looseLib, fx.art); err == nil || !strings.Contains(err.Error(), "not enclosed in a macOS .app bundle") {
+	if err := verifySignedDarwinEngineFile(t.Context(), looseLib, fx.art); err == nil || !strings.Contains(err.Error(), "not enclosed in a macOS .app bundle") {
 		t.Fatalf("expected non-.app loose dylib failure, got %v", err)
 	}
 
@@ -272,14 +274,14 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 	if err := os.WriteFile(notMachO, []byte("not a mach-o"), 0o644); err != nil {
 		t.Fatalf("write non-Mach-O fixture: %v", err)
 	}
-	if err := verifySignedDarwinEngineFile(notMachO, fx.art); err == nil || !strings.Contains(err.Error(), "not a Mach-O") {
+	if err := verifySignedDarwinEngineFile(t.Context(), notMachO, fx.art); err == nil || !strings.Contains(err.Error(), "not a Mach-O") {
 		t.Fatalf("expected non-Mach-O failure, got %v", err)
 	}
 	linkPath := filepath.Join(fx.engineDir, "link.dylib")
 	if err := os.Symlink(fx.libPath, linkPath); err != nil {
 		t.Fatalf("symlink dylib fixture: %v", err)
 	}
-	if err := verifySignedDarwinEngineFile(linkPath, fx.art); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
+	if err := verifySignedDarwinEngineFile(t.Context(), linkPath, fx.art); err == nil || !strings.Contains(err.Error(), "regular non-symlink") {
 		t.Fatalf("expected symlink failure, got %v", err)
 	}
 
@@ -301,7 +303,7 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 		t.Fatalf("symlink escaped engine directory: %v", err)
 	}
 	escapedLibPath := filepath.Join(escapedEngineLink, "libpw_cpython_wasi.dylib")
-	if err := verifySignedDarwinEngineFile(escapedLibPath, fx.art); err == nil || !strings.Contains(err.Error(), "non-symlink directory") {
+	if err := verifySignedDarwinEngineFile(t.Context(), escapedLibPath, fx.art); err == nil || !strings.Contains(err.Error(), "non-symlink directory") {
 		t.Fatalf("expected symlinked parent directory escaping .app to fail closed, got %v", err)
 	}
 
@@ -310,7 +312,7 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 	wrongLib := filepath.Join(wrongSubdir, "libpw_cpython_wasi.dylib")
 	writeFakeMachOBytes(t, wrongLib, 0x01)
 	writeSignedBindingFile(t, wrongSubdir, fx.validBinding)
-	if err := verifySignedDarwinEngineFile(wrongLib, fx.art); err == nil || !strings.Contains(err.Error(), "physically resolves outside expected sealed resource directory") {
+	if err := verifySignedDarwinEngineFile(t.Context(), wrongLib, fx.art); err == nil || !strings.Contains(err.Error(), "physically resolves outside expected sealed resource directory") {
 		t.Fatalf("expected out-of-directory .app dylib to fail closed, got %v", err)
 	}
 
@@ -327,7 +329,48 @@ func TestVerifySignedDarwinEngineBindingContainmentAndSymlinkControls(t *testing
 	if err := os.Symlink(extBinding, origBindingPath); err != nil {
 		t.Fatalf("symlink external signed engine binding: %v", err)
 	}
-	if err := verifySignedDarwinEngineFile(fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "physically resolves outside expected sealed resource directory") {
+	if err := verifySignedDarwinEngineFile(t.Context(), fx.libPath, fx.art); err == nil || !strings.Contains(err.Error(), "physically resolves outside expected sealed resource directory") {
 		t.Fatalf("expected symlinked external signed-engine-binding.json to fail closed, got %v", err)
+	}
+}
+
+func TestVerifyEngineDirCancelsInFlightCodesign(t *testing.T) {
+	fx := setupSignedDarwinEngineFixture(t)
+
+	var calls atomic.Int32
+	started := make(chan struct{})
+	codesignCommandRunner = func(ctx context.Context, _ ...string) ([]byte, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	type verifyResult struct {
+		libPath string
+		err     error
+	}
+	done := make(chan verifyResult, 1)
+	go func() {
+		libPath, err := VerifyEngineDir(ctx, &BundledEngineManifest{}, fx.engineDir, "darwin", "arm64", fx.art)
+		done <- verifyResult{libPath: libPath, err: err}
+	}()
+
+	<-started
+	cancel()
+
+	res := <-done
+	if res.libPath != "" {
+		t.Fatalf("expected empty libPath on canceled verification, got %q", res.libPath)
+	}
+	if !errors.Is(res.err, context.Canceled) {
+		t.Fatalf("expected context.Canceled from VerifyEngineDir, got %v", res.err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("expected verification to stop after first canceled codesign call, got %d calls", got)
 	}
 }
