@@ -128,9 +128,9 @@ func projectedRowsWith(t *testing.T, database *sql.DB, table string, columns []s
 	for i, column := range columns {
 		quoted[i] = `"` + column + `"`
 		if normalizeExpected && table == "messages" && column == "draft_status" &&
-			slices.Contains(columns, "role") && slices.Contains(columns, "tool_calls") {
+			slices.Contains(columns, "role") && slices.Contains(columns, "tool_calls_json") {
 			// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
-			quoted[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND "tool_calls" IS NOT NULL AND "tool_calls" != '' AND "tool_calls" != '[]' THEN 'step' ELSE "draft_status" END AS "draft_status"`
+			quoted[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND json_array_length(NULLIF("tool_calls_json", '')) > 0 THEN 'step' ELSE "draft_status" END AS "draft_status"`
 		}
 	}
 	rows, err := database.QueryContext(t.Context(), `SELECT `+strings.Join(quoted, ",")+` FROM "`+table+`"`)

@@ -68,7 +68,7 @@ func TestReleasedCorpusUpgradesWithoutChangingRetainedRows(t *testing.T) {
 			beforeExprs[i] = `"` + name + `"`
 			if table == "messages" && name == "draft_status" {
 				// Revision 5 DeclaredVocabularyLists rewrites committed assistant tool drafts to step.
-				beforeExprs[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND "tool_calls" IS NOT NULL AND "tool_calls" != '' AND "tool_calls" != '[]' THEN 'step' ELSE "draft_status" END AS "draft_status"`
+				beforeExprs[i] = `CASE WHEN "role" = 'assistant' AND "draft_status" = 'committed' AND json_array_length(NULLIF("tool_calls_json", '')) > 0 THEN 'step' ELSE "draft_status" END AS "draft_status"`
 			}
 		}
 		columns[table] = strings.Join(quoted, ",")
