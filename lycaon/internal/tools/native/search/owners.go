@@ -189,7 +189,7 @@ func EffectMode(argv commandprogram.BoundArgv) string {
 		if mode, ok := commandmode.FzfModeFromBound(argv); ok {
 			return mode
 		}
-		return string(FzfModeEffect)
+		return string(commandmode.FzfModeEffect)
 	default:
 		return "always"
 	}
@@ -212,14 +212,9 @@ type Prepared struct {
 	fzfPlan   *fzfPreparedPlan
 }
 
-// Prepare binds a reached command through the catalog option grammar.
-func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
-	return o.PrepareContext(context.Background(), paths, dispatch, request)
-}
-
-// PrepareContext binds a reached command through the catalog option grammar
-// using ctx for any option-file revision capture required to freeze the plan.
-func (o *Owners) PrepareContext(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
+// Prepare binds a reached command through the catalog option grammar using ctx
+// for any option-file revision capture required to freeze the plan.
+func (o *Owners) Prepare(ctx context.Context, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
 	}
