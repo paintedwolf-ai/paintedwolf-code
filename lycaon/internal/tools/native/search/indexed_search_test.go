@@ -680,10 +680,10 @@ func TestIndexedEarlyPipeClose(t *testing.T) {
 
 func TestIndexedFindUnicodeCaseFoldParity(t *testing.T) {
 	h := newHarness(t, map[string]string{
-		"src/sample.go":        "ascii\n",
-		"src/\u017fample.go":   "long-s\n",
-		"src/k\u212a.go":       "kelvin\n",
-		"src/other.txt":        "noise\n",
+		"src/sample.go":      "ascii\n",
+		"src/\u017fample.go": "long-s\n",
+		"src/k\u212a.go":     "kelvin\n",
+		"src/other.txt":      "noise\n",
 	})
 	cat := warmWatchedCatalog(t, h)
 	for _, argv := range [][]string{
