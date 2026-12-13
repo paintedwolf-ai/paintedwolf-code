@@ -241,11 +241,17 @@ func writeAnthropicToolOrTextResponse(w http.ResponseWriter, rawReq []byte, msgI
 	if len(calls) > 0 {
 		stopReason = "tool_use"
 	}
+	write1h := res.Bins.WriteByTTL[time.Hour]
+	write5m := res.Bins.WriteByTTL[5*time.Minute]
 	usage := map[string]any{
 		"input_tokens":                max(1, res.Bins.Uncached),
-		"cache_creation_input_tokens": res.Bins.Write5m + res.Bins.Write1h,
-		"cache_read_input_tokens":     res.Bins.Read,
-		"output_tokens":               24,
+		"cache_creation_input_tokens": res.Bins.TotalWrites(),
+		"cache_creation": map[string]any{
+			"ephemeral_1h_input_tokens": write1h,
+			"ephemeral_5m_input_tokens": write5m,
+		},
+		"cache_read_input_tokens": res.Bins.Read,
+		"output_tokens":           24,
 	}
 	if isStream {
 		w.Header().Set("content-type", "text/event-stream")
