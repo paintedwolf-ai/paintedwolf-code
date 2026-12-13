@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page, type Response } from "@playwright/test";
+import { expect, type Locator, type Page, type Request, type Response } from "@playwright/test";
 import type { CommandProgramReceiptPage, CommandReceiptDocumentPage, Message } from "../src/api/types.ts";
 import {
   apiJson,
@@ -66,10 +66,13 @@ function attachEvidenceRecorder(page: Page) {
   const windows: WindowRecord[] = [];
   const inFlight = new Set<Promise<void>>();
 
+  const started = new WeakMap<Request, Phase>();
+  page.on("request", (request) => { started.set(request, phase); });
+
   const record = async (response: Response) => {
     const parsed = new URL(response.url());
     const status = response.status();
-    const currentPhase = phase;
+    const currentPhase = started.get(response.request()) ?? phase;
 
     if (parsed.pathname.includes("/program-receipts/")) {
       const programId = parsed.pathname.split("/program-receipts/")[1]?.split("/")[0] ?? "";
@@ -108,7 +111,7 @@ function attachEvidenceRecorder(page: Page) {
         phase: currentPhase,
         url: parsed.pathname + parsed.search,
         status,
-        scopes: parsed.searchParams.getAll("scope"),
+        scopes: parsed.searchParams.getAll("scopes"),
         offset: parsed.searchParams.get("offset"),
         limit: parsed.searchParams.get("limit"),
         revisionParam: parsed.searchParams.get("revision"),
@@ -220,7 +223,6 @@ webE2e("captures live and settled portable command receipts, document pages, rel
 
     const pending = await apiJson<PendingTurn>(request, "GET", `/harness/llm/pending?wait=30000&session_id=${sessionId}`);
     expect(pending.pending).toBe(true);
-    recorder.setPhase("settled");
     await apiJson(request, "POST", "/harness/llm/respond", {
       id: pending.id,
       content: "Portable command completed: alpha.",
@@ -233,6 +235,7 @@ webE2e("captures live and settled portable command receipts, document pages, rel
     await expect(settledCard).toHaveAttribute("data-status", "done", { timeout: 15_000 });
     const settledReceiptLink = settledCard.getByTestId("action-link-receipt");
     await expect(settledReceiptLink).toBeVisible({ timeout: 15_000 });
+    recorder.setPhase("settled");
     await settledReceiptLink.click();
 
     await expect.poll(async () => {
@@ -242,7 +245,7 @@ webE2e("captures live and settled portable command receipts, document pages, rel
 
     await expect.poll(async () => {
       await recorder.drain();
-      return recorder.documents.some((entry) => entry.status === 200 && entry.settled === true && entry.rowsLength > 0);
+      return recorder.documents.some((entry) => entry.phase === "settled" && entry.status === 200 && entry.settled === true && entry.rowsLength > 0);
     }, { timeout: 20_000 }).toBe(true);
 
     // Confirm settled receipt viewer is rendered with no unsettled refresh button.
@@ -288,11 +291,15 @@ webE2e("captures live and settled portable command receipts, document pages, rel
       expect(receiptRevisions[index]).toBeGreaterThanOrEqual(receiptRevisions[index - 1] ?? 0);
     }
 
-    const settledDocs = recorder.documents.filter((entry) => entry.status === 200 && entry.settled === true);
-    const reloadDocs = settledDocs.filter((entry) => entry.phase === "reload");
-    expect(settledDocs.length).toBeGreaterThanOrEqual(1);
-    expect(reloadDocs.length).toBeGreaterThanOrEqual(1);
-    expect(reloadDocs[0]?.revision).toBe(settledDocs[0]?.revision);
+    // A completed command can still gain progress entries before the assistant turn ends.
+    const pages = recorder.documents.filter((entry) => entry.status === 200 && entry.settled && entry.rowsLength > 0);
+    const settled = pages.find((entry) => entry.phase === "settled")!;
+    expect(settled.scopes.length).toBeGreaterThan(0);
+    expect(settled.revision).toBeTruthy();
+    for (const page of pages.filter((entry) => entry.phase !== "live")) {
+      expect(page.scopes).toEqual(settled.scopes);
+      expect(page.revision).toBe(settled.revision);
+    }
 
     const reloadReceipts = recorder.receipts.filter((entry) => entry.phase === "reload" && entry.status === 200);
     expect(reloadReceipts.length).toBeGreaterThanOrEqual(1);
