@@ -11,9 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -278,13 +280,20 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		}
 	}
 
-	loop = promptloop.NewPromptLoopForTest(promptloop.PromptLoopDeps{
+	loop = promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
 			Tools:  reg,
 			Policy: policyEngine,
 			ResolveEffectiveMode: func(context.Context, string) (store.RootAuthority, error) {
-				return store.RootAuthority{RootSessionID: sess.ID, Mode: api.SessionModeAgent}, nil
+				return store.RootAuthority{RootSessionID: sess.ID, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			HostFacts: func(_ context.Context, _ *api.Session) (prompts.HostFacts, error) {
+				profiles, err := sandbox.LoadToolProfiles()
+				if err != nil {
+					return prompts.HostFacts{}, err
+				}
+				return prompts.HostFacts{SessionMode: string(api.SessionModeAgent), Profiles: profiles, RootCount: 1, WebSearch: true}, nil
 			},
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
@@ -302,6 +311,11 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 		},
 		Model: promptloop.ModelDeps{
 			LLM: client,
+		},
+		Closeout: promptloop.CloseoutDeps{
+			EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
+				return nil, nil
+			},
 		},
 		Projection: promptloop.ProjectionDeps{
 			AppendMessages: func(_ context.Context, _ string, msgs ...api.Message) error {

@@ -266,7 +266,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	}, turnload.Decision{Tools: map[string]float64{"code_rewrite": 0.9}})
 
 	st := &promptLoopTurnState{}
-	turn1, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
+	turn1, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest 1", err)
 	raw1, err := json.Marshal(turn1.Req.Tools)
 	testutil.FailErr(t, "marshal tools 1", err)
@@ -281,7 +281,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	if len(applied) != 0 || !slices.Equal(deferred, []string{"web_search"}) {
 		t.Fatalf("expected web_search deferred mid-turn, got applied=%v deferred=%v", applied, deferred)
 	}
-	turn2, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 8, false, st)
+	turn2, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 1, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest 2", err)
 	raw2, err := json.Marshal(turn2.Req.Tools)
 	testutil.FailErr(t, "marshal tools 2", err)
@@ -296,7 +296,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	// within the same warm turn MUST take effect immediately on the next send and deny execution.
 	reg.remove("mcp_alpha")
 	policy.revoke("mcp_alpha")
-	turn3, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 2, 8, false, st)
+	turn3, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 2, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after mcp_alpha unavailable", err)
 	if slices.Contains(offeredNames(turn3.Req.Tools), "mcp_alpha") {
 		t.Fatalf("unavailable mcp_alpha still offered: %v", offeredNames(turn3.Req.Tools))
@@ -304,14 +304,14 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 
 	reg.remove("mcp_beta")
 	policy.revoke("mcp_beta")
-	turn4, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 3, 8, false, st)
+	turn4, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 3, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after mcp_beta unavailable", err)
 	if slices.Contains(offeredNames(turn4.Req.Tools), "mcp_beta") {
 		t.Fatalf("unavailable mcp_beta still offered: %v", offeredNames(turn4.Req.Tools))
 	}
 
 	policy.revoke("verify")
-	turn5, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 4, 8, false, st)
+	turn5, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 4, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after verify policy revocation", err)
 	if slices.Contains(offeredNames(turn5.Req.Tools), "verify") {
 		t.Fatalf("policy-revoked verify still offered: %v", offeredNames(turn5.Req.Tools))
@@ -326,7 +326,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        turn5.SurfaceID,
 			TurnToolPlan:         turn5.ToolPlan,
-			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
+			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
 		},
 	}
 	for _, denied := range []string{"verify", "mcp_alpha", "mcp_beta"} {
@@ -341,7 +341,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 
 	// Explicit request_tools grant (web_search) takes effect immediately, while revoked verify is refused.
 	ledger.Activate(sess.ID, []string{"web_search", "verify"}, "need web lookup")
-	turn6, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 5, 8, false, st)
+	turn6, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 5, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after request_tools", err)
 	if !slices.Contains(offeredNames(turn6.Req.Tools), "web_search") {
 		t.Fatalf("explicitly requested web_search must be offered on next send: %v", offeredNames(turn6.Req.Tools))
@@ -354,7 +354,7 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        turn6.SurfaceID,
 			TurnToolPlan:         turn6.ToolPlan,
-			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
+			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
 		},
 	}
 	okRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-web", Name: "web_search", Args: map[string]any{}}, tctx6, nil, 0, "a2", api.CoordinatorRunContext{})
@@ -365,10 +365,10 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 	// Revoking the LAST loadable tool keeps loadable set authoritatively empty, omits from offer,
 	// blocks Activate resurrection, and denies execution.
 	policy.revoke("survey_repo", "code_rewrite", "web_search")
-	turn7, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 6, 8, false, st)
+	turn7, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 6, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after revoking last loadable tool", err)
 	ledger.Activate(sess.ID, []string{"web_search"}, "try resurrect last tool")
-	turn8, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 7, 8, false, st)
+	turn8, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 7, 12, false, st)
 	testutil.FailErr(t, "buildTurnRequest after resurrect attempt", err)
 	for _, gone := range []string{"survey_repo", "code_rewrite", "web_search"} {
 		if slices.Contains(offeredNames(turn7.Req.Tools), gone) || slices.Contains(offeredNames(turn8.Req.Tools), gone) {
@@ -380,12 +380,37 @@ func TestCoordinatorWarmStandingDeferralWithdrawalAndExecutionDenial(t *testing.
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        turn8.SurfaceID,
 			TurnToolPlan:         turn8.ToolPlan,
-			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
+			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
 		},
 	}
 	lastRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-last", Name: "web_search", Args: map[string]any{}}, tctx8, nil, 0, "a3", api.CoordinatorRunContext{})
 	if lastRes.succeeded() || lastRes.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
 		t.Fatalf("last revoked tool must be denied at execution, got outcome=%s code=%q", lastRes.facts.Outcome, lastRes.facts.PrimaryCode())
+	}
+	if invoked["web_search"] != 1 {
+		t.Fatalf("web_search invocation count must remain unchanged after final revocation denial, got %d", invoked["web_search"])
+	}
+
+	// Authoritative empty offer (e.g. when every tool is withheld or prose-only final turn)
+	// must stay non-nil through slices.Clone (matching batch.go) and deny execution.
+	st.stampOfferedToolNames(nil)
+	emptyTctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+		Turn: tools.InvocationTurn{
+			TurnSurfaceID:        turn8.SurfaceID,
+			TurnToolPlan:         turn8.ToolPlan,
+			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
+		},
+	}
+	if emptyTctx.Turn.TurnOfferedToolNames == nil || len(emptyTctx.Turn.TurnOfferedToolNames) != 0 {
+		t.Fatalf("authoritative empty offer must be non-nil empty slice, got %#v", emptyTctx.Turn.TurnOfferedToolNames)
+	}
+	emptyRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-empty", Name: "web_search", Args: map[string]any{}}, emptyTctx, nil, 0, "a4", api.CoordinatorRunContext{})
+	if emptyRes.succeeded() || emptyRes.facts.PrimaryCode() != "TOOL_NOT_OFFERED" {
+		t.Fatalf("authoritative empty offer must deny execution with TOOL_NOT_OFFERED, got outcome=%s code=%q", emptyRes.facts.Outcome, emptyRes.facts.PrimaryCode())
+	}
+	if invoked["web_search"] != 1 {
+		t.Fatalf("web_search invocation count must remain unchanged after empty-offer denial, got %d", invoked["web_search"])
 	}
 }
 
@@ -664,7 +689,7 @@ func TestClosedSurfacePolicyRevocationWithdrawsStillRegisteredNonCatalogTool(t *
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID:        afterTurn.SurfaceID,
 			TurnToolPlan:         afterTurn.ToolPlan,
-			TurnOfferedToolNames: append([]string(nil), st.offeredToolNames...),
+			TurnOfferedToolNames: slices.Clone(st.offeredToolNames),
 		},
 	}
 	deniedRes := loop.Tools.executeToolCall(ctx, sess, sess.ID, "run", nil, api.ToolCall{ID: "tc-revoked-mcp", Name: "mcp_github_revoked", Args: map[string]any{}}, tctx, nil, 0, "a1", api.CoordinatorRunContext{})
