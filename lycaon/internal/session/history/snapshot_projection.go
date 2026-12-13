@@ -312,7 +312,16 @@ func loadBoundedCanonicalFromSlice(
 	history, truncated := trimCanonicalTail(canonical, bounds, nil)
 	truncated = truncated || (snapshotTruncated && len(history) > 0 && history[0].Ord > 1)
 	history, _ = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, bounds)
-	if len(history) == 0 || history[0].Ord <= 1 {
+	if len(history) == 0 {
+		if snapshotTruncated && currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
+			history = []api.Message{*currentIntent}
+			if refresh {
+				m.Schedule(ctx, sess)
+			}
+		}
+		return history, nil
+	}
+	if history[0].Ord <= 1 {
 		return history, nil
 	}
 	firstTailOrd := history[0].Ord
