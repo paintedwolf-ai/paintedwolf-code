@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
@@ -41,8 +42,14 @@ func newIndexedPipelineEnv(t *testing.T, mode search.PlanMode, streamBytes int64
 func warmCatalogForEnv(t *testing.T, cat *sourcecatalog.Catalog, env *pipeSemanticsEnv) {
 	t.Helper()
 	root := sourcecatalog.Root{ID: "r1", Path: env.Dir}
-	_, _, err := cat.Trees.OpenIndex(t.Context(), "project", root, 5*time.Second)
-	testutil.FailErr(t, "warm catalog index", err)
+	testutil.WaitFor(t, 10*time.Second, "warm catalog index ready", func() bool {
+		reader, status, err := cat.Trees.OpenIndex(t.Context(), testdbseed.DefaultProjectID, root, 2*time.Second)
+		testutil.FailErr(t, "open warm catalog index", err)
+		if reader != nil {
+			testutil.FailErr(t, "close warm catalog reader", reader.Close())
+		}
+		return status.State == sourcecatalog.StateReady
+	})
 }
 
 func TestIndexedRgFzfPipelineParityAndPlanSelection(t *testing.T) {
