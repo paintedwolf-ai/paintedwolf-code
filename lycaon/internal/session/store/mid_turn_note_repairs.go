@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,6 +72,28 @@ func generateMidTurnRepairToken() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
+func midTurnNoteRepairFromRow(row db.MidTurnNoteRepairs) *MidTurnNoteRepair {
+	createdAt, _ := time.Parse(time.RFC3339Nano, row.CreatedAt)
+	updatedAt, _ := time.Parse(time.RFC3339Nano, row.UpdatedAt)
+	return &MidTurnNoteRepair{
+		SessionID:              row.SessionID,
+		CarrierID:              row.CarrierID,
+		DraftRevision:          int(row.DraftRevision),
+		IntentID:               row.IntentID,
+		Token:                  row.Token,
+		SurfaceID:              row.SurfaceID,
+		ScreenedDraftRef:       row.ScreenedDraftRef,
+		ScreenedDraftText:      row.ScreenedDraftText,
+		EvidenceBoundaryJSON:   row.EvidenceBoundaryJson,
+		Status:                 MidTurnNoteRepairStatus(row.Status),
+		PublishedNoteID:        row.PublishedNoteID,
+		PublishedContentSHA256: row.PublishedContentSha256,
+		AcceptedBodySHA256:     row.AcceptedBodySha256,
+		CreatedAt:              createdAt,
+		UpdatedAt:              updatedAt,
+	}
+}
+
 // CreatePendingMidTurnNoteRepair atomically retires any earlier pending target
 // for the session and records the new pending repair target.
 func (r *sqlMidTurnNoteRepairs) CreatePendingMidTurnNoteRepair(ctx context.Context, repair MidTurnNoteRepair) (MidTurnNoteRepair, error) {
@@ -112,34 +135,38 @@ func (r *sqlMidTurnNoteRepairs) CreatePendingMidTurnNoteRepair(ctx context.Conte
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `
-UPDATE mid_turn_note_repairs
-SET status = 'retired', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
-WHERE session_id = ? AND status = 'pending'`, nowStr, repair.SessionID); err != nil {
+	qtx := r.core.queries.WithTx(tx)
+	if err := qtx.RetirePendingMidTurnNoteRepair(ctx, db.RetirePendingMidTurnNoteRepairParams{
+		UpdatedAt: nowStr,
+		SessionID: repair.SessionID,
+	}); err != nil {
 		return MidTurnNoteRepair{}, fmt.Errorf("retire prior pending mid-turn note repair: %w", err)
 	}
 
 	if repair.DraftRevision <= 0 {
-		var nextRev int
-		if err := tx.QueryRowContext(ctx, `
-SELECT COALESCE(MAX(draft_revision), 0) + 1
-FROM mid_turn_note_repairs
-WHERE session_id = ? AND carrier_id = ?`, repair.SessionID, repair.CarrierID).Scan(&nextRev); err != nil {
+		nextRev, err := qtx.NextMidTurnNoteRepairDraftRevision(ctx, db.NextMidTurnNoteRepairDraftRevisionParams{
+			SessionID: repair.SessionID,
+			CarrierID: repair.CarrierID,
+		})
+		if err != nil {
 			return MidTurnNoteRepair{}, fmt.Errorf("next mid-turn note repair revision: %w", err)
 		}
-		repair.DraftRevision = nextRev
+		repair.DraftRevision = int(nextRev)
 	}
 
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO mid_turn_note_repairs (
-	session_id, carrier_id, draft_revision, intent_id, token, surface_id,
-	screened_draft_ref, screened_draft_text, evidence_boundary_json,
-	status, published_note_id, published_content_sha256, accepted_body_sha256, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', ?, ?)`,
-		repair.SessionID, repair.CarrierID, repair.DraftRevision, repair.IntentID,
-		repair.Token, repair.SurfaceID, repair.ScreenedDraftRef, repair.ScreenedDraftText,
-		repair.EvidenceBoundaryJSON, nowStr, nowStr,
-	); err != nil {
+	if err := qtx.InsertPendingMidTurnNoteRepair(ctx, db.InsertPendingMidTurnNoteRepairParams{
+		SessionID:            repair.SessionID,
+		CarrierID:            repair.CarrierID,
+		DraftRevision:        int64(repair.DraftRevision),
+		IntentID:             repair.IntentID,
+		Token:                repair.Token,
+		SurfaceID:            repair.SurfaceID,
+		ScreenedDraftRef:     repair.ScreenedDraftRef,
+		ScreenedDraftText:    repair.ScreenedDraftText,
+		EvidenceBoundaryJson: repair.EvidenceBoundaryJSON,
+		CreatedAt:            nowStr,
+		UpdatedAt:            nowStr,
+	}); err != nil {
 		return MidTurnNoteRepair{}, fmt.Errorf("insert mid-turn note repair: %w", err)
 	}
 
@@ -149,33 +176,6 @@ INSERT INTO mid_turn_note_repairs (
 	return repair, nil
 }
 
-func scanMidTurnNoteRepair(row *sql.Row) (*MidTurnNoteRepair, error) {
-	var rec MidTurnNoteRepair
-	var status, createdAt, updatedAt string
-	err := row.Scan(
-		&rec.SessionID, &rec.CarrierID, &rec.DraftRevision, &rec.IntentID,
-		&rec.Token, &rec.SurfaceID, &rec.ScreenedDraftRef, &rec.ScreenedDraftText,
-		&rec.EvidenceBoundaryJSON, &status, &rec.PublishedNoteID,
-		&rec.PublishedContentSHA256, &rec.AcceptedBodySHA256, &createdAt, &updatedAt,
-	)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	rec.Status = MidTurnNoteRepairStatus(status)
-	rec.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-	rec.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
-	return &rec, nil
-}
-
-const selectMidTurnNoteRepairColumns = `
-SELECT session_id, carrier_id, draft_revision, intent_id, token, surface_id,
-       screened_draft_ref, screened_draft_text, evidence_boundary_json,
-       status, published_note_id, published_content_sha256, accepted_body_sha256, created_at, updated_at
-FROM mid_turn_note_repairs`
-
 func (r *sqlMidTurnNoteRepairs) GetPendingMidTurnNoteRepair(ctx context.Context, sessionID string) (*MidTurnNoteRepair, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -184,9 +184,14 @@ func (r *sqlMidTurnNoteRepairs) GetPendingMidTurnNoteRepair(ctx context.Context,
 	if sessionID == "" {
 		return nil, nil
 	}
-	row := r.core.db.QueryRowContext(ctx, selectMidTurnNoteRepairColumns+`
-WHERE session_id = ? AND status = 'pending'`, sessionID)
-	return scanMidTurnNoteRepair(row)
+	row, err := r.core.queries.GetPendingMidTurnNoteRepair(ctx, sessionID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return midTurnNoteRepairFromRow(row), nil
 }
 
 func (r *sqlMidTurnNoteRepairs) GetMidTurnNoteRepairByToken(ctx context.Context, sessionID, token string) (*MidTurnNoteRepair, error) {
@@ -198,9 +203,17 @@ func (r *sqlMidTurnNoteRepairs) GetMidTurnNoteRepairByToken(ctx context.Context,
 	if sessionID == "" || token == "" {
 		return nil, nil
 	}
-	row := r.core.db.QueryRowContext(ctx, selectMidTurnNoteRepairColumns+`
-WHERE session_id = ? AND token = ?`, sessionID, token)
-	return scanMidTurnNoteRepair(row)
+	row, err := r.core.queries.GetMidTurnNoteRepairByToken(ctx, db.GetMidTurnNoteRepairByTokenParams{
+		SessionID: sessionID,
+		Token:     token,
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return midTurnNoteRepairFromRow(row), nil
 }
 
 func (r *sqlMidTurnNoteRepairs) RetirePendingMidTurnNoteRepair(ctx context.Context, sessionID string) error {
@@ -213,12 +226,10 @@ func (r *sqlMidTurnNoteRepairs) RetirePendingMidTurnNoteRepair(ctx context.Conte
 	}
 	unlock := r.core.lockMutation(sessionID)
 	defer unlock()
-	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := r.core.db.ExecContext(ctx, `
-UPDATE mid_turn_note_repairs
-SET status = 'retired', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
-WHERE session_id = ? AND status = 'pending'`, nowStr, sessionID)
-	return err
+	return r.core.queries.RetirePendingMidTurnNoteRepair(ctx, db.RetirePendingMidTurnNoteRepairParams{
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		SessionID: sessionID,
+	})
 }
 
 func (r *sqlMidTurnNoteRepairs) ExhaustPendingMidTurnNoteRepair(ctx context.Context, sessionID, token string) error {
@@ -234,17 +245,16 @@ func (r *sqlMidTurnNoteRepairs) ExhaustPendingMidTurnNoteRepair(ctx context.Cont
 	defer unlock()
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	if token != "" {
-		_, err := r.core.db.ExecContext(ctx, `
-UPDATE mid_turn_note_repairs
-SET status = 'exhausted', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
-WHERE session_id = ? AND token = ? AND status = 'pending'`, nowStr, sessionID, token)
-		return err
+		return r.core.queries.ExhaustPendingMidTurnNoteRepairByToken(ctx, db.ExhaustPendingMidTurnNoteRepairByTokenParams{
+			UpdatedAt: nowStr,
+			SessionID: sessionID,
+			Token:     token,
+		})
 	}
-	_, err := r.core.db.ExecContext(ctx, `
-UPDATE mid_turn_note_repairs
-SET status = 'exhausted', screened_draft_text = '', evidence_boundary_json = '{}', updated_at = ?
-WHERE session_id = ? AND status = 'pending'`, nowStr, sessionID)
-	return err
+	return r.core.queries.ExhaustPendingMidTurnNoteRepairForSession(ctx, db.ExhaustPendingMidTurnNoteRepairForSessionParams{
+		UpdatedAt: nowStr,
+		SessionID: sessionID,
+	})
 }
 
 // PublishMidTurnNoteRepairTx atomically verifies pending + intent eligibility,
@@ -262,24 +272,18 @@ func (r *sqlMidTurnNoteRepairs) PublishMidTurnNoteRepairTx(ctx context.Context, 
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
 	return r.transcript.AppendMessagesWith(ctx, sessionID, func(tx *sql.Tx) ([]api.Message, error) {
-		res, err := tx.ExecContext(ctx, `
-UPDATE mid_turn_note_repairs
-SET status = 'published',
-    published_note_id = ?,
-    published_content_sha256 = ?,
-    accepted_body_sha256 = ?,
-    screened_draft_text = '',
-    evidence_boundary_json = '{}',
-    updated_at = ?
-WHERE session_id = ? AND token = ? AND intent_id = ? AND status = 'pending'`,
-			note.ID, strings.TrimSpace(contentSHA256), strings.TrimSpace(acceptedBodySHA256),
-			nowStr, sessionID, token, intentID)
+		qtx := r.core.queries.WithTx(tx)
+		affected, err := qtx.PublishMidTurnNoteRepair(ctx, db.PublishMidTurnNoteRepairParams{
+			PublishedNoteID:        note.ID,
+			PublishedContentSha256: strings.TrimSpace(contentSHA256),
+			AcceptedBodySha256:     strings.TrimSpace(acceptedBodySHA256),
+			UpdatedAt:              nowStr,
+			SessionID:              sessionID,
+			Token:                  token,
+			IntentID:               intentID,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("mark mid-turn note repair published: %w", err)
-		}
-		affected, err := res.RowsAffected()
-		if err != nil {
-			return nil, err
 		}
 		if affected == 0 {
 			return nil, ErrMidTurnNoteRepairNotPending
