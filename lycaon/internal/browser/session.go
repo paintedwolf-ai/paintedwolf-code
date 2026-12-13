@@ -298,7 +298,7 @@ func (p *Pool) NewPage(ctx context.Context, width, height int) (*rod.Page, error
 
 func (p *Pool) browserWithDownloads(ctx context.Context) (*rod.Browser, string, error) {
 	if p == nil {
-		return nil, "", browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+		return nil, "", browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_pool"})
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

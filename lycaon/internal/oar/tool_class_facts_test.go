@@ -88,7 +88,7 @@ func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 	// same-type boolean bindings can be swapped without failing this test.
 	distinguished := make(map[string]bool)
 	for _, name := range names {
-		want := independentToolPropertyExpectation(cfg, name)
+		want := independentToolPropertyExpectation(&cfg, name)
 		gc := NewGuardContext()
 		gc.Anchor = AnchorToolPreInvoke
 		gc.Invocation.Tool = name
