@@ -63,71 +63,32 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 			return out, nil
 		}
 		if !endOfOptions && strings.HasPrefix(word, "-") {
-			switch {
-			case word == "-V" || word == "--version":
-				out.Version = true
-				return out, nil
-			case word == "-VV":
-				out.Version = true
-				out.VersionVerbose = true
-				return out, nil
-			case word == "-h" || word == "--help" || word == "-?":
-				out.Help = true
-				return out, nil
-			case word == "-c":
-				if i+1 >= len(argv) {
-					return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: cmd, Option: "-c", Reason: "-c requires a program string"}
+			if strings.HasPrefix(word, "--") {
+				switch {
+				case word == "--version":
+					out.Version = true
+					return out, nil
+				case word == "--help":
+					out.Help = true
+					return out, nil
+				case word == "--check-hash-based-pycs":
+					markUnsupportedPythonOption(&out, word)
+					i += 2
+				default:
+					markUnsupportedPythonOption(&out, word)
+					i++
 				}
-				out.Mode = pythonruntime.ModeCode
-				out.Code = argv[i+1]
-				out.Args = append([]string(nil), argv[i+2:]...)
-				return out, nil
-			case strings.HasPrefix(word, "-c") && len(word) > 2:
-				out.Mode = pythonruntime.ModeCode
-				out.Code = word[2:]
-				out.Args = append([]string(nil), argv[i+1:]...)
-				return out, nil
-			case word == "-m":
-				if i+1 >= len(argv) || strings.TrimSpace(argv[i+1]) == "" {
-					return BoundPythonInvocation{}, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: cmd, Option: "-m", Reason: "-m requires a module name"}
-				}
-				out.Mode = pythonruntime.ModeModule
-				out.Module = argv[i+1]
-				out.Args = append([]string(nil), argv[i+2:]...)
-				return out, nil
-			case strings.HasPrefix(word, "-m") && len(word) > 2:
-				out.Mode = pythonruntime.ModeModule
-				out.Module = word[2:]
-				out.Args = append([]string(nil), argv[i+1:]...)
-				return out, nil
-			case word == "-W" || word == "-X" || word == "--check-hash-based-pycs":
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i += 2
-				continue
-			case strings.HasPrefix(word, "-W") || strings.HasPrefix(word, "-X") || strings.HasPrefix(word, "--check-hash-based-pycs="):
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i++
-				continue
-			case isSupportedPythonShortFlags(word):
-				for _, ch := range word[1:] {
-					out.InterpreterFlags = append(out.InterpreterFlags, "-"+string(ch))
-				}
-				i++
-				continue
-			default:
-				if !out.HasUnsupportedBundledOption {
-					out.HasUnsupportedBundledOption = true
-					out.UnsupportedOption = word
-				}
-				i++
 				continue
 			}
+			next, done, err := parsePythonShortCluster(&out, argv, i)
+			if err != nil {
+				return BoundPythonInvocation{}, err
+			}
+			if done {
+				return out, nil
+			}
+			i = next
+			continue
 		}
 		// Script operand: everything after it is preserved verbatim as sys.argv[1:].
 		out.Mode = pythonruntime.ModeScript
@@ -140,16 +101,66 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 	return out, nil
 }
 
-func isSupportedPythonShortFlags(word string) bool {
-	if len(word) < 2 || word[0] != '-' || word[1] == '-' {
-		return false
+func markUnsupportedPythonOption(out *BoundPythonInvocation, opt string) {
+	if !out.HasUnsupportedBundledOption {
+		out.HasUnsupportedBundledOption = true
+		out.UnsupportedOption = opt
 	}
-	for _, ch := range word[1:] {
-		switch ch {
+}
+
+func parsePythonShortCluster(out *BoundPythonInvocation, argv []string, i int) (next int, done bool, err error) {
+	word := argv[i]
+	body := word[1:]
+	for j := 0; j < len(body); j++ {
+		switch ch := body[j]; ch {
 		case 'u', 'B', 'I', 'E', 's', 'S', 'O', 'q':
+			out.InterpreterFlags = append(out.InterpreterFlags, "-"+string(ch))
+		case 'V':
+			out.Version = true
+			if j+1 < len(body) && body[j+1] == 'V' {
+				out.VersionVerbose = true
+			}
+			return i + 1, true, nil
+		case 'h', '?':
+			out.Help = true
+			return i + 1, true, nil
+		case 'c':
+			if rest := body[j+1:]; rest != "" {
+				out.Mode = pythonruntime.ModeCode
+				out.Code = rest
+				out.Args = append([]string(nil), argv[i+1:]...)
+				return len(argv), true, nil
+			}
+			if i+1 >= len(argv) {
+				return 0, false, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: out.Command, Option: "-c", Reason: "-c requires a program string"}
+			}
+			out.Mode = pythonruntime.ModeCode
+			out.Code = argv[i+1]
+			out.Args = append([]string(nil), argv[i+2:]...)
+			return len(argv), true, nil
+		case 'm':
+			if rest := body[j+1:]; rest != "" {
+				out.Mode = pythonruntime.ModeModule
+				out.Module = rest
+				out.Args = append([]string(nil), argv[i+1:]...)
+				return len(argv), true, nil
+			}
+			if i+1 >= len(argv) || strings.TrimSpace(argv[i+1]) == "" {
+				return 0, false, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: out.Command, Option: "-m", Reason: "-m requires a module name"}
+			}
+			out.Mode = pythonruntime.ModeModule
+			out.Module = argv[i+1]
+			out.Args = append([]string(nil), argv[i+2:]...)
+			return len(argv), true, nil
+		case 'W', 'X':
+			markUnsupportedPythonOption(out, "-"+string(ch))
+			if body[j+1:] != "" {
+				return i + 1, false, nil
+			}
+			return i + 2, false, nil
 		default:
-			return false
+			markUnsupportedPythonOption(out, "-"+string(ch))
 		}
 	}
-	return true
+	return i + 1, false, nil
 }

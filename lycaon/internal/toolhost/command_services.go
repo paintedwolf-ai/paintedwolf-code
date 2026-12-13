@@ -43,7 +43,7 @@ type CommandServices struct {
 	paths             *toolexecution.Boundary
 }
 
-// SetPortablePython attaches a live Portable Python service to the direct `python` tool.
+// SetPortablePython attaches a live Portable Python service to command-stage Python execution.
 func (r *CommandServices) SetPortablePython(svc *portablepython.Service) {
 	if r == nil || r.pythonRunner == nil {
 		return

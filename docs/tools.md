@@ -12,7 +12,7 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 `command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
 
 The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
 
@@ -45,9 +45,9 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 - **Writes are staged, then published.** Overwrite, append and in-place edits capture the target's revision, stage complete output and publish through the write door. A target that changed meanwhile refuses with `COMMAND_REVISION_CONFLICT`; nothing reruns.
 - **No state carries between calls.** Each call starts from its `cwd` and environment; a `cd` or `export` ends with the program.
 
-### Portable command language version 1
+### Portable command language version 2
 
-[`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
+[`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines version 2 of the syntax subset, each utility's grammar (including bare `python` and `python3` stage routing), effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go). Stored receipts and in-flight authorizations bind to the language version and catalog digest that admitted them; version 1 records are preserved as recorded and never reinterpreted under version 2 bundled Python dispatch.
 
 ### HTTP actions
 
@@ -59,14 +59,20 @@ HTTP runs as `curl` in a program, served by the native HTTP owner that every fir
 
 ## Python
 
-The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
+Bare `python` and `python3` stages inside `command` and `verify` select their runtime automatically: an active virtual environment wins first; otherwise inline `-c`, stdin, here-documents and session-scratch scripts run in the bundled, pinned CPython compiled to WebAssembly (WASI), while workspace scripts and `-m` modules use the normal PATH interpreter. Explicit interpreter paths, project runners and shebangs keep installed process semantics. Set `python_runtime=bundled` or `python_runtime=path` to pin a program frame, or `external -- python3` to select PATH for one stage.
 
-- **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
+- **A fresh guest per stage.** No interpreter state, open file or secret value survives into the next stage, so a receipt accounts for everything its stage could touch and a failed stage leaves nothing behind.
+- **Files cross one boundary.** Reads come through a per-stage workspace view, pinned at the revision the stage first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the stage exits 0 with no host stop; otherwise nothing is published. A file changed outside the stage stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
 - **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
 - **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+Each stage leaves a durable, screened receipt linked to its parent `command` or `verify` invocation: requested selection, resolved runtime, files read and changed, conflicts, refusals, network requests, exit and stop.
+
+### Saved recipes, overlays and external clients
+
+- **Saved `verify.yaml` recipes:** An unmarked declared recipe resolves to `path` (including verbatim submission to `verify`), preserving installed-Python behavior for existing projects. Newly saved recipes record `python_runtime` explicitly (default `auto`). Set `python_runtime: path` to pin installed PATH execution.
+- **Blueprints, project overlays and external clients:** Bash source that depends on an installed host Python for inline `-c`, stdin or scratch scripts should set `python_runtime=path` on the call or prefix the stage with `external -- python3`.
+- **Historical receipts and pending authorizations:** Receipts from version 1 retain their recorded language version, owner and output identities, and in-flight authorizations remain bound to the catalog version and digest that admitted them.
 
 ## Tool lifecycle
 

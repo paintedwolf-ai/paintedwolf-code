@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -247,8 +248,8 @@ func runManagedPython(
 	if runner == nil {
 		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
 		return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{
-			"command": cmdName,
-			"reason":  "portable python runtime is not configured",
+			"command": cmdName, "reason": "portable python runtime is not configured",
+			"python_bundled_unavailable": true, "python_path_alternative_available": false, "python_external_alternative_available": false,
 		})
 	}
 	cwd := frame.Cwd()
@@ -423,21 +424,21 @@ func pythonIncompleteStreamResult(
 	code := string(pythonruntime.StopOutputLimitExceeded)
 	reject := &toolrejection.ToolReject{Code: code, Data: facts}
 	return toolcontract.ProducerResult{
-		Status:              status,
-		Terminal:            toolcontract.ProducerFailed,
-		Complete:            false,
-		PublicationEligible: false,
-		StopCode:            code,
-		EffectCertainty:     effectCertainty,
-		Evidence:            evidence,
-	}, &PythonIncompleteStreamError{
-		Command:         cmdName,
-		StdoutTruncated: stdoutIncomplete,
-		StderrTruncated: stderrIncomplete,
-		ExecutionID:     resp.ExecutionID,
-		ReceiptID:       resp.ReceiptID,
-		Reject:          reject,
-	}
+			Status:              status,
+			Terminal:            toolcontract.ProducerFailed,
+			Complete:            false,
+			PublicationEligible: false,
+			StopCode:            code,
+			EffectCertainty:     effectCertainty,
+			Evidence:            evidence,
+		}, &PythonIncompleteStreamError{
+			Command:         cmdName,
+			StdoutTruncated: stdoutIncomplete,
+			StderrTruncated: stderrIncomplete,
+			ExecutionID:     resp.ExecutionID,
+			ReceiptID:       resp.ReceiptID,
+			Reject:          reject,
+		}
 }
 
 func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCertainty, evidence toolcontract.OperationEvidence) toolcontract.ProducerResult {
@@ -495,11 +496,11 @@ func NewPythonNativeOperation(spec toolcontract.CommandSpecification, runner Pyt
 				return NativePrepared{}, err
 			}
 			if bound.HasUnsupportedBundledOption {
-				return NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPTION_UNSUPPORTED", map[string]any{
-					"command": bound.Command,
-					"word":    bound.UnsupportedOption,
-					"reason":  "unsupported python interpreter option",
-				})
+				data := map[string]any{"command": bound.Command, "word": bound.UnsupportedOption, "reason": "unsupported python interpreter option"}
+				if spec.Argv != "" {
+					data["expected_form"] = spec.Argv
+				}
+				return NativePrepared{}, toolrejection.RejectInvalidArguments("COMMAND_OPTION_UNSUPPORTED", data)
 			}
 			scriptPath := bound.Script
 			if bound.Mode == pythonruntime.ModeScript && frame != nil {
@@ -578,6 +579,7 @@ func newPythonRoutingState(runner PythonRunner, launchLookup func(string, lycexe
 		activeVenv:   captureActivePythonVenv(os.LookupEnv, tc),
 	}
 }
+
 type activePythonVenv = commandprogram.ActivePythonVenv
 type matchedActiveVenv = commandprogram.MatchedActiveVenv
 
@@ -724,53 +726,47 @@ func (r pythonStageRouter) invokePythonStage(ctx context.Context, spec toolcontr
 		return r.invokeExternalPython(ctx, request, streams, route)
 	}
 	if d.run.pythonState.runner == nil {
-		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
-		return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{
-			"command":      cmdName,
-			"reason":       "bundled Python runtime is unavailable",
-			"alternatives": []string{"python_runtime=path", "external -- " + cmdName},
-		})
+		return r.refuseBundledUnavailable(ctx, cmdName, request, route, streams)
 	}
 	return d.invokeNative(ctx, spec, d.natives["python3"], request, streams)
 }
 
-type preLaunchCheckKey struct{}
-
-// WithPreLaunchCheck attaches a revalidation hook to ctx that runs after
-// approval resumes and before any stage owner launches.
-func WithPreLaunchCheck(ctx context.Context, check func() error) context.Context {
-	if check == nil {
-		return ctx
-	}
-	prev, _ := ctx.Value(preLaunchCheckKey{}).(func() error)
-	if prev == nil {
-		return context.WithValue(ctx, preLaunchCheckKey{}, check)
-	}
-	return context.WithValue(ctx, preLaunchCheckKey{}, func() error {
-		if err := prev(); err != nil {
-			return err
-		}
-		return check()
-	})
-}
-
-func runPreLaunchChecks(ctx context.Context, stageCheck func() error) error {
-	if ctxCheck, _ := ctx.Value(preLaunchCheckKey{}).(func() error); ctxCheck != nil {
-		if err := ctxCheck(); err != nil {
-			return err
+func (r pythonStageRouter) refuseBundledUnavailable(ctx context.Context, cmdName string, request commandprogram.OperationRequest, route pythonExternalRoute, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	d := r.d
+	extEff, _ := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
+	canExt := !d.run.tc.Source.ReadOnly && !d.run.tc.Source.AskMode && d.run.surface.AllowsEffects(extEff)
+	reach := programRunOutputReach(ctx, d.run)
+	pathSchemaOK := true
+	if reach.Known() {
+		if _, hasSchema := reach.ToolSchema(toolreach.ProgramTool); hasSchema && !reach.AcceptsEnumValue(toolreach.ProgramTool, "python_runtime", "path") {
+			pathSchemaOK = false
 		}
 	}
-	if stageCheck != nil {
-		return stageCheck()
+	onPath := false
+	if canExt && pathSchemaOK {
+		if !route.LookedUp && route.ResolvedExec == "" {
+			route.ResolvedExec, route.LookupErr = r.lookupExternalExecutable(cmdName, request.Environment)
+		}
+		onPath = route.LookupErr == nil && route.ResolvedExec != ""
 	}
-	return nil
-}
-
-func rebindReviewedFrame(ctx context.Context, paths *projectpaths.ProgramPaths, admitted tools.ToolContext) (*projectpaths.ProgramPaths, error) {
-	if err := runPreLaunchChecks(ctx, nil); err != nil {
-		return nil, err
+	pathAvail := canExt && pathSchemaOK && onPath
+	extAvail := pathAvail && !d.run.externalHidden
+	data := map[string]any{
+		"command": cmdName, "reason": "bundled Python runtime is unavailable",
+		"python_bundled_unavailable": true, "python_path_alternative_available": pathAvail, "python_external_alternative_available": extAvail,
 	}
-	return paths.Rebind(ctx, admitted)
+	var alts []string
+	if pathAvail {
+		alts = append(alts, "python_runtime=path")
+	}
+	if extAvail {
+		alts = append(alts, "external -- "+cmdName)
+	}
+	if len(alts) > 0 {
+		data["alternatives"] = alts
+	}
+	writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
+	return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", data)
 }
 
 func (r pythonStageRouter) invokeExternalPython(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, route pythonExternalRoute) (toolcontract.ProducerResult, error) {

@@ -87,7 +87,7 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 		return "mutation", true
 	case "curl":
 		return curlModeFromBound(bound), true
-	case "python", "pytest":
+	case "python", "python3", "pytest":
 		return SelectPythonMode(spec, false)
 	default:
 		return "", false
@@ -96,7 +96,7 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 
 // SelectPythonMode resolves authority-selected Python modes from the declared contract.
 func SelectPythonMode(spec toolcontract.CommandSpecification, readOnly bool) (string, bool) {
-	if spec.Name != "python" && spec.Name != "pytest" {
+	if spec.Name != "python" && spec.Name != "python3" && spec.Name != "pytest" {
 		return "", false
 	}
 	mode := "default"

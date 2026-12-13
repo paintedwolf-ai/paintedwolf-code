@@ -49,7 +49,7 @@ func TestExecutionPlanAndDetachedSnapshotRetainIndependentStateLeases(t *testing
 		t.Fatal("released fill changed retained plan state")
 	}
 	testutil.FailErr(t, "release original program", program.Close())
-	if memory.InUse().State != planCharge || view.Plan.Version != 1 || len(view.Plan.Statements) != 1 {
+	if memory.InUse().State != planCharge || view.Plan.Version != toolcontract.LanguageVersion || len(view.Plan.Statements) != 1 {
 		t.Fatal("original release invalidated independent snapshot")
 	}
 	testutil.FailErr(t, "release detached snapshot", view.Close())
