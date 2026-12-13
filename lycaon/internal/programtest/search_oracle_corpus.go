@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,14 +73,31 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 		Dirs:    opts.Dirs,
 	}
 
-	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
-	dirOrder := rng.Perm(opts.Dirs)
+	// Select target directories deterministically using SHA-256(seed:dir) order
+	// so Go and Python (CF06/CF07) choose identical directories and hashes.
+	type dirRank struct {
+		dir  int
+		rank [32]byte
+	}
+	ranks := make([]dirRank, opts.Dirs)
+	for d := 0; d < opts.Dirs; d++ {
+		ranks[d] = dirRank{dir: d, rank: sha256.Sum256([]byte(fmt.Sprintf("%d:%04d", seed, d)))}
+	}
+	sort.Slice(ranks, func(i, j int) bool {
+		for k := range 32 {
+			if ranks[i].rank[k] != ranks[j].rank[k] {
+				return ranks[i].rank[k] < ranks[j].rank[k]
+			}
+		}
+		return ranks[i].dir < ranks[j].dir
+	})
 	targetDirs := make(map[int]int, targetCount)
-	for i := 0; i < targetCount && i < len(dirOrder); i++ {
-		targetDirs[dirOrder[i]] = i
+	for i := 0; i < targetCount && i < len(ranks); i++ {
+		targetDirs[ranks[i].dir] = i
 	}
 
 	hasher := sha256.New()
+	halfPerDir := opts.FilesPerDir / 2
 	fileSeq := 0
 	for d := 0; d < opts.Dirs; d++ {
 		dirRel := fmt.Sprintf("d%04d", d)
@@ -91,9 +107,17 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 		targetIdx, isTargetDir := targetDirs[d]
 		for f := 0; f < opts.FilesPerDir; f++ {
 			var name string
-			if isTargetDir && f == 0 {
-				name = fmt.Sprintf("crossbar_target_%02d.go", targetIdx)
-			} else if fileSeq%2 == 0 {
+			if isTargetDir {
+				switch {
+				case f == 0:
+					name = fmt.Sprintf("crossbar_target_%02d.go", targetIdx)
+				case f <= halfPerDir:
+					name = fmt.Sprintf("half_f%06d.go", fileSeq)
+					manifest.HalfMatchCount++
+				default:
+					name = fmt.Sprintf("rest_f%06d.go", fileSeq)
+				}
+			} else if f < halfPerDir {
 				name = fmt.Sprintf("half_f%06d.go", fileSeq)
 				manifest.HalfMatchCount++
 			} else {
@@ -114,7 +138,7 @@ func GenerateScaleCorpus(tb testing.TB, parentDir string, opts ScaleCorpusOption
 			}
 			abs := filepath.Join(dirAbs, name)
 			testutil.FailErr(tb, "write scale file", os.WriteFile(abs, []byte(body), 0o644))
-			_, _ = fmt.Fprintf(hasher, "%s\x00%d\x00%s\n", rel, len(body), declName)
+			_, _ = fmt.Fprintf(hasher, "%s\x00%s\x00", rel, body)
 			fileSeq++
 		}
 	}

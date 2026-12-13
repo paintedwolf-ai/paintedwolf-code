@@ -1,11 +1,15 @@
-"""IS01 indexed-command-search oracle corpus and CF06/CF07 reference case definitions."""
+"""IS01 indexed-command-search oracle corpus and CF06/CF07 reference case definitions.
+
+Uses the exact same SHA-256(seed:dir) ordering, exact-half `half_` naming, and
+full-content SHA-256 digest as Go `programtest.GenerateScaleCorpus`.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
-from pathlib import Path
-import random
+import json
+import sys
 
 
 IS01_SCALE_SEED = 701
@@ -18,6 +22,7 @@ class ScaleTreeSpec:
     files_per_dir: int
     target_count: int
     shared_prefix_decl: int
+    half_match_count: int
     target_paths: tuple[str, ...]
     prefix_decl_paths: tuple[str, ...]
     fixture_sha256: str
@@ -31,25 +36,34 @@ def build_scale_tree_spec(
     shared_prefix_decl: int = 250,
     seed: int = IS01_SCALE_SEED,
 ) -> ScaleTreeSpec:
-    """Return the deterministic seed-701 scale tree layout shared by CF06/CF07."""
-    rng = random.Random(seed)
-    order = list(range(dirs))
-    rng.shuffle(order)
-    target_dirs = {d: idx for idx, d in enumerate(order[:target_count])}
+    """Return the canonical seed-701 scale tree layout shared by Go and CF06/CF07."""
+    ranks = sorted(
+        range(dirs),
+        key=lambda d: (hashlib.sha256(f"{seed}:{d:04d}".encode("utf-8")).digest(), d),
+    )
+    target_dirs = {d: idx for idx, d in enumerate(ranks[:target_count])}
+    half_per_dir = files_per_dir // 2
 
     h = hashlib.sha256()
     targets: list[str] = []
     prefix_decls: list[str] = []
+    half_count = 0
     seq = 0
     for d in range(dirs):
         dir_rel = f"d{d:04d}"
         t_idx = target_dirs.get(d)
         for f in range(files_per_dir):
-            if t_idx is not None and f == 0:
-                name = f"crossbar_target_{t_idx:02d}.go"
-                targets.append(f"{dir_rel}/{name}")
-            elif seq % 2 == 0:
+            if t_idx is not None:
+                if f == 0:
+                    name = f"crossbar_target_{t_idx:02d}.go"
+                elif f <= half_per_dir:
+                    name = f"half_f{seq:06d}.go"
+                    half_count += 1
+                else:
+                    name = f"rest_f{seq:06d}.go"
+            elif f < half_per_dir:
                 name = f"half_f{seq:06d}.go"
+                half_count += 1
             else:
                 name = f"rest_f{seq:06d}.go"
             rel = f"{dir_rel}/{name}"
@@ -58,7 +72,11 @@ def build_scale_tree_spec(
                 prefix_decls.append(rel)
             else:
                 decl = f"Sym{seq:06d}"
-            h.update(f"{rel}\x00{decl}\n".encode("utf-8"))
+            body = f"package {dir_rel}\n\nfunc {decl}() int {{ return {seq} }}\n"
+            if t_idx is not None and f == 0:
+                body += "// xqztarget marker\n"
+                targets.append(rel)
+            h.update(f"{rel}\x00{body}\x00".encode("utf-8"))
             seq += 1
     targets.sort()
     prefix_decls.sort()
@@ -68,6 +86,7 @@ def build_scale_tree_spec(
         files_per_dir=files_per_dir,
         target_count=len(targets),
         shared_prefix_decl=len(prefix_decls),
+        half_match_count=half_count,
         target_paths=tuple(targets),
         prefix_decl_paths=tuple(prefix_decls),
         fixture_sha256=h.hexdigest(),
@@ -84,3 +103,22 @@ def cf07_indexed_search_commands() -> tuple[dict[str, str], ...]:
         {"id": "is01-pipe-rg-fzf", "gate": "A05", "command": "rg --files -0 | fzf --read0 -f 'crsbr'"},
         {"id": "is01-readtags-project", "gate": "A07", "command": "readtags --project-tags -p -ne - SearchSource"},
     )
+
+
+if __name__ == "__main__":
+    dirs = int(sys.argv[1]) if len(sys.argv) > 1 else 10
+    files_per_dir = int(sys.argv[2]) if len(sys.argv) > 2 else 10
+    targets = int(sys.argv[3]) if len(sys.argv) > 3 else 5
+    shared = int(sys.argv[4]) if len(sys.argv) > 4 else 25
+    spec = build_scale_tree_spec(
+        dirs=dirs, files_per_dir=files_per_dir, target_count=targets, shared_prefix_decl=shared
+    )
+    print(json.dumps({
+        "seed": spec.seed,
+        "dirs": spec.dirs,
+        "files": spec.dirs * spec.files_per_dir,
+        "half_match_count": spec.half_match_count,
+        "target_paths": list(spec.target_paths),
+        "prefix_decl_paths": list(spec.prefix_decl_paths),
+        "fixture_sha256": spec.fixture_sha256,
+    }))

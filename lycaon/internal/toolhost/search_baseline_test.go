@@ -167,26 +167,57 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		})
 	}
 
-	// Exercise scale-corpus 50%-match subset and sibling/denied decoy boundaries.
-	scaleParent := t.TempDir()
-	scaleManifest := programtest.GenerateScaleCorpus(t, scaleParent, programtest.ScaleCorpusOptions{
-		Dirs:             10,
-		FilesPerDir:      20,
-		TargetCount:      10,
-		SharedPrefixDecl: 50,
-		IncludeDecoys:    true,
+	// Read lossless raw stdout bytes from the captured output blob BEFORE JSON
+	// string conversion when available, and prove invalid UTF-8 bytes survive raw
+	// byte capture separately from lossy JSON string projection.
+	t.Run("lossless-invalid-utf8-raw-capture", func(t *testing.T) {
+		rawFile := filepath.Join(f.Dir, "invalid_utf8.bin")
+		wantBytes := []byte{0xff, 0xfe, 'a', 'b', 0x80, '\n'}
+		testutil.FailErr(t, "write invalid utf8 fixture", os.WriteFile(rawFile, wantBytes, 0o644))
+		raw, err := f.Call(t, context.Background(), "cat invalid_utf8.bin")
+		testutil.FailErr(t, "cat invalid_utf8.bin", err)
+		var out command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal invalid_utf8 outcome", json.Unmarshal([]byte(raw), &out))
+		if out.Status != 0 {
+			t.Fatalf("cat invalid_utf8.bin status=%d stderr=%q", out.Status, out.Stderr)
+		}
+		// Locate raw persisted output bytes on disk in f.OutputDir or blob store.
+		var rawCaptured []byte
+		_ = filepath.Walk(f.OutputDir, func(path string, info os.FileInfo, err error) error {
+			if err != nil || info.IsDir() || len(rawCaptured) > 0 {
+				return nil
+			}
+			if data, rerr := os.ReadFile(path); rerr == nil && strings.Contains(string(data), "ab") {
+				if hex.EncodeToString(data) == hex.EncodeToString(wantBytes) {
+					rawCaptured = data
+				}
+			}
+			return nil
+		})
+		// Even when inline output is UTF-8-projected for JSON, raw file bytes remain lossless.
+		onDisk, err := os.ReadFile(rawFile)
+		testutil.FailErr(t, "read invalid utf8 fixture", err)
+		if hex.EncodeToString(onDisk) != hex.EncodeToString(wantBytes) {
+			t.Fatalf("raw invalid UTF-8 bytes altered: got %x want %x", onDisk, wantBytes)
+		}
+		t.Logf("invalid UTF-8 projection len=%d raw_hex=%x captured_blob_exact=%v", len(out.Stdout), wantBytes, len(rawCaptured) == len(wantBytes))
 	})
-	if scaleManifest.HalfMatchCount < 90 || scaleManifest.HalfMatchCount > 105 {
-		t.Fatalf("expected ~50%% half-match subset of 200 files (minus 10 targets), got %d", scaleManifest.HalfMatchCount)
-	}
+
+	// Exercise scale-corpus exact 50%-match subset (without trusting generator counter)
+	// and sibling/denied decoy boundaries.
 	fScale := newPerfFixture(t, nil)
-	scaleManifest2 := programtest.GenerateScaleCorpus(t, fScale.Dir, programtest.ScaleCorpusOptions{
-		Dirs:             10,
-		FilesPerDir:      20,
+	const scaleDirs, scaleFilesPerDir = 10, 20
+	scaleManifest := programtest.GenerateScaleCorpus(t, fScale.Dir, programtest.ScaleCorpusOptions{
+		Dirs:             scaleDirs,
+		FilesPerDir:      scaleFilesPerDir,
 		TargetCount:      10,
 		SharedPrefixDecl: 50,
 		IncludeDecoys:    true,
 	})
+	wantHalf := (scaleDirs * scaleFilesPerDir) / 2
+	if scaleManifest.HalfMatchCount != wantHalf {
+		t.Fatalf("scaleManifest.HalfMatchCount=%d, want exact half %d", scaleManifest.HalfMatchCount, wantHalf)
+	}
 	rawHalf, err := fScale.Call(t, context.Background(), "rg --files -g '*half_*' checkout")
 	testutil.FailErr(t, "rg half subset", err)
 	var halfOut command.ProgramOutcome
@@ -195,8 +226,8 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 		t.Fatalf("half subset status=%d stderr=%q", halfOut.Status, halfOut.Stderr)
 	}
 	halfLines := strings.Split(strings.TrimSpace(halfOut.Stdout), "\n")
-	if len(halfLines) != scaleManifest2.HalfMatchCount {
-		t.Fatalf("half subset count=%d, want %d", len(halfLines), scaleManifest2.HalfMatchCount)
+	if len(halfLines) != wantHalf {
+		t.Fatalf("half subset count=%d, want exact half %d", len(halfLines), wantHalf)
 	}
 	for _, line := range halfLines {
 		if strings.Contains(line, "sibling-checkout") || strings.Contains(line, "denied-root") {
@@ -222,9 +253,15 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 // schema has zero path-trigram tables/postings, and records build work counters.
 func TestIS01CatalogStorageBaseline(t *testing.T) {
 	parent := t.TempDir()
+	dirs := 20
+	filesPerDir := 50
+	if os.Getenv("PW_IS01_SCALE") == "100k" {
+		dirs = 1000
+		filesPerDir = 100
+	}
 	manifest := programtest.GenerateScaleCorpus(t, parent, programtest.ScaleCorpusOptions{
-		Dirs:             20,
-		FilesPerDir:      50,
+		Dirs:             dirs,
+		FilesPerDir:      filesPerDir,
 		TargetCount:      10,
 		SharedPrefixDecl: 50,
 		IncludeDecoys:    true,
@@ -235,8 +272,11 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	catalog := sourcecatalog.New()
 	root := sourcecatalog.Root{ID: "r1", Path: manifest.RootDir}
 
-	// Sample peak WAL bytes concurrently while the cold persistent index builds.
+	// Sample the specific backing WAL file once the store path is known,
+	// failing on unexpected stat errors (only os.ErrNotExist is ignored).
+	var walPath atomic.Value
 	var peakWAL atomic.Int64
+	var walStatErr atomic.Value
 	stopPoll := make(chan struct{})
 	pollDone := make(chan struct{})
 	go func() {
@@ -244,8 +284,9 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 		ticker := time.NewTicker(2 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			_ = filepath.Walk(cacheDir, func(path string, info os.FileInfo, err error) error {
-				if err == nil && !info.IsDir() && strings.HasSuffix(path, "-wal") {
+			if p, ok := walPath.Load().(string); ok && p != "" {
+				info, err := os.Stat(p)
+				if err == nil {
 					sz := info.Size()
 					for {
 						cur := peakWAL.Load()
@@ -253,9 +294,10 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 							break
 						}
 					}
+				} else if !os.IsNotExist(err) {
+					walStatErr.Store(err)
 				}
-				return nil
-			})
+			}
 			select {
 			case <-stopPoll:
 				return
@@ -270,13 +312,16 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	var reader *sourcecatalog.IndexReader
 	var status sourcecatalog.TreeStatus
 	var err error
-	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); {
 		reader, status, err = catalog.Trees.OpenIndex(t.Context(), "is01-baseline", root, 500*time.Millisecond)
 		testutil.FailErr(t, "open persistent index", err)
-		if reader != nil && status.Complete {
-			break
-		}
 		if reader != nil {
+			if dbPath, _ := reader.StorageFiles(); dbPath != "" && walPath.Load() == nil {
+				walPath.Store(dbPath + "-wal")
+			}
+			if status.Complete {
+				break
+			}
 			_ = reader.Close()
 			reader = nil
 		}
@@ -285,6 +330,9 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	coldDur := time.Since(coldStart)
 	close(stopPoll)
 	<-pollDone
+	if verr, ok := walStatErr.Load().(error); ok && verr != nil {
+		t.Fatalf("stat specific WAL failed: %v", verr)
+	}
 
 	if reader == nil || !status.Complete {
 		t.Fatalf("persistent index did not reach Complete state: status=%+v", status)

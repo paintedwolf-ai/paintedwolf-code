@@ -14,13 +14,17 @@ from ..live_controls import wait_catalog_settled
 from ..references import reference_walk
 from ..seeds import ReplaySelector, seed_rng
 from .cf07_harness import AgentToolSession, CapturedToolCall, D1SidecarProcess
+from .is01_oracle_cases import cf07_indexed_search_commands
 
 G01_COMMANDS = ("find", "grep", "wc", "summarize")
+G01_INDEXED_SEARCH_COMMANDS = cf07_indexed_search_commands()
 
 
 def _command_for_route(route: str, sample_file: str) -> str:
     if route == "find":
         return "find . -type f"
+    if route == "rg_files":
+        return "rg --files"
     if route == "grep":
         return "rg --no-heading -n -H alpha ."
     if route == "wc":
