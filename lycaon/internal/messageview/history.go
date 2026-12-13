@@ -32,10 +32,14 @@ func IsHistoryCoverageNoticeID(id string) bool {
 	return err1 == nil && err2 == nil && from > 0 && through >= from
 }
 
-// IsHistoryCoverageNotice reports whether msg is a host history coverage
-// omission notice.
+// IsHistoryCoverageNotice reports whether msg is a host-authored system
+// history coverage omission notice (never a user, assistant, tool, or
+// canonical transcript row whose ID happens to match).
 func IsHistoryCoverageNotice(msg api.Message) bool {
-	return IsHistoryCoverageNoticeID(msg.ID)
+	return msg.Ord <= 0 &&
+		msg.Role == api.MessageRoleSystem &&
+		msg.Origin == api.MessageOriginHost &&
+		IsHistoryCoverageNoticeID(msg.ID)
 }
 
 // MessageWindow selects a bounded tail, backward page, or ascending ordinal suffix.

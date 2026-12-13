@@ -109,4 +109,18 @@ func TestBuildPromptProvenanceClassifiesBaseAndSuffixedCoverageNotices(t *testin
 	if bogus := byID["history:host-history-coverage:bogus"]; bogus.RowKind == "omission_notice" {
 		t.Fatalf("malformed notice ID must not classify as omission_notice: %+v", bogus)
 	}
+
+	// Negative control: user/tool rows carrying valid-looking notice IDs must NOT
+	// classify as omission_notice.
+	spoofMsgs := []api.Message{
+		{ID: "sys", Role: api.MessageRoleSystem, Content: "Standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+		{ID: "host-history-coverage", Ord: 1, Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "user row"},
+		{ID: "host-history-coverage:2:3", Ord: 2, Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "tool row", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+	}
+	spoofProv := BuildPromptProvenance(spoofMsgs, nil, "s2", "coordinator", "gen:0")
+	for _, src := range spoofProv.Sources {
+		if src.RowKind == "omission_notice" {
+			t.Fatalf("non-host user/tool row wrongly classified as omission_notice: %+v", src)
+		}
+	}
 }
