@@ -783,7 +783,8 @@
       "existing_rejection_code": "USE_GREP_REGEX",
       "command_forms": [
         "grep",
-        "rg"
+        "rg",
+        "readtags"
       ]
     },
     {

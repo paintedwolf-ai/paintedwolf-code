@@ -76,7 +76,7 @@ type Owners struct {
 
 type utility func(*invocation) error
 
-var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree}
+var utilities = map[string]utility{"grep": runGrep, "rg": runRg, "find": runFind, "tree": runTree, "readtags": runReadtags}
 
 // NewOwners binds the frozen catalog's specifications and operation identities.
 func NewOwners(revisions native.ExecutionRevisions, pins PinRecorder, remover Remover) (*Owners, error) {
@@ -230,6 +230,9 @@ func searchPathTargets(bound commandprogram.BoundArgv) []commandprogram.PathTarg
 			}
 		}
 	}
+	if bound.Command == "readtags" {
+		return targets
+	}
 	if bound.Command == "find" {
 		_, deletes := bound.Last("-delete")
 		items := bound.Items
@@ -275,7 +278,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	if p.run == nil {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("search invocation is not prepared")
 	}
-	if p.Argv.Help && p.spec.Name != "rg" {
+	if p.Argv.Help && p.spec.Name != "rg" && p.spec.Name != "readtags" {
 		if streams.Input != nil {
 			_ = streams.Input.Close()
 		}
@@ -288,7 +291,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 			release()
 		}
 	}()
-	if p.spec.Name == "find" {
+	if p.spec.Name == "find" || p.spec.Name == "readtags" {
 		inv.failure = 1
 	}
 	var err error
