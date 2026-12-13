@@ -43,6 +43,8 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 	switch key.Kind {
 	case KindWatchExpiry:
 		return expireWatch(ctx, s, key.ID, now)
+	case KindProducerReplay:
+		return retryProducerFacts(ctx, s, key.ID)
 	case KindWaitDeadline:
 		return settleDueLease(ctx, s, key.ID, now)
 	case KindTimerTick:

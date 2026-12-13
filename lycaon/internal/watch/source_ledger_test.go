@@ -82,3 +82,33 @@ func TestLedgerPagesInterleavedRootsAndBothSidesOfRename(t *testing.T) {
 	check(dest, 1)
 	check(both, 3)
 }
+
+func TestUnrelatedLedgerPageCannotMaskDigestChangeDuringRestart(t *testing.T) {
+	ctx := t.Context()
+	store, clock, database, owner := openTestWatchStore(t)
+	dir := t.TempDir()
+	root := testdbseed.InsertProjectRootWithID(t, database, owner.ProjectID, "digest", dir)
+	for i := range 65 {
+		testutil.FailErr(t, "populate large manifest", os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d.ts", i)), []byte("a"), 0o600))
+	}
+	receipt, err := store.Register(ctx, RegisterRequest{Owner: owner, Repeat: true,
+		Authority:  Authority{ProjectDir: dir, Roots: []WatchRootGrant{{RootID: root, Label: "repo", Path: dir}}},
+		Conditions: []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: ".", Glob: "*.ts"}},
+	})
+	testutil.FailErr(t, "register digest selector", err)
+	testutil.FailErr(t, "change external file", os.WriteFile(filepath.Join(dir, "00.ts"), []byte("b"), 0o600))
+	ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+	testutil.FailErr(t, "publish unrelated ledger entry", ledger.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: root, Path: "different.txt"}, ProjectID: owner.ProjectID,
+		Origin: api.SourceChangeOriginExternal, Op: api.SourceChangeOpCreate, After: []byte("outside selector"),
+	}))
+	for range 2 {
+		store = NewStore(database, clock)
+		testutil.FailErr(t, "recover digest selector", store.Recover(ctx))
+		view, err := store.Inspect(ctx, owner, receipt.Handle)
+		testutil.FailErr(t, "inspect digest resync", err)
+		if view.PendingMatches != 1 || view.LatestMatch == nil || view.LatestMatch.Outcome != "resync" {
+			t.Fatalf("expected exactly one resync: %+v", view)
+		}
+	}
+}

@@ -143,7 +143,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			if !ok || grant.Path == "" {
 				return nil, nil, false, invalidField(fmt.Sprintf("conditions.%d.root", altIdx), "watch root is unavailable")
 			}
-			snap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
+			snap, exceeded, gapReason, err := scanBoundedManifest(ctx, grant.Path, cond.Path, cond.Glob)
 			if err != nil {
 				return nil, nil, false, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: fmt.Sprintf("conditions.%d.path", altIdx), Message: err.Error()}
 			}
@@ -235,7 +235,10 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 	if err != nil {
 		return false, err
 	}
-	curSnap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
+	curSnap, exceeded, gapReason, err := scanBoundedManifest(ctx, grant.Path, cond.Path, cond.Glob)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
 	if err != nil {
 		return true, markSourceWatchUnavailable(s, ctx, reg)
 	}
@@ -380,17 +383,21 @@ func diffManifests(prev, cur map[string]string) []manifestDiff {
 	sort.Strings(deleted)
 	sort.Strings(modified)
 
+	deletedByHash := make(map[string][]string)
+	for _, name := range deleted {
+		if hash := prev[name]; strings.HasPrefix(hash, "sha256:") {
+			deletedByHash[hash] = append(deletedByHash[hash], name)
+		}
+	}
 	usedDeleted := map[string]bool{}
 	var out []manifestDiff
 	for _, cPath := range created {
 		cHash := cur[cPath]
 		matchedFrom := ""
-		for _, dPath := range deleted {
-			if !usedDeleted[dPath] && prev[dPath] == cHash && strings.HasPrefix(cHash, "sha256:") {
-				matchedFrom = dPath
-				usedDeleted[dPath] = true
-				break
-			}
+		if names := deletedByHash[cHash]; len(names) > 0 {
+			matchedFrom = names[0]
+			usedDeleted[matchedFrom] = true
+			deletedByHash[cHash] = names[1:]
 		}
 		if matchedFrom != "" {
 			out = append(out, manifestDiff{op: "rename", path: cPath, fromPath: matchedFrom, beforeDigest: prev[matchedFrom], afterDigest: cHash})
@@ -421,180 +428,6 @@ func currentProjectLedgerOrdinal(s *Store, ctx context.Context, projectID string
 	return maxOrd.Int64, nil
 }
 
-func scanBoundedManifest(rootPath, selectorPath, globPattern string) (map[string]string, bool, string, error) {
-	cleanRoot, err := filepath.Abs(rootPath)
-	if err != nil {
-		return nil, false, "", err
-	}
-	cleanRoot = filepath.Clean(cleanRoot)
-	realRoot, err := filepath.EvalSymlinks(cleanRoot)
-	if err != nil {
-		return nil, false, "", err
-	}
-	realRoot = filepath.Clean(realRoot)
-
-	selClean := path.Clean(strings.TrimSpace(selectorPath))
-	targetAbs := cleanRoot
-	if selClean != "." && selClean != "" {
-		targetAbs = filepath.Join(cleanRoot, filepath.FromSlash(selClean))
-	}
-	if !isWithinDir(cleanRoot, targetAbs) {
-		return nil, false, "", fmt.Errorf("selector escapes root")
-	}
-
-	if targetAbs != cleanRoot {
-		parent, err := filepath.EvalSymlinks(filepath.Dir(targetAbs))
-		if err != nil && !os.IsNotExist(err) {
-			return nil, false, "", err
-		}
-		if err == nil && !isWithinDir(realRoot, parent) {
-			return nil, false, "", fmt.Errorf("selector parent escapes root")
-		}
-	}
-	manifest := make(map[string]string)
-	info, err := os.Lstat(targetAbs)
-	if os.IsNotExist(err) {
-		return manifest, false, "", nil
-	}
-	if err != nil {
-		return nil, false, "", err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		dest, lErr := os.Readlink(targetAbs)
-		if lErr != nil {
-			return nil, false, "", lErr
-		}
-		resolvedTarget := dest
-		if !filepath.IsAbs(resolvedTarget) {
-			resolvedTarget = filepath.Join(filepath.Dir(targetAbs), resolvedTarget)
-		}
-		if evalDest, eErr := filepath.EvalSymlinks(resolvedTarget); eErr == nil && !isWithinDir(realRoot, evalDest) {
-			return nil, false, "", fmt.Errorf("symlink selector points outside authorized root")
-		}
-		if !isWithinDir(cleanRoot, filepath.Clean(resolvedTarget)) && !isWithinDir(realRoot, filepath.Clean(resolvedTarget)) {
-			return nil, false, "", fmt.Errorf("symlink selector points outside authorized root")
-		}
-		rel := relToRoot(cleanRoot, targetAbs)
-		if selectorMatchesRelPath(rel, selClean, globPattern) {
-			manifest[rel] = "link:" + dest
-		}
-		return manifest, false, "", nil
-	}
-
-	if !info.IsDir() {
-		rel := relToRoot(cleanRoot, targetAbs)
-		if !selectorMatchesRelPath(rel, selClean, globPattern) {
-			return manifest, false, "", nil
-		}
-		if info.Size() > MaxReconcileBytes {
-			return nil, true, "byte_budget_exceeded", nil
-		}
-		digest, hErr := hashRegularFile(targetAbs)
-		if hErr == nil && digest != "" {
-			manifest[rel] = digest
-		}
-		return manifest, false, "", nil
-	}
-
-	var totalBytes int64
-	queue := []string{targetAbs}
-	for len(queue) > 0 {
-		dir := queue[0]
-		queue = queue[1:]
-		entries, rErr := os.ReadDir(dir)
-		if rErr != nil {
-			continue
-		}
-		for _, entry := range entries {
-			name := entry.Name()
-			if name == ".git" {
-				continue
-			}
-			full := filepath.Join(dir, name)
-			rel := relToRoot(cleanRoot, full)
-			linfo, lErr := os.Lstat(full)
-			if lErr != nil {
-				continue
-			}
-			if linfo.Mode()&os.ModeSymlink != 0 {
-				dest, dErr := os.Readlink(full)
-				if dErr != nil {
-					continue
-				}
-				cand := dest
-				if !filepath.IsAbs(cand) {
-					cand = filepath.Join(dir, cand)
-				}
-				// Never traverse symlinks escaping the root; record in-root link targets safely.
-				if !isWithinDir(cleanRoot, filepath.Clean(cand)) && !isWithinDir(realRoot, filepath.Clean(cand)) {
-					continue
-				}
-				if selectorMatchesRelPath(rel, selClean, globPattern) {
-					if len(manifest)+1 > MaxReconcileFiles {
-						return nil, true, "file_budget_exceeded", nil
-					}
-					manifest[rel] = "link:" + dest
-				}
-				continue
-			}
-			if linfo.IsDir() {
-				queue = append(queue, full)
-				continue
-			}
-			if !linfo.Mode().IsRegular() || !selectorMatchesRelPath(rel, selClean, globPattern) {
-				continue
-			}
-			if len(manifest)+1 > MaxReconcileFiles {
-				return nil, true, "file_budget_exceeded", nil
-			}
-			if totalBytes+linfo.Size() > MaxReconcileBytes {
-				return nil, true, "byte_budget_exceeded", nil
-			}
-			digest, hErr := hashRegularFile(full)
-			if hErr != nil || digest == "" {
-				continue
-			}
-			totalBytes += linfo.Size()
-			manifest[rel] = digest
-		}
-	}
-	return manifest, false, "", nil
-}
-
-func hashRegularFile(fullPath string) (string, error) {
-	f, err := os.Open(fullPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", nil
-		}
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		return "", err
-	}
-	h := sha256.New()
-	if _, err := io.Copy(h, io.LimitReader(f, MaxReconcileBytes+1)); err != nil {
-		return "", err
-	}
-	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func isWithinDir(root, candidate string) bool {
-	root = filepath.Clean(root)
-	candidate = filepath.Clean(candidate)
-	return candidate == root || strings.HasPrefix(candidate, root+string(os.PathSeparator))
-}
-
-func relToRoot(cleanRoot, fullPath string) string {
-	rel, err := filepath.Rel(cleanRoot, fullPath)
-	if err != nil {
-		return filepath.ToSlash(fullPath)
-	}
-	return filepath.ToSlash(rel)
-}
-
 func selectorMatchesRelPath(relPath, selectorPath, globPattern string) bool {
 	relPath = path.Clean(strings.TrimPrefix(filepath.ToSlash(relPath), "./"))
 	sel := path.Clean(strings.TrimPrefix(filepath.ToSlash(selectorPath), "./"))
@@ -623,22 +456,26 @@ func splitSlashSegments(s string) []string {
 	return strings.Split(s, "/")
 }
 
-func matchSegments(pSegs, cSegs []string) bool {
-	if len(pSegs) == 0 {
-		return len(cSegs) == 0
-	}
-	if pSegs[0] == "**" {
-		if matchSegments(pSegs[1:], cSegs) {
-			return true
+// Each pattern component visits each candidate component at most once.
+// A run of recursive wildcards cannot multiply the work at every directory.
+func matchSegments(pattern, candidate []string) bool {
+	reachable := make([]bool, len(candidate)+1)
+	reachable[0] = true
+	for _, part := range pattern {
+		if part == "**" {
+			for i := range candidate {
+				reachable[i+1] = reachable[i+1] || reachable[i]
+			}
+			continue
 		}
-		return len(cSegs) > 0 && matchSegments(pSegs, cSegs[1:])
+		for i := len(candidate) - 1; i >= 0; i-- {
+			match := false
+			if reachable[i] {
+				match, _ = path.Match(part, candidate[i])
+			}
+			reachable[i+1] = match
+		}
+		reachable[0] = false
 	}
-	if len(cSegs) == 0 {
-		return false
-	}
-	ok, err := path.Match(pSegs[0], cSegs[0])
-	if err != nil || !ok {
-		return false
-	}
-	return matchSegments(pSegs[1:], cSegs[1:])
+	return reachable[len(candidate)]
 }

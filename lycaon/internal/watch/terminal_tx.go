@@ -226,6 +226,9 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		if cErr != nil {
 			return cErr
 		}
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return err
+		}
 		retiredIDs = append(retiredIDs, reg.WatchID)
 		wokeAll = append(wokeAll, woke...)
 	}
@@ -235,6 +238,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	NotifyEvents(s)
 	for _, wID := range retiredIDs {
 		retireWatchRuntime(s, wID)
 	}
@@ -244,6 +248,38 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 		if !stopped {
 			notifyLeaseWake(s, ctx, w.lease, w.winner)
 		}
+	}
+	return nil
+}
+
+func expireSelectedTx(ctx context.Context, s *Store, tx *sql.Tx, regs []Registration, now time.Time) (bool, error) {
+	changed := false
+	for i, reg := range regs {
+		if !expiredAgent(reg, now) {
+			continue
+		}
+		if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
+			return false, err
+		}
+		if err := publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1); err != nil {
+			return false, err
+		}
+		updated, err := loadRegistrationByIDTx(ctx, tx, reg.WatchID)
+		if err != nil {
+			return false, err
+		}
+		regs[i] = updated
+		changed = true
+	}
+	return changed, nil
+}
+
+func commitSelection(s *Store, tx *sql.Tx, expired bool) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if expired {
+		NotifyEvents(s)
 	}
 	return nil
 }
@@ -271,16 +307,9 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 	if err != nil {
 		return err
 	}
-	for i := range regs {
-		if regs[i].Lifecycle.State == StateLive && !regs[i].Lifecycle.ExpiresAt.After(now) {
-			if err := transitionTerminalTx(ctx, tx, regs[i], OutcomeExpired, now); err != nil {
-				return err
-			}
-			regs[i], err = loadRegistrationByIDTx(ctx, tx, regs[i].WatchID)
-			if err != nil {
-				return err
-			}
-		}
+	expired, err := expireSelectedTx(ctx, s, tx, regs, now)
+	if err != nil {
+		return err
 	}
 
 	nowStr := now.UTC().Format(time.RFC3339Nano)
@@ -301,7 +330,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 			if err != nil {
 				return err
 			}
-			if err := tx.Commit(); err != nil {
+			if err := commitSelection(s, tx, expired); err != nil {
 				return err
 			}
 			for _, r := range regs {
@@ -341,7 +370,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 		if err != nil {
 			return err
 		}
-		if err := tx.Commit(); err != nil {
+		if err := commitSelection(s, tx, expired); err != nil {
 			return err
 		}
 		if n, _ := result.RowsAffected(); n == 1 {
@@ -359,7 +388,7 @@ func settleDueLease(ctx context.Context, s *Store, leaseID string, now time.Time
 			nextDue = r.Lifecycle.ExpiresAt
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitSelection(s, tx, expired); err != nil {
 		return err
 	}
 	if !nextDue.IsZero() {
