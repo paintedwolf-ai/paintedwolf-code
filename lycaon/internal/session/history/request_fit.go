@@ -410,7 +410,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	firstDropped, through := omittedOrdinals(rows, fitted)
 	if through > 0 {
 		var err error
-		if fitted, err = m.fitWithOmissionNotice(ctx, recall, cfg, contexts, rows, tokens, reserve, firstDropped, through); err != nil {
+		if fitted, err = fitWithOmissionNotice(ctx, recall, cfg, contexts, rows, omission, fitted, tokens, reserve, firstDropped, through); err != nil {
 			return nil, err
 		}
 		kept := fitted[:0:0]
@@ -426,21 +426,51 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	return withOmissionNotice(ctx, recall, compaction.ContextMessagesToAPI(fitted, rows), omission, firstDropped, through, prior)
 }
 
-// fitWithOmissionNotice refits with the notice pinned; its cost can widen the
-// omission once, and the final text names the interval actually left out.
-func (m *Service) fitWithOmissionNotice(ctx context.Context, recall bool, cfg compaction.CompactionConfig, contexts []compaction.ContextMessage, rows []api.Message, tokens, reserve int, from, through int64) ([]compaction.ContextMessage, error) {
-	var fitted []compaction.ContextMessage
+// fitWithOmissionNotice refits with every disjoint omission notice pinned so
+// the token budget accounts for the exact notices withOmissionNotice emits.
+func fitWithOmissionNotice(
+	ctx context.Context,
+	recall bool,
+	cfg compaction.CompactionConfig,
+	contexts []compaction.ContextMessage,
+	rows []api.Message,
+	omission requestOmission,
+	initial []compaction.ContextMessage,
+	tokens, reserve int,
+	from, through int64,
+) ([]compaction.ContextMessage, error) {
+	fitted := initial
 	for range 2 {
-		notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
-		if err != nil {
-			return nil, err
+		keptAPI := compaction.ContextMessagesToAPI(fitted, rows)
+		_, ivFrom, ivThrough := omission.interval(keptAPI, from, through)
+		var notices []api.Message
+		if ivFrom > 0 && ivFrom <= ivThrough {
+			var err error
+			notices, err = omissionNoticesForRecallInRange(ctx, recall, ivFrom-1, ivThrough+1, keptAPI)
+			if err != nil {
+				return nil, err
+			}
 		}
-		reference := compaction.ContextMessage{ID: notice.ID, Role: string(notice.Role),
-			ContextMessageProvenance: compaction.ContextMessageProvenance{
-				Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
-			},
-			Content: notice.Content, ContextPinned: true}
-		fitted = compaction.DeterministicFitWithReserve(cfg, append([]compaction.ContextMessage{reference}, contexts...), tokens, reserve)
+		if len(notices) == 0 {
+			notice, err := omissionNoticeForRecall(ctx, recall, historyCoverageNoticeID, from, through)
+			if err != nil {
+				return nil, err
+			}
+			notices = []api.Message{*notice}
+		}
+		refs := make([]compaction.ContextMessage, 0, len(notices)+len(contexts))
+		for _, notice := range notices {
+			refs = append(refs, compaction.ContextMessage{
+				ID:   notice.ID,
+				Role: string(notice.Role),
+				ContextMessageProvenance: compaction.ContextMessageProvenance{
+					Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
+				},
+				Content: notice.Content, ContextPinned: true,
+			})
+		}
+		refs = append(refs, contexts...)
+		fitted = compaction.DeterministicFitWithReserve(cfg, refs, tokens, reserve)
 		nextFrom, nextThrough := omittedOrdinals(rows, fitted)
 		if nextFrom == from && nextThrough == through {
 			break
