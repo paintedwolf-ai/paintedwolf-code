@@ -1037,18 +1037,17 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	// Verify the first post-compaction wire request separates the exact byte-identical
 	// pinned user instruction from the injected continuation record (checking both
-	// messages and structured system blocks; under the 4096-token compaction budget
-	// Turn 2 request-fit may render the continuation at references, compact, or detailed level).
+	// messages and structured system blocks via structural recall history bounds or
+	// supplied newest fact, with no pack-prose assertions).
 	newestFact := factTexts[len(factTexts)-1]
-	throughMarker := fmt.Sprintf("[host:compacted history through ordinal %d]", viewAccepted.Continuation.ThroughOrd)
-	throughCoord := fmt.Sprintf(`"through_ord":%d`, viewAccepted.Continuation.ThroughOrd)
+	historyCall := fmt.Sprintf(`recall(history={"after_ord":0,"through_ord":%d})`, viewAccepted.Continuation.ThroughOrd)
 	firstPostCompactReq := allParsedReqs[13]
 	foundPinnedWireUser, foundContinuationWire := false, false
 	isContinuationBlock := func(text string) bool {
-		if text == userRequest || !strings.Contains(text, throughCoord) {
+		if text == userRequest {
 			return false
 		}
-		return strings.Contains(text, newestFact) || strings.Contains(text, throughMarker)
+		return strings.Contains(text, historyCall) || strings.Contains(text, newestFact)
 	}
 	for _, sysText := range extractAnthropicMessageTextBlocks(t, firstPostCompactReq.System) {
 		if isContinuationBlock(sysText) {
