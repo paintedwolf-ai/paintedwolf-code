@@ -100,7 +100,7 @@ func factOfKind(facts []api.ActionFact, kind api.ActionFactKind) (api.ActionFact
 	return api.ActionFact{}, false
 }
 
-// TestPortableActivityStagedGuestA13A14A15A16A18 executes registered `python`
+// TestPortableActivityStagedGuestA13A14A15A16A18 executes registered `command`
 // in the actual staged Portable Python WASI guest for A13, A14, A15, A16, and A18,
 // verifying card facts, action descriptors, file edits, and durable SQLite
 // receipts against the same underlying executions.
