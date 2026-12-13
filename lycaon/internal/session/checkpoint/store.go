@@ -67,11 +67,11 @@ type Manifest struct {
 
 // Store keeps pre-images outside the project tree.
 type Store struct {
-	stateRoot     string
-	root          string
-	projectDir    string
-	references    store.CheckpointRepository
-	objects       *sourceblob.Store
+	stateRoot         string
+	root              string
+	projectDir        string
+	references        store.CheckpointRepository
+	objects           *sourceblob.Store
 	pendingObject     store.CheckpointObject
 	maxCaptureBytes   int64
 	beforeCaptureOpen func()
