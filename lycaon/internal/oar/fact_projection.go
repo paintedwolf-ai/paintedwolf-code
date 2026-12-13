@@ -25,7 +25,7 @@ func ProjectActivation(gc *GuardContext) (map[string]any, error) {
 }
 
 func activation(gc *GuardContext) map[string]any {
-	out, _ := activationWithDeclaration(gc, gc.effectiveDeclaration())
+	out, _ := ProjectActivation(gc)
 	return out
 }
 
