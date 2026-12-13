@@ -708,6 +708,80 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	if !strings.Contains(string(recovered), startSentinel) || !strings.Contains(string(recovered), endSentinel) {
 		t.Fatalf("recalled spill missing full start/end sentinels (recovered len=%d)", len(recovered))
 	}
+
+	// 3. Also retain the tighter 1024-byte override scenario on the same real host:
+	//    demonstrate bounded truthful delivery (<= 1024 bytes, valid UTF-8) AND
+	//    prove no lost spill locator on refusal so the full artifact is recovered.
+	t.Run("tight_1024_byte_override_preserves_locator_and_recovery", func(t *testing.T) {
+		const tightCap = 1024
+		limTight := settings.DefaultSessionLimits()
+		limTight.MaxToolResultBytes = tightCap
+		h.Sessions.Manager.Limits.SetDefaults(limTight)
+		h.Sessions.Manager.Limits.SetProvider(stubSettingsProvider{lim: limTight})
+
+		mu.Lock()
+		coordCallNum = 0
+		captured = nil
+		mu.Unlock()
+
+		sessTight, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: utf8RouteID, Model: utf8ModelID}, workspaceDir)
+		testutil.FailErr(t, "create tight 1024 ask session", err)
+
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sessTight.ID, "Read utf8.txt under 1024-byte cap.")
+		testutil.FailErr(t, "submit tight 1024 prompt", err)
+
+		settledTight := false
+		dlTight := time.Now().Add(20 * time.Second)
+		for time.Now().Before(dlTight) {
+			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sessTight.ID)
+			testutil.FailErr(t, "get tight 1024 transcript", lErr)
+			for _, m := range msgs {
+				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "UTF8_DONE") {
+					settledTight = true
+					break
+				}
+			}
+			if settledTight {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !settledTight {
+			t.Fatal("tight 1024 workload did not settle")
+		}
+		mu.Lock()
+		tightSends := append([]capturedAnthropicSend(nil), captured...)
+		mu.Unlock()
+		if len(tightSends) < 2 {
+			t.Fatalf("expected at least 2 sends under 1024-byte cap, got %d", len(tightSends))
+		}
+		_, matchedCmdTight, tightBlocks, okTight := extractAnthropicCommandToolPair(t, tightSends[1].RawBody)
+		if !okTight || len(tightBlocks) == 0 || !strings.Contains(matchedCmdTight, "utf8.txt") {
+			t.Fatalf("paired command tool_use/tool_result missing under 1024-byte cap")
+		}
+		tightTotal, tightValidUTF8 := AggregateLogicalToolResultBytes(tightBlocks)
+		if !tightValidUTF8 {
+			t.Fatal("1024-byte wire tool_result contains invalid UTF-8")
+		}
+		if tightTotal > tightCap {
+			t.Fatalf("1024-byte wire tool_result = %d bytes, exceeds cap %d", tightTotal, tightCap)
+		}
+		tightJoined := strings.Join(tightBlocks, "")
+		if !strings.Contains(tightJoined, "TOOL_RESULT_TOO_LARGE") && !strings.Contains(tightJoined, "TOOL_OUTPUT_TRUNCATED") {
+			t.Fatalf("1024-byte wire tool_result missing truthful bounded delivery code: %q", tightJoined)
+		}
+		tightSpillRel := extractSpillRelPath(tightJoined)
+		if tightSpillRel == "" {
+			t.Fatalf("1024-byte wire tool_result lost spill locator on refusal/truncation: %q", tightJoined)
+		}
+		tightRawSpill, rErr := os.ReadFile(tooloutput.DiskPath(project.HostDataDir(hostDir, sessTight.ProjectID), tightSpillRel))
+		testutil.FailErr(t, "read 1024-byte spill artifact", rErr)
+		tightRecovered, dErr := zstdcodec.Decompress(tightRawSpill)
+		testutil.FailErr(t, "decompress 1024-byte spill artifact", dErr)
+		if !strings.Contains(string(tightRecovered), startSentinel) || !strings.Contains(string(tightRecovered), endSentinel) {
+			t.Fatalf("1024-byte recalled spill missing full start/end sentinels (len=%d)", len(tightRecovered))
+		}
+	})
 }
 
 func TestPC10Decision007RepeatedAdapterBlocksAndRequestAdmission(t *testing.T) {

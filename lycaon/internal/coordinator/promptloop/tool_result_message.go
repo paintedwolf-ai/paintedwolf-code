@@ -267,9 +267,13 @@ func (l *toolInvocations) truncateToolResultForSession(
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
 		fitted := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, compaction.OverlayPromoteSpillCode, hint, compactFacts, maxBytes)
 		if fitted == "" {
+			data := map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"}
+			if out.SpillPath != "" {
+				data["spill_path"] = out.SpillPath
+			}
 			return toolResultProjection{reject: &toolrejection.ToolReject{
 				Code: tooloutput.ToolResultTooLargeCode,
-				Data: map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"},
+				Data: data,
 			}}
 		}
 		return toolResultProjection{
@@ -286,9 +290,13 @@ func (l *toolInvocations) truncateToolResultForSession(
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
 	fitted := fitTruncatedToolOutputWithBanner(out.Preview, durableContent, hintCode, hint, compactFacts, maxBytes)
 	if fitted == "" {
+		data := map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"}
+		if out.SpillPath != "" {
+			data["spill_path"] = out.SpillPath
+		}
 		return toolResultProjection{reject: &toolrejection.ToolReject{
 			Code: tooloutput.ToolResultTooLargeCode,
-			Data: map[string]any{"bytes": out.OriginalBytes, "cap": maxBytes, "reason": "structured_json_cannot_fit_cap"},
+			Data: data,
 		}}
 	}
 	return toolResultProjection{
