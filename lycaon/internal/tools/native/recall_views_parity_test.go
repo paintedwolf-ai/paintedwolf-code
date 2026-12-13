@@ -856,7 +856,7 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 
 	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
-	makeCtx := func(sid, parent string, offer []string, p *toolsurface.Plan) (context.Context, tools.ToolContext) {
+	makeCtx := func(sid, parent string, offer []string, p toolsurface.Plan) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},

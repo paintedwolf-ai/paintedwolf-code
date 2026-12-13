@@ -9,10 +9,10 @@ import (
 )
 
 func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
-	// 30 KiB repeated-prefix secret with a 16 KiB matching suffix input:
-	// quadratic prefix checking would take ~134M comparisons; linear KMP
-	// completes in O(m + tailLen) (~46.4K ops).
-	repeated := strings.Repeat("a", 30000) + "Z"
+	// 30 KiB repeated-prefix secret (non-base64 '!' avoids echo-decoding work)
+	// with a 16 KiB matching suffix input: quadratic prefix checking would take
+	// ~134M comparisons; linear KMP completes in O(m + tailLen) (~46.4K ops).
+	repeated := strings.Repeat("!", 30000) + "Z"
 	matcher := &Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []HarvestedValue {
 		return []HarvestedValue{{
@@ -25,7 +25,7 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		}}
 	})
 
-	input := "benign\n" + strings.Repeat("a", 16383)
+	input := "benign\n" + strings.Repeat("!", 16383)
 	bounds := StreamBounds{
 		InputBytes:   1 << 20,
 		OutputBytes:  1 << 20,
@@ -53,11 +53,11 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("nonmatching suffix UncertainSuffixBytes = %d, want 0", resNonMatch.UncertainSuffixBytes)
 	}
 
-	// Tight DetectorWork limit (above base screening ~45.1K but below KMP suffix
+	// Tight DetectorWork limit (above base screening ~16.4K but below KMP suffix
 	// work ~46.4K) fails closed with *StreamLimitError when TrackUncertainSuffix
 	// is enabled, while unrelated callers (TrackUncertainSuffix=false) succeed.
 	tight := bounds
-	tight.DetectorWork = 46000
+	tight.DetectorWork = 30000
 	out.Reset()
 	_, err = matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", trackPolicy, tight, nil, nil, nil)
 	var limErr *StreamLimitError
