@@ -62,6 +62,14 @@ func (r Record) Unfinished() bool {
 }
 
 // Store persists Home starts in SQLite.
+// OperationState is whether a home-start operation is the launch's current one.
+type OperationState string
+
+const (
+	OperationCurrent OperationState = "current"
+	OperationRetired OperationState = "retired"
+)
+
 type Store struct {
 	db      db.Handle
 	queries *db.Queries
