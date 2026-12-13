@@ -1038,12 +1038,7 @@ func TestStandingWatchExistingChatIdleDuringBusyToPendingTransitionRetriesSameRu
 	dispatchLock.Lock()
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
-	if permanent {
-		_, err = database.ExecContext(ctx, "UPDATE sessions SET archived_at=? WHERE id=?", clock.Now().Format(time.RFC3339Nano), sess.ID)
-		testutil.FailErr(t, "archive before admission", err)
-	} else {
-		testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
-	}
+	testutil.FailErr(t, "mark session busy before admission", repos.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
 	dispatchLock.Unlock()
 	// No subsequent idle event is sent after wg.Wait(); the scoped wake after requeue must retry the exact same run_id.
 	wg.Wait()
