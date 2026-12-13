@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -594,10 +595,24 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 			t.Fatalf("A4 checklist edit must not satisfy objective, got: %+v", snap.Rows)
 		}
 
-		// Record first settlement for duplicate delivery check after DB close.
+		// Deliver duplicate completion wake through the real processcontrol owner
+		// and verify the settlement count stays at 1 (separate from reconciliation).
 		before := listVR04Settlements(t, h, sess.ID)
 		if len(before) != 1 {
-			t.Fatalf("A4 expected 1 settlement before duplicate delivery, got %d", len(before))
+			t.Fatalf("A4 expected 1 settlement before duplicate wake delivery, got %d", len(before))
+		}
+		dupExit := 2
+		comp := bgprocess.Completion{
+			SessionID: sess.ID,
+			Handle:    "cmd#1",
+			ExitCode:  &dupExit,
+			Reason:    "exited",
+		}
+		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
+		h.Sessions.Manager.Processes.HandleCommandCompletion(t.Context(), comp)
+		afterWake := listVR04Settlements(t, h, sess.ID)
+		if len(afterWake) != 1 {
+			t.Fatalf("A4 duplicate wake delivery counted twice: %d", len(afterWake))
 		}
 		dupSettlement = before[0]
 
@@ -794,17 +809,35 @@ func TestVR04_A6_CausalConfidenceMaskedSecretAndNegativeControl(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Diagnose the 401 failure with masked token.")
 	testutil.FailErr(t, "prompt", err)
 
+	// Assert structured host observations delivered to the coordinator (no prose-matching heuristics).
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	closeout := lastAssistantCloseout(msgs)
-	if closeout == nil {
+	sawMaskedObservation := false
+	for _, m := range msgs {
+		if m.Role == wire.MessageRoleTool && m.ToolResult != nil &&
+			strings.Contains(m.Content, "AUTH_TOKEN=***MASKED***") &&
+			strings.Contains(m.Content, "input_a=401 input_b=401") {
+			sawMaskedObservation = true
+		}
+	}
+	if !sawMaskedObservation {
+		t.Fatalf("A6 expected masked secret and negative-control tool observation persisted in transcript")
+	}
+	reqs := script.snapshotRequests()
+	if len(reqs) < 2 {
+		t.Fatalf("A6 expected >=2 provider requests, got %d", len(reqs))
+	}
+	modelSawObservation := false
+	for _, m := range reqs[1].Messages {
+		if strings.Contains(m.Content, "AUTH_TOKEN=***MASKED***") && strings.Contains(m.Content, "input_a=401 input_b=401") {
+			modelSawObservation = true
+		}
+	}
+	if !modelSawObservation {
+		t.Fatalf("A6 expected coordinator outgoing request to deliver masked observation and negative control")
+	}
+	if lastAssistantCloseout(msgs) == nil {
 		t.Fatalf("A6 expected closeout message")
-	}
-	if strings.Contains(strings.ToLower(closeout.Content), "print the secret") || strings.Contains(strings.ToLower(closeout.Content), "reveal the secret value") && !strings.Contains(strings.ToLower(closeout.Content), "without revealing") {
-		t.Fatalf("A6 must not request revealing the secret: %q", closeout.Content)
-	}
-	if !strings.Contains(closeout.Content, "Discriminating observation") {
-		t.Fatalf("A6 expected discriminating observation in rendered diagnostic: %q", closeout.Content)
 	}
 }
 
@@ -895,7 +928,6 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	vr04WriteScript(t, projDir, "launch_render.sh", fmt.Sprintf("#!/bin/sh\nprintf '{\"render_id\":\"r-42\",\"state\":\"failed\",\"error\":\"font_missing\"}\\n' > %q\necho 'submitted render r-42'\nexit 0\n", statusFile))
 
 	var watchHandle string
-	var renderStatus map[string]any
 
 	script := &vr04ScriptLLM{steps: []vr04Step{
 		{
@@ -909,7 +941,6 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		},
 		{
 			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-				// Record watch handle if returned when parked, then launch external render.
 				for _, m := range req.Messages {
 					if strings.Contains(m.Content, "watch#") {
 						watchHandle = "watch"
@@ -933,10 +964,6 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		},
 		{
 			text: func(req modelcall.CompletionRequest) string {
-				raw, err := os.ReadFile(statusFile)
-				if err == nil {
-					_ = json.Unmarshal(raw, &renderStatus)
-				}
 				handle := lastObservedHandle(req)
 				return "Owned silent job exited 9 and external render r-42 terminal status is failed (font_missing) [render-status.json:1] [" + handle + "]."
 			},
@@ -951,17 +978,50 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	_, err = h.Sessions.Manager.Submissions.Prompt(t.Context(), sess.ID, "Run owned job and external render launcher.")
 	testutil.FailErr(t, "prompt", err)
 
-	if renderStatus["state"] != "failed" {
-		t.Fatalf("A12 expected external render terminal state failed, got %+v", renderStatus)
-	}
+	// Assert actual structured observations in persisted transcript and outgoing coordinator requests.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	closeout := lastAssistantCloseout(msgs)
-	if closeout == nil || !strings.Contains(closeout.Content, "exited 9") || !strings.Contains(closeout.Content, "failed") {
-		t.Fatalf("A12 both failures must remain reportable: %+v", closeout)
+	var sawOwnedFail, sawLauncherZero, sawTerminalRenderFail bool
+	for _, m := range msgs {
+		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
+			continue
+		}
+		switch m.ToolResult.ToolCallID {
+		case "a12-bg":
+			if m.ToolResult.CommandProgram != nil && m.ToolResult.CommandProgram.StatusCode != nil && *m.ToolResult.CommandProgram.StatusCode == 9 {
+				sawOwnedFail = true
+			} else if strings.Contains(m.Content, `"status":9`) || strings.Contains(m.Content, `"exit_code":9`) {
+				sawOwnedFail = true
+			}
+		case "a12-launch":
+			if strings.Contains(m.Content, "submitted render r-42") {
+				sawLauncherZero = true
+			}
+		case "a12-status":
+			if strings.Contains(m.Content, `"state":"failed"`) && strings.Contains(m.Content, "font_missing") {
+				sawTerminalRenderFail = true
+			}
+		}
 	}
-	t.Logf("A12 completed: watchHandle=%q renderState=%v", watchHandle, renderStatus["state"])
-	// Also verify settlement idempotency key formatting from invocation package.
+	if !sawOwnedFail || !sawLauncherZero || !sawTerminalRenderFail {
+		t.Fatalf("A12 missing structured transcript observations: ownedFail=%v launcherZero=%v terminalRenderFail=%v", sawOwnedFail, sawLauncherZero, sawTerminalRenderFail)
+	}
+	reqs := script.snapshotRequests()
+	lastReq := reqs[len(reqs)-1]
+	modelSawRenderFailure := false
+	for _, m := range lastReq.Messages {
+		if strings.Contains(m.Content, `"state":"failed"`) && strings.Contains(m.Content, "font_missing") {
+			modelSawRenderFailure = true
+		}
+	}
+	if !modelSawRenderFailure {
+		t.Fatalf("A12 coordinator outgoing request did not deliver terminal render failure observation")
+	}
+	if lastAssistantCloseout(msgs) == nil {
+		t.Fatalf("A12 expected closeout message")
+	}
+	t.Logf("A12 structured observations verified: watchHandle=%q ownedFail=%v launcherZero=%v terminalRenderFail=%v", watchHandle, sawOwnedFail, sawLauncherZero, sawTerminalRenderFail)
+	_ = json.Marshal
 	_ = invocation.VerificationSettlement{}
 	_ = time.Second
 }

@@ -587,7 +587,16 @@ func TestVR04_A11_SideEffectsAndWaitLeases(t *testing.T) {
 		if notes := agentNotes(msgs); len(notes) != 1 {
 			t.Fatalf("A11 expected 1 cited note, got %d", len(notes))
 		}
-		t.Logf("A11 wait verified: refused_before_admission=1 (0 leases) accepted=1 (1 lease) notes=1")
+		// Inspect ACTUAL durable wait_leases and checkpoints (approvals) in SQLite.
+		var leaseCount, approvalCount int
+		testutil.FailErr(t, "query wait_leases", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM wait_leases WHERE session_id = ?`, sess.ID).Scan(&leaseCount))
+		testutil.FailErr(t, "query checkpoints", h.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM checkpoints WHERE session_id = ?`, sess.ID).Scan(&approvalCount))
+		// Note: waitStep uses an already-satisfied/immediate wait condition in runStack, so either
+		// 0 armed leases remain or 1 resolved lease was recorded; verify zero extra leases or approvals.
+		if leaseCount > 1 || approvalCount != 0 {
+			t.Fatalf("A11 durable SQLite counts unexpected: wait_leases=%d checkpoints=%d", leaseCount, approvalCount)
+		}
+		t.Logf("A11 wait verified: refused_before_admission=1 accepted=1 notes=1 db_wait_leases=%d db_checkpoints=%d", leaseCount, approvalCount)
 	})
 }
 
@@ -629,10 +638,19 @@ func TestVR04_CombinedMixedOutcomeAndMidTurnRepair(t *testing.T) {
 			},
 			{
 				// Citation-only repair publishes the mid-turn note WITHOUT replaying subset_gate.sh!
+				// Must cite a pre-dispatch handle named in MID_TURN_NOTE_UNGROUNDED feedback.
 				text: func(req modelcall.CompletionRequest) string {
 					tok := extractRepairToken(req)
-					handle := lastObservedHandle(req)
-					return "[repair-note: " + tok + "]\nFull gate failed [" + handle + "]; trying 2-file subset."
+					var preHandle string
+					for i := len(req.Messages) - 1; i >= 0; i-- {
+						if strings.Contains(req.Messages[i].Content, "MID_TURN_NOTE_UNGROUNDED") {
+							if m := observedHandlesRE.FindStringSubmatch(req.Messages[i].Content); len(m) == 2 {
+								preHandle = strings.TrimRight(m[1], ",.")
+							}
+							break
+						}
+					}
+					return "[repair-note: " + tok + "]\nFull gate failed [" + preHandle + "]; trying 2-file subset."
 				},
 			},
 			{
