@@ -11,10 +11,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// MaxSourceBytes caps the source length admitted to gotreesitter so parser
-// recovery helpers cannot allocate or overflow on unbounded inputs.
-const MaxSourceBytes = 16 << 20
-
 // Parse returns a complete tree, including syntax faults, or a Failure.
 func Parse(ctx context.Context, lang *gotreesitter.Language, src []byte, purpose Purpose) (*gotreesitter.Tree, error) {
 	cfg, err := LoadConfig()
@@ -55,11 +51,6 @@ func ParseWithin(ctx context.Context, lang *gotreesitter.Language, src []byte, t
 	if lang == nil {
 		failure.Reason = "unavailable"
 		failure.Cause = fmt.Errorf("source grammar is unavailable")
-		return nil, failure
-	}
-	if len(src) > MaxSourceBytes {
-		failure.Reason = "oversized"
-		failure.Cause = fmt.Errorf("source length %d exceeds %d-byte parse limit", len(src), MaxSourceBytes)
 		return nil, failure
 	}
 	if ctx.Err() != nil {
