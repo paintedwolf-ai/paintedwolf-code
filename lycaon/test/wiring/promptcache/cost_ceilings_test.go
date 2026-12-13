@@ -640,6 +640,61 @@ func TestPC10StableIdentityParallelWorkersReverseRetriesRouteAndTariffIntegrity(
 			t.Errorf("expected [%s/%s] violation, got %+v", want.inv, want.cause, tamperedRep.Violations)
 		}
 	}
+
+	// 3. Negative controls: empty observed model, step mismatch, retry mismatch,
+	//    and missing/invalid attempt index (0 and -1) must each fail closed.
+	t.Run("empty_model_step_retry_and_invalid_attempt_index", func(t *testing.T) {
+		bad := []CandidateStepObservation{
+			{
+				LogicalID:             "worker-a-step5",
+				AttemptIndex:          1,
+				StepIndex:             99,   // step mismatch (declared 5)!
+				IsRetry:               true, // retry mismatch (declared false)!
+				ProducerKind:          modelcall.ProducerWorker,
+				Route:                 "anthropic",
+				Model:                 "", // empty observed model when declared non-empty!
+				Bins:                  ref[0].ReferenceBins,
+				TierHits:              map[string]bool{"standing": true},
+				SerializedInputTokens: 12000,
+			},
+			{
+				LogicalID:             "worker-b-step5",
+				AttemptIndex:          0, // missing/invalid attempt index!
+				StepIndex:             5,
+				ProducerKind:          modelcall.ProducerWorker,
+				Route:                 "anthropic",
+				Model:                 "claude-sonnet-4-6",
+				Bins:                  ref[1].ReferenceBins,
+				TierHits:              map[string]bool{"standing": true},
+				SerializedInputTokens: 15000,
+			},
+			{
+				LogicalID:             "worker-b-step5",
+				AttemptIndex:          -1, // negative/invalid attempt index!
+				StepIndex:             5,
+				IsRetry:               true,
+				ProducerKind:          modelcall.ProducerWorker,
+				Route:                 "anthropic",
+				Model:                 "claude-sonnet-4-6",
+				Bins:                  ref[2].ReferenceBins,
+				TierHits:              map[string]bool{"standing": true},
+				SerializedInputTokens: 15000,
+			},
+		}
+		rep := EvaluateWorkloadCost("negative_controls_strict_identity", ref, bad)
+		for _, want := range []struct {
+			inv, cause string
+		}{
+			{"I18", "route_substitution"},
+			{"I18", "step_mismatch"},
+			{"I18", "retry_mismatch"},
+			{"I18", "invalid_attempt_index"},
+		} {
+			if !rep.HasViolation(want.inv, want.cause) {
+				t.Errorf("expected [%s/%s] violation, got %+v", want.inv, want.cause, rep.Violations)
+			}
+		}
+	})
 }
 
 func TestPC10FullyModeledCellsIdleRestartRetriesAndReadFloors(t *testing.T) {

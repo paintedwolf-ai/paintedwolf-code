@@ -296,7 +296,6 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			http.Error(w, sErr.Error(), http.StatusInternalServerError)
 			return
 		}
-		lid := r.Header.Get(hdrLogicalID)
 		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
@@ -306,10 +305,10 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 			coordCallNum++
 			n = coordCallNum
 			captured = append(captured, capturedAnthropicSend{
-				LogicalID:    lid,
+				LogicalID:    fmt.Sprintf("utf8-coord-%02d", n),
 				AttemptIndex: 1,
 				ProducerKind: prod,
-				StepIndex:    stepIdx,
+				StepIndex:    n,
 				Model:        parsed.Model,
 				RawBody:      append([]byte(nil), raw...),
 				Bins:         res.Bins,
@@ -583,7 +582,6 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			http.Error(w, sErr.Error(), http.StatusInternalServerError)
 			return
 		}
-		lid := r.Header.Get(hdrLogicalID)
 		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
 		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
 
@@ -593,10 +591,10 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			coordCallNum++
 			n = coordCallNum
 			captured = append(captured, capturedAnthropicSend{
-				LogicalID:    lid,
+				LogicalID:    fmt.Sprintf("explicit1m-coord-%02d", n),
 				AttemptIndex: 1,
 				ProducerKind: prod,
-				StepIndex:    stepIdx,
+				StepIndex:    n,
 				Model:        parsed.Model,
 				RawBody:      append([]byte(nil), raw...),
 				Bins:         res.Bins,
@@ -704,6 +702,63 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("real host effective MaxToolResultBytes = %d want %d", effLim.MaxToolResultBytes, derivedToolCapBytes)
 	}
 
+	// Build the independent reference stream BEFORE candidate execution from shipped
+	// config budgets and the scripted fixture (never from candidate observations).
+	cfgSnap, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "load shipped config budget snapshot", err)
+	sched := mustSyntheticTariff(t)
+	const (
+		expectedRoute      = "anthropic"
+		expectedModel      = "claude-sonnet-4-6"
+		priorHistoryTokens = 230000 // 10 seeded messages x 92,000 bytes / 4
+		minReadFloor       = 200000 // seeded prior history must remain cache-resident on send 2
+	)
+	standingCap := cfgSnap.CoordinatorTripartiteLimitBytes/4 + cfgSnap.CoordinatorToolsLimitBytes/4 + cfgSnap.CoordinatorInjectsLimitBytes/4 + 16384
+	history1Cap := priorHistoryTokens + 8192
+	tail1Cap := 8192
+	write5m2Cap := derivedToolCapBytes/4 + 16384 // <= 524,288-byte tool result + framing (strictly < cold history rewrite)
+	uncached2Cap := derivedToolCapBytes/4 + 16384
+	refRead2 := standingCap + history1Cap
+
+	preDeclaredRef := []WorkloadStepSpec{
+		{
+			LogicalID:                             "explicit1m-coord-01",
+			AttemptIndex:                          1,
+			StepIndex:                             1,
+			Checkpoint:                            "explicit_1m_cold_launch",
+			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 expectedRoute,
+			Model:                                 expectedModel,
+			IsColdBoundary:                        true,
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: standingCap + history1Cap + tail1Cap, WriteByTTL: map[time.Duration]int{time.Hour: standingCap, 5 * time.Minute: history1Cap}, Uncached: tail1Cap},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     tail1Cap,
+			MaxWriteByTTL:                         map[time.Duration]int{time.Hour: standingCap, 5 * time.Minute: history1Cap},
+			SessionUsableInput:                    explicitWindow,
+			ProviderUsableInputAfterOutputReserve: providerUsableAfterRes,
+		},
+		{
+			LogicalID:                             "explicit1m-coord-02",
+			AttemptIndex:                          1,
+			StepIndex:                             2,
+			Checkpoint:                            "explicit_1m_warm_tool_resume",
+			ProducerKind:                          modelcall.ProducerCoordinator,
+			Route:                                 expectedRoute,
+			Model:                                 expectedModel,
+			IsColdBoundary:                        false,
+			ReferenceBins:                         promptcachesim.BillingBins{TotalInput: refRead2 + write5m2Cap + 4096, Read: refRead2, WriteByTTL: map[time.Duration]int{5 * time.Minute: write5m2Cap}, Uncached: 4096},
+			PriceSchedule:                         sched,
+			MaxUncachedTokens:                     uncached2Cap,
+			MaxWriteByTTL:                         map[time.Duration]int{5 * time.Minute: write5m2Cap},
+			MinReadFloor:                          minReadFloor,
+			EligibleStandingDemand:                10000,
+			EligibleHistoryDemand:                 minReadFloor,
+			RequiredTierHits:                      []string{"standing", "history"},
+			SessionUsableInput:                    explicitWindow,
+			ProviderUsableInputAfterOutputReserve: providerUsableAfterRes,
+		},
+	}
+
 	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Read huge.txt and report its anchors.")
 	testutil.FailErr(t, "submit explicit 1m prompt", err)
 
@@ -768,47 +823,79 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		t.Fatalf("recalled huge.txt spill len=%d must exceed inline cap %d", len(recovered), derivedToolCapBytes)
 	}
 
-	// (e) Feed the actual observed wire receipts into EvaluateWorkloadCost with
-	//     independent reference steps and verify zero violations.
-	sched := mustSyntheticTariff(t)
-	var refSteps []WorkloadStepSpec
-	var candObs []CandidateStepObservation
+	// (e) Qualify the actual observed wire receipts against the pre-declared reference.
+	candObs := make([]CandidateStepObservation, 0, len(sends))
 	for i, s := range sends {
 		var toolSizes []int
+		var tierHits map[string]bool
 		if i == 1 {
 			toolSizes = []int{aggBytes}
+			tierHits = map[string]bool{
+				"standing": s.Bins.Read > 0,
+				"history":  s.Bins.Read >= minReadFloor,
+			}
 		}
-		refSteps = append(refSteps, WorkloadStepSpec{
-			LogicalID:                             s.LogicalID,
-			AttemptIndex:                          s.AttemptIndex,
-			StepIndex:                             s.StepIndex,
-			ProducerKind:                          s.ProducerKind,
-			Route:                                 "anthropic",
-			Model:                                 s.Model,
-			IsColdBoundary:                        i == 0,
-			ReferenceBins:                         s.Bins,
-			PriceSchedule:                         sched,
-			MaxUncachedTokens:                     s.Bins.Uncached,
-			MaxWriteByTTL:                         s.Bins.WriteByTTL,
-			SessionUsableInput:                    explicitWindow,
-			ProviderUsableInputAfterOutputReserve: providerUsableAfterRes,
-		})
 		candObs = append(candObs, CandidateStepObservation{
 			LogicalID:              s.LogicalID,
 			AttemptIndex:           s.AttemptIndex,
 			StepIndex:              s.StepIndex,
 			CallID:                 s.LogicalID,
 			ProducerKind:           s.ProducerKind,
-			Route:                  "anthropic",
+			Route:                  expectedRoute,
 			Model:                  s.Model,
 			Bins:                   s.Bins,
+			TierHits:               tierHits,
 			SerializedInputTokens:  s.Bins.TotalInput,
 			LogicalToolResultBytes: toolSizes,
 			MaxToolResultBytes:     derivedToolCapBytes,
 		})
 	}
-	oracleRep := EvaluateWorkloadCost("explicit_1m_live_wire", refSteps, candObs)
+	oracleRep := EvaluateWorkloadCost("explicit_1m_live_wire", preDeclaredRef, candObs)
 	if len(oracleRep.Violations) != 0 {
-		t.Fatalf("observed wire receipts failed EvaluateWorkloadCost: %+v", oracleRep.Violations)
+		t.Fatalf("observed wire receipts failed pre-declared reference: %+v", oracleRep.Violations)
+	}
+
+	// (f) Negative control 1: inject an extra distinct logical call into the same
+	//     observed stream and prove it fails against the unchanged pre-declared reference.
+	withExtraCall := append(append([]CandidateStepObservation(nil), candObs...), CandidateStepObservation{
+		LogicalID:             "explicit1m-extra-aux",
+		AttemptIndex:          1,
+		StepIndex:             3,
+		CallID:                "explicit1m-extra-aux",
+		ProducerKind:          modelcall.ProducerSessionTitle,
+		Route:                 expectedRoute,
+		Model:                 expectedModel,
+		Bins:                  promptcachesim.BillingBins{TotalInput: 1000, Uncached: 1000},
+		SerializedInputTokens: 1000,
+	})
+	extraRep := EvaluateWorkloadCost("explicit_1m_extra_call_neg", preDeclaredRef, withExtraCall)
+	if !extraRep.HasViolation("I18", "extra_auxiliary_call") {
+		t.Fatalf("injected extra logical call must fail I18/extra_auxiliary_call against unchanged reference, got %+v", extraRep.Violations)
+	}
+
+	// (g) Negative control 2: inject a cold rewrite on send 2 into the same observed
+	//     stream and prove it fails write-TTL, read-floor, tier-hit, and cost checks
+	//     against the unchanged pre-declared reference.
+	withColdRewrite := append([]CandidateStepObservation(nil), candObs...)
+	coldBins := promptcachesim.BillingBins{
+		TotalInput: send2.Bins.TotalInput,
+		Read:       0,
+		WriteByTTL: map[time.Duration]int{5 * time.Minute: send2.Bins.Read + send2.Bins.WriteByTTL[5*time.Minute]},
+		Uncached:   send2.Bins.Uncached,
+	}
+	withColdRewrite[1].Bins = coldBins
+	withColdRewrite[1].TierHits = map[string]bool{"standing": false, "history": false}
+	coldRep := EvaluateWorkloadCost("explicit_1m_cold_rewrite_neg", preDeclaredRef, withColdRewrite)
+	for _, want := range []struct {
+		inv, cause string
+	}{
+		{"I10", "write_ttl_exceeded"},
+		{"I12", "read_floor_missed"},
+		{"I12", "missing_tier_hit"},
+		{"I10", "step_cost_exceeded"},
+	} {
+		if !coldRep.HasViolation(want.inv, want.cause) {
+			t.Errorf("injected cold rewrite must fail [%s/%s] against unchanged reference, got %+v", want.inv, want.cause, coldRep.Violations)
+		}
 	}
 }

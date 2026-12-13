@@ -168,17 +168,10 @@ type attemptIdentity struct {
 	attemptIndex int
 }
 
-func normalizeAttemptIndex(idx int) int {
-	if idx <= 0 {
-		return 1
-	}
-	return idx
-}
-
 func refIdentity(r WorkloadStepSpec) attemptIdentity {
 	return attemptIdentity{
 		logicalID:    strings.TrimSpace(r.LogicalID),
-		attemptIndex: normalizeAttemptIndex(r.AttemptIndex),
+		attemptIndex: r.AttemptIndex,
 	}
 }
 
@@ -189,7 +182,7 @@ func candIdentity(c CandidateStepObservation) attemptIdentity {
 	}
 	return attemptIdentity{
 		logicalID:    id,
-		attemptIndex: normalizeAttemptIndex(c.AttemptIndex),
+		attemptIndex: c.AttemptIndex,
 	}
 }
 
@@ -213,6 +206,18 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 				Units:        "empty",
 				Allowance:    "non_empty_logical_id",
 				Detail:       fmt.Sprintf("reference step %d (%s) missing LogicalID", ref.StepIndex, ref.ProducerKind),
+			})
+			continue
+		}
+		if id.attemptIndex <= 0 {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "invalid_attempt_index",
+				StepIndex:    ref.StepIndex,
+				ProducerKind: ref.ProducerKind,
+				Units:        fmt.Sprintf("%d", id.attemptIndex),
+				Allowance:    ">=1",
+				Detail:       fmt.Sprintf("reference step %d (%s) has invalid AttemptIndex %d", ref.StepIndex, id.logicalID, id.attemptIndex),
 			})
 			continue
 		}
@@ -252,6 +257,19 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 				Units:        "empty",
 				Allowance:    "non_empty_logical_id",
 				Detail:       fmt.Sprintf("candidate observation at step %d (%s) missing LogicalID/CallID", cand.StepIndex, cand.ProducerKind),
+			})
+			extraCands = append(extraCands, *cand)
+			continue
+		}
+		if id.attemptIndex <= 0 {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "invalid_attempt_index",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        fmt.Sprintf("%d", id.attemptIndex),
+				Allowance:    ">=1",
+				Detail:       fmt.Sprintf("candidate observation (%s) at step %d has missing/invalid AttemptIndex %d", id.logicalID, cand.StepIndex, id.attemptIndex),
 			})
 			extraCands = append(extraCands, *cand)
 			continue
@@ -313,7 +331,7 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 			continue
 		}
 
-		// Verify producer, route, and model integrity on the matched identity.
+		// Verify producer, step, retry, route, and model integrity on the matched identity.
 		if ref.ProducerKind != "" && cand.ProducerKind != ref.ProducerKind {
 			report.Violations = append(report.Violations, AccountingViolation{
 				Invariant:    "I18",
@@ -322,7 +340,29 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 				ProducerKind: cand.ProducerKind,
 				Units:        string(cand.ProducerKind),
 				Allowance:    string(ref.ProducerKind),
-				Detail:       fmt.Sprintf("logical %q attempt %d changed producer from %s to %s", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), ref.ProducerKind, cand.ProducerKind),
+				Detail:       fmt.Sprintf("logical %q attempt %d changed producer from %s to %s", ref.LogicalID, ref.AttemptIndex, ref.ProducerKind, cand.ProducerKind),
+			})
+		}
+		if ref.StepIndex > 0 && cand.StepIndex != ref.StepIndex {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "step_mismatch",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        fmt.Sprintf("step=%d", cand.StepIndex),
+				Allowance:    fmt.Sprintf("step=%d", ref.StepIndex),
+				Detail:       fmt.Sprintf("logical %q attempt %d observed at step %d, declared step %d", ref.LogicalID, ref.AttemptIndex, cand.StepIndex, ref.StepIndex),
+			})
+		}
+		if cand.IsRetry != ref.IsRetry {
+			report.Violations = append(report.Violations, AccountingViolation{
+				Invariant:    "I18",
+				Cause:        "retry_mismatch",
+				StepIndex:    cand.StepIndex,
+				ProducerKind: cand.ProducerKind,
+				Units:        fmt.Sprintf("is_retry=%v", cand.IsRetry),
+				Allowance:    fmt.Sprintf("is_retry=%v", ref.IsRetry),
+				Detail:       fmt.Sprintf("logical %q attempt %d observed is_retry=%v, declared is_retry=%v", ref.LogicalID, ref.AttemptIndex, cand.IsRetry, ref.IsRetry),
 			})
 		}
 		if ref.Route != "" && cand.Route != ref.Route {
@@ -333,10 +373,10 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 				ProducerKind: cand.ProducerKind,
 				Units:        cand.Route,
 				Allowance:    ref.Route,
-				Detail:       fmt.Sprintf("logical %q attempt %d substituted route %q for declared %q", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), cand.Route, ref.Route),
+				Detail:       fmt.Sprintf("logical %q attempt %d substituted route %q for declared %q", ref.LogicalID, ref.AttemptIndex, cand.Route, ref.Route),
 			})
 		}
-		if ref.Model != "" && cand.Model != "" && cand.Model != ref.Model {
+		if ref.Model != "" && strings.TrimSpace(cand.Model) != ref.Model {
 			report.Violations = append(report.Violations, AccountingViolation{
 				Invariant:    "I18",
 				Cause:        "route_substitution",
@@ -344,7 +384,7 @@ func EvaluateWorkloadCost(cellID string, reference []WorkloadStepSpec, candidate
 				ProducerKind: cand.ProducerKind,
 				Units:        cand.Model,
 				Allowance:    ref.Model,
-				Detail:       fmt.Sprintf("logical %q attempt %d substituted model %q for declared %q", ref.LogicalID, normalizeAttemptIndex(ref.AttemptIndex), cand.Model, ref.Model),
+				Detail:       fmt.Sprintf("logical %q attempt %d observed model %q for declared %q", ref.LogicalID, ref.AttemptIndex, cand.Model, ref.Model),
 			})
 		}
 
