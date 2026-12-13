@@ -90,7 +90,8 @@ func runPY11Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 		Actor:        "coordinator",
 		View:         "primary",
 		Surface:      "implement_investigate",
-		RawArgs:      map[string]any{"code": code},
+		Mode:         pythonruntime.ModeCode,
+		Code:         code,
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 	})

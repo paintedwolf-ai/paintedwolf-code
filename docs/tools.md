@@ -27,7 +27,7 @@ A tool name is agent-public vocabulary ([Compatibility](compatibility.md#agent-p
 One rule, keyed to the session's attached folders, resolves every path, so the model, approvals and receipts agree.
 
 - A bare relative path resolves in the session folder.
-- In command source, Python `cwd` and `script`, an attached folder is a shell variable: `"$api/go.mod"`. `@` in command source is literal text.
+- In command source, refer to an attached folder through its shell variable: `"$api/go.mod"`. `@` in command source is literal text.
 - In structured path fields, citations and worker results, a folder is named by its label: `@api/go.mod`.
 - `$scratch` and `$output` (`@scratch`, `@output` in fields) are host-owned: the chat's scratch folder and retained output. No attached folder may take those names.
 - Absolute paths are accepted; prompts never print them.

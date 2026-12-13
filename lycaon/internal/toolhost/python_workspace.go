@@ -67,105 +67,36 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 	return roots, specs
 }
 
-// buildPythonFolderEnv returns process environment bindings for the python
-// tool: every non-restricted attached/draft folder variable plus scratch and
-// output. Restricted folders are omitted so their locations never enter the
-// guest environment.
-func buildPythonFolderEnv(tc tools.ToolContext) map[string]string {
-	env := make(map[string]string, len(tc.Source.Roots)+2)
-	for _, root := range tc.Source.Roots {
-		if root.Outside || root.Path == "" || root.ID == "" || root.Variable == "" {
-			continue
-		}
-		if confine.PathObservationRestricted(root.Path) {
-			continue
-		}
-		label := root.Label
-		if label == "" {
-			label = root.ID
-		}
-		env[root.Variable] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
-	}
-	if strings.TrimSpace(tc.Host.SessionScratchDir) != "" {
-		env[projectroot.VirtualScratchLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualScratchLabel
-	}
-	if strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
-		env[projectroot.VirtualOutputLabel] = pythonruntime.DefaultGuestWorkspaceMount + "/@" + projectroot.VirtualOutputLabel
-	}
-	if len(env) == 0 {
-		return nil
-	}
-	return env
-}
-
-// resolvePythonGuestPath maps a host-addressed cwd or script field ($name[/sub],
-// @label[/sub], @scratch[/sub], @output[/sub], or absolute path under a root)
-// into the guest path expected by Portable Python's workspace overlay.
-func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "." {
-		return trimmed, nil
-	}
-	expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, trimmed)
-	if matched {
+// resolvePythonScript maps a command operand to its mounted guest path.
+func resolvePythonScript(tc tools.ToolContext, raw string) (string, error) {
+	operand := raw
+	if expanded, matched, err := projectroot.ExpandVariableAddress(tc.Source.Roots, operand); matched {
 		if err != nil {
-			if forScript {
-				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "command"})
-			}
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
+			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "command"})
 		}
-		trimmed = expanded
+		operand = expanded
 	}
-	if strings.HasPrefix(trimmed, "@") {
-		rest := strings.TrimPrefix(trimmed, "@")
+	if rest, ok := strings.CutPrefix(operand, "@"); ok {
 		label, sub, _ := strings.Cut(rest, "/")
 		if label == projectroot.VirtualScratchLabel || label == projectroot.VirtualOutputLabel {
-			if forScript {
-				if sub == "" {
-					return pythonruntime.DefaultGuestWorkspaceMount + "/@" + label, nil
-				}
-				return pythonruntime.DefaultGuestWorkspaceMount + "/@" + label + "/" + sub, nil
-			}
-			if sub == "" {
-				return "@" + label, nil
-			}
-			return "@" + label + "/" + sub, nil
+			return formatGuestRootPath(label, sub), nil
 		}
-		for _, r := range tc.Source.Roots {
-			if r.Outside || r.Path == "" {
-				continue
-			}
-			if strings.EqualFold(r.Label, label) {
-				lbl := r.Label
-				if lbl == "" {
-					lbl = r.ID
-				}
-				if forScript {
-					if sub == "" {
-						return pythonruntime.DefaultGuestWorkspaceMount + "/@" + lbl, nil
-					}
-					return pythonruntime.DefaultGuestWorkspaceMount + "/@" + lbl + "/" + sub, nil
-				}
-				if sub == "" {
-					return "@" + lbl, nil
-				}
-				return "@" + lbl + "/" + sub, nil
+		for _, root := range tc.Source.Roots {
+			if !root.Outside && root.Path != "" && root.Label != "" && strings.EqualFold(root.Label, label) {
+				return formatGuestRootPath(root.Label, sub), nil
 			}
 		}
-		if forScript {
-			return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "python"})
-		}
-		return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
+		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "unknown root label: " + label, "tool": "command"})
 	}
-	if filepath.IsAbs(trimmed) {
+	if filepath.IsAbs(operand) {
 		if scratchDir := strings.TrimSpace(tc.Host.SessionScratchDir); scratchDir != "" {
-			if rel, ok := relWithinDir(scratchDir, trimmed); ok {
-				return formatGuestRootPath(projectroot.VirtualScratchLabel, rel, forScript), nil
+			if rel, ok := relWithinDir(scratchDir, operand); ok {
+				return formatGuestRootPath(projectroot.VirtualScratchLabel, rel), nil
 			}
 		}
 		if outputDir := strings.TrimSpace(tc.Host.SessionOutputDir); outputDir != "" {
-			if rel, ok := relWithinDir(outputDir, trimmed); ok {
-				return formatGuestRootPath(projectroot.VirtualOutputLabel, rel, forScript), nil
+			if rel, ok := relWithinDir(outputDir, operand); ok {
+				return formatGuestRootPath(projectroot.VirtualOutputLabel, rel), nil
 			}
 		}
 		for _, r := range tc.Source.Roots {
@@ -176,19 +107,16 @@ func resolvePythonGuestPath(tc tools.ToolContext, raw string, forScript bool) (s
 			if err != nil {
 				continue
 			}
-			if rel, ok := relWithinDir(dir, trimmed); ok {
+			if rel, ok := relWithinDir(dir, operand); ok {
 				lbl := r.Label
 				if lbl == "" {
 					lbl = r.ID
 				}
-				return formatGuestRootPath(lbl, rel, forScript), nil
+				return formatGuestRootPath(lbl, rel), nil
 			}
 		}
-		if !forScript {
-			return "", &toolrejection.ToolReject{Code: "CWD_OUT_OF_SCOPE", Data: map[string]any{"cwd": raw}}
-		}
 	}
-	return trimmed, nil
+	return operand, nil
 }
 
 func relWithinDir(base, candidate string) (string, bool) {
@@ -213,11 +141,8 @@ func relWithinDir(base, candidate string) (string, bool) {
 	return "", false
 }
 
-func formatGuestRootPath(label, rel string, forScript bool) string {
-	prefix := "@" + label
-	if forScript {
-		prefix = pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
-	}
+func formatGuestRootPath(label, rel string) string {
+	prefix := pythonruntime.DefaultGuestWorkspaceMount + "/@" + label
 	if rel == "" || rel == "." {
 		return prefix
 	}

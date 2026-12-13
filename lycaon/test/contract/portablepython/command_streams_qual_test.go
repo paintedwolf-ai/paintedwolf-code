@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -246,7 +247,7 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		}
 	})
 
-	t.Run("direct guest vs command guest vs installed python3 parity", func(t *testing.T) {
+	t.Run("service guest vs command guest vs installed python3 parity", func(t *testing.T) {
 		dir := t.TempDir()
 		scratch := t.TempDir()
 		testutil.FailErr(t, "write data.txt", os.WriteFile(filepath.Join(dir, "data.txt"), []byte("hello-world\n"), 0o600))
@@ -254,14 +255,15 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		testutil.FailErr(t, "write helper.py", os.WriteFile(filepath.Join(dir, "helper.py"), []byte(scriptBody), 0o600))
 		testutil.FailErr(t, "write scratch_helper.py", os.WriteFile(filepath.Join(scratch, "scratch_helper.py"), []byte("import sys; print('scratch:' + ','.join(sys.argv[1:]))\n"), 0o600))
 
-		directTC, _ := commandStreamsToolContext(dir, scratch, "fixture", "sess-parity", "call-direct")
-		directRaw, err := runner.Run(t.Context(), map[string]any{
-			"script": "helper.py",
-			"args":   []string{"a", "--b"},
-		}, directTC)
-		testutil.FailErr(t, "direct python tool", err)
-		var directResp portablepython.ToolResponse
-		testutil.FailErr(t, "unmarshal direct response", json.Unmarshal([]byte(directRaw), &directResp))
+		baseline, err := svc.ExecuteTool(t.Context(), portablepython.ToolRequest{
+			Mode: pythonruntime.ModeScript, Script: "helper.py", Args: []string{"a", "--b"},
+			CallID: "call-service", SessionID: "sess-parity", Actor: "fixture", InitiatingTool: "command",
+			Roots: []pythondocuments.HostRootConfig{{ID: "root-1", Dir: dir, ReadOnly: true}}, ReadOnly: true,
+		})
+		testutil.FailErr(t, "run bundled service control", err)
+		if !baseline.CleanCompletion || baseline.ExitCode != 0 {
+			t.Fatalf("service control failed: %+v", baseline.Stop)
+		}
 
 		cmdTC, cmdOut := commandStreamsToolContext(dir, scratch, "fixture", "sess-parity", "call-command")
 		var cmdCaptured bytes.Buffer
@@ -284,8 +286,8 @@ func TestNativeQual_CommandPythonStreams(t *testing.T) {
 		if cmdResp.ExitCode != 0 || !cmdResp.StageStdoutDelivered {
 			t.Fatalf("unexpected command python3 result: %+v", cmdResp)
 		}
-		if cmdCaptured.String() != directResp.Stdout {
-			t.Fatalf("command guest stdout %q != direct guest stdout %q", cmdCaptured.String(), directResp.Stdout)
+		if cmdCaptured.String() != baseline.Stdout {
+			t.Fatalf("command guest stdout %q != service guest stdout %q", cmdCaptured.String(), baseline.Stdout)
 		}
 		if len(cmdOut.Facts.PythonStageRuntimes) != 1 {
 			t.Fatalf("expected 1 PythonStageRuntimeFact, got %+v", cmdOut.Facts.PythonStageRuntimes)

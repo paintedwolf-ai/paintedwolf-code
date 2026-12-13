@@ -2,7 +2,7 @@ package toolhost
 
 import (
 	"context"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
-	"github.com/lycaon/lycaon/internal/pythoncatalog"
+
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -37,8 +37,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PortablePythonRunner holds an optional live portablepython.Service for the
-// direct `python` tool handler and command-stage Python execution.
+// PortablePythonRunner executes bundled command stages with their initiating host authority.
 type PortablePythonRunner struct {
 	mu       sync.RWMutex
 	service  *portablepython.Service
@@ -105,65 +104,6 @@ func (p *PortablePythonRunner) Service() *portablepython.Service {
 	return p.service
 }
 
-func (p *PortablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
-	if err != nil {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
-	}
-	svc, boundary, http, secrets := p.snapshot()
-	if svc == nil {
-		return "", errors.New("portable python runtime is not configured")
-	}
-
-	resolvedArgs := make(map[string]any, len(args))
-	for k, v := range args {
-		resolvedArgs[k] = v
-	}
-	if validated.Cwd != "" {
-		guestCwd, err := resolvePythonGuestPath(tc, validated.Cwd, false)
-		if err != nil {
-			return "", err
-		}
-		resolvedArgs["cwd"] = guestCwd
-	}
-	if validated.Script != "" {
-		guestScript, err := resolvePythonGuestPath(tc, validated.Script, true)
-		if err != nil {
-			return "", err
-		}
-		resolvedArgs["script"] = guestScript
-	}
-
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, tc, "python", false)
-	req.RawArgs = resolvedArgs
-
-	env, err := guestEnvironment(ctx, secrets, tc, buildPythonFolderEnv(tc))
-	if err != nil {
-		return "", err
-	}
-	req.Env = env
-	resp, err := executePortablePython(ctx, svc, tc, req)
-	if err != nil {
-		return "", err
-	}
-	recordDirectPythonPlaces(tc.Effects.Out, resp)
-	var terminalReject *toolrejection.ToolReject
-	stopCode := ""
-	if resp.Stop != nil {
-		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
-		stopCode = terminalReject.Code
-	}
-	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
-	encoded, err := json.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	if tc.Effects.ReportTerminalStop != nil && terminalReject != nil {
-		tc.Effects.ReportTerminalStop(terminalReject)
-	}
-	return string(encoded), nil
-}
-
 func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse, overrideStopCode string) {
 	if out == nil || resp == nil {
 		return
@@ -201,11 +141,7 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 	}
 }
 
-// ExecuteCommand implements command.PythonRunner through the exact same
-// trusted invocation builder as direct `python`, preserving the actual surface,
-// session/call identity, profile command_effects, live editor bridge, host
-// mutation door, and egress/approval policy while recording "command" as the
-// initiating tool separately from Surface.
+// ExecuteCommand preserves stage identity, surface and authority through guest execution.
 func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
@@ -225,8 +161,8 @@ func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
-	if req.Mode == pythonruntime.ModeScript && strings.TrimSpace(req.Script) != "" {
-		guestScript, resolveErr := resolvePythonGuestPath(cmdReq.ToolCtx, req.Script, true)
+	if req.Mode == pythonruntime.ModeScript {
+		guestScript, resolveErr := resolvePythonScript(cmdReq.ToolCtx, req.Script)
 		if resolveErr != nil {
 			return command.PythonExecutionResponse{}, resolveErr
 		}
@@ -443,12 +379,6 @@ func commandPythonSettlementStop(resp *portablepython.ToolResponse) (string, str
 	return "TOOL_OWNER_FAILED", reason
 }
 
-func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
-	if out != nil && len(resp.UnresolvedPlaces) > 0 {
-		out.Facts = out.Facts.WithPythonReferencePlaces(guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID, Places: resp.UnresolvedPlaces})
-	}
-}
-
 func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
 	if out == nil || len(resp.UnresolvedPlaces) == 0 {
 		return
@@ -488,7 +418,7 @@ func (p *PortablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Bou
 }
 
 // buildPortablePythonRequest is the single common trusted invocation builder
-// shared by direct `python` and managed `command` Portable Python entries.
+// for bundled Python stages.
 func buildPortablePythonRequest(
 	ctx context.Context,
 	boundary *sandbox.Boundary,

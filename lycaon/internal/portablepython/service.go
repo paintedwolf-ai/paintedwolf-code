@@ -432,10 +432,6 @@ type StageAttribution struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
-	// and populates Mode, Code, Script, Module, CWD, and Args.
-	RawArgs map[string]any
-
 	ExecutionID        string
 	CallID             string
 	Stage              StageAttribution
@@ -515,27 +511,13 @@ type ToolResponse struct {
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
 }
 
-// ExecuteTool validates direct tool arguments (when RawArgs is supplied),
-// handles manifest-backed read-only pip inventory and on-demand help,
+// ExecuteTool handles manifest-backed read-only pip inventory and on-demand help,
 // dispatches unshadowed `python -m http.server` to StartPreviewListener, and
 // executes code/script/module/cli/stdin inside real CPython/WASI with full
 // overlay settlement, admission observation, and host-mediated requests.Session.
 func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolResponse, error) {
 	if s == nil || s.runtime == nil {
 		return nil, errors.New("portable python service is not initialized")
-	}
-
-	if req.RawArgs != nil {
-		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
-		if err != nil {
-			return nil, err
-		}
-		req.Mode = catalogModeToRuntimeMode(validated.Mode)
-		req.Code = validated.Code
-		req.Script = validated.Script
-		req.Module = validated.Module
-		req.CWD = validated.Cwd
-		req.Args = validated.Args
 	}
 
 	execID := strings.TrimSpace(req.ExecutionID)
@@ -545,14 +527,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "pip" {
 		resp, err := s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 		if err == nil {
 			deliverFastPathStreams(req, resp)
 		}
 		return resp, err
 	}
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "portablepython.help" {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
@@ -645,7 +627,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       admEvidence,
 	})
 
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
 			startedAt := s.clock.Now().UTC()
@@ -924,19 +906,4 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 		}
 	}
 	return store, specs
-}
-
-func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {
-	switch m {
-	case pythoncatalog.ModeCode:
-		return pythonruntime.ModeCode
-	case pythoncatalog.ModeScript:
-		return pythonruntime.ModeScript
-	case pythoncatalog.ModeModule:
-		return pythonruntime.ModeModule
-	case pythoncatalog.ModeStdin:
-		return pythonruntime.ModeStdin
-	default:
-		return pythonruntime.ExecutionMode(m)
-	}
 }

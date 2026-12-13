@@ -5,76 +5,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
-
-func TestPythonFolderEnvExcludesRestrictedAndResolvesPaths(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	apiDir := filepath.Join(base, "api")
-	scratchDir := filepath.Join(base, "scratch")
-	outputDir := filepath.Join(base, "output")
-	testutil.FailErr(t, "mkdir api", os.MkdirAll(apiDir, 0o755))
-	testutil.FailErr(t, "mkdir scratch", os.MkdirAll(scratchDir, 0o755))
-	testutil.FailErr(t, "mkdir output", os.MkdirAll(outputDir, 0o755))
-
-	// Use the host control-plane config root (always classified restricted by
-	// confine) to verify exclusion from the python tool's environment.
-	restrictedDir, err := configdir.Root()
-	testutil.FailErr(t, "configdir.Root", err)
-	if !confine.PathObservationRestricted(restrictedDir) {
-		t.Fatalf("expected %q to be classified restricted", restrictedDir)
-	}
-
-	var tc tools.ToolContext
-	tc.Source.Roots = []projectroot.RootRef{
-		{ID: "r-api", Label: "api", Variable: "api", Path: apiDir, IsPrimary: true},
-		{ID: "r-vault", Label: "vault", Variable: "vault", Path: restrictedDir},
-		{ID: "r-outside", Label: "outside", Outside: true},
-	}
-	tc.Source.ActiveRootID = "r-api"
-	tc.Host.SessionScratchDir = scratchDir
-	tc.Host.SessionOutputDir = outputDir
-
-	env := buildPythonFolderEnv(tc)
-	if env["api"] != "/workspace/@api" {
-		t.Fatalf("env[api] = %q, want /workspace/@api", env["api"])
-	}
-	if env["scratch"] != "/workspace/@scratch" {
-		t.Fatalf("env[scratch] = %q, want /workspace/@scratch", env["scratch"])
-	}
-	if env["output"] != "/workspace/@output" {
-		t.Fatalf("env[output] = %q, want /workspace/@output", env["output"])
-	}
-	if _, leaked := env["vault"]; leaked {
-		t.Fatalf("restricted folder variable leaked into python env: %+v", env)
-	}
-	if _, leaked := env["outside"]; leaked {
-		t.Fatalf("outside namespace leaked into python env: %+v", env)
-	}
-
-	gotScript, err := resolvePythonGuestPath(tc, "$api/tools/check.py", true)
-	testutil.FailErr(t, "resolve script $api/tools/check.py", err)
-	if gotScript != "/workspace/@api/tools/check.py" {
-		t.Fatalf("script = %q, want /workspace/@api/tools/check.py", gotScript)
-	}
-
-	gotCwd, err := resolvePythonGuestPath(tc, "$api", false)
-	testutil.FailErr(t, "resolve cwd $api", err)
-	if gotCwd != "@api" {
-		t.Fatalf("cwd = %q, want @api", gotCwd)
-	}
-
-	if _, err := resolvePythonGuestPath(tc, "$nope", false); err == nil {
-		t.Fatal("expected unknown $nope cwd to fail")
-	}
-}
 
 func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing.T) {
 	t.Parallel()
@@ -133,7 +69,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	if apiHostDir == "" {
 		t.Fatal("expected r-api in python roots")
 	}
-	guestScript, err := resolvePythonGuestPath(workerTC, "$api/tools/check.py", true)
+	guestScript, err := resolvePythonScript(workerTC, "$api/tools/check.py")
 	testutil.FailErr(t, "resolve python guest script", err)
 	if guestScript != "/workspace/@api/tools/check.py" {
 		t.Fatalf("guestScript = %q, want /workspace/@api/tools/check.py", guestScript)
@@ -147,7 +83,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	}
 }
 
-func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
+func TestPythonGuestScriptAddresses(t *testing.T) {
 	t.Parallel()
 	var tc tools.ToolContext
 	base := t.TempDir()
@@ -163,15 +99,10 @@ func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
 		{"scratch", "scratch", tc.Host.SessionScratchDir},
 		{"output", "output", tc.Host.SessionOutputDir},
 	} {
-		for _, suffix := range []string{"", "/nested/file.py"} {
+		for _, suffix := range []string{"", "/nested/file.py", "/ a file.py "} {
 			want := "@" + folder.label + suffix
 			for _, input := range []string{"$" + folder.variable + suffix, want, folder.path + suffix} {
-				cwd, err := resolvePythonGuestPath(tc, input, false)
-				testutil.FailErr(t, "resolve cwd "+input, err)
-				if cwd != want {
-					t.Errorf("cwd(%q) = %q, want %q", input, cwd, want)
-				}
-				script, err := resolvePythonGuestPath(tc, input, true)
+				script, err := resolvePythonScript(tc, input)
 				testutil.FailErr(t, "resolve script "+input, err)
 				if script != "/workspace/"+want {
 					t.Errorf("script(%q) = %q, want /workspace/%s", input, script, want)
@@ -179,26 +110,33 @@ func TestPythonGuestScriptAndWorkingDirectoryAddresses(t *testing.T) {
 			}
 		}
 	}
+	for _, literal := range []string{" relative.py ", " $my_app/check.py", " @scratch/check.py "} {
+		if got, err := resolvePythonScript(tc, literal); err != nil || got != literal {
+			t.Errorf("literal script %q resolved to %q, %v", literal, got, err)
+		}
+	}
 	for _, input := range []string{"$missing/sub", "@unknown/sub"} {
-		for _, script := range []bool{false, true} {
-			if _, err := resolvePythonGuestPath(tc, input, script); err == nil {
-				t.Errorf("unknown address %q resolved (script=%v)", input, script)
-			}
+		if _, err := resolvePythonScript(tc, input); err == nil {
+			t.Errorf("unknown address %q resolved", input)
 		}
 	}
 }
 
-func TestPythonFolderVariableTakesPrecedenceOverSameNamedSecret(t *testing.T) {
+func TestPythonGuestEnvironmentUsesOnlyCommandExportsAndBindings(t *testing.T) {
+	t.Parallel()
 	var tc tools.ToolContext
-	tc.Source.Roots = []projectroot.RootRef{
-		{ID: "r-api", Label: "api", Variable: "api", Path: t.TempDir()},
-	}
-	ctx := toolexecution.WithSecretBindings(t.Context(), map[string]string{
-		"api": "fixture-secret-reference", "API_KEY": "fixture-unshared-reference",
-	})
-	env, err := guestEnvironment(ctx, nil, tc, buildPythonFolderEnv(tc))
-	testutil.FailErr(t, "build folder and secret environment", err)
-	if env["api"] != "/workspace/@api" || env["API_KEY"] != "fixture-unshared-reference" {
-		t.Fatalf("unexpected folder and secret bindings: %v", env)
+	tc.Source.Roots = []projectroot.RootRef{{ID: "r-api", Label: "api", Variable: "api", Path: t.TempDir()}}
+	tc.Host.SessionScratchDir = t.TempDir()
+	ctx := toolexecution.WithSecretBindings(t.Context(), map[string]string{"api": "fixture-secret-reference", "API_KEY": "fixture-unshared-reference"})
+	for _, exports := range []map[string]string{nil, {"api": "explicit value"}, {"api": tc.Source.Roots[0].Path}, {"api": ""}} {
+		env, err := guestEnvironment(ctx, nil, tc, exports)
+		testutil.FailErr(t, "build command guest environment", err)
+		want, ok := exports["api"]
+		if !ok {
+			want = "fixture-secret-reference"
+		}
+		if len(env) != 2 || env["api"] != want || env["API_KEY"] != "fixture-unshared-reference" {
+			t.Fatalf("unexpected folder and secret bindings: %v", env)
+		}
 	}
 }
