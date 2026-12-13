@@ -718,6 +718,18 @@ host_facts:
    type: bool
  - name: paintedwolf.python_guest
    type: bool
+ - name: paintedwolf.python_bundled_unavailable
+   type: bool
+ - name: paintedwolf.python_path_alternative_available
+   type: bool
+ - name: paintedwolf.python_external_alternative_available
+   type: bool
+ - name: paintedwolf.python_prior_effects_completed
+   type: bool
+ - name: paintedwolf.python_prior_effects_uncertain
+   type: bool
+ - name: paintedwolf.pending_held_operation_id
+   type: string
  - name: paintedwolf.python_invalid_prepared_url
    type: bool
  - name: paintedwolf.python_http_request

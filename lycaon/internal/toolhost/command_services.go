@@ -43,12 +43,6 @@ type CommandServices struct {
 	paths             *toolexecution.Boundary
 }
 
-// NewCommandServicesWithPython constructs a CommandServices bound to runner for
-// command-stage Python execution and preview job lifecycle management.
-func NewCommandServicesWithPython(runner *PortablePythonRunner) *CommandServices {
-	return &CommandServices{pythonRunner: runner}
-}
-
 // SetPortablePython attaches a live Portable Python service to command-stage Python execution.
 func (r *CommandServices) SetPortablePython(svc *portablepython.Service) {
 	if r == nil || r.pythonRunner == nil {

@@ -6,18 +6,60 @@ selector:
   tools:
     - command
     - verify
-requires_facts: [paintedwolf.rejection_code]
+requires_facts: [paintedwolf.command, paintedwolf.pending_held_operation_id, paintedwolf.python_bundled_unavailable, paintedwolf.python_external_alternative_available, paintedwolf.python_path_alternative_available, paintedwolf.python_prior_effects_completed, paintedwolf.python_prior_effects_uncertain, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "COMMAND_PLATFORM_UNAVAILABLE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:command_composition_redirect
 message: native command operation is unavailable
-what: This native command operation is unavailable on the current platform.
-cause: The platform adapter cannot provide the requested operation.
-why: ''
-fix: ''
-instead: ''
+what: '{% if paintedwolf.python_bundled_unavailable %}The bundled Python runtime is unavailable before executing {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}this Python stage{% endif %}.{% else %}This native command operation is unavailable on the current platform.{% endif %}'
+cause: '{% if paintedwolf.python_bundled_unavailable %}No bundled Python service is attached to this host.{% else %}The platform adapter cannot provide the requested operation.{% endif %}'
+why: '{% if paintedwolf.python_bundled_unavailable %}{% if paintedwolf.python_prior_effects_completed %}{% if paintedwolf.python_prior_effects_uncertain %}This refusal occurred before starting the Python stage; earlier completed effects remain in place and an earlier operation has an uncertain outcome.{% else %}This refusal occurred before starting the Python stage; earlier completed effects remain in place.{% endif %}{% else %}{% if paintedwolf.python_prior_effects_uncertain %}This refusal occurred before starting the Python stage; an earlier operation has an uncertain outcome.{% else %}This refusal occurred before starting the Python stage; no effects from this stage ran.{% endif %}{% endif %}{% endif %}'
+fix: '{% if paintedwolf.python_bundled_unavailable %}{% if paintedwolf.pending_held_operation_id %}Resolve the held operation before issuing another call; preserve completed work.{% else %}{% if paintedwolf.python_prior_effects_uncertain %}Inspect the uncertain earlier outcome before taking dependent actions; do not replay earlier stages.{% else %}{% if paintedwolf.python_prior_effects_completed %}{% if paintedwolf.python_path_alternative_available %}Do not replay earlier completed stages; run only the unexecuted Python stage with `python_runtime="path"`{% if paintedwolf.python_external_alternative_available %} or `external -- {% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}python3{% endif %}`{% endif %}.{% else %}Earlier completed stages remain in place; no external Python alternative is available for the unexecuted stage. Report the unavailable runtime or use permitted native tools.{% endif %}{% else %}{% if paintedwolf.python_path_alternative_available %}Run the unexecuted Python stage with `python_runtime="path"`{% if paintedwolf.python_external_alternative_available %} or `external -- {% if paintedwolf.command %}{{ paintedwolf.command }}{% else %}python3{% endif %}`{% endif %}.{% else %}No external Python alternative is available on this surface; report the unavailable runtime or use permitted native tools.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
+instead: '{% if paintedwolf.python_bundled_unavailable %}{% if paintedwolf.pending_held_operation_id %}Keep earlier completed steps in place and resolve the pending held operation.{% else %}{% if paintedwolf.python_prior_effects_uncertain %}Verify the uncertain state before continuing; do not replay earlier stages.{% else %}{% if paintedwolf.python_prior_effects_completed %}Preserve earlier completed effects and avoid replaying completed stages.{% else %}{% if paintedwolf.python_path_alternative_available %}Run only the unexecuted Python stage rather than replaying earlier work.{% else %}Do not retry bundled Python or attempt external execution on this surface.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}'
 x-paintedwolf-scenarios:
   - id: unavailable_path_operation
     vars:
       tool: command
+  - id: bundled_python_unavailable_external_allowed
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_path_alternative_available: true
+      python_external_alternative_available: true
+  - id: bundled_python_unavailable_external_denied
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_path_alternative_available: false
+      python_external_alternative_available: false
+  - id: bundled_python_unavailable_prior_effects_no_hold
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_prior_effects_completed: true
+      python_path_alternative_available: true
+      python_external_alternative_available: false
+  - id: bundled_python_unavailable_uncertain_only
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_prior_effects_uncertain: true
+  - id: bundled_python_unavailable_mixed_completed_and_uncertain
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_prior_effects_completed: true
+      python_prior_effects_uncertain: true
+  - id: bundled_python_unavailable_held_op
+    vars:
+      tool: command
+      command: python3
+      python_bundled_unavailable: true
+      python_prior_effects_completed: true
+      pending_held_operation_id: hold-1

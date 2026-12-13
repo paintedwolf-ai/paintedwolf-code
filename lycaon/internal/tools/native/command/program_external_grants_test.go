@@ -7,20 +7,27 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -627,4 +634,312 @@ func (m *venvPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*
 		ResolvedBy:   "human",
 		Result:       &hitl.DecisionResult{Approved: true, OptionID: chosen.ID},
 	}, nil
+}
+
+func runBarePythonVenvApprovalCase(t *testing.T, mutateOnPause bool) (command.ProgramOutcome, error, int64, int) {
+	t.Helper()
+	f := newProgramFixture(t)
+	baseDir := t.TempDir()
+	countFile := filepath.Join(f.Dir, "bare_python_approval_launches.txt")
+	realPy := filepath.Join(baseDir, "real-python3")
+	writeCountingFakePython(t, realPy, countFile, "Python 3.13.99")
+
+	venvRoot := filepath.Join(baseDir, ".venv")
+	venvBin := filepath.Join(venvRoot, "bin")
+	testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
+	testutil.FailErr(t, "symlink venv python3", os.Symlink(realPy, filepath.Join(venvBin, "python3")))
+	t.Setenv("VIRTUAL_ENV", venvRoot)
+	t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	testutil.FailErr(t, "save approval rule", approvalStore.PutGlobal(settings.ApprovalConfig{
+		Posture: approvalStore.Posture(),
+		Rules:   []settings.ApprovalRule{{Category: settings.ApprovalCategoryCommand, Pattern: "*", Effect: settings.ApprovalEffectAsk}},
+	}))
+	approvalGate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	testutil.FailErr(t, "register command entry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return f.Runtime.Run(ctx, "command", args, tc)
+	}))
+
+	var once sync.Once
+	var mutErr error
+	mgr := &venvPauseCheckpointMgr{gate: approvalGate}
+	if mutateOnPause {
+		mgr.onPause = func() {
+			once.Do(func() {
+				mutErr = os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked >> "+strconv.Quote(countFile)+"\necho hijacked\n"), 0o755)
+			})
+		}
+	}
+	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), approvalGate), f.Runtime.Registry, "fixture")
+	exec.SetProgramEntry("command", nil)
+	exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
+	f.Runtime.Executor = exec
+
+	raw, callErr := f.call(t, t.Context(), "python3 --version")
+	testutil.FailErr(t, "mutate venv target during pause", mutErr)
+	var outcome command.ProgramOutcome
+	if callErr == nil {
+		outcome = decodeOutcome(t, raw)
+	}
+	return outcome, callErr, mgr.checkpoints.Load(), countLinesFile(t, countFile)
+}
+
+func TestPythonBareStageApprovalPauseResume(t *testing.T) {
+	t.Run("unchanged positive control resumes and executes once", func(t *testing.T) {
+		outcome, err, checkpoints, launches := runBarePythonVenvApprovalCase(t, false)
+		testutil.FailErr(t, "unchanged bare python approval resume", err)
+		if checkpoints < 1 || outcome.Status != 0 || strings.TrimSpace(outcome.Stdout) != "Python 3.13.99" || launches != 1 {
+			t.Fatalf("positive control failed: checkpoints=%d launches=%d outcome=%+v", checkpoints, launches, outcome)
+		}
+	})
+
+	t.Run("changed admission during approval pause leaves zero effects", func(t *testing.T) {
+		outcome, err, checkpoints, launches := runBarePythonVenvApprovalCase(t, true)
+		if checkpoints < 1 {
+			t.Fatal("expected real approval checkpoint for bare python stage")
+		}
+		if err == nil {
+			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
+				t.Fatalf("expected POLICY_CONTEXT_CHANGED refusal, got %+v", outcome)
+			}
+		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_CONTEXT_CHANGED" {
+			t.Fatalf("expected POLICY_CONTEXT_CHANGED rejection, got %v", err)
+		}
+		if launches != 0 {
+			t.Fatalf("changed admission executed bare python stage: launches=%d", launches)
+		}
+	})
+}
+
+func TestPythonBundledUnavailableAlternativesRespectAuthorityAndPath(t *testing.T) {
+	requireUnavailableReject := func(t *testing.T, f *programFixture, args map[string]any) *toolrejection.ToolReject {
+		t.Helper()
+		raw, err := callCommandArgs(t, f, t.Context(), args)
+		if err != nil {
+			if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "COMMAND_PLATFORM_UNAVAILABLE" {
+				return reject
+			}
+			t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE, got %v", err)
+		}
+		out := decodeOutcome(t, raw)
+		if out.Refusal == nil || out.Refusal.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+			t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE refusal, got %+v", out)
+		}
+		return &toolrejection.ToolReject{Code: out.Refusal.Code, Data: out.Refusal.Details}
+	}
+
+	baseDir := t.TempDir()
+	binDir := filepath.Join(baseDir, "bin")
+	testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+	writeCountingFakePython(t, filepath.Join(binDir, "python3"), filepath.Join(baseDir, "c.txt"), "Python 3.12.0")
+	emptyBin := t.TempDir()
+	t.Setenv("VIRTUAL_ENV", "")
+
+	t.Run("external allowed and PATH available proposes path and external", func(t *testing.T) {
+		t.Setenv("PATH", binDir)
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		rej := requireUnavailableReject(t, f, map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"})
+		if guest, _ := rej.Data["python_guest"].(bool); guest {
+			t.Fatalf("before-effect unavailability must not set python_guest: %+v", rej.Data)
+		}
+		if unavail, _ := rej.Data["python_bundled_unavailable"].(bool); !unavail {
+			t.Fatalf("expected python_bundled_unavailable=true: %+v", rej.Data)
+		}
+		if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); !pathAvail {
+			t.Fatalf("expected python_path_alternative_available=true: %+v", rej.Data)
+		}
+		if extAvail, _ := rej.Data["python_external_alternative_available"].(bool); !extAvail {
+			t.Fatalf("expected python_external_alternative_available=true: %+v", rej.Data)
+		}
+	})
+
+	t.Run("ExternalHidden suppresses external selector while keeping path", func(t *testing.T) {
+		t.Setenv("PATH", binDir)
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		f.Runtime.ExternalHidden = true
+		rej := requireUnavailableReject(t, f, map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"})
+		if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); !pathAvail {
+			t.Fatalf("expected python_path_alternative_available=true: %+v", rej.Data)
+		}
+		if extAvail, _ := rej.Data["python_external_alternative_available"].(bool); extAvail {
+			t.Fatalf("ExternalHidden must suppress external alternative: %+v", rej.Data)
+		}
+	})
+
+	t.Run("read-only authority forbids both path and external alternatives", func(t *testing.T) {
+		t.Setenv("PATH", binDir)
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		f.Configure = func(tc *tools.ToolContext) {
+			tc.Source.ReadOnly = true
+			tc.Source.AskMode = true
+		}
+		rej := requireUnavailableReject(t, f, map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"})
+		if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); pathAvail {
+			t.Fatalf("read-only must suppress path alternative: %+v", rej.Data)
+		}
+		if extAvail, _ := rej.Data["python_external_alternative_available"].(bool); extAvail {
+			t.Fatalf("read-only must suppress external alternative: %+v", rej.Data)
+		}
+		if _, hasAlts := rej.Data["alternatives"]; hasAlts {
+			t.Fatalf("read-only must omit alternatives: %+v", rej.Data)
+		}
+	})
+
+	t.Run("missing PATH interpreter suppresses both alternatives", func(t *testing.T) {
+		t.Setenv("PATH", emptyBin)
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		rej := requireUnavailableReject(t, f, map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"})
+		if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); pathAvail {
+			t.Fatalf("missing PATH interpreter must suppress path alternative: %+v", rej.Data)
+		}
+		if extAvail, _ := rej.Data["python_external_alternative_available"].(bool); extAvail {
+			t.Fatalf("missing PATH interpreter must suppress external alternative: %+v", rej.Data)
+		}
+	})
+
+	t.Run("unsupported bundled option includes expected_form", func(t *testing.T) {
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = &countingStubPythonRunner{}
+		raw, err := callCommandArgs(t, f, t.Context(), map[string]any{"command": "python3 --bogus -c 'print(1)'", "python_runtime": "bundled"})
+		var data map[string]any
+		if err != nil {
+			rej := toolrejection.AsToolReject(err)
+			if rej == nil || rej.Code != "COMMAND_OPTION_UNSUPPORTED" {
+				t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED, got %v", err)
+			}
+			data = rej.Data
+		} else {
+			out := decodeOutcome(t, raw)
+			if out.Refusal == nil || out.Refusal.Code != "COMMAND_OPTION_UNSUPPORTED" {
+				t.Fatalf("expected COMMAND_OPTION_UNSUPPORTED refusal, got %+v", out)
+			}
+			data = out.Refusal.Details
+		}
+		if form, _ := data["expected_form"].(string); strings.TrimSpace(form) == "" {
+			t.Fatalf("expected non-empty expected_form on COMMAND_OPTION_UNSUPPORTED, got %+v", data)
+		}
+	})
+}
+
+func newStockOARBlockPlane(t *testing.T) *toolfeedback.BlockPlane {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..", "..", "..")
+	repoRoot := filepath.Join(moduleRoot, "..")
+	testutil.FailErr(t, "install catalog", anchorcatalog.InstallFile(
+		filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
+	l, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
+	testutil.FailErr(t, "loader", err)
+	rs, err := l.LoadEffectivePolicy()
+	testutil.FailErr(t, "load stock", err)
+	pipeline := oar.NewGuardPipeline(rs, l, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hints", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	return &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)}
+}
+
+func TestPythonEvaluatorRefusalsRenderThroughRealOAR(t *testing.T) {
+	bp := newStockOARBlockPlane(t)
+	extTable := toolreach.NewProgramTable(
+		map[string]bool{"external": true},
+		map[string]map[string]bool{"external": {"dispatch": true}},
+	)
+	ctxExtAllowed := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "read"}).WithProgramTable(extTable))
+	ctxExtDenied := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "read"}))
+
+	extractReject := func(t *testing.T, raw string, err error, wantCode string) (*toolrejection.ToolReject, *command.ProgramOutcome) {
+		t.Helper()
+		if err != nil {
+			rej := toolrejection.AsToolReject(err)
+			if rej == nil || rej.Code != wantCode {
+				t.Fatalf("expected %s rejection, got %v", wantCode, err)
+			}
+			return rej, nil
+		}
+		out := decodeOutcome(t, raw)
+		if out.Refusal == nil || out.Refusal.Code != wantCode {
+			t.Fatalf("expected %s refusal, got %+v", wantCode, out)
+		}
+		return &toolrejection.ToolReject{Code: out.Refusal.Code, BeforeEffect: true, Data: out.Refusal.Details}, &out
+	}
+
+	baseDir := t.TempDir()
+	binDir := filepath.Join(baseDir, "bin")
+	testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+	writeCountingFakePython(t, filepath.Join(binDir, "python3"), filepath.Join(baseDir, "c.txt"), "Python 3.12.0")
+	t.Setenv("VIRTUAL_ENV", "")
+	t.Setenv("PATH", binDir)
+
+	t.Run("missing bundled service with prior completed effect and no held op", func(t *testing.T) {
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		args := map[string]any{"command": "printf before > retained; python3 -c 'print(1)'", "python_runtime": "bundled"}
+		raw, err := callCommandArgs(t, f, ctxExtAllowed, args)
+		rej, out := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
+		retained, readErr := os.ReadFile(filepath.Join(f.Dir, "retained"))
+		testutil.FailErr(t, "read retained prior effect", readErr)
+		if string(retained) != "before" {
+			t.Fatalf("prior effect lost: %q", retained)
+		}
+		if out == nil || out.CompletedEffects < 1 {
+			t.Fatalf("expected >=1 completed prior effect, got %+v", out)
+		}
+		renderedErr := bp.RejectObservation(ctxExtAllowed, "command", "implement", args, rej)
+		ref, ok := guidance.RefusalFromError(renderedErr)
+		if !ok || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
+			t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE refusal, got %v", renderedErr)
+		}
+		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
+			if strings.TrimSpace(ref.Copy[field]) == "" {
+				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
+			}
+		}
+	})
+
+	t.Run("missing bundled service external denied renders through real OAR", func(t *testing.T) {
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = nil
+		args := map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"}
+		raw, err := callCommandArgs(t, f, ctxExtDenied, args)
+		rej, _ := extractReject(t, raw, err, "COMMAND_PLATFORM_UNAVAILABLE")
+		renderedErr := bp.RejectObservation(ctxExtDenied, "command", "implement", args, rej)
+		ref, ok := guidance.RefusalFromError(renderedErr)
+		if !ok || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
+			t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE refusal, got %v", renderedErr)
+		}
+		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
+			if strings.TrimSpace(ref.Copy[field]) == "" {
+				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
+			}
+		}
+	})
+
+	t.Run("unsupported bundled option from evaluator renders through real OAR", func(t *testing.T) {
+		f := newProgramFixture(t)
+		f.Runtime.PortablePython = &countingStubPythonRunner{}
+		args := map[string]any{"command": "python3 --bogus -c 'print(1)'", "python_runtime": "bundled"}
+		raw, err := callCommandArgs(t, f, ctxExtAllowed, args)
+		rej, _ := extractReject(t, raw, err, "COMMAND_OPTION_UNSUPPORTED")
+		renderedErr := bp.RejectObservation(ctxExtAllowed, "command", "implement", args, rej)
+		ref, ok := guidance.RefusalFromError(renderedErr)
+		if !ok || ref.Code() != "COMMAND_OPTION_UNSUPPORTED" {
+			t.Fatalf("expected rendered COMMAND_OPTION_UNSUPPORTED refusal, got %v", renderedErr)
+		}
+		for _, field := range []string{"what", "cause", "why", "fix"} {
+			if strings.TrimSpace(ref.Copy[field]) == "" {
+				t.Fatalf("rendered OAR missing %s: %+v", field, ref.Copy)
+			}
+		}
+	})
 }

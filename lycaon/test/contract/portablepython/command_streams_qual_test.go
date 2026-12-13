@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/extpacks/extpackstest"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -587,7 +588,12 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 	boundary := newCommandStreamsBoundary(t)
 	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
-	cmdServices := toolhost.NewCommandServicesWithPython(runner)
+	hostRT, err := toolhost.NewRuntime(toolhost.Config{
+		Catalog:        extpackstest.StockCatalog(t),
+		PortablePython: svc,
+	})
+	testutil.FailErr(t, "build production toolhost runtime", err)
+	cmdServices := hostRT.Commands
 	t.Setenv("VIRTUAL_ENV", "")
 
 	callBundled := func(t *testing.T, fix *programtest.Fixture, cmd string) command.ProgramOutcome {
