@@ -78,19 +78,195 @@ export function discoverGeneratedUnionTypes(
   return { unions, byName, bySignature };
 }
 
-export function matchVocabType(
-  registry: VocabUnionRegistry,
-  type: ts.Type,
+export function matchVocabExpression(
+  analysis: VocabProgramAnalysis,
+  expr: ts.Expression,
 ): VocabUnion | undefined {
-  const nonNullable = type.getNonNullableType();
-  const aliasName = nonNullable.aliasSymbol?.getName();
-  if (aliasName) {
-    const direct = registry.byName.get(aliasName);
+  const { checker, registry, root } = analysis;
+  const unwrapped = unwrapExpr(expr);
+  const sym = checker.getSymbolAtLocation(unwrapped);
+
+  // Prefer the un-narrowed declared type of the symbol so control-flow
+  // narrowing (e.g. after `if (k === "a")`) preserves original union identity.
+  if (sym) {
+    const declaredType = checker.getTypeOfSymbolAtLocation(sym, unwrapped);
+    const direct = matchFromAliasOrOrigin(checker, registry, root, declaredType, sym, unwrapped, 0);
     if (direct) return direct;
   }
+
+  const flowType = checker.getTypeAtLocation(unwrapped);
+  return matchFromAliasOrOrigin(checker, registry, root, flowType, sym, unwrapped, 0);
+}
+
+function matchFromAliasOrOrigin(
+  checker: ts.TypeChecker,
+  registry: VocabUnionRegistry,
+  root: string,
+  type: ts.Type,
+  sym: ts.Symbol | undefined,
+  expr: ts.Expression,
+  depth: number,
+): VocabUnion | undefined {
+  if (depth > 4) return undefined;
+  const nonNullable = type.getNonNullableType();
+  const aliasSym = nonNullable.aliasSymbol;
+  if (aliasSym) {
+    const aliasName = aliasSym.getName();
+    if (symbolDeclaredInGenerated(root, aliasSym)) {
+      return registry.byName.get(aliasName);
+    }
+    // A local type alias (e.g. `type SortDirection = "asc" | "desc"`) is only
+    // a generated union if its RHS references a generated union type.
+    const namedFromAlias = namedGeneratedUnionInSymbol(checker, registry, root, aliasSym);
+    if (namedFromAlias) return namedFromAlias;
+    return undefined;
+  }
+
   const members = extractClosedStringUnion(nonNullable);
   if (!members || members.length < 2) return undefined;
-  return registry.bySignature.get(signatureOf(members));
+
+  if (sym) {
+    const explicit = namedGeneratedUnionInSymbol(checker, registry, root, sym);
+    if (explicit) return explicit;
+    if (symbolDeclaredInGenerated(root, sym)) {
+      return registry.bySignature.get(signatureOf(members));
+    }
+    if (symbolInitializedFromGenerated(checker, registry, root, sym, depth)) {
+      return registry.bySignature.get(signatureOf(members));
+    }
+  }
+
+  if (ts.isCallExpression(expr)) {
+    const sig = checker.getResolvedSignature(expr);
+    const decl = sig?.getDeclaration();
+    if (decl && (ts.isFunctionLike(decl) || ts.isCallSignatureDeclaration(decl)) && decl.type) {
+      const explicit = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type);
+      if (explicit) return explicit;
+    }
+    if (decl && isGeneratedDefinitionFile(toRelPath(root, decl.getSourceFile().fileName))) {
+      return registry.bySignature.get(signatureOf(members));
+    }
+  }
+
+  return undefined;
+}
+
+function symbolInitializedFromGenerated(
+  checker: ts.TypeChecker,
+  registry: VocabUnionRegistry,
+  root: string,
+  sym: ts.Symbol,
+  depth: number,
+): boolean {
+  for (const decl of sym.getDeclarations() ?? []) {
+    if (ts.isVariableDeclaration(decl) && decl.initializer) {
+      const init = unwrapExpr(decl.initializer);
+      const initSym = checker.getSymbolAtLocation(init);
+      const initType = initSym
+        ? checker.getTypeOfSymbolAtLocation(initSym, init)
+        : checker.getTypeAtLocation(init);
+      if (matchFromAliasOrOrigin(checker, registry, root, initType, initSym, init, depth + 1)) {
+        return true;
+      }
+    }
+    if (ts.isBindingElement(decl) && decl.parent && ts.isObjectBindingPattern(decl.parent)) {
+      const parentDecl = decl.parent.parent;
+      if (ts.isVariableDeclaration(parentDecl) && parentDecl.initializer) {
+        const parentType = checker.getTypeAtLocation(parentDecl.initializer).getNonNullableType();
+        const propName = decl.propertyName && ts.isIdentifier(decl.propertyName)
+          ? decl.propertyName.text
+          : ts.isIdentifier(decl.name)
+            ? decl.name.text
+            : undefined;
+        if (propName) {
+          const propSym = parentType.getProperty(propName);
+          if (propSym && symbolDeclaredInGenerated(root, propSym)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function namedGeneratedUnionInSymbol(
+  checker: ts.TypeChecker,
+  registry: VocabUnionRegistry,
+  root: string,
+  sym: ts.Symbol,
+): VocabUnion | undefined {
+  for (const decl of sym.getDeclarations() ?? []) {
+    if (
+      (ts.isPropertySignature(decl) ||
+        ts.isPropertyDeclaration(decl) ||
+        ts.isParameter(decl) ||
+        ts.isVariableDeclaration(decl) ||
+        ts.isTypeAliasDeclaration(decl)) &&
+      decl.type
+    ) {
+      const found = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function namedGeneratedUnionInTypeNode(
+  checker: ts.TypeChecker,
+  registry: VocabUnionRegistry,
+  root: string,
+  node: ts.TypeNode,
+): VocabUnion | undefined {
+  if (ts.isParenthesizedTypeNode(node)) {
+    return namedGeneratedUnionInTypeNode(checker, registry, root, node.type);
+  }
+  if (ts.isUnionTypeNode(node)) {
+    for (const part of node.types) {
+      if (
+        part.kind === ts.SyntaxKind.UndefinedKeyword ||
+        (ts.isLiteralTypeNode(part) && part.literal.kind === ts.SyntaxKind.NullKeyword)
+      ) {
+        continue;
+      }
+      const found = namedGeneratedUnionInTypeNode(checker, registry, root, part);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (ts.isTypeReferenceNode(node)) {
+    const refSym = checker.getSymbolAtLocation(node.typeName);
+    if (refSym) {
+      const resolved = refSym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(refSym) : refSym;
+      if (symbolDeclaredInGenerated(root, resolved)) {
+        const direct = registry.byName.get(resolved.getName());
+        if (direct) return direct;
+      }
+    }
+    if (node.typeArguments && node.typeArguments.length === 1) {
+      const arg = node.typeArguments[0];
+      if (arg) return namedGeneratedUnionInTypeNode(checker, registry, root, arg);
+    }
+  }
+  if (ts.isIndexedAccessTypeNode(node)) {
+    const t = checker.getTypeFromTypeNode(node).getNonNullableType();
+    const members = extractClosedStringUnion(t);
+    if (members && members.length >= 2) {
+      const objType = checker.getTypeFromTypeNode(node.objectType).getNonNullableType();
+      const objSym = objType.aliasSymbol ?? objType.getSymbol();
+      if (objSym && symbolDeclaredInGenerated(root, objSym)) {
+        return registry.bySignature.get(signatureOf(members));
+      }
+    }
+  }
+  return undefined;
+}
+
+function symbolDeclaredInGenerated(root: string, sym: ts.Symbol): boolean {
+  for (const decl of sym.getDeclarations() ?? []) {
+    if (isGeneratedDefinitionFile(toRelPath(root, decl.getSourceFile().fileName))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function resolvedMemberValue(
@@ -108,10 +284,7 @@ export function resolvedMemberValue(
 }
 
 export function nonEmptyStringLiteral(expr: ts.Expression): string | undefined {
-  let current = expr;
-  while (ts.isParenthesizedExpression(current)) {
-    current = current.expression;
-  }
+  const current = unwrapExpr(expr);
   if (
     (ts.isStringLiteral(current) || ts.isNoSubstitutionTemplateLiteral(current)) &&
     current.text !== ""
@@ -134,6 +307,14 @@ export function toRelPath(root: string, absPath: string): string {
 
 export function signatureOf(sortedMembers: readonly string[]): string {
   return JSON.stringify(sortedMembers);
+}
+
+function unwrapExpr(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current) || ts.isNonNullExpression(current)) {
+    current = current.expression;
+  }
+  return current;
 }
 
 function isGeneratedDefinitionFile(rel: string): boolean {

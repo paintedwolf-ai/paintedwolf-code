@@ -1,14 +1,12 @@
 import * as ts from "typescript";
 import {
   isScannedProductionFile,
-  matchVocabType,
+  matchVocabExpression,
   nonEmptyStringLiteral,
   resolvedMemberValue,
-  signatureOf,
   toRelPath,
   type VocabProgramAnalysis,
   type VocabUnion,
-  type VocabUnionRegistry,
 } from "./vocab-type-discovery.ts";
 
 export type VocabViolation = {
@@ -27,7 +25,7 @@ export function findVocabLiteralViolations(
   for (const sf of analysis.program.getSourceFiles()) {
     const rel = toRelPath(analysis.root, sf.fileName);
     if (!isScannedProductionFile(rel)) continue;
-    scanFileLiterals(sf, rel, analysis.checker, analysis.registry, violations);
+    scanFileLiterals(sf, rel, analysis, violations);
   }
   return sortViolations(violations);
 }
@@ -39,7 +37,7 @@ export function findVocabExhaustivenessViolations(
   for (const sf of analysis.program.getSourceFiles()) {
     const rel = toRelPath(analysis.root, sf.fileName);
     if (!isScannedProductionFile(rel)) continue;
-    scanFileExhaustiveness(sf, rel, analysis.checker, analysis.registry, violations);
+    scanFileExhaustiveness(sf, rel, analysis, violations);
   }
   return sortViolations(violations);
 }
@@ -47,15 +45,14 @@ export function findVocabExhaustivenessViolations(
 function scanFileLiterals(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   out: VocabViolation[],
 ): void {
   const visit = (node: ts.Node): void => {
     if (ts.isBinaryExpression(node) && isEqualityOperator(node.operatorToken.kind)) {
-      checkBinaryLiteral(sf, rel, checker, registry, node, out);
+      checkBinaryLiteral(sf, rel, analysis, node, out);
     } else if (ts.isSwitchStatement(node)) {
-      checkSwitchLiteral(sf, rel, checker, registry, node, out);
+      checkSwitchLiteral(sf, rel, analysis, node, out);
     }
     ts.forEachChild(node, visit);
   };
@@ -65,15 +62,14 @@ function scanFileLiterals(
 function checkBinaryLiteral(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   expr: ts.BinaryExpression,
   out: VocabViolation[],
 ): void {
   const leftLit = nonEmptyStringLiteral(expr.left);
   const rightLit = nonEmptyStringLiteral(expr.right);
   if (leftLit !== undefined && rightLit === undefined) {
-    const vocab = matchVocabType(registry, checker.getTypeAtLocation(expr.right));
+    const vocab = matchVocabExpression(analysis, expr.right);
     if (vocab) {
       out.push({
         rule: "vocab-values-use-declared-constants",
@@ -83,7 +79,7 @@ function checkBinaryLiteral(
       });
     }
   } else if (rightLit !== undefined && leftLit === undefined) {
-    const vocab = matchVocabType(registry, checker.getTypeAtLocation(expr.left));
+    const vocab = matchVocabExpression(analysis, expr.left);
     if (vocab) {
       out.push({
         rule: "vocab-values-use-declared-constants",
@@ -98,12 +94,11 @@ function checkBinaryLiteral(
 function checkSwitchLiteral(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   stmt: ts.SwitchStatement,
   out: VocabViolation[],
 ): void {
-  const vocab = matchVocabType(registry, checker.getTypeAtLocation(stmt.expression));
+  const vocab = matchVocabExpression(analysis, stmt.expression);
   if (!vocab) return;
   for (const clause of stmt.caseBlock.clauses) {
     if (!ts.isCaseClause(clause)) continue;
@@ -122,19 +117,18 @@ function checkSwitchLiteral(
 function scanFileExhaustiveness(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   out: VocabViolation[],
 ): void {
   const visit = (node: ts.Node): void => {
     if (ts.isSwitchStatement(node)) {
-      checkSwitchExhaustiveness(sf, rel, checker, registry, node, out);
+      checkSwitchExhaustiveness(sf, rel, analysis, node, out);
     } else if (
       ts.isBinaryExpression(node) &&
       (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
         node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
     ) {
-      checkFallbackDefault(sf, rel, checker, registry, node, out);
+      checkFallbackDefault(sf, rel, analysis, node, out);
     }
     ts.forEachChild(node, visit);
   };
@@ -144,12 +138,11 @@ function scanFileExhaustiveness(
 function checkSwitchExhaustiveness(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   stmt: ts.SwitchStatement,
   out: VocabViolation[],
 ): void {
-  const vocab = matchVocabType(registry, checker.getTypeAtLocation(stmt.expression));
+  const vocab = matchVocabExpression(analysis, stmt.expression);
   if (!vocab) return;
 
   const covered = new Set<string>();
@@ -159,12 +152,12 @@ function checkSwitchExhaustiveness(
       defaultClause = clause;
       continue;
     }
-    const val = resolvedMemberValue(checker, clause.expression, vocab);
+    const val = resolvedMemberValue(analysis.checker, clause.expression, vocab);
     if (val !== undefined) covered.add(val);
   }
 
   if (defaultClause) {
-    const defaulted = defaultReturnsOrAssignsMember(checker, defaultClause, vocab);
+    const defaulted = defaultReturnsOrAssignsMember(analysis, defaultClause, vocab);
     if (defaulted) {
       out.push({
         rule: "vocab-switches-and-defaults-are-exhaustive",
@@ -201,14 +194,13 @@ function checkSwitchExhaustiveness(
 function checkFallbackDefault(
   sf: ts.SourceFile,
   rel: string,
-  checker: ts.TypeChecker,
-  registry: VocabUnionRegistry,
+  analysis: VocabProgramAnalysis,
   expr: ts.BinaryExpression,
   out: VocabViolation[],
 ): void {
-  const vocab = matchVocabType(registry, checker.getTypeAtLocation(expr.left));
+  const vocab = matchVocabExpression(analysis, expr.left);
   if (!vocab) return;
-  const member = resolvedMemberValue(checker, expr.right, vocab);
+  const member = resolvedMemberValue(analysis.checker, expr.right, vocab);
   if (member === undefined) return;
   const op = expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? "??" : "||";
   out.push({
@@ -220,20 +212,15 @@ function checkFallbackDefault(
 }
 
 function defaultReturnsOrAssignsMember(
-  checker: ts.TypeChecker,
+  analysis: VocabProgramAnalysis,
   clause: ts.DefaultClause,
   vocab: VocabUnion,
 ): { member: string; node: ts.Node } | undefined {
   let found: { member: string; node: ts.Node } | undefined;
-  const singleRegistry: VocabUnionRegistry = {
-    unions: [vocab],
-    byName: new Map([[vocab.name, vocab]]),
-    bySignature: new Map([[signatureOf(vocab.sortedMembers), vocab]]),
-  };
   const visit = (node: ts.Node): void => {
     if (found || ts.isFunctionLike(node)) return;
     if (ts.isReturnStatement(node) && node.expression) {
-      const member = resolvedMemberValue(checker, node.expression, vocab);
+      const member = resolvedMemberValue(analysis.checker, node.expression, vocab);
       if (member !== undefined) {
         found = { member, node: node.expression };
         return;
@@ -242,9 +229,9 @@ function defaultReturnsOrAssignsMember(
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      matchVocabType(singleRegistry, checker.getTypeAtLocation(node.left))
+      matchVocabExpression(analysis, node.left)?.name === vocab.name
     ) {
-      const member = resolvedMemberValue(checker, node.right, vocab);
+      const member = resolvedMemberValue(analysis.checker, node.right, vocab);
       if (member !== undefined) {
         found = { member, node: node.right };
         return;

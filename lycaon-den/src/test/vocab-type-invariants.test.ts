@@ -242,6 +242,35 @@ export function withAssertNever(status: WorkerStatus): string {
       expect(findVocabExhaustivenessViolations(analysis)).toEqual([]);
     });
 
+    it("ignores local non-generated union aliases and preserves identity across narrowing", () => {
+      const root = createFixture({
+        "consumer/identity.ts": `
+import type { WorkerStatus } from "../api/types.ts";
+
+type LocalDirection = "pending" | "running" | "complete";
+
+export function localAliasIsNotGenerated(dir: LocalDirection): boolean {
+  return dir === "pending";
+}
+
+export function narrowedGeneratedPreservesIdentity(status: WorkerStatus): number {
+  if (status === "pending") return 1;
+  if (status === "running") return 2;
+  if (status === "complete") return 3;
+  return 0;
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      const violations = findVocabLiteralViolations(analysis);
+      expect(violations).toHaveLength(3);
+      expect(violations.map((v) => v.message)).toEqual([
+        'string literal "pending" compared with generated union WorkerStatus',
+        'string literal "running" compared with generated union WorkerStatus',
+        'string literal "complete" compared with generated union WorkerStatus',
+      ]);
+    });
+
     it("discovers real generated OpenAPI unions from Den api/types.ts", () => {
       const srcRoot = denSrcRoot();
       const analysis = createVocabProgramAnalysis(srcRoot);
