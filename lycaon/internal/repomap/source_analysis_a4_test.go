@@ -626,7 +626,8 @@ func TestA4SchemeCallPrecisionAndRecursion(t *testing.T) {
 		}
 	}
 
-	// Verify callable attribution for Scheme: comment-only -> none, body change -> body_changed, param change -> signature_changed.
+	// Verify callable attribution for Scheme: comment-only -> none,
+	// body change -> body_changed, param change -> signature_changed.
 	commentOnly := strings.Replace(src, "  (helper a)", "  ; comment\n  (helper a)", 1)
 	bodyEdited := strings.Replace(src, "  (helper a)", "  (helper 99)", 1)
 	sigEdited := strings.Replace(src, "(define (run a)", "(define (run a b)", 1)
