@@ -28,15 +28,17 @@ type CompactionView struct {
 
 // HistorySnapshot captures one read-transaction snapshot of the session's
 // transcript sequence clock, active compaction view, its covered-watermark
-// validity at that sequence, and the canonical transcript rows.
+// validity at that sequence, and the bounded canonical tail rows.
 type HistorySnapshot struct {
 	TranscriptSeq int64
 	View          *CompactionView
 	ViewCurrent   bool
 	Canonical     []api.Message
+	Truncated     bool
+	BoundaryRow   *api.Message
 }
 
-// HistorySnapshotReader reads one consistent history snapshot for a session.
+// HistorySnapshotReader reads one consistent bounded history snapshot for a session.
 type HistorySnapshotReader interface {
-	ReadHistorySnapshot(ctx context.Context, sessionID string) (HistorySnapshot, error)
+	ReadHistorySnapshot(ctx context.Context, sessionID string, maxRows int) (HistorySnapshot, error)
 }

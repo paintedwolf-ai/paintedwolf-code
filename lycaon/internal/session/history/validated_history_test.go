@@ -46,7 +46,7 @@ func readStoreSnapshot(t *testing.T, st *store.Repositories, sessionID string) s
 	if !ok {
 		t.Fatal("real SQL compaction store must implement store.HistorySnapshotReader")
 	}
-	snap, err := reader.ReadHistorySnapshot(t.Context(), sessionID)
+	snap, err := reader.ReadHistorySnapshot(t.Context(), sessionID, messageview.MaxCompactionRows)
 	testutil.FailErr(t, "read history snapshot", err)
 	return snap
 }
@@ -421,7 +421,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 		if err := providerwire.ValidateBreakLedger(obsTampered); err == nil {
 			t.Fatal("ValidateBreakLedger must fail on simultaneous unauthorized mutation in gap ordinal 5")
 		}
-		if len(obsTampered.UnattributedEdits) == 0 {
+		if obsTampered.UnattributedEdits == 0 {
 			t.Fatal("expected unattributed edit recorded for gap ordinal 5")
 		}
 	})
@@ -658,4 +658,244 @@ func assertCoherentProjection(rows []api.Message) error {
 		return errors.New("projection dropped latest user intent u2")
 	}
 	return nil
+}
+
+func TestReadHistorySnapshotIsBoundedForLongSessions(t *testing.T) {
+	ctx := t.Context()
+	st := storetest.New(t, testdbseed.DefaultProjectID)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	seed := make([]api.Message, 350)
+	for i := range seed {
+		role := api.MessageRoleUser
+		if i%2 == 1 {
+			role = api.MessageRoleAssistant
+		}
+		seed[i] = api.Message{
+			ID:      fmt.Sprintf("long-%d", i+1),
+			Role:    role,
+			Content: fmt.Sprintf("message body %d", i+1),
+		}
+	}
+	all := appendAndReload(t, st, sess.ID, seed...)
+	covered := all[49] // ord 50
+	testutil.FailErr(t, "put view covering 1..50", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: covered.Ord,
+		CoveredThroughID:  covered.ID,
+		SourceSeq:         all[len(all)-1].Seq,
+		Messages:          []api.Message{{ID: "sum-50", Role: api.MessageRoleAssistant, Content: "summary 1..50", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "summary 1..50"}}}},
+	}))
+
+	reader, ok := st.Compaction.(store.HistorySnapshotReader)
+	if !ok {
+		t.Fatal("SQL compaction store must implement store.HistorySnapshotReader")
+	}
+	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, 64)
+	testutil.FailErr(t, "read bounded snapshot", err)
+	if len(snap.Canonical) != 64 || !snap.Truncated {
+		t.Fatalf("expected 64 bounded tail rows with Truncated=true, got len=%d truncated=%v", len(snap.Canonical), snap.Truncated)
+	}
+	if snap.Canonical[0].Ord != 287 || snap.Canonical[len(snap.Canonical)-1].Ord != 350 {
+		t.Fatalf("expected tail ordinals [287..350], got [%d..%d]", snap.Canonical[0].Ord, snap.Canonical[len(snap.Canonical)-1].Ord)
+	}
+	if !snap.ViewCurrent || snap.BoundaryRow == nil || snap.BoundaryRow.Ord != covered.Ord || snap.BoundaryRow.ID != covered.ID {
+		t.Fatalf("expected valid view with covered boundary row ord=%d, got current=%v boundary=%+v", covered.Ord, snap.ViewCurrent, snap.BoundaryRow)
+	}
+
+	t0 := time.Date(2026, 12, 13, 10, 30, 0, 0, time.UTC)
+	prior, err := SnapshotFromHistorySnapshot(snap, "recall=true", t0)
+	testutil.FailErr(t, "build bounded prior snapshot", err)
+	if len(prior.RetainedDigests) != 64 {
+		t.Fatalf("expected bounded digest count 64 (not full 350), got %d", len(prior.RetainedDigests))
+	}
+	if prior.BoundaryOrd != covered.Ord || prior.BoundaryID != covered.ID {
+		t.Fatalf("expected prior covered boundary (%d,%s), got (%d,%s)", covered.Ord, covered.ID, prior.BoundaryOrd, prior.BoundaryID)
+	}
+
+	// Pure append ord 351 -> bounded snapshot of 65 validates pure append with ONLY ord 351.
+	testutil.FailErr(t, "append ord 351", st.Transcript.AppendMessages(ctx, sess.ID, api.Message{ID: "long-351", Role: api.MessageRoleUser, Content: "new tail row"}))
+	snapAfter, err := reader.ReadHistorySnapshot(ctx, sess.ID, 65)
+	testutil.FailErr(t, "read bounded snapshot after append", err)
+	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, snapAfter, "recall=true", t0.Add(time.Minute), 5*time.Minute)
+	testutil.FailErr(t, "validate bounded pure append", err)
+	if dec.State != HistoryContinuityPureAppend || dec.ReprojectCanonical || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != "long-351" {
+		t.Fatalf("expected PureAppend with only long-351, got %+v", dec)
+	}
+}
+
+type failingRenderTranscript struct {
+	store.TranscriptRepository
+	err error
+}
+
+func (f failingRenderTranscript) ReadSourceTurn(context.Context, string, int) (messageview.SourceTurn, error) {
+	return messageview.SourceTurn{}, f.err
+}
+
+func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow = 65536
+	cfg.HardCeilingTokens = 32768
+	cfg.TargetTokens = 24000
+
+	t.Run("older interleaved snapshot never regresses prior or queues stale receipts", func(t *testing.T) {
+		svc, st := newCompactionManager(t, cfg)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "i1", Role: api.MessageRoleUser, Content: "u1"},
+			api.Message{ID: "i2", Role: api.MessageRoleAssistant, Content: "a1"},
+		)
+		snapOld := readStoreSnapshot(t, st, sess.ID)
+
+		// Advance store to a newer revision and commit through Service.Project.
+		appendAndReload(t, st, sess.ID,
+			api.Message{ID: "i3", Role: api.MessageRoleUser, Content: "u2"},
+			api.Message{ID: "i4", Role: api.MessageRoleAssistant, Content: "a2"},
+		)
+		snapMid := readStoreSnapshot(t, st, sess.ID)
+		// Evaluate mid before newer commits (simulating an in-flight concurrent reader).
+		authority := svc.renderingAuthorityKey(ctx, sess, cfg)
+		evalMidInFlight, err := svc.continuity.evaluate(sess.ID, snapMid, authority, time.Now().UTC())
+		testutil.FailErr(t, "evaluate mid snapshot", err)
+
+		appendAndReload(t, st, sess.ID, api.Message{ID: "i5", Role: api.MessageRoleUser, Content: "u3"})
+		_, err = svc.Project(ctx, sess)
+		testutil.FailErr(t, "project newest revision", err)
+		priorNewest, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok || priorNewest.TranscriptSeq <= snapMid.TranscriptSeq {
+			t.Fatalf("expected committed newest prior > %d, got ok=%v prior=%+v", snapMid.TranscriptSeq, ok, priorNewest)
+		}
+
+		// Interleaved reader 1: evaluates an older snapshot after newest committed.
+		evalOld, err := svc.continuity.evaluate(sess.ID, snapOld, authority, time.Now().UTC())
+		testutil.FailErr(t, "evaluate older snapshot", err)
+		if !evalOld.regressed {
+			t.Fatalf("expected older snapshot to be flagged regressed, got %+v", evalOld)
+		}
+		if svc.continuity.commit(sess.ID, evalOld) {
+			t.Fatal("commit must reject regressed snapshot")
+		}
+
+		// Interleaved reader 2: evaluated mid BEFORE newest committed, tries to commit AFTER.
+		if svc.continuity.commit(sess.ID, evalMidInFlight) {
+			t.Fatal("commit must reject stale in-flight snapshot after newer revision committed")
+		}
+
+		priorAfter, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
+			t.Fatalf("stored prior regressed from %d to %+v", priorNewest.TranscriptSeq, priorAfter)
+		}
+		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
+			t.Fatalf("interleaved older snapshots must not queue stale receipts, got %+v", leaked)
+		}
+	})
+
+	t.Run("failed render does not advance prior or leak receipts onto unrelated later edits", func(t *testing.T) {
+		svc, st := newCompactionManager(t, cfg)
+		sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "create session", err)
+
+		// Seed assistant-only tail with CurrentTurn=1 so loadViewHistoryFromSnapshot invokes ReadSourceTurn.
+		rows := appendAndReload(t, st, sess.ID,
+			api.Message{ID: "f1", Role: api.MessageRoleUser, Content: "turn 1 intent"},
+			api.Message{ID: "f2", Role: api.MessageRoleAssistant, Content: "covered reply"},
+			api.Message{ID: "f3", Role: api.MessageRoleAssistant, Content: "retained reply 1"},
+			api.Message{ID: "f4", Role: api.MessageRoleAssistant, Content: "retained reply 2"},
+		)
+		testutil.FailErr(t, "put view covering 1..2", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+			Generation:        1,
+			CoveredThroughOrd: rows[1].Ord,
+			CoveredThroughID:  rows[1].ID,
+			SourceSeq:         rows[len(rows)-1].Seq,
+			Messages:          []api.Message{{ID: "sum-f", Role: api.MessageRoleAssistant, Content: "summary 1..2", ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: "summary 1..2"}}}},
+		}))
+		sess, err = st.Sessions.Get(ctx, sess.ID)
+		testutil.FailErr(t, "reload session", err)
+
+		// Establish clean turn 1 baseline on real store + break ledger.
+		hist1, err := svc.Load(ctx, sess)
+		testutil.FailErr(t, "baseline load", err)
+		priorBefore, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok {
+			t.Fatal("expected prior snapshot after baseline load")
+		}
+		policy := providerprofile.PromptCachePolicy{
+			Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+			ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+		}
+		scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+		t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+
+		buildReq := func(hist []api.Message, seq uint64) modelcall.CompletionRequest {
+			msgs := make([]api.Message, 0, len(hist)+1)
+			msgs = append(msgs, api.Message{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding})
+			for i, m := range hist {
+				if i == len(hist)-1 {
+					m.PromptCacheBreakpoint = api.PromptCacheTierHistory
+				}
+				msgs = append(msgs, m)
+			}
+			fitted, ferr := svc.FitRequest(ctx, sess, hist, modelcall.CompletionRequest{
+				Model:    "claude-sonnet",
+				Messages: msgs,
+				Provenance: &modelcall.PromptProvenance{
+					AgentID:     "coordinator",
+					DispatchSeq: seq,
+					AttemptID:   fmt.Sprintf("att-%d", seq),
+				},
+			}, nil, nil)
+			testutil.FailErr(t, "fit request", ferr)
+			return fitted
+		}
+		req1 := buildReq(hist1, 1)
+		ledger := providerwire.NewPromptCacheLedger()
+		obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400}, t0, t0.Add(time.Second), false)
+		testutil.FailErr(t, "validate turn 1 baseline", providerwire.ValidateBreakLedger(obs1))
+
+		// Mutate ord 3 in the store, then force a render failure during Load.
+		r3 := rows[2]
+		r3.Content = "retained reply 1 EDITED"
+		_, err = st.Transcript.UpdateMessage(ctx, sess.ID, r3.ID, r3)
+		testutil.FailErr(t, "mutate ord 3", err)
+
+		origTranscript := svc.transcriptStore
+		wantErr := errors.New("injected render failure")
+		svc.transcriptStore = failingRenderTranscript{TranscriptRepository: st.Transcript, err: wantErr}
+		sessWithTurn := *sess
+		sessWithTurn.CurrentTurn = 1
+		if _, err := svc.Load(ctx, &sessWithTurn); !errors.Is(err, wantErr) {
+			t.Fatalf("expected injected render error %v, got %v", wantErr, err)
+		}
+		svc.transcriptStore = origTranscript
+
+		// Failed render MUST NOT have queued any receipt or advanced prior!
+		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
+			t.Fatalf("failed render leaked receipts %+v", leaked)
+		}
+		priorAfterFail, ok := svc.continuity.priorSnapshot(sess.ID)
+		if !ok || priorAfterFail.TranscriptSeq != priorBefore.TranscriptSeq {
+			t.Fatalf("failed render advanced prior from %d to %+v", priorBefore.TranscriptSeq, priorAfterFail)
+		}
+
+		// Subsequent successful Load + FitRequest emits ONLY [3..3] and NEVER excuses an unrelated edit on ord 4.
+		hist2, err := svc.Load(ctx, sess)
+		testutil.FailErr(t, "load after recovery", err)
+		req2 := buildReq(hist2, 2)
+		tampered := req2
+		tampered.Provenance = req2.Provenance.Clone()
+		for i := range tampered.Provenance.Sources {
+			if tampered.Provenance.Sources[i].OrdFrom == 4 {
+				tampered.Provenance.Sources[i].ContentDigest = sha256.Sum256([]byte("UNRELATED-ORD4-EDIT"))
+			}
+		}
+		obs2 := ledger.Observe(scope, tampered, policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheReadInputTokens: 200, CacheCreationInputTokens: 200}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+		if err := providerwire.ValidateBreakLedger(obs2); err == nil {
+			t.Fatal("ValidateBreakLedger must fail on unrelated ord 4 edit after failed render")
+		}
+	})
 }

@@ -156,11 +156,15 @@ func readCompactionView(ctx context.Context, queries *db.Queries, sessionID stri
 }
 
 // ReadHistorySnapshot reads the transcript sequence clock, active compaction
-// view, covered-watermark validity, and canonical messages in one read
-// transaction so projection never splices two store revisions.
-func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string) (HistorySnapshot, error) {
+// view, covered-watermark validity, and a bounded canonical tail in one read
+// transaction so projection never splices two store revisions or scans an
+// unbounded transcript.
+func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID string, maxRows int) (HistorySnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return HistorySnapshot{}, err
+	}
+	if maxRows <= 0 {
+		maxRows = messageview.MaxCompactionRows
 	}
 	tx, err := s.core.db.BeginReadTx(ctx)
 	if err != nil {
@@ -189,9 +193,44 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 	} else {
 		view = nil
 	}
-	canonical, err := ReadMessages(ctx, qtx, sessionID)
+	tailRows, err := qtx.ListSessionMessagesTail(ctx, db.ListSessionMessagesTailParams{
+		SessionID: sessionID,
+		Limit:     int64(maxRows) + 1,
+	})
 	if err != nil {
 		return HistorySnapshot{}, err
+	}
+	truncated := len(tailRows) > maxRows
+	if truncated {
+		tailRows = tailRows[:maxRows]
+	}
+	canonical := make([]api.Message, 0, len(tailRows))
+	for _, r := range tailRows {
+		msg, mapErr := messageFromRow(db.ListSessionMessagesRow(r))
+		if mapErr != nil {
+			return HistorySnapshot{}, mapErr
+		}
+		canonical = append(canonical, msg)
+	}
+	reverseMessages(canonical)
+	var boundaryRow *api.Message
+	if view != nil && viewCurrent && view.CoveredThroughOrd > 0 &&
+		(len(canonical) == 0 || canonical[0].Ord > view.CoveredThroughOrd) {
+		bRows, bErr := qtx.ListSessionMessagesAfterOrd(ctx, db.ListSessionMessagesAfterOrdParams{
+			SessionID: sessionID,
+			Ord:       view.CoveredThroughOrd - 1,
+			Limit:     1,
+		})
+		if bErr != nil {
+			return HistorySnapshot{}, bErr
+		}
+		if len(bRows) == 1 && bRows[0].Ord == view.CoveredThroughOrd {
+			bMsg, mapErr := messageFromRow(db.ListSessionMessagesRow(bRows[0]))
+			if mapErr != nil {
+				return HistorySnapshot{}, mapErr
+			}
+			boundaryRow = &bMsg
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return HistorySnapshot{}, err
@@ -201,6 +240,8 @@ func (s *sqlCompaction) ReadHistorySnapshot(ctx context.Context, sessionID strin
 		View:          view,
 		ViewCurrent:   viewCurrent,
 		Canonical:     canonical,
+		Truncated:     truncated,
+		BoundaryRow:   boundaryRow,
 	}, nil
 }
 

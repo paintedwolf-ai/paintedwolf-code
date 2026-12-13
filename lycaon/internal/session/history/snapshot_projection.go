@@ -21,45 +21,110 @@ type sessionContinuityState struct {
 	hasDecision     bool
 }
 
+type continuityEvaluation struct {
+	nextSnap  PriorHistorySnapshot
+	decision  HistoryContinuityDecision
+	hadPrior  bool
+	regressed bool
+}
+
 // continuityTracker retains per-session authoritative digests (never prompt
-// text) and pending scoped continuity receipts for the next request fit.
+// text) and pending scoped continuity receipts committed only after a
+// projection renders cleanly at a non-regressing revision.
 type continuityTracker struct {
 	mu       sync.Mutex
 	sessions scopedstore.LRU[sessionContinuityState]
 }
 
-func (c *continuityTracker) evaluateAndStore(
+// isOlderSnapshotRevision reports whether next is strictly older than prev
+// when concurrent readers interleave across store revisions.
+func isOlderSnapshotRevision(prev, next PriorHistorySnapshot) bool {
+	if prev.TranscriptSeq > 0 && next.TranscriptSeq > 0 {
+		if next.TranscriptSeq < prev.TranscriptSeq {
+			return true
+		}
+		if next.TranscriptSeq > prev.TranscriptSeq {
+			return false
+		}
+	}
+	return prev.Generation > 0 && next.Generation < prev.Generation
+}
+
+func sameSnapshotRevision(a, b PriorHistorySnapshot) bool {
+	return a.TranscriptSeq == b.TranscriptSeq &&
+		a.Generation == b.Generation &&
+		a.CoveredThroughOrd == b.CoveredThroughOrd &&
+		a.RenderingAuthority == b.RenderingAuthority
+}
+
+// evaluate computes continuity against the stored prior snapshot without
+// mutating session state or queueing receipts before rendering succeeds.
+func (c *continuityTracker) evaluate(
 	sessionID string,
 	snap store.HistorySnapshot,
 	renderingAuthority string,
 	now time.Time,
-) (HistoryContinuityDecision, bool, error) {
+) (continuityEvaluation, error) {
 	nextSnap, err := SnapshotFromHistorySnapshot(snap, renderingAuthority, now)
 	if err != nil {
-		return HistoryContinuityDecision{}, false, err
+		return continuityEvaluation{}, err
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	prev, hadPrior := c.sessions.Load(sessionID)
+	c.mu.Unlock()
+
+	if hadPrior && isOlderSnapshotRevision(prev.prior, nextSnap) {
+		return continuityEvaluation{
+			nextSnap:  nextSnap,
+			decision:  unprovableDecision(0, 0, "stale_interleaved_snapshot"),
+			hadPrior:  true,
+			regressed: true,
+		}, nil
+	}
 	var dec HistoryContinuityDecision
 	if hadPrior {
 		dec, err = ValidateHistoryContinuityFromSnapshot(&prev.prior, snap, renderingAuthority, now, 0)
 		if err != nil {
-			return HistoryContinuityDecision{}, false, err
+			return continuityEvaluation{}, err
+		}
+	}
+	return continuityEvaluation{
+		nextSnap: nextSnap,
+		decision: dec,
+		hadPrior: hadPrior,
+	}, nil
+}
+
+// commit persists the evaluated snapshot and queues its scoped receipts only
+// after projection rendering succeeds and only if no newer revision has
+// committed in the meantime.
+func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) bool {
+	if eval.regressed {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cur, hadCur := c.sessions.Load(sessionID)
+	if hadCur {
+		if isOlderSnapshotRevision(cur.prior, eval.nextSnap) {
+			return false
+		}
+		if sameSnapshotRevision(cur.prior, eval.nextSnap) {
+			return false
 		}
 	}
 	state := sessionContinuityState{
-		prior:        nextSnap,
-		lastDecision: dec,
-		hasDecision:  hadPrior,
+		prior:        eval.nextSnap,
+		lastDecision: eval.decision,
+		hasDecision:  eval.hadPrior,
 	}
-	if hadPrior && len(dec.Receipts) > 0 {
-		state.pendingReceipts = append(slices.Clone(prev.pendingReceipts), dec.Receipts...)
-	} else if len(prev.pendingReceipts) > 0 {
-		state.pendingReceipts = slices.Clone(prev.pendingReceipts)
+	if eval.hadPrior && len(eval.decision.Receipts) > 0 {
+		state.pendingReceipts = append(slices.Clone(cur.pendingReceipts), eval.decision.Receipts...)
+	} else if len(cur.pendingReceipts) > 0 {
+		state.pendingReceipts = slices.Clone(cur.pendingReceipts)
 	}
 	c.sessions.Store(sessionID, state)
-	return dec, hadPrior, nil
+	return true
 }
 
 func (c *continuityTracker) takePendingReceipts(sessionID string) []modelcall.PromptChangeReceipt {
@@ -85,13 +150,23 @@ func (c *continuityTracker) lastDecision(sessionID string) (HistoryContinuityDec
 	return st.lastDecision, true
 }
 
+func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, ok := c.sessions.Load(sessionID)
+	if !ok {
+		return PriorHistorySnapshot{}, false
+	}
+	return st.prior, true
+}
+
 func (c *continuityTracker) forget(sessionID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sessions.Delete(sessionID)
 }
 
-func (m *Service) readHistorySnapshot(ctx context.Context, sess *api.Session) (store.HistorySnapshot, bool, error) {
+func (m *Service) readHistorySnapshot(ctx context.Context, sess *api.Session, maxRows int) (store.HistorySnapshot, bool, error) {
 	reader, ok := m.compactionStore.(store.HistorySnapshotReader)
 	if !ok {
 		return store.HistorySnapshot{}, false, nil
@@ -99,7 +174,7 @@ func (m *Service) readHistorySnapshot(ctx context.Context, sess *api.Session) (s
 	if _, isSQLTranscript := m.transcriptStore.(store.TranscriptRepository); !isSQLTranscript {
 		return store.HistorySnapshot{}, false, nil
 	}
-	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID)
+	snap, err := reader.ReadHistorySnapshot(ctx, sess.ID, maxRows)
 	if err != nil {
 		return store.HistorySnapshot{}, false, err
 	}
@@ -117,44 +192,44 @@ func (m *Service) projectFromConsistentSnapshot(
 	ctx context.Context,
 	sess *api.Session,
 	snap store.HistorySnapshot,
+	cfg compaction.CompactionConfig,
 	refresh bool,
-) ([]api.Message, store.HistorySnapshot, bool, error) {
-	cfg := m.compactionConfig(ctx, sess)
+) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
 	authority := m.renderingAuthorityKey(ctx, sess, cfg)
-	dec, hadPrior, err := m.continuity.evaluateAndStore(sess.ID, snap, authority, time.Now().UTC())
+	eval, err := m.continuity.evaluate(sess.ID, snap, authority, time.Now().UTC())
 	if err != nil {
-		return nil, store.HistorySnapshot{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	}
-	if hadPrior && dec.ReprojectCanonical {
-		switch dec.State {
+	if eval.hadPrior && !eval.regressed && eval.decision.ReprojectCanonical {
+		switch eval.decision.State {
 		case HistoryContinuityLostBoundary, HistoryContinuityCoveredSourceChanged, HistoryContinuityUnprovable:
 			m.cutoffs.sessions.Delete(sess.ID)
 		}
 	}
 	if snap.View == nil || snap.View.Generation < sess.CompactionGeneration {
-		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, cfg, refresh)
+		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, snap.Truncated, cfg, refresh)
 		snap.View = nil
 		snap.ViewCurrent = false
-		return rows, snap, true, err
+		return rows, snap, eval, true, err
 	}
 	if !snap.ViewCurrent {
 		if refresh {
 			m.Schedule(ctx, sess)
 		}
-		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, cfg, refresh)
+		rows, err := m.loadBoundedCanonicalFromSlice(ctx, sess, snap.Canonical, snap.Truncated, cfg, refresh)
 		snap.View = nil
 		snap.ViewCurrent = false
-		return rows, snap, true, err
+		return rows, snap, eval, true, err
 	}
 	// Background publication may advance the caller's session snapshot.
 	sess.CompactionGeneration = snap.View.Generation
 	if restored, ok, err := m.restoreCanonicalTailFromCanonical(ctx, sess, snap.View, snap.Canonical, cfg); err != nil {
-		return nil, store.HistorySnapshot{}, false, err
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 	} else if ok {
-		return restored, snap, true, nil
+		return restored, snap, eval, true, nil
 	}
-	rows, err := m.loadViewHistoryFromSnapshot(ctx, sess, snap.View, snap.Canonical, cfg, refresh)
-	return rows, snap, true, err
+	rows, err := m.loadViewHistoryFromSnapshot(ctx, sess, snap.View, snap.Canonical, snap.Truncated, cfg, refresh)
+	return rows, snap, eval, true, err
 }
 
 func (m *Service) loadViewHistoryFromSnapshot(
@@ -162,12 +237,14 @@ func (m *Service) loadViewHistoryFromSnapshot(
 	sess *api.Session,
 	view *store.CompactionView,
 	canonical []api.Message,
+	snapshotTruncated bool,
 	cfg compaction.CompactionConfig,
 	refresh bool,
 ) ([]api.Message, error) {
 	covered := view.CoveredThroughOrd
 	bounds := canonicalTailBounds(cfg)
 	tail, truncated := trimCanonicalTail(canonical, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
+	truncated = truncated || (snapshotTruncated && len(tail) > 0 && tail[0].Ord > covered+1)
 	tail, truncated = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, bounds)
 	oldest := int64(0)
 	if len(tail) > 0 {
@@ -221,11 +298,13 @@ func (m *Service) loadBoundedCanonicalFromSlice(
 	ctx context.Context,
 	sess *api.Session,
 	canonical []api.Message,
+	snapshotTruncated bool,
 	cfg compaction.CompactionConfig,
 	refresh bool,
 ) ([]api.Message, error) {
 	bounds := canonicalTailBounds(cfg)
 	history, truncated := trimCanonicalTail(canonical, bounds, nil)
+	truncated = truncated || (snapshotTruncated && len(history) > 0 && history[0].Ord > 1)
 	history, _ = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, bounds)
 	if len(history) == 0 || history[0].Ord <= 1 {
 		return history, nil

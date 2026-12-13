@@ -23,34 +23,44 @@ func (m *Service) Project(ctx context.Context, sess *api.Session) ([]api.Message
 		copy := *sess
 		sess = &copy
 	}
-	rows, snap, hasSnap, err := m.projectSnapshot(ctx, sess, false)
+	rows, snap, eval, hasSnap, err := m.projectSnapshot(ctx, sess, false)
 	if err != nil {
 		return nil, err
 	}
 	if hasSnap {
-		return m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent), nil
+		out := m.applyViewWithSnapshot(ctx, sess, rows, snap.View, snap.ViewCurrent)
+		m.continuity.commit(sess.ID, eval)
+		return out, nil
 	}
 	return m.ApplyView(ctx, sess, rows), nil
 }
 
 func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
-	rows, _, _, err := m.projectSnapshot(ctx, sess, refresh)
-	return rows, err
-}
-
-func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, bool, error) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
-		return nil, store.HistorySnapshot{}, false, fmt.Errorf("session store and session are required")
-	}
-	snap, hasSnap, err := m.readHistorySnapshot(ctx, sess)
+	rows, _, eval, hasSnap, err := m.projectSnapshot(ctx, sess, refresh)
 	if err != nil {
-		return nil, store.HistorySnapshot{}, false, err
+		return nil, err
 	}
 	if hasSnap {
-		return m.projectFromConsistentSnapshot(ctx, sess, snap, refresh)
+		m.continuity.commit(sess.ID, eval)
+	}
+	return rows, nil
+}
+
+func (m *Service) projectSnapshot(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, store.HistorySnapshot, continuityEvaluation, bool, error) {
+	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, fmt.Errorf("session store and session are required")
+	}
+	cfg := m.compactionConfig(ctx, sess)
+	bounds := canonicalTailBounds(cfg)
+	snap, hasSnap, err := m.readHistorySnapshot(ctx, sess, bounds.maxRows)
+	if err != nil {
+		return nil, store.HistorySnapshot{}, continuityEvaluation{}, false, err
+	}
+	if hasSnap {
+		return m.projectFromConsistentSnapshot(ctx, sess, snap, cfg, refresh)
 	}
 	rows, err := m.projectFallbackRevalidated(ctx, sess, refresh)
-	return rows, store.HistorySnapshot{}, false, err
+	return rows, store.HistorySnapshot{}, continuityEvaluation{}, false, err
 }
 
 func (m *Service) projectFallbackRevalidated(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {

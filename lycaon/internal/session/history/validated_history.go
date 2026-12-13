@@ -169,6 +169,10 @@ func SnapshotFromHistorySnapshot(
 	if hs.TranscriptSeq > 0 {
 		snap.TranscriptSeq = hs.TranscriptSeq
 	}
+	if snap.CoveredThroughOrd > 0 && snap.BoundaryOrd == 0 && hs.BoundaryRow != nil && hs.BoundaryRow.Ord == snap.CoveredThroughOrd {
+		snap.BoundaryOrd = hs.BoundaryRow.Ord
+		snap.BoundaryID = hs.BoundaryRow.ID
+	}
 	return snap, nil
 }
 
@@ -278,7 +282,7 @@ func validateContinuitySnapshotCore(
 	if dupDec != nil {
 		return *dupDec, nil
 	}
-	if dec, lost := checkBoundarySurvival(prior, byOrd); lost {
+	if dec, lost := checkBoundarySurvival(prior, byOrd, snap.BoundaryRow); lost {
 		return dec, nil
 	}
 	changedOrds, err := detectRetainedMutations(prior, byOrd)
@@ -312,7 +316,7 @@ func validateContinuitySnapshotCore(
 func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnapshot) (HistoryContinuityDecision, bool) {
 	if prior.CoveredThroughOrd > 0 {
 		if snap.View == nil || !snap.ViewCurrent {
-			return coveredInvalidationDecision(prior, snap.Canonical), true
+			return coveredInvalidationDecision(prior, snap.Canonical, snap.BoundaryRow), true
 		}
 		if snap.View.Generation != prior.Generation {
 			coveredEnd := max(prior.CoveredThroughOrd, snap.View.CoveredThroughOrd)
@@ -344,12 +348,14 @@ func checkCoveredContinuity(prior *PriorHistorySnapshot, snap store.HistorySnaps
 	return HistoryContinuityDecision{}, false
 }
 
-func coveredInvalidationDecision(prior *PriorHistorySnapshot, canonical []api.Message) HistoryContinuityDecision {
-	boundaryFound := false
-	for _, m := range canonical {
-		if m.Ord == prior.CoveredThroughOrd && m.ID == prior.CoveredThroughID {
-			boundaryFound = true
-			break
+func coveredInvalidationDecision(prior *PriorHistorySnapshot, canonical []api.Message, boundaryRow *api.Message) HistoryContinuityDecision {
+	boundaryFound := boundaryRow != nil && boundaryRow.Ord == prior.CoveredThroughOrd && boundaryRow.ID == prior.CoveredThroughID
+	if !boundaryFound {
+		for _, m := range canonical {
+			if m.Ord == prior.CoveredThroughOrd && m.ID == prior.CoveredThroughID {
+				boundaryFound = true
+				break
+			}
 		}
 	}
 	state := HistoryContinuityCoveredSourceChanged
@@ -448,9 +454,12 @@ func indexCanonicalOrdinals(canonical []api.Message) (map[int64]api.Message, *Hi
 	return byOrd, nil
 }
 
-func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message) (HistoryContinuityDecision, bool) {
+func checkBoundarySurvival(prior *PriorHistorySnapshot, byOrd map[int64]api.Message, boundaryRow *api.Message) (HistoryContinuityDecision, bool) {
 	if prior.CoveredThroughOrd > 0 {
 		row, ok := byOrd[prior.CoveredThroughOrd]
+		if !ok && boundaryRow != nil && boundaryRow.Ord == prior.CoveredThroughOrd {
+			row, ok = *boundaryRow, true
+		}
 		if !ok || row.ID != prior.CoveredThroughID {
 			return HistoryContinuityDecision{
 				State:              HistoryContinuityLostBoundary,
