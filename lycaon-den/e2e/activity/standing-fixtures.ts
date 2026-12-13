@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { ProjectWatchListResponse, StandingWatch } from "../../src/api/types.ts";
@@ -14,7 +14,7 @@ export async function projectWithFolders(request: APIRequestContext) {
   writeFileSync(join(folder, "status.txt"), "ready\n");
   const updated = await apiAttachProjectRoot(request, project.id, folder, "reports");
   const reports = updated.roots.find(root => root.label === "reports")!;
-  expect(reports.path).toBe(folder);
+  expect(realpathSync(reports.path)).toBe(realpathSync(folder));
   return { project: updated, reports };
 }
 
