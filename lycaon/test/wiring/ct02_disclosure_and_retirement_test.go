@@ -294,12 +294,14 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 
 		dir := t.TempDir()
 		WriteTestProjectApprovalsAllowWrite(t, dir)
-		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
-			Posture:         wire.SessionPostureBuild,
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+		_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 			WorkflowID:      wfID,
 			WorkflowVersion: "1.0.0",
-		}, dir)
-		testutil.FailErr(t, "create session", err)
+			Request:         "ct02 deny probe",
+		})
+		testutil.FailErr(t, "start workflow "+wfID, err)
 		ct02PromptAndWait(t, h, sess.ID, "start background job denied")
 
 		reqs := conversationRequests(rec)
@@ -391,12 +393,14 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 
 	dir := t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, dir)
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
-		Posture:         wire.SessionPostureBuild,
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+	_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
 		WorkflowID:      wfID,
 		WorkflowVersion: "1.0.0",
-	}, dir)
-	testutil.FailErr(t, "create session", err)
+		Request:         "ct02 legacy deny probe",
+	})
+	testutil.FailErr(t, "start workflow "+wfID, err)
 	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
 
 	reqs := conversationRequests(rec)
