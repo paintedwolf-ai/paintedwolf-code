@@ -3,10 +3,13 @@ package search
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -14,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools/native/textutil"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -469,5 +473,357 @@ func TestReadtagsExprBoundsAndCancellation(t *testing.T) {
 	})
 	if err == nil || res.Terminal != toolcontract.ProducerInterrupted || res.Status != 130 {
 		t.Fatalf("cancelled run: res=%+v err=%v", res, err)
+	}
+}
+
+func TestReadtagsSortDetectionAndBinarySearch(t *testing.T) {
+	// Build a 1000-line descending tag file (sym0999 down to sym0000) to verify
+	// real upstream sort-order detection and binary-search vs linear-scan behavior.
+	var descBuf strings.Builder
+	for i := 999; i >= 0; i-- {
+		fmt.Fprintf(&descBuf, "sym%04d\ta.c\t1;\"\tf\n", i)
+	}
+
+	sortedWithDups := strings.Join([]string{
+		"!_TAG_FILE_FORMAT\t2\t/extended/",
+		"!_TAG_FILE_SORTED\t1\t/sorted/",
+		"Alpha\ta.go\t1;\"\tkind:function\tline:1",
+		"Beta\tb1.go\t2;\"\tkind:function\tline:2",
+		"Beta\tb2.go\t3;\"\tkind:variable\tline:3",
+		"BetaExtra\tb3.go\t4;\"\tkind:function\tline:4",
+		"Gamma\tg.go\t5;\"\tkind:function\tline:5",
+	}, "\n") + "\n"
+
+	foldSorted := strings.Join([]string{
+		"!_TAG_FILE_FORMAT\t2\t/extended/",
+		"!_TAG_FILE_SORTED\t2\t/foldcase/",
+		"alpha\ta1.go\t1;\"\tkind:function\tline:1",
+		"Alpha\ta2.go\t2;\"\tkind:function\tline:2",
+		"beta\tb1.go\t3;\"\tkind:function\tline:3",
+		"BetaExtra\tb2.go\t4;\"\tkind:function\tline:4",
+		"GAMMA\tg.go\t5;\"\tkind:function\tline:5",
+	}, "\n") + "\n"
+
+	h := newHarness(t, map[string]string{
+		"desc.tags":   descBuf.String(),
+		"sorted.tags": sortedWithDups,
+		"fold.tags":   foldSorted,
+	})
+
+	cases := []struct {
+		name    string
+		args    []string
+		wantOut string
+	}{
+		{
+			name:    "descending 1000-line -s0 linear scan finds sym0000",
+			args:    []string{"-t", "desc.tags", "-s0", "-", "sym0000"},
+			wantOut: "sym0000\ta.c\t1\n",
+		},
+		{
+			name:    "descending 1000-line -s1 binary search misses sym0000",
+			args:    []string{"-t", "desc.tags", "-s1", "-", "sym0000"},
+			wantOut: "",
+		},
+		{
+			name:    "descending 1000-line -s1 -i falls back to linear scan",
+			args:    []string{"-t", "desc.tags", "-s1", "-i", "-", "sym0000"},
+			wantOut: "sym0000\ta.c\t1\n",
+		},
+		{
+			name:    "descending 1000-line -s2 -i foldcase binary search misses sym0000",
+			args:    []string{"-t", "desc.tags", "-s2", "-i", "-", "sym0000"},
+			wantOut: "",
+		},
+		{
+			name:    "descending 1000-line -s2 case-sensitive falls back to linear scan",
+			args:    []string{"-t", "desc.tags", "-s2", "-", "sym0000"},
+			wantOut: "sym0000\ta.c\t1\n",
+		},
+		{
+			name:    "sorted header binary search collects adjacent duplicates",
+			args:    []string{"-t", "sorted.tags", "-", "Beta"},
+			wantOut: "Beta\tb1.go\t2\nBeta\tb2.go\t3\n",
+		},
+		{
+			name:    "sorted header binary search prefix collects contiguous range",
+			args:    []string{"-t", "sorted.tags", "-p", "-", "Beta"},
+			wantOut: "Beta\tb1.go\t2\nBeta\tb2.go\t3\nBetaExtra\tb3.go\t4\n",
+		},
+		{
+			name:    "foldcase header -i binary search collects case-folded duplicates",
+			args:    []string{"-t", "fold.tags", "-i", "-", "ALPHA"},
+			wantOut: "alpha\ta1.go\t1\nAlpha\ta2.go\t2\n",
+		},
+		{
+			name:    "foldcase header -i -p binary search prefix",
+			args:    []string{"-t", "fold.tags", "-i", "-p", "-", "BETA"},
+			wantOut: "beta\tb1.go\t3\nBetaExtra\tb2.go\t4\n",
+		},
+	}
+
+	oracleCount := 0
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := h.exec("", append([]string{"readtags"}, tc.args...)...)
+			if r.err != nil || r.result.Status != 0 {
+				t.Fatalf("status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+			}
+			if r.stdout != tc.wantOut {
+				t.Fatalf("stdout mismatch:\ngot:  %q\nwant: %q", r.stdout, tc.wantOut)
+			}
+			if oracleReadtagsPath() != "" {
+				oracleCount++
+				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
+				if oCode != r.result.Status || oOut != r.stdout {
+					t.Fatalf("oracle mismatch for %v:\nnative: rc=%d out=%q\noracle: rc=%d out=%q err=%q",
+						tc.args, r.result.Status, r.stdout, oCode, oOut, oErr)
+				}
+			}
+		})
+	}
+	t.Logf("sort-detection differential oracle comparisons executed: %d", oracleCount)
+}
+
+type recordingSpillStorage struct {
+	mu        sync.Mutex
+	inner     textutil.SpillStorage
+	created   int
+	removed   int
+	failAfter int // >0 fails Create on the Nth call
+}
+
+func (s *recordingSpillStorage) Create(ctx context.Context) (textutil.SpillRun, error) {
+	s.mu.Lock()
+	s.created++
+	n := s.created
+	fail := s.failAfter > 0 && n >= s.failAfter
+	s.mu.Unlock()
+	if fail {
+		s.mu.Lock()
+		s.created--
+		s.mu.Unlock()
+		return nil, errors.New("injected spill create failure")
+	}
+	run, err := s.inner.Create(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &recordingSpillRun{SpillRun: run, parent: s}, nil
+}
+
+type recordingSpillRun struct {
+	textutil.SpillRun
+	parent  *recordingSpillStorage
+	removed bool
+}
+
+func (r *recordingSpillRun) Remove() error {
+	r.parent.mu.Lock()
+	if !r.removed {
+		r.removed = true
+		r.parent.removed++
+	}
+	r.parent.mu.Unlock()
+	return r.SpillRun.Remove()
+}
+
+func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
+	// Build 60 tags with duplicate keys to verify stable tie-preserving k-way spill merge.
+	var buf strings.Builder
+	buf.WriteString("!_TAG_FILE_FORMAT\t2\t/extended/\n!_TAG_FILE_SORTED\t0\t/unsorted/\n")
+	for i := 59; i >= 0; i-- {
+		key := fmt.Sprintf("key%02d", i%10)
+		fmt.Fprintf(&buf, "%s\tf%02d.go\t%d;\"\tkind:function\tline:%d\n", key, i, i+1, i+1)
+	}
+	h := newHarness(t, map[string]string{
+		"tags": buf.String(),
+	})
+
+	// 1. ProgramMemory metering: verify Peak > 0 and InUse == 0 after completion.
+	mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})
+	testutil.FailErr(t, "new program memory", err)
+	h.owners.Revisions.Memory = mem
+
+	inMemRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if inMemRun.err != nil || inMemRun.result.Status != 0 {
+		t.Fatalf("in-memory sort failed: status=%d err=%v stderr=%q", inMemRun.result.Status, inMemRun.err, inMemRun.stderr)
+	}
+	if mem.Peak().Working == 0 {
+		t.Fatal("expected ProgramMemory Peak().Working > 0 during readtags execution")
+	}
+	if mem.InUse().Working != 0 {
+		t.Fatalf("leaked ProgramMemory working bytes: %d", mem.InUse().Working)
+	}
+
+	// 2. Managed SpillStorage k-way merge sort when sort_memory_bytes is small.
+	baseSpills := &textutil.Spills{}
+	t.Cleanup(func() { _ = baseSpills.Close() })
+	rec := &recordingSpillStorage{inner: baseSpills}
+	h.owners.Spills = rec
+	h.owners.overrides = map[string]int64{"sort_memory_bytes": 2048}
+
+	spillRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if spillRun.err != nil || spillRun.result.Status != 0 {
+		t.Fatalf("spill sort failed: status=%d err=%v stderr=%q", spillRun.result.Status, spillRun.err, spillRun.stderr)
+	}
+	if spillRun.stdout != inMemRun.stdout {
+		t.Fatalf("spill sort output differs from in-memory stable sort:\nspill:\n%s\ninmem:\n%s", spillRun.stdout, inMemRun.stdout)
+	}
+	if rec.created < 2 {
+		t.Fatalf("expected >= 2 spill runs, got %d", rec.created)
+	}
+	if rec.removed != rec.created {
+		t.Fatalf("spill runs leaked: created=%d removed=%d", rec.created, rec.removed)
+	}
+	if mem.InUse().Working != 0 {
+		t.Fatalf("leaked ProgramMemory after spill sort: %d", mem.InUse().Working)
+	}
+
+	// 3. Spill-failure cleanup: inject failure on 2nd spill run and verify 1st run & memory are cleaned up.
+	recFail := &recordingSpillStorage{inner: baseSpills, failAfter: 2}
+	h.owners.Spills = recFail
+	failRun := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if failRun.err == nil {
+		t.Fatal("expected error from injected spill failure")
+	}
+	if recFail.created != 1 || recFail.removed != 1 {
+		t.Fatalf("spill failure leaked runs: created=%d removed=%d", recFail.created, recFail.removed)
+	}
+	if mem.InUse().Working != 0 {
+		t.Fatalf("leaked ProgramMemory after spill failure: %d", mem.InUse().Working)
+	}
+
+	// 4. ProgramMemory over-limit refusal on concrete input.
+	tinyMem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 128, State: 1024})
+	testutil.FailErr(t, "tiny program memory", err)
+	h.owners.Revisions.Memory = tinyMem
+	h.owners.overrides = nil
+	overMem := h.exec("", "readtags", "-l")
+	overMem.refused(t, "over-limit ProgramMemory", "COMMAND_LIMIT_EXCEEDED")
+	if tinyMem.InUse().Working != 0 {
+		t.Fatalf("leaked ProgramMemory on refusal: %d", tinyMem.InUse().Working)
+	}
+}
+
+func TestReadtagsPinnedOracleCorpus(t *testing.T) {
+	// Exercises every documented option and DSL operator across filter (-Q),
+	// sorter (-S), and formatter (-F) against the pinned readtags v6.2.0 binary.
+	corpusTags := strings.Join([]string{
+		"!_TAG_FILE_FORMAT\t2\t/extended format/",
+		"!_TAG_FILE_SORTED\t1\t/0=unsorted, 1=sorted, 2=foldcase/",
+		"!_TAG_PROC_CWD\t/workspace/repo/\t//",
+		"BuildIndex\tsrc/../src/index.go\t/^func BuildIndex() {$/;\t\"\tkind:function\tline:12\taccess:public\tsignature:()\tlanguage:Go\textras:exported\tfile:\tend:28\tnth:2",
+		"SearchSource\tsrc/search.go\t42;\"\tkind:struct\tline:42\tscope:package:search\ttyperef:typename:struct\tinherits:Base,Reader\troles:def,export\timplementation:concrete\txpath:/pkg/search",
+		"Zeta\t./z.go\t7;\"\tkind:variable\tline:7",
+	}, "\n") + "\n"
+	// Fix the BuildIndex line to valid tags format (no stray tab before ;").
+	corpusTags = strings.Replace(corpusTags, ";\t\"", ";\"", 1)
+
+	h := newHarness(t, map[string]string{"tags": corpusTags})
+
+	cases := []struct {
+		id   string
+		args []string
+	}{
+		{"opt-list", []string{"--list"}},
+		{"opt-list-pseudo", []string{"--list-pseudo-tags"}},
+		{"opt-with-pseudo", []string{"--with-pseudo-tags", "-l"}},
+		{"opt-ext-fields", []string{"--extension-fields", "-", "SearchSource"}},
+		{"opt-line-num", []string{"--line-number", "-e", "-", "SearchSource"}},
+		{"opt-escape", []string{"--escape-output", "-l"}},
+		{"opt-prefix", []string{"--prefix-match", "-", "Search"}},
+		{"opt-icase", []string{"--icase-match", "-", "searchsource"}},
+		{"opt-canon", []string{"--canonicalize-input", "-l"}},
+		{"opt-abs", []string{"--absolute-input", "-l"}},
+		{"opt-version", []string{"--version"}},
+		{"opt-help-filter", []string{"--help-expression", "filter"}},
+		{"opt-help-sorter", []string{"--help-expression", "sorter"}},
+		{"opt-help-formatter", []string{"--help-expression", "formatter"}},
+		{"dsl-Q-regex", []string{"-Q", `(#/Search.*/ $name)`, "-ne", "-l"}},
+		{"dsl-Q-regex-i", []string{"-Q", `(#/search.*/i $name)`, "-ne", "-l"}},
+		{"dsl-Q-and-or-not", []string{"-Q", `(and (or #f (not #f)) (eq? $name "Zeta"))`, "-l"}},
+		{"dsl-Q-begin-begin0", []string{"-Q", `(and (begin #f #t) (begin0 #t #f))`, "-l"}},
+		{"dsl-Q-if-cond", []string{"-Q", `(cond ((eq? $kind "variable") (if (< $line 10) #t #f)) (#t #f))`, "-l"}},
+		{"dsl-Q-arith-cmp", []string{"-Q", `(and (<= 7 $line) (>= (+ $line 1) 8) (> (- $line 1) 5))`, "-l"}},
+		{"dsl-Q-str-ops", []string{"-Q", `(and (prefix? $name "Build") (suffix? $name "Index") (substr? $input "index") (eq? (length $name) 10))`, "-l"}},
+		{"dsl-Q-true-false-nil", []string{"-Q", `(and (true $name) (not (false $name)) (null? (nil $name)))`, "-l"}},
+		{"dsl-Q-string-regexp", []string{"-Q", `((string->regexp (regexp-quote "Search")) $name)`, "-l"}},
+		{"dsl-Q-dollar-fn", []string{"-Q", `(eq? ($ "language" "none") "Go")`, "-l"}},
+		{"dsl-S-line-asc", []string{"-S", `(<> $line &line)`, "-ne", "-l"}},
+		{"dsl-S-name-desc", []string{"-S", `(*- (<> $name &name))`, "-ne", "-l"}},
+		{"dsl-S-or-chain", []string{"-S", `(<or> (<> $kind &kind) (<> $line &line))`, "-ne", "-l"}},
+		{"dsl-F-fields", []string{"-F", `(list $name "|" $input "|" $line "|" $kind "|" $access "|" $end "|" $nth "|" $language "|" $extras "|" $signature "|" $implementation "|" $xpath #t)`, "-l"}},
+		{"dsl-F-scope-typeref", []string{"-F", `(list $scope "|" $scope-kind "|" $scope-name "|" $typeref "|" $typeref-kind "|" $typeref-name "|" $inherits "|" $roles #t)`, "-", "SearchSource"}},
+		{"dsl-F-transforms", []string{"-F", `(list (downcase $name) "|" (upcase $name) "|" (tr $name "Zz") "|" (concat "tag:" $name) "|" (string-append "[" $kind "]") #t)`, "-", "Zeta"}},
+		{"dsl-F-regex-capture", []string{"-F", `(list (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 1 "no") "+" (#/^([A-Z][a-z]+)([A-Z][a-z]+)$/ $name 2 "no") #t)`, "-", "SearchSource"}},
+	}
+
+	oracleBin := oracleReadtagsPath()
+	oracleExecuted := 0
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			r := h.exec("", append([]string{"readtags"}, tc.args...)...)
+			if r.err != nil {
+				t.Fatalf("unexpected error: %v (stderr=%q)", r.err, r.stderr)
+			}
+			if r.result.Status != 0 {
+				t.Fatalf("status=%d stderr=%q", r.result.Status, r.stderr)
+			}
+			if oracleBin != "" {
+				oracleExecuted++
+				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
+				if oCode != r.result.Status || oOut != r.stdout {
+					t.Fatalf("oracle mismatch for %s (%v):\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
+						tc.id, tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
+				}
+			}
+		})
+	}
+	if oracleBin != "" && oracleExecuted != len(cases) {
+		t.Fatalf("expected %d oracle comparisons, executed %d", len(cases), oracleExecuted)
+	}
+	t.Logf("pinned readtags v6.2.0 oracle corpus executed: %d / %d (oracle present: %v)", oracleExecuted, len(cases), oracleBin != "")
+}
+
+func TestReadtagsProjectTagsAboveUICaps(t *testing.T) {
+	// 55 files x 12 declarations = 660 declarations, exceeding symbolsearch.OutlineFileCap (48),
+	// symbolsearch.MaxLimit (200), and projectsource.DefinitionSearchHitCap (200).
+	const (
+		numFiles       = 55
+		declsPerFile   = 12
+		wantTotalDecls = numFiles * declsPerFile
+	)
+	files := make(map[string]string, numFiles)
+	for f := 0; f < numFiles; f++ {
+		var b strings.Builder
+		fmt.Fprintf(&b, "package p%02d\n\n", f)
+		for d := 0; d < declsPerFile; d++ {
+			fmt.Fprintf(&b, "func Decl_%02d_%02d() {}\n", f, d)
+		}
+		files[fmt.Sprintf("pkg/p%02d/file.go", f)] = b.String()
+	}
+
+	h := newHarness(t, files)
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
+	cat := sourcecatalog.New()
+	t.Cleanup(func() { _ = cat.Drain(context.Background()) })
+	h.owners.Catalog = cat
+
+	r := h.exec("", "readtags", "--project-tags", "-ne", "-l")
+	if r.err != nil || r.result.Status != 0 {
+		t.Fatalf("full --project-tags failed: status=%d err=%v stderr=%q", r.result.Status, r.err, r.stderr)
+	}
+	lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
+	if len(lines) != wantTotalDecls {
+		t.Fatalf("got %d declarations, want all %d (no UI cap truncation)", len(lines), wantTotalDecls)
+	}
+	if !strings.HasPrefix(lines[0], "Decl_00_00\tpkg/p00/file.go\t3;\"\tkind:function\tline:3") {
+		t.Fatalf("unexpected first line: %q", lines[0])
+	}
+	if !strings.HasPrefix(lines[len(lines)-1], "Decl_54_11\tpkg/p54/file.go\t14;\"\tkind:function\tline:14") {
+		t.Fatalf("unexpected last line: %q", lines[len(lines)-1])
 	}
 }

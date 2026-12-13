@@ -49,8 +49,9 @@ type parsedTagFile struct {
 
 const defaultReadtagsMaxInputBytes int64 = 64 << 20
 
-// parseTagsReader decodes a Universal Ctags tags stream within maxBytes.
-func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64) (*parsedTagFile, error) {
+// parseTagsReader decodes a Universal Ctags tags stream within maxBytes,
+// metering parsed tag entries against reserve before growth when non-nil.
+func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64, reserve func(int64) error) (*parsedTagFile, error) {
 	if maxBytes <= 0 {
 		maxBytes = defaultReadtagsMaxInputBytes
 	}
@@ -113,11 +114,21 @@ func parseTagsReader(ctx context.Context, r io.Reader, maxBytes int64) (*parsedT
 			case "!_TAG_PROC_CWD":
 				pf.ProcCwd = pt.File
 			}
+			if reserve != nil {
+				if err := reserve(tagEntryBytes(pt)); err != nil {
+					return nil, err
+				}
+			}
 			pf.PseudoTags = append(pf.PseudoTags, pt)
 		} else {
 			entry, parseErr := parseTagLine(trimmed, pf.Format)
 			if parseErr != nil {
 				return nil, fmt.Errorf("line %d: %w", lineNum, parseErr)
+			}
+			if reserve != nil {
+				if err := reserve(tagEntryBytes(entry)); err != nil {
+					return nil, err
+				}
 			}
 			pf.Tags = append(pf.Tags, entry)
 		}
@@ -480,6 +491,94 @@ func formatTagLine(e tagEntry, extFields, lineNumber, escape bool) string {
 	}
 	b.WriteByte('\n')
 	return b.String()
+}
+
+// foldASCIIUpper converts ASCII a-z to A-Z, matching tags(5) foldcase order.
+func foldASCIIUpper(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'a' && c <= 'z' {
+			if b.Len() == 0 {
+				b.Grow(len(s))
+				b.WriteString(s[:i])
+			}
+			b.WriteByte(c - 'a' + 'A')
+		} else if b.Len() > 0 {
+			b.WriteByte(c)
+		}
+	}
+	if b.Len() == 0 {
+		return s
+	}
+	return b.String()
+}
+
+// compareTagQuery compares entryName against query for binary search under
+// prefix and icase flags. Returns 0 on match, <0 if entryName < query, >0 if entryName > query.
+func compareTagQuery(entryName, query string, prefix, icase bool) int {
+	a, b := entryName, query
+	if icase {
+		a = foldASCIIUpper(a)
+		b = foldASCIIUpper(b)
+	}
+	if prefix {
+		if len(a) >= len(b) {
+			return strings.Compare(a[:len(b)], b)
+		}
+		return strings.Compare(a, b)
+	}
+	return strings.Compare(a, b)
+}
+
+// lookupTagsByName selects tags matching query using upstream readtags sort-order
+// semantics: binary search when (sort==sorted && !icase) or (sort==foldcase && icase),
+// and linear scan otherwise.
+func lookupTagsByName(tags []tagEntry, sortMode tagSortType, query string, prefix, icase bool, emit func(tagEntry) error) error {
+	useBinary := (sortMode == tagSorted && !icase) || (sortMode == tagFoldSorted && icase)
+	if !useBinary {
+		for _, e := range tags {
+			if matchTagName(e.Name, query, prefix, icase) {
+				if err := emit(e); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+
+	lo, hi := 0, len(tags)-1
+	found := -1
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		cmp := compareTagQuery(tags[mid].Name, query, prefix, icase)
+		switch {
+		case cmp < 0:
+			lo = mid + 1
+		case cmp > 0:
+			hi = mid - 1
+		default:
+			found = mid
+			lo = hi + 1
+		}
+	}
+	if found < 0 {
+		return nil
+	}
+	start := found
+	for start > 0 && matchTagName(tags[start-1].Name, query, prefix, icase) {
+		start--
+	}
+	end := found + 1
+	for end < len(tags) && matchTagName(tags[end].Name, query, prefix, icase) {
+		end++
+	}
+	for i := start; i < end; i++ {
+		if err := emit(tags[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // matchTagName checks whether entryName matches query under prefix and icase flags.
