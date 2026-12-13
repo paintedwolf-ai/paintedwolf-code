@@ -39,9 +39,9 @@ func TestFactsFromDataPublishesReasonFieldAndPath(t *testing.T) {
 }
 
 func TestFactsFromDataReasonFlags(t *testing.T) {
-	got := FactsFromData(map[string]any{"reason": "bare_repo_scope"})
-	if got["paintedwolf.bare_repo_scope"] != true {
-		t.Fatalf("flag = %#v", got["paintedwolf.bare_repo_scope"])
+	got := FactsFromData(map[string]any{"reason": "unpaginated_survey"})
+	if got["paintedwolf.unpaginated_survey"] != true {
+		t.Fatalf("flag = %#v", got["paintedwolf.unpaginated_survey"])
 	}
 }
 

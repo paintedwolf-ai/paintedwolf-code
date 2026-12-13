@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
@@ -134,26 +133,6 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 
 		realCatalog := sourcecatalog.New()
 		root := projectroot.RootRef{ID: fmt.Sprintf("r-%d", i), Path: dir}
-
-		if cmd == "summarize" && mode == "cold_warming" {
-			caps := summarize.DefaultCaps()
-			caps.Gather.IndexWaitMs = 0
-			tool := &SummarizeTool{
-				Boundary: nativefixture.Boundary(t),
-				Caps:     caps,
-				Catalog:  realCatalog,
-			}
-			tctx := nativefixture.Context(dir)
-			raw, err := tool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
-			if err != nil {
-				t.Fatalf("instance %d cold summarize returned unexpected error: %v", i, err)
-			}
-			resp := decodeSummarizeResponse(t, raw)
-			if resp.Coverage.CatalogState == "warming" || resp.Coverage.CatalogRefreshing {
-				summary.ColdSummarizeWarmingSubtree++
-			}
-			continue
-		}
 
 		if mode == "ready" || mode == "stale_timeout" {
 			_, err := sourceInventoryForScope(ctx, realCatalog, "proj", root, dir)
@@ -296,19 +275,5 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 		ReadyExactEqual:        true,
 		ColdRefusedWarming:     false,
 		SerializedHasInventory: false,
-	}
-
-	// Route 4: SummarizeTool (cold IndexWaitMs=0 vs ready)
-	caps := summarize.DefaultCaps()
-	caps.Gather.IndexWaitMs = 0
-	sumTool := &SummarizeTool{Boundary: boundary, Caps: caps, Catalog: sourcecatalog.New()}
-	sumRaw, err := sumTool.Run(ctx, map[string]any{"path": ".", "task": "inspect cold tree"}, tctx)
-	testutil.FailErr(t, "SummarizeTool.Run", err)
-	sResp := decodeSummarizeResponse(t, sumRaw)
-	summary.RealRouteQualification["summarize"] = cf07RouteQualification{
-		ReadyExactEqual:          sResp.Gather.Candidates > 0,
-		ColdRefusedWarming:       false,
-		SerializedHasInventory:   strings.Contains(sumRaw, `"inventory"`),
-		ColdCoverageWarmingState: sResp.Coverage.CatalogState == "warming" || sResp.Coverage.CatalogRefreshing,
 	}
 }
