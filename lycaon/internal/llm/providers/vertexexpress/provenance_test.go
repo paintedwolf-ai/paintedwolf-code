@@ -1,47 +1,109 @@
 package vertexexpress
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestVertexSystemProvenanceMapsEachPartIndependently(t *testing.T) {
-	req1 := modelcall.CompletionRequest{
-		Model: "gemini-2.5-pro",
-		Messages: []api.Message{
-			{ID: "core", Role: api.MessageRoleSystem, Content: "core-v1\n"},
-			{ID: "agents", Role: api.MessageRoleSystem, Content: "agents-unchanged\n", PromptCacheBreakpoint: api.PromptCacheTierStanding},
-			{ID: "u1", Role: api.MessageRoleUser, Content: "hello"},
-		},
-		Provenance: &modelcall.PromptProvenance{
-			Sources: []modelcall.PromptSourceEntry{
-				{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 0},
-				{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 1},
-				{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", MessageIndex: 2},
+func TestVertexSystemToolsAndCoalescedMessagesProvenanceIsolation(t *testing.T) {
+	buildReq := func(tool2Desc, user1Text string) (modelcall.CompletionRequest, []byte) {
+		req := modelcall.CompletionRequest{
+			Model: "gemini-2.5-pro",
+			Tools: []tools.ToolMeta{
+				{Name: "read", Description: "Read file", ArgsSchema: map[string]any{"type": "object"}},
+				{Name: "write", Description: tool2Desc, ArgsSchema: map[string]any{"type": "object"}},
 			},
-		},
+			Messages: []api.Message{
+				{ID: "core", Role: api.MessageRoleSystem, Content: "core-v1\n"},
+				{ID: "agents", Role: api.MessageRoleSystem, Content: "agents-unchanged\n", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{ID: "u1", Role: api.MessageRoleUser, Ord: 1, Content: user1Text},
+				{ID: "u2", Role: api.MessageRoleUser, Ord: 2, Content: "user-neighbor-unchanged"},
+				{ID: "m1", Role: api.MessageRoleAssistant, Ord: 3, Content: "model-reply-unchanged"},
+			},
+			Provenance: &modelcall.PromptProvenance{
+				Sources: []modelcall.PromptSourceEntry{
+					{SourceID: "tool:read", Tier: modelcall.PromptSourceTierTools, RowKind: "tool", MessageIndex: -1},
+					{SourceID: "tool:write", Tier: modelcall.PromptSourceTierTools, RowKind: "tool", MessageIndex: -1},
+					{SourceID: "standing:core", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 0},
+					{SourceID: "standing:agents", Tier: modelcall.PromptSourceTierStanding, RowKind: "system", MessageIndex: 1},
+					{SourceID: "history:u1", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 1, OrdThrough: 1, MessageIndex: 2},
+					{SourceID: "history:u2", Tier: modelcall.PromptSourceTierHistory, RowKind: "user", OrdFrom: 2, OrdThrough: 2, MessageIndex: 3},
+					{SourceID: "history:m1", Tier: modelcall.PromptSourceTierHistory, RowKind: "assistant", OrdFrom: 3, OrdThrough: 3, MessageIndex: 4},
+				},
+			},
+		}
+		attachWireProvenance(&req)
+		sys, contents, err := ProjectMessages(req.Messages, nil)
+		testutil.FailErr(t, "ProjectMessages", err)
+		wire := Request{
+			SystemInstruction: sys,
+			Contents:          contents,
+			Tools:             ProjectTools(req.Tools),
+		}
+		body, err := json.Marshal(wire)
+		testutil.FailErr(t, "marshal vertex wire", err)
+		return req, body
 	}
-	attachWireProvenance(&req1)
+
+	req1, body1 := buildReq("Write file v1", "user-1-v1")
+	req2, body2 := buildReq("Write file v2", "user-1-v2")
 
 	cap1 := &modelcall.RequestControlCapture{}
-	wire1 := `{"systemInstruction":{"parts":[{"text":"core-v1\n"},{"text":"agents-unchanged\n"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
-	cap1.RecordDispatchWithDialect(req1, modelcall.WireDialectVertexExpress, []byte(wire1))
-
+	cap1.RecordDispatchWithDialect(req1, modelcall.WireDialectVertexExpress, body1)
 	cap2 := &modelcall.RequestControlCapture{}
-	wire2 := `{"systemInstruction":{"parts":[{"text":"core-v2\n"},{"text":"agents-unchanged\n"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
-	cap2.RecordDispatchWithDialect(req1, modelcall.WireDialectVertexExpress, []byte(wire2))
+	cap2.RecordDispatchWithDialect(req2, modelcall.WireDialectVertexExpress, body2)
 
 	wb1 := cap1.Provenance().WireBlocks
 	wb2 := cap2.Provenance().WireBlocks
-	if len(wb1) != 3 || wb1[0].BlockIndex != 0 || wb1[1].BlockIndex != 1 {
-		t.Fatalf("expected 2 separate systemInstruction part blocks + 1 user block, got %+v", wb1)
+	// Order: 2 system parts + 2 tools + 2 coalesced user parts (msg 0, blocks 0..1) + 1 model part (msg 1, block 0) = 7 blocks.
+	if len(wb1) != 7 || len(wb2) != 7 {
+		t.Fatalf("expected 7 WireBlocks, got %d and %d", len(wb1), len(wb2))
 	}
-	if wb1[0].ContentDigest == wb2[0].ContentDigest {
-		t.Fatalf("edited part 0 digest did not change")
+	byID := func(blocks []modelcall.WireBlockProvenance, id string) modelcall.WireBlockProvenance {
+		for _, wb := range blocks {
+			for _, sp := range wb.Sources {
+				if sp.SourceID == id {
+					return wb
+				}
+			}
+		}
+		t.Fatalf("missing wire block for %s", id)
+		return modelcall.WireBlockProvenance{}
 	}
-	if wb1[1].ContentDigest == ([32]byte{}) || wb1[1].ContentDigest != wb2[1].ContentDigest {
-		t.Fatalf("unchanged part 1 neighbor digest changed or zero")
+
+	// Tools: tool:read unchanged, tool:write changed.
+	if byID(wb1, "tool:read").ContentDigest == ([32]byte{}) || byID(wb1, "tool:read").ContentDigest != byID(wb2, "tool:read").ContentDigest {
+		t.Fatalf("unchanged tool:read digest changed or zero")
+	}
+	if byID(wb1, "tool:write").ContentDigest == byID(wb2, "tool:write").ContentDigest {
+		t.Fatalf("edited tool:write digest did not change")
+	}
+	// System parts: both non-zero and unchanged.
+	if byID(wb1, "standing:core").ContentDigest == ([32]byte{}) || byID(wb1, "standing:agents").ContentDigest == ([32]byte{}) {
+		t.Fatalf("system part digests zero")
+	}
+	// Coalesced users: both at MessageIndex 0 (BlockIndex 0 and 1); u1 changed, u2 unchanged!
+	u1b1, u1b2 := byID(wb1, "history:u1"), byID(wb2, "history:u1")
+	u2b1, u2b2 := byID(wb1, "history:u2"), byID(wb2, "history:u2")
+	m1b1, m1b2 := byID(wb1, "history:m1"), byID(wb2, "history:m1")
+	if u1b1.MessageIndex != 0 || u1b1.BlockIndex != 0 || u2b1.MessageIndex != 0 || u2b1.BlockIndex != 1 {
+		t.Fatalf("coalesced user positions wrong: u1=(%d,%d) u2=(%d,%d)", u1b1.MessageIndex, u1b1.BlockIndex, u2b1.MessageIndex, u2b1.BlockIndex)
+	}
+	if m1b1.MessageIndex != 1 || m1b1.BlockIndex != 0 || m1b1.Role != "model" {
+		t.Fatalf("model reply position/role wrong: %+v", m1b1)
+	}
+	if u1b1.ContentDigest == u1b2.ContentDigest {
+		t.Fatalf("edited history:u1 digest did not change")
+	}
+	if u2b1.ContentDigest == ([32]byte{}) || u2b1.ContentDigest != u2b2.ContentDigest {
+		t.Fatalf("unchanged coalesced neighbor history:u2 digest changed or zero")
+	}
+	if m1b1.ContentDigest == ([32]byte{}) || m1b1.ContentDigest != m1b2.ContentDigest {
+		t.Fatalf("unchanged following model history:m1 digest changed or zero")
 	}
 }

@@ -54,6 +54,24 @@ func populateWireBlockDigests(wire map[string]json.RawMessage, dialect WireDiale
 
 func extractNormalizedTools(wire map[string]json.RawMessage, dialect WireDialect) [][]byte {
 	if raw, ok := wire["tools"]; ok {
+		if dialect == WireDialectVertexExpress {
+			var groups []struct {
+				FunctionDeclarations []json.RawMessage `json:"functionDeclarations"`
+			}
+			if json.Unmarshal(raw, &groups) == nil {
+				var out [][]byte
+				for _, g := range groups {
+					for _, decl := range g.FunctionDeclarations {
+						if norm, ok := canonicalizeJSON(decl); ok {
+							out = append(out, norm)
+						}
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
 		return extractNormalizedArray(raw, dialect, ModelInputTools)
 	}
 	if tcRaw, ok := wire["toolConfig"]; ok {
