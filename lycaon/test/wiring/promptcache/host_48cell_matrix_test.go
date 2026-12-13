@@ -195,8 +195,9 @@ func registerHost48Route(
 	// Direct Claude route: register one stable Anthropic provider eagerly.
 	t.Setenv("LYCAON_LLM_MOCK", "")
 	t.Setenv("LYCAON_LLM_MANUAL", "")
-	prevUtility := llm.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
-	t.Cleanup(func() { llm.SetUtilityCallsPolicy(prevUtility) })
+	if h.Sessions.Manager.Coordinator.Model.LLMService.UtilityCallsEnabled() {
+		t.Fatal("fail-closed: host must be booted with wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled)")
+	}
 
 	reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 	if reg == nil {
@@ -943,7 +944,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
-		h := wiring.BuildForTestAt(t, storeDir)
+		h := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, totalCalls+10)
 
 		workspaceDir := t.TempDir()
@@ -988,9 +989,6 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), ctxTimeout)
 		defer cancel()
-		if workload == "implementation_long" {
-			h.SeedProgress(t, ctx, sess.ID)
-		}
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, winSpec.WindowSource)
 
 		progressFn := func() int {
@@ -1226,7 +1224,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 		storeDir := t.TempDir()
 		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
-		h := wiring.BuildForTestAt(t, storeDir)
+		h := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		client := registerHost48Route(t, h, routeKind, srv.URL, routeID, modelID, "h48-"+cellID, winSpec, 30)
 		h.Start(t)
 
@@ -1463,7 +1461,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			return coordCalls
 		}
 		t.Run("boot1", func(t *testing.T) {
-			h1 := wiring.BuildForTestAt(t, storeDir)
+			h1 := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 			c1 := registerHost48Route(t, h1, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b1", winSpec, totalCalls+10)
 			askMode := api.SessionModeAsk
 			sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: c1.providerID, Model: c1.modelID}, workspaceDir)
@@ -1488,7 +1486,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			t.Fatalf("%s: aborting boot2 because boot1 failed", cellID)
 		}
 
-		h2 := wiring.BuildForTestAt(t, storeDir)
+		h2 := wiring.BuildForTestAt(t, storeDir, wiring.WithUtilityCallsPolicy(llm.UtilityCallsDisabled))
 		c2 := registerHost48Route(t, h2, routeKind, srv.URL, routeID, modelID, "h48-"+cellID+"-b2", winSpec, totalCalls+10)
 		ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
