@@ -160,7 +160,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 			if ino == 0 {
 				ino = a.allocInodeLocked()
 			}
-			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino)
+			node = newNodeFromSnapshot(snap, kind, a.now().UTC(), ino, append([]byte(nil), snap.Bytes...))
 		}
 		a.overlay[k] = node
 	}
