@@ -765,11 +765,11 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	gcPresentWithFixture := NewGuardContext()
 	gcPresentWithFixture.Anchor = AnchorToolPreInvoke
 	gcPresentWithFixture.FromScenario = true
-	gcPresentWithFixture.Invocation.NativeOperation = "read_file"
+	gcPresentWithFixture.Invocation.NativeOperation = "survey_repo"
 	gcPresentWithFixture.fixtureInputs = map[string]any{
 		"paintedwolf.command_form": "spoofed_form",
 	}
-	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
+	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
 	if resPresent.Decision == nil || resPresent.Decision.Code != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)

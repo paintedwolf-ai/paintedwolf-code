@@ -152,8 +152,59 @@ func factsToContext(facts map[string]any) *GuardContext {
 		gc.Anchor = v
 	}
 	gc.DeriveToolClassFacts()
+	attachFixtureMCPCatalog(gc, facts)
 	populateFixtureInputs(gc, facts)
 	return gc
+}
+
+type fixtureMCPCatalog struct {
+	configured []string
+	enabled    []string
+}
+
+func (c fixtureMCPCatalog) ProviderConfigured(id string) bool {
+	for _, s := range c.configured {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c fixtureMCPCatalog) ProviderEnabled(id string) bool {
+	for _, s := range c.enabled {
+		if s == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (c fixtureMCPCatalog) ConfiguredProviderIDs() []string { return c.configured }
+func (c fixtureMCPCatalog) EnabledProviderIDs() []string    { return c.enabled }
+func (c fixtureMCPCatalog) ResolveQualifiedTool(string) (string, string, bool) {
+	return "", "", false
+}
+
+func attachFixtureMCPCatalog(gc *GuardContext, facts map[string]any) {
+	var configured, enabled []string
+	if list, ok := facts["mcp_configured_servers"].([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				configured = append(configured, s)
+			}
+		}
+	}
+	if list, ok := facts["mcp_enabled_servers"].([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok {
+				enabled = append(enabled, s)
+			}
+		}
+	}
+	if len(configured) > 0 || len(enabled) > 0 {
+		gc.MCP.MCPCatalog = fixtureMCPCatalog{configured: configured, enabled: enabled}
+	}
 }
 
 func populateFixtureInputs(gc *GuardContext, facts map[string]any) {
