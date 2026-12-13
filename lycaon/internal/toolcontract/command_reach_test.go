@@ -31,7 +31,7 @@ func TestCommandLanguageReachableExcludesRetiredFormsEvenWithLegacyGrants(t *tes
 	}
 }
 
-func TestCommandFormToolOfResolvesActiveAndIgnoresRetired(t *testing.T) {
+func TestCommandFormToolOfIgnoresRetiredForms(t *testing.T) {
 	for _, name := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
 		if got := CommandFormToolOf(name); got != "" {
 			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)

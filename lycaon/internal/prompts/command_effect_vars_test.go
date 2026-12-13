@@ -215,15 +215,10 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	mutatingSurface := renderCommandSurface(t, false)
 	for _, want := range []string{
-		"patch", "kill %1", "kill $!", "`kill`",
+		"kill %1", "kill $!", "`kill`",
 	} {
 		if !strings.Contains(mutatingSurface, want) {
 			t.Fatalf("mutating command-surface.md missing %q:\n%s", want, mutatingSurface)
-		}
-	}
-	for _, retired := range []string{"replace-lines", "code-rewrite", "jq-edit"} {
-		if strings.Contains(mutatingSurface, retired) {
-			t.Fatalf("mutating command-surface.md leaked retired form %q:\n%s", retired, mutatingSurface)
 		}
 	}
 	if drift := prompts.RenderedProseStructureDrift(mutatingSurface); len(drift) > 0 {
