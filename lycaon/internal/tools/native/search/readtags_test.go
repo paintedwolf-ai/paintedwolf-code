@@ -815,35 +815,59 @@ func TestReadtagsPinnedOracleCorpus(t *testing.T) {
 			if oracleBin != "" {
 				oracleExecuted++
 				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", tc.args...)
-				if oCode != r.result.Status || oOut != r.stdout || (oErr != "") != (r.stderr != "") {
+				if oCode != r.result.Status || oOut != r.stdout || oErr != r.stderr {
 					t.Fatalf("oracle mismatch for %s (%v):\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q",
 						tc.id, tc.args, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
 				}
 			}
+			if r.stderr != "" {
+				t.Fatalf("unexpected non-empty stderr on successful %s: %q", tc.id, r.stderr)
+			}
 		})
 	}
-	// Verify diagnostic parity on error cases (missing tags file, malformed -Q expression).
+	// Verify exact exit status and diagnostic stderr parity on error cases
+	// (missing tags file, malformed -Q expression), normalizing only the
+	// oracle executable path prefix.
 	for _, errCase := range []struct {
-		id   string
-		args []string
+		id         string
+		args       []string
+		wantStatus int
+		wantStderr string
 	}{
-		{"diag-missing-tags", []string{"-t", "nonexistent.tags", "-l"}},
-		{"diag-bad-filter-expr", []string{"-Q", "(eq? $name", "-l"}},
+		{
+			id:         "diag-missing-tags",
+			args:       []string{"-t", "nonexistent.tags", "-l"},
+			wantStatus: 1,
+			wantStderr: "readtags: cannot open tag file: No such file or directory: nonexistent.tags\n",
+		},
+		{
+			id:         "diag-bad-filter-expr",
+			args:       []string{"-Q", "(eq? $name", "-l"},
+			wantStatus: 1,
+			wantStderr: "Failed to read the expression for filter: (eq? $name\nReason: READ-ERROR\n",
+		},
 	} {
 		t.Run(errCase.id, func(t *testing.T) {
 			r := h.exec("", append([]string{"readtags"}, errCase.args...)...)
-			if r.result.Status == 0 && r.err == nil {
-				t.Fatalf("expected non-zero status for %s", errCase.id)
+			if r.err != nil {
+				t.Fatalf("expected ordinary error status (nil host err) for %s, got %v", errCase.id, r.err)
 			}
-			if r.stderr == "" && r.err == nil {
-				t.Fatalf("expected diagnostic stderr or error for %s", errCase.id)
+			if r.result.Status != errCase.wantStatus {
+				t.Fatalf("%s status = %d, want %d (stderr=%q)", errCase.id, r.result.Status, errCase.wantStatus, r.stderr)
+			}
+			if r.stdout != "" {
+				t.Fatalf("%s stdout = %q, want empty", errCase.id, r.stdout)
+			}
+			if r.stderr != errCase.wantStderr {
+				t.Fatalf("%s stderr:\ngot:  %q\nwant: %q", errCase.id, r.stderr, errCase.wantStderr)
 			}
 			if oracleBin != "" {
 				oracleExecuted++
 				oOut, oErr, oCode := runOracleReadtags(t, h.root, "", errCase.args...)
-				if oCode == 0 || oErr == "" || oOut != r.stdout {
-					t.Fatalf("oracle diagnostic mismatch for %s: native=(rc=%d out=%q err=%q) oracle=(rc=%d out=%q err=%q)",
-						errCase.id, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr)
+				normOracleErr := strings.ReplaceAll(oErr, oracleBin+":", "readtags:")
+				if oCode != r.result.Status || oOut != r.stdout || normOracleErr != r.stderr {
+					t.Fatalf("oracle diagnostic mismatch for %s:\nnative: rc=%d out=%q err=%q\noracle: rc=%d out=%q err=%q (norm=%q)",
+						errCase.id, r.result.Status, r.stdout, r.stderr, oCode, oOut, oErr, normOracleErr)
 				}
 			}
 		})
