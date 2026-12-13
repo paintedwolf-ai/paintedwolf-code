@@ -134,7 +134,7 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 		return err
 	}
 	var pendingID string
-	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status='pending' AND run_key LIKE 'change:%' LIMIT 1`, sw.WatchID).Scan(&pendingID)
+	err = tx.QueryRowContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id=? AND status IN ('pending','queued') AND reserved_at IS NULL AND run_key LIKE 'change:%' AND config_generation=? LIMIT 1`, sw.WatchID, sw.Revision).Scan(&pendingID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -164,16 +164,16 @@ func enqueueStandingChangeTx(ctx context.Context, e *StandingEngine, tx *sql.Tx,
 	}
 	runID := uuid.NewString()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_runs (
- run_id,watch_id,project_id,run_key,status,scheduled_for,missed_count,
+ run_id,watch_id,project_id,config_generation,run_key,status,scheduled_for,missed_count,
  condition_detail_json,prompt_snapshot,spend_limit_usd,allow_unpriced,created_at,ended_at
- ) VALUES (?,?,?,?,?,?,0,?,?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, runKey, status, nowStr, string(detailBytes), sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, endedAt); err != nil {
+ ) VALUES (?,?,?,?,?,?,?,0,?,?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, sw.Revision, runKey, status, nowStr, string(detailBytes), sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, endedAt); err != nil {
 		return err
 	}
 	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, sw.Revision)
 }
 
 func skipBusyRunsTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw StandingWatch, runID string, now time.Time) error {
-	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND run_key NOT LIKE 'manual:%' AND (?='' OR run_id=?) RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID, runID, runID)
+	rows, err := tx.QueryContext(ctx, `UPDATE watch_runs SET status='skipped_busy',ended_at=? WHERE watch_id=? AND status='pending' AND ((?='' AND run_key LIKE 'timer:%') OR run_id=?) RETURNING run_id`, now.UTC().Format(time.RFC3339Nano), sw.WatchID, runID, runID)
 	if err != nil {
 		return err
 	}

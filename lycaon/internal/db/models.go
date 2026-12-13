@@ -2472,6 +2472,9 @@ type WatchRuns struct {
 	ProjectID           string         `json:"project_id"`
 	RunKey              string         `json:"run_key"`
 	Status              string         `json:"status"`
+	ConfigGeneration    int64          `json:"config_generation"`
+	ExecutionJson       sql.NullString `json:"execution_json"`
+	ReservedAt          sql.NullString `json:"reserved_at"`
 	ScheduledFor        string         `json:"scheduled_for"`
 	SessionID           sql.NullString `json:"session_id"`
 	MissedCount         int64          `json:"missed_count"`

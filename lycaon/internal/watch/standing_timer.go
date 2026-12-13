@@ -219,9 +219,9 @@ func insertTimerRunTx(ctx context.Context, e *StandingEngine, tx *sql.Tx, sw Sta
 		ended = nowStr
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_runs (
- run_id,watch_id,project_id,run_key,status,scheduled_for,missed_count,
+ run_id,watch_id,project_id,config_generation,run_key,status,scheduled_for,missed_count,
  condition_detail_json,gate_snapshot_json,prompt_snapshot,spend_limit_usd,allow_unpriced,created_at,ended_at
- ) VALUES (?,?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, runKey, status, schedStr, count, string(data), snapshot, sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, ended); err != nil {
+ ) VALUES (?,?,?,?,?,?,?,?,?,NULLIF(?,''),?,?,?,?,?)`, runID, sw.WatchID, sw.ProjectID, sw.Revision, runKey, status, schedStr, count, string(data), snapshot, sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr, ended); err != nil {
 		return err
 	}
 	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, "", sw.WatchID, runID, sw.Revision)

@@ -5236,6 +5236,9 @@ CREATE TABLE watch_runs (
         'fenced','canceled','skipped_overlap','skipped_unchanged','skipped_daily_cap',
         'skipped_busy','missed'
     )),
+    config_generation INTEGER NOT NULL DEFAULT 1 CHECK (config_generation > 0),
+    execution_json TEXT CHECK (execution_json IS NULL OR json_valid(execution_json)),
+    reserved_at TEXT,
     scheduled_for TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
     missed_count INTEGER NOT NULL DEFAULT 0 CHECK (missed_count >= 0),
@@ -5249,6 +5252,10 @@ CREATE TABLE watch_runs (
     ended_at TEXT
 ) STRICT;
 
+CREATE UNIQUE INDEX idx_watch_runs_active_watch ON watch_runs(watch_id)
+    WHERE reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner');
+CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
+    WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner'));
 CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;

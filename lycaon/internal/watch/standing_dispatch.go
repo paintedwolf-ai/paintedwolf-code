@@ -615,7 +615,7 @@ func scanWatchRun(row scanner) (WatchRun, error) {
 func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool, error) {
 	var runID string
 	err := tx.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
+		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('pending','queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC,run_id LIMIT 1`,
 		watchID).Scan(&runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
@@ -677,7 +677,7 @@ func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowS
 	}
 	_ = rows.Close()
 	if len(ids) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE watch_id = ? AND status IN ('pending', 'queued')`, nowStr, watchID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', reserved_at=NULL,ended_at = ? WHERE watch_id = ? AND status IN ('pending', 'queued')`, nowStr, watchID); err != nil {
 			return nil, err
 		}
 	}

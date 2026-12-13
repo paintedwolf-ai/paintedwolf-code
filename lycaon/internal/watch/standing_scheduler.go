@@ -49,10 +49,10 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 		return WatchRun{}, &DailyCapReachedError{WatchID: watchID, DailyRunCap: sw.DailyRunCap}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_runs (
-		run_id, watch_id, project_id, run_key, status, scheduled_for, missed_count,
+		run_id, watch_id, project_id, config_generation,run_key, status, scheduled_for, missed_count,
 		condition_detail_json, prompt_snapshot, spend_limit_usd, allow_unpriced, created_at
-	) VALUES (?, ?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?)`,
-		runID, watchID, projectID, runKey, nowStr, string(detailBytes),
+	) VALUES (?, ?, ?, ?, ?, 'pending', ?, 0, ?, ?, ?, ?, ?)`,
+		runID, watchID, projectID, sw.Revision, runKey, nowStr, string(detailBytes),
 		sw.Prompt, sw.RunSpendLimitUSD, boolToInt(sw.AllowUnpriced), nowStr); err != nil {
 		return WatchRun{}, err
 	}
