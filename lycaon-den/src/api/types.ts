@@ -5848,7 +5848,19 @@ export interface paths {
         /** List agent watches and person-owned standing watches for a project */
         get: operations["listProjectWatches"];
         put?: never;
-        /** Create a person-owned standing watch in a project */
+        /**
+         * Create a person-owned standing watch in a project
+         * @description A run consumes one daily start when its prompt is admitted. The allowance
+         *     resets at watch-local midnight. A zone change defers the current reset to
+         *     the first midnight in the new zone at or after the previous reset time.
+         *
+         *     The daily estimate assumes the current schedule and configured limits.
+         *     Actual charges can differ. A priced run counts estimated provider usage
+         *     from its own chat turn, workers and checkpoint continuations. Paid calls
+         *     already in flight can finish above the limit. Missing or unpriced usage
+         *     stops further paid calls. Allowing unpriced execution disables the run
+         *     limit and leaves the cumulative session ceiling in effect.
+         */
         post: operations["createStandingWatch"];
         delete?: never;
         options?: never;
@@ -5867,7 +5879,12 @@ export interface paths {
         get: operations["getProjectWatch"];
         put?: never;
         post?: never;
-        /** Delete a standing watch and its stored run history */
+        /**
+         * Remove a standing watch from the project and cancel future starts
+         * @description Deleting a watch preserves its chats and their origin. Admitted work
+         *     keeps its slot and spend guard until it settles. The host clears prompt
+         *     and gate snapshots after the completed-run retention window.
+         */
         delete: operations["deleteStandingWatch"];
         options?: never;
         head?: never;
@@ -33558,7 +33575,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project watches and daily spend ceiling summary */
+            /** @description Project watches and configured daily spend estimate */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -33802,7 +33819,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created and dispatched standing-watch run */
+            /** @description Recorded standing-watch run with its current admission status */
             200: {
                 headers: {
                     [name: string]: unknown;
