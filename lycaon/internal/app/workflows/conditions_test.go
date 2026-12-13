@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -51,8 +52,11 @@ func buildWorkerCycleConditionRuntime(
 	}
 	rt, err := Build(t.Context(), deps, nil)
 	testutil.FailErr(t, "build workflow runtime", err)
+	postures, err := profiles.LoadPostureRegistry()
+	testutil.FailErr(t, "load posture registry", err)
 	condDeps := ConditionDependencies{
 		Checkpoints: hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, recorder),
+		Postures:    postures,
 		WorkerQueue: queue,
 	}
 	if withWorkerState && queue != nil {
