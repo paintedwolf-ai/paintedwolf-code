@@ -27,7 +27,7 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   const stage = page.getByTestId("project-running-view");
   await sizeActivity(stage, 560, 744);
   const scroll = stage.getByTestId("activity-list-viewport");
-  const frame = stage.locator(".activity-scroll");
+  const frame = stage.locator(".den-stage-activity-scroll");
   await expect(frame.locator(":scope > .os-scrollbar-vertical")).toHaveCount(1);
   await expect(scroll.locator(".os-scrollbar")).toHaveCount(0);
   const disclosure = stage.getByTestId("standing-watch-select-24");
@@ -45,7 +45,7 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   await expect(scroll).toHaveCount(0);
   await expect(frame).toHaveCount(1);
   const editor = stage.getByTestId("standing-watch-editor");
-  await expect(editor.locator(":scope > .activity-footer")).toBeVisible();
+  await expect(editor.locator(":scope > .den-stage-activity-footer")).toBeVisible();
   await captureActivity(stage, info, "edit");
   await page.evaluate(async projectId => {
     const store = await import(/* @vite-ignore */ String("/src/watches/watches-store.ts")) as typeof import("../../src/watches/watches-store.ts");
@@ -70,9 +70,9 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
   const create = stage.getByTestId("activity-new-standing-watch");
   await sizeActivity(stage, 560, 744);
   await expect(create).toHaveAccessibleName("New standing watch");
-  await expect(create.locator(".activity-command__label")).toBeHidden();
+  await expect(create.locator(".den-stage-activity-command__label")).toBeHidden();
   await sizeActivity(stage, 561, 744);
-  await expect(create.locator(".activity-command__label")).toBeVisible();
+  await expect(create.locator(".den-stage-activity-command__label")).toBeVisible();
   await sizeActivity(stage, 584, 744);
   await captureActivity(stage, info, "empty");
   await create.press("Enter");
@@ -81,7 +81,7 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
   const viewport = stage.getByTestId("activity-editor-viewport");
   const dimensions = () => viewport.evaluate(box => ({
     overflowX: box.scrollWidth - box.clientWidth, overflowY: box.scrollHeight - box.clientHeight,
-    columns: Array.from(box.querySelectorAll<HTMLElement>(".activity-group .activity-columns"),
+    columns: Array.from(box.querySelectorAll<HTMLElement>(".den-stage-activity-group .den-stage-activity-columns"),
       grid => getComputedStyle(grid).gridTemplateColumns.split(" ").length),
   }));
   await expect.poll(dimensions).toEqual({ overflowX: 0, overflowY: 0, columns: [3, 3] });
@@ -89,8 +89,8 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     const bounds = (selector: string) => pane.querySelector(selector)!.getBoundingClientRect();
     const input = bounds('[data-testid="standing-watch-name-input"]');
     return [
-      input.left - bounds(".den-stage-back, .activity-title").left,
-      input.left - bounds(".activity-group legend").left,
+      input.left - bounds(".den-stage-back, .den-stage-activity-title").left,
+      input.left - bounds(".den-stage-activity-group legend").left,
       input.right - bounds('[data-testid="standing-watch-editor-save"]').right,
     ];
   });
@@ -106,7 +106,7 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     await expect.poll(async () => (await dimensions()).overflowX).toBe(0);
     await expect.poll(() => stage.evaluate(pane => {
       const control = pane.querySelector('input[type="checkbox"]')!.getBoundingClientRect();
-      const footer = pane.querySelector(".activity-footer")!.getBoundingClientRect();
+      const footer = pane.querySelector(".den-stage-activity-footer")!.getBoundingClientRect();
       return control.bottom <= footer.top && footer.bottom <= pane.getBoundingClientRect().bottom + 1;
     })).toBe(true);
   }

@@ -11,7 +11,7 @@ import {
   stopProjectBackgroundCommand,
 } from "../../project/project-background-store.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
-import { formatActivitySpendHeader } from "../../watches/watch-format.ts";
+import { createActivityActions } from "../watches/activity-actions.ts";
 import { createBlankEditorSeed, type StandingWatchEditorSeed } from "../../watches/watch-schedule-preview.ts";
 import {
   ensureProjectWatchesHydrated,
@@ -62,6 +62,8 @@ function ActivityStage(props: Props) {
   const client = () => props.appStore.state.sidecarStatus === "connected"
     ? props.client === undefined ? getLycaonClient() : props.client
     : null;
+  const actions = createActivityActions(client);
+  const [narrow, setNarrow] = createSignal(false);
   const background = () => projectBackgroundFor(projectId);
   const watches = () => projectWatchesFor(projectId);
   let viewport!: HTMLElement;
@@ -142,7 +144,6 @@ function ActivityStage(props: Props) {
       watches().error && `Watches: ${watches().error}`,
     ].filter(Boolean).join(" · ") || undefined;
   };
-  const spend = () => formatActivitySpendHeader(watches().standingWatches, watches().hasUnpricedStandingWatch);
   const titleText = () => {
     switch (editor()?.seed.mode) {
       case "keep": return "Keep as standing watch";
@@ -164,18 +165,19 @@ function ActivityStage(props: Props) {
     <BrowseStagePanel
       appStore={props.appStore}
       back={back()}
-      title={<span class="activity-title" tabIndex={-1} ref={title}>{titleText()}</span>}
+      title={<span class="den-stage-activity-title" tabindex={-1} ref={title}>{titleText()}</span>}
       primary={editor() || completed() ? undefined : (
-        <div class="activity-command">
+        <div class="den-stage-activity-command">
           <DenButton variant="primary" compact disabled={!canWrite()}
             data-activity-action="create" aria-label="New standing watch" data-tip="New standing watch"
             data-testid="activity-new-standing-watch"
             onClick={event => { origin = event.currentTarget; newWatch(); }}>
             <ThemeIcon slot="plus" size={14} />
-            <span class="activity-command__label">New standing watch</span>
+            <span class="den-stage-activity-command__label">New standing watch</span>
           </DenButton>
         </div>
       )}
+      onBandChange={tokens => setNarrow(tokens.split(" ").includes("max-560"))}
       scrollHost="content"
       requireClient={false}
       testId="project-running-view"
@@ -183,7 +185,7 @@ function ActivityStage(props: Props) {
       errorTestId="project-running-error"
     >
       <Show when={editor()} keyed fallback={
-        <Scrollport class="activity-scroll" contentClass="activity-content" viewportRef={listMounted}
+        <Scrollport class="den-stage-activity-scroll" contentClass="den-stage-activity-content" viewportRef={listMounted}
           viewport={{
             "data-testid": "activity-list-viewport",
             onFocusIn: event => { if (event.target instanceof HTMLElement) origin = event.target; },
@@ -197,14 +199,22 @@ function ActivityStage(props: Props) {
               <Show when={!anyRows() && client() && settled(background()) && settled(watches()) && !destination.pending()}>
                 <ActivityEmpty />
               </Show>
-              <Show when={spend()}>
-                <p class="activity-hint" data-testid="activity-daily-spend-line">{spend()}</p>
-              </Show>
               <StandingWatchesSection projectId={projectId} standingWatches={watches().standingWatches}
+                narrow={narrow()} actions={actions} hasUnpriced={watches().hasUnpricedStandingWatch}
+                onDeleted={(id, index) => {
+                  if (expanded() === id) setExpanded(null);
+                  queueMicrotask(() => {
+                    if (!viewport?.isConnected || editor() || completed()) return;
+                    const rows = watches().standingWatches;
+                    const next = rows[Math.min(index, rows.length - 1)];
+                    if (next) revealActivityRow(viewport, "watch:" + next.watch_id);
+                    else title.closest(".den-browse-stage")?.querySelector<HTMLElement>('[data-activity-action="create"]')?.focus();
+                  });
+                }}
                 selectedWatchId={expanded()} client={client} isDisconnected={!client()}
                 onSelectWatch={setExpanded} onEdit={id => route({ watchId: id })}
                 onOpenSession={props.onOpenSession} />
-              <ActivityLiveSection
+              <ActivityLiveSection actions={actions}
                 runningGroups={background().runningGroups}
                 liveAgentWatches={watches().liveAgentWatches}
                 outstandingRuns={watches().outstandingRuns}

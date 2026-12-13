@@ -658,7 +658,6 @@ describe("ProjectRunningView", () => {
     fireEvent.click(history());
     await screen.findByTestId("standing-watch-history");
     expect(screen.queryByTestId("standing-watch-editor")).toBeNull();
-    fireEvent.click(screen.getByTestId(`standing-watch-menu-${standingId}-trigger`));
     fireEvent.click(await screen.findByTestId(`standing-watch-edit-${standingId}`));
     const name = await screen.findByTestId<HTMLInputElement>("standing-watch-name-input");
     expect(document.activeElement).toBe(name);

@@ -24,13 +24,13 @@ export function ActivityFeedStatus(props: {
 
   return (
     <Show when={props.client} fallback={
-      <p class="activity-hint" role="status"
+      <p class="den-stage-activity-hint" role="status"
         data-testid={props.hasRows ? "project-running-reconnecting" : "project-running-unhydrated"}>
         Reconnecting to backend…
       </p>
     }>
       <Show when={loading()}>
-        <p class="activity-hint" role="status" data-testid="project-running-unhydrated">
+        <p class="den-stage-activity-hint" role="status" data-testid="project-running-unhydrated">
           Loading {loading()}…
         </p>
       </Show>
@@ -44,7 +44,7 @@ export function ActivityFeedStatus(props: {
           onClick={() => void refreshProjectWatches(props.client, props.projectId)}>Retry watches</DenButton>
       </Show>
       <Show when={props.pending && !watches().error}>
-        <Show when={props.lookupFailed} fallback={<p class="activity-hint" role="status">Opening activity…</p>}>
+        <Show when={props.lookupFailed} fallback={<p class="den-stage-activity-hint" role="status">Opening activity…</p>}>
           <div role="alert">Couldn’t load this watch. <DenButton variant="secondary" compact
             onClick={props.retryLookup}>Retry lookup</DenButton></div>
         </Show>
@@ -55,13 +55,13 @@ export function ActivityFeedStatus(props: {
 
 export function ActivityEmpty() {
   return (
-    <div class="activity-empty" data-testid="activity-empty-state">
+    <div class="den-stage-activity-empty" data-testid="activity-empty-state">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
         <path d="M2 12h5l3-9 4 18 3-9h5" />
       </svg>
       <h2 class="text-den-body font-medium" data-testid="project-running-empty">Nothing running or watching</h2>
-      <p class="activity-hint">Start a standing watch to run a prompt on a schedule or when files or Git refs change.</p>
+      <p class="den-stage-activity-hint">Start a standing watch to run a prompt on a schedule or when files or Git refs change.</p>
     </div>
   );
 }

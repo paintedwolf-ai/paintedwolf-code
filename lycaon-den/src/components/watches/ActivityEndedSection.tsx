@@ -55,23 +55,23 @@ export function ActivityEndedSection(props: Props) {
             class="project-running-ended__list flex flex-col gap-den-2"
             data-testid="project-running-ended-list"
           >
-            <For each={props.endedRuns}>
+            <For each={props.endedRuns} keyed={run => run.run_id}>
               {(run) => (
                 <li
-                  class="project-running-ended__row flex flex-col gap-den-1 rounded-den-sm border border-den-line bg-den-bg-surface p-den-2-5"
-                  data-activity-row={`activity-ended-run-${run.run_id}`}
-                  data-testid={`activity-ended-run-${run.run_id}`}
+                  class="project-running-ended__row den-stage-activity-row"
+                  data-activity-row={`activity-ended-run-${run().run_id}`}
+                  data-testid={`activity-ended-run-${run().run_id}`}
                 >
-                  <div class="flex items-start justify-between gap-den-3">
+                  <div class="den-stage-activity-row-main justify-between">
                     <span class="text-den-body font-medium text-den-text-primary">
-                      {run.watch_name}
+                      {run().watch_name}
                     </span>
-                    <Show when={run.session_id} keyed>
+                    <Show when={run().session_id} keyed>
                       {(sid) => (
                         <DenButton
                           variant="ghost"
                           compact
-                          data-testid={`activity-ended-run-open-chat-${run.run_id}`}
+                          data-testid={`activity-ended-run-open-chat-${run().run_id}`}
                           onClick={() => props.onOpenSession(sid)}
                         >
                           Open chat
@@ -80,8 +80,8 @@ export function ActivityEndedSection(props: Props) {
                     </Show>
                   </div>
                   <div class="flex flex-wrap items-center gap-den-3 text-den-caption text-den-text-muted">
-                    <span>{formatWatchRunStatus(run.status)}</span>
-                    <Show when={run.ended_at} keyed>
+                    <span>{formatWatchRunStatus(run().status)}</span>
+                    <Show when={run().ended_at} keyed>
                       {(endedAt) => (
                         <span
                           data-tip={viewerCalendarTimeFormat().fullDateTime(
@@ -104,11 +104,11 @@ export function ActivityEndedSection(props: Props) {
                   <ShowLatest when={proc()}>
                     {(item) => (
                       <li
-                        class="project-running-ended__row flex flex-col gap-den-1 rounded-den-sm border border-den-line bg-den-bg-surface p-den-2-5"
+                        class="project-running-ended__row den-stage-activity-row"
                         data-activity-row={`project-running-ended-row-${processId}`}
-                  data-testid={`project-running-ended-row-${processId}`}
+                        data-testid={`project-running-ended-row-${processId}`}
                       >
-                        <div class="flex items-start justify-between gap-den-3">
+                        <div class="den-stage-activity-row-main justify-between">
                           <code
                             class="font-mono text-den-body text-den-text-primary break-all"
                             data-testid={`project-running-ended-command-${processId}`}

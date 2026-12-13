@@ -107,15 +107,15 @@ export function StandingWatchEditor(props: Props) {
     }
   };
   return (
-    <form class="activity-editor" data-testid="standing-watch-editor" noValidate onSubmit={event => void submit(event)}>
-      <Scrollport class="activity-scroll" contentClass="activity-content"
+    <form class="den-stage-activity-editor" data-testid="standing-watch-editor" novalidate onSubmit={event => void submit(event)}>
+      <Scrollport class="den-stage-activity-scroll" contentClass="den-stage-activity-content"
         viewport={{ "data-testid": "activity-editor-viewport" }}>
-        <Show when={!props.client()}><p class="activity-hint" role="status">Reconnecting to backend…</p></Show>
+        <Show when={!props.client()}><p class="den-stage-activity-hint" role="status">Reconnecting to backend…</p></Show>
         <Show when={missing()}><p role="alert">This watch is no longer available.</p></Show>
         <Show when={seed.mode === "keep" && seed.watchId}>
-          <p class="activity-hint">Replacing this watch resets its timing and cancels runs that haven’t been admitted.</p>
+          <p class="den-stage-activity-hint">Replacing this watch resets its timing and cancels runs that haven’t been admitted.</p>
         </Show>
-        <fieldset disabled={saving()} class="activity-fields" inert={saving()}>
+        <fieldset disabled={saving()} class="den-stage-activity-fields" inert={saving()}>
           <legend class="sr-only">Standing watch</legend>
           <DenField label={seed.changedFields.has("name") ? "Name (changed)" : "Name"}>
             <DenInput id={fields.id("name")} ref={nameInput} required aria-describedby={fields.describedBy("name")}
@@ -143,7 +143,7 @@ export function StandingWatchEditor(props: Props) {
           </Show>
         </fieldset>
       </Scrollport>
-      <footer class="activity-footer">
+      <footer class="den-stage-activity-footer">
         <Show when={form.problem()?.reason || error()}>
           <p role="alert" id={fields.id("error")} class="text-den-caption text-den-err" data-testid="standing-watch-editor-error">
             {form.problem()?.reason || error()}
