@@ -1087,10 +1087,25 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 		testutil.FailErr(t, "write offline litellm cache", os.WriteFile(filepath.Join(cacheDir, "litellm.json"), cacheBytes, 0o600))
 
 		// Boot with the REAL production pricing path (no flat testCostPricer),
-		// eagerly register the loopback anthropic provider on llm.Registry, and
-		// bind global coordinator/lite policy to (routeID, modelID) BEFORE pricing
-		// lookup and session creation.
+		// enable only the offline-cached litellm source, then eagerly register
+		// the loopback anthropic provider and bind global coordinator/lite policy
+		// to (routeID, modelID) BEFORE pre-send pricing lookup and session creation.
 		h := wiring.BuildForTestAt(t, hostDir, wiring.WithProductionCostPricer())
+
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
+		defer cancel()
+
+		// Enable only the offline-cached litellm source via the supported settings API.
+		patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
+		patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
+		patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
+		patchReq.Header.Set("Content-Type", "application/json")
+		patchW := httptest.NewRecorder()
+		h.Server.ServeHTTP(patchW, patchReq)
+		if patchW.Code != http.StatusOK {
+			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
+		}
+
 		rawProv := anthropic.New(routeID, srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: 131072}}).
 			WithPromptCache(claudePolicy).
 			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
@@ -1108,20 +1123,6 @@ func TestPC10IndependentReferenceAccountingSQLiteLedgerAndSummaryParity(t *testi
 				Coordinator: llm.ModelRef{ProviderID: routeID, Model: modelID},
 				Lite:        llm.ModelRef{ProviderID: routeID, Model: modelID},
 			}))
-
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 30*time.Second)
-		defer cancel()
-
-		// Enable only the offline-cached litellm source via the supported settings API.
-		patchBody := `{"cost_tracking_enabled":true,"sources":[{"id":"litellm","enabled":true},{"id":"models-dev","enabled":false},{"id":"ai-pricing-fyi","enabled":false}]}`
-		patchReq := httptest.NewRequestWithContext(ctx, http.MethodPatch, "/v1/settings/pricing", strings.NewReader(patchBody))
-		patchReq.Header.Set("Authorization", "Bearer "+h.APIToken)
-		patchReq.Header.Set("Content-Type", "application/json")
-		patchW := httptest.NewRecorder()
-		h.Server.ServeHTTP(patchW, patchReq)
-		if patchW.Code != http.StatusOK {
-			t.Fatalf("PATCH pricing status=%d body=%s", patchW.Code, patchW.Body.String())
-		}
 
 		// Verify production pricing resolves the exact (routeID, modelID) differentiated
 		// rates and RateSnapshot BEFORE sending any prompt.

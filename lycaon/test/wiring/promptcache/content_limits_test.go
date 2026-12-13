@@ -1263,9 +1263,29 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 			}
 		}
 		promptMsg := wire.Messages[len(priorMsgs)]
-		if promptMsg.Role != string(api.MessageRoleUser) || extractMsgText(promptMsg.Content) != userPrompt {
-			t.Fatalf("%s prompt msg[%d] = (role=%q text=%q), want (user, %q)",
-				label, len(priorMsgs), promptMsg.Role, extractMsgText(promptMsg.Content), userPrompt)
+		// Anthropic merges consecutive user messages (the user prompt block plus
+		// host orientation/board blocks) into one user turn; verify the first text
+		// block matches the exact scripted userPrompt.
+		firstTextBlock := func(raw json.RawMessage) string {
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				return s
+			}
+			var blks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			testutil.FailErr(t, "unmarshal prompt content blocks", json.Unmarshal(raw, &blks))
+			for _, b := range blks {
+				if b.Type == "text" {
+					return b.Text
+				}
+			}
+			return ""
+		}
+		if promptMsg.Role != string(api.MessageRoleUser) || firstTextBlock(promptMsg.Content) != userPrompt {
+			t.Fatalf("%s prompt msg[%d] = (role=%q firstText=%q), want (user, %q)",
+				label, len(priorMsgs), promptMsg.Role, firstTextBlock(promptMsg.Content), userPrompt)
 		}
 	}
 	verifyOrderedSeededWireRows("send1", send1.RawBody)
