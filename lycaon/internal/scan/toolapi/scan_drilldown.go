@@ -19,14 +19,8 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-const (
-	toolScanList    = "scan_list"
-	toolScanSummary = "scan_summary"
-	toolScanQuery   = "scan_query"
-
-	// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
-	ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
-)
+// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
+const ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
 
 func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) error {
 	sessionProjectDir = strings.TrimSpace(sessionProjectDir)

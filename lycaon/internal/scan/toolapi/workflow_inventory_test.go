@@ -138,12 +138,6 @@ func (r *recordingAccounting) QueryWorkflowInventory(_ context.Context, sessionI
 	return `{"view":"accounting"}`, nil
 }
 
-type noFullScans struct{}
-
-func (noFullScans) RequestFull(context.Context, string, []string, api.ScanTrigger, scanbase.FullScanContext) (scanbase.FullPass, error) {
-	return scanbase.FullPass{}, errors.New("not used")
-}
-
 // The accounting view answers from the workflow's accepted evidence, not the
 // scan ledger; without a workflow source it fails instead of guessing.
 func TestScanQueryAccountingViewReadsWorkflowAccounting(t *testing.T) {

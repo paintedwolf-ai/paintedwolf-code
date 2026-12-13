@@ -406,6 +406,9 @@ func canonicalRecallRetirementCall(view string, args map[string]any) string {
 			Params: map[string]any{"view": view},
 		},
 	}
-	raw, _ := json.Marshal(help)
+	raw, err := json.Marshal(help)
+	if err != nil {
+		return ""
+	}
 	return string(raw)
 }

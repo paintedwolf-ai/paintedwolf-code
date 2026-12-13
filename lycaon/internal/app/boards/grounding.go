@@ -27,7 +27,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/decisions"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -152,8 +151,7 @@ func (r *Runtime) wireRecallTool() error {
 		if r.deps.Workflows != nil && r.deps.Workflows.Manager != nil {
 			accounting = r.deps.Workflows.Manager.Inventory
 		}
-		var settingsSvc *settings.Service
-		settingsSvc = r.deps.Settings.Service
+		settingsSvc := r.deps.Settings.Service
 		scanHandlers := r.deps.Scanning.RecordViewHandlers(r.deps.Execution.Rejections, settingsSvc, accounting)
 		bindings.ScanList = scanHandlers.List
 		bindings.ScanSummary = scanHandlers.Summary
