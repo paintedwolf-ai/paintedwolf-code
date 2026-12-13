@@ -247,7 +247,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	if !hasReadPath {
 		t.Errorf("combined review omitted read path subject")
 	}
-	for _, kind := range []string{"path", "socket", "local_port"} {
+	for _, kind := range []hitl.ApprovalTargetKind{hitl.ApprovalTargetPath, hitl.ApprovalTargetSocket, hitl.ApprovalTargetLocalPort} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
