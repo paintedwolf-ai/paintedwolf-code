@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -88,6 +89,7 @@ type ModelDeps struct {
 	CompactionConfig                 func(ctx context.Context, sess *api.Session) compaction.CompactionConfig
 	RecordCompactionTokenObservation func(sessionID, providerID, model string, reportedPromptTokens, transcriptEstimate int)
 	CompactAfterContextOverflow      func(ctx context.Context, sess *api.Session, history []api.Message, reportedWindow int) ([]api.Message, error)
+	SessionAreasFor                  func(ctx context.Context, sessionID string) projectroot.SessionAreas
 }
 
 type ToolsDeps struct {

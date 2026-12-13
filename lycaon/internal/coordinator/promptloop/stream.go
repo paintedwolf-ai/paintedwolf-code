@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -372,6 +373,18 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
+	if l.Deps.SessionAreasFor != nil {
+		responseAreas := l.Deps.SessionAreasFor(ctx, sessionID)
+		areasCache := map[string]projectroot.SessionAreas{sessionID: responseAreas}
+		sourceRequest.WithSessionAreas(responseAreas, func(id string) projectroot.SessionAreas {
+			if cached, ok := areasCache[id]; ok {
+				return cached
+			}
+			areas := l.Deps.SessionAreasFor(ctx, id)
+			areasCache[id] = areas
+			return areas
+		})
+	}
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
