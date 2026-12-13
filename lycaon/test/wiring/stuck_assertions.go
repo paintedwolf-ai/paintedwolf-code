@@ -102,7 +102,7 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 					ApprovalWait: reader.ApprovalWait,
 				}
 			}
-			var ledger workeroutcomes.ParentLedger
+			var ledger workeroutcomes.CycleLedger
 			var bounded workeroutcomes.BoundedParentLedger
 			if h.Workers != nil && h.Workers.Queue != nil {
 				ledger = h.Workers.Queue

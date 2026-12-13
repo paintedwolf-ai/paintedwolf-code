@@ -1,29 +1,18 @@
 package workflows
 
 import (
-	"context"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type stubWorkerCycleState struct {
-	idle bool
-	err  error
-	got  string
-}
-
-func (s *stubWorkerCycleState) WorkerCycleIdleByID(_ context.Context, _, _, completingJobID string) (bool, error) {
-	s.got = completingJobID
-	return s.idle, s.err
-}
 
 func evalWorkerCycleReady(t *testing.T, rt *Runtime, completingJobID string) (bool, error) {
 	t.Helper()
@@ -40,7 +29,11 @@ func evalWorkerCycleReady(t *testing.T, rt *Runtime, completingJobID string) (bo
 	})
 }
 
-func buildWorkerCycleConditionRuntime(t *testing.T, withQueue bool, state *stubWorkerCycleState) (*Runtime, *worker.SQLQueue, func()) {
+func buildWorkerCycleConditionRuntime(
+	t *testing.T,
+	withQueue bool,
+	withWorkerState bool,
+) (*Runtime, *worker.SQLQueue, func()) {
 	t.Helper()
 	database := testdbfixture.Open(t, "workflow-cond.db")
 	testdbseed.InsertSessionWithRoot(t, database, "session", testdbseed.DefaultProjectID, t.TempDir())
@@ -53,13 +46,17 @@ func buildWorkerCycleConditionRuntime(t *testing.T, withQueue bool, state *stubW
 		DataDir:       t.TempDir(),
 		Sessions:      store.NewSQL(database),
 		AuthzRecorder: authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
-		WorkerQueue:   queue,
-	}
-	if state != nil {
-		deps.WorkerState = state
 	}
 	rt, err := Build(t.Context(), deps, nil)
 	testutil.FailErr(t, "build workflow runtime", err)
+	condDeps := ConditionDependencies{WorkerQueue: queue}
+	if withWorkerState && queue != nil {
+		st := &workeroutcomes.State{}
+		st.SetWorkers(queue)
+		st.SetBoundedLedger(queue.ParentReads)
+		condDeps.WorkerState = st
+	}
+	testutil.FailErr(t, "build conditions", rt.BuildConditions(t.Context(), condDeps))
 	return rt, queue, func() { _ = database.Close() }
 }
 
@@ -68,18 +65,28 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("delegates to WorkerState when configured", func(t *testing.T) {
 		t.Parallel()
-		stub := &stubWorkerCycleState{idle: false}
-		rt, _, _ := buildWorkerCycleConditionRuntime(t, false, stub)
-		ok, err := evalWorkerCycleReady(t, rt, "job-excl")
-		testutil.FailErr(t, "evaluate WorkerState", err)
-		if ok || stub.got != "job-excl" {
-			t.Fatalf("ok=%t got=%q, want false and job-excl", ok, stub.got)
+		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, true)
+		job1, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
+			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
+			WorkerName: "w-state", AgentType: "path-explorer", Prompt: "p", Brief: "b",
+			ExecutionTarget: api.ExecutionTargetLocal,
+		})
+		testutil.FailErr(t, "enqueue worker", err)
+		ok, err := evalWorkerCycleReady(t, rt, "")
+		testutil.FailErr(t, "evaluate WorkerState busy", err)
+		if ok {
+			t.Fatal("WorkerState must report busy when worker is queued")
+		}
+		ok, err = evalWorkerCycleReady(t, rt, job1)
+		testutil.FailErr(t, "evaluate WorkerState excluded", err)
+		if !ok {
+			t.Fatal("WorkerState must satisfy when only completing job is excluded")
 		}
 	})
 
 	t.Run("nil queue disabled path succeeds without typed-nil dereference", func(t *testing.T) {
 		t.Parallel()
-		rt, _, _ := buildWorkerCycleConditionRuntime(t, false, nil)
+		rt, _, _ := buildWorkerCycleConditionRuntime(t, false, false)
 		ok, err := evalWorkerCycleReady(t, rt, "")
 		testutil.FailErr(t, "evaluate nil queue", err)
 		if !ok {
@@ -89,7 +96,7 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("parked-only worker blocks idle", func(t *testing.T) {
 		t.Parallel()
-		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, nil)
+		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, false)
 		_, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 			WorkerName: "w-parked", AgentType: "path-explorer", Prompt: "p", Brief: "b",
@@ -114,7 +121,7 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("completing exclusion satisfies alone and blocks with live sibling", func(t *testing.T) {
 		t.Parallel()
-		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, nil)
+		rt, queue, _ := buildWorkerCycleConditionRuntime(t, true, false)
 		job1, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 			ParentSessionID: "session", ProjectID: testdbseed.DefaultProjectID,
 			WorkerName: "w1", AgentType: "path-explorer", Prompt: "p1", Brief: "b1",
@@ -141,7 +148,7 @@ func TestWorkerCycleReadyConditionEvaluation(t *testing.T) {
 
 	t.Run("failed storage read propagates error rather than satisfying idle", func(t *testing.T) {
 		t.Parallel()
-		rt, _, closeDB := buildWorkerCycleConditionRuntime(t, true, nil)
+		rt, _, closeDB := buildWorkerCycleConditionRuntime(t, true, false)
 		closeDB()
 		ok, err := evalWorkerCycleReady(t, rt, "")
 		if err == nil || ok {
