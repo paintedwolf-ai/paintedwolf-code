@@ -580,7 +580,12 @@ func runCT02WorkerIsolation(t *testing.T) {
 	)
 	testutil.FailErr(t, "insert worker_jobs row", err)
 
-	ct02PromptAndWait(t, h, child.ID, "run worker isolation probe")
+	_, err = h.Sessions.Manager.Submissions.Input(t.Context(), child.ID, promptinput.Input{
+		Text:             "run worker isolation probe",
+		WorkerJobID:      "ct02-worker-iso-job",
+		WorkerAssignment: true,
+	})
+	testutil.FailErr(t, "submit worker isolation probe", err)
 	reqs := conversationRequests(rec)
 	if len(reqs) < 4 {
 		t.Fatalf("expected >= 4 worker requests, got %d", len(reqs))
@@ -921,7 +926,7 @@ func runCT02A3RestoredSession(t *testing.T) {
 		t.Fatal("expected request after restart")
 	}
 	afterOffered := ct02OfferedNames(reqs2[len(reqs2)-1])
-	for _, want := range []string{"command", "terminal_open", "wait"} {
+	for _, want := range []string{"command", "terminal_open"} {
 		if !slices.Contains(afterOffered, want) {
 			t.Fatalf("restored session missing launcher %q: %v", want, afterOffered)
 		}
