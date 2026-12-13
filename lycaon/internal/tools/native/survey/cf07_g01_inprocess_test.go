@@ -93,7 +93,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 		totalInstances = 600
 		seedBase       = "20261127"
 	)
-	commands := []string{"find", "grep", "wc", "summarize"}
+	commands := []string{"find", "grep", "wc"}
 	modes := []string{"ready", "stale_timeout", "cold_warming"}
 
 	summary := cf07G01Summary{
@@ -175,12 +175,11 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 		}
 	}
 
-	// 2. Real-route qualification of all 4 actual discovery routes (FindTool, GrepTool, wc Counter, SummarizeTool).
-	t.Run("real-routes-all-four", func(t *testing.T) { assertCF07G01DiscoveryRoutes(t, ctx, &summary) })
+	// 2. Real-route qualification of the live discovery routes (FindTool, GrepTool, wc Counter).
+	t.Run("real-routes", func(t *testing.T) { assertCF07G01DiscoveryRoutes(t, ctx, &summary) })
 
 	summary.FCF0101Confirmed = summary.SurveyInventoryWarmingIssued == 0 &&
-		summary.ColdSilentLiveFallbackCount > 0 &&
-		summary.ColdSummarizeWarmingSubtree > 0
+		summary.ColdSilentLiveFallbackCount > 0
 
 	if !summary.FCF0101Confirmed {
 		t.Fatalf("expected F-CF01-01 cold warming discrepancy confirmation, got %+v", summary)

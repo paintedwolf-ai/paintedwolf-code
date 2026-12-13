@@ -89,7 +89,8 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 		operation string
 		want      string
 	}{
-		{"survey_repo", "repo-map"},
+		{"survey_repo", ""},
+		{"summarize", ""},
 		{"replace_lines", "replace-lines"},
 		{"code_rewrite", "code-rewrite"},
 		{"edit", "edit"},
