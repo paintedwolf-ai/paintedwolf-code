@@ -252,9 +252,11 @@ func TestOutsideParentAuthorityCarriedThroughReplayAndRollbackF4(t *testing.T) {
 	testutil.FailErr(t, "apply outside write", applySourceMutation(context.Background(), plan))
 	testutil.FailErr(t, "verify outside write", verifySourceMutationApplied(context.Background(), plan, nil))
 
-	// Rollback carries OutsideParentIdentity and restores before-image.
+	// Rollback carries OutsideParentIdentity and restores before-image even when the forward context is cancelled.
 	batch := &sourceMutationPlan{Kind: "batch_write", Changed: true, Writes: []sourceMutationPlan{*plan}}
-	testutil.FailErr(t, "rollback outside write", rollbackSourceBatch(batch, []int{0}))
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	testutil.FailErr(t, "rollback outside write", rollbackSourceBatch(canceledCtx, batch, []int{0}))
 	got, err := os.ReadFile(abs)
 	testutil.FailErr(t, "read outside file after rollback", err)
 	if !bytes.Equal(got, before) {
@@ -266,5 +268,44 @@ func TestOutsideParentAuthorityCarriedThroughReplayAndRollbackF4(t *testing.T) {
 	badPlan.OutsideParentIdentity = "wrong-identity"
 	if err := verifySourceMutationApplied(context.Background(), &badPlan, nil); !errors.Is(err, ErrSourceMutationDiverged) {
 		t.Fatalf("verify with wrong outside identity = %v, want ErrSourceMutationDiverged", err)
+	}
+}
+
+func TestForwardWriteCancellationPreventsPublicationAndPreservesErrorF4(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	abs := filepath.Join(root, "doc.txt")
+	before := []byte("original-content")
+	after := []byte("should-not-publish")
+	testutil.FailErr(t, "seed original file", os.WriteFile(abs, before, 0o600))
+
+	plan := &sourceWritePlan{
+		RootPath:   root,
+		BaseSHA256: textfile.SHA256(before),
+		Result: SourceWriteResult{
+			Path:      "doc.txt",
+			AbsPath:   abs,
+			SizeBytes: int64(len(after)),
+			SHA256:    textfile.SHA256(after),
+			Before:    before,
+			After:     after,
+			Changed:   true,
+		},
+	}
+
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := applyProjectSourceWrite(canceledCtx, plan)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled forward write err = %v, want context.Canceled", err)
+	}
+	if errors.Is(err, ErrSourceWriteConflict) {
+		t.Fatalf("canceled forward write was misclassified as ErrSourceWriteConflict: %v", err)
+	}
+	got, readErr := os.ReadFile(abs)
+	testutil.FailErr(t, "read file after canceled write", readErr)
+	if !bytes.Equal(got, before) {
+		t.Fatalf("file changed after canceled forward write: %q, want %q", got, before)
 	}
 }

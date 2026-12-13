@@ -21,7 +21,7 @@ func isSourceDivergence(err error) bool {
 func applySourceMutation(ctx context.Context, plan *sourceMutationPlan) error {
 	switch plan.Kind {
 	case "write":
-		return applyProjectSourceWrite(&sourceWritePlan{Result: SourceWriteResult{
+		return applyProjectSourceWrite(ctx, &sourceWritePlan{Result: SourceWriteResult{
 			Path: plan.Path, RootID: plan.RootID, AbsPath: plan.AbsPath, SizeBytes: int64(len(plan.After)),
 			SHA256: plan.AfterSHA, Before: plan.Before, After: plan.After, Changed: plan.Changed,
 		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath, OutsideParentIdentity: plan.OutsideParentIdentity})
@@ -122,10 +122,10 @@ func applySourceBatchWrite(ctx context.Context, plan *sourceMutationPlan) error 
 		}
 		wasApplied, checkErr := planMatchesAfterDigest(ctx, write)
 		if checkErr != nil {
-			return errors.Join(checkErr, rollbackSourceBatch(plan, applied))
+			return errors.Join(checkErr, rollbackSourceBatch(ctx, plan, applied))
 		}
 		if err := applySourceMutation(ctx, write); err != nil {
-			return errors.Join(err, rollbackSourceBatch(plan, applied))
+			return errors.Join(err, rollbackSourceBatch(ctx, plan, applied))
 		}
 		if !wasApplied {
 			applied = append(applied, i)
@@ -134,7 +134,8 @@ func applySourceBatchWrite(ctx context.Context, plan *sourceMutationPlan) error 
 	return nil
 }
 
-func rollbackSourceBatch(plan *sourceMutationPlan, applied []int) error {
+func rollbackSourceBatch(ctx context.Context, plan *sourceMutationPlan, applied []int) error {
+	rollbackCtx := context.WithoutCancel(ctx)
 	var rollbackErr error
 	for i := len(applied) - 1; i >= 0; i-- {
 		write := plan.Writes[applied[i]]
@@ -143,7 +144,7 @@ func rollbackSourceBatch(plan *sourceMutationPlan, applied []int) error {
 			SizeBytes: int64(len(write.Before)), SHA256: write.BaseSHA256,
 			Before: write.After, After: write.Before, Changed: true,
 		}, BaseSHA256: write.AfterSHA, RootPath: write.RootPath, OutsideParentIdentity: write.OutsideParentIdentity}
-		if err := applyProjectSourceWrite(&rollback); err != nil {
+		if err := applyProjectSourceWrite(rollbackCtx, &rollback); err != nil {
 			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback %s: %w", write.Path, err))
 		}
 	}

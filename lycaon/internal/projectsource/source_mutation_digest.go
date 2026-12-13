@@ -50,9 +50,9 @@ func (b *boundedCountingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func streamBoundedSHA256Check(r io.Reader, limit int64, checkCancel func() error) (string, int64, bool, error) {
-	if checkCancel != nil {
-		if err := checkCancel(); err != nil {
+func streamBoundedSHA256(ctx context.Context, r io.Reader, limit int64) (string, int64, bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
 			return "", 0, false, err
 		}
 	}
@@ -60,8 +60,8 @@ func streamBoundedSHA256Check(r io.Reader, limit int64, checkCancel func() error
 	hasher := sha256.New()
 	var buf [sourceMutationDigestBufBytes]byte
 	for {
-		if checkCancel != nil {
-			if err := checkCancel(); err != nil {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
 				return "", reader.consumed, false, err
 			}
 		}
@@ -82,14 +82,6 @@ func streamBoundedSHA256Check(r io.Reader, limit int64, checkCancel func() error
 			return "", reader.consumed, false, err
 		}
 	}
-}
-
-func streamBoundedSHA256(ctx context.Context, r io.Reader, limit int64) (string, int64, bool, error) {
-	var checkCancel func() error
-	if ctx != nil {
-		checkCancel = ctx.Err
-	}
-	return streamBoundedSHA256Check(r, limit, checkCancel)
 }
 
 func planExpectedAfterSize(plan *sourceMutationPlan) (expected int64, known bool, limit int64) {
