@@ -403,7 +403,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := fitted[:0:0]
 		for _, row := range fitted {
-			if !row.RequestAssembly.Role.Properties().HistoryBoundary {
+			if !row.RequestFrame.Properties().HistoryBoundary {
 				kept = append(kept, row)
 			}
 		}
