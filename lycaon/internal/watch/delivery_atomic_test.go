@@ -149,7 +149,7 @@ func TestWW04AuthorityAtReplayAndClaim(t *testing.T) {
 	if replay.DeliveryID != batch.DeliveryID || len(replay.Matches) != 1 || !replay.Matches[0].Restricted || strings.Contains(FormatCollectedBatch(replay), "private") {
 		t.Fatal(replay)
 	}
-	testutil.FailErr(t, "release", ReleaseCollectBatch(ctx, s, o, batch.DeliveryID))
+	testutil.FailErr(t, "release", ReleaseCollectBatch(ctx, s, o.SessionID, batch.DeliveryID))
 	s.SetMatchReceiptMint(func(context.Context, *sql.Tx, string, string, string) (string, error) {
 		return "", errors.New("minted restricted evidence")
 	})
