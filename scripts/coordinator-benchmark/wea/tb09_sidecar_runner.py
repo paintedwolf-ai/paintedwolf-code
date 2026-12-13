@@ -25,9 +25,7 @@ import json
 import pathlib
 import re
 import secrets
-import socket
-import sqlite3
-import string
+import socket, sqlite3, string
 from vocab_catalog import session_active_statuses, session_settled_statuses
 SESSION_ACTIVE_STATUSES, SESSION_SETTLED_STATUSES = session_active_statuses(), session_settled_statuses()
 import subprocess
