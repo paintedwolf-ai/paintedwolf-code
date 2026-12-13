@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -55,9 +56,10 @@ func buildWorkerCycleConditionRuntime(
 	postures, err := profiles.LoadPostureRegistry()
 	testutil.FailErr(t, "load posture registry", err)
 	condDeps := ConditionDependencies{
-		Checkpoints: hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, recorder),
-		Postures:    postures,
-		WorkerQueue: queue,
+		Checkpoints:      hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, recorder),
+		Postures:         postures,
+		EffectiveCatalog: extpacks.Resolve(t.Context(), extpacks.ResolveInput{}),
+		WorkerQueue:      queue,
 	}
 	if withWorkerState && queue != nil {
 		st := &workeroutcomes.State{}
