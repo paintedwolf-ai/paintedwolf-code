@@ -474,13 +474,13 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 		t.Fatalf("16385 Unicode code points got HintCode=%q want WORKER_SUMMARY_TOO_LONG", resOver.HintCode)
 	}
 
-	// 2. Drive production wiring (wiring.BuildForTestAt + real read tool + real
+	// 2. Drive production wiring (wiring.BuildForTestAt + real command tool + real
 	//    Anthropic wire adapter), retain EVERY physical send, wait for full
 	//    workload completion, and assert on the captured wire JSON that
-	//    multibyte UTF-8 tool output is bounded to <= 1024 bytes through the
+	//    multibyte UTF-8 tool output is bounded to <= 1536 bytes through the
 	//    very last byte of the truncation notice without splitting any rune,
 	//    and that full artifact recall from the spill file recovers the file.
-	const capBytes = 1024
+	const capBytes = 1536
 	const toolUseID = "toolu_utf8_cap_1"
 	const startSentinel = "UTF8_START_狼🐺界"
 	const endSentinel = "UTF8_END_狼🐺界"
