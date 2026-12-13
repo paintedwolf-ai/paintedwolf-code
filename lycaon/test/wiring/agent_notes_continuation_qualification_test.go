@@ -1416,8 +1416,19 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 					if exp.Stdout == "" {
 						t.Fatalf("command handle %q canonical stdout is empty", handle)
 					}
-					if !strings.Contains(gotBody, exp.Stdout) {
-						t.Fatalf("recalled command handle %q (%q) missing canonical stdout %q:\ngot: %q", handle, cmdName, exp.Stdout, gotBody)
+					idx := strings.IndexByte(gotBody, '{')
+					if idx < 0 {
+						t.Fatalf("recalled command handle %q (%q) missing JSON envelope:\ngot: %q", handle, cmdName, gotBody)
+					}
+					var recalledEnv struct {
+						State  string `json:"state"`
+						Status *int   `json:"status"`
+						Stdout string `json:"stdout"`
+					}
+					testutil.FailErr(t, "unmarshal recalled command envelope "+handle, json.Unmarshal([]byte(gotBody[idx:]), &recalledEnv))
+					if recalledEnv.State != exp.State || recalledEnv.Status == nil || *recalledEnv.Status != *exp.Status || strings.TrimRight(recalledEnv.Stdout, "\n") != exp.Stdout {
+						t.Fatalf("recalled command handle %q (%q) envelope mismatch: got state=%q status=%v stdout=%q, want state=%q status=%d stdout=%q",
+							handle, cmdName, recalledEnv.State, recalledEnv.Status, strings.TrimRight(recalledEnv.Stdout, "\n"), exp.State, *exp.Status, exp.Stdout)
 					}
 				default:
 					t.Fatalf("unsupported advertised handle prefix %q on line: %s", handle, line)
