@@ -27,13 +27,12 @@ type RuleAction struct {
 
 // RuleDenial contains the guidance for a denied action.
 type RuleDenial struct {
-	Code              string   `yaml:"code"`
-	Message           string   `yaml:"message"`
-	PhaseRequired     string   `yaml:"phase_required,omitempty"`
-	PhaseRequiredName string   `yaml:"phase_required_name,omitempty"`
-	MinRequired       string   `yaml:"min_required,omitempty"`
-	MaxPlaybook       string   `yaml:"max_playbook,omitempty"`
-	Tools             []string `yaml:"tools,omitempty"`
+	Code              string `yaml:"code"`
+	Message           string `yaml:"message"`
+	PhaseRequired     string `yaml:"phase_required,omitempty"`
+	PhaseRequiredName string `yaml:"phase_required_name,omitempty"`
+	MinRequired       string `yaml:"min_required,omitempty"`
+	MaxPlaybook       string `yaml:"max_playbook,omitempty"`
 }
 
 func (d RuleDenial) validate() error {

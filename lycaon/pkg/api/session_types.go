@@ -407,6 +407,7 @@ const (
 	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
 )
+
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
