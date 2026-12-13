@@ -160,7 +160,7 @@ func TestGridBenchmarkReserveQualifiedAdvances(t *testing.T) {
 // without coupling them to the dense-grid ceiling.
 func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 	t.Run("small window never moves prematurely and preserves feasible reserve", func(t *testing.T) {
-		// 10-row window: lessReserve leaves 5 rows -> 4 rows after 2-row exchange alignment.
+		// 10-row window: lessReserve leaves 5 rows -> exact 4 rows after 2-row exchange alignment.
 		alloc := workingSetAllocation{rows: 10, tokens: 1 << 30, bytes: 1 << 30}
 		var rows []api.Message
 		var held int64
@@ -176,14 +176,86 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 				if boundary.limitingDimension != cutoffLimitRows {
 					t.Fatalf("step %d: limitingDimension = %q, want rows", i, boundary.limitingDimension)
 				}
-				// Forced advance must not collapse to the 2-row protected exchange
-				// just to chase a 32-row grid anchor: it must retain 4 rows (policy reserve).
+				// Every forced advance must retain exact 4 rows (6 free slots >= 5-row
+				// policy reserve), never snapping backward to a 32-row grid anchor that
+				// erases reserve or forward to collapse to the 2-row protected exchange.
 				kept := suffixUsage(rows, boundary.startOrd).rows
-				if kept < 4 || kept > alloc.rows {
-					t.Fatalf("step %d: forced advance kept %d rows (want 4..%d)", i, kept, alloc.rows)
+				if kept != 4 {
+					t.Fatalf("step %d: forced advance kept %d rows, want exact 4", i, kept)
 				}
 			}
 			held = boundary.startOrd
+		}
+	})
+
+	t.Run("grid anchor never erases feasible reserve on dense 1..40 held 29", func(t *testing.T) {
+		// Exact regression case: dense 2-row assistant/tool pairs at ordinals 1..40,
+		// held ord 29, row allocation 10, ample tokens/bytes. Floor is index 30 (ord 31)
+		// and reserve target is index 35 (ord 36 -> aligned ord 37, 4 kept). Nearest grid
+		// ord 32 (index 31 -> aligned ord 33, 8 kept) would erase the feasible 5-row reserve
+		// and must NOT be chosen.
+		alloc := workingSetAllocation{rows: 10, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		for ord := int64(1); ord <= 39; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		boundary := selectWorkingSetBoundary(rows, alloc, 29)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+			t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 37 {
+			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would erase feasible reserve)", boundary.startOrd)
+		}
+		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 4 {
+			t.Fatalf("kept = %d rows, want exact 4", kept)
+		}
+	})
+
+	t.Run("constrained byte and token windows preserve feasible policy reserve on gapped rows", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			alloc   workingSetAllocation
+			wantDim string
+		}{
+			{
+				name:    "bytes_constrained",
+				alloc:   workingSetAllocation{rows: 128, tokens: 1 << 30, bytes: 10_000},
+				wantDim: cutoffLimitBytes,
+			},
+			{
+				name:    "tokens_constrained",
+				alloc:   workingSetAllocation{rows: 128, tokens: 2400, bytes: 1 << 30},
+				wantDim: cutoffLimitTokens,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var rows []api.Message
+				var held int64
+				ord := int64(5)
+				reserveAlloc := tc.alloc.lessReserve()
+				for i := range 45 {
+					body := strings.Repeat("b", 300+(i%4)*250)
+					rows = append(rows, ordExchange(ord, body)...)
+					ord += 2 + int64(i%3)*5
+					prevFits := held > 0 && !suffixUsage(rows, held).exceeds(tc.alloc)
+					boundary := selectWorkingSetBoundary(rows, tc.alloc, held)
+					if prevFits && (boundary.advanced || boundary.startOrd != held) {
+						t.Fatalf("step %d: moved prematurely from %d to %d", i, held, boundary.startOrd)
+					}
+					if boundary.advanced {
+						if boundary.limitingDimension != tc.wantDim {
+							t.Fatalf("step %d: limitingDimension = %q, want %q", i, boundary.limitingDimension, tc.wantDim)
+						}
+						at := firstAtOrAfter(rows, boundary.startOrd)
+						protected := latestExchangeStart(rows)
+						if at < protected && suffixUsage(rows, boundary.startOrd).exceeds(reserveAlloc) {
+							t.Fatalf("step %d: forced advance at ord %d erased feasible reserve (used=%+v, reserve=%+v)",
+								i, boundary.startOrd, suffixUsage(rows, boundary.startOrd), reserveAlloc)
+						}
+					}
+					held = boundary.startOrd
+				}
+			})
 		}
 	})
 

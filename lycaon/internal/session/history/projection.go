@@ -239,11 +239,6 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return history
 	}
-	if refresh && !m.cutoffs.hasSession(sess.ID) {
-		if _, _, err := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryColdOpen); err != nil {
-			return nil, err
-		}
-	}
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil || !ok || view.Generation < sess.CompactionGeneration {
 		return history
