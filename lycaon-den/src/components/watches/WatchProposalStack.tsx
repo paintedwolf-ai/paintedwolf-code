@@ -137,11 +137,12 @@ function WatchProposalStack(props: Props) {
       class="flex flex-col gap-den-2"
       data-testid="watch-proposal-stack"
     >
-      <For each={visibleProposals()}>
-        {(watch) => {
+      <For each={visibleProposals()} keyed={item => item.watch_id}>
+        {(current) => {
+          const watch = untrack(current);
           const draft = watch.standing_draft;
           if (!draft) return null;
-          const proposal = createWatchProposal(watch, props.client, standingById);
+          const proposal = createWatchProposal(current, props.client, standingById);
           const changedFieldsLine = () => {
             const basis = proposal.basis();
             const seed = proposal.intent();
@@ -151,7 +152,7 @@ function WatchProposalStack(props: Props) {
           };
           const isBusy = () => proposal.busy() || busyHandles().has(watch.handle);
           const errText = () => proposal.error() ?? errorsByHandle().get(watch.handle);
-          const firstOverlap = () => watch.overlapping_standing?.[0];
+          const firstOverlap = () => current().overlapping_standing?.[0];
 
           return (
             <SystemNudge
@@ -252,7 +253,7 @@ function WatchProposalStack(props: Props) {
                     )}
                   </Show>
                   <p data-testid={`watch-proposal-expiry-${watch.handle}`}>
-                    Offer ends {formatOfferExpiry(watch.expires_at)}
+                    Offer ends {formatOfferExpiry(current().expires_at)}
                   </p>
                   <Show when={errText()}>
                     {(msg) => (
