@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -43,11 +44,15 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	}, dirA)
 	contractcheck.FailErr(t, "create session A", err)
 	modeAsk := api.SessionModeAsk
-	sessB, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
+	const projectB = "proj-interleaved-b"
+	testdbseed.InsertProject(t, h.DB, projectB)
+	testdbseed.InsertProjectRoot(t, h.DB, projectB, dirB)
+	sessB, err := h.Store.Sessions.Create(ctx, api.CreateSessionRequest{
+		ProjectID:  projectB,
 		ProviderID: "mock",
 		Model:      "mock",
 		Mode:       &modeAsk,
-	}, dirB)
+	}, projectB)
 	contractcheck.FailErr(t, "create session B", err)
 
 	reloadedA, err := h.Store.Sessions.Get(h.OwnerCtx(t, ctx), sessA.ID)
