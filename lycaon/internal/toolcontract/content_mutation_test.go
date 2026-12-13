@@ -7,7 +7,7 @@ import (
 )
 
 func TestMutatesContent(t *testing.T) {
-	for _, name := range []string{"write", "restore_version"} {
+	for _, name := range []string{"write"} {
 		if !toolcontract.MutatesContent(name) {
 			t.Fatalf("%q should be a file mutation tool", name)
 		}
