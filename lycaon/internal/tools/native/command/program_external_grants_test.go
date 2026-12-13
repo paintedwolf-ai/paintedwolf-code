@@ -442,11 +442,16 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 
 	// Refusal (bundled unavailable) must produce zero effects on either runtime.
 	f.Runtime.PortablePython = nil
-	_, refErr := callCommandArgs(t, f, t.Context(), map[string]any{
+	rawRef, refErr := callCommandArgs(t, f, t.Context(), map[string]any{
 		"command":        "python3 app.py",
 		"python_runtime": "bundled",
 	})
-	if reject := toolrejection.AsToolReject(refErr); reject == nil || reject.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+	if refErr == nil {
+		outRef := decodeOutcome(t, rawRef)
+		if outRef.StopCode != "COMMAND_PLATFORM_UNAVAILABLE" && (outRef.Refusal == nil || outRef.Refusal.Code != "COMMAND_PLATFORM_UNAVAILABLE") {
+			t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE refusal, got %+v", outRef)
+		}
+	} else if reject := toolrejection.AsToolReject(refErr); reject == nil || reject.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
 		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE refusal, got %v", refErr)
 	}
 	if got := countLinesFile(t, scriptCountFile); got != 1 {
