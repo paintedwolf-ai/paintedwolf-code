@@ -269,6 +269,7 @@ func (g *CapacityGate) Await(ctx context.Context, providerID, model string) erro
 		return nil
 	}
 	budget := providerretry.RequestDeliveryBudget(ctx, g.nowTime)
+	budget.Anchor(now)
 	deadline, hasDeadline := budget.EffectiveCapacityDeadline(ctx, sched.Window(), now)
 	desired := now.Add(left)
 	if hasDeadline && !desired.Before(deadline) {

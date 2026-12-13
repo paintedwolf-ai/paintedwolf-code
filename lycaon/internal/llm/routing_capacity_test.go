@@ -520,6 +520,10 @@ func TestRoutingRouteChangePreservesBudgetScopeAndWriteCount(t *testing.T) {
 		policy: basePolicy,
 		send: func(ctx context.Context) (*http.Response, error) {
 			httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
+			// First rejection at t=0s retries at t=2s (+2s), then second rejection asks for 15s -> exhausts at t=2s.
+			if clk.Now().Sub(t0) == 0 {
+				return &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody}, nil
+			}
 			return &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"15"}}, Body: http.NoBody}, nil
 		},
 	}
@@ -529,36 +533,54 @@ func TestRoutingRouteChangePreservesBudgetScopeAndWriteCount(t *testing.T) {
 		policy: basePolicy,
 		send: func(ctx context.Context) (*http.Response, error) {
 			httptrace.ContextClientTrace(ctx).WroteRequest(httptrace.WroteRequestInfo{})
-			routeBWrites.Add(1)
-			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
+			n := routeBWrites.Add(1)
+			if n == 1 {
+				// At t=2s (remaining 8s), a 4s Retry-After fits -> sends again at t=6s.
+				return &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"4"}}, Body: http.NoBody}, nil
+			}
+			// At t=6s (remaining 4s), a 5s Retry-After exceeds the original 10s budget -> refused without another send!
+			return &http.Response{StatusCode: 503, Header: http.Header{"Retry-After": {"5"}}, Body: http.NoBody}, nil
 		},
 	}
 
+	var currentRoute string
 	client := testRoutingWithProvider(t, routeA, gate)
 	testutil.FailErr(t, "register routeB", client.registry.Register(routeB))
+	client.resolve = func(context.Context) (*ModelSelection, error) {
+		return &ModelSelection{ProviderID: currentRoute, Model: "m"}, nil
+	}
 
-	// Anchor one logical call delivery budget across a route change from route-a -> route-b.
+	// Production entry point (RoutingClient.Stream) with a shared logical-call budget
+	// across an explicit caller route change from route-a -> route-b.
 	logicalCtx := providerretry.WithDeliveryBudget(t.Context(),
 		providerretry.WithBudgetClock(clk.Now),
 		providerretry.WithCapacityWindow(10*time.Second),
 	)
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}}
 
-	_, _, err := client.openWithCapacity(logicalCtx, &ModelSelection{ProviderID: "route-a", Model: "m"}, req)
+	currentRoute = "route-a"
+	_, err := client.Stream(logicalCtx, req)
 	if _, ok := failure.AsProviderOverloaded(err); !ok {
 		t.Fatalf("route-a err = %v, want overloaded", err)
 	}
-	// route-a is now in cooldown, but route-b must NOT be cooled down.
-	stream, _, err := client.openWithCapacity(logicalCtx, &ModelSelection{ProviderID: "route-b", Model: "m"}, req)
-	testutil.FailErr(t, "route-b should succeed immediately without route-a cooldown", err)
-	for range stream {
+	if got := clk.Now().Sub(t0); got != 2*time.Second {
+		t.Fatalf("elapsed after route-a = %v, want 2s", got)
 	}
-	if routeBWrites.Load() != 1 {
-		t.Fatalf("route-b writes = %d, want 1", routeBWrites.Load())
+	// route-a is now in cooldown, but route-b must NOT inherit route-a's cooldown.
+	currentRoute = "route-b"
+	_, err = client.Stream(logicalCtx, req)
+	if _, ok := failure.AsProviderOverloaded(err); !ok {
+		t.Fatalf("route-b err = %v, want overloaded when late retry exceeds original 10s window", err)
+	}
+	if routeBWrites.Load() != 2 {
+		t.Fatalf("route-b writes = %d, want 2 (late retry past original 10s window must be refused)", routeBWrites.Load())
+	}
+	if got := clk.Now().Sub(t0); got != 6*time.Second {
+		t.Fatalf("elapsed after route-b = %v, want 6s", got)
 	}
 	budget := providerretry.RequestDeliveryBudget(logicalCtx, clk.Now)
-	if snap := budget.Snapshot(clk.Now()); snap.Writes != 2 {
-		t.Fatalf("logical writes across route change = %d, want 2", snap.Writes)
+	if snap := budget.Snapshot(clk.Now()); snap.Writes != 4 || snap.Elapsed != 6*time.Second {
+		t.Fatalf("logical snapshot across route change = %+v, want Writes=4 Elapsed=6s", snap)
 	}
 }
 
@@ -688,4 +710,70 @@ func TestRoutingCancellationDuringBackoffDoesNotCancelPeer(t *testing.T) {
 	}
 	close(releasePeer)
 	testutil.FailErr(t, "peer must finish unaffected by canceled waiter", <-peerDone)
+}
+
+func TestRoutingBlockedInitialLaneRespectsCapacityDeadlineAndKeepsAdmittedStreamAlive(t *testing.T) {
+	t.Run("cooldown that fits plus blocked initial lane past expiry returns promptly with zero writes", func(t *testing.T) {
+		plane := NewUtilityPlane()
+		sched := providerretry.CapacityRetrySchedule{WindowMs: 80, InitialBackoffMs: 10, MaxBackoffMs: 40}
+		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 30})
+		gate.NoteFailure("local-lane", "m", &failure.ProviderOverloadedError{Status: 503})
+
+		var writes atomic.Int32
+		p := &attemptTestProvider{
+			id:           "local-lane",
+			singleFlight: true,
+			send: func(ctx context.Context) (*http.Response, error) {
+				writes.Add(1)
+				return &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody}, nil
+			},
+		}
+		client := testRoutingWithProvider(t, p, gate)
+		client.plane = plane
+		client.registry.SetUtilityPlane(plane)
+
+		// Hold the single-flight foreground lane so initial dispatch admission blocks past the remaining 50ms.
+		relHolder, err := plane.acquireForeground(t.Context(), p)
+		testutil.FailErr(t, "acquire foreground holder", err)
+		defer relHolder()
+
+		_, err = client.Complete(t.Context(), modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		if _, ok := failure.AsProviderOverloaded(err); !ok {
+			t.Fatalf("err = %v, want ProviderOverloadedError when blocked initial lane crosses capacity expiry", err)
+		}
+		if writes.Load() != 0 {
+			t.Fatalf("writes = %d, want 0", writes.Load())
+		}
+	})
+
+	t.Run("stream admitted before capacity expiry stays alive past capacity expiry", func(t *testing.T) {
+		sched := providerretry.CapacityRetrySchedule{WindowMs: 40, InitialBackoffMs: 10, MaxBackoffMs: 20}
+		gate := NewCapacityGate(CapacityPolicy{Retry: sched, CooldownMs: 5})
+
+		chunkReady := make(chan struct{})
+		p := &scriptedStreamProvider{
+			id: "slow-stream",
+			fn: func(int) (<-chan modelcall.StreamChunk, error) {
+				ch := make(chan modelcall.StreamChunk, 1)
+				go func() {
+					defer close(ch)
+					<-chunkReady
+					ch <- modelcall.StreamChunk{Content: "after-capacity-expiry", Done: true}
+				}()
+				return ch, nil
+			},
+		}
+		client := testRoutingWithProvider(t, p, gate)
+		stream, err := client.Stream(t.Context(), modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}}})
+		testutil.FailErr(t, "open stream before capacity expiry", err)
+
+		// Wait past the 40ms capacity window before sending the stream chunk.
+		time.Sleep(60 * time.Millisecond)
+		close(chunkReady)
+		comp, _, err := modelcall.CollectStream(stream)
+		testutil.FailErr(t, "stream must outlive capacity window", err)
+		if comp.Content != "after-capacity-expiry" {
+			t.Fatalf("content = %q, want after-capacity-expiry", comp.Content)
+		}
+	})
 }

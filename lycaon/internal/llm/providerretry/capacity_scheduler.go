@@ -23,6 +23,11 @@ const (
 // updated request while preserving the shared delivery and capacity budgets.
 var ErrScreenBasisUpdated = errors.New("outbound screen basis updated during retry wait")
 
+// ErrCapacityWindowExpired is the context cancel cause used when a temporary
+// blocking admission wait (dispatch lane or rate gate) exceeds the logical
+// call's remaining capacity window.
+var ErrCapacityWindowExpired = errors.New("capacity wait window expired")
+
 // CapacityRetrySchedule is the single host timing policy for capacity retries.
 type CapacityRetrySchedule struct {
 	WindowMs         int `yaml:"window_ms"`
@@ -365,11 +370,11 @@ func (p ProviderHTTPRetry) WaitCapacityRetry(
 			if remaining <= 0 {
 				return true, nil
 			}
-			reacquireCtx, cancelReacquire = context.WithTimeout(ctx, remaining)
+			reacquireCtx, cancelReacquire = context.WithDeadlineCause(ctx, time.Now().Add(remaining), ErrCapacityWindowExpired)
 			defer cancelReacquire()
 		}
 		if reacquireErr := lease.ReacquireAfterWait(reacquireCtx); reacquireErr != nil {
-			if hasDeadline && ctx.Err() == nil && reacquireCtx.Err() != nil {
+			if hasDeadline && ctx.Err() == nil && errors.Is(context.Cause(reacquireCtx), ErrCapacityWindowExpired) {
 				return true, nil
 			}
 			return false, reacquireErr
@@ -384,4 +389,46 @@ func (p ProviderHTTPRetry) WaitCapacityRetry(
 	}
 	budget.incCapacityRetries()
 	return false, nil
+}
+
+// AdmitWithinCapacity obtains rate-gate admission while bounding blocking waits
+// by the logical call's capacity deadline whenever a capacity window is active
+// (either already anchored or after a capacity fault). Distinct admission errors
+// and caller cancellation are preserved; expired=true is returned only when the
+// capacity window itself expires before admission completes. The temporary
+// deadline is never attached to the caller context or admitted stream.
+func (a ProviderAttempt) AdmitWithinCapacity(ctx context.Context, budget *DeliveryBudget) (adm *Admission, expired bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	nowFn := a.Policy.now
+	_, _, hasCapFault := budget.CapacityFaultState()
+	shouldBound := hasCapFault || (budget != nil && budget.IsAnchored() && a.Policy.Capacity != nil && !a.Policy.Capacity.Disabled)
+	admitCtx := ctx
+	var cancelAdmit context.CancelFunc
+	var capDeadline time.Time
+	var hasCapDeadline bool
+	if shouldBound {
+		now := nowFn()
+		capDeadline, hasCapDeadline = budget.effectiveCapacityDeadline(ctx, a.Policy.CapacitySchedule().Window(), now)
+		if hasCapDeadline {
+			remaining := capDeadline.Sub(now)
+			if remaining <= 0 {
+				return nil, true, nil
+			}
+			admitCtx, cancelAdmit = context.WithDeadlineCause(ctx, time.Now().Add(remaining), ErrCapacityWindowExpired)
+			defer cancelAdmit()
+		}
+	}
+	adm, err = a.Admission(admitCtx)
+	if err != nil {
+		if shouldBound && hasCapDeadline && ctx.Err() == nil && errors.Is(context.Cause(admitCtx), ErrCapacityWindowExpired) {
+			return nil, true, nil
+		}
+		return nil, false, err
+	}
+	if shouldBound && hasCapDeadline && !nowFn().Before(capDeadline) {
+		return nil, true, nil
+	}
+	return adm, false, nil
 }

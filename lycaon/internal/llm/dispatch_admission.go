@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -300,9 +302,20 @@ func (l *screenedDispatchLease) currentScreened() modelcall.CompletionRequest {
 
 func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelcall.CompletionRequest, adm *callAdmission) (context.Context, *screenedDispatchLease, *callAdmission, error) {
 	original := cloneCompletionRequest(req)
+	budget := providerretry.RequestDeliveryBudget(ctx, nil)
+	wasAnchored := budget.IsAnchored()
+	screenStart := budget.Now()
 	screened, basis, err := p.screenOnce(ctx, original, false)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	screenEnd := budget.Now()
+	if wasAnchored {
+		// Retain any elapsed pre-screening cooldown time while excluding exempt approval wait.
+		budget.ExtendForExemptApproval(screenEnd.Sub(screenStart))
+	} else {
+		// Anchor the capacity window once upon entering provider admission after screening/approval.
+		budget.Anchor(screenEnd)
 	}
 	if adm == nil {
 		adm = p.defaultForegroundAdmission()
@@ -323,6 +336,22 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 	if !adm.foreground && adm.class == UtilityClassOverlay {
 		waitCtx, cancelOverlay = context.WithTimeout(ctx, adm.plane.lanes.overlayWaitOrDefault())
 		defer cancelOverlay()
+	}
+	var cancelCapacityWait context.CancelFunc
+	capNow := budget.Now()
+	if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, 0, capNow); hasCapDeadline {
+		remaining := capDeadline.Sub(capNow)
+		if remaining <= 0 {
+			return nil, nil, nil, &failure.ProviderOverloadedError{
+				ProviderID: p.ID(),
+				Model:      original.Model,
+				Status:     http.StatusServiceUnavailable,
+				Attempts:   budget.Attempts(),
+				Detail:     "provider capacity window expired before dispatch admission",
+			}
+		}
+		waitCtx, cancelCapacityWait = context.WithDeadlineCause(waitCtx, time.Now().Add(remaining), providerretry.ErrCapacityWindowExpired)
+		defer cancelCapacityWait()
 	}
 
 	admittedCtx := ctx
@@ -364,7 +393,15 @@ func (p *secretScreenedProvider) screenAndAdmit(ctx context.Context, req modelca
 		if rawCancel != nil {
 			rawCancel()
 		}
-		if ctx.Err() == nil && !adm.foreground && adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(waitCtx), providerretry.ErrCapacityWindowExpired) {
+			admitErr = &failure.ProviderOverloadedError{
+				ProviderID: p.ID(),
+				Model:      original.Model,
+				Status:     http.StatusServiceUnavailable,
+				Attempts:   budget.Attempts(),
+				Detail:     "provider capacity window expired waiting for dispatch admission",
+			}
+		} else if ctx.Err() == nil && !adm.foreground && adm.class == UtilityClassOverlay && waitCtx.Err() != nil {
 			admitErr = ErrLiteBusy
 		}
 		lifecycleFromContext(ctx).record(ctx, "admitted",

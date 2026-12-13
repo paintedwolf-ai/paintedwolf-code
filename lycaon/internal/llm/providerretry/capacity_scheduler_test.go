@@ -519,3 +519,115 @@ func TestCapacitySchedulerRateWaitCrossingExpiryReturnsWithoutSend(t *testing.T)
 		t.Fatalf("writes = %d, want 1 (must not send after rate-gate wait crosses capacity expiry)", writes)
 	}
 }
+
+func TestCapacitySchedulerPreservesDistinctAdmissionErrorAndMixed503Then429Bound(t *testing.T) {
+	t.Run("distinct non-timeout admission error is preserved after capacity fault", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		gate := NewProviderRateGate("")
+		gate.now = clk.Now
+		gate.jitter = func(window int) int { return window }
+		sentinel := errors.New("rate state storage corrupted")
+		sleepCalls := 0
+		gate.sleep = func(context.Context, time.Duration) error {
+			sleepCalls++
+			return sentinel
+		}
+
+		policy := ProviderHTTPRetry{
+			RateLimit: &ProviderRatePolicy{
+				Adaptive:          true,
+				Scope:             "provider",
+				InitialMs:         10,
+				MaxBackoffMs:      100,
+				RecoverySuccesses: 2,
+			},
+			MaxRetries:  1,
+			MaxWaitMs:   1000,
+			BackoffMs:   []int{10},
+			Statuses:    []int{http.StatusTooManyRequests},
+			WaitHeaders: []string{"Retry-After"},
+			Capacity: &ProviderCapacityMapping{
+				Statuses:    []int{http.StatusServiceUnavailable},
+				WaitHeaders: []string{"Retry-After"},
+			},
+		}.BindRateGate(gate, "origin-err").
+			BindCapacitySchedule(CapacityRetrySchedule{WindowMs: 500, InitialBackoffMs: 10, MaxBackoffMs: 20}).
+			BindClockAndSleep(clk.Now, clk.Sleep, zeroJitter)
+
+		writes := 0
+		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(500*time.Millisecond))
+		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+			ProviderID: "r", Model: "m", Policy: policy,
+			Send: func(sendCtx context.Context) (*http.Response, error) {
+				markWrite(sendCtx)
+				writes++
+				peerAdm, _ := (ProviderAttempt{ProviderID: "r", Model: "m", Policy: policy}).Admission(t.Context())
+				_ = peerAdm.Limited(t.Context(), http.Header{"Retry-After": {"1"}}, policy)
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+			},
+		})
+		if !errors.Is(err, sentinel) {
+			t.Fatalf("err = %v, want distinct admission error %v", err, sentinel)
+		}
+		if writes != 1 || sleepCalls != 1 {
+			t.Fatalf("writes=%d sleepCalls=%d, want 1/1", writes, sleepCalls)
+		}
+	})
+
+	t.Run("mixed 503 then 429 delayed retry retains capacity bound", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+		clk := newFakeClock(t0)
+		gate := NewProviderRateGate("")
+		gate.now = clk.Now
+		gate.jitter = func(window int) int { return window }
+		gate.sleep = func(sleepCtx context.Context, d time.Duration) error {
+			if deadline, ok := sleepCtx.Deadline(); ok && time.Until(deadline) > 0 {
+				<-sleepCtx.Done()
+				return sleepCtx.Err()
+			}
+			return clk.Sleep(sleepCtx, d)
+		}
+
+		policy := ProviderHTTPRetry{
+			RateLimit: &ProviderRatePolicy{
+				Adaptive:          true,
+				Scope:             "provider",
+				InitialMs:         100,
+				MaxBackoffMs:      1000,
+				RecoverySuccesses: 2,
+			},
+			MaxRetries:  2,
+			MaxWaitMs:   1000,
+			BackoffMs:   []int{10, 10},
+			Statuses:    []int{http.StatusTooManyRequests},
+			WaitHeaders: []string{"Retry-After"},
+			Capacity: &ProviderCapacityMapping{
+				Statuses:    []int{http.StatusServiceUnavailable},
+				WaitHeaders: []string{"Retry-After"},
+			},
+		}.BindRateGate(gate, "origin-mixed").
+			BindCapacitySchedule(CapacityRetrySchedule{WindowMs: 40, InitialBackoffMs: 10, MaxBackoffMs: 20}).
+			BindClockAndSleep(clk.Now, clk.Sleep, zeroJitter)
+
+		writes := 0
+		ctx := WithDeliveryBudget(t.Context(), WithBudgetClock(clk.Now), WithCapacityWindow(40*time.Millisecond))
+		_, err := RunProviderAttempts(ctx, ProviderAttempt{
+			ProviderID: "r", Model: "m", Policy: policy,
+			Send: func(sendCtx context.Context) (*http.Response, error) {
+				markWrite(sendCtx)
+				writes++
+				if writes == 1 {
+					return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{}, Body: http.NoBody}, nil
+				}
+				return &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Retry-After": {"1"}}, Body: http.NoBody}, nil
+			},
+		})
+		if _, ok := failure.AsProviderOverloaded(err); !ok {
+			t.Fatalf("err = %v, want ProviderOverloadedError when 503->429 delayed retry crosses capacity window", err)
+		}
+		if writes != 2 {
+			t.Fatalf("writes = %d, want 2 (503 + 429; delayed retry must not send past capacity expiry)", writes)
+		}
+	})
+}

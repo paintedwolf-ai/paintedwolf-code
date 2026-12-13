@@ -24,6 +24,9 @@ type DeliveryBudget struct {
 	capacityDeadline time.Time
 	callerLimit      time.Duration
 	capacityRetryCnt int
+	sawCapacityFault bool
+	lastCapFault     Fault
+	lastCapRetryWait time.Duration
 	progress         DeliveryProgress
 }
 
@@ -60,9 +63,15 @@ func WithCallerLimit(limit time.Duration) DeliveryBudgetOption {
 	}
 }
 
-// WithDeliveryBudget anchors transport accounting and the capacity wait window
-// on ctx if none is already present. Calling it again on a context that already
-// carries a budget preserves the existing anchor (e.g. across route changes).
+// WithDeliveryBudget attaches a logical-call delivery and capacity budget to
+// ctx if none is already present. Calling it again on a context that already
+// carries a budget preserves the existing budget (e.g. across explicit route
+// re-entry within the same logical call).
+//
+// The capacity window is NOT anchored until Anchor(now) is called (either when
+// entering provider admission after secret screening/approvals, or when a
+// shared cooldown wait begins), so human approval time does not consume the
+// capacity window.
 func WithDeliveryBudget(ctx context.Context, opts ...DeliveryBudgetOption) context.Context {
 	if _, ok := ctx.Value(deliveryBudgetKey{}).(*DeliveryBudget); ok {
 		return ctx
@@ -73,11 +82,61 @@ func WithDeliveryBudget(ctx context.Context, opts ...DeliveryBudgetOption) conte
 			opt(b)
 		}
 	}
-	b.start = b.now()
+	return context.WithValue(ctx, deliveryBudgetKey{}, b)
+}
+
+// Anchor starts the logical call's monotonic clock and capacity deadline once.
+// Subsequent calls are no-ops so retries and route changes never reset the
+// anchored window.
+func (b *DeliveryBudget) Anchor(now time.Time) {
+	if b == nil {
+		return
+	}
+	if now.IsZero() {
+		now = b.now()
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.start.IsZero() {
+		return
+	}
+	b.start = now
 	if b.capacityWindow > 0 {
 		b.capacityDeadline = b.start.Add(b.capacityWindow)
 	}
-	return context.WithValue(ctx, deliveryBudgetKey{}, b)
+}
+
+// Now returns the current instant on the budget's clock.
+func (b *DeliveryBudget) Now() time.Time {
+	if b != nil && b.now != nil {
+		return b.now()
+	}
+	return time.Now()
+}
+
+// ExtendForExemptApproval excludes exempt outbound screening / human approval
+// duration from an already-anchored capacity deadline while preserving any
+// elapsed cooldown time that occurred before screening.
+func (b *DeliveryBudget) ExtendForExemptApproval(d time.Duration) {
+	if b == nil || d <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.capacityDeadline.IsZero() {
+		b.capacityDeadline = b.capacityDeadline.Add(d)
+	}
+}
+
+// IsAnchored reports whether the logical call has entered provider admission
+// (or a shared cooldown wait) and started its capacity clock.
+func (b *DeliveryBudget) IsAnchored() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.start.IsZero()
 }
 
 // RequestDeliveryBudget returns the logical call's delivery budget from ctx, or
@@ -107,6 +166,12 @@ func (b *DeliveryBudget) observe(delivered bool) DeliveryProgress {
 func (b *DeliveryBudget) observeAt(delivered bool, now time.Time) DeliveryProgress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.start.IsZero() {
+		b.start = now
+		if b.capacityWindow > 0 {
+			b.capacityDeadline = b.start.Add(b.capacityWindow)
+		}
+	}
 	b.progress.Attempts++
 	if delivered {
 		b.progress.Writes++
@@ -120,7 +185,7 @@ func (b *DeliveryBudget) Snapshot(now time.Time) DeliveryProgress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.progress
-	if !now.IsZero() {
+	if !now.IsZero() && !b.start.IsZero() {
 		p.Elapsed = now.Sub(b.start)
 	}
 	return p
@@ -145,6 +210,25 @@ func (b *DeliveryBudget) incCapacityRetries() {
 	b.capacityRetryCnt++
 }
 
+// NoteCapacityFault records that this logical call entered capacity waiting.
+// The flag persists across mixed 429/503 retries and screening restarts so the
+// original capacity deadline bound is never dropped.
+func (b *DeliveryBudget) NoteCapacityFault(fault Fault, retryAfter time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sawCapacityFault = true
+	b.lastCapFault = fault
+	b.lastCapRetryWait = retryAfter
+}
+
+// CapacityFaultState reports whether this logical call has observed a capacity
+// rejection and returns the latest capacity fault and retry-after hint.
+func (b *DeliveryBudget) CapacityFaultState() (Fault, time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lastCapFault, b.lastCapRetryWait, b.sawCapacityFault
+}
+
 // EffectiveCapacityDeadline returns the earliest bound among the anchored
 // capacity window, any caller turn limit, and ctx.Deadline().
 func (b *DeliveryBudget) EffectiveCapacityDeadline(ctx context.Context, fallbackWindow time.Duration, now time.Time) (time.Time, bool) {
@@ -153,12 +237,18 @@ func (b *DeliveryBudget) EffectiveCapacityDeadline(ctx context.Context, fallback
 
 func (b *DeliveryBudget) effectiveCapacityDeadline(ctx context.Context, fallbackWindow time.Duration, now time.Time) (time.Time, bool) {
 	b.mu.Lock()
-	if b.capacityDeadline.IsZero() && fallbackWindow > 0 {
-		if b.start.IsZero() {
-			b.start = now
+	if b.start.IsZero() && (b.capacityWindow > 0 || fallbackWindow > 0) {
+		b.start = now
+	}
+	if b.capacityDeadline.IsZero() {
+		win := b.capacityWindow
+		if win <= 0 {
+			win = fallbackWindow
 		}
-		b.capacityWindow = fallbackWindow
-		b.capacityDeadline = b.start.Add(fallbackWindow)
+		if win > 0 && !b.start.IsZero() {
+			b.capacityWindow = win
+			b.capacityDeadline = b.start.Add(win)
+		}
 	}
 	deadline := b.capacityDeadline
 	callerLimit := b.callerLimit

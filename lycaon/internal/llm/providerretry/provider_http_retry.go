@@ -194,6 +194,9 @@ func ValidateHTTPRetry(p ProviderHTTPRetry) error {
 			}
 		}
 	}
+	if p.Capacity != nil && !p.Capacity.Disabled && p.Availability != nil {
+		return fmt.Errorf("http_retry.availability cannot be combined with an active http_retry.capacity mapping")
+	}
 	if err := validateCapacityMapping(p); err != nil {
 		return err
 	}

@@ -74,11 +74,11 @@ func validateProviderHTTPRetryProfile(name string, profile providerHTTPRetryProf
 	if err := providerretry.ValidateHTTPRetry(profile.HTTPRetry); err != nil {
 		return fmt.Errorf("http_retry_profile %q: %w", name, err)
 	}
+	if profile.HTTPRetry.Availability != nil {
+		return fmt.Errorf("shipped http_retry_profile %q must not define availability; interactive capacity uses provider_capacity.retry", name)
+	}
 	if profile.ServiceClass != providerServiceClassHosted {
 		return nil
-	}
-	if profile.HTTPRetry.Availability != nil {
-		return fmt.Errorf("hosted http_retry_profile %q must not define availability; interactive capacity uses provider_capacity.retry", name)
 	}
 	if profile.HTTPRetry.MaxRetries < 1 {
 		return fmt.Errorf("hosted http_retry_profile %q must retry transient statuses", name)
