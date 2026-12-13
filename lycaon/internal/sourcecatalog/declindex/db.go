@@ -220,7 +220,7 @@ func loadFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[str
 // applyUpdates atomically replaces per-file declarations and removes tombstoned
 // paths in a single SQLite transaction, enforcing monotonic write_gen so an
 // older scan finishing last can never overwrite newer rows.
-func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string) (uint64, []string, error) {
+func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen uint64, updates []fileUpdate, tombstones []string, fastInsert bool) (uint64, []string, error) {
 	if len(updates) == 0 && len(tombstones) == 0 {
 		var rev uint64
 		_ = db.QueryRowContext(ctx, "SELECT revision FROM decl_meta WHERE id=1").Scan(&rev)
@@ -232,41 +232,68 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	delRows, err := tx.PrepareContext(ctx, "DELETE FROM decl_rows WHERE path=?")
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() { _ = delRows.Close() }()
-
-	delFileGuarded, err := tx.PrepareContext(ctx, "DELETE FROM decl_files WHERE path=? AND write_gen<=?")
-	if err != nil {
-		return 0, nil, err
-	}
-	defer func() { _ = delFileGuarded.Close() }()
-
 	var publishedPaths []string
-	for _, rel := range tombstones {
-		res, err := delFileGuarded.ExecContext(ctx, rel, scanGen)
+	useFastInsert := false
+	if fastInsert && len(tombstones) == 0 && len(updates) > 0 {
+		var hasRows int
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM decl_files)").Scan(&hasRows); err != nil {
+			return 0, nil, err
+		}
+		useFastInsert = hasRows == 0
+	}
+
+	if useFastInsert {
+		publishedPaths, err = insertFilesFast(ctx, tx, parserVersion, updates)
 		if err != nil {
 			return 0, nil, err
 		}
-		if affected, _ := res.RowsAffected(); affected > 0 {
-			if _, err := delRows.ExecContext(ctx, rel); err != nil {
+		batcher := newDeclRowBatcher(ctx, tx)
+		for _, u := range updates {
+			if u.state != DeclarationStateComplete {
+				continue
+			}
+			if err := batcher.Add(u.rows); err != nil {
 				return 0, nil, err
 			}
-			publishedPaths = append(publishedPaths, rel)
 		}
-	}
-
-	if len(updates) > 0 {
-		checkGen, err := tx.PrepareContext(ctx, "SELECT write_gen FROM decl_files WHERE path=?")
+		if err := batcher.Flush(); err != nil {
+			return 0, nil, err
+		}
+	} else {
+		delRows, err := tx.PrepareContext(ctx, "DELETE FROM decl_rows WHERE path=?")
 		if err != nil {
 			return 0, nil, err
 		}
-		defer func() { _ = checkGen.Close() }()
+		defer func() { _ = delRows.Close() }()
 
-		upsertFile, err := tx.PrepareContext(ctx,
-			`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
+		delFileGuarded, err := tx.PrepareContext(ctx, "DELETE FROM decl_files WHERE path=? AND write_gen<=?")
+		if err != nil {
+			return 0, nil, err
+		}
+		defer func() { _ = delFileGuarded.Close() }()
+
+		for _, rel := range tombstones {
+			res, err := delFileGuarded.ExecContext(ctx, rel, scanGen)
+			if err != nil {
+				return 0, nil, err
+			}
+			if affected, _ := res.RowsAffected(); affected > 0 {
+				if _, err := delRows.ExecContext(ctx, rel); err != nil {
+					return 0, nil, err
+				}
+				publishedPaths = append(publishedPaths, rel)
+			}
+		}
+
+		if len(updates) > 0 {
+			checkGen, err := tx.PrepareContext(ctx, "SELECT write_gen FROM decl_files WHERE path=?")
+			if err != nil {
+				return 0, nil, err
+			}
+			defer func() { _ = checkGen.Close() }()
+
+			upsertFile, err := tx.PrepareContext(ctx,
+				`INSERT INTO decl_files(path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen)
 			 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
 			   revision_key=excluded.revision_key,
@@ -276,47 +303,42 @@ func applyUpdates(ctx context.Context, db *sql.DB, parserVersion string, scanGen
 			   error_msg=excluded.error_msg,
 			   verified_seq=excluded.verified_seq,
 			   write_gen=excluded.write_gen`)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer func() { _ = upsertFile.Close() }()
-
-		insRow, err := tx.PrepareContext(ctx,
-			`INSERT INTO decl_rows(name, fold_key, kind, path, line, ordinal, revision_key)
-			 VALUES(?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return 0, nil, err
-		}
-		defer func() { _ = insRow.Close() }()
-
-		for _, u := range updates {
-			var existingGen uint64
-			err := checkGen.QueryRowContext(ctx, u.path).Scan(&existingGen)
-			existed := err == nil
-			if existed && existingGen > u.writeGen {
-				// Newer generation already published for this path: do not overwrite.
-				continue
-			}
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			if err != nil {
 				return 0, nil, err
 			}
-			if existed {
-				if _, err := delRows.ExecContext(ctx, u.path); err != nil {
+			defer func() { _ = upsertFile.Close() }()
+
+			batcher := newDeclRowBatcher(ctx, tx)
+			for _, u := range updates {
+				var existingGen uint64
+				err := checkGen.QueryRowContext(ctx, u.path).Scan(&existingGen)
+				existed := err == nil
+				if existed && existingGen > u.writeGen {
+					// Newer generation already published for this path: do not overwrite.
+					continue
+				}
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return 0, nil, err
+				}
+				if existed {
+					if _, err := delRows.ExecContext(ctx, u.path); err != nil {
+						return 0, nil, err
+					}
+				}
+				if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+					return 0, nil, err
+				}
+				publishedPaths = append(publishedPaths, u.path)
+				// Never persist declaration rows for errored/partial/oversized files.
+				if u.state != DeclarationStateComplete {
+					continue
+				}
+				if err := batcher.Add(u.rows); err != nil {
 					return 0, nil, err
 				}
 			}
-			if _, err := upsertFile.ExecContext(ctx, u.path, u.revisionKey, u.contentSHA256, parserVersion, string(u.state), u.errorMsg, u.verifiedSeq, u.writeGen); err != nil {
+			if err := batcher.Flush(); err != nil {
 				return 0, nil, err
-			}
-			publishedPaths = append(publishedPaths, u.path)
-			// Never persist declaration rows for errored/partial/oversized files.
-			if u.state != DeclarationStateComplete {
-				continue
-			}
-			for _, row := range u.rows {
-				if _, err := insRow.ExecContext(ctx, row.Name, row.FoldKey, row.Kind, row.Path, row.Line, row.Ordinal, u.revisionKey); err != nil {
-					return 0, nil, err
-				}
 			}
 		}
 	}
