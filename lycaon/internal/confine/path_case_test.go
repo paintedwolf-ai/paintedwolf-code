@@ -1,9 +1,11 @@
 package confine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -154,10 +156,11 @@ func TestVolumeFoldsCaseBoundaries(t *testing.T) {
 		t.Fatalf("volumeFoldsCase(alphaDir) = %v, want %v", got, wantFolds)
 	}
 
-	// Absent and digit-only directories walk up to the decided parent filesystem.
+	// Absent path walks up via nearestExistingDir (FoldsCase) to the decided parent filesystem
+	// consistently across Darwin Statfs and non-Darwin probeFold.
 	absent := filepath.Join(alphaDir, "absent")
-	if got := volumeFoldsCase(absent); got != wantFolds {
-		t.Fatalf("volumeFoldsCase(absent) = %v, want %v", got, wantFolds)
+	if got := FoldsCase(absent); got != wantFolds {
+		t.Fatalf("FoldsCase(absent) = %v, want %v", got, wantFolds)
 	}
 
 	digits := filepath.Join(alphaDir, "digits")
@@ -171,7 +174,8 @@ func TestVolumeFoldsCaseBoundaries(t *testing.T) {
 	symDir := filepath.Join(alphaDir, "sym")
 	testutil.FailErr(t, "mkdir symDir", os.MkdirAll(symDir, 0o755))
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(symDir, "betaLink")); err != nil {
-		if runtime.GOOS == "windows" {
+		// ERROR_PRIVILEGE_NOT_HELD (1314) is the specific Windows missing-symlink-privilege errno.
+		if runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(1314)) {
 			t.Logf("skipping symlink probe on windows without symlink privilege: %v", err)
 			return
 		}
