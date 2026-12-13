@@ -206,7 +206,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 }
 
 func operationStatus(req OperationRequest, before, after RepositoryState, code int, err error, hasFileEffects bool) string {
-	if !req.resolvesConflictSide() && !req.indexOnly() && len(after.Conflicts) > 0 {
+	if !req.resolvesConflictSide() && req.Kind != "add" && len(after.Conflicts) > 0 {
 		return "conflicts"
 	}
 	if err != nil || code != 0 {
