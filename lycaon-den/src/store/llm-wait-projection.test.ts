@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createAppStore } from "./app-state.ts";
 import { resolveThinkingActivityLabel } from "../chat/session/thinking-activity-label.ts";
+import { applySessionTranscriptSnapshot } from "../chat/session/session-transcript-hydrate.ts";
+import { applyMessageEvent } from "../chat/transcript/projection/message-events.ts";
+import type { LycaonClient } from "../api/client.ts";
 import type { LLMCallEvent, Session, SessionBootstrap } from "../api/types.ts";
 
 function makeSession(id: string, status: Session["status"] = "busy"): Session {
@@ -509,5 +512,127 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
       tokens: {},
     });
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-5");
+  });
+
+  it("preserves active bootstrap and newer live waits across transcript hydration while clearing terminal state", async () => {
+    const mockClient = {
+      getActiveWorkflowRun: async () => null,
+      listSessionWorkflowRuns: async () => ({ runs: [] }),
+      listBlueprints: async () => [],
+      listWorkflows: async () => ({ workflows: [] }),
+    } as unknown as LycaonClient;
+    const emptyTranscript = {
+      messages: [],
+      watermark: 1,
+      turn_clocks: {},
+      turn_loads: {},
+    };
+
+    // 1. Authoritative bootstrap active_llm_call survives transcript hydration.
+    const store1 = createAppStore();
+    store1.actions.installSessionBootstrap(
+      makeBootstrap(
+        makeSession("sess-1", "busy"),
+        {
+          call_id: "call-boot",
+          session_id: "sess-1",
+          provider: "openai-1",
+          model: "opaque-model-1",
+          status: "active",
+          epoch: "ep-1",
+          seq: 12,
+          wait_phase: "awaiting_response",
+          started_at: "2026-12-13T05:00:00Z",
+          writes: 1,
+          tokens: {},
+        },
+        { active_llm_call_seq: 12, active_llm_call_epoch: "ep-1" },
+      ),
+    );
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-boot");
+    expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
+
+    // 2. Newer live event arriving after bootstrap also survives transcript hydration.
+    store1.actions.setLLMCallStatus({
+      call_id: "call-live",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "opaque-model-1",
+      status: "active",
+      epoch: "ep-1",
+      seq: 13,
+      wait_phase: "capacity_backoff",
+      started_at: "2026-12-13T05:00:10Z",
+      next_retry_at: "2026-12-13T05:00:25Z",
+      writes: 1,
+      tokens: {},
+    });
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-live");
+    expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("capacity_backoff");
+
+    // 3. Terminal llmTurn is cleared on transcript hydration, and empty snapshot stays clear.
+    store1.actions.setLLMCallStatus({
+      call_id: "call-live",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "opaque-model-1",
+      status: "error",
+      epoch: "ep-1",
+      seq: 14,
+      terminal_cause: "canceled",
+      writes: 1,
+      tokens: {},
+    });
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    expect(store1.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+
+    const store2 = createAppStore();
+    store2.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-2", "idle"), undefined, {
+        active_llm_call_seq: 5,
+        active_llm_call_epoch: "ep-1",
+      }),
+    );
+    await applySessionTranscriptSnapshot(store2, mockClient, "sess-2", "/repo", emptyTranscript, []);
+    expect(store2.state.sessionActivity["sess-2"]?.llmTurn).toBeUndefined();
+  });
+
+  it("does not let a replayed earlier tool_calls message clear an active model wait", () => {
+    const store = createAppStore();
+    store.actions.installSessionBootstrap(
+      makeBootstrap(
+        makeSession("sess-1", "busy"),
+        {
+          call_id: "call-active",
+          session_id: "sess-1",
+          provider: "openai-1",
+          model: "opaque-model-1",
+          status: "active",
+          epoch: "ep-1",
+          seq: 20,
+          wait_phase: "awaiting_response",
+          started_at: "2026-12-13T05:00:00Z",
+          writes: 1,
+          tokens: {},
+        },
+        { active_llm_call_seq: 20, active_llm_call_epoch: "ep-1" },
+      ),
+    );
+    applyMessageEvent(store, {
+      session_id: "sess-1",
+      op: "append",
+      message: {
+        id: "msg-replayed-tool",
+        session_id: "sess-1",
+        role: "assistant",
+        content: "",
+        created_at: "2026-12-13T04:59:50Z",
+        tool_calls: [{ id: "tc-old", name: "read", arguments: "{}" }],
+      },
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-active");
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
   });
 });
