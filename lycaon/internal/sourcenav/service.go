@@ -112,6 +112,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	if s == nil || in.Observation.Empty() {
 		return PendingNote{}, false
 	}
+	deliveredReads := collectDeliveredReads(in)
 	budget := in.ForegroundBudget
 	if budget <= 0 || budget > DefaultForegroundBudget {
 		budget = DefaultForegroundBudget
@@ -131,8 +132,6 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		}
 		return PendingNote{}, false
 	}
-
-	deliveredReads := collectDeliveredReads(in)
 
 	// Snapshot read/area dedup state and generations briefly; release mutex before I/O or parsing.
 	sessGen, tGen, priorDelivered, claimedReads, claimedAreas := s.snapshotState(in)
