@@ -744,15 +744,32 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		t.Fatalf("decoded config.yaml password = %q, want %q", decodedYAML.Database.Password, h.newVal)
 	}
 
-	// 3. Declined checkpoint for managed sed: zero resolutions, zero writes.
+	// 3. Declined checkpoint for managed sed: zero handoffs, zero writes.
+	countHandedOff := func() int {
+		t.Helper()
+		hist, histErr := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
+		testutil.FailErr(t, "uses before decline", histErr)
+		n := 0
+		for _, item := range hist.Items {
+			if item.Delivery == secretcap.DeliveryHandedOff {
+				n++
+			}
+		}
+		return n
+	}
+	handedOffBeforeDecline := countHandedOff()
+
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
-	h.resolveCalls.Store(0)
+	h.resolveOK.Store(0)
 	out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" declined.env`)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected declined sed to fail, got status=0 raw=%s", raw)
 	}
-	if h.resolveCalls.Load() != 0 {
-		t.Fatalf("declined sed triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+	if h.resolveOK.Load() != 0 {
+		t.Fatalf("declined sed handed off %d secret resolution(s), want 0", h.resolveOK.Load())
+	}
+	if got := countHandedOff(); got != handedOffBeforeDecline {
+		t.Fatalf("declined sed recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for declined sed, got 0")
@@ -766,15 +783,18 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	testutil.FailErr(t, "marshal declined sed reqs", err)
 	h.assertNoSecretExposure(t, string(declinedSedReq)+"\n"+raw)
 
-	// 4. Declined checkpoint for managed yq: zero resolutions, zero writes.
+	// 4. Declined checkpoint for managed yq: zero handoffs, zero writes.
 	h.checkpoints.reset(hitl.DecisionStatusRejected)
-	h.resolveCalls.Store(0)
+	h.resolveOK.Store(0)
 	out, raw, runErr = h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' declined.yaml`)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected declined yq to fail, got status=0 raw=%s", raw)
 	}
-	if h.resolveCalls.Load() != 0 {
-		t.Fatalf("declined yq triggered %d secret resolution(s), want 0", h.resolveCalls.Load())
+	if h.resolveOK.Load() != 0 {
+		t.Fatalf("declined yq handed off %d secret resolution(s), want 0", h.resolveOK.Load())
+	}
+	if got := countHandedOff(); got != handedOffBeforeDecline {
+		t.Fatalf("declined yq recorded DeliveryHandedOff (%d -> %d)", handedOffBeforeDecline, got)
 	}
 	if len(h.checkpoints.reqs) == 0 {
 		t.Fatalf("expected approval checkpoint request for declined yq, got 0")
