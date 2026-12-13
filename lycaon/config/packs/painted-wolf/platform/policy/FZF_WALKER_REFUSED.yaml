@@ -5,6 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - command
+    - terminal_open
     - verify
 requires_facts: [paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "FZF_WALKER_REFUSED"
@@ -21,3 +22,7 @@ x-paintedwolf-scenarios:
   - id: default
     vars:
       tool: command
+  - id: terminal_open
+    tool: terminal_open
+    vars:
+      tool: terminal_open
