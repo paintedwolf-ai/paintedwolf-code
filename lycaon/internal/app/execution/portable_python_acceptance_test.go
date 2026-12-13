@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
+	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/documentcore"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
@@ -54,7 +56,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 }
 
 func pythonInput(code string, args ...string) string {
-	return strings.Join(append([]string{"python3", "-"}, args...), " ") + " <<'PY'\n" + code + "\nPY"
+	return argv.JoinCommandLine(nil, "python3", append([]string{"-"}, args...)) + " <<'PY'\n" + code + "\nPY"
 }
 
 func runInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime, source string, tc tools.ToolContext) command.ProgramOutcome {
@@ -72,7 +74,7 @@ func runInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime,
 func workspaceTC(sessionID, agent, surface, wsDir string) tools.ToolContext {
 	return tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:  "proj-acceptance",
+			ProjectID:  testdbseed.DefaultProjectID,
 			SessionID:  sessionID,
 			Agent:      agent,
 			ToolCallID: "call-" + sessionID,
@@ -488,7 +490,7 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 	if editor.pubCount != 1 {
 		t.Fatalf("expected single editor publication, got %d", editor.pubCount)
 	}
-	reopenDoc, ok, err := editor.OpenDocument(ctx, "proj-acceptance", "", "root-main", "draft.txt")
+	reopenDoc, ok, err := editor.OpenDocument(ctx, testdbseed.DefaultProjectID, "", "root-main", "draft.txt")
 	testutil.FailErr(t, "reopen edited draft", err)
 	if !ok || strings.TrimSpace(reopenDoc.Text) != "EDITOR_UNSAVED_REV3+EDITED" {
 		t.Fatalf("reopened editor draft mismatch: ok=%v doc=%+v", ok, reopenDoc)

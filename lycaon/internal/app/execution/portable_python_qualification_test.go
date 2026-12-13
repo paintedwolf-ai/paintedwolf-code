@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,7 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
-
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
@@ -142,9 +141,6 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 
 	wsDir, err := filepath.EvalSymlinks(fixture.Dir)
 	testutil.FailErr(t, "canonicalize workspace dir", err)
-	scratchDir, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "canonicalize scratch dir", err)
-
 	// Distinguish PATH selection from the bundled runtime.
 	decoyBinDir := t.TempDir()
 	decoyPy := filepath.Join(decoyBinDir, "python3")
@@ -162,20 +158,25 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 			tc.Identity.Agent = agent
 			tc.Turn.TurnSurfaceID = surface
 			tc.Turn.TurnOfferedToolNames = offered
-			tc.Host.SessionScratchDir = scratchDir
+
 			tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
 			return rt.Host.Registry.Run(callCtx, "command", args, tc)
 		})
 	}
 
+	requireInline := func(raw, want string) {
+		t.Helper()
+		var result command.ProgramOutcome
+		testutil.FailErr(t, "decode inline execution", json.Unmarshal([]byte(raw), &result))
+		if len(result.PythonRuntimes) != 1 || result.PythonRuntimes[0].RuntimeKind != "bundled" || result.Status != 0 || strings.TrimSpace(result.Stdout) != want {
+			t.Fatalf("automatic inline selection: %+v", result)
+		}
+	}
 	for _, offer := range [][]string{nil, {"command"}} {
 		out, err := runCmd("implement", "", offer, `python3 -c "print(123)"`)
 		testutil.FailErr(t, "run installed interpreter", err)
-		if !strings.Contains(out, "HOST_DECOY_PYTHON") {
-			t.Fatalf("offer %v selected unexpected environment: %s", offer, out)
-		}
+		requireInline(out, "123")
 	}
-
 	// 1b. Shared authority: restricted worker (`worker_readonly`) on broader
 	// surface (`implement_investigate`) via `command` stops workspace write.
 	blockedWrite, err := runCmd("worker_readonly", "implement_investigate", []string{"command"}, "echo nope > blocked_via_cmd.txt")
@@ -240,7 +241,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
 				tc.Turn.TurnOfferedToolNames = []string{"command", "command_output"}
-				tc.Host.SessionScratchDir = scratchDir
+
 				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
 			})
 			testutil.FailErr(t, "poll parked managed pytest via command_output", pollErr)
@@ -259,9 +260,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 
 	out, err := runCmd("implement", "", []string{"command"}, `echo prior_ok > prior.txt && python3 -c "print(1)"`)
 	testutil.FailErr(t, "run Python after mutation", err)
-	if !strings.Contains(out, "HOST_DECOY_PYTHON") {
-		t.Fatalf("installed interpreter after mutation: %s", out)
-	}
+	requireInline(out, "1")
 	priorBytes, err := os.ReadFile(filepath.Join(wsDir, "prior.txt"))
 	testutil.FailErr(t, "read prior completed mutation", err)
 	if strings.TrimSpace(string(priorBytes)) != "prior_ok" {
@@ -279,7 +278,6 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	rt, _ := buildInstalledExecutionRuntime(t)
 	fixture := pycommandfixture.Bind(t, rt.Host.Commands, "")
-	scratchDir := t.TempDir()
 	profiles, err := sandbox.LoadToolProfiles()
 	testutil.FailErr(t, "load command profiles", err)
 	for i := range profiles {
@@ -305,18 +303,23 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 	testutil.FailErr(t, "create admitted alias with unadmitted missing target", os.Symlink("missing.txt", filepath.Join(fixture.Dir, "dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with admitted missing target", os.Symlink("admitted-missing.txt", filepath.Join(fixture.Dir, "admitted-dangling-alias.txt")))
 	testutil.FailErr(t, "create admitted alias with outside-root target", os.Symlink(outsideTarget, filepath.Join(fixture.Dir, "outside-alias.txt")))
-	allowed := runInstalledPython(t, t.Context(), rt, pythonInput(`open("writable.txt", "w").write("allowed")`), workspaceTC("parity-writer", "implement", "", fixture.Dir))
-	if !allowed.PythonRuntimes[0].CleanCompletion {
-		t.Fatalf("allowed write did not finish: %+v", allowed)
+	allowed, err := fixture.Invoke(t, t.Context(), "command", map[string]any{"command": pythonInput(`open("writable.txt", "w").write("allowed")`), "python_runtime": "bundled"}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Identity.Agent = "implement"
+		tc.Turn.TurnOfferedToolNames = []string{"command"}
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+		return rt.Host.Registry.Run(ctx, "command", args, tc)
+	})
+	testutil.FailErr(t, "execute allowed write", err)
+	var writer command.ProgramOutcome
+	testutil.FailErr(t, "decode allowed write", json.Unmarshal([]byte(allowed), &writer))
+	if len(writer.PythonRuntimes) != 1 || !writer.PythonRuntimes[0].CleanCompletion {
+		t.Fatalf("allowed write did not finish: %+v", writer)
 	}
 	contents, err := os.ReadFile(filepath.Join(fixture.Dir, "writable.txt"))
 	testutil.FailErr(t, "read allowed write", err)
 	if string(contents) != "allowed" {
 		t.Fatalf("allowed write = %q, want allowed", contents)
 	}
-	workspace := fixture.Dir
-	fixture = pycommandfixture.Bind(t, rt.Host.Commands, "")
-	fixture.Dir = workspace
 	for _, entry := range []string{"bundled", "native"} {
 		t.Run(entry, func(t *testing.T) {
 			invoke := func(code, cmd string) string {
@@ -329,7 +332,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					tc.Identity.Agent = "worker_readonly"
 					tc.Turn.TurnSurfaceID = "implement_investigate"
 					tc.Turn.TurnOfferedToolNames = []string{"command"}
-					tc.Host.SessionScratchDir = scratchDir
+
 					return rt.Host.Registry.Run(ctx, "command", args, tc)
 				})
 				testutil.FailErr(t, "invoke read-only "+entry, err)
@@ -365,7 +368,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 			unscopedOut, err := fixture.Invoke(t, t.Context(), "command", unscopedArgs, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 				tc.Identity.Agent = "implement"
 				tc.Turn.TurnOfferedToolNames = []string{"command"}
-				tc.Host.SessionScratchDir = scratchDir
+
 				return rt.Host.Registry.Run(ctx, "command", args, tc)
 			})
 			testutil.FailErr(t, "invoke unscoped "+entry, err)
