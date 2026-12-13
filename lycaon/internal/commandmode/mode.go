@@ -87,7 +87,7 @@ func SelectMultiMode(spec toolcontract.CommandSpecification, bound commandprogra
 		return "mutation", true
 	case "curl":
 		return curlModeFromBound(bound), true
-	case "python", "pytest":
+	case "python", "python3", "pytest":
 		return SelectPythonMode(spec, false)
 	default:
 		return "", false
