@@ -856,7 +856,7 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 
 	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
-	makeCtx := func(sid, parent string, offer []string, p *toolsurface.TurnToolPlan) (context.Context, tools.ToolContext) {
+	makeCtx := func(sid, parent string, offer []string, p *toolsurface.Plan) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
@@ -1133,8 +1133,8 @@ func runRealPTYPreRemovalParity(
 	if tExitLeg.Running || tExitRec.Running || tExitLeg.ExitCode == nil || tExitRec.ExitCode == nil || *tExitLeg.ExitCode != 0 || *tExitRec.ExitCode != 0 {
 		t.Fatalf("PTY exit status parity mismatch: leg=%+v rec=%+v", tExitLeg, tExitRec)
 	}
-	if !strings.Contains(tExitLeg.Output, "ECHO:bye") || !strings.Contains(tExitRec.Output, "ECHO:bye") {
-		t.Fatalf("PTY exit output mismatch:\nleg=%q\nrec=%q", tExitLeg.Output, tExitRec.Output)
+	if !strings.Contains(tExitLeg.Text, "ECHO:bye") || !strings.Contains(tExitRec.Text, "ECHO:bye") {
+		t.Fatalf("PTY exit output mismatch:\nleg=%q\nrec=%q", tExitLeg.Text, tExitRec.Text)
 	}
 
 	// Stale / worker-isolated PTY handle returns TERMINAL_NOT_FOUND on both.
