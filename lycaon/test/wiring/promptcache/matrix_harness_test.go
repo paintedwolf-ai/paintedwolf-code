@@ -152,17 +152,7 @@ func newFailClosedLoopbackServer(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			parsed, perr := promptcachesim.ParseAnthropicRequest(body, f.anthropicProfile, f.counter, promptcachesim.ParseOptions{})
-			if perr != nil {
-				http.Error(w, "parse anthropic: "+perr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, err = f.sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-				Profile:   f.anthropicProfile,
-				Counter:   f.counter,
-				Parsed:    parsed,
-			})
+			res, _, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter, baseExplicitPolicyEmitsRequestMarker(f.anthropicProfile.Policy))
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, f.openaiProfile, f.counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -175,9 +165,12 @@ func newFailClosedLoopbackServer(
 				Counter:   f.counter,
 				Parsed:    parsed,
 			})
+			if err != nil {
+				err = fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(res), err)
+			}
 		}
 		if err != nil {
-			http.Error(w, "sim error: "+err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 

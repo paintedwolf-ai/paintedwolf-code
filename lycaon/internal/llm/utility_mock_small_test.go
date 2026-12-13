@@ -267,14 +267,11 @@ func TestUtilityRequestStampsProducerKindAndPreservesPurpose(t *testing.T) {
 func TestUtilityResidualBudgetRefusesBeforeProviderSend(t *testing.T) {
 	provider := &namedStubProvider{id: "tiny-lite"}
 	reg := newTestRegistry()
-	reg.catalog = &ProviderCatalog{
-		entries: map[string]CatalogEntry{
-			"tiny-lite": {
-				ID:     "tiny-lite",
-				Models: []modelinfo.Entry{{ID: "tiny-model", ContextLength: 2048, MaxTokens: 512}},
-			},
-		},
-	}
+	reg.catalog = mustTestProviderCatalog(t, CatalogEntry{
+		ID:     "tiny-lite",
+		Kind:   "openai",
+		Models: []modelinfo.Entry{{ID: "tiny-model", ContextLength: 2048, MaxTokens: 512}},
+	})
 	testutil.FailErr(t, "register tiny-lite", reg.Register(provider))
 	sum := &RegistrySummarizer{
 		Registry:     reg,

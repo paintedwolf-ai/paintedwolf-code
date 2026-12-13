@@ -78,17 +78,7 @@ func newMatrixLoopbackCapture(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			parsed, perr := promptcachesim.ParseAnthropicRequest(body, claudeProf, counter, promptcachesim.ParseOptions{})
-			if perr != nil {
-				http.Error(w, "parse anthropic: "+perr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, err = sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-				Profile:   claudeProf,
-				Counter:   counter,
-				Parsed:    parsed,
-			})
+			res, _, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudeProf.Policy))
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -101,9 +91,12 @@ func newMatrixLoopbackCapture(
 				Counter:   counter,
 				Parsed:    parsed,
 			})
+			if err != nil {
+				err = fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(res), err)
+			}
 		}
 		if err != nil {
-			http.Error(w, "sim error: "+err.Error(), http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 

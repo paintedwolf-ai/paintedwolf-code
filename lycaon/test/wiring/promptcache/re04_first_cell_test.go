@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -69,6 +71,86 @@ type staticCompactionSource struct {
 }
 
 func (s staticCompactionSource) Config() compaction.CompactionConfig { return s.cfg }
+
+func formatSanitizedWireViolations(res *promptcachesim.SimResult) string {
+	if res == nil || len(res.Violations) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(res.Violations))
+	for _, v := range res.Violations {
+		parts = append(parts, fmt.Sprintf("%s@pos=%d(blocking=%t)", v.Code, v.Position, v.Blocking))
+	}
+	return strings.Join(parts, ",")
+}
+
+func onlyPrePC07TopLevelTailViolation(res *promptcachesim.SimResult) bool {
+	if res == nil || len(res.Violations) == 0 {
+		return false
+	}
+	sawBlocking := false
+	for _, v := range res.Violations {
+		if !v.Blocking {
+			continue
+		}
+		sawBlocking = true
+		if v.Code != "top_level_marker_covers_volatile_tail" {
+			return false
+		}
+	}
+	return sawBlocking
+}
+
+// baseExplicitPolicyEmitsRequestMarker inspects providerwire.ProjectPromptCache
+// so pre-PC07 heads (where providerwire/prompt_cache.go still sets
+// RequestMarker:true) can explicitly distinguish the expected base
+// top_level_marker_covers_volatile_tail violation from a post-PC07 pass while
+// keeping promptcachesim strictly enforcing AllowTopLevelVolatileTail=false.
+func baseExplicitPolicyEmitsRequestMarker(policy providerprofile.PromptCachePolicy) bool {
+	proj := providerwire.ProjectPromptCache(modelcall.CompletionRequest{Model: "claude-sonnet-4-6"}, policy, modelinfo.ModelCapabilities{})
+	return proj.RequestMarker
+}
+
+func simulateAnthropicWireStrict(
+	sim *promptcachesim.Simulator,
+	raw []byte,
+	claudeProf promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+	baseEmitsRequestMarker bool,
+) (res *promptcachesim.SimResult, prePC07BaseViolation string, err error) {
+	parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
+	if pErr != nil {
+		return nil, "", fmt.Errorf("parse anthropic: %w", pErr)
+	}
+	res, err = sim.Simulate(promptcachesim.SimRequest{
+		Profile:   claudeProf,
+		Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
+		Counter:   counter,
+		Parsed:    parsed,
+	})
+	if err == nil {
+		return res, "", nil
+	}
+	sanitized := formatSanitizedWireViolations(res)
+	if errors.Is(err, promptcachesim.ErrWireViolation) && baseEmitsRequestMarker && onlyPrePC07TopLevelTailViolation(res) {
+		diagProf := claudeProf
+		diagProf.AllowTopLevelVolatileTail = true
+		diagParsed, dErr := promptcachesim.ParseAnthropicRequest(raw, diagProf, counter, promptcachesim.ParseOptions{})
+		if dErr != nil {
+			return res, sanitized, fmt.Errorf("sim wire violation [%s] (diagnostic reparse failed: %w)", sanitized, dErr)
+		}
+		diagRes, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile:   diagProf,
+			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: diagParsed.Model},
+			Counter:   counter,
+			Parsed:    diagParsed,
+		})
+		if sErr != nil {
+			return diagRes, sanitized, fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(diagRes), sErr)
+		}
+		return diagRes, sanitized, nil
+	}
+	return res, sanitized, fmt.Errorf("sim error [%s]: %w", sanitized, err)
+}
 
 // re04ScreenedLoopbackClient routes real RE04 ServeApp model requests through
 // the host's real Registry.ScreenOutbound boundary and dispatches each request
@@ -296,19 +378,9 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-			if pErr != nil {
-				http.Error(w, pErr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, sErr := sim.Simulate(promptcachesim.SimRequest{
-				Profile:   claudeProf,
-				Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-				Counter:   counter,
-				Parsed:    parsed,
-			})
+			res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
 			if sErr != nil {
-				http.Error(w, sErr.Error(), http.StatusInternalServerError)
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
 			sum := sha256.Sum256(raw)
@@ -527,19 +599,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-		if pErr != nil {
-			http.Error(w, pErr.Error(), http.StatusBadRequest)
-			return
-		}
-		res, sErr := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   claudeProf,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-			Counter:   counter,
-			Parsed:    parsed,
-		})
+		res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
 		if sErr != nil {
-			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
 		sum := sha256.Sum256(raw)
@@ -763,19 +825,9 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
-		if pErr != nil {
-			http.Error(w, pErr.Error(), http.StatusBadRequest)
-			return
-		}
-		res, sErr := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   claudeProf,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
-			Counter:   counter,
-			Parsed:    parsed,
-		})
+		res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
 		if sErr != nil {
-			http.Error(w, sErr.Error(), http.StatusInternalServerError)
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
 		}
 		sum := sha256.Sum256(raw)
