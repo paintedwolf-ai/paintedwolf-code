@@ -6,19 +6,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -379,4 +387,68 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 			t.Fatalf("disappeared declared recipe caused side effect: marker stat err=%v", statErr)
 		}
 	})
+}
+
+func TestVerifyBundledPythonUnavailableRendersThroughRealOAR(t *testing.T) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	moduleRoot := filepath.Join(filepath.Dir(file), "..", "..", "..")
+	repoRoot := filepath.Join(moduleRoot, "..")
+	testutil.FailErr(t, "install catalog", anchorcatalog.InstallFile(
+		filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "catalog.yaml")))
+	l, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
+	testutil.FailErr(t, "loader", err)
+	rs, err := l.LoadEffectivePolicy()
+	testutil.FailErr(t, "load stock", err)
+	pipeline := oar.NewGuardPipeline(rs, l, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolRejected)
+	cfg, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hints", err)
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
+	bp := &toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(guidance.NewStaticRejectFormatter(cfg), nil)}
+
+	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+	f.Runtime.PortablePython = nil
+	t.Setenv("VIRTUAL_ENV", "")
+	t.Setenv("PATH", t.TempDir())
+	tool := &native.VerifyTool{
+		Programs: f.Runtime,
+		DeclaredRecipe: func(string) (string, string) {
+			return "python3 -c 'print(1)'", "bundled"
+		},
+	}
+
+	raw, callErr := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
+	var rej *toolrejection.ToolReject
+	if callErr != nil {
+		rej = toolrejection.AsToolReject(callErr)
+	} else {
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "decode verify outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Refusal != nil {
+			rej = &toolrejection.ToolReject{Code: outcome.Refusal.Code, BeforeEffect: true, Data: outcome.Refusal.Details}
+		}
+	}
+	if rej == nil || rej.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE from verify, got rej=%+v err=%v raw=%q", rej, callErr, raw)
+	}
+	if unavail, _ := rej.Data["python_bundled_unavailable"].(bool); !unavail {
+		t.Fatalf("expected python_bundled_unavailable=true from verify evaluator, got %+v", rej.Data)
+	}
+	if pathAvail, _ := rej.Data["python_path_alternative_available"].(bool); pathAvail {
+		t.Fatalf("empty PATH must produce python_path_alternative_available=false, got %+v", rej.Data)
+	}
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"verify", "command"}))
+	renderedErr := bp.RejectObservation(ctx, "verify", "implement", map[string]any{}, rej)
+	ref, hasRef := guidance.RefusalFromError(renderedErr)
+	if !hasRef || ref.Code() != "COMMAND_PLATFORM_UNAVAILABLE" {
+		t.Fatalf("expected rendered COMMAND_PLATFORM_UNAVAILABLE for verify, got %v", renderedErr)
+	}
+	for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
+		if strings.TrimSpace(ref.Copy[field]) == "" {
+			t.Fatalf("verify rendered OAR missing %s: %+v", field, ref.Copy)
+		}
+	}
 }

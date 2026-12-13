@@ -164,7 +164,7 @@ func TestReadProgramPreservesSupportedReleaseV1ReceiptIdentities(t *testing.T) {
 	// Overwrite the recorded program row to a supported-release v1 receipt
 	// with its own historical catalog digest and external owner identity.
 	const v1Digest = "sha256:v1-supported-release-catalog"
-	_, err := f.db.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
+	_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
 	testutil.FailErr(t, "seed v1 receipt row", err)
 
 	child := f.childFor(t, "cat")
@@ -214,7 +214,7 @@ func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *t
 	t.Run("stored v1 pending authorization preserves v1 version and restart interruption leaves zero effects", func(t *testing.T) {
 		f := newProgramReceiptFixture(t)
 		const v1Digest = "sha256:v1-pending-auth-catalog"
-		_, err := f.db.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
+		_, err := f.database.ExecContext(t.Context(), `UPDATE invocation_programs SET language_version = 1, catalog_digest = ? WHERE id = ?`, v1Digest, f.program)
 		testutil.FailErr(t, "seed v1 pending-authorization program", err)
 
 		child := f.child(t)
