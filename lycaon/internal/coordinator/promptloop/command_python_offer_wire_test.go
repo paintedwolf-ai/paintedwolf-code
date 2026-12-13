@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,17 +24,24 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 	testutil.FailErr(t, "CatalogForConsumers", err)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	testutil.FailErr(t, "LoadToolProfilesWithCatalog", err)
+	schemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "toolschema.LoadBundled", err)
 
-	baseCommand := tools.ToolMeta{
-		Name:        "command",
-		Description: "Run a workspace command.",
-		ArgsSchema:  map[string]any{"type": "object"},
+	loadCatalogMeta := func(name string) tools.ToolMeta {
+		t.Helper()
+		m, ok := schemas.ToolMeta(name)
+		if !ok {
+			t.Fatalf("bundled catalog missing tool schema %q", name)
+		}
+		return tools.ToolMeta{
+			Name:               m.Name,
+			Description:        m.Description,
+			DescriptionEffects: m.DescriptionEffects,
+			ArgsSchema:         m.ArgsSchema,
+		}
 	}
-	baseRead := tools.ToolMeta{
-		Name:        "read",
-		Description: "Read a file.",
-		ArgsSchema:  map[string]any{"type": "object"},
-	}
+	baseCommand := loadCatalogMeta("command")
+	baseRead := loadCatalogMeta("read")
 
 	serializeWire := func(t *testing.T, metas []tools.ToolMeta) (oai, ant []byte) {
 		t.Helper()
@@ -85,6 +93,7 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 						return prompts.HostFacts{
 							Catalog:        eff,
 							Profiles:       profiles,
+							Schemas:        schemas,
 							RootCount:      1,
 							PythonServices: currentServices,
 						}, nil
@@ -120,9 +129,12 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				return turnOAI, turnAnt, prepOAI, prepAnt
 			}
 
-			// 1. Cold (Runtime: false) baseline.
+			// 1. Cold (Runtime: false) baseline — verify real catalog command schema & selector fields are serialized.
 			currentServices = toolcontract.PythonServices{Runtime: false}
 			coldOAI, coldAnt, _, _ := buildBoth()
+			if !bytes.Contains(coldOAI, []byte(`"program"`)) || !bytes.Contains(coldAnt, []byte(`"program"`)) {
+				t.Fatalf("serialized wire tools missing real catalog command schema fields: oai=%s", coldOAI)
+			}
 			if bytes.Contains(coldOAI, []byte("alpha_pkg")) || bytes.Contains(coldAnt, []byte("alpha_pkg")) {
 				t.Fatalf("cold offer leaked imports: oai=%s", coldOAI)
 			}
