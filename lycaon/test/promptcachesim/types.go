@@ -194,19 +194,19 @@ func (t RequestTiming) Normalize(fallback time.Time) RequestTiming {
 type EntryCause string
 
 const (
-	CauseCacheHit            EntryCause = "cache_hit"
-	CauseCold                EntryCause = "cold"
-	CauseExpired             EntryCause = "expired"
-	CauseEvicted             EntryCause = "evicted"
-	CausePrefixChanged       EntryCause = "prefix_changed"
-	CauseLookbackExceeded    EntryCause = "lookback_exceeded"
-	CauseBelowMinimum        EntryCause = "below_minimum"
-	CauseAboveMaximum        EntryCause = "above_maximum"
-	CauseUnpublished         EntryCause = "unpublished_overlap"
-	CauseUncachedTail        EntryCause = "uncached_tail"
-	CauseNoCacheSupport      EntryCause = "no_cache_support"
-	CauseAffinityMiss        EntryCause = "affinity_miss"
-	CauseResidencyUnmodeled  EntryCause = "residency_unmodeled"
+	CauseCacheHit           EntryCause = "cache_hit"
+	CauseCold               EntryCause = "cold"
+	CauseExpired            EntryCause = "expired"
+	CauseEvicted            EntryCause = "evicted"
+	CausePrefixChanged      EntryCause = "prefix_changed"
+	CauseLookbackExceeded   EntryCause = "lookback_exceeded"
+	CauseBelowMinimum       EntryCause = "below_minimum"
+	CauseAboveMaximum       EntryCause = "above_maximum"
+	CauseUnpublished        EntryCause = "unpublished_overlap"
+	CauseUncachedTail       EntryCause = "uncached_tail"
+	CauseNoCacheSupport     EntryCause = "no_cache_support"
+	CauseAffinityMiss       EntryCause = "affinity_miss"
+	CauseResidencyUnmodeled EntryCause = "residency_unmodeled"
 )
 
 // IntervalRecord explains how one disjoint token range was billed.
