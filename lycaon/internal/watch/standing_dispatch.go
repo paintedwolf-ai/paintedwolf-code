@@ -150,7 +150,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		return commitStandingTx(e, tx)
 	}
 	if sw.Target.Kind == "existing_chat" {
-		okBudget, retryAt, bErr := reserveExistingChatHourlyBudgetTx(ctx, tx, sw.Target.SessionID, now)
+		okBudget, retryAt, bErr := reserveHourlyWakeTx(ctx, tx, sw.Target.SessionID, now)
 		if bErr != nil {
 			return bErr
 		}
@@ -617,45 +617,6 @@ func countDispatchedRunsTodayTx(ctx context.Context, tx *sql.Tx, watchID, tz str
 		`SELECT COUNT(*) FROM watch_runs WHERE watch_id = ? AND started_at IS NOT NULL AND started_at >= ? AND started_at < ?`,
 		watchID, dayStart, dayEnd).Scan(&count)
 	return count, err
-}
-
-func reserveExistingChatHourlyBudgetTx(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (bool, time.Time, error) {
-	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT wake_admissions_json FROM watch_session_state WHERE session_id = ?`, sessionID).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		raw = "[]"
-		if _, iErr := tx.ExecContext(ctx, `INSERT INTO watch_session_state (session_id) VALUES (?)`, sessionID); iErr != nil {
-			return false, time.Time{}, iErr
-		}
-	} else if err != nil {
-		return false, time.Time{}, err
-	}
-	var list []string
-	_ = json.Unmarshal([]byte(raw), &list)
-	cutoff := now.Add(-time.Hour)
-	var active []time.Time
-	var kept []string
-	for _, ts := range list {
-		if parsed, pErr := time.Parse(time.RFC3339Nano, ts); pErr == nil && parsed.After(cutoff) {
-			active, kept = append(active, parsed), append(kept, ts)
-		}
-	}
-	if len(active) >= DefaultHourlyWakeBudget {
-		earliest := active[0]
-		for _, t := range active[1:] {
-			if t.Before(earliest) {
-				earliest = t
-			}
-		}
-		return false, earliest.Add(time.Hour), nil
-	}
-	kept = append(kept, now.UTC().Format(time.RFC3339Nano))
-	encoded, err := json.Marshal(kept)
-	if err != nil {
-		return false, time.Time{}, err
-	}
-	_, err = tx.ExecContext(ctx, `UPDATE watch_session_state SET wake_admissions_json = ? WHERE session_id = ?`, string(encoded), sessionID)
-	return err == nil, time.Time{}, err
 }
 
 // foldStandingName is the one definition of standing_watch_settings.name_folded,

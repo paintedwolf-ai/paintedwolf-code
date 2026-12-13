@@ -264,6 +264,13 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
+	now = e.store.clock.Now()
+	if expiredAgent(liveAgent, now) {
+		if err := commitExpiry(ctx, e.store, tx, liveAgent, now); err != nil {
+			return StandingWatch{}, CancelReceipt{}, err
+		}
+		return StandingWatch{}, CancelReceipt{}, &KeepUnavailableError{Handle: handle, Reason: "watch has expired"}
+	}
 	if err := e.verifyCapture(ctx, tx, actorPersonID, prepared); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
@@ -472,6 +479,9 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	wasLive := reg.Lifecycle.State == StateLive
 	receipt, woke, err := cancelRegistrationTx(ctx, e.store, tx, reg, outcome, now)
 	if err != nil {
+		return CancelReceipt{}, err
+	}
+	if err := filterFinalReceipt(ctx, e.store, reg, &receipt); err != nil {
 		return CancelReceipt{}, err
 	}
 	if wasLive && outcome == OutcomeDismissed {

@@ -284,9 +284,17 @@ func verifyAmbientWakeReceipt(t *testing.T, ws *watch.Store, repos *store.Reposi
 	}
 	var dispatchedText string
 	ok, err := watch.TryScheduleAmbientWake(t.Context(), ws, sessID, watch.AmbientWakeGate{
-		DispatchTurn: func(_ context.Context, _, _, text string, onAdmitted func() error) error {
+		DispatchTurn: func(ctx context.Context, _, submissionID, text string, admission *store.SubmissionAdmission) error {
 			dispatchedText = text
-			return onAdmitted()
+			var projectID string
+			if err := ws.Database().QueryRowContext(ctx, "SELECT project_id FROM sessions WHERE id=?", sessID).Scan(&projectID); err != nil {
+				return err
+			}
+			_, created, err := repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{ID: submissionID, ProjectID: projectID, SessionID: sessID, InputDigest: submissionID, InputJSON: "{}", Origin: store.PromptSubmissionOriginLoopWake, Admission: admission})
+			if err != nil || !created {
+				return err
+			}
+			return admission.AfterCommit()
 		},
 	})
 	testutil.FailErr(t, "schedule ambient wake", err)
