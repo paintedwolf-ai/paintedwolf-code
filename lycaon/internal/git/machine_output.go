@@ -228,5 +228,21 @@ func parseRepoPath(raw []byte) (string, error) {
 	if !utf8.Valid(raw) {
 		return "", fmt.Errorf("parse git path: non-UTF-8 path is unsupported")
 	}
-	return string(raw), nil
+	if bytes.IndexByte(raw, 0) >= 0 {
+		return "", fmt.Errorf("parse git path: NUL byte is unsupported")
+	}
+	s := string(raw)
+	if strings.HasPrefix(s, "/") {
+		return "", fmt.Errorf("parse git path: absolute path %q is unsupported", s)
+	}
+	trimmed := strings.TrimSuffix(s, "/")
+	if trimmed == "" {
+		return "", fmt.Errorf("parse git path: empty path")
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", fmt.Errorf("parse git path: unsafe path segment in %q", s)
+		}
+	}
+	return s, nil
 }
