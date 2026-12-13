@@ -26,6 +26,7 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 			switch workerstate.State(w.State) {
 			case workerstate.Working, workerstate.Asking:
 				inFlight++
+			case workerstate.Planned, workerstate.Waiting, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:
 			}
 		}
 		for _, t := range tasks {

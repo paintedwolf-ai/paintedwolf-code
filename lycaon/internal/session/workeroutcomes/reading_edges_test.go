@@ -12,9 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/board"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -117,6 +121,7 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.queue,
+		BoundedLedger:        f.queue.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -254,5 +259,158 @@ func TestMixedBoardIdleNamedWorkerAndUnlinkedParkedJob(t *testing.T) {
 	summary := board.BuildBoardSummary(api.BoardSnapshot{Workers: &workersSlice})
 	if !strings.Contains(summary, "2 worker(s) in flight") {
 		t.Fatalf("mixed board summary = %q, want 2 worker(s) in flight (1 named active + 1 unlinked parked, no double count)", summary)
+	}
+}
+
+// TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait proves that
+// RuntimeOccupied blocks on active/parked execution and undelivered outcomes
+// (including undelivered needs_decision), clears once needs_decision is
+// delivered, and leaves WholeSetWait interrupting with WaitInterruptDecision.
+func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	w := f.createWorker(t, "dec-obs", "c-dec-obs", "path-explorer", "read", "")
+	jobID := f.enqueueAndAdmit(t, w, "job-dec-obs", api.WorkerStatusHeld, readScope, "", nil)
+	f.decisions.byChild["c-dec-obs"] = api.WorkerDecisionRequest{WorkerID: jobID, Question: "Proceed?"}
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "set needs_decision payload", err)
+
+	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
+	rBefore := f.read(t)
+	occBefore, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	testutil.FailErr(t, "ParentSessionRuntimeOccupied before", err)
+	if !rBefore.RuntimeOccupied() || !occBefore {
+		t.Fatal("undelivered needs_decision must keep RuntimeOccupied=true")
+	}
+	if ws := rBefore.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		t.Fatalf("before delivery WholeSetWait = %+v, want WaitInterruptDecision", ws)
+	}
+
+	// After delivery: runtime is no longer occupied, but WholeSetWait still interrupts for the decision.
+	testutil.FailErr(t, "deliver decision", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
+	rAfter := f.read(t)
+	occAfter, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	testutil.FailErr(t, "ParentSessionRuntimeOccupied after", err)
+	if rAfter.RuntimeOccupied() || occAfter {
+		t.Fatal("delivered needs_decision is a task obligation, not runtime occupancy")
+	}
+	if ws := rAfter.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		t.Fatalf("after delivery WholeSetWait = %+v, want WaitInterruptDecision", ws)
+	}
+}
+
+type noFallbackSQLQueue struct {
+	*worker.SQLQueue
+	globalPendingCalls  int
+	globalCompleteCalls int
+}
+
+func (q *noFallbackSQLQueue) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+	q.globalPendingCalls++
+	return nil, errors.New("unexpected global ListPendingOutcomes fallback")
+}
+
+func (q *noFallbackSQLQueue) ListBySession(ctx context.Context, projectID, sessionID string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
+	if slices.Contains(status, api.WorkerStatusComplete) {
+		q.globalCompleteCalls++
+		return nil, errors.New("unexpected global ListBySession(complete) fallback")
+	}
+	return q.SQLQueue.ListBySession(ctx, projectID, sessionID, status...)
+}
+
+// TestSQLQueueAutomaticBoundedGenerationReads proves that actual SQLQueue
+// composition (without explicit BoundedLedger or Generations fields) resolves
+// bounded parent queries and parent generation fencing automatically across
+// ReadParent, ShouldNudge, ParentSessionRuntimeOccupied,
+// ParentSessionWorkerCycleIdle, and workeradmission.ObserveTaskDispatch.
+func TestSQLQueueAutomaticBoundedGenerationReads(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	writeScope := api.TaskScope{Mode: api.TaskScopeModeWrite}
+
+	// Seed an unrelated parent with a pending outcome and settled history on this parent.
+	otherParent := "other-parent-bounded"
+	testdbseed.InsertSession(t, f.db, otherParent, f.projectID)
+	otherJob, err := f.queue.Enqueue(t.Context(), api.WorkerTask{
+		ID: "other-job-bounded", ProjectID: f.projectID, ParentSessionID: otherParent,
+		AgentType: "path-explorer", Status: api.WorkerStatusPending,
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &readScope,
+		WorkspaceRootID: f.rootID, WorkspacePath: f.workspaceDir,
+		Prompt: "other", Brief: "other",
+	})
+	testutil.FailErr(t, "enqueue other parent", err)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'complete', completed_at = ? WHERE id = ?`, now, otherJob)
+	testutil.FailErr(t, "complete other parent", err)
+
+	w := f.createWorker(t, "auto-bound-w", "c-ab", "implementer", "write", "")
+	j1 := f.enqueueAndAdmit(t, w, "job-ab-1", api.WorkerStatusRunning, writeScope, "wt/ab1", nil)
+	f.settleJob(t, w, 1, j1, api.WorkerStatusComplete, "complete", api.WorkerMergeStatusPending, "chk-ab1", true)
+
+	guarded := &noFallbackSQLQueue{SQLQueue: f.queue}
+
+	// 1. Ledger-only ReadParent resolves bounded queries AND parent generation.
+	r1, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+		ProjectID:            f.projectID,
+		CoordinatorSessionID: f.parentID,
+		WorkerEnabled:        true,
+		Ledger:               guarded,
+	})
+	testutil.FailErr(t, "ReadParent ledger-only", err)
+	if !r1.Known || r1.Generation == 0 || !slices.Equal(r1.PendingOverlayJobs, []string{j1}) {
+		t.Fatalf("ledger-only ReadParent = %+v, want known with gen>0 and overlay [%s]", r1, j1)
+	}
+
+	// Mutate parent (admit parked round 2) and verify generation advances via SQLQueue.
+	f.enqueueAndAdmit(t, w, "job-ab-2", api.WorkerStatusWaiting, readScope, "", nil)
+	r2, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
+		ProjectID:            f.projectID,
+		CoordinatorSessionID: f.parentID,
+		WorkerEnabled:        true,
+		Ledger:               guarded,
+	})
+	testutil.FailErr(t, "ReadParent after mutation", err)
+	if r2.Generation <= r1.Generation {
+		t.Fatalf("expected generation to advance via SQLQueue: before=%d after=%d", r1.Generation, r2.Generation)
+	}
+
+	// 2. State.ShouldNudge (without explicit BoundedLedger) uses bounded reads.
+	state := workeroutcomes.NewState(workeroutcomes.StatePorts{Workers: guarded})
+	if state.ShouldNudge(t.Context(), f.parentID, f.projectID, "") {
+		t.Fatal("ShouldNudge must be false while parked round 2 is outstanding")
+	}
+
+	// 3. ParentSessionRuntimeOccupied and ParentSessionWorkerCycleIdle use bounded reads.
+	occ, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), guarded, f.projectID, f.parentID)
+	testutil.FailErr(t, "ParentSessionRuntimeOccupied", err)
+	if !occ {
+		t.Fatal("expected RuntimeOccupied=true for parked round 2")
+	}
+	idle, err := workeroutcomes.ParentSessionWorkerCycleIdle(t.Context(), guarded, f.projectID, f.parentID, "")
+	testutil.FailErr(t, "ParentSessionWorkerCycleIdle", err)
+	if idle {
+		t.Fatal("expected WorkerCycleIdle=false for parked round 2")
+	}
+
+	// 4. workeradmission.ObserveTaskDispatch uses bounded reads and sees 0 occupied slots + non-idle.
+	gc := &oar.GuardContext{Invocation: oar.InvocationFacts{Tool: "task"}}
+	sess := &api.Session{ID: f.parentID, ProjectID: f.projectID, WorkspacePath: f.workspaceDir, AgentType: "coordinator"}
+	err = workeradmission.ObserveTaskDispatch(
+		t.Context(),
+		workeradmission.WorkerCycleGuardDeps{Workers: guarded},
+		sess,
+		workeradmission.TaskIdentity{AgentType: "path-explorer", Scope: readScope},
+		gc,
+	)
+	testutil.FailErr(t, "ObserveTaskDispatch", err)
+	if gc.Workers.ActiveWorkerCount != 0 || gc.Workers.WorkersIdle {
+		t.Fatalf("ObserveTaskDispatch = active:%d idle:%v, want active=0 (parked) idle=false",
+			gc.Workers.ActiveWorkerCount, gc.Workers.WorkersIdle)
+	}
+
+	if guarded.globalPendingCalls != 0 || guarded.globalCompleteCalls != 0 {
+		t.Fatalf("SQLQueue fell back to global scans: pending=%d complete=%d",
+			guarded.globalPendingCalls, guarded.globalCompleteCalls)
 	}
 }

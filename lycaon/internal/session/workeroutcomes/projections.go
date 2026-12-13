@@ -307,6 +307,7 @@ func (r ParentReading) Obligations() ObligationsProjection {
 					p.ActionableDependentJobIDs = append(p.ActionableDependentJobIDs, id)
 				}
 			}
+		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:
 		}
 		if len(w.UnaccountedJobs) > 0 {
 			p.HasUnaccountedResults = true
@@ -375,6 +376,18 @@ func (r ParentReading) EligibilityInputs(progressVersion int64, runID, intentID 
 		Obligations:             r.Obligations(),
 		LatestEffectiveOutcomes: outcomes,
 	}
+}
+
+// RuntimeOccupied reports whether active execution (running, queued, approval
+// wait, or parked watch/process/timer), pending outcome delivery, or unknown
+// worker state occupies the parent's runtime. Delivered asking decisions and
+// prerequisite holds remain task obligations rather than runtime occupancy,
+// while WholeSetWait still interrupts for them.
+func (r ParentReading) RuntimeOccupied() bool {
+	if !r.Known {
+		return true
+	}
+	return r.Work().RunnableCount > 0 || len(r.PendingDeliveryJobs) > 0
 }
 
 // DeliveredJobIDs returns the job (or worker) IDs of workers currently in the
