@@ -3,10 +3,17 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { openProjectFilesFixture, webE2e } from "./helpers.ts";
 
+async function engageRow(page: Page, name: string) {
+  // Focus keeps the action mounted when a new sibling moves the row under the pointer.
+  const row = page.locator(`[data-files-ctx="tree-row"][data-name="${name}"]:not([data-testid="files-tree-sticky-dir"])`);
+  await row.locator("button.den-files-tree__label").focus();
+  await row.hover();
+  return row;
+}
+
 async function fileAction(page: Page, name: string, action: string) {
-  // Row actions mount on hover.
-  await page.locator(`[data-files-ctx="tree-row"][data-name="${name}"]`).first().hover();
-  await page.getByRole("button", { name: `More actions for ${name}`, exact: true }).click();
+  const row = await engageRow(page, name);
+  await row.getByRole("button", { name: `More actions for ${name}`, exact: true }).click();
   await page.getByRole("menuitem", { name: action, exact: true }).click();
 }
 
@@ -78,8 +85,8 @@ webE2e("file lifecycle: first create in an unloaded folder retains its name fiel
   });
   for (const kind of ["file", "folder"] as const) {
     const parent = `${kind} parent`;
-    await page.locator(`[data-files-ctx="tree-row"][data-name="${parent}"]`).first().hover();
-    await page.getByRole("button", { name: `New ${kind} in ${parent}`, exact: true }).click();
+    const parentRow = await engageRow(page, parent);
+    await parentRow.getByRole("button", { name: `New ${kind} in ${parent}`, exact: true }).click();
     await expect(page.getByText("Empty folder.", { exact: true }).first()).toBeVisible();
     const input = page.getByRole("textbox", { name: `New ${kind} name in ${parent}`, exact: true });
     await expect(input).toBeFocused();
