@@ -437,39 +437,12 @@ func TestWorkerWorkspacesCollapsedZeroDivergenceAndReplaceOnDemandRoots(t *testi
 	view, projectRoot := viewFixture(t)
 	testutil.FailErr(t, "write project file", os.WriteFile(filepath.Join(projectRoot.Path, "main.go"), []byte("package main\n"), 0o600))
 
-	key := uuid.NewString()
-	rootID := uuid.NewString()
-	wsDir := t.TempDir()
-	testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(wsDir, "file.go"), []byte("worker\n"), 0o600))
-
-	resolver := &stubWorkerResolver{byKey: map[string]struct {
-		branchRoot  string
-		incarnation string
-		roots       []projectroot.RootRef
-		marks       *workerworkspace.ChangeMarks
-		computeErr  error
-	}{
-		key: {
-			branchRoot:  wsDir,
-			incarnation: "inc_1",
-			roots:       []projectroot.RootRef{{ID: rootID, Label: "repo", Path: wsDir, IsPrimary: true}},
-		},
-	}}
-	view.SetWorkerWorkspaceResolver(resolver)
-
-	_, err := view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{{
-		WorkspaceKey: key,
-		Label:        "worker-collapsed",
-		State:        workerworkspace.StateReady,
-		Incarnation:  "inc_1",
-		Roots:        []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
-	}})
-	testutil.FailErr(t, "install collapsed worker", err)
+	resolver, _, _, _ := installTestWorker(t, view)
 
 	// ReplaceOnDemandRoots (add, replace, remove) must never hold a collapsed workspace's surrogate root.
 	outside1 := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: t.TempDir(), OnDemand: true}, Label: "Outside1"}
 	outside2 := Root{Root: sourcecatalog.Root{ID: uuid.NewString(), Path: t.TempDir(), OnDemand: true}, Label: "Outside2"}
-	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside1})
+	_, err := view.ReplaceOnDemandRoots(t.Context(), []Root{outside1})
 	testutil.FailErr(t, "add outside1", err)
 	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside2})
 	testutil.FailErr(t, "replace with outside2", err)
