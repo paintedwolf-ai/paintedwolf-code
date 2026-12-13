@@ -91,7 +91,7 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 	reserveAlloc := alloc.lessReserve()
 	pick := max(floor, fittingStart(rows, reserveAlloc))
 	pickStart := min(completeExchangeStart(rows, pick), protected)
-	if pick < len(rows) && alloc.rows >= PrefixGridRowStep && canonicalSuffixUsage(rows, floor).rows >= PrefixGridRowStep {
+	if pick < len(rows) && gridWindowCapable(rows, alloc, floor, protected) {
 		anchor := firstAtOrAfter(rows, (bounds.minOrd(rows[pick])+PrefixGridRowStep/2)/PrefixGridRowStep*PrefixGridRowStep)
 		if anchor <= floor && floor < len(rows) {
 			anchor = firstAtOrAfter(rows, (bounds.minOrd(rows[floor])/PrefixGridRowStep+1)*PrefixGridRowStep)
@@ -99,7 +99,11 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 		if anchor > floor && anchor <= protected {
 			anchorStart := min(completeExchangeStart(rows, anchor), protected)
 			if anchorStart < protected || pickStart == protected {
-				if anchorStart >= pickStart || denseGridAnchorEligible(rows, alloc, reserveAlloc, floor, anchorStart) {
+				if anchorStart >= pickStart {
+					if forwardGridAnchorEligible(rows, pickStart, anchorStart) {
+						return anchorStart
+					}
+				} else if denseGridAnchorEligible(rows, alloc, reserveAlloc, floor, anchorStart) {
 					return anchorStart
 				}
 			}
@@ -108,18 +112,37 @@ func advanceCutoff(rows []api.Message, alloc workingSetAllocation, floor int) in
 	return pickStart
 }
 
+// gridWindowCapable reports whether the feasible window from floor can free a
+// full grid stride while still retaining the protected latest exchange.
+func gridWindowCapable(rows []api.Message, alloc workingSetAllocation, floor, protected int) bool {
+	if alloc.rows <= PrefixGridRowStep {
+		return false
+	}
+	protectedRows := canonicalSuffixUsage(rows, protected).rows
+	return canonicalSuffixUsage(rows, floor).rows >= PrefixGridRowStep+protectedRows
+}
+
+// forwardGridAnchorEligible reports whether a forward grid snap (anchorStart >= pickStart)
+// preserves useful surviving history instead of collapsing a constrained window.
+func forwardGridAnchorEligible(rows []api.Message, pickStart, anchorStart int) bool {
+	if anchorStart == pickStart {
+		return true
+	}
+	pickUsed := canonicalSuffixUsage(rows, pickStart)
+	anchorUsed := canonicalSuffixUsage(rows, anchorStart)
+	return anchorUsed.rows*3 >= pickUsed.rows &&
+		anchorUsed.tokens*3 >= pickUsed.tokens &&
+		anchorUsed.bytes*3 >= pickUsed.bytes
+}
+
 // denseGridAnchorEligible reports whether a backward grid snap (anchorStart < pickStart)
 // is eligible to preserve dense phase alignment or an initial shared tail grid.
 // It requires dense canonical ordinals across the full feasible window starting
 // at floor (covering both the proposed discarded portion and surviving suffix),
-// a grid-capable window under the binding dimensions, hard-budget satisfaction,
-// and at least half of the policy reserve remaining as headroom in every binding
-// dimension.
+// hard-budget satisfaction, and at least half of the policy reserve remaining
+// as headroom in every binding dimension.
 func denseGridAnchorEligible(rows []api.Message, alloc, reserveAlloc workingSetAllocation, floor, anchorStart int) bool {
-	if alloc.rows < PrefixGridRowStep || anchorStart <= floor || !denseCanonicalOrdinals(rows, floor) {
-		return false
-	}
-	if canonicalSuffixUsage(rows, floor).rows < PrefixGridRowStep {
+	if anchorStart <= floor || !denseCanonicalOrdinals(rows, floor) {
 		return false
 	}
 	used := canonicalSuffixUsage(rows, anchorStart)

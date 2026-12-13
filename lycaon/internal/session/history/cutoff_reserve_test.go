@@ -198,6 +198,91 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		}
 	})
 
+	t.Run("forward grid snap never collapses constrained 32-row window 33..65 or budget analogues", func(t *testing.T) {
+		// Exact counterexample: 33 equal, individually complete rows at ordinals
+		// 33..65 with rows=32 (bytes/tokens nonbinding). Hard fit starts at ord 34
+		// (32 rows), policy reserve keeps 16 rows starting at ord 50; forward snap
+		// to grid ord 64 would retain just 2 rows and must NOT be chosen.
+		body := strings.Repeat("m", 1000)
+		makeSoloRows := func(first, last int64) []api.Message {
+			out := make([]api.Message, 0, last-first+1)
+			for ord := first; ord <= last; ord++ {
+				out = append(out, api.Message{
+					ID:      fmt.Sprintf("solo-%04d", ord),
+					Ord:     ord,
+					Role:    api.MessageRoleAssistant,
+					Content: body,
+				})
+			}
+			return out
+		}
+		rows33 := makeSoloRows(33, 65)
+		rowBytes := estimateSingleMessageBytes(rows33[0])
+		rowTokens := estimateSingleMessageTokens(rows33[0])
+
+		t.Run("rows_32_retains_16_starting_at_50", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 32, tokens: 1 << 30, bytes: 1 << 30}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+				t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 50 {
+				t.Fatalf("startOrd = %d, want 50 (forward grid snap to 64 would collapse 16 rows to 2)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != 16 {
+				t.Fatalf("kept = %d rows, want exact 16", kept)
+			}
+		})
+
+		t.Run("bytes_32_rows_equivalent_never_collapses_to_64", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 128, tokens: 1 << 30, bytes: 32 * rowBytes}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitBytes {
+				t.Fatalf("advanced=%v dim=%q, want true/bytes", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 42 {
+				t.Fatalf("startOrd = %d, want 42 (24 rows retained, not collapsed to 64)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != 24 {
+				t.Fatalf("kept = %d rows, want exact 24", kept)
+			}
+		})
+
+		t.Run("tokens_32_rows_equivalent_never_collapses_to_64", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 128, tokens: 32 * rowTokens, bytes: 1 << 30}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitTokens {
+				t.Fatalf("advanced=%v dim=%q, want true/tokens", boundary.advanced, boundary.limitingDimension)
+			}
+			wantKept := alloc.lessReserve().tokens / rowTokens
+			wantStart := int64(65 - wantKept + 1)
+			if boundary.startOrd != wantStart {
+				t.Fatalf("startOrd = %d, want %d (%d rows retained, not collapsed to 64)", boundary.startOrd, wantStart, wantKept)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != wantKept {
+				t.Fatalf("kept = %d rows, want %d", kept, wantKept)
+			}
+		})
+
+		t.Run("bytes_36_rows_equivalent_rejects_collapsing_forward_snap_to_64", func(t *testing.T) {
+			// 37 equal rows at 33..69 with bytes=36*rowBytes: floor fits 36 rows (> 32),
+			// policy reserve keeps 27 rows starting at ord 43, while forward snap to 64
+			// would drop surviving history to just 6 rows (< 1/3 of 27).
+			rows37 := makeSoloRows(33, 69)
+			alloc := workingSetAllocation{rows: 128, tokens: 1 << 30, bytes: 36 * rowBytes}
+			boundary := selectWorkingSetBoundary(rows37, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitBytes {
+				t.Fatalf("advanced=%v dim=%q, want true/bytes", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 43 {
+				t.Fatalf("startOrd = %d, want 43 (27 rows retained, not collapsed to 64)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows37, boundary.startOrd).rows; kept != 27 {
+				t.Fatalf("kept = %d rows, want exact 27", kept)
+			}
+		})
+	})
+
 	t.Run("grid anchor never erases feasible reserve on dense 1..40 held 29", func(t *testing.T) {
 		// Exact regression case: dense 2-row assistant/tool pairs at ordinals 1..40,
 		// held ord 29, row allocation 10, ample tokens/bytes. Floor is index 30 (ord 31)
