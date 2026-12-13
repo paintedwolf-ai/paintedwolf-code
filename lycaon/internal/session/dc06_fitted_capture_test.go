@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -99,6 +100,87 @@ type emptyToolsRegistry struct {
 
 func (emptyToolsRegistry) List() []tools.ToolMeta { return nil }
 
+type dc06CycleLedger struct {
+	tasks   []wire.WorkerTask
+	pending []wire.WorkerTask
+}
+
+func (l *dc06CycleLedger) ListBySession(_ context.Context, projectID, sessionID string, statuses ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	var out []wire.WorkerTask
+	for _, tk := range l.tasks {
+		if projectID != "" && tk.ProjectID != projectID {
+			continue
+		}
+		if tk.ParentSessionID != sessionID {
+			continue
+		}
+		if len(statuses) > 0 && !slices.Contains(statuses, tk.Status) {
+			continue
+		}
+		out = append(out, tk)
+	}
+	return out, nil
+}
+
+func (l *dc06CycleLedger) ListPendingOutcomes(_ context.Context) ([]wire.WorkerTask, error) {
+	return append([]wire.WorkerTask(nil), l.pending...), nil
+}
+
+func (l *dc06CycleLedger) Get(id string) (*wire.WorkerTask, bool) {
+	for i := range l.tasks {
+		if l.tasks[i].ID == id {
+			cp := l.tasks[i]
+			return &cp, true
+		}
+	}
+	return nil, false
+}
+
+var _ workeroutcomes.CycleLedger = (*dc06CycleLedger)(nil)
+
+func dc06ExecutionReceipt(batch, call, tool, digest, verdict, revision, root string, args map[string]any) wire.Message {
+	receipt := &wire.InvocationReceipt{
+		ID:               "receipt-" + call,
+		Tool:             tool,
+		ToolCallID:       call,
+		ArgsDigest:       digest,
+		Status:           wire.InvocationStatusCompleted,
+		Invoked:          true,
+		SourceVerdict:    verdict,
+		SourceRevision:   revision,
+		SourceRootDigest: root,
+	}
+	return wire.Message{
+		ID:   "msg-" + call,
+		Role: wire.MessageRoleTool,
+		ToolResult: &wire.ToolResult{
+			Tool:               tool,
+			ToolCallID:         call,
+			AssistantMessageID: batch,
+			Content:            fmt.Sprintf("%s verdict=%s source=%s", tool, verdict, revision),
+			Invocation:         receipt,
+			ToolArgs:           args,
+		},
+	}
+}
+
+func findMessageContaining(req modelcall.CompletionRequest, needle string) string {
+	for _, msg := range req.Messages {
+		if strings.Contains(msg.Content, needle) {
+			return msg.Content
+		}
+		if msg.ToolResult != nil && strings.Contains(msg.ToolResult.Content, needle) {
+			return msg.ToolResult.Content
+		}
+		for _, p := range msg.ContentParts {
+			if strings.Contains(p.Content, needle) {
+				return p.Content
+			}
+		}
+	}
+	return ""
+}
+
 func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []modelcall.StreamChunk, withTools bool) dc06SessionHarness {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "dc06-fitted.db")
@@ -174,23 +256,24 @@ func newDC06SessionHarness(t *testing.T, limits settings.SessionLimits, steps []
 }
 
 type dc06FittedMetrics struct {
-	toolUse       modelcall.ToolUse
-	toolNames     []string
-	proseBytes    int
-	guidanceBytes int
-	evidenceBytes int
-	schemaBytes   int
-	totalWire     int
-	estTokens     int
-	availTokens   int
-	standingIdx   int
-	historyIdx    int
-	cueIdx        int
-	boardIdx      int
-	cueCode       string
-	liveSysParts  int
-	histNoneParts int
-	blocks        []string
+	toolUse          modelcall.ToolUse
+	toolNames        []string
+	proseBytes       int
+	guidanceBytes    int
+	evidenceBytes    int
+	schemaBytes      int
+	totalWire        int
+	estTokens        int
+	availTokens      int
+	standingIdx      int
+	historyIdx       int
+	cueIdx           int
+	boardIdx         int
+	cueCode          string
+	liveSysParts     int
+	histNoneParts    int
+	retainedOvHandle bool
+	blocks           []string
 }
 
 func inspectDC06Fitted(t *testing.T, branch string, req modelcall.CompletionRequest) dc06FittedMetrics {
@@ -406,24 +489,63 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 	ctx := t.Context()
 	out := map[string]dc06FittedMetrics{}
 
-	// Live kick delivered AFTER active user intent with no intervening user/assistant boundary.
-	runLiveKick := func(name, jobID, digest string, vars map[string]any) {
+	// Fresh kick during open (unsettled) work with a pending overlay handle.
+	{
 		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
 			{Content: "Waiting for worker."},
-			{Content: "Acting on worker result."},
+			{Content: "Acting on fresh worker result."},
 		}, true)
-		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Delegate work and inspect result.")
-		testutil.FailErr(t, "initial prompt "+name, err)
+		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Open work and wait for worker.")
+		testutil.FailErr(t, "fresh init", err)
 		appendResolvedWake(t, h)
-		deliverRealWorkerKick(t, h, jobID, digest, vars)
+		deliverRealWorkerKick(t, h, "job-fresh", "Host worker digest: partial findings in src/a.go.", map[string]any{
+			"worker_result": map[string]any{
+				"worker": "fixer", "leg_status": "partial", "result_handle": "result-fresh-1",
+				"disposition": "pending", "changed": []string{"src/a.go"},
+			},
+		})
+		before := len(h.llm.reqs)
 		_ = runHostContinuation(t, h)
-		out[name] = inspectDC06Fitted(t, name, h.llm.reqs[len(h.llm.reqs)-1])
+		req := h.llm.reqs[before]
+		if findMessageContaining(req, "result-fresh-1") == "" || findMessageContaining(req, "src/a.go") == "" {
+			t.Fatal("fresh_kick missing result-fresh-1 handle or src/a.go path")
+		}
+		out["fresh_kick"] = inspectDC06Fitted(t, "fresh_kick", req)
 	}
 
-	runLiveKick("fresh_kick", "job-1", "Host worker digest: partial findings in src/a.go.", nil)
-	runLiveKick("late_result", "job-late", "Host worker digest: late worker result after prior close.", nil)
-	runLiveKick("current_check", "job-cur", "Host worker digest: verification current.", map[string]any{"check_state": "current"})
-	runLiveKick("stale_check", "job-stale", "Host worker digest: verification stale after edit.", map[string]any{"check_state": "stale"})
+	// Late result arriving AFTER the coordinator settled progress (0 pending) and answered.
+	{
+		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+			{ToolCalls: []wire.ToolCall{{ID: "c1", Name: "update_progress", Args: seedArgs("P1")}}},
+			{ToolCalls: []wire.ToolCall{{ID: "c2", Name: "update_progress", Args: map[string]any{"update": []any{map[string]any{"id": "p1", "state": "done"}}}}}},
+			{Content: "All planned work is settled."},
+			{Content: "Accounting for late worker result."},
+		}, true)
+		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Complete work and settle.")
+		testutil.FailErr(t, "late init", err)
+		snap, err := h.prog.Snapshot(ctx, h.sess.ID)
+		testutil.FailErr(t, "late progress snapshot", err)
+		if len(snap.Rows) != 1 || snap.Rows[0].State != "done" {
+			t.Fatalf("late_result expected settled progress before late arrival, got %+v", snap.Rows)
+		}
+		deliverRealWorkerKick(t, h, "job-late", "Host worker digest: late audit after settlement.", map[string]any{
+			"worker_result": map[string]any{
+				"worker": "verifier", "leg_status": "complete", "result_handle": "result-late-1",
+				"disposition": "none", "acknowledged": false,
+			},
+		})
+		before := len(h.llm.reqs)
+		_ = runHostContinuation(t, h)
+		req := h.llm.reqs[before]
+		if findMessageContaining(req, "All planned work is settled.") == "" {
+			t.Fatal("late_result missing prior settled assistant answer")
+		}
+		if findMessageContaining(req, "result-late-1") == "" || findMessageContaining(req, `acknowledge_results=["result-late-1"]`) == "" {
+			t.Fatal("late_result missing result-late-1 acknowledgement fact")
+		}
+		out["late_result"] = inspectDC06Fitted(t, "late_result", req)
+	}
 
 	// Historical kick: user intent -> kick -> host turn -> next user prompt.
 	{
@@ -459,20 +581,132 @@ func runDC06KickBranches(t *testing.T, defLimits settings.SessionLimits) map[str
 		out["mixed_hist_live_kick"] = inspectDC06Fitted(t, "mixed_hist_live_kick", h.llm.reqs[len(h.llm.reqs)-1])
 	}
 
-	// Older result with unhandled overlay followed by a newer live result.
+	// Older result with unhandled write overlay in ledger followed by a newer live result.
 	{
 		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
 			{Content: "Waiting."},
 			{Content: "Deferred overlay."},
 			{Content: "Reviewing overlay and job-2."},
 		}, true)
+		ovTask := wire.WorkerTask{
+			ID:              "job-ov",
+			ProjectID:       testdbseed.DefaultProjectID,
+			ParentSessionID: h.sess.ID,
+			AgentType:       "fixer",
+			Status:          wire.WorkerStatusComplete,
+			Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+			WorkspaceRoot:   "/tmp/dc06-ov",
+			WorkspacePath:   "/tmp/dc06-ov",
+			MergeStatus:     wire.WorkerMergeStatusPending,
+			Result: &wire.WorkerResult{
+				Status:  "complete",
+				Summary: "Patch ready in src/ov.go.",
+			},
+		}
+		job2Task := wire.WorkerTask{
+			ID:              "job-2",
+			ProjectID:       testdbseed.DefaultProjectID,
+			ParentSessionID: h.sess.ID,
+			AgentType:       "reviewer",
+			Status:          wire.WorkerStatusComplete,
+			Result: &wire.WorkerResult{
+				Status:  "complete",
+				Summary: "Second worker finished.",
+			},
+		}
+		ledger := &dc06CycleLedger{
+			tasks:   []wire.WorkerTask{ovTask, job2Task},
+			pending: []wire.WorkerTask{ovTask},
+		}
+		h.mgr.Workers.State.SetWorkers(ledger)
+		h.mgr.Coordinator.Guidance.SetWorkers(ledger)
 		_, err := h.mgr.Submissions.Prompt(ctx, h.sess.ID, "Coordinate overlay worker.")
 		testutil.FailErr(t, "overlay init", err)
-		deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{"overlay_pending": true})
+		deliverRealWorkerKick(t, h, "job-ov", "Host worker digest: patch ready in overlay.", map[string]any{
+			"worker_result": map[string]any{
+				"worker": "fixer", "leg_status": "complete", "result_handle": "result-ov-1",
+				"disposition": "pending", "changed": []string{"src/ov.go"},
+			},
+		})
 		_ = runHostContinuation(t, h)
-		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", nil)
+		deliverRealWorkerKick(t, h, "job-2", "Host worker digest: second worker finished.", map[string]any{
+			"worker_result": map[string]any{
+				"worker": "reviewer", "leg_status": "complete", "result_handle": "result-2",
+				"disposition": "none", "acknowledged": false,
+			},
+		})
+		before := len(h.llm.reqs)
 		_ = runHostContinuation(t, h)
-		out["older_unresolved_overlay"] = inspectDC06Fitted(t, "older_unresolved_overlay", h.llm.reqs[len(h.llm.reqs)-1])
+		req := h.llm.reqs[before]
+		if findMessageContaining(req, "result-2") == "" || findMessageContaining(req, "pending result") == "" {
+			t.Fatalf("older_unresolved_overlay missing live result-2 or pending-overlay host fact (r2=%q)",
+				findMessageContaining(req, "result-2"))
+		}
+		m := inspectDC06Fitted(t, "older_unresolved_overlay", req)
+		m.retainedOvHandle = findMessageContaining(req, "result-ov-1") != "" && findMessageContaining(req, "src/ov.go") != ""
+		out["older_unresolved_overlay"] = m
+	}
+	return out
+}
+
+func runDC06VerificationBranches(t *testing.T, defLimits settings.SessionLimits) map[string]dc06FittedMetrics {
+	t.Helper()
+	ctx := t.Context()
+	out := map[string]dc06FittedMetrics{}
+
+	runCheck := func(name, passCall, passRev string) modelcall.CompletionRequest {
+		h := newDC06SessionHarness(t, defLimits, []modelcall.StreamChunk{
+			{Content: "Checked verification state."},
+		}, true)
+		err := h.store.Transcript.AppendMessages(ctx, h.sess.ID,
+			wire.Message{ID: "u-chk", Role: wire.MessageRoleUser, Content: "Verify after edit."},
+			wire.Message{
+				ID: "a-chk", Role: wire.MessageRoleAssistant,
+				ToolCalls: []wire.ToolCall{
+					{ID: "failing", Name: "verify", Args: map[string]any{"command": "project-check", "cwd": "."}},
+					{ID: "edit-1", Name: "write", Args: map[string]any{"path": "a.go"}},
+					{ID: passCall, Name: "verify", Args: map[string]any{"command": "project-check", "cwd": "."}},
+				},
+			},
+			dc06ExecutionReceipt("a-chk", "failing", "verify", "d-fail", wire.SourceVerdictFailed, "boot:1", "root",
+				map[string]any{"command": "project-check", "cwd": "."}),
+			dc06ExecutionReceipt("a-chk", "edit-1", "write", "d-edit", "", "boot:2", "root",
+				map[string]any{"path": "a.go"}),
+			dc06ExecutionReceipt("a-chk", passCall, "verify", "d-pass", wire.SourceVerdictPassed, passRev, "root",
+				map[string]any{"command": "project-check", "cwd": "."}),
+		)
+		testutil.FailErr(t, "append check receipts "+name, err)
+		before := len(h.llm.reqs)
+		_ = runHostContinuation(t, h)
+		req := h.llm.reqs[before]
+		out[name] = inspectDC06Fitted(t, name, req)
+		return req
+	}
+
+	curReq := runCheck("current_check", "pass-cur", "boot:2")
+	if curObs := findMessageContaining(curReq, "## Execution observations"); curObs != "" {
+		t.Fatalf("current_check should clear unresolved execution reminder after boot:2 pass, got: %q", curObs)
+	}
+	hasPassCur := false
+	for _, msg := range curReq.Messages {
+		if msg.ToolResult != nil && msg.ToolResult.Invocation != nil &&
+			msg.ToolResult.ToolCallID == "pass-cur" &&
+			msg.ToolResult.Invocation.SourceVerdict == wire.SourceVerdictPassed &&
+			msg.ToolResult.Invocation.SourceRevision == "boot:2" {
+			hasPassCur = true
+		}
+	}
+	if !hasPassCur {
+		t.Fatal("current_check missing retained typed boot:2 passing receipt in history")
+	}
+
+	staleReq := runCheck("stale_check", "pass-stale", "boot:1")
+	staleObs := findMessageContaining(staleReq, "## Execution observations")
+	if staleObs == "" || !strings.Contains(staleObs, "call=failing") || !strings.Contains(staleObs, "verdict=failed") {
+		t.Fatalf("stale_check must emit Execution observations retaining unresolved call=failing: %q", staleObs)
+	}
+	if !strings.Contains(staleObs, `source="boot:1"`) {
+		t.Fatalf("stale_check Execution observations missing stale boot:1 revision: %q", staleObs)
 	}
 	return out
 }
@@ -559,6 +793,7 @@ func TestDC06SessionFittedProviderCapture(t *testing.T) {
 			prog["zero_pending"].cueIdx, prog["plain_acknowledgement"].cueIdx)
 	}
 	_ = runDC06KickBranches(t, defLimits)
+	_ = runDC06VerificationBranches(t, defLimits)
 	_ = runDC06LifecycleBranches(t, defLimits)
 }
 
@@ -586,5 +821,8 @@ func TestDC06SessionHeadInvariants(t *testing.T) {
 	if kicks["mixed_hist_live_kick"].liveSysParts != 1 || kicks["mixed_hist_live_kick"].histNoneParts < 2 {
 		t.Fatalf("mixed_hist_live_kick expected 1 live instruction + >=2 evidence parts, got live_sys=%d hist_none=%d",
 			kicks["mixed_hist_live_kick"].liveSysParts, kicks["mixed_hist_live_kick"].histNoneParts)
+	}
+	if !kicks["older_unresolved_overlay"].retainedOvHandle {
+		t.Fatal("older_unresolved_overlay expected retained prior overlay handle result-ov-1 and src/ov.go on head")
 	}
 }
