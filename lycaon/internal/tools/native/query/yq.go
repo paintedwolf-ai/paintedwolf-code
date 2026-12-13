@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -230,6 +231,9 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 {
 			return nil, errors.New("indent must not be negative")
 		}
+		if maxBytes := r.inv.owners.limit("whole_file_bytes"); maxBytes > 0 && int64(indent) > maxBytes {
+			return nil, tools.CommandLimitExceeded("whole_file_bytes", maxBytes, int64(indent))
+		}
 	}
 	unwrap := format == yqlib.YamlFormat || format == yqlib.PropertiesFormat
 	if value, ok := r.inv.argv.Last("-r"); ok {
@@ -407,6 +411,9 @@ func (r *yqRun) inPlace() error {
 	defer result.Close()
 	printer, err := r.printer(result)
 	if err != nil {
+		if toolrejection.AsToolReject(err) != nil {
+			return err
+		}
 		return r.fail(err)
 	}
 	if err := r.evaluate(printer); err != nil {

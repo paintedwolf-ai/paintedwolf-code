@@ -125,54 +125,147 @@ func jsonIndentUnit(raw string) string {
 
 func (d *jsonEdit) inputs() []any { return d.docs }
 
+// BudgetExceededError reports that bounded encoding would exceed maxBytes.
+type BudgetExceededError struct {
+	Limit    int64
+	Observed int64
+}
+
+func (e *BudgetExceededError) Error() string {
+	return fmt.Sprintf("encoded output (%d bytes) exceeds limit (%d bytes)", e.Observed, e.Limit)
+}
+
+type boundedBuilder struct {
+	b     strings.Builder
+	limit int64
+	size  int64
+}
+
+func (bb *boundedBuilder) reserve(n int64) error {
+	if n < 0 {
+		return &BudgetExceededError{Limit: bb.limit, Observed: bb.limit + 1}
+	}
+	if bb.limit > 0 && (n > bb.limit-bb.size) {
+		return &BudgetExceededError{Limit: bb.limit, Observed: bb.size + n}
+	}
+	bb.size += n
+	return nil
+}
+
+func (bb *boundedBuilder) writeByte(c byte) error {
+	if err := bb.reserve(1); err != nil {
+		return err
+	}
+	bb.b.WriteByte(c)
+	return nil
+}
+
+func (bb *boundedBuilder) writeString(s string) error {
+	if err := bb.reserve(int64(len(s))); err != nil {
+		return err
+	}
+	bb.b.WriteString(s)
+	return nil
+}
+
+func (bb *boundedBuilder) writeBytes(p []byte) error {
+	if err := bb.reserve(int64(len(p))); err != nil {
+		return err
+	}
+	bb.b.Write(p)
+	return nil
+}
+
+func (bb *boundedBuilder) writeRepeat(s string, count int) error {
+	if count <= 0 || len(s) == 0 {
+		return nil
+	}
+	unit := int64(len(s))
+	if bb.limit > 0 && int64(count) > (bb.limit-bb.size)/unit {
+		observed := bb.limit + 1
+		if int64(count) <= (1<<62)/unit {
+			observed = bb.size + unit*int64(count)
+		}
+		return &BudgetExceededError{Limit: bb.limit, Observed: observed}
+	}
+	bb.size += unit * int64(count)
+	for range count {
+		bb.b.WriteString(s)
+	}
+	return nil
+}
+
 func (d *jsonEdit) encode(results []editValue) (string, error) {
+	return d.encodeWithLimit(results, 0)
+}
+
+func (d *jsonEdit) encodeWithLimit(results []editValue, maxBytes int64) (string, error) {
 	indent := d.indent
 	if d.lines {
 		indent = ""
 	}
-	return d.encodeWithIndent(results, indent)
+	return d.encodeWithIndentLimit(results, indent, maxBytes)
 }
 
 func (d *jsonEdit) encodeWithIndent(results []editValue, indent string) (string, error) {
-	var b strings.Builder
+	return d.encodeWithIndentLimit(results, indent, 0)
+}
+
+func (d *jsonEdit) encodeWithIndentLimit(results []editValue, indent string, maxBytes int64) (string, error) {
+	bb := &boundedBuilder{limit: maxBytes}
 	for i, r := range results {
 		if i > 0 {
-			b.WriteByte('\n')
+			if err := bb.writeByte('\n'); err != nil {
+				return "", err
+			}
 		}
 		var orig any
 		if r.input >= 0 && r.input < len(d.docs) {
 			orig = d.docs[r.input]
 		}
-		if err := d.write(&b, r.value, orig, rootPos, indent, 0); err != nil {
+		if err := d.write(bb, r.value, orig, rootPos, indent, 0); err != nil {
 			return "", err
 		}
 	}
 	if d.trailing {
-		b.WriteByte('\n')
+		if err := bb.writeByte('\n'); err != nil {
+			return "", err
+		}
 	}
-	return b.String(), nil
+	return bb.b.String(), nil
 }
 
 // write renders jq-flavored JSON: no HTML escaping, number literals verbatim.
-func (d *jsonEdit) write(b *strings.Builder, v, orig any, pos, indent string, level int) error {
+func (d *jsonEdit) write(b *boundedBuilder, v, orig any, pos, indent string, level int) error {
 	switch t := v.(type) {
 	case map[string]any:
 		if len(t) == 0 {
-			b.WriteString("{}")
-			return nil
+			return b.writeString("{}")
 		}
 		origMap, _ := orig.(map[string]any)
-		b.WriteByte('{')
+		if err := b.writeByte('{'); err != nil {
+			return err
+		}
 		for i, k := range d.order.ordered(pos, t) {
 			if i > 0 {
-				b.WriteByte(',')
+				if err := b.writeByte(','); err != nil {
+					return err
+				}
 			}
-			d.newline(b, indent, level+1)
+			if err := d.newline(b, indent, level+1); err != nil {
+				return err
+			}
 			key, _ := gojq.Marshal(k)
-			b.Write(key)
-			b.WriteByte(':')
+			if err := b.writeBytes(key); err != nil {
+				return err
+			}
+			if err := b.writeByte(':'); err != nil {
+				return err
+			}
 			if indent != "" {
-				b.WriteByte(' ')
+				if err := b.writeByte(' '); err != nil {
+					return err
+				}
 			}
 			var childOrig any
 			if origMap != nil {
@@ -182,20 +275,27 @@ func (d *jsonEdit) write(b *strings.Builder, v, orig any, pos, indent string, le
 				return err
 			}
 		}
-		d.newline(b, indent, level)
-		b.WriteByte('}')
+		if err := d.newline(b, indent, level); err != nil {
+			return err
+		}
+		return b.writeByte('}')
 	case []any:
 		if len(t) == 0 {
-			b.WriteString("[]")
-			return nil
+			return b.writeString("[]")
 		}
 		origArr, _ := orig.([]any)
-		b.WriteByte('[')
+		if err := b.writeByte('['); err != nil {
+			return err
+		}
 		for i, e := range t {
 			if i > 0 {
-				b.WriteByte(',')
+				if err := b.writeByte(','); err != nil {
+					return err
+				}
 			}
-			d.newline(b, indent, level+1)
+			if err := d.newline(b, indent, level+1); err != nil {
+				return err
+			}
 			var elemOrig any
 			if origArr != nil && i < len(origArr) {
 				elemOrig = origArr[i]
@@ -204,28 +304,30 @@ func (d *jsonEdit) write(b *strings.Builder, v, orig any, pos, indent string, le
 				return err
 			}
 		}
-		d.newline(b, indent, level)
-		b.WriteByte(']')
+		if err := d.newline(b, indent, level); err != nil {
+			return err
+		}
+		return b.writeByte(']')
 	default:
 		if origNum, ok := orig.(json.Number); ok && sameValue(origNum, t) {
-			b.WriteString(origNum.String())
-			return nil
+			return b.writeString(origNum.String())
 		}
 		out, err := marshalScalar(t)
 		if err != nil {
 			return err
 		}
-		b.Write(out)
+		return b.writeBytes(out)
 	}
-	return nil
 }
 
-func (d *jsonEdit) newline(b *strings.Builder, indent string, level int) {
+func (d *jsonEdit) newline(b *boundedBuilder, indent string, level int) error {
 	if indent == "" {
-		return
+		return nil
 	}
-	b.WriteByte('\n')
-	b.WriteString(strings.Repeat(indent, level))
+	if err := b.writeByte('\n'); err != nil {
+		return err
+	}
+	return b.writeRepeat(indent, level)
 }
 
 // marshalScalar encodes one query value; gojq panics on foreign types.

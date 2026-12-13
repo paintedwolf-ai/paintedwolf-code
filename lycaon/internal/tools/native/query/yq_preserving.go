@@ -12,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
+	"github.com/lycaon/lycaon/internal/tools/safecmd"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
 
@@ -70,11 +72,38 @@ func normalizeStructuredFormat(format string) string {
 // YAML, and TOML in-place yq edits before any mutation, and uses the
 // target-format preserving encoder when no explicit reformatting switch is set.
 func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination toolcontract.ExecutionRevision, explicitInput string) (handled bool, err error) {
+	if r.inv.flag("-0") {
+		return true, r.inv.usage("-0", "no NUL separator for same-format in-place structured edit")
+	}
 	doc, err := nativejq.OpenPreservingDocument(displayPath, explicitInput, src.text)
 	if err != nil {
 		return true, err
 	}
-	if doc.Format() == "json" && len(r.files) == 1 && !r.inv.flag("-0") {
+	maxBytes := r.inv.owners.limit("whole_file_bytes")
+	if doc.Format() == "json" {
+		if len(r.files) > 1 {
+			return true, safecmd.Reject("JQ_EDIT_LOSSY", map[string]any{
+				"path": displayPath, "format": "json", "kind": "multi_input",
+			})
+		}
+		var (
+			hasExplicitIndent bool
+			indentUnit        string
+		)
+		if indentText, hasIndent := r.inv.value("-I"); hasIndent {
+			n, convErr := strconv.Atoi(strings.TrimPrefix(indentText, "="))
+			if convErr != nil || n < 0 {
+				return true, r.fail(errors.New("indent must not be negative"))
+			}
+			if maxBytes > 0 && int64(n) > maxBytes {
+				return true, tools.CommandLimitExceeded("whole_file_bytes", maxBytes, int64(n))
+			}
+			hasExplicitIndent = true
+			indentUnit = strings.Repeat(" ", n)
+		} else if r.inv.flag("-P") {
+			hasExplicitIndent = true
+			indentUnit = "  "
+		}
 		// Always evaluate single-file JSON through the exact UseNumber
 		// CandidateNode tree (including under -I, -P, -N, and eval-all) so
 		// whitespace/formatting switches never round high-precision decimals.
@@ -91,18 +120,16 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 			values = append(values, v)
 		}
 		var encoded string
-		if indentText, hasIndent := r.inv.value("-I"); hasIndent {
-			n, convErr := strconv.Atoi(strings.TrimPrefix(indentText, "="))
-			if convErr != nil || n < 0 {
-				return true, r.fail(errors.New("indent must not be negative"))
-			}
-			encoded, err = doc.EncodeWithIndent(r.expression, values, strings.Repeat(" ", n))
-		} else if r.inv.flag("-P") {
-			encoded, err = doc.EncodeWithIndent(r.expression, values, "  ")
+		if hasExplicitIndent {
+			encoded, err = doc.EncodeWithIndentLimit(r.expression, values, indentUnit, maxBytes)
 		} else {
-			encoded, err = doc.Encode(r.expression, values)
+			encoded, err = doc.EncodeWithLimit(r.expression, values, maxBytes)
 		}
 		if err != nil {
+			var budgetErr *nativejq.BudgetExceededError
+			if errors.As(err, &budgetErr) {
+				return true, tools.CommandLimitExceeded("whole_file_bytes", budgetErr.Limit, budgetErr.Observed)
+			}
 			return true, err
 		}
 		if encoded == src.text {
@@ -116,7 +143,7 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 		return true, r.inv.publishText(src, destination, encoded, work)
 	}
 	if !r.usePreservingEncoder() {
-		// Loss checks passed; allow explicit formatting flags (-P/-I/-N/-0) or
+		// Loss checks passed; allow explicit formatting flags (-P/-I/-N) or
 		// multi-file eval-all to render with the requested yqlib printer.
 		return false, nil
 	}
@@ -132,8 +159,12 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 		}
 		values = append(values, v)
 	}
-	encoded, err := doc.Encode(r.expression, values)
+	encoded, err := doc.EncodeWithLimit(r.expression, values, maxBytes)
 	if err != nil {
+		var budgetErr *nativejq.BudgetExceededError
+		if errors.As(err, &budgetErr) {
+			return true, tools.CommandLimitExceeded("whole_file_bytes", budgetErr.Limit, budgetErr.Observed)
+		}
 		return true, err
 	}
 	if encoded == src.text {
@@ -153,8 +184,30 @@ func (r *yqRun) evaluatePreservingJSON(doc *nativejq.PreservingDocument, label s
 		expr = "."
 	}
 	eval := yqlib.NewAllAtOnceEvaluator()
+	inputs := doc.Inputs()
+	if r.all && len(inputs) > 1 {
+		docs := list.New()
+		for i, input := range inputs {
+			root := valueToCandidateNode(doc, nil, input)
+			root.SetDocument(uint(i))
+			root.SetFilename(label)
+			root.EvaluateTogether = true
+			docs.PushBack(root)
+		}
+		matches, err := eval.EvaluateCandidateNodes(expr, docs)
+		if err != nil {
+			return nil, err
+		}
+		var out []*yqlib.CandidateNode
+		for el := matches.Front(); el != nil; el = el.Next() {
+			if node, ok := el.Value.(*yqlib.CandidateNode); ok && node != nil {
+				out = append(out, node)
+			}
+		}
+		return out, nil
+	}
 	var out []*yqlib.CandidateNode
-	for i, input := range doc.Inputs() {
+	for i, input := range inputs {
 		root := valueToCandidateNode(doc, nil, input)
 		root.SetDocument(uint(i))
 		root.SetFilename(label)

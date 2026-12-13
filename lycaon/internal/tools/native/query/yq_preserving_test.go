@@ -133,7 +133,7 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 	}
 
 	// Order-sensitive expressions (keys, to_entries[0]) see exact source key order.
-	readFirst := h2.exec("", "yq", "(keys | .[0])", "ordered.json")
+	readFirst := h2.exec("", "yq", "-r", "(keys | .[0])", "ordered.json")
 	readFirst.expect(t, "read first key", "z\n", 0)
 	h2.exec("", "yq", "-i", `.first = (keys | .[0])`, "ordered.json").expect(t, "yq -i order-sensitive keys", "", 0)
 	if got := h2.disk("ordered.json"); got != "{\"z\":1,\"a\":2,\"first\":\"z\"}\n" {
@@ -163,11 +163,73 @@ func TestYqInPlaceJSONNumberFidelityAndDuplicateKeyRefusal(t *testing.T) {
 	}
 
 	// Per-object key order inside arrays matches ordinary reader and survives write.
-	readRow1 := h3.exec("", "yq", "(.rows[1] | keys | .[0])", "rows.json")
+	readRow1 := h3.exec("", "yq", "-r", "(.rows[1] | keys | .[0])", "rows.json")
 	readRow1.expect(t, "read rows[1] first key", "a\n", 0)
 	h3.exec("", "yq", "-i", `.picked = (.rows[1] | keys | .[0])`, "rows.json").expect(t, "yq -i rows[1] key order", "", 0)
 	wantRows := "{\"rows\":[{\"z\":1,\"a\":2},{\"a\":3,\"z\":4}],\"picked\":\"a\"}\n"
 	if got := h3.disk("rows.json"); got != wantRows {
 		t.Fatalf("per-object array key order changed:\n got: %q\nwant: %q", got, wantRows)
+	}
+}
+
+func TestYqInPlaceUnsupportedSameFormatAndIndentBudget(t *testing.T) {
+	numJSON := "{\"precise\":12345678901234567890.123456789,\"flag\":false}\n"
+	h := newHarness(t, map[string]string{
+		"a.json":      numJSON,
+		"b.json":      "{\"extra\":1}\n",
+		"config.yaml": "flag: false\n",
+		"config.toml": "[app]\nflag = false\n",
+		"nested.json": "{\"a\":{\"b\":{\"c\":1,\"d\":2,\"e\":3}}}\n",
+	})
+
+	// -0 NUL separators are invalid in JSON, YAML, and TOML and must be refused
+	// before any mutation.
+	for _, tc := range []struct {
+		file string
+		expr string
+	}{
+		{"a.json", ".flag = true"},
+		{"config.yaml", ".flag = true"},
+		{"config.toml", ".app.flag = true"},
+	} {
+		before := h.disk(tc.file)
+		h.exec("", "yq", "-i", "-0", tc.expr, tc.file).refused(t, "-0 "+tc.file, "COMMAND_OPERAND_INVALID")
+		if got := h.disk(tc.file); got != before {
+			t.Fatalf("%s mutated despite -0 refusal: %q", tc.file, got)
+		}
+	}
+
+	// Multi-input JSON in-place edits refuse rather than falling back to the
+	// lossy yqlib JSON decoder or writing multi-doc streams into a JSON file.
+	for _, argv := range [][]string{
+		{"yq", "-i", ".flag = true", "a.json", "b.json"},
+		{"yq", "eval-all", "-i", "select(fi == 0) * select(fi == 1)", "a.json", "b.json"},
+	} {
+		before := h.disk("a.json")
+		h.exec("", argv...).refused(t, strings.Join(argv, " "), "JQ_EDIT_LOSSY")
+		if got := h.disk("a.json"); got != before {
+			t.Fatalf("a.json mutated under %v: %q", argv, got)
+		}
+	}
+
+	// Huge -I must be refused before strings.Repeat allocation.
+	beforeHuge := h.disk("a.json")
+	h.exec("", "yq", "-i", "-I", "100000000", ".flag = true", "a.json").refused(t, "huge -I", "COMMAND_LIMIT_EXCEEDED")
+	if got := h.disk("a.json"); got != beforeHuge {
+		t.Fatalf("a.json mutated despite huge -I refusal: %q", got)
+	}
+	beforeYAML := h.disk("config.yaml")
+	h.exec("", "yq", "-i", "-I", "100000000", ".flag = true", "config.yaml").refused(t, "huge -I yaml", "COMMAND_LIMIT_EXCEEDED")
+	if got := h.disk("config.yaml"); got != beforeYAML {
+		t.Fatalf("config.yaml mutated despite huge -I refusal: %q", got)
+	}
+
+	// Moderate -I that fits alone but exceeds whole_file_bytes under nesting
+	// must be refused mid-encoding before allocating past the budget.
+	h.owners.limitOverride = map[string]int64{"whole_file_bytes": 128}
+	beforeNested := h.disk("nested.json")
+	h.exec("", "yq", "-i", "-I", "40", ".a.b.c = 9", "nested.json").refused(t, "nested over-budget -I", "COMMAND_LIMIT_EXCEEDED")
+	if got := h.disk("nested.json"); got != beforeNested {
+		t.Fatalf("nested.json mutated despite over-budget indent refusal: %q", got)
 	}
 }

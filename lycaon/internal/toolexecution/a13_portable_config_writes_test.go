@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -33,6 +34,33 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+type a13CheckpointMgr struct {
+	hitl.CheckpointManager
+	status hitl.DecisionStatus
+	req    hitl.CheckpointRequest
+}
+
+func (m *a13CheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	m.req = req
+	return &hitl.CheckpointResponse{CheckpointID: "chk-a13", Status: hitl.DecisionStatusPending}, nil
+}
+
+func (m *a13CheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	resp := &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: m.status}
+	if m.status != hitl.DecisionStatusPending {
+		resp.ResolvedBy = authzledger.ResolvedByHuman
+	}
+	return resp, nil
+}
+
+func (*a13CheckpointMgr) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+	return nil, nil
+}
+
+func (*a13CheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 
 type a13Harness struct {
 	t            *testing.T
@@ -113,6 +141,7 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	executor.Secrets.SetSecretMatcher(m)
 	executor.Secrets.SetSecretResolver(h.sec.Service)
 	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureBalanced })
+	executor.Approvals.SetCheckpointManager(t.Context(), &a13CheckpointMgr{status: hitl.DecisionStatusApproved}, nil)
 	f.Runtime.Executor = executor
 
 	writeTool := &native.WriteTool{Boundary: f.Boundary}

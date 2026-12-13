@@ -1,6 +1,7 @@
 package jq
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -82,9 +83,15 @@ func (d *PreservingDocument) OrderedKeys(path []string, m map[string]any) []stri
 // EncodeWithIndent re-encodes transformed JSON values with an explicit
 // indentation unit while preserving exact numeric literals and key order.
 func (d *PreservingDocument) EncodeWithIndent(query string, values []any, indent string) (string, error) {
+	return d.EncodeWithIndentLimit(query, values, indent, 0)
+}
+
+// EncodeWithIndentLimit re-encodes transformed JSON values with an explicit
+// indentation unit while enforcing maxBytes before allocation when maxBytes > 0.
+func (d *PreservingDocument) EncodeWithIndentLimit(query string, values []any, indent string, maxBytes int64) (string, error) {
 	je, ok := d.doc.(*jsonEdit)
 	if !ok {
-		return d.Encode(query, values)
+		return d.EncodeWithLimit(query, values, maxBytes)
 	}
 	if len(values) == 0 {
 		return "", safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": d.path, "query": query})
@@ -101,8 +108,12 @@ func (d *PreservingDocument) EncodeWithIndent(query string, values []any, indent
 		}
 		results[i] = editValue{value: v, input: inputIdx}
 	}
-	out, err := je.encodeWithIndent(results, indent)
+	out, err := je.encodeWithIndentLimit(results, indent, maxBytes)
 	if err != nil {
+		var budgetErr *BudgetExceededError
+		if errors.As(err, &budgetErr) {
+			return "", budgetErr
+		}
 		return "", editEncodeReject(d.path, d.format, err)
 	}
 	return out, nil
@@ -111,6 +122,12 @@ func (d *PreservingDocument) EncodeWithIndent(query string, values []any, indent
 // Encode re-encodes transformed document values using the source's format,
 // layout, comments, and literal fidelity rules.
 func (d *PreservingDocument) Encode(query string, values []any) (string, error) {
+	return d.EncodeWithLimit(query, values, 0)
+}
+
+// EncodeWithLimit re-encodes transformed document values while enforcing
+// maxBytes before allocation on bounded encoders when maxBytes > 0.
+func (d *PreservingDocument) EncodeWithLimit(query string, values []any, maxBytes int64) (string, error) {
 	if len(values) == 0 {
 		return "", safecmd.Reject("JQ_EDIT_EMPTY", map[string]any{"path": d.path, "query": query})
 	}
@@ -126,8 +143,20 @@ func (d *PreservingDocument) Encode(query string, values []any) (string, error) 
 		}
 		results[i] = editValue{value: v, input: inputIdx}
 	}
-	out, err := d.doc.encode(results)
+	var (
+		out string
+		err error
+	)
+	if je, ok := d.doc.(*jsonEdit); ok {
+		out, err = je.encodeWithLimit(results, maxBytes)
+	} else {
+		out, err = d.doc.encode(results)
+	}
 	if err != nil {
+		var budgetErr *BudgetExceededError
+		if errors.As(err, &budgetErr) {
+			return "", budgetErr
+		}
 		return "", editEncodeReject(d.path, d.format, err)
 	}
 	return out, nil
