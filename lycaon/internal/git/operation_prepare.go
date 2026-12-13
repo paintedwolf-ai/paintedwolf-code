@@ -103,8 +103,11 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	r := p.request
 	if r.Kind == "merge" {
 		continuing := r.Action == "continue" || r.Action == "abort"
-		if state.MergeHead == "" && state.MergeAutostash != "" {
-			return operationRefusal("merge_autostash_in_progress", state.MergeAutostash)
+		if state.MergeHead == "" && state.MergeAutostashPresent {
+			if state.MergeAutostash != "" {
+				return operationObjectRefusal("merge_autostash_in_progress", state.MergeAutostash)
+			}
+			return operationRefusal("merge_autostash_invalid")
 		}
 		if continuing && state.MergeHead == "" {
 			return operationRefusal("no_merge_in_progress")
@@ -238,7 +241,7 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 				return err
 			}
 		}
-	} else if p.result.Before.MergeAutostash != "" {
+	} else if p.result.Before.MergeAutostashPresent {
 		if err := p.copyFile(filepath.Join(repo.GitDir, "MERGE_AUTOSTASH"), filepath.Join(scratch, ".git", "MERGE_AUTOSTASH")); err != nil {
 			return err
 		}
@@ -480,7 +483,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	if err != nil {
 		return err
 	}
-	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead || state.MergeAutostash != p.result.Before.MergeAutostash {
+	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead || state.MergeAutostash != p.result.Before.MergeAutostash || state.MergeAutostashPresent != p.result.Before.MergeAutostashPresent {
 		return operationRefusal("repository_changed_during_review")
 	}
 	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)

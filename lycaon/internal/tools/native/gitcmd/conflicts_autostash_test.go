@@ -488,8 +488,8 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	} {
 		res := h.exec(argv...)
 		reject = toolrejection.AsToolReject(res.err)
-		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" || reject.Data["path"] != autoStashOID {
-			t.Fatalf("%v: expected merge_autostash_in_progress (%s), got %+v err=%v", argv, autoStashOID, res.result, res.err)
+		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" || reject.Data["git_autostash_oid"] != autoStashOID || reject.Data["path"] != "" {
+			t.Fatalf("%v: expected merge_autostash_in_progress git_autostash_oid=%s path=\"\", got %+v err=%v", argv, autoStashOID, res.result, res.err)
 		}
 	}
 	if raw, err := os.ReadFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH")); err != nil || strings.TrimSpace(string(raw)) != autoStashOID {
@@ -513,5 +513,16 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	}
 	if gotPre := strings.TrimSpace(h.git("rev-parse", "refs/stash")); gotPre != preStashOID {
 		t.Fatalf("pre-existing regular stash after apply = %q, want %q", gotPre, preStashOID)
+	}
+
+	// Malformed MERGE_AUTOSTASH marker is refused safely without surfacing raw contents.
+	testutil.FailErr(t, "write malformed MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte("not-a-valid-oid\n"), 0o644))
+	bad := h.exec("git", "merge", "--autostash", "feature")
+	reject = toolrejection.AsToolReject(bad.err)
+	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_invalid" || reject.Data["path"] != "" || reject.Data["git_autostash_invalid"] != true {
+		t.Fatalf("malformed MERGE_AUTOSTASH refusal = %+v err=%v", bad.result, bad.err)
+	}
+	if _, hasOID := reject.Data["git_autostash_oid"]; hasOID {
+		t.Fatalf("malformed MERGE_AUTOSTASH should not emit git_autostash_oid: %+v", reject.Data)
 	}
 }

@@ -322,12 +322,12 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 
 	meta, err := readRepositoryMetadata(t.Context(), dir)
 	testutil.FailErr(t, "read metadata", err)
-	if meta.MergeHead != "" || meta.MergeAutostash != autoStashOID || meta.Stash != preStashOID {
-		t.Fatalf("observed metadata = %+v, want MergeHead=\"\" MergeAutostash=%s Stash=%s", meta, autoStashOID, preStashOID)
+	if meta.MergeHead != "" || !meta.MergeAutostashPresent || meta.MergeAutostash != autoStashOID || meta.Stash != preStashOID {
+		t.Fatalf("observed metadata = %+v, want MergeHead=\"\" MergeAutostashPresent=true MergeAutostash=%s Stash=%s", meta, autoStashOID, preStashOID)
 	}
 
 	// Next merge, abort, and continue requests cannot overwrite MERGE_AUTOSTASH or replay a merge;
-	// every precondition identifies the recoverable MERGE_AUTOSTASH object ID.
+	// every precondition identifies the recoverable MERGE_AUTOSTASH object ID via ObjectID (not Paths).
 	for _, req := range []OperationRequest{
 		{Kind: "merge", Ref: "feature", Autostash: true},
 		{Kind: "merge", Ref: "feature"},
@@ -337,8 +337,8 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 	} {
 		_, err = mgr.Operate(t.Context(), dir, req)
 		var opErr *OperationError
-		if !errors.As(err, &opErr) || opErr.Reason != "merge_autostash_in_progress" || len(opErr.Paths) != 1 || opErr.Paths[0] != autoStashOID {
-			t.Fatalf("req %+v: expected merge_autostash_in_progress [%s], got %v", req, autoStashOID, err)
+		if !errors.As(err, &opErr) || opErr.Reason != "merge_autostash_in_progress" || opErr.ObjectID != autoStashOID || len(opErr.Paths) != 0 {
+			t.Fatalf("req %+v: expected merge_autostash_in_progress ObjectID=%s Paths=[], got %v", req, autoStashOID, err)
 		}
 	}
 
@@ -372,5 +372,23 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 	}
 	if got := readConflictFile(t, dir, "local.txt"); got != "interrupted-local-work\n" {
 		t.Fatalf("recovered local.txt = %q, want interrupted-local-work", got)
+	}
+
+	// Malformed MERGE_AUTOSTASH marker is safely refused without echoing raw file contents.
+	gittest.Run(t, dir, "checkout", "--", "local.txt")
+	const malformedPayload = "corrupted-marker-not-an-oid\n"
+	testutil.FailErr(t, "write malformed MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(malformedPayload), 0o644))
+	badMeta, err := readRepositoryMetadata(t.Context(), dir)
+	testutil.FailErr(t, "read malformed metadata", err)
+	if !badMeta.MergeAutostashPresent || badMeta.MergeAutostash != "" {
+		t.Fatalf("malformed metadata = %+v, want MergeAutostashPresent=true MergeAutostash=\"\"", badMeta)
+	}
+	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
+	var badOpErr *OperationError
+	if !errors.As(err, &badOpErr) || badOpErr.Reason != "merge_autostash_invalid" || badOpErr.ObjectID != "" || len(badOpErr.Paths) != 0 {
+		t.Fatalf("malformed marker refusal = %v, want merge_autostash_invalid with empty ObjectID/Paths", err)
+	}
+	if strings.Contains(err.Error(), "corrupted-marker") {
+		t.Fatalf("malformed marker error echoed raw contents: %v", err)
 	}
 }

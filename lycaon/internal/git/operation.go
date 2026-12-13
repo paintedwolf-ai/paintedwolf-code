@@ -46,15 +46,16 @@ type OperationRequest struct {
 
 // RepositoryState is observed even when Git reports a failed or partial effect.
 type RepositoryState struct {
-	Branch         string   `json:"branch"`
-	Head           string   `json:"head"`
-	Index          string   `json:"index"`
-	MergeHead      string   `json:"merge_head,omitempty"`
-	MergeAutostash string   `json:"merge_autostash,omitempty"`
-	Conflicts      []string `json:"conflicts"`
-	Dirty          bool     `json:"dirty"`
-	Stash          string   `json:"stash_oid,omitempty"`
-	StashLog       string   `json:"stash_log,omitempty"`
+	Branch                string   `json:"branch"`
+	Head                  string   `json:"head"`
+	Index                 string   `json:"index"`
+	MergeHead             string   `json:"merge_head,omitempty"`
+	MergeAutostash        string   `json:"merge_autostash,omitempty"`
+	MergeAutostashPresent bool     `json:"merge_autostash_present,omitempty"`
+	Conflicts             []string `json:"conflicts"`
+	Dirty                 bool     `json:"dirty"`
+	Stash                 string   `json:"stash_oid,omitempty"`
+	StashLog              string   `json:"stash_log,omitempty"`
 }
 
 // OperationResult separates rehearsal refusals from attempted workspace effects.
@@ -72,8 +73,9 @@ type OperationResult struct {
 
 // OperationError is a structured precondition, not a classification of Git stderr.
 type OperationError struct {
-	Reason string
-	Paths  []string
+	Reason   string
+	Paths    []string
+	ObjectID string
 }
 
 func (e *OperationError) Error() string { return "Git operation precondition: " + e.Reason }
@@ -81,6 +83,10 @@ func (e *OperationError) Code() string  { return "GIT_OPERATION_PRECONDITION" }
 
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}
+}
+
+func operationObjectRefusal(reason, oid string) error {
+	return &OperationError{Reason: reason, ObjectID: oid}
 }
 
 // Operate releases the lease for review, then revalidates before applying the effect.
@@ -187,7 +193,7 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	result.AfterObserved = true
 	result.Status = operationStatus(p.request, result.Before, result.After, code, runErr, len(p.files) > 0)
 	if result.Status == "completed" || result.Status == "no_op" || result.Status == "conflicts" {
-		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.MergeAutostash != p.expectedState.MergeAutostash || result.After.Stash != p.expectedState.Stash {
+		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.MergeAutostash != p.expectedState.MergeAutostash || result.After.MergeAutostashPresent != p.expectedState.MergeAutostashPresent || result.After.Stash != p.expectedState.Stash {
 			result.Status = "failed"
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
@@ -253,7 +259,12 @@ func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, e
 	if err != nil {
 		return state, err
 	}
-	state.MergeAutostash = strings.TrimSpace(string(mergeAutostash.Bytes))
+	if mergeAutostash.Exists {
+		state.MergeAutostashPresent = true
+		if oid := strings.TrimSpace(string(mergeAutostash.Bytes)); validObjectID(oid) {
+			state.MergeAutostash = oid
+		}
+	}
 	stashLog, err := readRestoreContent(filepath.Join(repo.CommonDir, "logs", "refs", "stash"))
 	if err != nil {
 		return state, err
