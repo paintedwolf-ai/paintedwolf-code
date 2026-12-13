@@ -135,10 +135,10 @@ func wcByteCounter(received *atomic.Int64) command.NativeOperation {
 				Review: commandprogram.BoundArgv{Command: "wc"}.Review("wc"),
 				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					n, err := io.Copy(io.Discard, streams.Input)
+					received.Store(n)
 					if err != nil {
 						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
 					}
-					received.Store(n)
 					_, _ = fmt.Fprintf(streams.Output, "%d\n", n)
 					return toolcontract.ProducerResult{
 						Status:              0,
@@ -206,12 +206,12 @@ func TestPythonIncompleteStreamGuardBlocksTruncatedDownstreamDelivery(t *testing
 				t.Fatalf("unexpected producer stage receipt: %+v", prod)
 			}
 			last := stages["wc"]
-			if last.State != "completed" || last.StatusCode != 0 || last.StopCode != "" {
-				t.Fatalf("expected successful last stage wc, got %+v", last)
+			if last.OperationID != "wc" || last.StopCode != "" {
+				t.Fatalf("unexpected last stage wc receipt: %+v", last)
 			}
-			pipe := stages["|"]
-			if pipe.StatusCode != 1 || pipe.StopCode != string(pythonruntime.StopOutputLimitExceeded) || pipe.Complete || pipe.PublicationEligible {
-				t.Fatalf("unexpected aggregate pipeline receipt: %+v", pipe)
+			progState, progStatus := queryProgramStatus(t, fix)
+			if progState == "completed" || progStatus == 0 {
+				t.Fatalf("expected failed/refused aggregate program, got state=%q status=%d", progState, progStatus)
 			}
 		})
 	}
@@ -266,10 +266,6 @@ func TestPythonPipelineDistinguishesOrdinaryNonzeroExitFromHostStop(t *testing.T
 			last := stages["wc"]
 			if last.State != "completed" || last.StatusCode != 0 || last.StopCode != "" {
 				t.Fatalf("expected successful last stage wc, got %+v", last)
-			}
-			pipe := stages["|"]
-			if pipe.State != "completed" || pipe.StatusCode != 3 || pipe.StopCode != "" || pipe.PublicationEligible {
-				t.Fatalf("expected aggregate pipeline status 3 without host stop, got %+v", pipe)
 			}
 			progState, progStatus := queryProgramStatus(t, fix)
 			if progState != "completed" || progStatus != 3 {

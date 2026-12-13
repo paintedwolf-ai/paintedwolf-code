@@ -24,7 +24,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -59,7 +58,6 @@ func newLivePythonRunner(t *testing.T, svc *portablepython.Service) *portablePyt
 	}
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
 	secrets := new(toolexecution.Secrets)
-	secrets.SetSecretResolver(new(secretcap.Service))
 	runner := &portablePythonRunner{service: svc, boundary: boundary, secrets: secrets}
 	testutil.FailErr(t, "register HTTP authority", runner.registerHTTP(httpaction.Deps{}))
 	return runner

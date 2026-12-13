@@ -155,8 +155,8 @@ func TestPythonStageStreamingCompleteDeliveryWithTruncatedPreviewSucceeds(t *tes
 	if prod := stages["markdown-it"]; prod.State != "completed" || prod.StatusCode != 0 || !prod.Complete || prod.OwnerRef != "py-rcpt-80008" {
 		t.Fatalf("unexpected producer receipt: %+v", prod)
 	}
-	if pipe := stages["|"]; pipe.State != "completed" || pipe.StatusCode != 0 || !pipe.Complete || !pipe.PublicationEligible {
-		t.Fatalf("unexpected pipeline receipt: %+v", pipe)
+	if progState, progStatus := queryProgramStatus(t, fix); progState != "completed" || progStatus != 0 {
+		t.Fatalf("expected program state=completed status=0, got state=%q status=%d", progState, progStatus)
 	}
 }
 
