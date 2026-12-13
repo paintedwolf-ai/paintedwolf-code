@@ -1,6 +1,7 @@
 package vertexexpress
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
