@@ -241,14 +241,14 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 				singleRoot := len(mount.roots) == 1
 				if change.Address.Root == change.Address.WorkspaceKey {
 					if singleRoot && v.rules.At(change.Address).Open {
-						v.loadWorkerLocked(change.Address.WorkspaceKey, mount.roots[0].captured.ID, mount.roots[0].surrogate, ".")
+						mount.loadLocked(v, mount.roots[0], ".")
 					}
 					continue
 				}
 				if v.rules.At(change.Address).Open {
 					for _, mr := range mount.roots {
 						if mr.captured.ID == change.Address.Root {
-							v.loadWorkerLocked(change.Address.WorkspaceKey, mr.captured.ID, mr.surrogate, change.Address.Path)
+							mount.loadLocked(v, mr, change.Address.Path)
 							break
 						}
 					}
