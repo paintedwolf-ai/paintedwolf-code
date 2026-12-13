@@ -400,7 +400,8 @@ func TestBedrockClaudePhysicalLookbackAndRepresentability(t *testing.T) {
 			t.Fatalf("bedrock 30-parallel: want full Turn 1 read (%d), got read=%d bins=%+v", resP1.Bins.TotalWrites(), resP2.Bins.Read, resP2.Bins)
 		}
 
-		// Representability check: unpaired tool_result emits no Bedrock wire block, so PlanCheckpointsWithBridge reports BridgeIneligiblePosition.
+		// Representability check: unpaired tool_result emits no Bedrock wire block,
+		// so PlanCheckpointsWithBridge reports BridgeIneligiblePosition.
 		unrepMsgs := []api.Message{
 			{ID: "sys", Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 			{ID: "u-0", Role: api.MessageRoleUser, Content: "hello"},

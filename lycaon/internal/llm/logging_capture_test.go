@@ -1033,7 +1033,8 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 			parsed1.TotalTokens, res1.Bins.Read, res1.Bins.WriteByTTL[time.Hour], res1.Bins.WriteByTTL[5*time.Minute], res1.Bins.Uncached)
 	}
 
-	// Turn 2: append 7 assistant(text + 1 tool_use) / matching tool_result exchanges (14 logical rows, 21 physical wire positions).
+	// Turn 2: append 7 assistant(text + 1 tool_use) / matching tool_result exchanges
+	// (14 logical rows, 21 physical wire positions).
 	msgs2 := []api.Message{
 		{ID: "sys", Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
 		{ID: "h-1", Role: api.MessageRoleUser, Content: historyText},
@@ -1118,7 +1119,8 @@ func TestPC07AnthropicSevenExchangeMultiBlockTwoDispatchLoopback(t *testing.T) {
 			wantWrite, res2.Bins.Read, res2.Bins.WriteByTTL[time.Hour], res2.Bins.WriteByTTL[5*time.Minute], res2.Bins.Uncached)
 	}
 
-	// Distinct disabled-policy control: bare providerprofile.Anthropic() leaves PromptCache inert and emits zero breakpoints.
+	// Distinct disabled-policy control: bare providerprofile.Anthropic() leaves
+	// PromptCache inert and emits zero breakpoints.
 	t.Run("disabled policy control emits zero breakpoints", func(t *testing.T) {
 		pDisabled := anthropic.New("anthropic-7ex-disabled", srv.URL, "fixture-key", []modelinfo.Entry{{ID: modelID}})
 		defer pDisabled.CloseIdleConnections()
