@@ -33,6 +33,7 @@ import (
 
 type matrixRouteSpec struct {
 	name      string
+	routeID   string
 	routePath string
 	modelID   string
 	isClaude  bool
@@ -54,6 +55,7 @@ func newMatrixLoopbackCapture(
 	clk *promptcachesim.FakeClock,
 	counter promptcachesim.UnitCounter,
 	claudeProf, oaiProf promptcachesim.ResolvedProfile,
+	expectedRouteID, expectedModel string,
 ) *matrixLoopbackCapture {
 	t.Helper()
 	capSrv := &matrixLoopbackCapture{}
@@ -69,33 +71,13 @@ func newMatrixLoopbackCapture(
 			return
 		}
 
-		lid := r.Header.Get(hdrLogicalID)
-		prod := modelcall.SessionProducerKind(r.Header.Get(hdrProducer))
-		stepIdx, _ := strconv.Atoi(r.Header.Get(hdrStepIndex))
-
-		cleanHeaders := r.Header.Clone()
-		cleanHeaders.Del(hdrLogicalID)
-		cleanHeaders.Del(hdrProducer)
-		cleanHeaders.Del(hdrStepIndex)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true}, routeID, expectedRouteID, expectedModel)
 		} else {
-			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
-			if perr != nil {
-				http.Error(w, "parse openai: "+perr.Error(), http.StatusBadRequest)
-				return
-			}
-			res, err = sim.Simulate(promptcachesim.SimRequest{
-				Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model},
-				Profile:   oaiProf,
-				Counter:   counter,
-				Parsed:    parsed,
-			})
-			if err != nil {
-				err = fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(res), err)
-			}
+			res, err = simulateOpenAIWireStrict(sim, body, r.Header, oaiProf, counter, routeID, expectedRouteID, expectedModel)
 		}
 		if err != nil {
 			capSrv.mu.Lock()
@@ -115,6 +97,9 @@ func newMatrixLoopbackCapture(
 		capSrv.attempts = append(capSrv.attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: path,
 			ProducerKind: prod,
 			StepIndex:    stepIdx,
 			BodyDigest:   hex.EncodeToString(sum[:8]),
@@ -207,6 +192,7 @@ func dispatchScreenedAdapterCall(
 		outReq.Header.Set(hdrLogicalID, lid)
 		outReq.Header.Set(hdrProducer, string(prodKind))
 		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
+		outReq.Header.Set(hdrRouteID, route.routeID)
 		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
 		if dErr != nil {
 			http.Error(w, dErr.Error(), http.StatusBadGateway)
@@ -307,8 +293,8 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
 
 	routes := []matrixRouteSpec{
-		{name: "automatic_prefix", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false},
-		{name: "direct_claude", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true},
+		{name: "automatic_prefix", routeID: "pc03-matrix-oai-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false},
+		{name: "direct_claude", routeID: "pc03-matrix-claude-route", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true},
 	}
 
 	completedAutomaticCells := 0
@@ -331,7 +317,7 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
 				sim := promptcachesim.NewSimulator(clk)
 				counter := promptcachesim.NewFixtureCounter("pc03-m48-"+cellName, func(s string) int { return max(1, len(s)/4) })
-				loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
+				loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
 
 				w := manifest.Script
 				sessID := "pc03-" + cellName
@@ -524,6 +510,8 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				exactManifest := buildAdapterExactManifest(manifest, expectedCounts)
 				rep := ReconcileObservedAttempts(exactManifest, observed, ReconcileOptions{
 					AllowedRoutes:      []string{route.routePath},
+					AllowedRouteIDs:    []string{route.routeID},
+					AllowedModels:      []string{route.modelID},
 					EnforceExactCounts: true,
 				})
 				if len(rep.Violations) > 0 {
@@ -646,9 +634,8 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-all-producers", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
-
-		route := matrixRouteSpec{name: "automatic_prefix", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+		route := matrixRouteSpec{name: "automatic_prefix", routeID: "pc03-all-producers-route", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, route.routeID, route.modelID)
 		kinds := modelcall.RegisteredSessionProducerKinds()
 		if len(kinds) == 0 {
 			t.Fatal("no registered SessionProducerKinds")
@@ -704,7 +691,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 5, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-local-summarize", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
 
 		caps := summarize.DefaultCaps()
 		if caps.Pack.InputBudgetTokens != cfg.SummarizeInputBudgetTokens || caps.Pack.WireBudgetTokens != cfg.SummarizeWireBudgetTokens {
@@ -749,7 +736,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 13, 10, 0, 0, time.UTC))
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-local-nativegen", func(s string) int { return max(1, len(s)/4) })
-		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
+		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf, "pc03-local-none", "")
 
 		rt := nativegen.NewRuntime(nativegen.RuntimeConfig{ContextLimit: 32768})
 		t.Cleanup(func() { _ = rt.Close() })

@@ -1,0 +1,1041 @@
+package promptcache
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/promptcachesim"
+	"github.com/lycaon/lycaon/test/wiring"
+)
+
+type openAIToolCallSpec struct {
+	ID   string
+	Name string
+	Args map[string]any
+}
+
+func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, id string, res *promptcachesim.SimResult, calls []openAIToolCallSpec, text string) {
+	w.Header().Set("content-type", "application/json")
+	msg := map[string]any{"role": "assistant"}
+	finishReason := "stop"
+	if len(calls) > 0 {
+		wireCalls := make([]map[string]any, 0, len(calls))
+		for _, c := range calls {
+			rawArgs, _ := json.Marshal(c.Args)
+			wireCalls = append(wireCalls, map[string]any{
+				"id":   c.ID,
+				"type": "function",
+				"function": map[string]any{
+					"name":      c.Name,
+					"arguments": string(rawArgs),
+				},
+			})
+		}
+		msg["content"] = ""
+		msg["tool_calls"] = wireCalls
+		finishReason = "tool_calls"
+	} else {
+		msg["content"] = text
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": id,
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       msg,
+			"finish_reason": finishReason,
+		}},
+		"usage": map[string]any{
+			"prompt_tokens":     res.Bins.TotalInput,
+			"completion_tokens": 24,
+			"prompt_tokens_details": map[string]any{
+				"cached_tokens": res.Bins.Read,
+			},
+		},
+	})
+}
+
+func configureHostWindow(h *wiring.Harness, windowTokens int, windowSource string, maxIterations int) {
+	compCfg := compaction.DefaultCompactionConfig()
+	compCfg.WindowSource = windowSource
+	compCfg.ModelContextWindow = windowTokens
+	h.Sessions.Manager.Limits.SetMaxIterations(maxIterations)
+	h.Sessions.Manager.Limits.SetModelSources(nil, nil)
+	h.Sessions.Manager.Limits.SetFallback(staticCompactionSource{cfg: compCfg})
+}
+
+func waitForAssistantText(t *testing.T, ctx context.Context, h *wiring.Harness, sessID, substr string, timeout time.Duration) []api.Message {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		msgs, err := h.Store.Transcript.GetMessages(ctx, sessID)
+		testutil.FailErr(t, "get transcript", err)
+		for _, m := range msgs {
+			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, substr) {
+				return msgs
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	msgs, _ := h.Store.Transcript.GetMessages(ctx, sessID)
+	t.Fatalf("timed out waiting for assistant text %q in session %s (messages=%d)", substr, sessID, len(msgs))
+	return nil
+}
+
+// hasCompletedRecallWithHiddenValue requires an explicitly Completed recall
+// tool result containing BOTH a hidden sentinel (present only in the original
+// file read, never in prompts/queries/checkpoints) AND its source file hint.
+func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourceHint string) bool {
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
+			m.ToolResult.Tool == "recall" &&
+			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
+			strings.Contains(m.ToolResult.Content, hiddenSentinel) &&
+			strings.Contains(m.ToolResult.Content, sourceHint) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyWorkerFanoutResults enforces independent per-job send counts and
+// distinct per-job hidden payloads in deterministic sorted job order (catching
+// swapped results and per-job count skew even when aggregate worker totals match).
+func verifyWorkerFanoutResults(jobSends map[string]int, jobPayloads map[string]string, expectedSendsPerJob int, expectedHiddenByJob map[string]string) error {
+	jobs := make([]string, 0, len(expectedHiddenByJob))
+	for job := range expectedHiddenByJob {
+		jobs = append(jobs, job)
+	}
+	slices.Sort(jobs)
+	for _, job := range jobs {
+		wantHidden := expectedHiddenByJob[job]
+		if got := jobSends[job]; got != expectedSendsPerJob {
+			return fmt.Errorf("worker job send count mismatch (%s): got %d, want %d", job, got, expectedSendsPerJob)
+		}
+		payload := jobPayloads[job]
+		if !strings.Contains(payload, wantHidden) {
+			return fmt.Errorf("swapped/mismatched payload (%s): missing %q", job, wantHidden)
+		}
+		for _, otherJob := range jobs {
+			otherHidden := expectedHiddenByJob[otherJob]
+			if otherJob != job && strings.Contains(payload, otherHidden) {
+				return fmt.Errorf("swapped/mismatched payload (%s): unexpectedly contains %s's %q", job, otherJob, otherHidden)
+			}
+		}
+	}
+	return nil
+}
+
+// TestPC03HostWorkloadImplementationLong300 executes the sustained 300-call
+// implementation workload (with real history eviction before hidden-value
+// recall) plus the supplemental explicit 1M in-workload above-cap proof through
+// real host wiring (wiring.BuildForTestAt + Submissions.Prompt + production
+// Registry.Get decorator chain + real SQLite persistence + real read/recall
+// tools + strict promptcachesim.Simulator).
+func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+
+	t.Run("implementation_long/32k_auto/300_calls_eviction_and_hidden_recall", func(t *testing.T) {
+		const totalCalls = 300
+		const hiddenSentinel = "HIDDEN_SENTINEL_IMPL_7492"
+		t0 := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
+		clk := promptcachesim.NewFakeClock(t0)
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-host-impl-300", func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+		var mu sync.Mutex
+		coordCalls := 0
+		totalCacheReads := 0
+		sawHiddenInActiveTurn2 := false
+		sawHiddenEvictedBeforeRecall := false
+		var attempts []ObservedWireAttempt
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-impl-32k-route", "gpt-5.4")
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256(raw)
+
+			mu.Lock()
+			if prod == modelcall.ProducerCoordinator {
+				coordCalls++
+			}
+			n := coordCalls
+			totalCacheReads += res.Bins.Read
+			if prod == modelcall.ProducerCoordinator && n == 2 && strings.Contains(string(raw), hiddenSentinel) {
+				sawHiddenInActiveTurn2 = true
+			}
+			if prod == modelcall.ProducerCoordinator && n == totalCalls-1 && !strings.Contains(string(raw), hiddenSentinel) {
+				sawHiddenEvictedBeforeRecall = true
+			}
+			attempts = append(attempts, ObservedWireAttempt{
+				TransportID:  lid,
+				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				BodyDigest:   hex.EncodeToString(sum[:8]),
+				InputTokens:  res.Bins.TotalInput,
+				StatusCode:   http.StatusOK,
+			})
+			mu.Unlock()
+			clk.Advance(1 * time.Second)
+
+			switch {
+			case prod != modelcall.ProducerCoordinator:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "ok")
+			case n < totalCalls-1:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_impl_%03d", n),
+					Name: "read",
+					Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+				}}, "")
+			case n == totalCalls-1:
+				// Search by ImplAnchor001 (NOT the hidden sentinel!) to prove recall recovers the hidden value.
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_impl_recall_%03d", n),
+					Name: "recall",
+					Args: map[string]any{
+						"history": map[string]any{
+							"through_ord": 900,
+							"search":      "ImplAnchor001",
+						},
+					},
+				}}, "")
+			default:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "Implementation 300-call sweep complete.")
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		storeDir := t.TempDir()
+		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
+		var h *wiring.Harness
+		client := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-impl-32k-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 32768,
+			bootID:       "impl-32k-boot1",
+			registryFn: func() *llm.Registry {
+				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+					return nil
+				}
+				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(client.CloseIdleConnections)
+		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
+		configureHostWindow(h, 32768, compaction.WindowSourceAuto, totalCalls+10)
+
+		workspaceDir := t.TempDir()
+		testutil.FailErr(t, "write root AGENTS.md", os.WriteFile(filepath.Join(workspaceDir, "AGENTS.md"), []byte(strings.Repeat("Root policy directive. ", 200)), 0o600))
+		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
+		// ~750 bytes per file × 298 reads ≈ 223 KB (~55k tokens) exceeds the 32K live budget (24,576),
+		// causing real host history fitting to evict turn 1's mod001.go result before recall at call 299.
+		moduleFiller := strings.Repeat("// implementation module verification evidence line\n", 14)
+		for i := 1; i < totalCalls-1; i++ {
+			hiddenLine := ""
+			if i == 1 {
+				hiddenLine = fmt.Sprintf("const hiddenImplValue = %q\n", hiddenSentinel)
+			}
+			body := fmt.Sprintf("package implpkg\n\nfunc ImplAnchor%03d() string { return \"impl-%03d\" }\n%s%s", i, i, hiddenLine, moduleFiller)
+			testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
+		}
+
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		testutil.FailErr(t, "create session", err)
+
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
+		defer cancel()
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the 300-call sustained implementation inspection and recall ImplAnchor001.")
+		testutil.FailErr(t, "submit prompt", err)
+
+		msgs := waitForAssistantText(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 100*time.Second)
+
+		mu.Lock()
+		observed := append([]ObservedWireAttempt(nil), attempts...)
+		reads := totalCacheReads
+		inTurn2 := sawHiddenInActiveTurn2
+		evicted := sawHiddenEvictedBeforeRecall
+		mu.Unlock()
+
+		if !inTurn2 {
+			t.Fatal("implementation_long expected hidden sentinel from mod001.go to enter active history on turn 2")
+		}
+		if !evicted {
+			t.Fatal("implementation_long expected turn 1 hidden sentinel to leave active wire history under 32K window before recall at call 299")
+		}
+		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
+			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go", hiddenSentinel)
+		}
+		if reads == 0 {
+			t.Fatal("implementation_long expected warm prompt-cache reads across 300 turns")
+		}
+
+		// Pre-declared independent expectation for 300 coordinator sends.
+		manifest := AllowanceManifest{
+			WorkloadID:   "implementation_long",
+			WindowCellID: "32k_auto",
+			SendInventory: []ProducerOccurrenceAllowance{{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      totalCalls,
+				ExpectedSends:         totalCalls,
+				MaxInputTokensPerSend: 32768,
+				BudgetSource:          "compaction.yaml",
+			}},
+		}
+		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
+			AllowedRoutes:      []string{"/chat/completions"},
+			AllowedRouteIDs:    []string{"pc03-impl-32k-route"},
+			AllowedModels:      []string{"gpt-5.4"},
+			EnforceExactCounts: true,
+		})
+		if len(rep.Violations) > 0 {
+			t.Fatalf("implementation_long 300-call reconciliation failed (%d attempts): %v", len(observed), rep.Violations)
+		}
+	})
+
+	t.Run("implementation_long/1m_explicit/supplemental_in_workload_above_auto_cap", func(t *testing.T) {
+		// Supplemental 38-send explicit 1M window proof: drives real workspace reads
+		// inside a host session until the real host-assembled transcript crosses
+		// cfg.MaxLiveBudgetTokens (196608) DURING the workload itself.
+		const readTurns = 36
+		const totalCalls = readTurns + 2
+		const hiddenSentinel = "HIDDEN_SENTINEL_1M_5519"
+		t0 := time.Date(2026, 12, 13, 15, 30, 0, 0, time.UTC)
+		clk := promptcachesim.NewFakeClock(t0)
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-host-1m-explicit", func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+		var mu sync.Mutex
+		coordCalls := 0
+		totalCacheReads := 0
+		var attempts []ObservedWireAttempt
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-impl-1m-route", "gpt-5.4")
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256(raw)
+
+			mu.Lock()
+			if prod == modelcall.ProducerCoordinator {
+				coordCalls++
+			}
+			n := coordCalls
+			totalCacheReads += res.Bins.Read
+			attempts = append(attempts, ObservedWireAttempt{
+				TransportID:  lid,
+				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				BodyDigest:   hex.EncodeToString(sum[:8]),
+				InputTokens:  res.Bins.TotalInput,
+				StatusCode:   http.StatusOK,
+			})
+			mu.Unlock()
+			clk.Advance(1 * time.Second)
+
+			switch {
+			case prod != modelcall.ProducerCoordinator:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "ok")
+			case n <= readTurns:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_1m_%02d", n),
+					Name: "read",
+					Args: map[string]any{"path": fmt.Sprintf("pkg/large%02d.go", n)},
+				}}, "")
+			case n == readTurns+1:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_1m_recall_%02d", n),
+					Name: "recall",
+					Args: map[string]any{
+						"history": map[string]any{
+							"through_ord": 200,
+							"search":      "ExplicitAnchor01",
+						},
+					},
+				}}, "")
+			default:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "1M explicit in-workload sweep complete.")
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		storeDir := t.TempDir()
+		wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
+		var h *wiring.Harness
+		client := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-impl-1m-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 1048576,
+			bootID:       "impl-1m-boot1",
+			registryFn: func() *llm.Registry {
+				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+					return nil
+				}
+				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(client.CloseIdleConnections)
+		h = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client))
+		configureHostWindow(h, 1048576, compaction.WindowSourceExplicit, totalCalls+10)
+
+		workspaceDir := t.TempDir()
+		testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
+		fillerLine := "// sustained explicit-window verification evidence line for host transcript accumulation\n"
+		filler := strings.Repeat(fillerLine, 290)
+		for i := 1; i <= readTurns; i++ {
+			hiddenLine := ""
+			if i == 1 {
+				hiddenLine = fmt.Sprintf("const hiddenExplicitValue = %q\n", hiddenSentinel)
+			}
+			body := fmt.Sprintf("package largepkg\n\nfunc ExplicitAnchor%02d() string { return \"explicit-%02d\" }\n%s%s", i, i, hiddenLine, filler)
+			testutil.FailErr(t, fmt.Sprintf("write pkg/large%02d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("large%02d.go", i)), []byte(body), 0o600))
+		}
+
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		testutil.FailErr(t, "create session", err)
+
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
+		defer cancel()
+		gotCfg := h.Sessions.Manager.Limits.Compaction(ctx, sess)
+		if gotCfg.WindowSource != compaction.WindowSourceExplicit || gotCfg.ModelContextWindow != 1048576 {
+			t.Fatalf("1m_explicit config not active: %q/%d", gotCfg.WindowSource, gotCfg.ModelContextWindow)
+		}
+
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect pkg/large01.go through pkg/large36.go in explicit 1M window mode and recall ExplicitAnchor01.")
+		testutil.FailErr(t, "submit prompt", err)
+
+		msgs := waitForAssistantText(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second)
+		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "large01.go") {
+			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go", hiddenSentinel)
+		}
+
+		mu.Lock()
+		observed := append([]ObservedWireAttempt(nil), attempts...)
+		reads := totalCacheReads
+		mu.Unlock()
+		if reads == 0 {
+			t.Fatal("1m_explicit expected warm prompt-cache reads")
+		}
+		testutil.FailErr(t, "1m_explicit in-workload send must exceed auto cap", verifyExplicitCellExceededAutoCap(observed, cfg.MaxLiveBudgetTokens))
+
+		explicitLive := (1048576 * cfg.LiveBudgetPct) / 100
+		manifest := AllowanceManifest{
+			WorkloadID:   "implementation_long",
+			WindowCellID: "1m_explicit",
+			SendInventory: []ProducerOccurrenceAllowance{{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      totalCalls,
+				ExpectedSends:         totalCalls,
+				MaxInputTokensPerSend: explicitLive,
+				BudgetSource:          "compaction.yaml",
+			}},
+		}
+		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
+			AllowedRoutes:      []string{"/chat/completions"},
+			AllowedRouteIDs:    []string{"pc03-impl-1m-route"},
+			AllowedModels:      []string{"gpt-5.4"},
+			EnforceExactCounts: true,
+		})
+		if len(rep.Violations) > 0 {
+			t.Fatalf("1m_explicit reconciliation failed: %v", rep.Violations)
+		}
+	})
+}
+
+// TestPC03HostWorkloadWorkerFanout executes a real coordinator spawning 3
+// distinct researcher workers (worker_a, worker_b, worker_c) via the host
+// `task` tool + DrainPendingWorkerJobs, verifies distinct per-job file reads
+// and hidden payloads, reconciles against an independently pre-declared
+// manifest (EnforceExactCounts: true), and proves negative controls for a
+// swapped worker result, an extra worker send, and per-job count skew.
+func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
+	// Pre-declared independent expectations (NEVER copied from observed counts).
+	const expectedCoordSends = 2
+	const expectedWorkerSends = 6 // 3 workers × 2 turns each
+	const expectedSendsPerJob = 2
+	expectedHiddenByJob := map[string]string{
+		"worker_a": "HIDDEN_WORKER_A_9101",
+		"worker_b": "HIDDEN_WORKER_B_9202",
+		"worker_c": "HIDDEN_WORKER_C_9303",
+	}
+	fanoutManifest := AllowanceManifest{
+		WorkloadID:   "worker_fanout",
+		WindowCellID: "131k_auto",
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      expectedCoordSends,
+				ExpectedSends:         expectedCoordSends,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerWorker,
+				Purpose:               "turn",
+				ExpectedAttempts:      expectedWorkerSends,
+				ExpectedSends:         expectedWorkerSends,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			},
+		},
+	}
+
+	runWorkerFanoutCapture := func(t *testing.T, faultMode string) (observed []ObservedWireAttempt, reads int, gotJobSends map[string]int, gotJobPayloads map[string]string, maxConcurrent int) {
+		t.Helper()
+		t0 := time.Date(2026, 12, 13, 16, 0, 0, 0, time.UTC)
+		clk := promptcachesim.NewFakeClock(t0)
+		sim := promptcachesim.NewSimulator(clk)
+		counter := promptcachesim.NewFixtureCounter("pc03-host-worker-fanout-"+faultMode, func(s string) int { return max(1, len(s)/4) })
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+		var mu sync.Mutex
+		coordCalls := 0
+		totalCacheReads := 0
+		jobSends := make(map[string]int)
+		jobPayloads := make(map[string]string)
+		var captured []ObservedWireAttempt
+		inFlightDistinct := make(map[string]int)
+		peakDistinctWorkers := 0
+		firstOverlapJobID := ""
+		overlapAchieved := make(chan struct{})
+		var overlapOnce sync.Once
+		releaseHandlers := make(chan struct{})
+		var releaseOnce sync.Once
+		workloadCtx, workloadCancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer workloadCancel()
+
+		resolveWorkerJob := func(body string) (jobID, filePath, anchor string) {
+			switch {
+			case strings.Contains(body, "worker_a.go"):
+				return "worker_a", "worker_a.go", "WorkerAnchorA"
+			case strings.Contains(body, "worker_b.go"):
+				return "worker_b", "worker_b.go", "WorkerAnchorB"
+			case strings.Contains(body, "worker_c.go"):
+				return "worker_c", "worker_c.go", "WorkerAnchorC"
+			default:
+				return "", "", ""
+			}
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-wf-route", "gpt-5.4")
+			if sErr != nil {
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			sum := sha256.Sum256(raw)
+			rawStr := string(raw)
+
+			if prod == modelcall.ProducerWorker {
+				workerJobID, _, _ := resolveWorkerJob(rawStr)
+				if workerJobID == "" {
+					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+					return
+				}
+				shouldWait := false
+				mu.Lock()
+				inFlightDistinct[workerJobID]++
+				distinctCount := len(inFlightDistinct)
+				if distinctCount > peakDistinctWorkers {
+					peakDistinctWorkers = distinctCount
+				}
+				if distinctCount >= 2 {
+					overlapOnce.Do(func() { close(overlapAchieved) })
+				} else if faultMode == "" && firstOverlapJobID == "" {
+					firstOverlapJobID = workerJobID
+					shouldWait = true
+				}
+				mu.Unlock()
+				defer func() {
+					mu.Lock()
+					inFlightDistinct[workerJobID]--
+					if inFlightDistinct[workerJobID] <= 0 {
+						delete(inFlightDistinct, workerJobID)
+					}
+					mu.Unlock()
+				}()
+				if shouldWait {
+					// Synchronize deterministically on a second distinct worker arriving
+					// concurrently; abort explicitly on context cancellation or cleanup.
+					select {
+					case <-overlapAchieved:
+					case <-r.Context().Done():
+						http.Error(w, "overlap barrier aborted: request context canceled before second distinct worker arrived", http.StatusRequestTimeout)
+						return
+					case <-workloadCtx.Done():
+						http.Error(w, "overlap barrier aborted: workload deadline expired before second distinct worker arrived", http.StatusGatewayTimeout)
+						return
+					case <-releaseHandlers:
+						http.Error(w, "overlap barrier aborted: cleanup released handler before overlap", http.StatusServiceUnavailable)
+						return
+					}
+				}
+			}
+
+			mu.Lock()
+			if prod == modelcall.ProducerCoordinator {
+				coordCalls++
+			}
+			n := coordCalls
+			totalCacheReads += res.Bins.Read
+			captured = append(captured, ObservedWireAttempt{
+				TransportID:  lid,
+				Route:        r.URL.Path,
+				RouteID:      routeID,
+				Model:        res.Model,
+				EndpointPath: r.URL.Path,
+				ProducerKind: prod,
+				StepIndex:    stepIdx,
+				BodyDigest:   hex.EncodeToString(sum[:8]),
+				InputTokens:  res.Bins.TotalInput,
+				StatusCode:   http.StatusOK,
+			})
+			mu.Unlock()
+			clk.Advance(1 * time.Second)
+
+			switch prod {
+			case modelcall.ProducerCoordinator:
+				if n == 1 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
+						{ID: "call_wf_a", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")},
+						{ID: "call_wf_b", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")},
+						{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
+					}, "")
+				} else {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
+				}
+			case modelcall.ProducerWorker:
+				jobID, filePath, anchor := resolveWorkerJob(rawStr)
+				if jobID == "" {
+					http.Error(w, "unidentifiable worker job brief", http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				jobSends[jobID]++
+				sendsForJob := jobSends[jobID]
+				if strings.Contains(rawStr, `"role":"tool"`) {
+					jobPayloads[jobID] = rawStr
+				}
+				mu.Unlock()
+
+				// Capture-boundary fault injection for negative controls.
+				readPath := filePath
+				if faultMode == "swap_ab" && jobID == "worker_a" {
+					readPath = "worker_b.go"
+				}
+				if sendsForJob == 1 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
+						Name: "read",
+						Args: map[string]any{"path": readPath},
+					}}, "")
+				} else if faultMode == "extra_worker_send" && jobID == "worker_a" && sendsForJob == 2 {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_extra_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+						ID:   fmt.Sprintf("call_w_%s_extra_%d", jobID, stepIdx),
+						Name: "read",
+						Args: map[string]any{"path": "worker_extra.go"},
+					}}, "")
+				} else {
+					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
+						wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
+				}
+			default:
+				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
+			}
+		}))
+		// Register srv.Close first so LIFO cleanup releases blocked handlers before srv.Close waits.
+		t.Cleanup(srv.Close)
+		t.Cleanup(func() {
+			releaseOnce.Do(func() { close(releaseHandlers) })
+			workloadCancel()
+		})
+
+		var h *wiring.Harness
+		client := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-wf-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 131072,
+			bootID:       "wf-" + faultMode + "-boot1",
+			registryFn: func() *llm.Registry {
+				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
+					return nil
+				}
+				return h.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(client.CloseIdleConnections)
+		h = wiring.BuildForTest(t, wiring.WithLLMClient(client))
+		h.Start(t)
+
+		workspaceDir := t.TempDir()
+		testutil.FailErr(t, "write worker_a.go", os.WriteFile(filepath.Join(workspaceDir, "worker_a.go"), []byte("package wf\n\nfunc WorkerAnchorA() string { return \"HIDDEN_WORKER_A_9101\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_b.go", os.WriteFile(filepath.Join(workspaceDir, "worker_b.go"), []byte("package wf\n\nfunc WorkerAnchorB() string { return \"HIDDEN_WORKER_B_9202\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
+		testutil.FailErr(t, "write worker_extra.go", os.WriteFile(filepath.Join(workspaceDir, "worker_extra.go"), []byte("package wf\n\nfunc WorkerExtra() string { return \"extra\" }\n"), 0o600))
+
+		askMode := api.SessionModeAsk
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, Model: "gpt-5.4"}, workspaceDir)
+		testutil.FailErr(t, "create ask session", err)
+
+		ctx := h.OwnerCtx(t, workloadCtx)
+		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
+		testutil.FailErr(t, "submit worker fanout prompt", err)
+
+		// Drain with 3 concurrent drainer goroutines so the 3 queued workers overlap in-flight.
+		var drainWG sync.WaitGroup
+		drainErrs := make([]error, 3)
+		for i := 0; i < 3; i++ {
+			drainWG.Add(1)
+			go func(idx int) {
+				defer drainWG.Done()
+				drainErrs[idx] = wiring.DrainPendingWorkerJobs(ctx, h, sess.ProjectID, sess.ID)
+			}(i)
+		}
+		drainWG.Wait()
+		for i, dErr := range drainErrs {
+			testutil.FailErr(t, fmt.Sprintf("DrainPendingWorkerJobs[%d]", i), dErr)
+		}
+		waitForAssistantText(t, ctx, h, sess.ID, "Worker fanout complete", 30*time.Second)
+
+		mu.Lock()
+		observed = append([]ObservedWireAttempt(nil), captured...)
+		reads = totalCacheReads
+		gotJobSends = make(map[string]int, len(jobSends))
+		for k, v := range jobSends {
+			gotJobSends[k] = v
+		}
+		gotJobPayloads = make(map[string]string, len(jobPayloads))
+		for k, v := range jobPayloads {
+			gotJobPayloads[k] = v
+		}
+		peak := peakDistinctWorkers
+		mu.Unlock()
+		if faultMode == "" {
+			select {
+			case <-overlapAchieved:
+			default:
+				t.Fatalf("worker_fanout overlap barrier was never closed by a second distinct worker (peak=%d)", peak)
+			}
+		}
+		return observed, reads, gotJobSends, gotJobPayloads, peak
+	}
+
+	// 1. Positive control: distinct payloads, true concurrent worker overlap (>= 2 in-flight), exact pre-declared counts.
+	observed, reads, gotJobSends, gotJobPayloads, peak := runWorkerFanoutCapture(t, "")
+	if reads == 0 {
+		t.Fatal("worker_fanout expected warm prompt-cache reads")
+	}
+	if peak < 2 {
+		t.Fatalf("worker_fanout expected true concurrent worker overlap (peak >= 2), got %d", peak)
+	}
+	testutil.FailErr(t, "verify distinct worker payloads and per-job send counts",
+		verifyWorkerFanoutResults(gotJobSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob))
+
+	rep := ReconcileObservedAttempts(fanoutManifest, observed, ReconcileOptions{
+		AllowedRoutes:      []string{"/chat/completions"},
+		AllowedRouteIDs:    []string{"pc03-wf-route"},
+		AllowedModels:      []string{"gpt-5.4"},
+		EnforceExactCounts: true,
+	})
+	if len(rep.Violations) > 0 {
+		t.Fatalf("worker_fanout reconciliation against pre-declared manifest failed: %v", rep.Violations)
+	}
+
+	// 2. Capture-boundary negative control (a): swapped worker_a -> worker_b.go read fails verification.
+	_, _, swapSends, swapPayloads, _ := runWorkerFanoutCapture(t, "swap_ab")
+	if err := verifyWorkerFanoutResults(swapSends, swapPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "swapped/mismatched payload") {
+		t.Fatalf("expected capture-boundary swapped worker payload rejection, got %v", err)
+	}
+
+	// 3. Capture-boundary negative control (b): real extra worker_a send (7 > 6) fails both per-job check and EnforceExactCounts.
+	extraObs, _, extraSends, extraPayloads, _ := runWorkerFanoutCapture(t, "extra_worker_send")
+	if err := verifyWorkerFanoutResults(extraSends, extraPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
+		t.Fatalf("expected capture-boundary per-job send count mismatch, got %v", err)
+	}
+	extraRep := ReconcileObservedAttempts(fanoutManifest, extraObs, ReconcileOptions{
+		AllowedRoutes:      []string{"/chat/completions"},
+		EnforceExactCounts: true,
+	})
+	if !strings.Contains(strings.Join(extraRep.Violations, "\n"), "producer worker: extra logical sends (7 > expected 6)") {
+		t.Fatalf("expected capture-boundary extra worker send violation (7 > 6), got %v", extraRep.Violations)
+	}
+
+	// 4. Deterministic per-job count skew check (3+1+2 = 6 aggregate) MUST fail with deterministic category regardless of map order.
+	skewedSends := map[string]int{"worker_a": 3, "worker_b": 1, "worker_c": 2}
+	if err := verifyWorkerFanoutResults(skewedSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
+		t.Fatalf("expected deterministic worker job send count mismatch on aggregate-preserving skew, got %v", err)
+	}
+}
+
+// TestPC03HostWorkloadRestartMidSessionAt150 executes a real 300-call session
+// split across a full service and SQLite store restart at call 150 using
+// wiring.BuildForTestAt on a shared storeDir while keeping the resident
+// promptcachesim.Simulator warm:
+//   - Boot 1 executes calls 1..150 (149 real reads + checkpoint answer) and shuts down.
+//   - Boot 2 reopens the same SQLite store, verifies the VERY FIRST eligible
+//     post-boot dispatch (call 151) hits the retained warm prefix (Read > 0),
+//     executes calls 151..300 including Completed `recall` recovery of Boot 1's
+//     hidden sentinel (absent from prompts/queries/checkpoints), and reconciles
+//     exact 300 sends.
+func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
+	const restartCall = 150
+	const totalCalls = 300
+	const hiddenSentinel = "HIDDEN_SENTINEL_RESTART_8391"
+
+	t0 := time.Date(2026, 12, 13, 17, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc03-host-restart-150", func(s string) int { return max(1, len(s)/4) })
+	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4", promptcachesim.WithResidency(pc03OpenAIResidency()))
+
+	var mu sync.Mutex
+	coordCalls := 0
+	firstPostRestartRead := 0
+	var attempts []ObservedWireAttempt
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		lid, prod, stepIdx, routeID := extractRequestCorrelation(r)
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter, routeID, "pc03-r150-route", "gpt-5.4")
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
+			return
+		}
+		sum := sha256.Sum256(raw)
+
+		mu.Lock()
+		if prod == modelcall.ProducerCoordinator {
+			coordCalls++
+		}
+		n := coordCalls
+		if prod == modelcall.ProducerCoordinator && n == restartCall+1 {
+			firstPostRestartRead = res.Bins.Read
+		}
+		attempts = append(attempts, ObservedWireAttempt{
+			TransportID:  lid,
+			Route:        r.URL.Path,
+			RouteID:      routeID,
+			Model:        res.Model,
+			EndpointPath: r.URL.Path,
+			ProducerKind: prod,
+			StepIndex:    stepIdx,
+			BodyDigest:   hex.EncodeToString(sum[:8]),
+			InputTokens:  res.Bins.TotalInput,
+			StatusCode:   http.StatusOK,
+		})
+		mu.Unlock()
+		clk.Advance(1 * time.Second)
+
+		switch {
+		case prod != modelcall.ProducerCoordinator:
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "ok")
+		case n < restartCall:
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+				ID:   fmt.Sprintf("call_r150_%03d", n),
+				Name: "read",
+				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+			}}, "")
+		case n == restartCall:
+			// Checkpoint intentionally omits hiddenSentinel so only Boot 1's mod001.go tool result holds it.
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150 persisted.")
+		case n < totalCalls-1:
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+				ID:   fmt.Sprintf("call_r150_%03d", n),
+				Name: "read",
+				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
+			}}, "")
+		case n == totalCalls-1:
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+				ID:   fmt.Sprintf("call_r150_recall_%03d", n),
+				Name: "recall",
+				Args: map[string]any{
+					"history": map[string]any{
+						"through_ord": 900,
+						"search":      "RestartAnchor001",
+					},
+				},
+			}}, "")
+		default:
+			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Post-restart 300-call session complete.")
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	storeDir := t.TempDir()
+	wiring.CleanupBundledRuntime(t, filepath.Join(storeDir, "config"))
+	workspaceDir := t.TempDir()
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(workspaceDir, "pkg"), 0o700))
+	for i := 1; i < totalCalls; i++ {
+		hiddenLine := ""
+		if i == 1 {
+			hiddenLine = fmt.Sprintf("const hiddenRestartValue = %q\n", hiddenSentinel)
+		}
+		body := fmt.Sprintf("package restartpkg\n\nfunc RestartAnchor%03d() string { return \"restart-%03d\" }\n%s", i, i, hiddenLine)
+		testutil.FailErr(t, fmt.Sprintf("write pkg/mod%03d.go", i), os.WriteFile(filepath.Join(workspaceDir, "pkg", fmt.Sprintf("mod%03d.go", i)), []byte(body), 0o600))
+	}
+
+	var sessID string
+
+	// Boot 1: calls 1..150, then shut down ServeApp cleanly.
+	t.Run("boot_1_calls_1_to_150", func(t *testing.T) {
+		var h1 *wiring.Harness
+		client1 := &re04ScreenedLoopbackClient{
+			loopbackURL:  srv.URL,
+			policy:       oaiPolicy,
+			providerID:   "pc03-r150-route",
+			modelID:      "gpt-5.4",
+			windowTokens: 131072,
+			bootID:       "r150-boot1",
+			registryFn: func() *llm.Registry {
+				if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
+					return nil
+				}
+				return h1.Sessions.Manager.Coordinator.Model.LLMService.Registry
+			},
+		}
+		t.Cleanup(client1.CloseIdleConnections)
+		h1 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client1))
+		configureHostWindow(h1, 131072, compaction.WindowSourceAuto, totalCalls+10)
+
+		askMode := api.SessionModeAsk
+		sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode}, workspaceDir)
+		testutil.FailErr(t, "create session", err)
+		sessID = sess.ID
+
+		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 120*time.Second)
+		defer cancel()
+		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect modules 001..149 and checkpoint at call 150.")
+		testutil.FailErr(t, "submit boot 1 prompt", err)
+
+		waitForAssistantText(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 100*time.Second)
+		mu.Lock()
+		gotBoot1 := coordCalls
+		mu.Unlock()
+		if gotBoot1 != restartCall {
+			t.Fatalf("boot 1 coordinator calls = %d, want %d", gotBoot1, restartCall)
+		}
+	})
+
+	// Boot 2: fresh ServeApp on the same storeDir while provider cache simulator remains warm.
+	var h2 *wiring.Harness
+	client2 := &re04ScreenedLoopbackClient{
+		loopbackURL:  srv.URL,
+		policy:       oaiPolicy,
+		providerID:   "pc03-r150-route",
+		modelID:      "gpt-5.4",
+		windowTokens: 131072,
+		bootID:       "r150-boot2",
+		registryFn: func() *llm.Registry {
+			if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
+				return nil
+			}
+			return h2.Sessions.Manager.Coordinator.Model.LLMService.Registry
+		},
+	}
+	t.Cleanup(client2.CloseIdleConnections)
+	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
+	configureHostWindow(h2, 131072, compaction.WindowSourceAuto, totalCalls+10)
+
+	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 120*time.Second)
+	defer cancel()
+
+	reopened, err := h2.Store.Sessions.Get(ctx, sessID)
+	testutil.FailErr(t, "reopen session from store", err)
+	if reopened.ID != sessID {
+		t.Fatalf("reopened session ID = %q, want %q", reopened.ID, sessID)
+	}
+
+	_, err = h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
+	testutil.FailErr(t, "submit boot 2 prompt", err)
+
+	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 100*time.Second)
+	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
+		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go", hiddenSentinel)
+	}
+
+	mu.Lock()
+	observed := append([]ObservedWireAttempt(nil), attempts...)
+	firstReadAfterRestart := firstPostRestartRead
+	mu.Unlock()
+
+	if firstReadAfterRestart == 0 {
+		t.Fatal("restart_mid_session expected the VERY FIRST post-boot dispatch (call 151) to hit the retained warm provider cache prefix")
+	}
+
+	manifest := AllowanceManifest{
+		WorkloadID:   "restart_mid_session",
+		WindowCellID: "131k_auto",
+		SendInventory: []ProducerOccurrenceAllowance{{
+			Kind:                  modelcall.ProducerCoordinator,
+			Purpose:               "turn",
+			ExpectedAttempts:      totalCalls,
+			ExpectedSends:         totalCalls,
+			MaxInputTokensPerSend: 131072,
+			BudgetSource:          "compaction.yaml",
+		}},
+	}
+	rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
+		AllowedRoutes:      []string{"/chat/completions"},
+		AllowedRouteIDs:    []string{"pc03-r150-route"},
+		AllowedModels:      []string{"gpt-5.4"},
+		EnforceExactCounts: true,
+	})
+	if len(rep.Violations) > 0 {
+		t.Fatalf("restart_mid_session 300-call reconciliation failed (%d attempts): %v", len(observed), rep.Violations)
+	}
+}
