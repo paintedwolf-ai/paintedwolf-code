@@ -125,6 +125,7 @@ type PythonExecutionResponse struct {
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+	SettlementPublishedCount int
 }
 
 // PythonIncompleteStreamError reports that a Portable Python stage's stdout or
@@ -386,6 +387,9 @@ func pythonStopRejection(
 	}
 	if resp.SecretRequestPosition != "" {
 		facts["secret_request_position"] = resp.SecretRequestPosition
+	}
+	if resp.SettlementPublishedCount > 0 {
+		facts["published_count"] = resp.SettlementPublishedCount
 	}
 	result := refusedResult(resp.StopCode)
 	result.EffectCertainty = effectCertainty

@@ -11,7 +11,15 @@ import (
 
 // StopBackgroundProcess requests termination through the shared command registry.
 func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.BackgroundProcessStopResult, error) {
-	if m == nil || m.Background == nil {
+	if m == nil {
+		return nil, fmt.Errorf("background registry unavailable")
+	}
+	if m.pythonPreviews != nil {
+		if err := m.pythonPreviews.StopPythonPreviewJobForSession(context.Background(), sessionID, handle); err == nil {
+			return &api.BackgroundProcessStopResult{ProcessID: handle, StopRequested: true, Running: false}, nil
+		}
+	}
+	if m.Background == nil {
 		return nil, fmt.Errorf("background registry unavailable")
 	}
 	if isHeldHandle(handle) {
@@ -24,31 +32,68 @@ func (m *Service) StopBackgroundProcess(sessionID, handle string) (*api.Backgrou
 
 // ListBackgroundProcesses returns visible processes for session recovery.
 func (m *Service) ListBackgroundProcesses(ctx context.Context, sessionID string) []api.BackgroundProcess {
-	if m == nil || m.Background == nil {
+	if m == nil {
 		return nil
 	}
-	processes := m.Background.Output.List(ctx, sessionID)
-	budget := 32768 / max(1, len(processes))
-	for i := range processes {
-		output, err := m.GetBackgroundProcessOutput(ctx, sessionID, processes[i].ProcessID)
-		if err != nil {
-			continue
+	var processes []api.BackgroundProcess
+	if m.Background != nil {
+		processes = m.Background.Output.List(ctx, sessionID)
+		budget := 32768 / max(1, len(processes))
+		for i := range processes {
+			output, err := m.GetBackgroundProcessOutput(ctx, sessionID, processes[i].ProcessID)
+			if err != nil {
+				continue
+			}
+			capBackgroundOutput(output, budget)
+			processes[i].Output = output
 		}
-		capBackgroundOutput(output, budget)
-		processes[i].Output = output
 	}
-	for _, held := range m.Held.List(sessionID) {
-		if output, ok := m.heldCallOutput(sessionID, held.ProcessID); ok {
-			held.Output = output
+	if m.Held != nil {
+		for _, held := range m.Held.List(sessionID) {
+			if output, ok := m.heldCallOutput(sessionID, held.ProcessID); ok {
+				held.Output = output
+			}
+			processes = append(processes, held)
 		}
-		processes = append(processes, held)
+	}
+	if m.pythonPreviews != nil {
+		for _, rec := range m.pythonPreviews.ActivePythonPreviewJobsForSession(sessionID) {
+			if !rec.Active {
+				continue
+			}
+			line := fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory)
+			processes = append(processes, api.BackgroundProcess{
+				ProcessID: rec.JobID,
+				Running:   true,
+				Output: &api.BackgroundProcessOutput{
+					ProcessID: rec.JobID,
+					Running:   true,
+					Chunks:    []api.BackgroundProcessChunk{{Offset: 0, Stream: "stdout", Text: line}},
+				},
+			})
+		}
 	}
 	return processes
 }
 
 // GetBackgroundProcessOutput returns the bounded retained output tail of one visible process.
 func (m *Service) GetBackgroundProcessOutput(ctx context.Context, sessionID, handle string) (*api.BackgroundProcessOutput, error) {
-	if m == nil || m.Background == nil {
+	if m == nil {
+		return nil, fmt.Errorf("background registry unavailable")
+	}
+	if m.pythonPreviews != nil {
+		for _, rec := range m.pythonPreviews.ActivePythonPreviewJobsForSession(sessionID) {
+			if rec.Active && rec.JobID == handle {
+				line := fmt.Sprintf("Serving preview %s on http://%s (directory: %s)\n", rec.JobID, rec.Address, rec.Directory)
+				return &api.BackgroundProcessOutput{
+					ProcessID: rec.JobID,
+					Running:   true,
+					Chunks:    []api.BackgroundProcessChunk{{Offset: 0, Stream: "stdout", Text: line}},
+				}, nil
+			}
+		}
+	}
+	if m.Background == nil {
 		return nil, fmt.Errorf("background registry unavailable")
 	}
 	if isHeldHandle(handle) {

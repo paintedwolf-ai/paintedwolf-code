@@ -85,6 +85,16 @@ func (r *CommandServices) ActivePythonPreviewJobs() []pythonadmission.PreviewLis
 	return svc.ActivePreviewJobs()
 }
 
+// ActivePythonPreviewJobsForSession returns active supervised Python preview
+// listeners owned by sessionID.
+func (r *CommandServices) ActivePythonPreviewJobsForSession(sessionID string) []pythonadmission.PreviewListenerRecord {
+	svc := r.PortablePython()
+	if svc == nil {
+		return nil
+	}
+	return svc.ActivePreviewJobsForSession(sessionID)
+}
+
 // StopPythonPreviewJob stops an active supervised Python preview listener by JobID.
 func (r *CommandServices) StopPythonPreviewJob(ctx context.Context, jobID string) error {
 	svc := r.PortablePython()
@@ -92,6 +102,26 @@ func (r *CommandServices) StopPythonPreviewJob(ctx context.Context, jobID string
 		return fmt.Errorf("portable python service is not configured")
 	}
 	return svc.StopPreviewJob(ctx, jobID)
+}
+
+// StopPythonPreviewJobForSession stops an active supervised Python preview
+// listener only when owned by sessionID.
+func (r *CommandServices) StopPythonPreviewJobForSession(ctx context.Context, sessionID, jobID string) error {
+	svc := r.PortablePython()
+	if svc == nil {
+		return fmt.Errorf("portable python service is not configured")
+	}
+	return svc.StopPreviewJobForSession(ctx, sessionID, jobID)
+}
+
+// StopSessionPythonPreviewJobs stops all active supervised Python preview
+// listeners owned by sessionID.
+func (r *CommandServices) StopSessionPythonPreviewJobs(ctx context.Context, sessionID string) error {
+	svc := r.PortablePython()
+	if svc == nil {
+		return nil
+	}
+	return svc.StopSessionPreviewJobs(ctx, sessionID)
 }
 
 // PythonDenProjection projects a persisted Portable Python execution for
@@ -396,10 +426,16 @@ func (r *CommandServices) setProgramExecutor(executor *toolexecution.Executor) {
 // DisposeProgramSession releases the session's program job owner after closing
 // admission and draining its registered jobs.
 func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID string) error {
-	if programs := r.programs(); programs != nil {
-		return programs.Supervisor.DisposeSession(ctx, sessionID)
+	var firstErr error
+	if err := r.StopSessionPythonPreviewJobs(ctx, sessionID); err != nil {
+		firstErr = err
 	}
-	return nil
+	if programs := r.programs(); programs != nil {
+		if err := programs.Supervisor.DisposeSession(ctx, sessionID); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 // SetVerificationProgress connects verification receipts to the root progress document.

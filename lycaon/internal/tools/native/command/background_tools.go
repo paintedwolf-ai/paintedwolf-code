@@ -212,16 +212,29 @@ func observeBackgroundOutput(
 }
 
 type CommandStopTool struct {
-	Registry *bgprocess.Registry
+	Registry          *bgprocess.Registry
+	StopPythonPreview func(ctx context.Context, sessionID, handle string) error
 }
 
 func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-	if t.Registry == nil {
-		return "", fmt.Errorf("background registry not configured")
-	}
 	handle, _ := args["handle"].(string)
 	if handle == "" {
 		return "", &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_REQUIRED", Data: map[string]any{}}
+	}
+	if t.StopPythonPreview != nil {
+		if err := t.StopPythonPreview(ctx, tctx.Identity.SessionID, handle); err == nil {
+			encoded, encErr := literaljson.Marshal(toolkit.ProcessStopResult{
+				Handle: handle, StopRequested: true, Running: false,
+				TerminationReason: string(bgprocess.TerminationStoppedByAgent),
+			})
+			if encErr != nil {
+				return "", fmt.Errorf("command_stop encode: %w", encErr)
+			}
+			return string(encoded), nil
+		}
+	}
+	if t.Registry == nil {
+		return "", fmt.Errorf("background registry not configured")
 	}
 	subject, _ := t.Registry.CommandLine(tctx.Identity.SessionID, handle)
 	tctx.SetDisplaySubject(subject)

@@ -120,7 +120,7 @@ func TestWorkerBranchParityAcrossSeededVarsCwdApprovalAndPythonScript(t *testing
 	// 2. Python script approval path matches the worker branch execution target.
 	scriptApproval, err := tools.ApprovalFolderVariablePath(workerTC, "$api/tools/check.py")
 	testutil.FailErr(t, "python script approval", err)
-	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, false)
+	roots, _ := buildPythonRoots(t.Context(), nil, workerTC, "command", false)
 	var apiHostDir string
 	for _, r := range roots {
 		if r.ID == "r-outside" {
