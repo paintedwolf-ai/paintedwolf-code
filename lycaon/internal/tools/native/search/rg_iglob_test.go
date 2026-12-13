@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func caseSensitiveDir(t *testing.T, dir string) bool {
@@ -169,26 +168,26 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 	}
 	wantSorted("search no match status 1", h.exec("", "rg", "-l", "--iglob", "*.md", "NOMATCH_TOKEN"), nil, 1)
 
-	// Invalid pattern diagnostics (unclosed class, unclosed/unopened braces)
-	for _, tc := range []struct {
-		argv []string
-		word string
-	}{
-		{[]string{"rg", "--files", "--iglob", "[unclosed"}, "[unclosed"},
-		{[]string{"rg", "--files", "--iglob=[unclosed"}, "[unclosed"},
-		{[]string{"rg", "--glob-case-insensitive", "-g", "[unclosed", "Alpha"}, "[unclosed"},
-		{[]string{"rg", "--files", "--iglob", "*.{md,go"}, "*.{md,go"},
-		{[]string{"rg", "--files", "--iglob", "*.md,go}"}, "*.md,go}"},
+	// Invalid pattern diagnostics (unclosed class, unclosed/unopened braces, bounds)
+	for _, argv := range [][]string{
+		{"rg", "--files", "--iglob", "[unclosed"},
+		{"rg", "--files", "--iglob=[unclosed"},
+		{"rg", "--glob-case-insensitive", "-g", "[unclosed", "Alpha"},
+		{"rg", "--files", "--iglob", "*.{md,go"},
+		{"rg", "--files", "--iglob", "*.md,go}"},
+		{"rg", "--files", "--iglob", "{{{{{{{{{a,b}}}}}}}}}"},
+		{"rg", "--files", "--iglob", "{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}"},
 	} {
-		r := h.exec("", tc.argv...)
-		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
-			t.Fatalf("%v: expected COMMAND_OPERAND_INVALID, got err=%v result=%+v", tc.argv, r.err, r.result)
-		}
-		if reject.Data["diagnostic_word"] != tc.word {
-			t.Fatalf("%v: diagnostic_word = %v, want %q", tc.argv, reject.Data["diagnostic_word"], tc.word)
+		r := h.exec("", argv...)
+		if r.err != nil || r.result.Status != 2 || r.result.PublicationEligible || r.stdout != "" || r.stderr == "" {
+			t.Fatalf("%v: expected status 2 diagnostic, got err=%v result=%+v stdout=%q stderr=%q", argv, r.err, r.result, r.stdout, r.stderr)
 		}
 	}
+
+	// Escaped braces, character-class braces, and empty brace groups stay valid.
+	wantSorted("escaped braces", h.exec("", "rg", "--files", "--iglob", `a\{b,c\}`), nil, 1)
+	wantSorted("class brace", h.exec("", "rg", "--files", "--iglob", `a[{]b`), nil, 1)
+	wantSorted("empty brace group", h.exec("", "rg", "--files", "--iglob", `README.{,}.md`), []string{"README..md"}[:0], 1)
 
 	// Help lists all newly declared glob forms
 	help := h.exec("", "rg", "-h")
@@ -264,15 +263,15 @@ func TestRgIglobDifferentialAgainstRipgrep(t *testing.T) {
 		})
 	}
 
-	// Invalid globs exit with status 2 in ripgrep and refuse with COMMAND_OPERAND_INVALID natively.
+	// Invalid globs exit with status 2 and stderr diagnostic in both ripgrep and native rg.
 	for _, badGlob := range []string{"[unclosed", "*.{md,go", "*.md,go}"} {
 		_, refStatus := runReference(t, ref, h.root, []string{"--files", "--iglob", badGlob})
 		if refStatus != 2 {
 			t.Fatalf("ripgrep invalid iglob %q status = %d, want 2", badGlob, refStatus)
 		}
 		nativeInvalid := h.exec("", "rg", "--files", "--iglob", badGlob)
-		if reject := toolrejection.AsToolReject(nativeInvalid.err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
-			t.Fatalf("native invalid iglob %q: err=%v result=%+v", badGlob, nativeInvalid.err, nativeInvalid.result)
+		if nativeInvalid.err != nil || nativeInvalid.result.Status != refStatus || nativeInvalid.result.PublicationEligible || nativeInvalid.stderr == "" {
+			t.Fatalf("native invalid iglob %q: err=%v result=%+v stderr=%q", badGlob, nativeInvalid.err, nativeInvalid.result, nativeInvalid.stderr)
 		}
 	}
 }
