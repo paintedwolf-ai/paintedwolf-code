@@ -37,9 +37,10 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 
 	serializeWire := func(t *testing.T, metas []tools.ToolMeta) (oai, ant []byte) {
 		t.Helper()
-		oai, err := json.Marshal(openaicompat.ProjectTools(metas))
+		var err error
+		oai, err = json.Marshal(openaicompat.ProjectTools(metas))
 		testutil.FailErr(t, "marshal openaicompat tools", err)
-		ant, err := json.Marshal(anthropicprovider.ProjectTools(metas))
+		ant, err = json.Marshal(anthropicprovider.ProjectTools(metas))
 		testutil.FailErr(t, "marshal anthropic tools", err)
 		return oai, ant
 	}
