@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 // Witness records one observed refusal: the typed decision that denied the
@@ -71,14 +74,17 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 				candidates = append(candidates, i)
 			}
 		}
-		// A later human decline can appear beside admission observations.
-		// It claims no source and its receipt code is outside this inventory.
-		if !knownCode && w.Decision == "" && len(w.Sources) == 0 {
+		// A later human approval decline can appear beside admission observations.
+		// Admit it only by its typed disposition or declared approval-outcome code
+		// when it claims no source and its code is outside this inventory.
+		if !knownCode && isOutOfScopeHumanDecline(w) {
 			continue
 		}
 		if len(w.Sources) == 0 {
 			if len(candidates) == 1 {
 				covered[candidates[0]] = true
+			} else if !knownCode && w.Decision == "" {
+				out = append(out, Finding{Detail: fmt.Sprintf("%s: unexpected unidentified authority observation %q", w.State, w.Code)})
 			} else {
 				out = append(out, Finding{Detail: fmt.Sprintf("%s: %s from %s resolves to %d emissions; declare the executing source",
 					w.State, w.Code, w.Decision, len(candidates))})
@@ -106,6 +112,14 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 		}
 	}
 	return out
+}
+
+func isOutOfScopeHumanDecline(w Witness) bool {
+	if w.Decision != "" || len(w.Sources) != 0 {
+		return false
+	}
+	return isolation.Disposition(w.Disposition) == isolation.DispositionHumanDecision ||
+		approvaloutcome.IsOutcomeCode(w.Code)
 }
 
 func (site Site) hasDecision(decision string) bool {

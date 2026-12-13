@@ -3,6 +3,7 @@ package approvaloutcome
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +19,11 @@ const (
 
 // requiredCodes must carry rendered copy.
 var requiredCodes = []string{CodeApprovalDenied, CodeApprovalExpired, CodeApprovalCanceled}
+
+// IsOutcomeCode reports whether code is one of the declared approval-outcome codes.
+func IsOutcomeCode(code string) bool {
+	return slices.Contains(requiredCodes, code)
+}
 
 // Config is the on-disk approval-outcome-codes.yaml shape.
 type Config struct {
