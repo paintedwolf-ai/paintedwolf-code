@@ -3,11 +3,14 @@ package httpaction
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -242,5 +245,40 @@ func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
 				t.Errorf("kind %q on fact %v: warned %v, want %v", kind, onFact, got, want)
 			}
 		}
+	}
+}
+
+func TestObserveLoopbackEndpointFallbackClassifiesSessionHolderKinds(t *testing.T) {
+	if !lineage.Supported() {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	testutil.FailErr(t, "listen loopback", err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	lin, err := lineage.Open("httpaction-fallback-test", "session-owner")
+	testutil.FailErr(t, "open lineage", err)
+	// Keep the child pipe end open in this process so lineage.Of(os.Getpid()) attributes the listener.
+	childFD := lin.ChildFile()
+	t.Cleanup(func() {
+		_ = childFD.Close()
+		_ = lin.Close()
+	})
+
+	addrPort, err := netip.ParseAddrPort(ln.Addr().String())
+	testutil.FailErr(t, "parse listener address", err)
+
+	sameFact := observeLoopbackEndpointFallback(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-owner"},
+	}, addrPort)
+	if sameFact == nil || sameFact.Kind != api.LoopbackHolderKindThisSession {
+		t.Fatalf("same-session fallback fact = %+v, want kind %q", sameFact, api.LoopbackHolderKindThisSession)
+	}
+
+	otherFact := observeLoopbackEndpointFallback(tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "session-caller"},
+	}, addrPort)
+	if otherFact == nil || otherFact.Kind != api.LoopbackHolderKindOtherSession {
+		t.Fatalf("other-session fallback fact = %+v, want kind %q", otherFact, api.LoopbackHolderKindOtherSession)
 	}
 }
