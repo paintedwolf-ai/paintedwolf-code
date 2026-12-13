@@ -42,16 +42,17 @@ func buildWorkerCycleConditionRuntime(
 	if withQueue {
 		queue = worker.NewSQLServices(database, 1).Queue
 	}
+	recorder := authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}}
 	deps := Dependencies{
 		Database:      database,
 		DataDir:       t.TempDir(),
 		Sessions:      store.NewSQL(database),
-		AuthzRecorder: authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+		AuthzRecorder: recorder,
 	}
 	rt, err := Build(t.Context(), deps, nil)
 	testutil.FailErr(t, "build workflow runtime", err)
 	condDeps := ConditionDependencies{
-		Checkpoints: hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, deps.AuthzRecorder),
+		Checkpoints: hitl.NewCheckpoints(hitl.NewSQLStore(database), nil, recorder),
 		WorkerQueue: queue,
 	}
 	if withWorkerState && queue != nil {
