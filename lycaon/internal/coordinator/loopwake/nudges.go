@@ -37,7 +37,6 @@ type Nudges struct {
 	settlementContinuations sync.Map // sessionID -> *settlementContinuationState
 
 	kickDedup            sync.Map
-	retryTimers          sync.Map // sessionID -> *completionRetryState
 	retryBaseDelay       time.Duration
 	maxReadRetryAttempts int
 	nudgeSeq             atomic.Uint64
@@ -212,10 +211,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
-		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID); readErr != nil || !proj.Known {
+		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {
 			l.deferForReadRetry(ctx, sessionID, pending, readErr)
 			return
-		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
 			return
 		}
@@ -224,10 +223,10 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	state, reason, _ := l.Admission.decision(ctx, sessionID)
 	busy := state == api.WakeStateDeferred
 	if !perJobWake {
-		if proj, _, readErr := l.Cycles.WholeSetWait(ctx, sessionID, ""); readErr != nil || !proj.Known {
+		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); readErr != nil {
 			l.deferForReadRetry(ctx, sessionID, pending, readErr)
 			return
-		} else if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+		} else if !admissible {
 			l.deferNudge(ctx, sessionID, pending)
 			return
 		}
@@ -347,7 +346,6 @@ func (l *Nudges) ClearPending(sessionID string, reason api.WakeReason) {
 	if l == nil {
 		return
 	}
-	l.cancelReadRetry(sessionID)
 	l.resetSettlementContinuations(sessionID)
 	if value, ok := l.pendingQueues.LoadAndDelete(sessionID); ok {
 		value.(*sessionNudgeQueue).close(reason)
@@ -506,6 +504,9 @@ func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if _, ok := l.Pending(sessionID); ok {
 		return true
 	}
+	if l.hasReadRetryPending(sessionID) {
+		return true
+	}
 	return l.sessionPendingQueue(sessionID).hasDeferred()
 }
 func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDrain bool) {
@@ -524,7 +525,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 			return
 		}
 		// Worker-cycle deferrals are reconsidered only after outcome acknowledgement.
-		if proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, ""); err == nil && proj.Known && (proj.Satisfied || proj.InterruptReason == workeroutcomes.WaitInterruptDecision || proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction) {
+		if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, ""); err == nil && admissible {
 			l.flushDeferredNudges(ctx, sessionID)
 		}
 		q := l.sessionPendingQueue(sessionID)
@@ -580,53 +581,81 @@ const (
 )
 
 type completionRetryState struct {
-	mu      sync.Mutex
-	timer   *time.Timer
-	armed   bool
-	attempt int
-	stopped bool
-	lastErr error
+	mu               sync.Mutex
+	timer            *time.Timer
+	armed            bool
+	inFlight         int
+	episode          uint64
+	exhaustedEpisode uint64
+	attempt          int
+	stopped          bool
+	cancelReason     api.WakeReason
+	lastErr          error
+	pending          []pendingLoopWake
 }
 
-// deferForReadRetry preserves a worker-completion wake after a transient
-// live-state read failure and schedules a bounded-backoff automatic retry so
-// an already-asleep coordinator wakes once the store recovers even when no
-// further worker completions or user messages arrive. On exhaustion, it stops
-// retrying without blind polling, a second timer, fabricated idle, or a model
-// call, preserving durable obligations and surfacing a recoverable host failure.
+// deferForReadRetry preserves a wake after a transient live-state read failure
+// in an episode-scoped retry buffer (separate from ordinary worker-cycle
+// deferrals) and schedules a bounded-backoff automatic retry. On exhaustion, it
+// drops only the failed episode's wakes (including in-flight siblings from the
+// same batch), fires OnReadRecoveryExhausted once, preserves unrelated worker
+// deferrals, and allows a later independent wake to open a new recovery episode.
 func (l *Nudges) deferForReadRetry(ctx context.Context, sessionID string, d pendingLoopWake, causeErr error) {
-	l.deferNudge(ctx, sessionID, d)
-	l.scheduleReadRetry(ctx, sessionID, causeErr)
-}
-
-func (l *Nudges) effectiveMaxReadRetryAttempts() int {
-	if l != nil && l.maxReadRetryAttempts > 0 {
-		return l.maxReadRetryAttempts
-	}
-	return defaultMaxReadRetryAttempts
-}
-
-func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, causeErr error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if l == nil || sessionID == "" {
 		return
 	}
+	if d.wake == "" {
+		return
+	}
+	if d.seq == 0 {
+		d.seq = l.nextSequence()
+	}
 	retryCtx := context.WithoutCancel(ctx)
-	val, _ := l.retryTimers.LoadOrStore(sessionID, &completionRetryState{})
-	st := val.(*completionRetryState)
+	q := d.queue
+	if q == nil {
+		q = l.sessionPendingQueue(sessionID)
+		d.queue = q
+	}
+	st := &q.retry
 	st.mu.Lock()
 	if causeErr != nil {
 		st.lastErr = causeErr
 	}
-	if st.stopped || st.armed {
+	if st.stopped {
+		cancelReason := st.cancelReason
+		if cancelReason == "" {
+			cancelReason = api.WakeReasonTurnSettled
+		}
 		st.mu.Unlock()
+		d.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+		return
+	}
+	if d.retryEpisode != 0 && d.retryEpisode <= st.exhaustedEpisode {
+		st.mu.Unlock()
+		d.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
 		return
 	}
 	maxAttempts := l.effectiveMaxReadRetryAttempts()
-	if st.attempt >= maxAttempts {
+	if d.retryEpisode == 0 {
+		if st.episode == 0 || (st.episode == st.exhaustedEpisode && !st.armed && len(st.pending) == 0) {
+			st.episode++
+			st.attempt = 0
+			st.lastErr = causeErr
+		}
+		d.retryEpisode = st.episode
+	}
+	if !st.armed && st.attempt >= maxAttempts {
+		st.exhaustedEpisode = st.episode
 		lastErr := st.lastErr
 		attempts := st.attempt
+		dropped := st.pending
+		st.pending = nil
+		dropped = append(dropped, d)
 		st.mu.Unlock()
+		for _, item := range dropped {
+			item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+		}
 		slog.WarnContext(retryCtx, "worker state read recovery exhausted; surfacing recoverable host failure",
 			"component", loopLogComponent,
 			"session_id", sessionID,
@@ -636,6 +665,27 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, causeE
 		if onExhausted := l.loopDeps().OnReadRecoveryExhausted; onExhausted != nil {
 			onExhausted(retryCtx, sessionID, lastErr)
 		}
+		return
+	}
+	// Deduplicate identical owed wakes within the same retry buffer.
+	dup := false
+	if d.dedupKey.active() {
+		for _, existing := range st.pending {
+			if existing.dedupKey == d.dedupKey {
+				dup = true
+				break
+			}
+		}
+	}
+	if dup {
+		st.mu.Unlock()
+		d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
+		return
+	}
+	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
+	st.pending = append(st.pending, d)
+	if st.armed {
+		st.mu.Unlock()
 		return
 	}
 	base := l.retryBaseDelay
@@ -661,40 +711,105 @@ func (l *Nudges) scheduleReadRetry(ctx context.Context, sessionID string, causeE
 		st.armed = false
 		st.timer = nil
 		stopped := st.stopped
+		batch := st.pending
+		st.pending = nil
+		if !stopped {
+			st.inFlight++
+		}
 		st.mu.Unlock()
 		if stopped {
+			cancelReason := st.cancelReason
+			if cancelReason == "" {
+				cancelReason = api.WakeReasonTurnSettled
+			}
+			for _, item := range batch {
+				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+			}
 			return
 		}
-		l.flushDeferredNudges(retryCtx, sessionID)
-		l.schedulePendingDrain(retryCtx, sessionID, false)
-		if !l.sessionPendingQueue(sessionID).hasDeferred() {
+		for _, item := range batch {
 			st.mu.Lock()
-			if !st.armed {
-				st.attempt = 0
-				st.lastErr = nil
-			}
+			itemStopped := st.stopped
+			cancelReason := st.cancelReason
+			exhausted := item.retryEpisode != 0 && item.retryEpisode <= st.exhaustedEpisode
 			st.mu.Unlock()
+			if itemStopped {
+				if cancelReason == "" {
+					cancelReason = api.WakeReasonTurnSettled
+				}
+				item.ticket.Record(api.WakeStateDropped, cancelReason, "", "")
+				continue
+			}
+			if exhausted {
+				item.ticket.Record(api.WakeStateDropped, api.WakeReasonLookupFailed, "", "")
+				continue
+			}
+			l.deliverNudge(retryCtx, sessionID, item)
+		}
+		l.schedulePendingDrain(retryCtx, sessionID, false)
+		st.mu.Lock()
+		st.inFlight--
+		quiesceCheck := !st.stopped && st.inFlight == 0 && !st.armed && len(st.pending) == 0
+		st.mu.Unlock()
+		if quiesceCheck {
+			l.notifyLoopQuiescent(retryCtx, sessionID)
 		}
 	})
 	st.mu.Unlock()
 }
 
-func (l *Nudges) cancelReadRetry(sessionID string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if l == nil || sessionID == "" {
+func (l *Nudges) effectiveMaxReadRetryAttempts() int {
+	if l != nil && l.maxReadRetryAttempts > 0 {
+		return l.maxReadRetryAttempts
+	}
+	return defaultMaxReadRetryAttempts
+}
+
+func (l *Nudges) hasReadRetryPending(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	st := &val.(*sessionNudgeQueue).retry
+	st.mu.Lock()
+	has := st.armed || len(st.pending) > 0 || st.inFlight > 0
+	st.mu.Unlock()
+	return has
+}
+
+func (l *Nudges) readRetryArmed(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return false
+	}
+	st := &val.(*sessionNudgeQueue).retry
+	st.mu.Lock()
+	armed := st.armed
+	st.mu.Unlock()
+	return armed
+}
+
+func (l *Nudges) resetReadRetryAttempts(sessionID string) {
+	if l == nil {
 		return
 	}
-	if val, ok := l.retryTimers.LoadAndDelete(sessionID); ok {
-		st := val.(*completionRetryState)
-		st.mu.Lock()
-		st.stopped = true
-		st.armed = false
-		if st.timer != nil {
-			st.timer.Stop()
-			st.timer = nil
-		}
-		st.mu.Unlock()
+	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
+	if !ok {
+		return
 	}
+	st := &val.(*sessionNudgeQueue).retry
+	st.mu.Lock()
+	if !st.armed && len(st.pending) == 0 {
+		st.attempt = 0
+		st.lastErr = nil
+	}
+	st.mu.Unlock()
 }
 func (l *Nudges) flushDeferredNudges(ctx context.Context, sessionID string) {
 	if l == nil {
@@ -709,11 +824,7 @@ func (l *Nudges) flushDeferredWhenWorkerCycleIdle(ctx context.Context, sessionID
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	proj, _, err := l.Cycles.WholeSetWait(ctx, sessionID, completingJobID)
-	if err != nil || !proj.Known {
-		return
-	}
-	if !proj.Satisfied && proj.InterruptReason != workeroutcomes.WaitInterruptDecision && proj.InterruptReason != workeroutcomes.WaitInterruptPrerequisiteAction {
+	if admissible, err := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); err != nil || !admissible {
 		return
 	}
 	l.flushDeferredNudges(ctx, sessionID)
