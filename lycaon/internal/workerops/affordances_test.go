@@ -160,6 +160,11 @@ func TestSessionAffordancesDerivedFromWorkerState(t *testing.T) {
 			t.Fatalf("closed worker affordances = %+v, want empty", aff)
 		}
 	})
+}
+
+func TestSessionAffordancesLiveWorkerControls(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
 
 	t.Run("parked working worker includes wait and worker_cancel", func(t *testing.T) {
 		t.Parallel()
