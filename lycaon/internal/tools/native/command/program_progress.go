@@ -39,7 +39,7 @@ func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecut
 	if !exists || raw == nil {
 		return nil, nil
 	}
-	if tool != "command" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassCommandProgressUpdate) {
 		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "progress_update"})
 	}
 	payload, ok := raw.(map[string]any)

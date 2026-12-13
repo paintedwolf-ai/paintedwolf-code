@@ -35,9 +35,8 @@ func (r *ProviderCatalog) wireProvider(s MergedMCPProviderEntry, view projectCat
 	synced := r.Tools.syncOK[s.ID]
 	authNeeded := r.Credentials.authRequired[s.ID]
 	toolCount := 0
-	prefix := ProviderToolPrefix(s.ID)
-	for name := range r.Tools.toolRefs {
-		if strings.HasPrefix(name, prefix) {
+	for _, ref := range r.Tools.toolRefs {
+		if ref.ProviderID == s.ID {
 			toolCount++
 		}
 	}

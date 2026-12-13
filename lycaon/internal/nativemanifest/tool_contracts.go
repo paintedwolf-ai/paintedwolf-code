@@ -136,7 +136,7 @@ func (c Config) validateAskAllowed() error {
 		if c.Lifecycle[tool] == LifecycleJournaledMutation {
 			return fmt.Errorf("ask_allowed: %s has a protected effect", tool)
 		}
-		if tool == "command" {
+		if slices.Contains(c.ToolClasses["ask_read_only_surface"], tool) {
 			continue
 		}
 		if slices.Contains(c.SpawnsProcess, tool) {
@@ -196,6 +196,10 @@ func (c Config) ToolContractRows() []ToolContractRow {
 
 			SecretReferenceSurface: strings.TrimSpace(c.SecretReferenceSurface[tool]),
 			SecretReferenceArgs:    append([]string(nil), c.SecretReferenceArgs[tool]...),
+			PaginatedArguments:     append([]string(nil), c.PaginatedArguments[tool]...),
+			KeystrokeArg:           strings.TrimSpace(c.KeystrokeArg[tool]),
+			DisplayOnlyArgs:        append([]string(nil), c.DisplayOnlyArgs[tool]...),
+			ProgramResultVersion:   c.ProgramResultVersion[tool],
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Tool < rows[j].Tool })
@@ -233,6 +237,14 @@ type ToolContractRow struct {
 	SecretReferenceSurface string
 	// SecretReferenceArgs names the value slots resolved when SecretReferenceSurface is SecretSurfaceFile.
 	SecretReferenceArgs []string
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments []string
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg string
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs []string
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion int
 }
 
 // ValidateToolClasses checks each tool_classes list: a snake_case class name

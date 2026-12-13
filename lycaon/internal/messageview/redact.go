@@ -5,13 +5,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const RedactedToolArgPlaceholder = "[redacted]"
-
-// Terminal input is masked on observer surfaces.
-const maskedTerminalArg = "input"
 
 // RedactToolCallArgs copies calls and records spans for masked fields.
 func RedactToolCallArgs(calls []api.ToolCall) ([]api.ToolCall, []api.RedactedSpan) {
@@ -22,11 +20,11 @@ func RedactToolCallArgs(calls []api.ToolCall) ([]api.ToolCall, []api.RedactedSpa
 	var spans []api.RedactedSpan
 	for i, call := range calls {
 		out[i] = call
-		args, masked := maskArgs(call.Name, call.Args)
+		args, maskedKey := maskArgs(call.Name, call.Args)
 		out[i].Args = args
-		if masked {
+		if maskedKey != "" {
 			spans = append(spans, api.RedactedSpan{
-				Field:  "tool_calls." + strconv.Itoa(i) + ".args." + maskedTerminalArg,
+				Field:  "tool_calls." + strconv.Itoa(i) + ".args." + maskedKey,
 				Start:  0,
 				Length: len([]rune(RedactedToolArgPlaceholder)),
 				Kind:   api.RedactionKindObserverMask,
@@ -43,12 +41,12 @@ func RedactMessage(msg api.Message) api.Message {
 	calls, spans := RedactToolCallArgs(msg.ToolCalls)
 	out.ToolCalls = calls
 	if msg.ToolResult != nil {
-		args, masked := maskArgs(msg.ToolResult.Tool, msg.ToolResult.ToolArgs)
-		if masked {
+		args, maskedKey := maskArgs(msg.ToolResult.Tool, msg.ToolResult.ToolArgs)
+		if maskedKey != "" {
 			result := *msg.ToolResult
 			result.ToolArgs = args
 			out.ToolResult = &result
-			spans = append(spans, api.RedactedSpan{Field: "tool_result.tool_args.input", Start: 0, Length: len(RedactedToolArgPlaceholder), Kind: api.RedactionKindObserverMask, Source: api.RedactionSourcePolicy})
+			spans = append(spans, api.RedactedSpan{Field: "tool_result.tool_args." + maskedKey, Start: 0, Length: len(RedactedToolArgPlaceholder), Kind: api.RedactionKindObserverMask, Source: api.RedactionSourcePolicy})
 		}
 	}
 	if len(spans) > 0 {
@@ -86,17 +84,21 @@ func RedactMessages(msgs []api.Message) []api.Message {
 	return out
 }
 
-func maskArgs(tool string, args map[string]any) (map[string]any, bool) {
-	if args == nil || strings.TrimSpace(tool) != "terminal_send" {
-		return args, false
+func maskArgs(tool string, args map[string]any) (map[string]any, string) {
+	if args == nil {
+		return args, ""
 	}
-	if _, ok := args[maskedTerminalArg]; !ok {
-		return args, false
+	contract, ok := toolcontract.Lookup(strings.TrimSpace(tool))
+	if !ok || contract.KeystrokeArg == "" {
+		return args, ""
+	}
+	if _, ok := args[contract.KeystrokeArg]; !ok {
+		return args, ""
 	}
 	out := make(map[string]any, len(args))
 	for key, value := range args {
 		out[key] = value
 	}
-	out[maskedTerminalArg] = RedactedToolArgPlaceholder
-	return out, true
+	out[contract.KeystrokeArg] = RedactedToolArgPlaceholder
+	return out, contract.KeystrokeArg
 }

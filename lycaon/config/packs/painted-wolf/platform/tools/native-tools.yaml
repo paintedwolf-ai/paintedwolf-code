@@ -417,6 +417,110 @@ tool_classes:
   inline_survey:
     - command
     - pack_board
+  # Produces visual artifacts citable by artifact UUID.
+  produces_visual:
+    - render_view
+    - capture_page
+    - terminal_open
+    - terminal_snapshot
+  # Accepts a command-surface argv/stream/operand invocation.
+  command_surface:
+    - command
+    - verify
+    - terminal_open
+  # Command-surface tool pruned to read-only fields when running in Ask mode.
+  ask_read_only_surface:
+    - command
+  # Worker overlay promotion and review tools elided by compaction diet.
+  overlay_promote:
+    - preview_overlay
+    - promote_overlay
+    - reject_overlay
+  # Process-control tools whose target authorization is reviewed inside the owner.
+  process_control:
+    - process_list
+    - process_signal
+  # Worker tools whose completed call ends the current worker round.
+  ends_worker_cycle:
+    - complete_leg
+    - request_decision
+  # Command-result tools whose provider projection replaces the envelope with stream text.
+  stream_projecting:
+    - command
+  # Command-surface tools that accept snapshot_capture.
+  command_snapshot_capture:
+    - command
+  # Command-surface tools that accept progress_update.
+  command_progress_update:
+    - command
+  # Survey tools whose bare-repo-scope overflow reports EmitReasonBareRepoScope.
+  bare_repo_scope_reject:
+    - summarize
+  # File-surface tools exempt from executor-level secret-reference pre-resolution.
+  secret_reference_file_exempt:
+    - jq_edit
+  # Tools allowed the extended diagnostic byte budget in host feedback projection.
+  extended_diagnostic_limit:
+    - submit_verdict
+  # Deferred tools hidden from the tool roster when their underlying catalog is empty.
+  hidden_when_empty:
+    - skills_read
+  # Read-only repository survey tools tracked in usage analysis.
+  survey_tool:
+    - list_dir
+    - find
+    - grep
+    - read
+    - survey_repo
+  # Targeted file-inspection tools tracked in usage analysis.
+  targeted_inspection:
+    - grep
+    - read
+  # Tools admissible as follow-up next_action targets in summarize results.
+  next_action_target:
+    - read
+    - find
+    - list_dir
+    - summarize
+    - grep
+  # Browser page tools that resolve static served-tree paths for approval review.
+  static_page_target:
+    - page_open
+    - measure_page
+  # Source-bearing tools whose results project provider excerpt text.
+  source_excerpt_projection:
+    - recall
+    - source_history
+  # Recall tools ranked separately during continuation assembly.
+  continuation_recall:
+    - recall
+
+# Pagination arguments checked when an unpaginated survey call overflows.
+# Codegen: ./task codegen:native-tool-contracts
+paginated_arguments:
+  grep: [offset, max_matches]
+  find: [offset, max_results]
+  list_dir: [offset, max_entries]
+  read: [offset, limit, symbol, ranges]
+  jq: [offset, limit]
+  git_status: [offset, limit, paths]
+  git_diff: [offset, limit, paths]
+
+# Argument carrying interactive terminal keystrokes for line-discipline decoding
+# and transcript masking.
+# Codegen: ./task codegen:native-tool-contracts
+keystroke_arg:
+  terminal_send: input
+
+# Display-only arguments omitted from deterministic invocation argument digests.
+# Codegen: ./task codegen:native-tool-contracts
+display_only_args:
+  python: [purpose]
+
+# Non-default command-program result schema version emitted by a tool.
+# Codegen: ./task codegen:native-tool-contracts
+program_result_version:
+  verify: 2
 
 # Classes a retired tool held when a published build shipped it. Replayed
 # transcript rows read them; the retirement catalog still refuses new calls,

@@ -6,18 +6,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Tools that run as command programs; their cards are their activities.
-var commandTools = map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true}
-
-func isCommandTool(tool string) bool { return commandTools[tool] }
+func isCommandTool(tool string) bool { return toolcontract.ProgramResultTool(tool) }
 
 func init() {
-	register(commandResult, "command", "verify", "command_output", "command_stop", "summarize", "survey_repo", "code_rewrite")
+	for _, name := range toolcontract.ContractNames() {
+		if toolcontract.ProgramResultTool(name) {
+			register(commandResult, name)
+		}
+	}
+	register(commandResult, toolcontract.FamilyMembers(toolcontract.FamilyCommandJob)...)
 }
 
 // commandResult describes a command call with no program, such as one the

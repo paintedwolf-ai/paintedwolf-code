@@ -19,7 +19,7 @@ func (b *serveBuilder) wireScan() error {
 				return true
 			}
 			for _, requestedScan := range requested {
-				if requestedScan.Status == api.CodeScanStatusPending || requestedScan.Status == api.CodeScanStatusRunning {
+				if requestedScan.Status.IsActive() {
 					return true
 				}
 			}

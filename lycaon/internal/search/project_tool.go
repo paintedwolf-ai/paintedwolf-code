@@ -7,13 +7,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-var webToolNames = map[string]struct{}{
-	"web_search": {},
-	"fetch_url":  {},
-}
 
 // ProjectToolMessage projects visible tool results into search rows.
 func ProjectToolMessage(projectID, sessionID string, msg api.Message, toolName string) []IndexRow {
@@ -82,7 +78,7 @@ func rawToolResultRows(projectID, sessionID string, msg api.Message, toolName, r
 		path = toolCallPath(msg.ToolResult.ToolArgs)
 	}
 	defaultSnippet := truncateSnippet(content, 2000)
-	specs := extractToolHandleSpecs(msg.EvidenceHandles, path, defaultSnippet, content, toolName != "command" && (msg.ToolResult == nil || msg.ToolResult.CommandProgram == nil))
+	specs := extractToolHandleSpecs(msg.EvidenceHandles, path, defaultSnippet, content, !toolcontract.ProgramResultTool(toolName))
 	rows := make([]IndexRow, 0, len(specs))
 	for _, spec := range specs {
 		suffix := "result"
@@ -152,8 +148,7 @@ func egressObservationRows(projectID, sessionID, messageID, revealRef, ts, conte
 }
 
 func isWebTool(toolName string) bool {
-	_, ok := webToolNames[toolName]
-	return ok
+	return toolcontract.IsOwner(toolName, toolcontract.OwnerWebResearch)
 }
 
 type webHit struct {

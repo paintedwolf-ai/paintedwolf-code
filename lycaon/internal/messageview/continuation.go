@@ -1,6 +1,9 @@
 package messageview
 
-import "github.com/lycaon/lycaon/pkg/api"
+import (
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // CompactionSummarySource identifies the continuation part stored in history.
 const CompactionSummarySource = "compaction_summary"
@@ -60,7 +63,7 @@ type ContinuationSource struct {
 
 // HasRecordedDetail identifies a command or report with a recorded observation.
 func (s ContinuationSource) HasRecordedDetail() bool {
-	return s.Conclusion != "" || s.Command != "" || s.Tool == "command" && s.Execution != nil
+	return s.Conclusion != "" || s.Command != "" || toolcontract.ProgramResultTool(s.Tool) && s.Execution != nil
 }
 
 // CloneContinuation separates an accepted projection from mutable consumers.

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -472,42 +473,38 @@ func validateNextActions(ctx context.Context, boundary *sandbox.Boundary, tctx t
 
 func keepNextAction(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, na summarize.NextAction) bool {
 	tool := strings.TrimSpace(na.Tool)
-	if tool == "" {
+	if tool == "" || !toolcontract.IsClass(tool, toolcontract.ClassNextActionTarget) {
 		return false
 	}
-	switch tool {
-	case "read", "find", "list_dir", "summarize":
-		if tool == "summarize" && len(na.Paths) > 0 {
-			for _, path := range na.Paths {
-				resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
-				if err != nil {
-					return false
-				}
-				if _, err = os.Stat(resolved.Abs); err != nil {
-					return false
-				}
-			}
-			return true
-		}
-		path := strings.TrimSpace(na.Path)
-		if path == "" {
-			return false
-		}
-		resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
-		if err != nil {
-			return false
-		}
-		_, err = os.Stat(resolved.Abs)
-		return err == nil
-	case "grep":
+	if tool == toolcontract.ToolGrep {
 		pattern := strings.TrimSpace(na.Pattern)
 		if pattern == "" {
 			return false
 		}
 		return grepPatternCompiles(pattern)
-	default:
+	}
+	if tool == toolcontract.ToolSummarize && len(na.Paths) > 0 {
+		for _, path := range na.Paths {
+			resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
+			if err != nil {
+				return false
+			}
+			if _, err = os.Stat(resolved.Abs); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	path := strings.TrimSpace(na.Path)
+	if path == "" {
 		return false
 	}
+	resolved, err := projectpaths.ResolveRead(ctx, boundary, tctx, path)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(resolved.Abs)
+	return err == nil
 }
 
 func grepPatternCompiles(pattern string) bool {

@@ -39,7 +39,7 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 
 func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
 	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
-		if tc.Invocation.Contract.Owner == "terminals" {
+		if tc.Invocation.Contract.Owner == toolcontract.OwnerTerminals {
 			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.PolicyWriteRequiresCommand, Data: map[string]any{"path": root}})
 		}
 		return e.preparePolicyWrite(tc, root)

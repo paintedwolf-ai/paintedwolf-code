@@ -2,6 +2,7 @@ package messageview
 
 import (
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 )
@@ -12,7 +13,7 @@ func projectFileEdits(msg api.Message) api.Message {
 	out.ToolCalls = slices.Clone(msg.ToolCalls)
 	for i := range out.ToolCalls {
 		call := &out.ToolCalls[i]
-		if call.Name == "write" || call.Name == "edit" {
+		if toolcontract.ChangesFiles(call.Name) {
 			call.Args = sourcePresentationArgs(call.Args)
 		}
 	}

@@ -107,6 +107,14 @@ type Config struct {
 	HostProducedTools []string `yaml:"host_produced_tools"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs map[string][]string `yaml:"display_only_args"`
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion map[string]int `yaml:"program_result_version"`
 }
 
 // Load reads the native tool and operation manifests as one contract set.
@@ -612,6 +620,82 @@ func (c Config) ValidateSocketArg(known func(string) bool) error {
 		}
 		if strings.TrimSpace(arg) == "" {
 			return fmt.Errorf("socket_arg[%s]: empty argument name", tool)
+		}
+	}
+	return nil
+}
+
+// ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
+func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
+	for tool, args := range c.PaginatedArguments {
+		tool = strings.TrimSpace(tool)
+		if !known(tool) {
+			return fmt.Errorf("paginated_arguments: unknown tool %q", tool)
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("paginated_arguments[%s]: requires at least one argument", tool)
+		}
+		seen := map[string]bool{}
+		for _, arg := range args {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return fmt.Errorf("paginated_arguments[%s]: empty argument name", tool)
+			}
+			if seen[arg] {
+				return fmt.Errorf("paginated_arguments[%s]: duplicate argument %q", tool, arg)
+			}
+			seen[arg] = true
+		}
+	}
+	return nil
+}
+
+// ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.
+func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
+	for tool, arg := range c.KeystrokeArg {
+		if !known(strings.TrimSpace(tool)) {
+			return fmt.Errorf("keystroke_arg: unknown tool %q", tool)
+		}
+		if strings.TrimSpace(arg) == "" {
+			return fmt.Errorf("keystroke_arg[%s]: empty argument name", tool)
+		}
+	}
+	return nil
+}
+
+// ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
+func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
+	for tool, args := range c.DisplayOnlyArgs {
+		tool = strings.TrimSpace(tool)
+		if !known(tool) {
+			return fmt.Errorf("display_only_args: unknown tool %q", tool)
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("display_only_args[%s]: requires at least one argument", tool)
+		}
+		seen := map[string]bool{}
+		for _, arg := range args {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return fmt.Errorf("display_only_args[%s]: empty argument name", tool)
+			}
+			if seen[arg] {
+				return fmt.Errorf("display_only_args[%s]: duplicate argument %q", tool, arg)
+			}
+			seen[arg] = true
+		}
+	}
+	return nil
+}
+
+// ValidateProgramResultVersion checks known tool names and positive result versions.
+func (c Config) ValidateProgramResultVersion(known func(string) bool) error {
+	for tool, version := range c.ProgramResultVersion {
+		if !known(strings.TrimSpace(tool)) {
+			return fmt.Errorf("program_result_version: unknown tool %q", tool)
+		}
+		if version < 1 {
+			return fmt.Errorf("program_result_version[%s]: version must be positive, got %d", tool, version)
 		}
 	}
 	return nil

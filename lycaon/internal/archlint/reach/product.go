@@ -25,8 +25,12 @@ type productFlow struct {
 	keyFields   map[string]map[string]bool
 }
 
+// reflectionCodecPackages lists the reflection-based struct codecs tracked for
+// config-read and field-fill reachability.
+var reflectionCodecPackages = map[string]bool{"encoding/json": true, yamlPackage: true}
+
 // decoderPackages fill a struct they receive by address through reflection.
-var decoderPackages = map[string]bool{"encoding/json": true, "gopkg.in/yaml.v3": true}
+var decoderPackages = reflectionCodecPackages
 
 func productMains(lc *packages.Config, pkgs []*ssa.Package, patterns []string) ([]*ssa.Function, error) {
 	paths, err := mainPaths(lc, patterns)

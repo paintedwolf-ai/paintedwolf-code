@@ -24,7 +24,7 @@ func AskModeReject(tool string) *toolrejection.ToolReject {
 // from the read-only Ask schema. It checks key presence only and omits caller
 // values from the rejection payload.
 func AskModeCommandFieldReject(tool string, args map[string]any) *toolrejection.ToolReject {
-	if tool != "command" || len(args) == 0 {
+	if !toolcontract.IsClass(tool, toolcontract.ClassAskReadOnlySurface) || len(args) == 0 {
 		return nil
 	}
 	for _, field := range toolschema.CommandReadOnlyPrunedFields() {

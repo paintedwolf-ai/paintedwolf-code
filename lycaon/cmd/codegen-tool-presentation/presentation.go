@@ -160,15 +160,19 @@ type ActivityPresentation struct {
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
 	// Label is the action card's verb-first name.
-	Label         string                  `yaml:"label"`
-	Kind          Kind                    `yaml:"kind"`
-	TitleKeys     []string                `yaml:"title_keys"`
-	TitleFallback string                  `yaml:"title_fallback"`
-	RunningLabel  string                  `yaml:"running_label"`
-	Visibility    Visibility              `yaml:"visibility"`
-	PathEntry     api.NavigationEntryKind `yaml:"path_entry"`
-	ChatItem      ChatItem                `yaml:"chat_item"`
-	Activity      ActivityPresentation    `yaml:"activity"`
+	Label                 string                  `yaml:"label"`
+	Kind                  Kind                    `yaml:"kind"`
+	TitleKeys             []string                `yaml:"title_keys"`
+	PreviewTitleKeys      []string                `yaml:"preview_title_keys"`
+	TitleFallback         string                  `yaml:"title_fallback"`
+	RunningLabel          string                  `yaml:"running_label"`
+	Visibility            Visibility              `yaml:"visibility"`
+	PathEntry             api.NavigationEntryKind `yaml:"path_entry"`
+	ChatItem              ChatItem                `yaml:"chat_item"`
+	Noun                  string                  `yaml:"noun"`
+	SessionStep           string                  `yaml:"session_step"`
+	SuppressSubjectDetail bool                    `yaml:"suppress_subject_detail"`
+	Activity              ActivityPresentation    `yaml:"activity"`
 }
 
 // Config is the parsed tool-presentation.yaml.
@@ -250,6 +254,12 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 		if entry.RunningLabel != "" && strings.TrimSpace(entry.RunningLabel) == "" {
 			problems = append(problems, fmt.Sprintf("tool %q: blank running_label", name))
 		}
+		if entry.Noun != "" && entry.Noun != strings.TrimSpace(entry.Noun) {
+			problems = append(problems, fmt.Sprintf("tool %q: noun %q has surrounding whitespace", name, entry.Noun))
+		}
+		if entry.SessionStep != "" && entry.SessionStep != strings.TrimSpace(entry.SessionStep) {
+			problems = append(problems, fmt.Sprintf("tool %q: session_step %q has surrounding whitespace", name, entry.SessionStep))
+		}
 		if entry.Activity.Headline == "" {
 			problems = append(problems, fmt.Sprintf("tool %q: activity.headline is required", name))
 		} else if entry.Activity.Headline != strings.TrimSpace(entry.Activity.Headline) {
@@ -303,6 +313,12 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 				problems = append(problems, fmt.Sprintf(
 					"tool %q: title key %q is %s — Den prints a string, an array of strings, or an array of {from,to}; this key always resolves to no subtitle. Name a string property or set title_keys: []",
 					name, key, described))
+			}
+		}
+		for _, key := range entry.PreviewTitleKeys {
+			if !args[key] {
+				problems = append(problems, fmt.Sprintf(
+					"tool %q: preview_title_keys entry %q is not a property or arg alias of tools/schemas/%s.yaml", name, key, name))
 			}
 		}
 	}

@@ -3,6 +3,7 @@ package tools
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -11,7 +12,7 @@ func ProjectProviderToolMeta(meta ToolMeta) ToolMeta {
 	out := meta
 	out.Description = strings.TrimSpace(meta.Description)
 	out.ArgsSchema = toolschema.ProjectArgsSchema(meta.ArgsSchema)
-	if meta.Name == "update_progress" {
+	if meta.Name == toolcontract.ToolUpdateProgress {
 		props, _ := out.ArgsSchema["properties"].(map[string]any)
 		if _, has := props["objective"]; has {
 			// The full declaration shape is enforced at admission. Keep the common

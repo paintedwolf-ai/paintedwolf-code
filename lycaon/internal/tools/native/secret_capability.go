@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -78,16 +79,17 @@ func SecretUsageForTurn(tctx tools.ToolContext, variable string) string {
 		return "Use the reference token in a supported outbound tool field; the host resolves it only after policy and approval checks."
 	}
 	var varTools []string
-	for _, name := range []string{"command", "verify"} {
+	for _, name := range toolcontract.ClassMembers(toolcontract.ClassProgramExecution) {
 		if reach.Status(name) == toolreach.Callable {
 			varTools = append(varTools, name)
 		}
 	}
-	hasTerminalOpen := reach.Status("terminal_open") == toolreach.Callable
-	hasTerminalSend := reach.Status("terminal_send") == toolreach.Callable
+	hasTerminalOpen := reach.Status(toolcontract.ToolTerminalOpen) == toolreach.Callable
+	hasTerminalSend := reach.Status(toolcontract.ToolTerminalSend) == toolreach.Callable
 	hasArgTool := false
-	for _, name := range []string{"edit", "write", "replace_lines", "jq_edit", "http_request"} {
-		if reach.Status(name) == toolreach.Callable {
+	for _, name := range toolcontract.ContractNames() {
+		c, ok := toolcontract.Lookup(name)
+		if ok && (c.SecretReferenceSurface.IsFile() || c.SecretReferenceSurface == toolcontract.SecretSurfaceHTTPRequest) && reach.Status(name) == toolreach.Callable {
 			hasArgTool = true
 			break
 		}

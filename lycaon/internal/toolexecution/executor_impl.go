@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hostctx"
+	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -46,12 +47,12 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 			}
 		}
 		err = e.Rejections.renderUnrenderedReject(qualifiedName, err)
-		if tc.Effects.Out != nil && strings.HasPrefix(qualifiedName, "mcp_") {
+		if tc.Effects.Out != nil && ingestion.IsMCPToolName(qualifiedName) {
 			tc.Effects.Out.Facts.ProviderErrorCode = oar.MCPMachineErrorCode(err)
 		}
 	}()
 	// Hold one MCP generation through approval and dispatch.
-	releaseDefinition := e.Metadata.registry.LeasePrefix(qualifiedName, "mcp_")
+	releaseDefinition := e.Metadata.registry.LeasePrefix(qualifiedName, ingestion.MCPToolPrefix)
 	defer releaseDefinition()
 	profileID := tc.Identity.Agent
 	if profileID == "" {

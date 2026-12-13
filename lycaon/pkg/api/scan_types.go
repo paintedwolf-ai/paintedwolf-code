@@ -41,6 +41,34 @@ const (
 	CodeScanStatusSuperseded CodeScanStatus = "superseded"
 )
 
+// AllCodeScanStatuses returns every declared CodeScanStatus value.
+func AllCodeScanStatuses() []CodeScanStatus {
+	return []CodeScanStatus{
+		CodeScanStatusPending,
+		CodeScanStatusRunning,
+		CodeScanStatusComplete,
+		CodeScanStatusFailed,
+		CodeScanStatusTimedOut,
+		CodeScanStatusCanceled,
+		CodeScanStatusSuperseded,
+	}
+}
+
+// IsActive reports whether the scan is queued or executing.
+func (s CodeScanStatus) IsActive() bool {
+	return s == CodeScanStatusPending || s == CodeScanStatusRunning
+}
+
+// IsTerminal reports whether the scan has reached a settled outcome.
+func (s CodeScanStatus) IsTerminal() bool {
+	switch s {
+	case CodeScanStatusComplete, CodeScanStatusFailed, CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
 // ScanCoverageStatus describes observed source coverage independently of process completion.
 // Bounded coverage includes all admitted files but leaves budget-excluded directories unobserved.
 type ScanCoverageStatus string

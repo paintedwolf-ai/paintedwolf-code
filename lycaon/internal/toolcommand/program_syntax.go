@@ -12,7 +12,7 @@ import (
 // ProgramSyntaxObservation projects only typed parser facts through the normal
 // rejection contract. It never fabricates source corrections or replacement calls.
 func ProgramSyntaxObservation(tool string, err error) *toolrejection.ToolReject {
-	if tool != "command" && tool != "verify" {
+	if !toolcontract.IsClass(tool, toolcontract.ClassProgramExecution) {
 		return nil
 	}
 	var diagnostic *commandsurface.SyntaxDiagnostic

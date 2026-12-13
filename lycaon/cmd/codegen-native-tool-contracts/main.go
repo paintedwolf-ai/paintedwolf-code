@@ -104,6 +104,18 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidatePaginatedArguments(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateKeystrokeArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDisplayOnlyArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateProgramResultVersion(known); err != nil {
+		return err
+	}
 	// Path mutations include host-produced tools without model schemas.
 	knownOrHostProduced := func(tool string) bool {
 		return known(tool) || cfg.HasHostProducedTool(tool)
@@ -292,6 +304,34 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 			b.WriteString(strconv.Quote(arg))
 		}
 		b.WriteString("}")
+	}
+	if len(row.PaginatedArguments) > 0 {
+		b.WriteString(", PaginatedArguments: []string{")
+		for i, arg := range row.PaginatedArguments {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(strconv.Quote(arg))
+		}
+		b.WriteString("}")
+	}
+	if row.KeystrokeArg != "" {
+		b.WriteString(", KeystrokeArg: ")
+		b.WriteString(strconv.Quote(row.KeystrokeArg))
+	}
+	if len(row.DisplayOnlyArgs) > 0 {
+		b.WriteString(", DisplayOnlyArgs: []string{")
+		for i, arg := range row.DisplayOnlyArgs {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(strconv.Quote(arg))
+		}
+		b.WriteString("}")
+	}
+	if row.ProgramResultVersion > 0 {
+		b.WriteString(", ProgramResultVersion: ")
+		b.WriteString(strconv.Itoa(row.ProgramResultVersion))
 	}
 	b.WriteString("},\n")
 	return nil
