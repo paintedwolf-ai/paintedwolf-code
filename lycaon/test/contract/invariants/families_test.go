@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/enumclosure"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
+	"github.com/lycaon/lycaon/test/contract/invariants/providerboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
@@ -36,6 +37,7 @@ var coreFamilies = []invariants.Family{
 // Each family declares its own NeedsTypes flag and plugs in here.
 var structuralFamilies = []invariants.Family{
 	vocabsets.Family,
+	providerboundary.Family,
 }
 
 var families = slices.Concat(coreFamilies, structuralFamilies)
