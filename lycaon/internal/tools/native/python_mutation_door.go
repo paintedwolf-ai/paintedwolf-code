@@ -544,40 +544,34 @@ func (d *PythonMutationDoor) checkHeldMetadataRevision(
 				ActualRevision:   "branch=unavailable",
 			}
 		}
-		var matchedID, matchedRev string
-		visitErr := d.tctx.Source.EditorDocuments.VisitUnsavedDocuments(ctx, d.tctx.Identity.ProjectID, branch, target.RootID, target.RelPath, false, func(st tools.EditorDocumentState) error {
-			if st.RootID == target.RootID && st.Path == target.RelPath {
-				matchedID = st.ID
-				matchedRev = strconv.FormatInt(st.Revision, 10)
-			}
-			return nil
-		})
-		if visitErr != nil {
+		doc, ok, openErr := d.tctx.Source.EditorDocuments.OpenDocument(ctx, d.tctx.Identity.ProjectID, branch, target.RootID, target.RelPath)
+		if openErr != nil {
 			return &pythonruntime.RevisionConflict{
 				Target:           target,
 				ExpectedRevision: base.Identity(),
-				ActualRevision:   fmt.Sprintf("editor-error:%v", visitErr),
+				ActualRevision:   fmt.Sprintf("editor-error:%v", openErr),
 			}
 		}
-		if matchedID == "" {
+		if !ok {
 			return &pythonruntime.RevisionConflict{
 				Target:           target,
 				ExpectedRevision: base.Identity(),
 				ActualRevision:   "editor=absent",
 			}
 		}
-		if base.DocumentID != "" && matchedID != base.DocumentID {
+		matchedRev := strconv.FormatInt(doc.Revision, 10)
+		if base.DocumentID != "" && doc.ID != base.DocumentID {
 			return &pythonruntime.RevisionConflict{
 				Target:           target,
 				ExpectedRevision: base.Identity(),
-				ActualRevision:   "doc=" + matchedID + "|rev=" + matchedRev,
+				ActualRevision:   "doc=" + doc.ID + "|rev=" + matchedRev,
 			}
 		}
 		if base.DocumentRevision != "" && matchedRev != base.DocumentRevision {
 			return &pythonruntime.RevisionConflict{
 				Target:           target,
 				ExpectedRevision: base.Identity(),
-				ActualRevision:   "doc=" + matchedID + "|rev=" + matchedRev,
+				ActualRevision:   "doc=" + doc.ID + "|rev=" + matchedRev,
 			}
 		}
 	}
