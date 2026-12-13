@@ -254,29 +254,21 @@ def test_read_repaired_output_view():
 		t.Fatalf("direct Python invoked EnsureSessionViews %d times, want 1", directCalls)
 	}
 
-	// Embedded ExecuteCommand with pre-populated env["output"] also strips it cleanly
-	// and invokes EnsureSessionViews exactly once while preserving workspace reads.
+	// Command entry fails closed when EnsureSessionViews errors so an embedded
+	// command/pytest invocation cannot launch with stale/unverified @output.
 	embeddedCalls := 0
-	embedProbe := `import os
-
-def test_withheld_output_preserves_workspace():
-    assert "output" not in os.environ
-    assert open("ok.txt").read().strip() == "workspace-ok"
-`
-	testutil.FailErr(t, "seed embedded fail-closed probe", os.WriteFile(filepath.Join(f.Dir, "test_fail_closed_a6.py"), []byte(embedProbe), 0o600))
 	f.Context = func(_ string, tc *tools.ToolContext) {
 		tc.Host.SessionOutputViews = failingOutputViewRepairer{err: errors.New("repair failure"), calls: &embeddedCalls}
 	}
-	rawEmbedFail, err := f.Call(t, t.Context(), "output=/workspace/@output pytest -s -q test_fail_closed_a6.py")
-	testutil.FailErr(t, "run embedded pytest with withheld @output", err)
-	outEmbedFail := decodeProgramOutcome(t, rawEmbedFail)
-	if outEmbedFail.Status != 0 || !strings.Contains(outEmbedFail.Stdout, "1 passed") {
-		t.Fatalf("embedded Python leaked output env or broke workspace read: status=%d stdout=%q stderr=%q", outEmbedFail.Status, outEmbedFail.Stdout, outEmbedFail.Stderr)
+	if _, err := f.Call(t, t.Context(), "output=/workspace/@output pytest -s -q test_a6_output_views.py"); err == nil {
+		t.Fatal("expected command pre-launch EnsureSessionViews failure to reject embedded pytest launch")
 	}
-	// Note: command entry calls EnsureSessionViews once (command pre-launch) and
-	// ExecuteCommand calls it once (embedded Python pre-launch).
-	// Also verify direct runner.ExecuteCommand invokes EnsureSessionViews exactly once
-	// and strips pre-populated env["output"].
+	if embeddedCalls != 1 {
+		t.Fatalf("command pre-launch invoked EnsureSessionViews %d times, want 1", embeddedCalls)
+	}
+	// Direct runner.ExecuteCommand with pre-populated env["output"] withholds the
+	// @output mount and strips output from env while preserving other env vars
+	// and unaffected workspace reads, invoking EnsureSessionViews exactly once.
 	directEmbedCalls := 0
 	embedTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator"},
@@ -293,14 +285,14 @@ def test_withheld_output_preserves_workspace():
 	embedResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
 		ToolCtx: embedTC,
 		Mode:    "code",
-		Code:    `import os; print("has_output=" + str("output" in os.environ))`,
+		Code:    `import os; print("has_output=" + str("output" in os.environ)); print("keep=" + os.environ.get("KEEP", "")); print("ws=" + open("ok.txt").read().strip())`,
 		CWD:     ".",
 		Env:     map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
 		RootID:  "primary",
 	})
 	testutil.FailErr(t, "run direct ExecuteCommand with pre-populated output env", err)
-	if !strings.Contains(embedResp.Stdout, "has_output=False") {
-		t.Fatalf("ExecuteCommand leaked pre-populated output env: stdout=%q stderr=%q", embedResp.Stdout, embedResp.Stderr)
+	if !strings.Contains(embedResp.Stdout, "has_output=False") || !strings.Contains(embedResp.Stdout, "keep=yes") || !strings.Contains(embedResp.Stdout, "ws=workspace-ok") {
+		t.Fatalf("ExecuteCommand leaked pre-populated output env or broke workspace read: stdout=%q stderr=%q", embedResp.Stdout, embedResp.Stderr)
 	}
 	if directEmbedCalls != 1 {
 		t.Fatalf("ExecuteCommand invoked EnsureSessionViews %d times, want 1", directEmbedCalls)
