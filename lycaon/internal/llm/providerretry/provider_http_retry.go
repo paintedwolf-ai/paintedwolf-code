@@ -412,10 +412,6 @@ func ClampWait(d, maxWait time.Duration) time.Duration {
 	return d
 }
 
-func parseWaitHeader(name string, hdr http.Header) (time.Duration, bool) {
-	return parseWaitHeaderAt(name, hdr, time.Now())
-}
-
 func parseWaitHeaderAt(name string, hdr http.Header, now time.Time) (time.Duration, bool) {
 	if hdr == nil {
 		return 0, false
@@ -447,10 +443,6 @@ func headerGetCI(hdr http.Header, name string) string {
 		}
 	}
 	return ""
-}
-
-func parseRetryAfter(val string) (time.Duration, bool) {
-	return parseRetryAfterAt(val, time.Now())
 }
 
 func parseRetryAfterAt(val string, now time.Time) (time.Duration, bool) {

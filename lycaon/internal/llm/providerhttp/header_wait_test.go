@@ -83,7 +83,7 @@ func TestStreamingHeaderExpiryTerminatesWithUncertainDeliveryAndZeroReplay(t *te
 	client := NewStreamingClient(time.Minute)
 	defer Retire(client)
 	ctx := WithResponseHeaderTimeout(t.Context(), 60*time.Millisecond)
-	_, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
+	resp, err := providerretry.RunProviderAttempts(ctx, providerretry.ProviderAttempt{
 		ProviderID: "fixture",
 		Model:      "opaque-model",
 		Policy: providerretry.ProviderHTTPRetry{
@@ -104,6 +104,9 @@ func TestStreamingHeaderExpiryTerminatesWithUncertainDeliveryAndZeroReplay(t *te
 			return client.Do(req)
 		},
 	})
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
 	silent, ok := failure.AsProviderSilent(err)
 	if !ok {
 		t.Fatalf("err = %v, want ProviderSilentError", err)
@@ -144,7 +147,10 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 			cancel()
 		}()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
-		_, err := client.Do(req)
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
@@ -169,7 +175,10 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 		ctx, cancel := context.WithTimeout(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), 40*time.Millisecond)
 		defer cancel()
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, strings.NewReader("hi"))
-		_, err := client.Do(req)
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 		}
@@ -182,7 +191,7 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 
 		client := NewStreamingClient(50 * time.Millisecond)
 		defer Retire(client)
-		_, err := providerretry.RunProviderAttempts(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), providerretry.ProviderAttempt{
+		resp, err := providerretry.RunProviderAttempts(WithResponseHeaderTimeout(t.Context(), 5*time.Minute), providerretry.ProviderAttempt{
 			ProviderID: "fixture",
 			Model:      "m",
 			Policy: providerretry.ProviderHTTPRetry{
@@ -194,6 +203,9 @@ func TestStreamingHeaderWaitCancellationShorterParentPreWriteAndSilentBody(t *te
 				return client.Do(req)
 			},
 		})
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
 		if _, ok := failure.AsProviderUnreachable(err); !ok {
 			t.Fatalf("err = %v, want ProviderUnreachableError", err)
 		}

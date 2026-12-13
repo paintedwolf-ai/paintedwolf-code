@@ -272,12 +272,10 @@ func (l *screenedDispatchLease) ReacquireAfterWait(ctx context.Context) error {
 			rescreened = true
 		}
 		release = laneRel
-	} else {
+	} else if checkFresh(true) != BasisUnchanged {
 		// Uncontended / hosted providers still verify screening freshness before re-sending.
-		if checkFresh(true) != BasisUnchanged {
-			if err := rescreen(); err != nil {
-				return err
-			}
+		if err := rescreen(); err != nil {
+			return err
 		}
 	}
 
