@@ -59,7 +59,7 @@ func setupOutputViewLoop(t *testing.T, maxSessionBytes int64) (*PromptLoop, *api
 }
 
 func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
-	loop, sess, outputDir, _, sqlStore, sqlDB, dataDir := setupOutputViewLoop(t, 0)
+	loop, sess, outputDir, _, _, _, _ := setupOutputViewLoop(t, 0)
 
 	// 1. Valid whole JSON -> .json view + output_path in structured envelope + shell suggestion on command turn.
 	items := make([]map[string]any, 0, 40)
@@ -146,8 +146,12 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	if gotPaged.content != paged || strings.Contains(gotPaged.content, "@output/results/") {
 		t.Fatalf("already-paged fitting response should remain untouched: %q", gotPaged.content)
 	}
+}
 
-	// 5. No file readers + recall offered: fresh raw results flow through real
+func TestOutputViewsA6FreshBatchCommitAndRealRecall(t *testing.T) {
+	loop, sess, outputDir, _, _, sqlDB, dataDir := setupOutputViewLoop(t, 0)
+
+	// No file readers + recall offered: fresh raw results flow through real
 	// sequential and parallel batch commit, minting evidence ONCE and binding the
 	// spill hint only after authoritative evidence exists, verified with real
 	// recall.Service.Answer queries.
@@ -264,8 +268,16 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 			t.Fatalf("%s (%s) expected truthful bounded observation notice, got %q", label, h, storedMsg.Content)
 		}
 	}
+}
 
-	// 5c. Negative ResolveEvidenceHandleFull authority checks: missing, mismatched,
+func TestOutputViewsA6HandleAuthorityNegativeCases(t *testing.T) {
+	loop, sess, outputDir, _, sqlStore, _, dataDir := setupOutputViewLoop(t, 0)
+	recallOnlyCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall"}))
+	smallRaw := "fresh-write-body-" + strings.Repeat("x", 1024)
+	handleFull, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "write", map[string]any{"path": "a.go"}, smallRaw)
+	testutil.FailErr(t, "commit baseline handle", err)
+
+	// Negative ResolveEvidenceHandleFull authority checks: missing, mismatched,
 	// cross-session unauthorized, expired/deleted blob, and untrusted payload tags/JSON.
 	sumSmall := sha256.Sum256([]byte(smallRaw))
 	shaSmall := hex.EncodeToString(sumSmall[:])
@@ -521,5 +533,41 @@ func TestOutputViewsA6DuplicateBannerInPayloadPreservedOnSerialAndParallelCommit
 	}
 	if !strings.Contains(refreshedFramed, `recall(query="handle:`+hist[0].EvidenceHandles[0]+`")`) {
 		t.Fatalf("datamark-framed host footer was not updated: %q", refreshedFramed)
+	}
+}
+
+func TestOutputViewsA6SameSessionOutputAuthorityRemovalDelivery(t *testing.T) {
+	loop, sess, outputDir, _, _, _, _ := setupOutputViewLoop(t, 0)
+	cmdCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(string) bool { return true }))
+
+	// 1. With output authority present, shortened result publishes @output view.
+	firstRaw := strings.Repeat("first-line\n", 140)
+	first := loop.Tools.truncateToolResultForSessionWithMeta(
+		cmdCtx, "command",
+		toolResultStorageProjection{content: firstRaw}, firstRaw,
+		256, 64<<10, sess,
+		toolOutputFitMeta{toolCallID: "call-auth-1", occurrenceKey: "occ-auth-1", sessionOutputDir: outputDir},
+	)
+	if !strings.Contains(first.content, "@output/results/") || !strings.Contains(first.content, `"$output/results/`) {
+		t.Fatalf("expected @output view with authority present: %q", first.content)
+	}
+
+	// 2. On the SAME session after removing output authority (empty
+	// sessionOutputDir) while the earlier view/blob remain intact, a subsequent
+	// shortened result must NOT advertise a dangling @output/$output path and
+	// instead offers only usable recovery (legacy spill_path on command turn,
+	// or recall handle on a recall-only turn).
+	secondRaw := strings.Repeat("second-line\n", 140)
+	second := loop.Tools.truncateToolResultForSessionWithMeta(
+		cmdCtx, "command",
+		toolResultStorageProjection{content: secondRaw}, secondRaw,
+		256, 64<<10, sess,
+		toolOutputFitMeta{toolCallID: "call-auth-2", occurrenceKey: "occ-auth-2", sessionOutputDir: ""},
+	)
+	if strings.Contains(second.content, "@output/results/") || strings.Contains(second.content, "$output/results/") {
+		t.Fatalf("subsequent delivery after output authority removal advertised dangling output path: %q", second.content)
+	}
+	if !strings.Contains(second.content, "tool-output/") {
+		t.Fatalf("expected usable legacy spill_path recovery after output authority removal: %q", second.content)
 	}
 }

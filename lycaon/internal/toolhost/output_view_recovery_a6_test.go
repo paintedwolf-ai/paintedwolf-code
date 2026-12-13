@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 type failingOutputViewRepairer struct {
@@ -386,4 +387,119 @@ func TestCommandStreamIdentityFastPathAndSameLengthTamperRepair(t *testing.T) {
 		t.Fatalf("repaired stdout = %q want %q", string(gotStdout), wantStdout)
 	}
 	f.Runtime.ForgetCommandOutputCache(f.Session)
+}
+
+// TestOutputViewsA6SameSessionOutputAuthorityRemoval verifies that revoking
+// output authority on the same session blocks native reads and withholds the
+// Portable Python @output mount/env (both direct and embedded) while keeping
+// the backing blob, derived file, and @scratch intact and usable.
+func TestOutputViewsA6SameSessionOutputAuthorityRemoval(t *testing.T) {
+	image, imgErr := portablepython.DiscoverImageDir()
+	if imgErr != nil && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" && os.Getenv(portablepython.EnvImageDir) == "" {
+		t.Skip("staged portable Python image unavailable (set PW_REQUIRE_NATIVE_QUAL=1 to require)")
+	}
+	testutil.FailErr(t, "discover Python runtime", imgErr)
+
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "create Python service", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+
+	f := programtest.New(t, programtest.Options{})
+	dataDir := t.TempDir()
+	payload := "{\n  \"status\": \"authority-check-a6\",\n  \"count\": 9\n}\n"
+	view, derivedAbs := publishA6TestView(t, f, dataDir, "a6-auth-1", payload)
+	testutil.FailErr(t, "seed scratch note", os.WriteFile(filepath.Join(f.ScratchDir, "note.txt"), []byte("scratch-intact"), 0o600))
+
+	runner := &portablePythonRunner{boundary: f.Boundary}
+	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}}
+	services.SetPortablePython(svc)
+	services.setProgramExecutor(f.Runtime.Executor)
+	f.Runtime.PortablePython = runner
+
+	mkTC := func(withOutput bool) tools.ToolContext {
+		outDir := ""
+		if withOutput {
+			outDir = f.OutputDir
+		}
+		return tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID, Agent: "fixture"},
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}},
+				ActiveRootID: "r1",
+			},
+			Host: tools.InvocationHost{
+				SessionScratchDir:  f.ScratchDir,
+				SessionOutputDir:   outDir,
+				SessionOutputViews: outputviews.New(f.Database, dataDir),
+			},
+		}
+	}
+
+	// Phase 1: Output authority present -> native resolve and Python guests read
+	// both @output and @scratch cleanly.
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, mkTC(true), view.OutputPath); err != nil {
+		t.Fatalf("native ResolveRead with output authority failed: %v", err)
+	}
+	okCode := `import json, os
+d = json.load(open(os.path.join(os.environ["output"], "` + view.RelPath + `")))
+print("out=" + d["status"])
+print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().strip())`
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
+	}
+	rawDirectOK, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": okCode}, runner.Run)
+	testutil.FailErr(t, "direct Python with output authority", err)
+	var directOK portablepython.ToolResponse
+	testutil.FailErr(t, "decode direct Python ok", json.Unmarshal([]byte(rawDirectOK), &directOK))
+	if !strings.Contains(directOK.Stdout, "out=authority-check-a6") || !strings.Contains(directOK.Stdout, "scratch=scratch-intact") {
+		t.Fatalf("direct Python Phase 1 stdout=%q stderr=%q", directOK.Stdout, directOK.Stderr)
+	}
+
+	// Phase 2: Remove output authority on the SAME session while backing blob,
+	// derived file on disk, and @scratch remain intact.
+	revokedTC := mkTC(false)
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, revokedTC, view.OutputPath); err == nil {
+		t.Fatalf("expected native ResolveRead to refuse %s after output authority removal", view.OutputPath)
+	}
+	if _, err := projectpaths.ResolveRead(t.Context(), nil, revokedTC, "@scratch/note.txt"); err != nil {
+		t.Fatalf("expected @scratch to remain readable after output authority removal: %v", err)
+	}
+	probeCode := `import os
+print("has_output=" + str("output" in os.environ))
+print("mount_exists=" + str(os.path.exists("/workspace/@output")))
+print("file_exists=" + str(os.path.exists("/workspace/@output/` + view.RelPath + `")))
+print("scratch=" + open(os.path.join(os.environ["scratch"], "note.txt")).read().strip())`
+
+	// Direct Python on same session with revoked output authority.
+	f.Context = func(_ string, tc *tools.ToolContext) {
+		tc.Host.SessionOutputDir = ""
+		tc.Host.SessionOutputViews = outputviews.New(f.Database, dataDir)
+	}
+	rawDirectRevoked, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": probeCode}, runner.Run)
+	testutil.FailErr(t, "direct Python after output authority removal", err)
+	var directRevoked portablepython.ToolResponse
+	testutil.FailErr(t, "decode direct Python revoked", json.Unmarshal([]byte(rawDirectRevoked), &directRevoked))
+	for _, want := range []string{"has_output=False", "mount_exists=False", "file_exists=False", "scratch=scratch-intact"} {
+		if !strings.Contains(directRevoked.Stdout, want) {
+			t.Fatalf("direct Python revoked missing %q: stdout=%q stderr=%q", want, directRevoked.Stdout, directRevoked.Stderr)
+		}
+	}
+
+	// Embedded Python (ExecuteCommand) on same session with revoked output authority.
+	embedRevoked, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+		ToolCtx: revokedTC,
+		Mode:    "code",
+		Code:    probeCode,
+		Env:     map[string]string{"output": "/workspace/@output"},
+		RootID:  "r1",
+	})
+	testutil.FailErr(t, "embedded ExecuteCommand after output authority removal", err)
+	for _, want := range []string{"has_output=False", "mount_exists=False", "file_exists=False", "scratch=scratch-intact"} {
+		if !strings.Contains(embedRevoked.Stdout, want) {
+			t.Fatalf("embedded Python revoked missing %q: stdout=%q stderr=%q", want, embedRevoked.Stdout, embedRevoked.Stderr)
+		}
+	}
+	if _, err := os.Stat(derivedAbs); err != nil {
+		t.Fatalf("derived view file should remain intact on disk while authority is revoked: %v", err)
+	}
 }
