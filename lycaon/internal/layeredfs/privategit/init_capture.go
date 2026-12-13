@@ -121,10 +121,7 @@ func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntr
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return ErrUnauthorizedGitTarget
-	}
-	if !info.IsDir() {
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return ErrUnauthorizedGitTarget
 	}
 	dir, err := root.Open(relDir)

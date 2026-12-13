@@ -25,8 +25,9 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		prev := beforeRemoveAtBeforeCommit
 		t.Cleanup(func() { beforeRemoveAtBeforeCommit = prev })
 		beforeRemoveAtBeforeCommit = func() {
-			_ = os.Remove(abs)
-			_ = os.WriteFile(abs, []byte("fresh"), 0o600)
+			tmp := abs + ".next"
+			_ = os.WriteFile(tmp, []byte("fresh"), 0o600)
+			_ = os.Rename(tmp, abs)
 		}
 
 		removed, err := store.RemoveAtBefore(rel, time.Now().Add(-time.Minute))
@@ -114,6 +115,41 @@ func TestRemoveAtBeforeRejectsRaceReplacementAndParentRebinding(t *testing.T) {
 		}
 		if _, serr := os.Stat(subDir); serr != nil {
 			t.Fatalf("directory entry was removed: %v", serr)
+		}
+	})
+
+	t.Run("root and path validation edge cases", func(t *testing.T) {
+		if _, err := (Store{}).RemoveAtBefore("a/b", time.Time{}); !errors.Is(err, ErrNoStore) {
+			t.Fatalf("empty root err = %v, want ErrNoStore", err)
+		}
+		store := Store{Root: t.TempDir()}
+		for _, badRel := range []string{"", "/abs/path", "../escape", "."} {
+			if _, err := store.RemoveAtBefore(badRel, time.Time{}); err == nil {
+				t.Fatalf("RemoveAtBefore(%q) succeeded, want error", badRel)
+			}
+		}
+
+		// Missing store root and missing file are idempotent removals.
+		missingStore := Store{Root: filepath.Join(t.TempDir(), "does-not-exist")}
+		if removed, err := missingStore.RemoveAtBefore("a/b", time.Time{}); err != nil || !removed {
+			t.Fatalf("missing root = (%v, %v), want (true, nil)", removed, err)
+		}
+		if removed, err := store.RemoveAtBefore("missing/file.txt", time.Time{}); err != nil || !removed {
+			t.Fatalf("missing file = (%v, %v), want (true, nil)", removed, err)
+		}
+
+		// Non-directory store root fails OpenRoot.
+		fileRoot := filepath.Join(t.TempDir(), "not-a-dir")
+		testutil.FailErr(t, "write file root", os.WriteFile(fileRoot, []byte("x"), 0o600))
+		if _, err := (Store{Root: fileRoot}).RemoveAtBefore("a/b", time.Time{}); err == nil {
+			t.Fatal("RemoveAtBefore succeeded with non-directory Root")
+		}
+
+		// Escaping symlink parent fails heldRoot.Lstat.
+		outside := t.TempDir()
+		testutil.FailErr(t, "symlink escape parent", os.Symlink(outside, filepath.Join(store.Root, "esc")))
+		if _, err := store.RemoveAtBefore("esc/file.txt", time.Time{}); err == nil {
+			t.Fatal("RemoveAtBefore traversed escaping symlink parent")
 		}
 	})
 }
