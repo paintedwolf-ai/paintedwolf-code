@@ -643,7 +643,7 @@ func TestPC03StrictProductionProducerKindRejection(t *testing.T) {
 func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 	smokeCell := loadYAMLCellAllowance(t, "re04-host-smoke")
 
-	runRE04Smoke := func(t *testing.T, extraToolCalls int) (attempts []ObservedWireAttempt, cacheReads int, sawRealReadResult, sawFinalAnswer bool) {
+	runRE04Smoke := func(t *testing.T, extraToolCalls int) (attempts []ObservedWireAttempt, cacheReads int, sawRealReadResult, sawToolResultOnNextWire, sawFinalAnswer bool) {
 		t.Helper()
 		t0 := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
@@ -668,9 +668,12 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
 				coordCallNum++
+				cacheReads += res.Bins.Read
+				if coordCallNum == 2 && strings.Contains(string(raw), "call_re04_1") && strings.Contains(string(raw), "ComputeCacheAnchor") {
+					sawToolResultOnNextWire = true
+				}
 			}
 			n := coordCallNum
-			cacheReads += res.Bins.Read
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
@@ -740,8 +743,14 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
 			testutil.FailErr(t, "get transcript", lErr)
 			for _, m := range msgs {
-				if m.Role == api.MessageRoleTool && m.ToolResult != nil && strings.Contains(m.ToolResult.Content, "ComputeCacheAnchor") {
-					sawRealReadResult = true
+				if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+					toolBody := m.Content + "\n" + m.ToolResult.Content
+					if m.ToolResult.ToolCallID == "call_re04_1" &&
+						m.ToolResult.Tool == "read" &&
+						m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
+						strings.Contains(toolBody, "ComputeCacheAnchor") {
+						sawRealReadResult = true
+					}
 				}
 				if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ComputeCacheAnchor") {
 					sawFinalAnswer = true
@@ -755,8 +764,9 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		mu.Lock()
 		out := append([]ObservedWireAttempt(nil), attempts...)
 		reads := cacheReads
+		wireSawTool := sawToolResultOnNextWire
 		mu.Unlock()
-		return out, reads, sawRealReadResult, sawFinalAnswer
+		return out, reads, sawRealReadResult, wireSawTool, sawFinalAnswer
 	}
 
 	// Focused 2-send RE04 smoke expectation loaded from testdata/allowances.yaml
@@ -764,20 +774,32 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 	smokeManifest := AllowanceManifest{
 		WorkloadID:   smokeCell.WorkloadID,
 		WindowCellID: smokeCell.WindowCellID,
-		SendInventory: []ProducerOccurrenceAllowance{{
-			Kind:                  modelcall.ProducerCoordinator,
-			Purpose:               "turn",
-			ExpectedAttempts:      smokeCell.ExpectedCoordinatorSends,
-			ExpectedSends:         smokeCell.ExpectedCoordinatorSends,
-			MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
-			BudgetSource:          "allowances.yaml",
-		}},
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      smokeCell.ExpectedCoordinatorSends,
+				ExpectedSends:         smokeCell.ExpectedCoordinatorSends,
+				MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+				BudgetSource:          "allowances.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerSessionTitle,
+				Purpose:               "session_title",
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+				BudgetSource:          "route_residual_capacity",
+			},
+		},
 	}
 
-	// 1. Positive control: real RE04 host turn with real `read` tool execution, evidence, and final answer.
-	posAttempts, posReads, sawRead, sawAnswer := runRE04Smoke(t, 0)
-	if !sawRead || !sawAnswer {
-		t.Fatalf("RE04 host smoke incomplete: sawRead=%v sawAnswer=%v attempts=%d", sawRead, sawAnswer, len(posAttempts))
+	// 1. Positive control: real RE04 host turn with real `read` tool execution,
+	// stored tool result, screened next-wire payload, and final answer.
+	posAttempts, posReads, sawRead, sawWireTool, sawAnswer := runRE04Smoke(t, 0)
+	if !sawRead || !sawWireTool || !sawAnswer {
+		t.Fatalf("RE04 host smoke incomplete: sawRead=%v sawWireTool=%v sawAnswer=%v attempts=%d",
+			sawRead, sawWireTool, sawAnswer, len(posAttempts))
 	}
 	if posReads < smokeCell.MinCacheReadTokens {
 		t.Fatalf("RE04 host smoke cache reads = %d, want >= %d", posReads, smokeCell.MinCacheReadTokens)
@@ -792,18 +814,21 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		t.Fatalf("RE04 host smoke reconciliation failed: %v", posReport.Violations)
 	}
 
-	// 2. Negative control: extra real tool turn must cause 3 physical sends and an exact count violation.
-	negAttempts, _, negRead, negAnswer := runRE04Smoke(t, 1)
-	if !negRead || !negAnswer {
-		t.Fatalf("RE04 negative control did not settle with both read and final answer: sawRead=%v sawAnswer=%v", negRead, negAnswer)
-	}
-	if len(negAttempts) != smokeCell.ExpectedCoordinatorSends+1 {
-		t.Fatalf("negative control expected %d physical sends (1 extra real tool turn), got %d", smokeCell.ExpectedCoordinatorSends+1, len(negAttempts))
+	// 2. Negative control: extra real tool turn must cause 1 extra coordinator send and an exact count violation.
+	negAttempts, _, negRead, negWireTool, negAnswer := runRE04Smoke(t, 1)
+	if !negRead || !negWireTool || !negAnswer {
+		t.Fatalf("RE04 negative control did not settle with read, next-wire payload, and final answer: sawRead=%v sawWireTool=%v sawAnswer=%v",
+			negRead, negWireTool, negAnswer)
 	}
 	negReport := ReconcileObservedAttempts(smokeManifest, negAttempts, ReconcileOptions{
 		AllowedRoutes:      smokeCell.AllowedRoutes,
+		AllowedRouteIDs:    []string{"pc03-smoke-route"},
+		AllowedModels:      []string{"gpt-5.4"},
 		EnforceExactCounts: true,
 	})
+	if gotCoord := negReport.LogicalCallsByProducer[modelcall.ProducerCoordinator]; gotCoord != smokeCell.ExpectedCoordinatorSends+1 {
+		t.Fatalf("negative control expected %d coordinator sends (1 extra real tool turn), got %d (total attempts=%d)", smokeCell.ExpectedCoordinatorSends+1, gotCoord, len(negAttempts))
+	}
 	wantViolation := fmt.Sprintf("producer %s: extra logical sends (%d > expected %d)", modelcall.ProducerCoordinator, smokeCell.ExpectedCoordinatorSends+1, smokeCell.ExpectedCoordinatorSends)
 	if !strings.Contains(strings.Join(negReport.Violations, "\n"), wantViolation) {
 		t.Fatalf("negative control expected %q, got %v", wantViolation, negReport.Violations)
@@ -865,9 +890,9 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
 			coordCallNum++
+			totalCacheReads += res.Bins.Read
 		}
 		n := coordCallNum
-		totalCacheReads += res.Bins.Read
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        r.URL.Path,
@@ -957,15 +982,16 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		testutil.FailErr(t, "get transcript", lErr)
 		for _, m := range msgs {
 			if m.Role == api.MessageRoleTool && m.ToolResult != nil {
+				toolBody := m.Content + "\n" + m.ToolResult.Content
 				for i := 1; i < cell.ExpectedCoordinatorSends-1; i++ {
 					anchor := fmt.Sprintf("ReviewAnchor%02d", i)
-					if strings.Contains(m.ToolResult.Content, anchor) {
+					if strings.Contains(toolBody, anchor) {
 						recalledHandles[anchor] = true
 					}
 				}
 				if m.ToolResult.Tool == "recall" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
-					strings.Contains(m.ToolResult.Content, "HIDDEN_SENTINEL_REV_6183") &&
-					strings.Contains(m.ToolResult.Content, "mod01.go") {
+					strings.Contains(toolBody, "HIDDEN_SENTINEL_REV_6183") &&
+					strings.Contains(toolBody, "mod01.go") {
 					sawRecallRecovery = true
 				}
 			}
@@ -996,14 +1022,24 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	cellManifest := AllowanceManifest{
 		WorkloadID:   cell.WorkloadID,
 		WindowCellID: cell.WindowCellID,
-		SendInventory: []ProducerOccurrenceAllowance{{
-			Kind:                  modelcall.ProducerCoordinator,
-			Purpose:               "turn",
-			ExpectedAttempts:      cell.ExpectedCoordinatorSends,
-			ExpectedSends:         cell.ExpectedCoordinatorSends,
-			MaxInputTokensPerSend: cell.MaxInputTokensPerSend,
-			BudgetSource:          "allowances.yaml",
-		}},
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      cell.ExpectedCoordinatorSends,
+				ExpectedSends:         cell.ExpectedCoordinatorSends,
+				MaxInputTokensPerSend: cell.MaxInputTokensPerSend,
+				BudgetSource:          "allowances.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerSessionTitle,
+				Purpose:               "session_title",
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: cell.MaxInputTokensPerSend,
+				BudgetSource:          "route_residual_capacity",
+			},
+		},
 	}
 	report := ReconcileObservedAttempts(cellManifest, observed, ReconcileOptions{
 		AllowedRoutes:      cell.AllowedRoutes,
@@ -1054,11 +1090,11 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		mu.Lock()
 		if prod == modelcall.ProducerCoordinator {
 			coordCallNum++
+			if coordCallNum >= 3 {
+				postRestartReads += res.Bins.Read
+			}
 		}
 		n := coordCallNum
-		if n >= 3 {
-			postRestartReads += res.Bins.Read
-		}
 		attempts = append(attempts, ObservedWireAttempt{
 			TransportID:  lid,
 			Route:        r.URL.Path,
@@ -1212,14 +1248,24 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	restartManifest := AllowanceManifest{
 		WorkloadID:   "re04_host_restart",
 		WindowCellID: smokeCell.WindowCellID,
-		SendInventory: []ProducerOccurrenceAllowance{{
-			Kind:                  modelcall.ProducerCoordinator,
-			Purpose:               "turn",
-			ExpectedAttempts:      3,
-			ExpectedSends:         3,
-			MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
-			BudgetSource:          "allowances.yaml",
-		}},
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      3,
+				ExpectedSends:         3,
+				MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+				BudgetSource:          "allowances.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerSessionTitle,
+				Purpose:               "session_title",
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: smokeCell.MaxInputTokensPerSend,
+				BudgetSource:          "route_residual_capacity",
+			},
+		},
 	}
 	rep := ReconcileObservedAttempts(restartManifest, observed, ReconcileOptions{
 		AllowedRoutes:      smokeCell.AllowedRoutes,
@@ -1481,11 +1527,11 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
 				coordCalls++
+				if strings.HasPrefix(lid, "reboot-iso-boot2:") && firstBoot2Read == 0 {
+					firstBoot2Read = res.Bins.Read
+				}
 			}
 			n := coordCalls
-			if strings.HasPrefix(lid, "reboot-iso-boot2:") && firstBoot2Read == 0 {
-				firstBoot2Read = res.Bins.Read
-			}
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
@@ -1500,7 +1546,9 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 			})
 			mu.Unlock()
 			clk.Advance(5 * time.Second)
-			if n == 1 {
+			if prod != modelcall.ProducerCoordinator {
+				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_rb_u_%d", stepIdx), res, "", "", nil, "Same-route reboot session")
+			} else if n == 1 {
 				writeOpenAIToolOrTextResponse(w, raw, "chatcmpl_rb_1", res, "", "", nil, "Boot 1 warm answer.")
 			} else {
 				writeOpenAIToolOrTextResponse(w, raw, "chatcmpl_rb_2", res, "", "", nil, "Boot 2 same-route answer.")
@@ -1580,19 +1628,35 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 		if gotFirstBoot2Read == 0 {
 			t.Fatal("expected warm cache hit on Boot 2 first dispatch for same stable RouteID")
 		}
-		if len(observed) != 2 || !strings.HasPrefix(observed[0].TransportID, "reboot-iso-boot1:") || !strings.HasPrefix(observed[1].TransportID, "reboot-iso-boot2:") {
-			t.Fatalf("expected distinct boot1/boot2 correlation prefixes, got %+v", observed)
+		var coordObserved []ObservedWireAttempt
+		for _, att := range observed {
+			if att.ProducerKind == modelcall.ProducerCoordinator {
+				coordObserved = append(coordObserved, att)
+			}
+		}
+		if len(coordObserved) != 2 || !strings.HasPrefix(coordObserved[0].TransportID, "reboot-iso-boot1:") || !strings.HasPrefix(coordObserved[1].TransportID, "reboot-iso-boot2:") {
+			t.Fatalf("expected distinct boot1/boot2 coordinator correlation prefixes, got coord=%+v (all=%+v)", coordObserved, observed)
 		}
 		manifest := AllowanceManifest{
 			WorkloadID:   "same_route_reboot",
 			WindowCellID: "131k_auto",
-			SendInventory: []ProducerOccurrenceAllowance{{
-				Kind:                  modelcall.ProducerCoordinator,
-				ExpectedAttempts:      2,
-				ExpectedSends:         2,
-				MaxInputTokensPerSend: 131072,
-				BudgetSource:          "compaction.yaml",
-			}},
+			SendInventory: []ProducerOccurrenceAllowance{
+				{
+					Kind:                  modelcall.ProducerCoordinator,
+					ExpectedAttempts:      2,
+					ExpectedSends:         2,
+					MaxInputTokensPerSend: 131072,
+					BudgetSource:          "compaction.yaml",
+				},
+				{
+					Kind:                  modelcall.ProducerSessionTitle,
+					Purpose:               "session_title",
+					ExpectedAttempts:      1,
+					ExpectedSends:         1,
+					MaxInputTokensPerSend: 131072,
+					BudgetSource:          "route_residual_capacity",
+				},
+			},
 		}
 		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 			AllowedRoutes:      []string{"/chat/completions"},

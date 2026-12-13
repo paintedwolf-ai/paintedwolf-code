@@ -135,10 +135,11 @@ func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourc
 	for _, m := range msgs {
 		if m.Role == api.MessageRoleTool && m.ToolResult != nil &&
 			m.ToolResult.Tool == "recall" &&
-			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
-			strings.Contains(m.ToolResult.Content, hiddenSentinel) &&
-			strings.Contains(m.ToolResult.Content, sourceHint) {
-			return true
+			m.ToolResult.Outcome == api.ToolResultOutcomeCompleted {
+			toolBody := m.Content + "\n" + m.ToolResult.Content
+			if strings.Contains(toolBody, hiddenSentinel) && strings.Contains(toolBody, sourceHint) {
+				return true
+			}
 		}
 	}
 	return false
@@ -212,9 +213,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
 				coordCalls++
+				totalCacheReads += res.Bins.Read
 			}
 			n := coordCalls
-			totalCacheReads += res.Bins.Read
 			if prod == modelcall.ProducerCoordinator && n == 2 && strings.Contains(string(raw), hiddenSentinel) {
 				sawHiddenInActiveTurn2 = true
 			}
@@ -330,18 +331,28 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			t.Fatal("implementation_long expected warm prompt-cache reads across 300 turns")
 		}
 
-		// Pre-declared independent expectation for 300 coordinator sends.
+		// Pre-declared independent expectation for 300 coordinator sends + 1 session_title.
 		manifest := AllowanceManifest{
 			WorkloadID:   "implementation_long",
 			WindowCellID: "32k_auto",
-			SendInventory: []ProducerOccurrenceAllowance{{
-				Kind:                  modelcall.ProducerCoordinator,
-				Purpose:               "turn",
-				ExpectedAttempts:      totalCalls,
-				ExpectedSends:         totalCalls,
-				MaxInputTokensPerSend: 32768,
-				BudgetSource:          "compaction.yaml",
-			}},
+			SendInventory: []ProducerOccurrenceAllowance{
+				{
+					Kind:                  modelcall.ProducerCoordinator,
+					Purpose:               "turn",
+					ExpectedAttempts:      totalCalls,
+					ExpectedSends:         totalCalls,
+					MaxInputTokensPerSend: 32768,
+					BudgetSource:          "compaction.yaml",
+				},
+				{
+					Kind:                  modelcall.ProducerSessionTitle,
+					Purpose:               "session_title",
+					ExpectedAttempts:      1,
+					ExpectedSends:         1,
+					MaxInputTokensPerSend: 32768,
+					BudgetSource:          "route_residual_capacity",
+				},
+			},
 		}
 		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 			AllowedRoutes:      []string{"/chat/completions"},
@@ -386,9 +397,9 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			mu.Lock()
 			if prod == modelcall.ProducerCoordinator {
 				coordCalls++
+				totalCacheReads += res.Bins.Read
 			}
 			n := coordCalls
-			totalCacheReads += res.Bins.Read
 			attempts = append(attempts, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
@@ -492,14 +503,24 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		manifest := AllowanceManifest{
 			WorkloadID:   "implementation_long",
 			WindowCellID: "1m_explicit",
-			SendInventory: []ProducerOccurrenceAllowance{{
-				Kind:                  modelcall.ProducerCoordinator,
-				Purpose:               "turn",
-				ExpectedAttempts:      totalCalls,
-				ExpectedSends:         totalCalls,
-				MaxInputTokensPerSend: explicitLive,
-				BudgetSource:          "compaction.yaml",
-			}},
+			SendInventory: []ProducerOccurrenceAllowance{
+				{
+					Kind:                  modelcall.ProducerCoordinator,
+					Purpose:               "turn",
+					ExpectedAttempts:      totalCalls,
+					ExpectedSends:         totalCalls,
+					MaxInputTokensPerSend: explicitLive,
+					BudgetSource:          "compaction.yaml",
+				},
+				{
+					Kind:                  modelcall.ProducerSessionTitle,
+					Purpose:               "session_title",
+					ExpectedAttempts:      1,
+					ExpectedSends:         1,
+					MaxInputTokensPerSend: explicitLive,
+					BudgetSource:          "route_residual_capacity",
+				},
+			},
 		}
 		rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 			AllowedRoutes:      []string{"/chat/completions"},
@@ -548,6 +569,14 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				ExpectedSends:         expectedWorkerSends,
 				MaxInputTokensPerSend: 131072,
 				BudgetSource:          "compaction.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerSessionTitle,
+				Purpose:               "session_title",
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "route_residual_capacity",
 			},
 		},
 	}
@@ -652,7 +681,9 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 				coordCalls++
 			}
 			n := coordCalls
-			totalCacheReads += res.Bins.Read
+			if prod == modelcall.ProducerCoordinator || prod == modelcall.ProducerWorker {
+				totalCacheReads += res.Bins.Read
+			}
 			captured = append(captured, ObservedWireAttempt{
 				TransportID:  lid,
 				Route:        r.URL.Path,
@@ -798,7 +829,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		return observed, reads, gotJobSends, gotJobPayloads, peak
 	}
 
-	// 1. Positive control: distinct payloads, true concurrent worker overlap (>= 2 in-flight), exact pre-declared counts.
+	// 1. Positive control: distinct payloads, concurrent worker overlap
+	// (>= 2 in-flight), and exact pre-declared counts.
 	observed, reads, gotJobSends, gotJobPayloads, peak := runWorkerFanoutCapture(t, "")
 	if reads == 0 {
 		t.Fatal("worker_fanout expected warm prompt-cache reads")
@@ -819,13 +851,15 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		t.Fatalf("worker_fanout reconciliation against pre-declared manifest failed: %v", rep.Violations)
 	}
 
-	// 2. Capture-boundary negative control (a): swapped worker_a -> worker_b.go read fails verification.
+	// 2. Capture-boundary negative control (a): swapped worker_a -> worker_b.go
+	// read fails verification.
 	_, _, swapSends, swapPayloads, _ := runWorkerFanoutCapture(t, "swap_ab")
 	if err := verifyWorkerFanoutResults(swapSends, swapPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "swapped/mismatched payload") {
 		t.Fatalf("expected capture-boundary swapped worker payload rejection, got %v", err)
 	}
 
-	// 3. Capture-boundary negative control (b): real extra worker_a send (7 > 6) fails both per-job check and EnforceExactCounts.
+	// 3. Capture-boundary negative control (b): real extra worker_a send (7 > 6)
+	// fails both per-job check and EnforceExactCounts.
 	extraObs, _, extraSends, extraPayloads, _ := runWorkerFanoutCapture(t, "extra_worker_send")
 	if err := verifyWorkerFanoutResults(extraSends, extraPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
 		t.Fatalf("expected capture-boundary per-job send count mismatch, got %v", err)
@@ -838,7 +872,8 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		t.Fatalf("expected capture-boundary extra worker send violation (7 > 6), got %v", extraRep.Violations)
 	}
 
-	// 4. Deterministic per-job count skew check (3+1+2 = 6 aggregate) MUST fail with deterministic category regardless of map order.
+	// 4. Deterministic per-job count skew check (3+1+2 = 6 aggregate) MUST fail
+	// with deterministic category regardless of map order.
 	skewedSends := map[string]int{"worker_a": 3, "worker_b": 1, "worker_c": 2}
 	if err := verifyWorkerFanoutResults(skewedSends, gotJobPayloads, expectedSendsPerJob, expectedHiddenByJob); err == nil || !strings.Contains(err.Error(), "worker job send count mismatch") {
 		t.Fatalf("expected deterministic worker job send count mismatch on aggregate-preserving skew, got %v", err)
@@ -1047,14 +1082,24 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	manifest := AllowanceManifest{
 		WorkloadID:   "restart_mid_session",
 		WindowCellID: "131k_auto",
-		SendInventory: []ProducerOccurrenceAllowance{{
-			Kind:                  modelcall.ProducerCoordinator,
-			Purpose:               "turn",
-			ExpectedAttempts:      totalCalls,
-			ExpectedSends:         totalCalls,
-			MaxInputTokensPerSend: 131072,
-			BudgetSource:          "compaction.yaml",
-		}},
+		SendInventory: []ProducerOccurrenceAllowance{
+			{
+				Kind:                  modelcall.ProducerCoordinator,
+				Purpose:               "turn",
+				ExpectedAttempts:      totalCalls,
+				ExpectedSends:         totalCalls,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "compaction.yaml",
+			},
+			{
+				Kind:                  modelcall.ProducerSessionTitle,
+				Purpose:               "session_title",
+				ExpectedAttempts:      1,
+				ExpectedSends:         1,
+				MaxInputTokensPerSend: 131072,
+				BudgetSource:          "route_residual_capacity",
+			},
+		},
 	}
 	rep := ReconcileObservedAttempts(manifest, observed, ReconcileOptions{
 		AllowedRoutes:      []string{"/chat/completions"},
