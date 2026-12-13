@@ -1,9 +1,9 @@
 package promptloop
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -188,13 +188,15 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 	}
 
 	scopes := []struct {
-		name      string
-		profileID string
-		sess      *api.Session
+		name         string
+		profileID    string
+		expectVerify bool
+		sess         *api.Session
 	}{
 		{
-			name:      "coordinator",
-			profileID: prompts.CoordinatorProfileID,
+			name:         "coordinator",
+			profileID:    prompts.CoordinatorProfileID,
+			expectVerify: false,
 			sess: &api.Session{
 				ID:            "coord-offer-wire",
 				AgentType:     prompts.CoordinatorProfileID,
@@ -203,8 +205,9 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 			},
 		},
 		{
-			name:      "worker",
-			profileID: "implement",
+			name:         "worker",
+			profileID:    "implement",
+			expectVerify: true,
 			sess: &api.Session{
 				ID:              "worker-offer-wire",
 				ParentSessionID: "coord-offer-wire",
@@ -252,6 +255,15 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 			frame := inject.CoordinatorTurnFrame{}
 			frame.Machine.ProfileID = sc.profileID
 
+			findTool := func(list []decodedWireTool, name string) (decodedWireTool, bool) {
+				for _, entry := range list {
+					if entry.Name == name {
+						return entry, true
+					}
+				}
+				return decodedWireTool{}, false
+			}
+
 			buildDecoded := func() (oaiTools, antTools []decodedWireTool) {
 				turn, err := loop.Model.buildTurnRequest(t.Context(), sc.sess, sc.sess.ID, history, sc.profileID, 0, 10, false, &promptLoopTurnState{})
 				testutil.FailErr(t, "buildTurnRequest", err)
@@ -259,10 +271,30 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 				testutil.FailErr(t, "ProjectPreparation", err)
 				turnOAI, turnAnt := serializeWire(t, turn.Req.Tools)
 				prepOAI, prepAnt := serializeWire(t, prep.Tools)
-				if !bytes.Equal(turnOAI, prepOAI) || !bytes.Equal(turnAnt, prepAnt) {
-					t.Fatalf("buildTurnRequest and ProjectPreparation diverged:\nturnOAI=%s\nprepOAI=%s", turnOAI, prepOAI)
+				decTurnOAI := decodeOpenAIWireTools(t, turnOAI)
+				decPrepOAI := decodeOpenAIWireTools(t, prepOAI)
+				decTurnAnt := decodeAnthropicWireTools(t, turnAnt)
+				decPrepAnt := decodeAnthropicWireTools(t, prepAnt)
+				for _, provider := range []struct {
+					name     string
+					turnList []decodedWireTool
+					prepList []decodedWireTool
+				}{
+					{"openaicompat", decTurnOAI, decPrepOAI},
+					{"anthropic", decTurnAnt, decPrepAnt},
+				} {
+					if _, hasPy := findTool(provider.prepList, "python"); hasPy {
+						t.Fatalf("%s ProjectPreparation must not offer standalone python tool", provider.name)
+					}
+					for _, toolName := range []string{"command", "verify"} {
+						tEntry, tOK := findTool(provider.turnList, toolName)
+						pEntry, pOK := findTool(provider.prepList, toolName)
+						if tOK != pOK || (tOK && !reflect.DeepEqual(tEntry, pEntry)) {
+							t.Fatalf("%s buildTurnRequest and ProjectPreparation diverged for %q:\nturn=%+v\nprep=%+v", provider.name, toolName, tEntry, pEntry)
+						}
+					}
 				}
-				return decodeOpenAIWireTools(t, turnOAI), decodeAnthropicWireTools(t, turnAnt)
+				return decTurnOAI, decTurnAnt
 			}
 
 			// 1. Cold (Runtime: false) baseline — verify decoded command & verify schemas, python_runtime selector, and no standalone python tool.
@@ -272,6 +304,9 @@ func TestProductionRequestBuildersSerializeCommandPythonOffersAcrossTransitions(
 			coldAnt, hasVerifyAnt := findAndVerifyCommandAndVerifyWireTools(t, "anthropic", antCold)
 			if hasVerifyOAI != hasVerifyAnt {
 				t.Fatalf("verify offer parity mismatch: oai=%v ant=%v", hasVerifyOAI, hasVerifyAnt)
+			}
+			if sc.expectVerify && (!hasVerifyOAI || !hasVerifyAnt) {
+				t.Fatalf("eligible production surface %q must offer verify on both providers (oai=%v ant=%v)", sc.profileID, hasVerifyOAI, hasVerifyAnt)
 			}
 			if hasVerifyOAI {
 				verifiedVerifyCount++
