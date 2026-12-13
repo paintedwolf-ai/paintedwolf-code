@@ -137,6 +137,29 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 // or stale files in cancellable bounded batches using root-relative held reads,
 // overlaying session-scoped unsaved drafts without writing them to shared
 // storage, and returning rows in canonical readtags order without interactive caps.
+func checkWarmOnlyEarly(store *declarationStore, req DeclarationQuery, parserVersion string) (DeclarationResult, bool) {
+	if !req.WarmOnly {
+		return DeclarationResult{}, false
+	}
+	if store.isWarming() {
+		return DeclarationResult{
+			Rows:              []DeclarationRow{},
+			Incomplete:        true,
+			IncompleteReasons: []string{"warm_only_warming"},
+			ParserVersion:     parserVersion,
+		}, true
+	}
+	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
+		return DeclarationResult{
+			Rows:              []DeclarationRow{},
+			Incomplete:        true,
+			IncompleteReasons: []string{"warm_only_uncovered"},
+			ParserVersion:     parserVersion,
+		}, true
+	}
+	return DeclarationResult{}, false
+}
+
 func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQuery) (DeclarationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return DeclarationResult{}, err
@@ -163,15 +186,8 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	if parserVersion == "" {
 		parserVersion = "v1"
 	}
-	if req.WarmOnly {
-		if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
-			return DeclarationResult{
-				Rows:              []DeclarationRow{},
-				Incomplete:        true,
-				IncompleteReasons: []string{"warm_only_uncovered"},
-				ParserVersion:     parserVersion,
-			}, nil
-		}
+	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
+		return res, nil
 	}
 
 	subtree := normalizeDir(req.SubtreePrefix)

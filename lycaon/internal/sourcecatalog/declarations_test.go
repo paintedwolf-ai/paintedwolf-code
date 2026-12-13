@@ -361,3 +361,73 @@ func TestDeclarationsBackgroundWarmCoalescing(t *testing.T) {
 	}
 	t.Fatalf("background warm did not complete before deadline")
 }
+
+func TestDeclarationsSubseqAbbreviationsUnicodeAndDraftOverlay(t *testing.T) {
+	cat := newTestDeclCatalog(t)
+	rootDir := t.TempDir()
+	root := Root{ID: "r1", Path: rootDir}
+	writeDeclFile(t, rootDir, "unicode.go", "DECL function CaféHandler\nDECL function ΩmegaRunner\nDECL function ParseConfig\nDECL function OtherFunc\n")
+
+	ext := &stubDeclExtractor{version: "test-v1"}
+	ctx := context.Background()
+
+	warm, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{ProjectID: "p1", Root: root, Extractor: ext})
+	testutil.FailErr(t, "warm unicode", err)
+	if warm.Incomplete || len(warm.Rows) != 4 {
+		t.Fatalf("warm rows = %+v, want 4", warm.Rows)
+	}
+
+	// Noncontiguous abbreviation subsequence ("pc", "ParseCfg") matches ParseConfig.
+	for _, q := range []string{"pc", "ParseCfg"} {
+		res, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1", Root: root, Extractor: ext,
+			Subseq: q, FoldCase: true,
+		})
+		testutil.FailErr(t, "subseq "+q, err)
+		if len(res.Rows) != 1 || res.Rows[0].Name != "ParseConfig" {
+			t.Fatalf("subseq %q = %+v, want [ParseConfig]", q, res.Rows)
+		}
+	}
+
+	// Case-insensitive Unicode Subseq matches CaféHandler and ΩmegaRunner.
+	resFold, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: "café", FoldCase: true,
+	})
+	testutil.FailErr(t, "fold subseq café", err)
+	if len(resFold.Rows) != 1 || resFold.Rows[0].Name != "CaféHandler" {
+		t.Fatalf("fold subseq café = %+v, want [CaféHandler]", resFold.Rows)
+	}
+
+	resGreek, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: "ωmega", FoldCase: true,
+	})
+	testutil.FailErr(t, "fold subseq ωmega", err)
+	if len(resGreek.Rows) != 1 || resGreek.Rows[0].Name != "ΩmegaRunner" {
+		t.Fatalf("fold subseq ωmega = %+v, want [ΩmegaRunner]", resGreek.Rows)
+	}
+
+	// Case-sensitive Subseq distinguishes case.
+	resExactCase, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: "café", FoldCase: false,
+	})
+	testutil.FailErr(t, "case-sensitive subseq café", err)
+	if len(resExactCase.Rows) != 0 {
+		t.Fatalf("case-sensitive subseq café = %+v, want empty", resExactCase.Rows)
+	}
+
+	// Draft overlay shadows persisted rows and respects Subseq + FoldCase.
+	resDraft, err := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1", Root: root, Extractor: ext,
+		Subseq: "pc", FoldCase: true,
+		Drafts: DeclarationDraftOverlay{
+			"unicode.go": []byte("DECL function DraftParseConfig\n"),
+		},
+	})
+	testutil.FailErr(t, "draft subseq pc", err)
+	if len(resDraft.Rows) != 1 || resDraft.Rows[0].Name != "DraftParseConfig" || !resDraft.Rows[0].FromDraft {
+		t.Fatalf("draft subseq pc = %+v, want [DraftParseConfig FromDraft=true]", resDraft.Rows)
+	}
+}

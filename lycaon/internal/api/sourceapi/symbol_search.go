@@ -358,6 +358,9 @@ func indexedDeclarationsForProject(projectID string, excludeDirs []string, onCol
 			if exact {
 				q.Name = query
 				q.FoldCase = !caseSensitive
+			} else if query != "" {
+				q.Subseq = query
+				q.FoldCase = !caseSensitive
 			}
 			res, err := trees.EnumerateDeclarations(ctx, q)
 			if err != nil {

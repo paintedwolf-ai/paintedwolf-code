@@ -138,6 +138,10 @@ type DeclarationQuery struct {
 	Name string
 	// Prefix selects prefix matches (subject to FoldCase).
 	Prefix string
+	// Subseq selects ordered-rune subsequence matches (subject to FoldCase),
+	// forming a conservative candidate superset for exact, prefix, word-start,
+	// hump/abbreviation, and substring symbol matchers.
+	Subseq string
 	// FoldCase matches against fold_key (case-insensitive) instead of exact name bytes.
 	FoldCase bool
 	// Drafts overlays session-scoped unsaved document bytes without mutating shared storage.
@@ -371,6 +375,13 @@ func (s *declarationStore) isRetired() bool {
 	retired := s.retired
 	s.mu.Unlock()
 	return retired
+}
+
+func (s *declarationStore) isWarming() bool {
+	s.mu.Lock()
+	warming := s.warming
+	s.mu.Unlock()
+	return warming
 }
 
 func (s *declarationStore) nextGeneration() uint64 {
@@ -746,6 +757,41 @@ func recordDeclCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalo
 
 // prefixUpperBound computes the smallest byte string strictly greater than all
 // strings starting with prefix, or ("", false) when all bytes are 0xFF.
+func subseqGlobPattern(s string) string {
+	var b strings.Builder
+	b.Grow(len(s)*2 + 1)
+	b.WriteByte('*')
+	for _, r := range s {
+		switch r {
+		case '*', '?', '[':
+			b.WriteByte('[')
+			b.WriteRune(r)
+			b.WriteByte(']')
+		default:
+			b.WriteRune(r)
+		}
+		b.WriteByte('*')
+	}
+	return b.String()
+}
+
+func runeSubseqMatch(haystack, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	nr := []rune(needle)
+	ni := 0
+	for _, hr := range haystack {
+		if hr == nr[ni] {
+			ni++
+			if ni == len(nr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func prefixUpperBound(prefix string) (string, bool) {
 	b := []byte(prefix)
 	for i := len(b) - 1; i >= 0; i-- {
@@ -788,6 +834,12 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? ORDER BY name, path, line, kind, ordinal"
 			args = []any{folded}
 		}
+	case req.Subseq != "" && len([]rune(req.Subseq)) <= 64 && !req.FoldCase:
+		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE name GLOB ? ORDER BY name, path, line, kind, ordinal"
+		args = []any{subseqGlobPattern(req.Subseq)}
+	case req.Subseq != "" && len([]rune(req.Subseq)) <= 64 && req.FoldCase:
+		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE fold_key GLOB ? ORDER BY name, path, line, kind, ordinal"
+		args = []any{subseqGlobPattern(strings.ToLower(req.Subseq))}
 	default:
 		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name ORDER BY name, path, line, kind, ordinal"
 	}
@@ -868,6 +920,12 @@ func declarationMatchesFilter(row DeclarationRow, req DeclarationQuery) bool {
 			return strings.HasPrefix(row.FoldKey, strings.ToLower(req.Prefix))
 		}
 		return strings.HasPrefix(row.Name, req.Prefix)
+	}
+	if req.Subseq != "" {
+		if req.FoldCase {
+			return runeSubseqMatch(row.FoldKey, strings.ToLower(req.Subseq))
+		}
+		return runeSubseqMatch(row.Name, req.Subseq)
 	}
 	return true
 }
