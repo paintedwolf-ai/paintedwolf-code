@@ -211,7 +211,7 @@ func (s Settler) SettleProgram(
 	if binding == nil {
 		return nil
 	}
-	if outcome.RefusalCode != "" && outcome.CompletedEffects == 0 && outcome.UncertainEffects == 0 {
+	if outcome.RefusalCode != "" && outcome.CompletedEffects == 0 {
 		var hasExecutedChild bool
 		if bindings != nil {
 			var err error
@@ -219,6 +219,8 @@ func (s Settler) SettleProgram(
 			if err != nil {
 				return err
 			}
+		} else {
+			hasExecutedChild = outcome.UncertainEffects > 0
 		}
 		if !hasExecutedChild {
 			return s.RecordPreSpawnRefusal(settleCtx, *binding, source, tc, outcome.RefusalCode)
