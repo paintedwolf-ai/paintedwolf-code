@@ -682,6 +682,130 @@ func TestReaderHostConsumerValidation(t *testing.T) {
 	}
 }
 
+func TestReaderCatalogIsolationAcrossRevisionsAndAgentErrors(t *testing.T) {
+	effA, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	implUnit, ok := effA.Loaded["agents/implementer"]
+	if !ok {
+		t.Fatal("stock catalog missing agents/implementer")
+	}
+	implRaw := string(implUnit.Content)
+	if !strings.Contains(implRaw, "tool_profile: implement") {
+		t.Fatalf("unexpected agents/implementer content: missing tool_profile: implement")
+	}
+
+	// Revision B keeps the same agent ID ("implementer") but changes its tool profile to explore_readonly.
+	effB := *effA
+	effB.Revision = effA.Revision + "-implementer-readonly-revB"
+	effB.Loaded = maps.Clone(effA.Loaded)
+	implUnitB := implUnit
+	implUnitB.Content = []byte(strings.Replace(implRaw, "tool_profile: implement", "tool_profile: explore_readonly", 1))
+	effB.Loaded["agents/implementer"] = implUnitB
+
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(effA)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(effA)
+
+	buildCoordVars := func(cat *extpacks.EffectiveCatalog, mode string) map[string]any {
+		t.Helper()
+		r, rErr := NewReader(HostFacts{
+			Catalog:        cat,
+			Profiles:       profiles,
+			Schemas:        schemas,
+			SessionMode:    mode,
+			RootCount:      1,
+			HasGit:         true,
+			WebSearch:      true,
+			SpawnAllowlist: []string{"implementer"},
+		}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true})
+		if rErr != nil {
+			t.Fatalf("NewReader(%s, %s): %v", cat.Revision, mode, rErr)
+		}
+		v, vErr := Vars(r, nil)
+		if vErr != nil {
+			t.Fatalf("Vars(%s, %s): %v", cat.Revision, mode, vErr)
+		}
+		return v
+	}
+
+	// Interleave A -> B -> A in agent and ask modes: A stays stable while B reflects explore_readonly.
+	varsAgentA1 := buildCoordVars(effA, "agent")
+	varsAgentB := buildCoordVars(&effB, "agent")
+	varsAgentA2 := buildCoordVars(effA, "agent")
+	assertReaderScalar(t, varsAgentA1, ReaderFactCanSpawnImplementer, true)
+	assertReaderScalar(t, varsAgentA1, ReaderFactCanSpawnWorkers, true)
+	assertReaderScalar(t, varsAgentB, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAgentB, ReaderFactCanSpawnWorkers, true)
+	assertReaderScalar(t, varsAgentA2, ReaderFactCanSpawnImplementer, true)
+
+	varsAskA := buildCoordVars(effA, "ask")
+	varsAskB := buildCoordVars(&effB, "ask")
+	assertReaderScalar(t, varsAskA, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAskA, ReaderFactCanSpawnWorkers, false)
+	assertReaderScalar(t, varsAskB, ReaderFactCanSpawnImplementer, false)
+	assertReaderScalar(t, varsAskB, ReaderFactCanSpawnWorkers, true)
+
+	// Scope resolution in DeclaredReader must use the supplied catalog, not global ToolProfileForAgent.
+	declA, err := DeclaredReader(effA, "implementer")
+	if err != nil {
+		t.Fatalf("DeclaredReader(A, implementer): %v", err)
+	}
+	declB, err := DeclaredReader(&effB, "implementer")
+	if err != nil {
+		t.Fatalf("DeclaredReader(B, implementer): %v", err)
+	}
+	if declA.ProfileID() != "implement" {
+		t.Fatalf("DeclaredReader(A, implementer).ProfileID() = %q, want implement", declA.ProfileID())
+	}
+	if declB.ProfileID() != "explore_readonly" {
+		t.Fatalf("DeclaredReader(B, implementer).ProfileID() = %q, want explore_readonly", declB.ProfileID())
+	}
+}
+
+func TestReaderCatalogErrorsDoNotBorrowGlobalState(t *testing.T) {
+	effA, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	implUnit, ok := effA.Loaded["agents/implementer"]
+	if !ok {
+		t.Fatal("stock catalog missing agents/implementer")
+	}
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(effA)
+	if err != nil {
+		t.Fatalf("LoadToolProfilesWithCatalog: %v", err)
+	}
+	schemas, _ := loadToolSchemaCached(effA)
+
+	// Broken catalog must propagate agent definition load errors rather than borrowing global state.
+	effBroken := *effA
+	effBroken.Revision = effA.Revision + "-broken-agentdef"
+	effBroken.Loaded = maps.Clone(effA.Loaded)
+	brokenUnit := implUnit
+	brokenUnit.Content = []byte(":::not-valid-yaml:::\n\t[")
+	effBroken.Loaded["agents/implementer"] = brokenUnit
+
+	if _, err := NewReader(HostFacts{
+		Catalog:        &effBroken,
+		Profiles:       profiles,
+		Schemas:        schemas,
+		SessionMode:    "agent",
+		RootCount:      1,
+		HasGit:         true,
+		WebSearch:      true,
+		SpawnAllowlist: []string{"implementer"},
+	}, TurnProjection{ProfileID: CoordinatorProfileID, Declared: true}); err == nil {
+		t.Fatal("NewReader with broken agent definition catalog must return error instead of falling back to global state")
+	}
+	if _, err := DeclaredReader(&effBroken, "implementer"); err == nil {
+		t.Fatal("DeclaredReader with broken agent definition catalog must return error instead of falling back to global state")
+	}
+}
+
 func assertReaderScalar[T comparable](t *testing.T, vars map[string]any, key ReaderScalarKey[T], want T) {
 	t.Helper()
 	raw, ok := conditions.DotPathGet(vars, key.Name)

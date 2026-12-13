@@ -40,14 +40,16 @@ func DeclaredReader(catalog *extpacks.EffectiveCatalog, scopeID string) (Reader,
 		profileID = CoordinatorProfileID
 		surfaceID = scopeID
 	default:
-		if mapped, mapErr := ToolProfileForAgent(scopeID); mapErr == nil && hasProfileID(profiles, mapped) {
-			profileID = mapped
-		} else if agents, loadErr := agentdef.LoadEffectiveWithCatalog(catalog); loadErr == nil {
-			for _, a := range agents {
-				if a.ID == scopeID {
-					profileID = strings.TrimSpace(a.ToolProfile)
-					break
+		agents, loadErr := agentdef.LoadEffectiveWithCatalog(catalog)
+		if loadErr != nil {
+			return Reader{}, fmt.Errorf("load effective agents for reader scope %q: %w", scopeID, loadErr)
+		}
+		for _, a := range agents {
+			if a.ID == scopeID {
+				if candidate := strings.TrimSpace(a.ToolProfile); hasProfileID(profiles, candidate) {
+					profileID = candidate
 				}
+				break
 			}
 		}
 		if profileID == "" {
@@ -128,18 +130,22 @@ func deriveSpawnFactFlags(
 	host HostFacts,
 	surfaceID string,
 	catalog *extpacks.EffectiveCatalog,
-) (canSpawnImplementer, canSpawnWebResearch, canSpawnWorkers bool) {
+) (canSpawnImplementer, canSpawnWebResearch, canSpawnWorkers bool, err error) {
 	if len(host.SpawnAllowlist) == 0 {
-		return false, false, false
+		return false, false, false, nil
 	}
-	var byID map[string]agentdef.Profile
-	if catalog != nil {
-		if defs, err := agentdef.LoadEffectiveWithCatalog(catalog); err == nil {
-			byID = make(map[string]agentdef.Profile, len(defs))
-			for _, d := range defs {
-				byID[d.ID] = d
-			}
+	if catalog == nil {
+		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
+			return false, false, false, fmt.Errorf("spawn facts catalog: %w", err)
 		}
+	}
+	defs, err := agentdef.LoadEffectiveWithCatalog(catalog)
+	if err != nil {
+		return false, false, false, fmt.Errorf("load effective agents for spawn facts: %w", err)
+	}
+	byID := make(map[string]agentdef.Profile, len(defs))
+	for _, d := range defs {
+		byID[d.ID] = d
 	}
 	lane, laneGated := spawn.LaneForSurface(surfaceID)
 	seen := make(map[string]bool, len(host.SpawnAllowlist))
@@ -150,28 +156,23 @@ func deriveSpawnFactFlags(
 			continue
 		}
 		seen[name] = true
-		if byID != nil {
-			if _, exists := byID[name]; !exists {
-				continue
-			}
+		prof, exists := byID[name]
+		if !exists {
+			continue
 		}
-		var isExternal, isWorker, servesLane bool
-		if prof, ok := byID[name]; ok {
-			isExternal = slices.Contains(prof.Capabilities, agentdef.CapabilityExternal)
-			isWorker = slices.Contains(prof.TopologyRoles, agentdef.TopologyRoleWorker)
-			servesLane = !laneGated || len(prof.DispatchLanes) == 0 || slices.Contains(prof.DispatchLanes, strings.TrimSpace(lane))
-		} else {
-			isExternal = agentdef.DeclaresAny(name, agentdef.CapabilityExternal)
-			isWorker = agentdef.IsWorker(name)
-			servesLane = !laneGated || agentdef.ServesLane(name, lane)
-		}
+		isExternal := slices.Contains(prof.Capabilities, agentdef.CapabilityExternal)
+		isWorker := slices.Contains(prof.TopologyRoles, agentdef.TopologyRoleWorker)
+		servesLane := !laneGated || len(prof.DispatchLanes) == 0 || slices.Contains(prof.DispatchLanes, strings.TrimSpace(lane))
 		if !isWorker || !servesLane {
 			continue
 		}
 		if !host.WebSearch && isExternal {
 			continue
 		}
-		caps := cachedAgentSurfaceChecks(name)
+		caps, err := cachedAgentSurfaceChecksWithCatalog(catalog, name)
+		if err != nil {
+			return false, false, false, fmt.Errorf("agent surface checks for %q: %w", name, err)
+		}
 		if host.SessionMode == "ask" && caps.ok && caps.mutationCapable {
 			continue
 		}
@@ -186,7 +187,7 @@ func deriveSpawnFactFlags(
 			canSpawnWebResearch = true
 		}
 	}
-	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0
+	return canSpawnImplementer, canSpawnWebResearch, canSpawnImplementer || canSpawnWebResearch || kept > 0, nil
 }
 
 func buildReaderFacts(
@@ -208,7 +209,10 @@ func buildReaderFacts(
 
 	catalog := host.Catalog
 	if catalog == nil {
-		catalog, _ = extpacks.CatalogForConsumers()
+		var err error
+		if catalog, err = extpacks.CatalogForConsumers(); err != nil {
+			return nil, nil, nil, fmt.Errorf("reader catalog: %w", err)
+		}
 	}
 	readerBindings, err := HostReaderBindings(catalog)
 	if err != nil {
@@ -296,7 +300,10 @@ func publishTurnReaderScalars(
 	loadableToolSet := toolNameSet(append(slices.Clone(offered), requestable...))
 	loadableHeld := readerProfileHeldSet(profile, loadableToolSet, effects, host.CommandExternalHidden)
 	hasAnyGit := host.HasGit || host.HasAnyGitRoot
-	canSpawnImpl, canSpawnWeb, canSpawnWorkers := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
+	canSpawnImpl, canSpawnWeb, canSpawnWorkers, err := deriveSpawnFactFlags(host, turn.SurfaceID, catalog)
+	if err != nil {
+		return err
+	}
 	canGitRead, canAnyGitRead, canGitCommit, canGitBisect := deriveOfferedGitFacts(host, hasAnyGit, reachHeld)
 	canRequestGitRead, canRequestGitCommit, canRequestGitBisect := deriveLoadableGitFacts(
 		host, rawCanRequest["command"], canGitRead, canGitCommit, canGitBisect, loadableHeld,
