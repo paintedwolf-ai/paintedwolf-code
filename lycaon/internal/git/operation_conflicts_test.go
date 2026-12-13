@@ -398,22 +398,20 @@ func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
 		{"ordinary commit", headBefore + "\n", headBefore, headBefore},
 		{"ordinary merge commit", mergeCommitOID + "\n", mergeCommitOID, mergeCommitOID},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(tc.marker), 0o644))
-			badMeta, err := readRepositoryMetadata(t.Context(), dir)
-			testutil.FailErr(t, "read metadata", err)
-			if !badMeta.MergeAutostashPresent || badMeta.MergeAutostash != tc.wantParsed {
-				t.Fatalf("metadata = %+v, want MergeAutostashPresent=true MergeAutostash=%q", badMeta, tc.wantParsed)
-			}
-			_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
-			var badOpErr *OperationError
-			if !errors.As(err, &badOpErr) || badOpErr.Reason != "merge_autostash_invalid" || badOpErr.ObjectID != "" || len(badOpErr.Paths) != 0 {
-				t.Fatalf("refusal = %v, want merge_autostash_invalid with empty ObjectID/Paths", err)
-			}
-			if strings.Contains(err.Error(), tc.rawFragment) {
-				t.Fatalf("refusal error echoed marker content %q: %v", tc.rawFragment, err)
-			}
-		})
+		testutil.FailErr(t, tc.name+": write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(tc.marker), 0o644))
+		badMeta, err := readRepositoryMetadata(t.Context(), dir)
+		testutil.FailErr(t, tc.name+": read metadata", err)
+		if !badMeta.MergeAutostashPresent || badMeta.MergeAutostash != tc.wantParsed {
+			t.Fatalf("%s: metadata = %+v, want MergeAutostashPresent=true MergeAutostash=%q", tc.name, badMeta, tc.wantParsed)
+		}
+		_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
+		var badOpErr *OperationError
+		if !errors.As(err, &badOpErr) || badOpErr.Reason != "merge_autostash_invalid" || badOpErr.ObjectID != "" || len(badOpErr.Paths) != 0 {
+			t.Fatalf("%s: refusal = %v, want merge_autostash_invalid with empty ObjectID/Paths", tc.name, err)
+		}
+		if strings.Contains(err.Error(), tc.rawFragment) {
+			t.Fatalf("%s: refusal error echoed marker content %q: %v", tc.name, tc.rawFragment, err)
+		}
 	}
 }
 

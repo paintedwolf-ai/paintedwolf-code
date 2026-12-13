@@ -464,12 +464,33 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "no_merge_in_progress" {
 		t.Fatalf("expected no_merge_in_progress refusal, got %+v err=%v", retryCont.result, retryCont.err)
 	}
+}
 
-	// 3. Interrupted merge with MERGE_AUTOSTASH present before MERGE_HEAD exists:
+func TestMergeAutostashInterruptedMarkerBeforeMergeHead(t *testing.T) {
+	t.Parallel()
+	h, oracle := setupConflictPair(t, func(h *harness, oracle string) {
+		writeBoth(t, h, oracle, "shared.txt", "base\n")
+		writeBoth(t, h, oracle, "local.txt", "base-local\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "base")
+		_, _ = runBundledGit(t, oracle, "add", "-A")
+		_, _ = runBundledGit(t, oracle, "commit", "-q", "-m", "base")
+
+		h.git("checkout", "-q", "-b", "feature")
+		_, _ = runBundledGit(t, oracle, "checkout", "-q", "-b", "feature")
+		writeBoth(t, h, oracle, "shared.txt", "feature\n")
+		h.git("add", "-A")
+		h.git("commit", "-q", "-m", "feature")
+		_, _ = runBundledGit(t, oracle, "add", "-A")
+		_, _ = runBundledGit(t, oracle, "commit", "-q", "-m", "feature")
+
+		h.git("checkout", "-q", "main")
+		_, _ = runBundledGit(t, oracle, "checkout", "-q", "main")
+	})
+
+	// Interrupted merge with MERGE_AUTOSTASH present before MERGE_HEAD exists:
 	// compare with bundled git merge --abort, prove repeated merge/abort attempts preserve MERGE_AUTOSTASH
 	// and pre-existing refs/stash, and verify the precondition reports the exact recovery OID.
-	h.git("reset", "--hard", "HEAD~1")
-	_, _ = runBundledGit(t, oracle, "reset", "--hard", "HEAD~1")
 	h.write("stash-keep.txt", "surviving-regular-stash\n")
 	h.git("stash", "push", "-u", "-m", "regular-stash")
 	preStashOID := strings.TrimSpace(h.git("rev-parse", "refs/stash"))
@@ -496,7 +517,7 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 		{"git", "merge", "--abort"},
 	} {
 		res := h.exec(argv...)
-		reject = toolrejection.AsToolReject(res.err)
+		reject := toolrejection.AsToolReject(res.err)
 		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" || reject.Data["git_autostash_oid"] != autoStashOID || reject.Data["path"] != "" {
 			t.Fatalf("%v: expected merge_autostash_in_progress git_autostash_oid=%s path=\"\", got %+v err=%v", argv, autoStashOID, res.result, res.err)
 		}
@@ -530,7 +551,7 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	for _, marker := range []string{"not-a-valid-oid\n", strings.Repeat("b", 40) + "\n", headOID + "\n"} {
 		testutil.FailErr(t, "write unusable MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte(marker), 0o644))
 		bad := h.exec("git", "merge", "--autostash", "feature")
-		reject = toolrejection.AsToolReject(bad.err)
+		reject := toolrejection.AsToolReject(bad.err)
 		if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_invalid" || reject.Data["path"] != "" || reject.Data["git_autostash_invalid"] != true {
 			t.Fatalf("unusable MERGE_AUTOSTASH (%q) refusal = %+v err=%v", strings.TrimSpace(marker), bad.result, bad.err)
 		}
