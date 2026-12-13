@@ -1131,15 +1131,20 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		},
 		{
 			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
-				// Confirm refusal wake arrived while the owned job is still running
-				// (before releaseGate is written).
-				for _, m := range req.Messages {
-					low := strings.ToLower(m.Content)
-					if strings.Contains(low, "refus") {
+				// Bind refusal-wake assertion strictly to non-standing-system wake messages
+				// (req.Messages[1:], never standing system prompt sys[0]) and structured
+				// commandRefusalDigest fields from processcontrol/wake.go:305:
+				// handle=<ownedHandle>, state=running, unshown_refusals=1 (and no exit_code=9).
+				wantHandleField := "handle=" + ownedHandle
+				for i := 1; i < len(req.Messages); i++ {
+					content := req.Messages[i].Content
+					if ownedHandle != "" &&
+						strings.Contains(content, wantHandleField) &&
+						strings.Contains(content, "state=running") &&
+						strings.Contains(content, "unshown_refusals=1") &&
+						!strings.Contains(content, "exit_code=9") {
 						sawRefusalWake = true
-						if ownedHandle != "" && strings.Contains(m.Content, ownedHandle) {
-							sawRefusalHandle = true
-						}
+						sawRefusalHandle = true
 					}
 				}
 				return []wire.ToolCall{{
@@ -1169,7 +1174,21 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 			},
 		},
 		{
-			calls: func(modelcall.CompletionRequest) []wire.ToolCall {
+			calls: func(req modelcall.CompletionRequest) []wire.ToolCall {
+				// Bind terminal-wake assertion strictly to non-standing-system wake messages
+				// (req.Messages[1:]) carrying structured CommandCompletionDigest / watch_match
+				// terminal fields for ownedHandle (exit_code=9 or termination=), distinct from
+				// refusal wake (no unshown_refusals=1).
+				wantHandleField := "handle=" + ownedHandle
+				for i := 1; i < len(req.Messages); i++ {
+					content := req.Messages[i].Content
+					if ownedHandle != "" &&
+						(strings.Contains(content, wantHandleField) || strings.Contains(content, ownedHandle)) &&
+						(strings.Contains(content, "exit_code=9") || strings.Contains(content, `"exit_code":9`) || strings.Contains(content, `"exit_code": 9`) || strings.Contains(content, "termination=")) &&
+						!strings.Contains(content, "unshown_refusals=1") {
+						sawTerminalWaitWake = true
+					}
+				}
 				// Read terminal command_output after wait completion to observe exit_code 9.
 				return []wire.ToolCall{{
 					ID:   "a12-check-exited",
@@ -1232,27 +1251,30 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 	// Assert actual structured observations in persisted transcript, wait results, and SQLite.
 	msgs, err := h.Store.Transcript.GetMessages(t.Context(), sess.ID)
 	testutil.FailErr(t, "get messages", err)
-	var sawWaitRefusalResult, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail bool
+	var sawWaitRefusalResult, sawWaitCompleteResult, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail bool
 	for _, m := range msgs {
 		if m.Role != wire.MessageRoleTool || m.ToolResult == nil {
 			continue
 		}
 		switch m.ToolResult.ToolCallID {
 		case "a12-wait-refusal":
-			low := strings.ToLower(m.Content)
-			if strings.Contains(low, "refus") || strings.Contains(low, "woke") || strings.Contains(low, "wake") {
+			// Bind directly to the structured a12-wait-refusal tool result: must record
+			// the parked/woken wait outcome (not a rejection or arbitrary string).
+			if m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted &&
+				(strings.Contains(m.Content, `"status"`) || strings.Contains(m.Content, `"waiting"`) || strings.Contains(m.Content, `"conditions"`)) {
 				sawWaitRefusalResult = true
-			}
-			if ownedHandle != "" && strings.Contains(m.Content, ownedHandle) {
-				sawRefusalHandle = true
 			}
 		case "a12-check-running":
 			if strings.Contains(m.Content, `"running":true`) || strings.Contains(m.Content, `"running": true`) {
 				sawRunningBeforeExit = true
 			}
 		case "a12-wait-complete":
-			if strings.TrimSpace(m.Content) != "" && !strings.Contains(m.Content, "WAIT_") {
-				sawTerminalWaitWake = true
+			// Bind directly to the structured a12-wait-complete tool result: must succeed
+			// cleanly and carry structured wait completion payload (not arbitrary text).
+			if m.ToolResult.Outcome == wire.ToolResultOutcomeCompleted &&
+				(strings.Contains(m.Content, `"status"`) || strings.Contains(m.Content, `"waiting"`) || strings.Contains(m.Content, `"conditions"`)) &&
+				(strings.Contains(m.Content, ownedHandle) || strings.Contains(m.Content, watchHandle)) {
+				sawWaitCompleteResult = true
 			}
 		case "a12-check-exited":
 			if (strings.Contains(m.Content, `"running":false`) || strings.Contains(m.Content, `"running": false`)) &&
@@ -1278,9 +1300,9 @@ func TestVR04_A12_OwnerWakeAndExternalLauncherFailure(t *testing.T) {
 		WHERE r.session_id = ? AND r.tool_call_id = 'a12-launch'`, sess.ID).Scan(&dbLauncherStatus, &dbLauncherState); err == nil && dbLauncherStatus == 0 && dbLauncherState == "completed" {
 		sawLauncherStatusZero = true
 	}
-	if ownedHandle == "" || !offeredWaitCond || !refusalWaitParked || !sawRefusalWake || !sawRefusalHandle || !sawWaitRefusalResult || !sawRunningBeforeExit || !sawTerminalWaitWake || !sawExitedCode9 || !sawLauncherZero || !sawLauncherStatusZero || !sawTerminalRenderFail {
-		t.Fatalf("A12 missing structured observations: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v refusalHandle=%v waitRefusalResult=%v runningBeforeExit=%v terminalWaitWake=%v exitedCode9=%v launcherZero=%v launcherStatusZero=%v terminalRenderFail=%v",
-			ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake, sawRefusalHandle, sawWaitRefusalResult, sawRunningBeforeExit, sawTerminalWaitWake, sawExitedCode9, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail)
+	if ownedHandle == "" || !offeredWaitCond || !refusalWaitParked || !sawRefusalWake || !sawRefusalHandle || !sawWaitRefusalResult || !sawRunningBeforeExit || !sawTerminalWaitWake || !sawWaitCompleteResult || !sawExitedCode9 || !sawLauncherZero || !sawLauncherStatusZero || !sawTerminalRenderFail {
+		t.Fatalf("A12 missing structured observations: handle=%q offeredWaitCond=%v refusalWaitParked=%v refusalWake=%v refusalHandle=%v waitRefusalResult=%v runningBeforeExit=%v terminalWaitWake=%v waitCompleteResult=%v exitedCode9=%v launcherZero=%v launcherStatusZero=%v terminalRenderFail=%v",
+			ownedHandle, offeredWaitCond, refusalWaitParked, sawRefusalWake, sawRefusalHandle, sawWaitRefusalResult, sawRunningBeforeExit, sawTerminalWaitWake, sawWaitCompleteResult, sawExitedCode9, sawLauncherZero, sawLauncherStatusZero, sawTerminalRenderFail)
 	}
 	reqs := script.snapshotRequests()
 	lastReq := reqs[len(reqs)-1]
