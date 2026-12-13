@@ -1,6 +1,7 @@
 package survey
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,11 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		activeRootID: "r1",
 	}
 	caps := summarize.DefaultCaps()
-	sources := &summarySources{access: access, caps: caps}
+	sources := &summarySources{
+		access:       access,
+		caps:         caps,
+		moduleImport: func(context.Context, string) string { return "" },
+	}
 	relations := &summaryRelations{access: access, sources: sources, caps: caps}
 	trees := &summaryTrees{access: access, sources: sources, caps: caps}
 	patterns := &summaryPatterns{access: access, sources: sources, trees: trees, caps: caps}
