@@ -530,6 +530,118 @@ open("/workspace/stop.txt").read()
 					t.Fatalf("stdin outside paths = %+v, want /outside/from_stdin.txt", res.OutsidePaths)
 				}
 			})
+
+			t.Run("mount_ancestor_stat_suppressed_while_open_and_sibling_recorded", func(t *testing.T) {
+				adapter := newMemWorkspaceAdapter(map[string][]byte{"hello.txt": []byte("hi")})
+				// 1. Path.resolve() on admitted file + explicit stat of strict ancestor -> refused with 0 advisory.
+				resQuiet, err := entry.rt.Execute(ctx, Invocation{
+					ExecutionID: "anc-quiet-" + entry.name,
+					Mode:        ModeCode,
+					Code: `
+import os
+from pathlib import Path
+p = Path("/work/team/app/hello.txt").resolve()
+assert str(p) == "/work/team/app/hello.txt", str(p)
+for anc in ("/work", "/work/team"):
+    try:
+        os.stat(anc)
+        raise AssertionError("ancestor stat unexpectedly succeeded: " + anc)
+    except PermissionError:
+        pass
+`,
+					CWD:    "/work/team/app",
+					Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+				})
+				testutil.FailErr(t, "execute ancestor quiet check", err)
+				if resQuiet.ExitCode != 0 {
+					t.Fatalf("ancestor quiet exit=%d stderr=%q", resQuiet.ExitCode, resQuiet.GuestStderr)
+				}
+				if !resQuiet.OutsidePaths.Empty() {
+					t.Fatalf("Path.resolve + ancestor stat must record zero outside paths, got %+v", resQuiet.OutsidePaths)
+				}
+
+				// 2. Open on ancestor + stat on outside sibling + stat on root / -> all refused and recorded.
+				resRec, err := entry.rt.Execute(ctx, Invocation{
+					ExecutionID: "anc-rec-" + entry.name,
+					Mode:        ModeCode,
+					Code: `
+import os
+for fn in (
+    lambda: os.listdir("/work/team"),
+    lambda: os.stat("/work/team/sibling"),
+    lambda: os.stat("/work2"),
+):
+    try:
+        fn()
+    except OSError:
+        pass
+`,
+					CWD:    "/work/team/app",
+					Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
+				})
+				testutil.FailErr(t, "execute ancestor open and sibling stat", err)
+				if resRec.ExitCode != 0 {
+					t.Fatalf("ancestor record exit=%d stderr=%q", resRec.ExitCode, resRec.GuestStderr)
+				}
+				if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 3 {
+					t.Fatalf("expected 3 recorded samples for ancestor open + sibling + lookalike, got %+v", resRec.OutsidePaths)
+				}
+				want := []string{"/work/team", "/work/team/sibling", "/work2"}
+				for i, w := range want {
+					if resRec.OutsidePaths.Samples[i].Path != w {
+						t.Fatalf("sample[%d] = %q, want %q (all=%+v)", i, resRec.OutsidePaths.Samples[i].Path, w, resRec.OutsidePaths.Samples)
+					}
+				}
+			})
 		})
+	}
+}
+
+func TestRefusingRootFSMountAncestorStatException(t *testing.T) {
+	t.Parallel()
+	gate := NewViewGate()
+	gate.Activate()
+	rec := NewOutsidePathRecorder(gate)
+	root := newRefusingRootFS(rec, "/work/team/app", "/usr/local/lib")
+
+	// Strict non-root ancestors: Stat/Lstat still return EACCES and record nothing.
+	for _, anc := range []string{"work", "work/team", "usr", "usr/local"} {
+		if _, errno := root.Stat(anc); errno != experimentalsys.EACCES {
+			t.Fatalf("Stat(%q) errno = %v, want EACCES", anc, errno)
+		}
+		if _, errno := root.Lstat(anc); errno != experimentalsys.EACCES {
+			t.Fatalf("Lstat(%q) errno = %v, want EACCES", anc, errno)
+		}
+	}
+	if !rec.Summary().Empty() {
+		t.Fatalf("strict ancestor Stat/Lstat must not record, got %+v", rec.Summary())
+	}
+
+	// Never suppress: root "/", traversal "..", prefix lookalike, descendant, OpenFile, Readlink, Mkdir.
+	if _, errno := root.Stat("/"); errno != experimentalsys.EACCES {
+		t.Fatalf("Stat(/) errno = %v, want EACCES", errno)
+	}
+	if _, errno := root.Stat("work/team/../team"); errno != experimentalsys.EACCES {
+		t.Fatalf("Stat(traversal) errno = %v, want EACCES", errno)
+	}
+	if _, errno := root.Stat("work2"); errno != experimentalsys.EACCES {
+		t.Fatalf("Stat(lookalike) errno = %v, want EACCES", errno)
+	}
+	if _, errno := root.Stat("work/team/other"); errno != experimentalsys.EACCES {
+		t.Fatalf("Stat(descendant) errno = %v, want EACCES", errno)
+	}
+	if _, errno := root.OpenFile("work/team", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
+		t.Fatalf("OpenFile(ancestor) errno = %v, want EACCES", errno)
+	}
+	if _, errno := root.Readlink("work/team"); errno != experimentalsys.EACCES {
+		t.Fatalf("Readlink(ancestor) errno = %v, want EACCES", errno)
+	}
+	if errno := root.Mkdir("work/team", 0o755); errno != experimentalsys.EACCES {
+		t.Fatalf("Mkdir(ancestor) errno = %v, want EACCES", errno)
+	}
+
+	got := rec.Summary()
+	if got == nil || got.Attempts != 7 {
+		t.Fatalf("expected 7 recorded denials for non-exempt ops, got %+v", got)
 	}
 }

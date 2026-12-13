@@ -216,14 +216,59 @@ func normalizeOutsideGuestPath(raw string) string {
 // refusingRootFS is mounted at "/" only when the invocation has no slash
 // document attachment. Before view activation it supplies minimal preopen
 // directory metadata without enumeration and records nothing. After activation
-// every filesystem operation is refused with EACCES and recorded once.
+// every filesystem operation is refused with EACCES and recorded once, except
+// Stat/Lstat on exact non-root strict ancestor components of active guest
+// mounts (still refused with EACCES, without recording).
 type refusingRootFS struct {
 	experimentalsys.UnimplementedFS
-	recorder *OutsidePathRecorder
+	recorder        *OutsidePathRecorder
+	strictAncestors map[string]struct{}
 }
 
-func newRefusingRootFS(recorder *OutsidePathRecorder) *refusingRootFS {
-	return &refusingRootFS{recorder: recorder}
+func newRefusingRootFS(recorder *OutsidePathRecorder, activeGuestMounts ...string) *refusingRootFS {
+	f := &refusingRootFS{recorder: recorder}
+	f.setActiveMounts(activeGuestMounts)
+	return f
+}
+
+func (f *refusingRootFS) setActiveMounts(guestMounts []string) {
+	if f == nil || len(guestMounts) == 0 {
+		return
+	}
+	anc := make(map[string]struct{})
+	for _, m := range guestMounts {
+		trimmed := strings.TrimSpace(m)
+		if !strings.HasPrefix(trimmed, "/") {
+			continue
+		}
+		cleanMount := path.Clean(trimmed)
+		for p := path.Dir(cleanMount); p != "/" && p != "." && p != ""; p = path.Dir(p) {
+			anc[p] = struct{}{}
+		}
+	}
+	if len(anc) > 0 {
+		f.strictAncestors = anc
+	}
+}
+
+func (f *refusingRootFS) isStrictMountAncestorStat(raw string) bool {
+	if f == nil || len(f.strictAncestors) == 0 {
+		return false
+	}
+	if raw == "" || raw == "." || raw == "/" {
+		return false
+	}
+	for _, seg := range strings.Split(raw, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	cleaned := path.Clean("/" + strings.TrimPrefix(raw, "/"))
+	if cleaned == "/" {
+		return false
+	}
+	_, ok := f.strictAncestors[cleaned]
+	return ok
 }
 
 func (f *refusingRootFS) active() bool {
@@ -259,7 +304,9 @@ func (f *refusingRootFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		}
 		return sys.Stat_t{}, experimentalsys.ENOENT
 	}
-	f.record(p)
+	if !f.isStrictMountAncestorStat(p) {
+		f.record(p)
+	}
 	return sys.Stat_t{}, experimentalsys.EACCES
 }
 
@@ -270,7 +317,9 @@ func (f *refusingRootFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 		}
 		return sys.Stat_t{}, experimentalsys.ENOENT
 	}
-	f.record(p)
+	if !f.isStrictMountAncestorStat(p) {
+		f.record(p)
+	}
 	return sys.Stat_t{}, experimentalsys.EACCES
 }
 

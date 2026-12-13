@@ -615,8 +615,10 @@ func (r *NativeEngineRuntime) buildPreopens(
 		return nil, err
 	}
 	var out []nativePreopen
+	var refusingRoot *refusingRootFS
 	if !hasSlashMount(docMounts, inv.ExtraSysMounts) {
-		out = append(out, nativePreopen{guestPath: "/", fs: newRefusingRootFS(outsideRecorder)})
+		refusingRoot = newRefusingRootFS(outsideRecorder)
+		out = append(out, nativePreopen{guestPath: "/", fs: refusingRoot})
 	}
 	out = append(out, nativePreopen{guestPath: "/dev", fs: NullDeviceFS{}})
 	if r.imageDir != "" && r.manifest != nil {
@@ -658,6 +660,15 @@ func (r *NativeEngineRuntime) buildPreopens(
 				out = append(out, nativePreopen{guestPath: guestMount, fs: fsMount})
 			}
 		}
+	}
+	if refusingRoot != nil {
+		activeMounts := make([]string, 0, len(out))
+		for _, preopen := range out {
+			if preopen.guestPath != "/" {
+				activeMounts = append(activeMounts, preopen.guestPath)
+			}
+		}
+		refusingRoot.setActiveMounts(activeMounts)
 	}
 	return out, nil
 }

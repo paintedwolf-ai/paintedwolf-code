@@ -88,11 +88,17 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
 
 	got := callOut.Facts.PythonOutsidePaths
 	if got.Empty() || got.Summary.Attempts < 4 || len(got.Summary.Samples) != 3 {
-		var summary any
-		if !got.Empty() {
-			summary = *got.Summary
+		var (
+			summary    any
+			folderVars []string
+		)
+		if got != nil {
+			folderVars = got.FolderVars
+			if got.Summary != nil {
+				summary = *got.Summary
+			}
 		}
-		t.Fatalf("real command outside paths = %+v (folderVars=%v), want attempts>=4 and 3 ordered samples", summary, got.FolderVars)
+		t.Fatalf("real command outside paths = %+v (folderVars=%v), want attempts>=4 and 3 ordered samples", summary, folderVars)
 	}
 	wantSamples := []string{"/opt/stage1_only.txt", "/etc/hosts", "/opt/stage2_only.txt"}
 	for i, want := range wantSamples {
