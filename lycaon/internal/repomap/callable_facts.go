@@ -257,24 +257,28 @@ func resolveCallableBoundary(
 		prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, declNode, "attribute_item")...)
 	}
 
-	// Dart: function_signature / getter_signature / constructor_signature is
-	// paired with its immediately following sibling function_body (bounded
-	// strictly to preceding annotations + signature + that function_body).
+	// Dart: function_signature / getter_signature / constructor_signature (or
+	// its wrapping method_signature inside a class_body) is paired with its
+	// immediately following sibling function_body.
 	if langName == "dart" {
 		nt := node.Type(lang)
 		if nt == "function_signature" || nt == "getter_signature" || nt == "constructor_signature" {
-			body := nextNamedSiblingOfKind(lang, node, "function_body")
+			sigNode := node
+			if p := node.Parent(); p != nil && p.Type(lang) == "method_signature" {
+				sigNode = p
+			}
+			body := nextNamedSiblingOfKind(lang, sigNode, "function_body")
 			if body == nil || body.HasError() {
 				return callableBoundary{}, false
 			}
-			prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, node, "annotation", "metadata")...)
+			prefixNodes = append(prefixNodes, collectPrecedingSiblingsOfKinds(lang, sigNode, "annotation", "metadata")...)
 			return callableBoundary{
-				headerRoot:  node,
+				headerRoot:  sigNode,
 				prefixNodes: prefixNodes,
 				bodyRoot:    body,
 				bodyStart:   int(body.StartByte()),
 				bodyEnd:     int(body.EndByte()),
-				scopeNode:   node,
+				scopeNode:   sigNode,
 			}, true
 		}
 	}
