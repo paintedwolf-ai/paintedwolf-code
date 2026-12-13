@@ -8,13 +8,14 @@ import (
 	"math"
 	"strconv"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/pythonadmission"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -222,7 +223,10 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 		return "", &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_REQUIRED", Data: map[string]any{}}
 	}
 	if t.StopPythonPreview != nil {
-		if err := t.StopPythonPreview(ctx, tctx.Identity.SessionID, handle); err == nil {
+		stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := t.StopPythonPreview(stopCtx, tctx.Identity.SessionID, handle)
+		cancel()
+		if err == nil {
 			encoded, encErr := literaljson.Marshal(toolkit.ProcessStopResult{
 				Handle: handle, StopRequested: true, Running: false,
 				TerminationReason: string(bgprocess.TerminationStoppedByAgent),
@@ -231,6 +235,9 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 				return "", fmt.Errorf("command_stop encode: %w", encErr)
 			}
 			return string(encoded), nil
+		}
+		if !errors.Is(err, pythonadmission.ErrPreviewJobNotFound) {
+			return "", err
 		}
 	}
 	if t.Registry == nil {

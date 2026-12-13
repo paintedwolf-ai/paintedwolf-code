@@ -470,16 +470,20 @@ func (s *Service) StopPreviewJobForSession(ctx context.Context, sessionID, jobID
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
 	if s == nil {
-		return errors.New("portable python service is not initialized")
+		return fmt.Errorf("%w: portable python service is not initialized", pythonadmission.ErrPreviewJobNotFound)
 	}
 	if sessionID == "" || jobID == "" {
-		return fmt.Errorf("preview job %q not found", jobID)
+		return fmt.Errorf("%w: %q", pythonadmission.ErrPreviewJobNotFound, jobID)
 	}
 	s.previewMu.Lock()
 	pl, ok := s.activePreviews[jobID]
 	if !ok || pl == nil || pl.Record().SessionID != sessionID {
 		s.previewMu.Unlock()
-		return fmt.Errorf("preview job %q not found", jobID)
+		return fmt.Errorf("%w: %q", pythonadmission.ErrPreviewJobNotFound, jobID)
+	}
+	if err := ctx.Err(); err != nil {
+		s.previewMu.Unlock()
+		return err
 	}
 	delete(s.activePreviews, jobID)
 	s.previewMu.Unlock()

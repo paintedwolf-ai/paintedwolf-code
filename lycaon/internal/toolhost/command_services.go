@@ -109,7 +109,7 @@ func (r *CommandServices) StopPythonPreviewJob(ctx context.Context, jobID string
 func (r *CommandServices) StopPythonPreviewJobForSession(ctx context.Context, sessionID, jobID string) error {
 	svc := r.PortablePython()
 	if svc == nil {
-		return fmt.Errorf("portable python service is not configured")
+		return fmt.Errorf("%w: portable python service is not configured", pythonadmission.ErrPreviewJobNotFound)
 	}
 	return svc.StopPreviewJobForSession(ctx, sessionID, jobID)
 }
@@ -285,7 +285,15 @@ func (r *CommandServices) SetVerifyDeclaredRecipe(resolve command.DeclaredVerify
 }
 
 func (r *CommandServices) backgroundCommandLine(sessionID, handle string) string {
-	if r == nil || r.bgRegistry == nil {
+	if r == nil {
+		return ""
+	}
+	for _, rec := range r.ActivePythonPreviewJobsForSession(sessionID) {
+		if rec.Active && rec.JobID == handle {
+			return fmt.Sprintf("python3 -m http.server --bind 127.0.0.1 %d (%s)", rec.Port, rec.Directory)
+		}
+	}
+	if r.bgRegistry == nil {
 		return ""
 	}
 	command, err := r.bgRegistry.CommandLine(sessionID, handle)

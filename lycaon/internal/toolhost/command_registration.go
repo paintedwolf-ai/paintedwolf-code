@@ -683,7 +683,7 @@ func registerCommandToolsWithPython(
 		StopPythonPreview: func(ctx context.Context, sessionID, handle string) error {
 			svc, _, _, _ := pyHandler.snapshot()
 			if svc == nil {
-				return fmt.Errorf("portable python service is not configured")
+				return fmt.Errorf("%w: portable python service is not configured", pythonadmission.ErrPreviewJobNotFound)
 			}
 			return svc.StopPreviewJobForSession(ctx, sessionID, handle)
 		},
