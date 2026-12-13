@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
