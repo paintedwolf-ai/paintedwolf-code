@@ -63,16 +63,17 @@ export function createActivityDestination(
     if (!request || !backend) return;
     const { serial, createNew, watchId, sessionId, prefillFromWatch: source } = request;
     const project = projectWatchesFor(projectId);
-    if (!project.hydrated || project.loading || project.error) return;
-    if (createNew) return { serial, destination: { kind: "create" } };
     if (sessionId && !source && !watchId) {
       const bg = projectBackgroundFor(projectId);
       const present = project.activeRunBySession.has(sessionId) ||
         project.liveAgentWatches.some(w => w.session_id === sessionId) ||
         bg.runningGroups.some(group => group.sessionId === sessionId);
-      if (!present && (!bg.hydrated || bg.loading || bg.error)) return;
+      if (!present && (!bg.hydrated || bg.loading || bg.error ||
+        !project.hydrated || project.loading || project.error)) return;
       return { serial, destination: present ? { kind: "session", sessionId } : { kind: "unavailable" } };
     }
+    if (!project.hydrated || project.loading || project.error) return;
+    if (createNew) return { serial, destination: { kind: "create" } };
     const unavailable = { serial, destination: { kind: "unavailable" } } as const;
     const view = session();
     if (source && (!view.hydrated || view.loading || view.error)) return;
@@ -94,7 +95,9 @@ export function createActivityDestination(
     return result && "id" in result ? result : undefined;
   }, { equals: (a, b) => a?.serial === b?.serial && a?.client === b?.client && a?.id === b?.id });
   createEffect(resolution, result => {
-    if (result && "destination" in result) finish(result);
+    if (!result || !("destination" in result)) return;
+    if (result.destination.kind === "session") arrive(result.destination);
+    else finish(result);
   });
   createEffect(() => ({ request: lookup(), retry: retry() }), ({ request }) => {
     setFailed(undefined);
@@ -124,6 +127,12 @@ export function createActivityDestination(
   });
   return {
     pending: () => Boolean(intent()),
+    sessionRequest: createMemo(() => {
+      const result = resolution();
+      return result && "destination" in result && result.destination.kind === "session"
+        ? { serial: result.serial, sessionId: result.destination.sessionId } : undefined;
+    }, { equals: (a, b) => a?.serial === b?.serial }),
+    revealed: clearActivityFocusRequest,
     failed: () => Boolean(failed() || (proposal() && session().error)),
     retry() {
       if (failed()) setRetry(value => value + 1);

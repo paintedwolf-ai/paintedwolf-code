@@ -298,12 +298,18 @@ export function sessionWatchesFor(sessionId: string): SessionWatchesView {
   return publishedSessions().get(id) ?? EMPTY_SESSION_VIEW(id);
 }
 
-function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResponse) {
+function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResponse, changed: ReadonlySet<string>) {
   const standing = new Map<string, StandingWatch>();
-  s.agent.clear();
+  const agent = new Map<string, AgentWatch>();
+  for (const id of changed) {
+    const sw = s.standing.get(id);
+    if (sw) standing.set(id, sw);
+    const live = s.agent.get(id);
+    if (live) agent.set(id, live);
+  }
   for (const item of snap.watches) {
     const id = item.watch_id;
-    if (s.deleted.has(id)) continue;
+    if (s.deleted.has(id) || changed.has(id)) continue;
     const previous = s.standing.get(id);
     if (item.standing_watch && item.owner_kind === "person") {
       const incoming = item.standing_watch;
@@ -314,12 +320,14 @@ function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResp
     } else if (item.agent_watch) {
       const watch = upsertSessionWatchInternal(item.agent_watch);
       if (!watch || watch.state !== "live") continue;
-      s.agent.set(id, watch);
+      agent.set(id, watch);
       s.revisions.set(id, watch.revision);
     }
   }
   s.standing = standing;
-  s.hasUnpriced = snap.has_unpriced_standing_watch;
+  s.agent = agent;
+  s.hasUnpriced = changed.size ? [...standing.values()].some(w => w.state === "enabled" && w.allow_unpriced)
+    : snap.has_unpriced_standing_watch;
 }
 
 function reconcileAgent(s: SessionState, watch: AgentWatch, receipt?: AgentWatchReceipt) {
@@ -345,9 +353,13 @@ function upsertSessionWatchInternal(watch: AgentWatch, receipt?: AgentWatchRecei
   return accepted;
 }
 
-function applySessionWatchesSnapshot(s: SessionState, snap: AgentWatchListResponse) {
+function applySessionWatchesSnapshot(s: SessionState, snap: AgentWatchListResponse, changed: ReadonlySet<string>) {
   const watches = new Map<string, AgentWatch>();
+  for (const watch of s.watches.values()) {
+    if (changed.has(watch.watch_id)) watches.set(watch.handle, watch);
+  }
   for (const watch of snap.watches) {
+    if (changed.has(watch.watch_id)) continue;
     const accepted = reconcileAgent(s, watch);
     if (accepted) watches.set(watch.handle, accepted);
   }
@@ -360,7 +372,7 @@ export function upsertStandingWatchInStore(sw: StandingWatch): void {
   const s = getProjectState(pid);
   const prevRev = s.revisions.get(sw.watch_id) ?? 0;
   if (s.deleted.has(sw.watch_id) || sw.revision < prevRev) return;
-  invalidateWatchRead(s);
+  invalidateWatchRead(s, sw.watch_id);
   s.revisions.set(sw.watch_id, sw.revision);
   s.standing.set(sw.watch_id, reconcileRuns(s.standing.get(sw.watch_id), sw, false));
   s.hasUnpriced = [...s.standing.values()].some(
@@ -377,7 +389,7 @@ export function removeStandingWatchFromStore(
   if (!pid) return;
   const s = projectStates.get(pid);
   if (!s) return;
-  invalidateWatchRead(s);
+  invalidateWatchRead(s, watchId);
   s.deleted.add(watchId);
   s.standing.delete(watchId);
   s.hasUnpriced = [...s.standing.values()].some(
@@ -392,12 +404,12 @@ export function upsertAgentWatchInStore(
 ): void {
   const accepted = upsertSessionWatchInternal(watch, receipt);
   if (!accepted || accepted !== watch) return;
-  invalidateWatchRead(getSessionState(watch.session_id));
+  invalidateWatchRead(getSessionState(watch.session_id), watch.watch_id);
   const pid = watch.project_id.trim();
   if (pid && projectStates.has(pid)) {
     const ps = getProjectState(pid);
     if ((ps.revisions.get(watch.watch_id) ?? 0) > watch.revision) return;
-    invalidateWatchRead(ps);
+    invalidateWatchRead(ps, watch.watch_id);
     ps.revisions.set(watch.watch_id, watch.revision);
     if (watch.state === "live") ps.agent.set(watch.watch_id, watch);
     else ps.agent.delete(watch.watch_id);
@@ -414,7 +426,7 @@ export async function refreshProjectWatches(
   const s = getProjectState(pid);
   return readWatchSnapshot(s, () => projectStates.get(pid) === s,
     () => client.listProjectWatches(pid, { owner: "all" }),
-    snapshot => applyProjectWatchesSnapshot(s, snapshot), () => publishProjectWatches(pid));
+    (snapshot, changed) => applyProjectWatchesSnapshot(s, snapshot, changed), () => publishProjectWatches(pid));
 }
 
 export function ensureProjectWatchesHydrated(
@@ -437,7 +449,7 @@ export async function refreshSessionWatches(
   const s = getSessionState(sid);
   return readWatchSnapshot(s, () => sessionStates.get(sid) === s,
     () => client.listWatches(sid),
-    snapshot => applySessionWatchesSnapshot(s, snapshot), () => publishSessionWatches(sid));
+    (snapshot, changed) => applySessionWatchesSnapshot(s, snapshot, changed), () => publishSessionWatches(sid));
 }
 
 export function ensureSessionWatchesHydrated(
@@ -474,9 +486,9 @@ export function applyWatchUpdatedEvent(
     applyProjectedWatch(ev.watch);
     return;
   }
-  if (project?.request) invalidateWatchRead(project);
+  if (project?.request) invalidateWatchRead(project, ev.watch_id);
   else if (client && project) void refreshProjectWatches(client, pid);
-  if (session && session.request) invalidateWatchRead(session);
+  if (session && session.request) invalidateWatchRead(session, ev.watch_id);
   else if (client && session && ev.session_id) void refreshSessionWatches(client, ev.session_id);
 }
 
@@ -492,7 +504,7 @@ export function applyWatchRunUpdatedEvent(
     s.standing.set(ev.watch_id, applyRun(sw, ev.run));
     publishProjectWatches(pid);
   }
-  if (s.request) invalidateWatchRead(s);
+  if (s.request) invalidateWatchRead(s, ev.watch_id);
   else if (client) void refreshProjectWatches(client, pid);
 }
 

@@ -3,7 +3,7 @@ import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
 const rows = (viewport: HTMLElement) =>
   Array.from(viewport.querySelectorAll<HTMLElement>("[data-activity-row]"));
 
-function reveal(viewport: HTMLElement, element: HTMLElement) {
+export function revealActivityControl(viewport: HTMLElement, element: HTMLElement) {
   const box = viewport.getBoundingClientRect();
   const item = element.getBoundingClientRect();
   if (item.top < box.top || item.bottom > box.bottom) {
@@ -45,7 +45,7 @@ export function captureActivityPosition(viewport: HTMLElement, invoker: HTMLElem
       if (!row) continue;
       for (const button of row.querySelectorAll<HTMLElement>("button:enabled")) {
         if (focusWithoutScroll(button)) {
-          reveal(next, button);
+          revealActivityControl(next, button);
           return;
         }
       }
@@ -56,5 +56,5 @@ export function captureActivityPosition(viewport: HTMLElement, invoker: HTMLElem
 
 export function revealActivityRow(viewport: HTMLElement, key: string) {
   const row = rows(viewport).find(element => element.dataset.activityRow === key);
-  if (row) reveal(viewport, row.querySelector<HTMLElement>("button:enabled") ?? row);
+  if (row) revealActivityControl(viewport, row.querySelector<HTMLElement>("button:enabled") ?? row);
 }

@@ -9,17 +9,27 @@ function prefer(previous: WatchRun | undefined, incoming: WatchRun) {
     ? previous : incoming;
 }
 
-// Mutation replies and watch events carry configuration, not a complete run window.
+// Mutation replies and events can carry only one run, or configuration alone.
+// Only an authoritative list replaces the whole run window.
 export function reconcileRuns(previous: StandingWatch | undefined, incoming: StandingWatch, full: boolean): StandingWatch {
-  if (!previous) return incoming;
-  const known = new Map(previous.recent_runs?.map(run => [run.run_id, run]));
+  const known = new Map(previous?.recent_runs?.map(run => [run.run_id, run]));
   const runs = full ? new Map<string, WatchRun>() : new Map(known);
-  for (const run of incoming.recent_runs ?? []) runs.set(run.run_id, prefer(known.get(run.run_id), run));
-  const active = incoming.active_run ?? (!full ? previous.active_run : undefined);
-  const active_run = active && !isEndedRunStatus(runs.get(active.run_id)?.status ?? active.status)
-    ? active : undefined;
-  if (active_run) runs.delete(active_run.run_id);
-  return { ...incoming, active_run, recent_runs: [...runs.values()] };
+  for (const run of incoming.recent_runs ?? []) {
+    runs.set(run.run_id, prefer(known.get(run.run_id), run));
+  }
+  let active = incoming.active_run;
+  if (active) {
+    const accepted = prefer(known.get(active.run_id), active);
+    if (accepted !== active) {
+      runs.set(accepted.run_id, accepted);
+      active = undefined;
+    }
+  }
+  if (!active && !full && previous?.active_run && !runs.has(previous.active_run.run_id)) {
+    active = previous.active_run;
+  }
+  if (active) runs.delete(active.run_id);
+  return { ...incoming, active_run: active, recent_runs: [...runs.values()] };
 }
 
 export function applyRun(watch: StandingWatch, run: WatchRun) {

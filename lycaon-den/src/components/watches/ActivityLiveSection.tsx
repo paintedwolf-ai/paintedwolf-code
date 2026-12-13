@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   AgentWatch,
@@ -27,6 +27,8 @@ type Props = {
   >;
   standingById: ReadonlyMap<string, StandingWatch>;
   queuedRuns: readonly WatchRun[];
+  sessionRequest?: { serial: number; sessionId: string };
+  onRevealSession?: (serial: number, group: HTMLElement) => void;
   highlightedSessionId: string | null;
   isDisconnected: boolean;
   isStopping: (processId: string) => boolean;
@@ -276,6 +278,10 @@ export function ActivityLiveSection(props: Props) {
           >
             <For each={sessionIds()}>
               {(sessionId) => {
+                let section!: HTMLElement;
+                createEffect(() => props.sessionRequest, request => {
+                  if (request?.sessionId === sessionId) props.onRevealSession?.(request.serial, section);
+                });
                 const group = () => groupForSession(sessionId);
                 const activeRun = () => props.activeRunBySession.get(sessionId);
                 const processIds = createMemo(
@@ -305,6 +311,7 @@ export function ActivityLiveSection(props: Props) {
                       "border-den-line":
                         props.highlightedSessionId !== sessionId,
                     }]}
+                    ref={section} tabIndex={-1}
                     data-activity-row={`session:${sessionId}`}
                     data-testid={`project-running-group-${sessionId}`}
                     aria-label={titleText()}

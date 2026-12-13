@@ -15,6 +15,7 @@ import type {
   StandingWatch,
 } from "../../api/types.ts";
 import {
+  activityFocusRequest,
   openRunningStage,
   registerOpenRunningStageSink,
   resetOpenRunningForTests,
@@ -579,6 +580,30 @@ describe("ProjectRunningView", () => {
       expect(screen.getByTestId("project-running-reconnecting")).toBeTruthy();
       expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop bun run dev" }).disabled).toBe(true);
     }
+  });
+
+  it.each(["commands", "watches"])("consumes a session link only after its group mounts when %s settle first", async first => {
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    const background = deferred<{ revision: number; processes: ProjectBackgroundProcess[] }>();
+    const watches = deferred<typeof emptyList>();
+    const client = stubClient({
+      listProjectWatches: () => watches.promise, listProjectBackgroundProcesses: () => background.promise,
+    });
+    openRunningStage({ projectId: "proj_1", sessionId: "sess_1" });
+    render(() => <ProjectRunningView projectId="proj_1" appStore={appStore} client={client} onOpenSession={vi.fn()} />);
+    if (first === "watches") {
+      watches.resolve(emptyList);
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>("activity-new-standing-watch").disabled).toBe(false));
+      expect(activityFocusRequest()?.sessionId).toBe("sess_1");
+    }
+    background.resolve({ revision: 1, processes: [makeProcess()] });
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("project-running-group-sess_1")));
+    expect(activityFocusRequest()).toBeNull();
+    if (first === "commands") watches.resolve(emptyList);
+    openRunningStage({ projectId: "proj_1", sessionId: "gone" });
+    await screen.findByText("This activity is unavailable.");
+    expect(activityFocusRequest()).toBeNull();
   });
 
   it("waits for session hydration, retries a missing basis and opens completed history without an editor", async () => {

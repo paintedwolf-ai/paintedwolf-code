@@ -37,7 +37,7 @@ import { Scrollport } from "../primitives/Scrollport.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { navigateFromActivity } from "../../platform/navigation/activity-navigation.ts";
 import { createActivityDestination } from "./activity-destination.ts";
-import { captureActivityPosition, revealActivityRow } from "./activity-viewport.ts";
+import { captureActivityPosition, revealActivityControl, revealActivityRow } from "./activity-viewport.ts";
 import { ActivityEmpty, ActivityFeedStatus, settled } from "./ActivityFeedStatus.tsx";
 
 type Props = {
@@ -105,6 +105,10 @@ function ActivityStage(props: Props) {
   const cancel = () => {
     returning = "restore";
     setEditor(undefined);
+    if (completed()) {
+      returning = undefined;
+      queueMicrotask(() => { if (viewport.isConnected) restore?.(viewport, title); });
+    }
     setCompleted(undefined);
   };
   const edit = (seed: StandingWatchEditorSeed, basis?: StandingWatch) => {
@@ -137,7 +141,6 @@ function ActivityStage(props: Props) {
         return;
       case "session":
         setHighlighted(result.sessionId);
-        reveal("session:" + result.sessionId);
         break;
     }
     setCompleted(undefined);
@@ -237,6 +240,11 @@ function ActivityStage(props: Props) {
                 standingById={watches().standingById}
                 queuedRuns={watches().queuedRuns}
                 highlightedSessionId={highlighted()}
+                sessionRequest={destination.sessionRequest()}
+                onRevealSession={(serial, group) => {
+                  revealActivityControl(viewport, group);
+                  destination.revealed(serial);
+                }}
                 isDisconnected={!client()}
                 isStopping={id => background().stoppingIds.has(id)}
                 stopError={id => background().stopErrors.get(id) ?? null}

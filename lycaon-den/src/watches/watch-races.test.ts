@@ -110,3 +110,45 @@ it("orders explicit reads independently from write invalidation and recovers fro
   expect(view().standingById.get(watch.watch_id)?.name).toBe("Recovered");
   expect(view()).toMatchObject({ loading: false, error: null });
 });
+
+it("distinguishes requeue of the active run from a separate queued run and retains terminal evidence", () => {
+  upsertStandingWatchInStore(watch);
+  const publish = (run_id: string, status: WatchRun["status"]) => {
+    const run: WatchRun = {
+      run_id, status, watch_id: watch.watch_id, watch_name: watch.name, project_id: "project",
+      scheduled_at: now, created_at: now, missed_count: 0, session_id: "chat",
+      spend_limit_nano_usd: 2e9, allow_unpriced: false,
+      ...(status === "completed" ? { ended_at: now } : {}),
+    };
+    applyWatchRunUpdatedEvent({ ...run, revision: 42, run });
+  };
+  const view = () => projectWatchesFor("project");
+  publish("active", "running");
+  publish("other", "queued");
+  expect(view().activeRunBySession.get("chat")?.run.run_id).toBe("active");
+  publish("active", "queued");
+  expect(view().activeRunBySession.size).toBe(0);
+  expect(view().queuedRuns.map(run => run.run_id)).toEqual(["other", "active"]);
+  publish("active", "running");
+  publish("active", "completed");
+  publish("active", "running");
+  expect(view().activeRunBySession.size).toBe(0);
+  expect(view().recentlyEndedRuns.map(run => run.run_id)).toEqual(["active"]);
+  expect(view().queuedRuns.map(run => run.run_id)).toEqual(["other"]);
+  expect(view().standingById.get(watch.watch_id)?.revision).toBe(watch.revision);
+});
+
+it("hydrates unaffected watches during continuous events without an unbounded read loop", async () => {
+  const other = { ...watch, watch_id: "other" };
+  const listProjectWatches = vi.fn(async () => {
+    upsertStandingWatchInStore({ ...watch, revision: ++revision });
+    return list(other, watch);
+  });
+  let revision = 1;
+  await refreshProjectWatches(stubClient({ listProjectWatches }), "project");
+  const result = projectWatchesFor("project");
+  expect(listProjectWatches).toHaveBeenCalledTimes(2);
+  expect(result).toMatchObject({ hydrated: true, loading: false });
+  expect(result.standingById.get("other")?.revision).toBe(1);
+  expect(result.standingById.get(watch.watch_id)?.revision).toBe(3);
+});
