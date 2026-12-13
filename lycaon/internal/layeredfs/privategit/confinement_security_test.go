@@ -396,3 +396,59 @@ func TestAuthorizedObjectRootRejectsDirectorySubstitutionBetweenDiscoveryAndImpo
 		t.Fatalf("importRepositoryObjectsAuthorized after directory substitution err = %v, want ErrUnauthorizedGitTarget", err)
 	}
 }
+
+func TestAbsentObjectDirAtDiscoveryNotImportedAndNilIdentityRefused(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("missing primary objects dir is omitted and not imported if created later", func(t *testing.T) {
+		commonDir := t.TempDir()
+		dirs, err := collectAuthorizedObjectDirs(commonDir, commonDir, []string{commonDir}, nil)
+		testutil.FailErr(t, "collectAuthorizedObjectDirs missing primary", err)
+		if len(dirs) != 0 {
+			t.Fatalf("expected 0 authorized dirs when objects absent, got %+v", dirs)
+		}
+		lateObj := filepath.Join(commonDir, "objects", "ab")
+		testutil.FailErr(t, "create late objects", os.MkdirAll(lateObj, 0o755))
+		testutil.FailErr(t, "write late loose object", os.WriteFile(filepath.Join(lateObj, strings.Repeat("c", 38)), []byte("late"), 0o644))
+
+		store, err := NewRetainedObjectStore(t.TempDir())
+		testutil.FailErr(t, "new store", err)
+		metrics, _, err := importRepositoryObjectsAuthorized(ctx, store, dirs, nil)
+		testutil.FailErr(t, "import empty authorized list", err)
+		if metrics.ObjectsImported != 0 {
+			t.Fatalf("expected 0 imported objects, got %d", metrics.ObjectsImported)
+		}
+	})
+
+	t.Run("missing alternate dir is omitted and not imported if created later", func(t *testing.T) {
+		base := canonicalCleanPath(t.TempDir())
+		commonDir := filepath.Join(base, "repo", ".git")
+		missingAlt := filepath.Join(base, "late-alt")
+		testutil.FailErr(t, "mkdir objects/info", os.MkdirAll(filepath.Join(commonDir, "objects", "info"), 0o755))
+		testutil.FailErr(t, "write alternates", os.WriteFile(filepath.Join(commonDir, "objects", "info", "alternates"), []byte(missingAlt+"\n"), 0o644))
+
+		dirs, err := collectAuthorizedObjectDirs(commonDir, commonDir, []string{base}, nil)
+		testutil.FailErr(t, "collectAuthorizedObjectDirs missing alternate", err)
+		if len(dirs) != 1 || dirs[0].path != filepath.Join(commonDir, "objects") {
+			t.Fatalf("expected only primary objects dir, got %+v", dirs)
+		}
+		lateShard := filepath.Join(missingAlt, "de")
+		testutil.FailErr(t, "create late alternate", os.MkdirAll(lateShard, 0o755))
+		testutil.FailErr(t, "write late alt object", os.WriteFile(filepath.Join(lateShard, strings.Repeat("f", 38)), []byte("late-alt"), 0o644))
+
+		store, err := NewRetainedObjectStore(t.TempDir())
+		testutil.FailErr(t, "new store", err)
+		metrics, _, err := importRepositoryObjectsAuthorized(ctx, store, dirs, nil)
+		testutil.FailErr(t, "import authorized dirs", err)
+		if metrics.ObjectsImported != 0 {
+			t.Fatalf("expected 0 imported objects from late alternate, got %d", metrics.ObjectsImported)
+		}
+	})
+
+	t.Run("openAuthorizedObjectRoot refuses nil identity", func(t *testing.T) {
+		existing := t.TempDir()
+		if _, err := openAuthorizedObjectRoot(authorizedObjectDir{path: existing, info: nil}); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("openAuthorizedObjectRoot nil info err = %v, want ErrUnauthorizedGitTarget", err)
+		}
+	})
+}

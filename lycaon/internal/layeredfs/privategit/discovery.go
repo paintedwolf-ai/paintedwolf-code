@@ -307,13 +307,16 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 	}
 	defer func() { _ = commonRoot.Close() }()
 
-	primaryInfo, _, oErr := statVerifiedSubdirInRoot(commonRoot, "objects")
+	primaryInfo, primaryExists, oErr := statVerifiedSubdirInRoot(commonRoot, "objects")
 	if oErr != nil {
 		return nil, oErr
 	}
 
 	primaryObj := filepath.Join(commonDir, "objects")
-	dirs := []authorizedObjectDir{{path: primaryObj, info: primaryInfo}}
+	var dirs []authorizedObjectDir
+	if primaryExists && primaryInfo != nil {
+		dirs = append(dirs, authorizedObjectDir{path: primaryObj, info: primaryInfo})
+	}
 	if gitDir != commonDir {
 		gitRoot, gErr := os.OpenRoot(gitDir)
 		if gErr != nil {
@@ -324,9 +327,12 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 		if wErr != nil {
 			return nil, wErr
 		}
-		if wtExists {
+		if wtExists && wtInfo != nil {
 			dirs = append(dirs, authorizedObjectDir{path: filepath.Join(gitDir, "objects"), info: wtInfo})
 		}
+	}
+	if !primaryExists {
+		return dirs, nil
 	}
 	raw, _, err := readBoundedRegularFromRoot(commonRoot, filepath.Join("objects", "info", "alternates"), maxGitMetadataBytes)
 	if err != nil {
@@ -348,11 +354,13 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) || !isUnderAny(cleanTarget, allowed) {
 			return nil, ErrUnauthorizedGitTarget
 		}
-		altInfo, _, aErr := statVerifiedObjectDir(cleanTarget)
+		altInfo, altExists, aErr := statVerifiedObjectDir(cleanTarget)
 		if aErr != nil {
 			return nil, aErr
 		}
-		dirs = append(dirs, authorizedObjectDir{path: cleanTarget, info: altInfo})
+		if altExists && altInfo != nil {
+			dirs = append(dirs, authorizedObjectDir{path: cleanTarget, info: altInfo})
+		}
 	}
 	return dirs, nil
 }

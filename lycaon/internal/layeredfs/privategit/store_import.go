@@ -24,20 +24,15 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 	srcObjectDirs []string,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
-	authorized := make([]authorizedObjectDir, 0, len(srcObjectDirs))
-	for _, srcDir := range srcObjectDirs {
-		authorized = append(authorized, authorizedObjectDir{path: srcDir})
-	}
-	return importRepositoryObjectsAuthorized(ctx, s, authorized, tipOIDs)
+	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjectDirs), func(i int) (*os.Root, bool, error) {
+		return openHostObjectRoot(srcObjectDirs[i])
+	}, tipOIDs)
 }
 
-func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, bool, error) {
-	srcInfo, err := os.Lstat(src.path)
+func openHostObjectRoot(srcDir string) (*os.Root, bool, error) {
+	srcInfo, err := os.Lstat(srcDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if src.info != nil {
-				return nil, false, ErrUnauthorizedGitTarget
-			}
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -45,12 +40,9 @@ func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, bool, error) {
 	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
 		return nil, false, ErrUnauthorizedGitTarget
 	}
-	if src.info != nil && !os.SameFile(src.info, srcInfo) {
-		return nil, false, ErrUnauthorizedGitTarget
-	}
-	srcRoot, err := os.OpenRoot(src.path)
+	srcRoot, err := os.OpenRoot(srcDir)
 	if err != nil {
-		if os.IsNotExist(err) && src.info == nil {
+		if os.IsNotExist(err) {
 			return nil, false, nil
 		}
 		return nil, false, err
@@ -66,17 +58,69 @@ func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, bool, error) {
 		_ = srcRoot.Close()
 		return nil, false, stErr
 	}
-	if !openedInfo.IsDir() || !os.SameFile(srcInfo, openedInfo) || (src.info != nil && !os.SameFile(src.info, openedInfo)) {
+	if !openedInfo.IsDir() || !os.SameFile(srcInfo, openedInfo) {
 		_ = srcRoot.Close()
 		return nil, false, ErrUnauthorizedGitTarget
 	}
 	return srcRoot, true, nil
 }
 
+func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, error) {
+	if src.info == nil {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	srcInfo, err := os.Lstat(src.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrUnauthorizedGitTarget
+		}
+		return nil, err
+	}
+	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() || !os.SameFile(src.info, srcInfo) {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	srcRoot, err := os.OpenRoot(src.path)
+	if err != nil {
+		return nil, err
+	}
+	dot, err := srcRoot.Open(".")
+	if err != nil {
+		_ = srcRoot.Close()
+		return nil, err
+	}
+	openedInfo, stErr := dot.Stat()
+	_ = dot.Close()
+	if stErr != nil {
+		_ = srcRoot.Close()
+		return nil, stErr
+	}
+	if !openedInfo.IsDir() || !os.SameFile(srcInfo, openedInfo) || !os.SameFile(src.info, openedInfo) {
+		_ = srcRoot.Close()
+		return nil, ErrUnauthorizedGitTarget
+	}
+	return srcRoot, nil
+}
+
 func importRepositoryObjectsAuthorized(
 	ctx context.Context,
 	s *RetainedObjectStore,
 	srcObjects []authorizedObjectDir,
+	tipOIDs []string,
+) (InitMetrics, []string, error) {
+	return importRepositoryObjectsWithOpener(ctx, s, len(srcObjects), func(i int) (*os.Root, bool, error) {
+		root, err := openAuthorizedObjectRoot(srcObjects[i])
+		if err != nil {
+			return nil, false, err
+		}
+		return root, true, nil
+	}, tipOIDs)
+}
+
+func importRepositoryObjectsWithOpener(
+	ctx context.Context,
+	s *RetainedObjectStore,
+	count int,
+	openAt func(i int) (*os.Root, bool, error),
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
 	start := time.Now()
@@ -104,11 +148,11 @@ func importRepositoryObjectsAuthorized(
 		return s.rollbackImportLocked(ctx, packDstDir, preexistingPackBases, addedPackBases, addedPaths)
 	}
 
-	for _, srcObj := range srcObjects {
+	for i := 0; i < count; i++ {
 		if err := ctx.Err(); err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
-		srcRoot, exists, err := openAuthorizedObjectRoot(srcObj)
+		srcRoot, exists, err := openAt(i)
 		if err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
@@ -153,7 +197,7 @@ func importRepositoryObjectsAuthorized(
 }
 
 func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
-	srcRoot, exists, err := openAuthorizedObjectRoot(authorizedObjectDir{path: srcDir})
+	srcRoot, exists, err := openHostObjectRoot(srcDir)
 	if err != nil || !exists {
 		return nil, err
 	}
@@ -347,7 +391,7 @@ func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRo
 }
 
 func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics) ([]string, []string, []string, error) {
-	srcRoot, exists, err := openAuthorizedObjectRoot(authorizedObjectDir{path: srcDir})
+	srcRoot, exists, err := openHostObjectRoot(srcDir)
 	if err != nil || !exists {
 		return nil, nil, nil, err
 	}
