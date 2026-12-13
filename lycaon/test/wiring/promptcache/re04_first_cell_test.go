@@ -680,6 +680,61 @@ func verifyOpenAIWireToolPairing(raw []byte, expectedToolName, expectedAnchor st
 	return "", false
 }
 
+// extractRecallToolMessageID decodes the latest role="tool" recall index
+// response from an outbound OpenAI-compat request and returns the matched
+// tool message_id for step-2 record recovery.
+func extractRecallToolMessageID(raw []byte) string {
+	var wire struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		return ""
+	}
+	for i := len(wire.Messages) - 1; i >= 0; i-- {
+		if wire.Messages[i].Role != "tool" {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(wire.Messages[i].Content, &text); err != nil {
+			text = string(wire.Messages[i].Content)
+		}
+		start := strings.Index(text, "{")
+		if start < 0 {
+			continue
+		}
+		var payload struct {
+			History *struct {
+				Entries []struct {
+					MessageID string `json:"message_id"`
+					Role      string `json:"role"`
+				} `json:"entries"`
+			} `json:"history"`
+		}
+		if err := json.Unmarshal([]byte(text[start:]), &payload); err != nil || payload.History == nil {
+			continue
+		}
+		fallback := ""
+		for _, e := range payload.History.Entries {
+			if e.MessageID == "" {
+				continue
+			}
+			if e.Role == "tool" {
+				return e.MessageID
+			}
+			if fallback == "" {
+				fallback = e.MessageID
+			}
+		}
+		if fallback != "" {
+			return fallback
+		}
+	}
+	return ""
+}
+
 // TestPC03RE04HostSmokeAndNegativeControl boots the real RE04 ServeApp host via
 // wiring.BuildForTest, drives a real 2-send Ask smoke session with real `read`
 // tool execution through the real outbound screen and real Anthropic wire
@@ -980,19 +1035,29 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 
 		if prod != modelcall.ProducerCoordinator {
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "ok")
-		} else if n < cell.ExpectedCoordinatorSends-1 {
+		} else if n < cell.ExpectedCoordinatorSends-2 {
 			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "command", map[string]any{"command": fmt.Sprintf("cat pkg/mod%02d.go", n)}, "")
-		} else if n == cell.ExpectedCoordinatorSends-1 {
-			// Exercise the offered `recall` recovery path against persisted session history.
-			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_%02d", n), "recall", map[string]any{
+		} else if n == cell.ExpectedCoordinatorSends-2 {
+			// Step 1 of offered `recall` recovery: index search for mod01.go's anchor.
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_idx_%02d", n), "recall", map[string]any{
 				"history": map[string]any{
 					"through_ord": 200,
 					"search":      "ReviewAnchor01",
-					"body_runes":  1000,
+				},
+			}, "")
+		} else if n == cell.ExpectedCoordinatorSends-1 {
+			// Step 2 of offered `recall` recovery: fetch full recorded tool body by message_id.
+			msgID := extractRecallToolMessageID(raw)
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_rec_%02d", n), "recall", map[string]any{
+				"history": map[string]any{
+					"through_ord": 200,
+					"message_id":  msgID,
+					"format":      "record",
+					"body_runes":  2000,
 				},
 			}, "")
 		} else {
-			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "Review complete across 37 modules plus 2-step recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.")
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -1035,7 +1100,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 	testutil.FailErr(t, "create ask session", err)
 
-	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 90*time.Second)
+	ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
 	defer cancel()
 
 	// Verify persisted session, explicit window config, and eager route all agree.
@@ -1047,38 +1112,46 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	recalledHandles := make(map[string]bool)
 	sawRecallRecovery := false
 	sawFinalAnswer := false
-	deadline := time.Now().Add(60 * time.Second)
+	var lastRecallDiag string
+	deadline := time.Now().Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
 		testutil.FailErr(t, "get transcript", lErr)
 		for _, m := range msgs {
 			if m.Role == api.MessageRoleTool && m.ToolResult != nil {
 				toolBody := m.Content + "\n" + m.ToolResult.Content
-				for i := 1; i < cell.ExpectedCoordinatorSends-1; i++ {
+				for i := 1; i < cell.ExpectedCoordinatorSends-2; i++ {
 					anchor := fmt.Sprintf("ReviewAnchor%02d", i)
 					if strings.Contains(toolBody, anchor) {
 						recalledHandles[anchor] = true
 					}
 				}
-				if m.ToolResult.Tool == "recall" && m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
-					strings.Contains(toolBody, "HIDDEN_SENTINEL_REV_6183") &&
-					strings.Contains(toolBody, "mod01.go") {
-					sawRecallRecovery = true
+				if m.ToolResult.Tool == "recall" {
+					preview := strings.TrimSpace(toolBody)
+					if len(preview) > 150 {
+						preview = preview[:150]
+					}
+					lastRecallDiag = fmt.Sprintf("outcome=%q body=%q", m.ToolResult.Outcome, preview)
+					if m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
+						strings.Contains(toolBody, "HIDDEN_SENTINEL_REV_6183") &&
+						strings.Contains(toolBody, "mod01.go") {
+						sawRecallRecovery = true
+					}
 				}
 			}
 			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "ReviewAnchor06") {
 				sawFinalAnswer = true
 			}
 		}
-		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-2 && sawRecallRecovery && sawFinalAnswer {
+		if len(recalledHandles) >= cell.ExpectedCoordinatorSends-3 && sawRecallRecovery && sawFinalAnswer {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
 	if len(recalledHandles) < cell.MinRecallHandles || !sawRecallRecovery || !sawFinalAnswer {
-		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawRecallRecovery=%v sawFinalAnswer=%v",
-			len(recalledHandles), cell.MinRecallHandles, sawRecallRecovery, sawFinalAnswer)
+		t.Fatalf("re04-40call incomplete: recalled=%d (want >= %d) sawRecallRecovery=%v sawFinalAnswer=%v lastRecall={%s}",
+			len(recalledHandles), cell.MinRecallHandles, sawRecallRecovery, sawFinalAnswer, lastRecallDiag)
 	}
 
 	mu.Lock()

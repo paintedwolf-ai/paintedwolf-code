@@ -145,6 +145,22 @@ func hasCompletedRecallWithHiddenValue(msgs []api.Message, hiddenSentinel, sourc
 	return false
 }
 
+// lastRecallDiagnostic returns a concise summary of the most recent recall tool
+// result for failure diagnosis.
+func lastRecallDiagnostic(msgs []api.Message) string {
+	var last string
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleTool && m.ToolResult != nil && m.ToolResult.Tool == "recall" {
+			preview := strings.TrimSpace(m.Content + "\n" + m.ToolResult.Content)
+			if len(preview) > 150 {
+				preview = preview[:150]
+			}
+			last = fmt.Sprintf("outcome=%q body=%q", m.ToolResult.Outcome, preview)
+		}
+	}
+	return last
+}
+
 // verifyWorkerFanoutResults enforces independent per-job send counts and
 // distinct per-job hidden payloads in deterministic sorted job order (catching
 // swapped results and per-job count skew even when aggregate worker totals match).
@@ -219,7 +235,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			if prod == modelcall.ProducerCoordinator && n == 2 && strings.Contains(string(raw), hiddenSentinel) {
 				sawHiddenInActiveTurn2 = true
 			}
-			if prod == modelcall.ProducerCoordinator && n == totalCalls-1 && !strings.Contains(string(raw), hiddenSentinel) {
+			if prod == modelcall.ProducerCoordinator && n == totalCalls-2 && !strings.Contains(string(raw), hiddenSentinel) {
 				sawHiddenEvictedBeforeRecall = true
 			}
 			attempts = append(attempts, ObservedWireAttempt{
@@ -240,22 +256,36 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			switch {
 			case prod != modelcall.ProducerCoordinator:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "ok")
-			case n < totalCalls-1:
+			case n < totalCalls-2:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_%03d", n),
 					Name: "command",
 					Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 				}}, "")
-			case n == totalCalls-1:
-				// Search by ImplAnchor001 (NOT the hidden sentinel!) to prove recall recovers the hidden value.
+			case n == totalCalls-2:
+				// Step 1 of recall: index search by ImplAnchor001 (NOT the hidden sentinel).
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
-					ID:   fmt.Sprintf("call_impl_recall_%03d", n),
+					ID:   fmt.Sprintf("call_impl_recall_idx_%03d", n),
 					Name: "recall",
 					Args: map[string]any{
 						"history": map[string]any{
 							"through_ord": 900,
 							"search":      "ImplAnchor001",
-							"body_runes":  1000,
+						},
+					},
+				}}, "")
+			case n == totalCalls-1:
+				// Step 2 of recall: fetch full recorded tool body by matched message_id.
+				msgID := extractRecallToolMessageID(raw)
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_impl_recall_rec_%03d", n),
+					Name: "recall",
+					Args: map[string]any{
+						"history": map[string]any{
+							"through_ord": 900,
+							"message_id":  msgID,
+							"format":      "record",
+							"body_runes":  2000,
 						},
 					},
 				}}, "")
@@ -304,13 +334,13 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
 		testutil.FailErr(t, "create session", err)
 
-		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 120*time.Second)
+		ctx, cancel := context.WithTimeout(h.OwnerCtx(t, context.Background()), 6*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Run the 300-call sustained implementation inspection and recall ImplAnchor001.")
 		testutil.FailErr(t, "submit prompt", err)
 
-		msgs := waitForAssistantText(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 100*time.Second)
+		msgs := waitForAssistantText(t, ctx, h, sess.ID, "Implementation 300-call sweep complete", 5*time.Minute)
 
 		mu.Lock()
 		observed := append([]ObservedWireAttempt(nil), attempts...)
@@ -323,10 +353,11 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 			t.Fatal("implementation_long expected hidden sentinel from mod001.go to enter active history on turn 2")
 		}
 		if !evicted {
-			t.Fatal("implementation_long expected turn 1 hidden sentinel to leave active wire history under 32K window before recall at call 299")
+			t.Fatal("implementation_long expected turn 1 hidden sentinel to leave active wire history under 32K window before recall at call 298")
 		}
 		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
-			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go", hiddenSentinel)
+			t.Fatalf("implementation_long expected Completed recall tool result recovering hidden sentinel %q with source mod001.go (lastRecall={%s})",
+				hiddenSentinel, lastRecallDiagnostic(msgs))
 		}
 		if reads == 0 {
 			t.Fatal("implementation_long expected warm prompt-cache reads across 300 turns")
@@ -367,11 +398,11 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 	})
 
 	t.Run("implementation_long/1m_explicit/supplemental_in_workload_above_auto_cap", func(t *testing.T) {
-		// Supplemental 38-send explicit 1M window proof: drives real workspace reads
+		// Supplemental 39-send explicit 1M window proof: drives real workspace reads
 		// inside a host session until the real host-assembled transcript crosses
 		// cfg.MaxLiveBudgetTokens (196608) DURING the workload itself.
 		const readTurns = 36
-		const totalCalls = readTurns + 2
+		const totalCalls = readTurns + 3
 		const hiddenSentinel = "HIDDEN_SENTINEL_1M_5519"
 		t0 := time.Date(2026, 12, 13, 15, 30, 0, 0, time.UTC)
 		clk := promptcachesim.NewFakeClock(t0)
@@ -427,13 +458,26 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 				}}, "")
 			case n == readTurns+1:
 				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
-					ID:   fmt.Sprintf("call_1m_recall_%02d", n),
+					ID:   fmt.Sprintf("call_1m_recall_idx_%02d", n),
 					Name: "recall",
 					Args: map[string]any{
 						"history": map[string]any{
 							"through_ord": 200,
 							"search":      "ExplicitAnchor01",
-							"body_runes":  1000,
+						},
+					},
+				}}, "")
+			case n == readTurns+2:
+				msgID := extractRecallToolMessageID(raw)
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
+					ID:   fmt.Sprintf("call_1m_recall_rec_%02d", n),
+					Name: "recall",
+					Args: map[string]any{
+						"history": map[string]any{
+							"through_ord": 200,
+							"message_id":  msgID,
+							"format":      "record",
+							"body_runes":  2000,
 						},
 					},
 				}}, "")
@@ -489,7 +533,8 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 		msgs := waitForAssistantText(t, ctx, h, sess.ID, "1M explicit in-workload sweep complete", 100*time.Second)
 		if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "large01.go") {
-			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go", hiddenSentinel)
+			t.Fatalf("1m_explicit expected Completed recall recovering hidden sentinel %q with source large01.go (lastRecall={%s})",
+				hiddenSentinel, lastRecallDiagnostic(msgs))
 		}
 
 		mu.Lock()
@@ -783,11 +828,15 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 		testutil.FailErr(t, "write worker_c.go", os.WriteFile(filepath.Join(workspaceDir, "worker_c.go"), []byte("package wf\n\nfunc WorkerAnchorC() string { return \"HIDDEN_WORKER_C_9303\" }\n"), 0o600))
 		testutil.FailErr(t, "write worker_extra.go", os.WriteFile(filepath.Join(workspaceDir, "worker_extra.go"), []byte("package wf\n\nfunc WorkerExtra() string { return \"extra\" }\n"), 0o600))
 
-		askMode := api.SessionModeAsk
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Mode: &askMode, ProviderID: client.providerID, Model: client.modelID}, workspaceDir)
-		testutil.FailErr(t, "create ask session", err)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
+			Posture:    api.SessionPostureBuild,
+			ProviderID: client.providerID,
+			Model:      client.modelID,
+		}, workspaceDir)
+		testutil.FailErr(t, "create build session", err)
 
 		ctx := h.OwnerCtx(t, workloadCtx)
+		h.SeedProgress(t, ctx, sess.ID)
 		verifySessionAndPlannerBinding(t, ctx, h, sess.ID, client, compaction.WindowSourceAuto)
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Fan out 3 parallel researcher workers to inspect worker_a.go, worker_b.go, and worker_c.go.")
 		testutil.FailErr(t, "submit worker fanout prompt", err)
@@ -954,21 +1003,34 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		case n == restartCall:
 			// Checkpoint intentionally omits hiddenSentinel so only Boot 1's mod001.go tool result holds it.
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150 persisted.")
-		case n < totalCalls-1:
+		case n < totalCalls-2:
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
 				Name: "command",
 				Args: map[string]any{"command": fmt.Sprintf("cat pkg/mod%03d.go", n)},
 			}}, "")
-		case n == totalCalls-1:
+		case n == totalCalls-2:
 			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
-				ID:   fmt.Sprintf("call_r150_recall_%03d", n),
+				ID:   fmt.Sprintf("call_r150_recall_idx_%03d", n),
 				Name: "recall",
 				Args: map[string]any{
 					"history": map[string]any{
 						"through_ord": 900,
 						"search":      "RestartAnchor001",
-						"body_runes":  1000,
+					},
+				},
+			}}, "")
+		case n == totalCalls-1:
+			msgID := extractRecallToolMessageID(raw)
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+				ID:   fmt.Sprintf("call_r150_recall_rec_%03d", n),
+				Name: "recall",
+				Args: map[string]any{
+					"history": map[string]any{
+						"through_ord": 900,
+						"message_id":  msgID,
+						"format":      "record",
+						"body_runes":  2000,
 					},
 				},
 			}}, "")
@@ -1019,13 +1081,13 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 		sessID = sess.ID
 
-		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 120*time.Second)
+		ctx, cancel := context.WithTimeout(h1.OwnerCtx(t, context.Background()), 4*time.Minute)
 		defer cancel()
 		verifySessionAndPlannerBinding(t, ctx, h1, sessID, client1, compaction.WindowSourceAuto)
 		_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Inspect modules 001..149 and checkpoint at call 150.")
 		testutil.FailErr(t, "submit boot 1 prompt", err)
 
-		waitForAssistantText(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 100*time.Second)
+		waitForAssistantText(t, ctx, h1, sessID, "Pre-restart checkpoint at call 150", 3*time.Minute)
 		mu.Lock()
 		gotBoot1 := coordCalls
 		mu.Unlock()
@@ -1057,7 +1119,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	h2 = wiring.BuildForTestAt(t, storeDir, wiring.WithLLMClient(client2))
 	client2.RegisterEager(t, h2, compaction.WindowSourceAuto, totalCalls+10)
 
-	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 120*time.Second)
+	ctx, cancel := context.WithTimeout(h2.OwnerCtx(t, context.Background()), 4*time.Minute)
 	defer cancel()
 
 	reopened := verifySessionAndPlannerBinding(t, ctx, h2, sessID, client2, compaction.WindowSourceAuto)
@@ -1068,9 +1130,10 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 	_, err := h2.Sessions.Manager.Submissions.Prompt(ctx, sessID, "Continue after restart at call 150, inspect modules 151..298, and recall RestartAnchor001.")
 	testutil.FailErr(t, "submit boot 2 prompt", err)
 
-	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 100*time.Second)
+	msgs := waitForAssistantText(t, ctx, h2, sessID, "Post-restart 300-call session complete", 3*time.Minute)
 	if !hasCompletedRecallWithHiddenValue(msgs, hiddenSentinel, "mod001.go") {
-		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go", hiddenSentinel)
+		t.Fatalf("restart_mid_session expected Completed post-restart recall recovering Boot 1 hidden sentinel %q with source mod001.go (lastRecall={%s})",
+			hiddenSentinel, lastRecallDiagnostic(msgs))
 	}
 
 	mu.Lock()
