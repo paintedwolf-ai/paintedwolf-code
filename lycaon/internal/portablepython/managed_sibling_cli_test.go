@@ -95,6 +95,7 @@ def test_sibling_subdir_env_and_relative_input():
 	t.Run("read-only managed python verifies cwd and refuses write", func(t *testing.T) {
 		roScript := fmt.Sprintf(`import os
 assert os.getcwd() == %s, os.getcwd()
+print("RO_CWD_OK:" + os.getcwd(), flush=True)
 try:
     open("blocked.txt", "w").write("nope")
     print("UNEXPECTED_WRITE_OK")
@@ -104,6 +105,9 @@ except OSError as e:
 		testutil.FailErr(t, "write ro_check.py", os.WriteFile(filepath.Join(sibSubDir, "ro_check.py"), []byte(roScript), 0o644))
 		raw, err := runCommand(t, "cd \"$sib/sub\" && python3 ro_check.py", true)
 		testutil.FailErr(t, "run read-only managed python in sibling subdir", err)
+		if !strings.Contains(raw, "RO_CWD_OK:"+wantSubPath) {
+			t.Fatalf("read-only managed python did not witness cwd before write in %s: %s", wantSubPath, raw)
+		}
 		if !strings.Contains(raw, "RO_WRITE_DENIED:") && !strings.Contains(raw, "COMMAND_EFFECT_NOT_ALLOWED") {
 			t.Fatalf("read-only managed python did not report write denial in %s: %s", wantSubPath, raw)
 		}
