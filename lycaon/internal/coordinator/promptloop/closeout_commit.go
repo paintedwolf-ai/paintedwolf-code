@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -151,6 +152,7 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 			break
 		}
 	}
+	var admittedForCommit *promptresult.EligibilityDisposition
 	if rechecked := l.checkReportEligibility(ctx, sess, history, surfaceID, st); rechecked != nil {
 		if st != nil {
 			if !rechecked.AllowsOrdinaryCompletion() || (st.eligibility != nil && st.eligibility.StaleAgainst(rechecked)) {
@@ -161,11 +163,35 @@ func (l *turnCloseout) handleAcceptedCloseoutReport(
 		} else if !rechecked.AllowsOrdinaryCompletion() {
 			return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, rechecked)
 		}
+		admittedForCommit = rechecked
 	}
 	if st != nil && !toolreach.FromContext(ctx).Known() {
 		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurn(ctx, sess, sessionID, history, surfaceID, assistantMsg)
+	beforePromote := func(promoteCtx context.Context) error {
+		latest := l.checkReportEligibility(promoteCtx, sess, history, surfaceID, st)
+		if latest == nil {
+			return nil
+		}
+		if !latest.AllowsOrdinaryCompletion() || (admittedForCommit != nil && admittedForCommit.StaleAgainst(latest)) {
+			if st != nil {
+				st.eligibility = latest
+			}
+			return errEligibilityChangedAtPromotion
+		}
+		if st != nil {
+			st.eligibility = latest
+		}
+		return nil
+	}
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, assistantMsg, false, beforePromote)
+	if errors.Is(err, errEligibilityChangedAtPromotion) {
+		var current *promptresult.EligibilityDisposition
+		if st != nil {
+			current = st.eligibility
+		}
+		return l.invalidateCloseoutRepair(ctx, sessionID, st, history, assistantMsg.ID, current)
+	}
 	if err != nil {
 		return out, err
 	}

@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// errEligibilityChangedAtPromotion signals that worker generation or progress
+// changed inside commitGuardedAssistantTurn right before durable promotion.
+var errEligibilityChangedAtPromotion = errors.New("report eligibility changed at durable promotion")
 
 // newProvisionalAssistantMessage keeps the row internal until guards accept it.
 func newProvisionalAssistantMessage(msg api.Message) api.Message {
@@ -59,8 +64,26 @@ func (l *turnProjection) commitGuardedAssistantTurn(
 	surfaceID string,
 	msg api.Message,
 ) (api.Message, error) {
-	if err := l.assertCoordinatorCompletion(ctx, sess, sessionID, history, msg); err != nil {
-		return api.Message{}, err
+	return l.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, history, surfaceID, msg, false, nil)
+}
+
+// commitGuardedAssistantTurnWithCheck publishes a guarded row, optionally
+// skipping completion-barrier assertion for non-settling side replies and
+// running beforePromote immediately before durable transcript promotion.
+func (l *turnProjection) commitGuardedAssistantTurnWithCheck(
+	ctx context.Context,
+	sess *api.Session,
+	sessionID string,
+	history []api.Message,
+	surfaceID string,
+	msg api.Message,
+	skipCompletionBarrier bool,
+	beforePromote func(context.Context) error,
+) (api.Message, error) {
+	if !skipCompletionBarrier {
+		if err := l.assertCoordinatorCompletion(ctx, sess, sessionID, history, msg); err != nil {
+			return api.Message{}, err
+		}
 	}
 	coordinatorSession := sess == nil || strings.TrimSpace(sess.ParentSessionID) == ""
 	// Only prose responses become user drafts; tool-step text stays in model history.
@@ -93,6 +116,11 @@ func (l *turnProjection) commitGuardedAssistantTurn(
 		// Retried tool-only steps retain the draft card's version history.
 		if midRunStep && msg.Kind != api.MessageKindDraft && msg.DraftVersionCount > 1 {
 			msg.Kind = api.MessageKindDraft
+		}
+	}
+	if beforePromote != nil {
+		if err := beforePromote(ctx); err != nil {
+			return api.Message{}, err
 		}
 	}
 	committed, err := l.commitProvisionalAssistantTurn(ctx, sessionID, msg)

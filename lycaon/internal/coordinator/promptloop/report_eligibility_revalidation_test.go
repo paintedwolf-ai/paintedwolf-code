@@ -254,3 +254,181 @@ func TestBuildCloseoutBlocked_CarriesPendingRows(t *testing.T) {
 		t.Fatalf("Notice = %q", blocked.Notice)
 	}
 }
+
+func TestHandleAcceptedCloseoutReport_RaceDuringDurablePromotionAbortsCommit(t *testing.T) {
+	resumeCalled := 0
+	promoted := 0
+	gen := int64(30)
+	eligible := true
+
+	loop := &PromptLoop{
+		Closeout: &turnCloseout{
+			Deps: CloseoutDeps{
+				EvaluateCloseoutBlock: func(context.Context, *api.Session, *oar.GuardContext) (*oar.Decision, error) {
+					return nil, nil
+				},
+				CloseoutTrackingDeps: CloseoutTrackingDeps{
+					CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+						status := promptresult.EligibilityStatusEligible
+						reason := ""
+						if !eligible {
+							status = promptresult.EligibilityStatusBlocked
+							reason = "unaccounted_results"
+						}
+						return &promptresult.EligibilityDisposition{
+							Status:                status,
+							BlockReason:           reason,
+							RemedyCode:            "COORDINATOR_HOST_TURN_REQUIRES_WAIT",
+							WorkerGeneration:      gen,
+							ProgressVersion:       7,
+							RunID:                 "run-1",
+							IntentID:              "intent-1",
+							HasUnaccountedResults: !eligible,
+						}
+					},
+					ResumeCloseoutWork: func(context.Context, string) { resumeCalled++ },
+				},
+			},
+			Projection: &turnProjection{
+				Deps: ProjectionDeps{
+					CountDraftVersions: func(context.Context, string, string) (int, error) {
+						// Simulate a worker completion racing INSIDE commitGuardedAssistantTurn
+						// after the pre-commit check and immediately before durable UpdateMessage.
+						gen = 31
+						eligible = false
+						return 1, nil
+					},
+					UpdateMessage: func(context.Context, string, string, api.Message) error {
+						promoted++
+						return nil
+					},
+				},
+				Nudges: &turnNudges{},
+			},
+			Nudges: &turnNudges{},
+		},
+	}
+	loop.Closeout.Projection.Closeout = loop.Closeout
+	loop.Closeout.Projection.Nudges.Projection = loop.Closeout.Projection
+
+	st := &promptLoopTurnState{}
+	draft := guidance.ParseCloseoutDraft("All verified.", citationmd.Options{})
+	msg := api.Message{
+		ID:          "a-race",
+		Role:        api.MessageRoleAssistant,
+		Content:     draft.Synthesis,
+		DraftStatus: api.DraftStatusLive,
+	}
+	history := []api.Message{msg}
+	out, err := loop.Closeout.handleAcceptedCloseoutReport(
+		t.Context(),
+		&api.Session{ID: "coord-1", ProjectID: "proj-1"},
+		"coord-1",
+		"implement_investigate",
+		st,
+		history,
+		msg,
+		guidance.CloseoutRead{Draft: draft},
+	)
+	testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
+	if out.committed || !out.retry {
+		t.Fatalf("race inside commitGuardedAssistantTurn before durable promotion must abort and retry: out=%+v", out)
+	}
+	if promoted != 0 {
+		t.Fatalf("UpdateMessage must NOT durably promote stale report, got %d calls", promoted)
+	}
+	if resumeCalled != 1 {
+		t.Fatalf("expected obsolete repair state retired once, got %d", resumeCalled)
+	}
+	if st.eligibility == nil || st.eligibility.WorkerGeneration != 31 || st.eligibility.AllowsOrdinaryCompletion() {
+		t.Fatalf("expected st.eligibility updated to gen 31 blocked, got %+v", st.eligibility)
+	}
+}
+
+func TestProcessPromptLoopAssistantTurn_SideReplyPromotesAsDraftWithoutCompletionMeta(t *testing.T) {
+	assertCompletionCalled := 0
+	var promotedMsgs []api.Message
+
+	projection := &turnProjection{
+		Deps: ProjectionDeps{
+			UpdateMessage: func(_ context.Context, _ string, _ string, msg api.Message) error {
+				promotedMsgs = append(promotedMsgs, msg)
+				return nil
+			},
+		},
+	}
+	nudges := &turnNudges{Projection: projection}
+	projection.Nudges = nudges
+	closeout := &turnCloseout{
+		Deps: CloseoutDeps{
+			AssertCompletion: func(context.Context, *api.Session) error {
+				assertCompletionCalled++
+				return nil
+			},
+			CloseoutTrackingDeps: CloseoutTrackingDeps{
+				CheckReportEligibility: func(context.Context, *api.Session, []api.Message, string, []string, bool) *promptresult.EligibilityDisposition {
+					return &promptresult.EligibilityDisposition{
+						Status:               promptresult.EligibilityStatusSideReply,
+						WorkerGeneration:     10,
+						ProgressVersion:      3,
+						RunID:                "run-1",
+						IntentID:             "u2",
+						PendingProgressCount: 2,
+						HasActiveWorkers:     true,
+					}
+				},
+			},
+		},
+		Projection: projection,
+		Nudges:     nudges,
+	}
+	projection.Closeout = closeout
+	loop := &PromptLoop{
+		Closeout:   closeout,
+		Projection: projection,
+		Nudges:     nudges,
+		Tools:      &toolInvocations{Closeout: closeout, Projection: projection, Nudges: nudges, Context: &promptContext{}},
+		Context:    &promptContext{},
+	}
+
+	sess := &api.Session{ID: "coord-1", ProjectID: "proj-1"}
+	st := &promptLoopTurnState{
+		history: []api.Message{
+			{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Run review"},
+			{ID: "u2", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "What is the status?"},
+		},
+	}
+	assistantMsg := api.Message{
+		ID:          "a-side",
+		Role:        api.MessageRoleAssistant,
+		Content:     "Worker w1 is still reviewing auth; 2 rows remain.",
+		Visibility:  api.MessageVisibilityInternal,
+		DraftStatus: api.DraftStatusLive,
+	}
+	res, err := loop.processPromptLoopAssistantTurn(
+		t.Context(), sess, sess.ID, PromptRunInput{}, 0, 10, "implement_investigate", "What is the status?", st, assistantMsg, nil,
+	)
+	testutil.FailErr(t, "processPromptLoopAssistantTurn", err)
+	if !res.breakLoop || res.exit != loopExitCompleted {
+		t.Fatalf("side reply turn exit = %+v, want completed", res)
+	}
+	if assertCompletionCalled != 0 {
+		t.Fatalf("side reply must not invoke AssertCompletion, got %d calls", assertCompletionCalled)
+	}
+	if len(promotedMsgs) != 1 {
+		t.Fatalf("expected 1 promoted transcript message, got %d", len(promotedMsgs))
+	}
+	got := promotedMsgs[0]
+	if got.Visibility != api.MessageVisibilityTranscript {
+		t.Fatalf("Visibility = %q, want transcript", got.Visibility)
+	}
+	if got.Kind != api.MessageKindDraft {
+		t.Fatalf("Kind = %q, want %q (not completion_report)", got.Kind, api.MessageKindDraft)
+	}
+	if got.CompletionReport != nil || got.Grounding != nil {
+		t.Fatalf("side reply must carry no completion metadata: CompletionReport=%+v Grounding=%+v", got.CompletionReport, got.Grounding)
+	}
+	if !st.eligibility.IsSideReply() {
+		t.Fatalf("expected st.eligibility preserved as side_reply, got %+v", st.eligibility)
+	}
+}

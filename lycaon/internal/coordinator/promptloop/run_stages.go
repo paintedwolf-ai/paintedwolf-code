@@ -367,7 +367,8 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	if st != nil && !toolreach.FromContext(ctx).Known() {
 		ctx = toolreach.WithRequest(ctx, st.requestReach())
 	}
-	committed, err := l.Projection.commitGuardedAssistantTurn(ctx, sess, sessionID, st.history, surfaceID, assistantMsg)
+	skipCompletionBarrier := st != nil && st.eligibility.IsSideReply()
+	committed, err := l.Projection.commitGuardedAssistantTurnWithCheck(ctx, sess, sessionID, st.history, surfaceID, assistantMsg, skipCompletionBarrier, nil)
 	if err != nil {
 		return out, err
 	}

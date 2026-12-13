@@ -89,6 +89,21 @@ func (s *deferredTurnSettlementStore) remove(sessionID string) {
 // NoteEligibility records the turn's shared report eligibility disposition so
 // Finish and SettlePending (DC03) receive the exact same decision without
 // reconstructing booleans.
+//
+// Deferred eligibility lifetime:
+//   - Begin clears any prior turn's pending eligibility and closeoutBlocked state.
+//   - NoteEligibility stores the versioned disposition produced at report
+//     admission / durable promotion.
+//   - Finish transfers eligibility into deferredTurnSettlement (readable via
+//     Eligibility during OnTurnComplete and until SettlePending completes).
+//   - SettlePending -> settleEntry consumes and clears the deferred entry.
+//
+// Publication / owed-delivery boundary:
+//   - A CompletionReport is promoted to MessageVisibilityTranscript only if
+//     CheckReportEligibility remains eligible and unstale immediately before
+//     durable UpdateMessage. Any worker generation or progress mutation racing
+//     before promotion aborts promotion and returns to work; any mutation after
+//     promotion is independently owed through the durable outbox/wake path.
 func (m *Service) NoteEligibility(sessionID string, disposition *promptresult.EligibilityDisposition) {
 	if m != nil && disposition != nil {
 		m.deferredTurnSettlement.noteEligibility(sessionID, disposition)
@@ -155,6 +170,24 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		m.deferredTurnSettlement.put(sessionID, m.Disposition(true))
 		return nil
 	}
+	// A side reply answers a direct user question without settling the running
+	// assignment: skip phase completion reconciliation, topology report delivery,
+	// workflow disarm, and AssertSessionCompletion so the assignment's lease and
+	// queued continuation remain intact.
+	if eligibility.IsSideReply() {
+		continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
+			hostCtx, sessionID, hostTurn,
+		)
+		if continuation == loopwake.UserTurnContinues {
+			m.deferredTurnSettlement.remove(sessionID)
+			return nil
+		}
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+			disposition: api.SessionIdleDispositionCompleted,
+			eligibility: eligibility,
+		})
+		return nil
+	}
 	if m.workflows != nil {
 		if err := m.workflows.Phases.ReconcileTurnCompletion(hostCtx, sessionID); err != nil {
 			return m.Failure(sessionID, fmt.Errorf("reconcile workflow turn completion: %w", err))
@@ -217,7 +250,7 @@ func (m *Service) settleEntry(ctx context.Context, sessionID string, entry defer
 		return nil
 	}
 	disposition := entry.disposition
-	if entry.closeoutBlocked == nil && disposition == api.SessionIdleDispositionCompleted && m.workflows != nil {
+	if entry.closeoutBlocked == nil && !entry.eligibility.IsSideReply() && disposition == api.SessionIdleDispositionCompleted && m.workflows != nil {
 		if err := m.workflows.Policy.AssertSessionCompletion(ctx, sessionID); err != nil {
 			disposition = m.Disposition(true)
 		}
