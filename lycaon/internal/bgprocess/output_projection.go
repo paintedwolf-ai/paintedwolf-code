@@ -134,6 +134,7 @@ func (r *Output) publishStream(ctx context.Context, proc *Process, stream string
 	}
 	if !silent {
 		r.notifyWatchOutput(ctx, proc.SessionID, proc.Handle)
+		r.scheduleLiveOutput(ctx, proc, false)
 	}
 	if r.publish == nil {
 		return

@@ -105,6 +105,7 @@ type Output struct {
 	projector       *captureprojection.Projector
 	screenMemory    func() (*toolcontract.ProgramMemory, error)
 	watchOutput     func(ctx context.Context, sessionID, handle string)
+	liveSink        LiveOutputSink
 }
 
 // ProcessLifecycle owns settlement, termination, and resource release.
@@ -216,6 +217,7 @@ func (r *processTable) remove(sessionID, handle string) {
 	}
 	if proc := procs[handle]; proc != nil {
 		proc.discarded = true
+		proc.liveOut.stop()
 		owned = proc.resources.take()
 		r.unindexProjectProcessLocked(proc)
 	}

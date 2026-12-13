@@ -120,6 +120,7 @@ type processIOState struct {
 	toolCallID string
 	// failure is the run error the exit status does not carry.
 	failure *hostcmd.ExecFailure
+	liveOut liveOutputState
 }
 
 type processConfinementState struct {

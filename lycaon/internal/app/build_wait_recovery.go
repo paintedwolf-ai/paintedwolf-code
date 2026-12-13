@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/outputviews"
@@ -25,6 +26,12 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			if b.sessions.Manager.Coordinator.Tools != nil {
 				b.sessions.Manager.Coordinator.Tools.OutputViews = outputViews
 			}
+		}
+		if b.interactions.Processes != nil {
+			b.interactions.Processes.SetLiveOutputSink(&appLiveOutputSink{
+				builder:     b,
+				outputViews: outputViews,
+			})
 		}
 	}
 	if commands := b.execution.Host.Commands; commands != nil {
@@ -52,7 +59,10 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 			Name: "session-output-views", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
 			After: append([]string(nil), leases.After...),
 			Run: func(ctx context.Context) error {
-				return outputViews.RecoverPending(ctx, b.programOutputDirectory)
+				if err := outputViews.RecoverPending(ctx, b.programOutputDirectory); err != nil {
+					return err
+				}
+				return b.recoverInterruptedLiveViews(ctx, outputViews)
 			},
 		}
 		if err := b.registerRecovery(viewsRecovery); err != nil {
@@ -61,6 +71,68 @@ func (b *serveBuilder) wireWaitRecovery(subscriptions *loopwake.WaitSubscription
 		leases.After = []string{viewsRecovery.Name}
 	}
 	return b.registerRecovery(leases)
+}
+
+type appLiveOutputSink struct {
+	builder     *serveBuilder
+	outputViews *outputviews.Manager
+}
+
+func (s *appLiveOutputSink) SessionOutputDir(sessionID string) (string, bool) {
+	if s == nil || s.builder == nil {
+		return "", false
+	}
+	dir, err := s.builder.programOutputDirectory(context.Background(), sessionID)
+	if err != nil || dir == "" {
+		return "", false
+	}
+	return dir, true
+}
+
+func (s *appLiveOutputSink) RetainEndedFiles(ctx context.Context, req bgprocess.LiveEndedRetention) error {
+	if s == nil || s.outputViews == nil {
+		return nil
+	}
+	return s.outputViews.RetainLiveEnded(ctx, req)
+}
+
+func (s *appLiveOutputSink) MaxSessionBytes() int64 {
+	if s == nil || s.outputViews == nil {
+		return outputviews.DefaultMaxSessionOutputBytes
+	}
+	return s.outputViews.MaxSessionBytes()
+}
+
+func (b *serveBuilder) recoverInterruptedLiveViews(ctx context.Context, outputViews *outputviews.Manager) error {
+	if b == nil || b.storage.Database == nil || outputViews == nil {
+		return nil
+	}
+	rows, err := b.storage.Database.QueryContext(ctx, `SELECT id FROM sessions`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var sessionIDs []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		sessionIDs = append(sessionIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range sessionIDs {
+		dir, err := b.programOutputDirectory(ctx, id)
+		if err != nil || dir == "" {
+			continue
+		}
+		if err := outputViews.RecoverInterruptedLiveViews(ctx, id, dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *serveBuilder) programOutputDirectory(ctx context.Context, sessionID string) (string, error) {
