@@ -757,7 +757,7 @@ func TestVR04_A4_ProgressChecklistEditsDuplicateWatchAndInlineLiteral(t *testing
 		// Verify duplicate settlement is idempotent on the durable SQLite store.
 		t.Run("idempotent_settlement_reopen", func(t *testing.T) {
 			rawDB := testdbfixture.OpenPath(t, filepath.Join(stateDir, "wiring-test.db"))
-			rec := invocation.NewVerificationBindingStore(rawDB)
+			rec := invocation.NewSQLRecorder(rawDB).VerificationBindings()
 			dupSettlement.SettledAt = time.Now().UTC()
 			inserted, err := rec.RecordVerificationSettlement(t.Context(), dupSettlement)
 			testutil.FailErr(t, "record duplicate settlement", err)
