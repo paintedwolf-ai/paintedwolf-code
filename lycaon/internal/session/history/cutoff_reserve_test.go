@@ -13,13 +13,14 @@ import (
 )
 
 // multiRowExchange creates an aligned r-row exchange (1 assistant call + r-1 tool results)
-// at dense ordinals starting at ord, where r >= 2.
+// at dense ordinals starting at ord, where r >= 2, using fixed-width IDs so byte and
+// token estimates remain strictly constant across ordinal digit widths.
 func multiRowExchange(ord int64, r int, body string) []api.Message {
-	assistantID := fmt.Sprintf("a-%d", ord)
+	assistantID := fmt.Sprintf("a-%06d", ord)
 	calls := make([]api.ToolCall, 0, r-1)
 	msgs := make([]api.Message, 0, r)
 	for i := range r - 1 {
-		calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%d-%d", ord, i), Name: "read"})
+		calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%06d-%02d", ord, i), Name: "read"})
 	}
 	msgs = append(msgs, api.Message{
 		ID:        assistantID,
@@ -30,7 +31,7 @@ func multiRowExchange(ord int64, r int, body string) []api.Message {
 	})
 	for i := range r - 1 {
 		msgs = append(msgs, api.Message{
-			ID:      fmt.Sprintf("r-%d-%d", ord, i),
+			ID:      fmt.Sprintf("r-%06d-%02d", ord, i),
 			Ord:     ord + int64(i+1),
 			Role:    api.MessageRoleTool,
 			Content: body,
@@ -74,30 +75,35 @@ func TestGridBenchmarkReserveQualifiedAdvances(t *testing.T) {
 			exchTokens += estimateSingleMessageTokens(m)
 			exchBytes += estimateSingleMessageBytes(m)
 		}
-		// Precompute budgets so each limiting dimension can free >= 32 rows +
-		// alignment slack (r-1 rows) while preserving the protected exchange.
+		// Verify constant byte/token size as ordinal digits grow (1 vs 9999).
+		sampleHigh := multiRowExchange(9999, r, body)
+		highTokens, highBytes := 0, 0
+		for _, m := range sampleHigh {
+			highTokens += estimateSingleMessageTokens(m)
+			highBytes += estimateSingleMessageBytes(m)
+		}
+		if highTokens != exchTokens || highBytes != exchBytes {
+			t.Fatalf("exchange sizes must stay constant across ordinal widths: low=(%d tok,%d B) high=(%d tok,%d B)", exchTokens, exchBytes, highTokens, highBytes)
+		}
+
+		// Precompute fixture feasibility independently of policy target:
+		// for aligned exchanges dividing 32, a 32-row move is exchange-aligned (slack=0),
+		// and freeing 32 rows plus up to one exchange alignment slack while preserving
+		// the protected exchange requires budget >= (32 + r) rows in each limiting dimension.
 		const windowRows = 160
 		exchangesInWindow := windowRows / r
-		alignSlackRows := r - 1
-		minFreedRows := PrefixGridRowStep + alignSlackRows
 		rowBudget := windowRows
 		tokenBudget := exchangesInWindow * exchTokens
 		byteBudget := exchangesInWindow * exchBytes
-		rowAlloc := workingSetAllocation{rows: rowBudget, tokens: tokenBudget, bytes: byteBudget}
-		freedRows := rowBudget - rowAlloc.lessReserve().rows
-		if freedRows < minFreedRows {
-			t.Fatalf("precomputed freed rows = %d < %d (32 + align slack %d)", freedRows, minFreedRows, alignSlackRows)
+		requiredExchangesToFree := PrefixGridRowStep / r
+		if rowBudget-r < PrefixGridRowStep {
+			t.Fatalf("fixture row capacity %d cannot free %d rows while keeping protected %d-row exchange", rowBudget, PrefixGridRowStep, r)
 		}
-		freedTokens := tokenBudget - rowAlloc.lessReserve().tokens
-		minFreedTokens := (minFreedRows / r) * exchTokens
-		if freedTokens < minFreedTokens {
-			t.Fatalf("precomputed freed tokens = %d < %d", freedTokens, minFreedTokens)
+		if tokenBudget-exchTokens < requiredExchangesToFree*exchTokens {
+			t.Fatalf("fixture token capacity %d cannot free %d exchanges while keeping protected exchange", tokenBudget, requiredExchangesToFree)
 		}
-		byteAlloc := workingSetAllocation{rows: 1 << 20, tokens: 1 << 30, bytes: byteBudget}
-		freedBytes := byteBudget - byteAlloc.lessReserve().bytes
-		minFreedBytes := (minFreedRows / r) * exchBytes
-		if freedBytes < minFreedBytes {
-			t.Fatalf("precomputed freed bytes = %d < %d", freedBytes, minFreedBytes)
+		if byteBudget-exchBytes < requiredExchangesToFree*exchBytes {
+			t.Fatalf("fixture byte capacity %d cannot free %d exchanges while keeping protected exchange", byteBudget, requiredExchangesToFree)
 		}
 
 		cases := []struct {
