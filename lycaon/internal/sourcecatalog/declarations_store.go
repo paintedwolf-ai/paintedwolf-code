@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -173,6 +174,8 @@ type DeclarationQuery struct {
 	// RowBudget optionally charges caller memory (e.g. ProgramMemory) before
 	// retaining each matched DeclarationRow (both persisted and draft-overlaid).
 	RowBudget func(rowBytes int64) error
+	// backgroundWarm paces background warming to avoid starving interactive queries.
+	backgroundWarm bool
 }
 
 // DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
@@ -243,12 +246,26 @@ type declarationStore struct {
 	// writeMu serializes SQLite write transactions and parser-version resets.
 	writeMu sync.Mutex
 
+	// dbMu guards the pooled *sql.DB handle, active user count, and parser-switch
+	// or close exclusion. Parser switches and root-removal drains wait until
+	// dbUsers == 0, !dbSwitching, and !dbClosing.
+	dbMu            sync.Mutex
+	db              *sql.DB
+	dbUsers         int
+	dbSwitching     bool
+	dbClosing       bool
+	dbIdle          chan struct{}
+	dbParserVersion string
+
 	// genSeq issues strictly monotonic write generations so an older scan
 	// finishing last can never overwrite rows published by a newer scan.
 	genSeq atomic.Uint64
 
 	mu              sync.Mutex
 	retired         bool
+	retiring        bool
+	retireUnlink    bool
+	retireDone      chan struct{}
 	invalidationSeq uint64
 	dirtyAllSeq     uint64
 	dirtyPathSeq    map[string]uint64
@@ -344,6 +361,10 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declarat
 		c.declStores = make(map[string]*declarationStore)
 	}
 	if existing, ok := c.declStores[key]; ok && existing != nil {
+		if existing.isRetiring() {
+			c.declMu.Unlock()
+			return nil, pagedview.ErrExpired
+		}
 		if !existing.isRetired() {
 			c.declMu.Unlock()
 			return existing, nil
@@ -367,6 +388,9 @@ func (c *TreeStores) declarationStoreFor(projectID string, root Root) (*declarat
 		c.declStores = make(map[string]*declarationStore)
 	}
 	if existing, ok := c.declStores[key]; ok && existing != nil {
+		if existing.isRetiring() {
+			return nil, pagedview.ErrExpired
+		}
 		if !existing.isRetired() {
 			return existing, nil
 		}
@@ -385,6 +409,13 @@ func (s *declarationStore) isRetired() bool {
 	retired := s.retired
 	s.mu.Unlock()
 	return retired
+}
+
+func (s *declarationStore) isRetiring() bool {
+	s.mu.Lock()
+	retiring := s.retiring
+	s.mu.Unlock()
+	return retiring
 }
 
 func (s *declarationStore) isWarming() bool {
@@ -492,6 +523,185 @@ func (s *declarationStore) markPathsCleaned(paths []string, verifiedSeq uint64) 
 	}
 }
 
+func (s *declarationStore) waitIdleLocked() <-chan struct{} {
+	if s.dbIdle == nil {
+		s.dbIdle = make(chan struct{})
+	}
+	return s.dbIdle
+}
+
+func (s *declarationStore) broadcastIdleLocked() {
+	if s.dbIdle != nil {
+		close(s.dbIdle)
+		s.dbIdle = nil
+	}
+}
+
+func (s *declarationStore) drainAndCloseDB() {
+	for {
+		s.dbMu.Lock()
+		if s.dbUsers == 0 && !s.dbSwitching && !s.dbClosing {
+			toClose := s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			if toClose != nil {
+				s.dbClosing = true
+				s.dbMu.Unlock()
+				_ = toClose.Close()
+				s.dbMu.Lock()
+				s.dbClosing = false
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+				return
+			}
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+			return
+		}
+		idle := s.waitIdleLocked()
+		s.dbMu.Unlock()
+		<-idle
+	}
+}
+
+func (s *declarationStore) releaseDB() {
+	s.dbMu.Lock()
+	s.dbUsers--
+	var toClose *sql.DB
+	if s.dbUsers == 0 {
+		if s.isRetired() && s.db != nil && !s.dbSwitching && !s.dbClosing {
+			toClose = s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			s.dbClosing = true
+		} else {
+			s.broadcastIdleLocked()
+		}
+	}
+	s.dbMu.Unlock()
+	if toClose != nil {
+		_ = toClose.Close()
+		s.dbMu.Lock()
+		s.dbClosing = false
+		s.broadcastIdleLocked()
+		s.dbMu.Unlock()
+	}
+}
+
+func (s *declarationStore) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, declMetaRecord, func(), error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, declMetaRecord{}, nil, err
+		}
+		s.dbMu.Lock()
+		if s.isRetired() {
+			s.dbMu.Unlock()
+			return nil, declMetaRecord{}, nil, pagedview.ErrExpired
+		}
+		if s.dbSwitching {
+			idle := s.waitIdleLocked()
+			s.dbMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, declMetaRecord{}, nil, ctx.Err()
+			case <-idle:
+				continue
+			}
+		}
+		if s.db != nil && s.dbParserVersion == parserVersion {
+			db := s.db
+			s.dbUsers++
+			s.dbMu.Unlock()
+
+			meta, err := readDeclMeta(ctx, db)
+			if err != nil {
+				s.releaseDB()
+				return nil, declMetaRecord{}, nil, err
+			}
+			return db, meta, s.releaseDB, nil
+		}
+		if s.dbUsers > 0 {
+			idle := s.waitIdleLocked()
+			s.dbMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, declMetaRecord{}, nil, ctx.Err()
+			case <-idle:
+				continue
+			}
+		}
+
+		// Exclusive initialization or parser-version transition: dbUsers == 0.
+		s.dbSwitching = true
+		existingDB := s.db
+		s.dbMu.Unlock()
+
+		db := existingDB
+		var openErr error
+		if db == nil {
+			db, openErr = openDeclarationDB(ctx, s.file)
+		}
+		var meta declMetaRecord
+		var metaErr error
+		if openErr == nil {
+			s.writeMu.Lock()
+			meta, _, metaErr = ensureDeclarationParserVersion(ctx, db, parserVersion)
+			s.writeMu.Unlock()
+		}
+
+		s.dbMu.Lock()
+		s.dbSwitching = false
+		if openErr != nil || metaErr != nil {
+			if existingDB == nil && db != nil {
+				_ = db.Close()
+			}
+			s.broadcastIdleLocked()
+			s.dbMu.Unlock()
+			if openErr != nil {
+				return nil, declMetaRecord{}, nil, openErr
+			}
+			return nil, declMetaRecord{}, nil, metaErr
+		}
+		s.db = db
+		s.dbParserVersion = parserVersion
+		if s.isRetired() {
+			toClose := s.db
+			s.db = nil
+			s.dbParserVersion = ""
+			if toClose != nil {
+				s.dbClosing = true
+				s.dbMu.Unlock()
+				_ = toClose.Close()
+				s.dbMu.Lock()
+				s.dbClosing = false
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+			} else {
+				s.broadcastIdleLocked()
+				s.dbMu.Unlock()
+			}
+			return nil, declMetaRecord{}, nil, pagedview.ErrExpired
+		}
+		s.dbUsers++
+		s.broadcastIdleLocked()
+		s.dbMu.Unlock()
+		return db, meta, s.releaseDB, nil
+	}
+}
+
+func readDeclMeta(ctx context.Context, db *sql.DB) (declMetaRecord, error) {
+	var meta declMetaRecord
+	var completeInt int
+	err := db.QueryRowContext(ctx,
+		"SELECT parser_version, revision, updated_at, catalog_instance, catalog_revision, verified_seq, verified_scope, complete_snapshot, total_files FROM decl_meta WHERE id=1",
+	).Scan(&meta.parserVersion, &meta.revision, &meta.updatedAt, &meta.catalogInstance, &meta.catalogRevision, &meta.verifiedSeq, &meta.verifiedScope, &completeInt, &meta.totalFiles)
+	if err != nil {
+		return declMetaRecord{}, err
+	}
+	meta.completeSnapshot = completeInt != 0
+	return meta, nil
+}
+
 func openDeclarationDB(ctx context.Context, file string) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf(
@@ -501,7 +711,7 @@ func openDeclarationDB(ctx context.Context, file string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(4)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -590,6 +800,37 @@ func loadDeclFiles(ctx context.Context, db *sql.DB) (map[string]declFileRecord, 
 		out[rec.path] = rec
 	}
 	return out, maxGen, rows.Err()
+}
+
+func loadDeclFilesForPaths(ctx context.Context, db *sql.DB, paths []string) (map[string]declFileRecord, error) {
+	out := make(map[string]declFileRecord, len(paths))
+	if len(paths) == 0 {
+		return out, nil
+	}
+	stmt, err := db.PrepareContext(ctx,
+		"SELECT path, revision_key, content_sha256, parser_version, state, error_msg, verified_seq, write_gen FROM decl_files WHERE path = ?",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, p := range paths {
+		var rec declFileRecord
+		var state string
+		err := stmt.QueryRowContext(ctx, p).Scan(
+			&rec.path, &rec.revisionKey, &rec.contentSHA256, &rec.parserVersion,
+			&state, &rec.errorMsg, &rec.verifiedSeq, &rec.writeGen,
+		)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		rec.state = DeclarationState(state)
+		out[rec.path] = rec
+	}
+	return out, nil
 }
 
 // applyDeclUpdates atomically replaces per-file declarations and removes
@@ -1012,82 +1253,105 @@ func (c *TreeStores) drainDeclarations(ctx context.Context) error {
 	return nil
 }
 
-func (c *TreeStores) clearDeclarationStores(ctx context.Context) {
+func (c *TreeStores) retireDeclarationStores(match func(*declarationStore) bool, unlinkFiles bool) {
 	if c == nil {
 		return
 	}
-	c.declMu.Lock()
-	for _, s := range c.declStores {
-		s.mu.Lock()
-		s.retired = true
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-		}
-		s.mu.Unlock()
+	type retiringEntry struct {
+		key   string
+		store *declarationStore
 	}
-	c.declMu.Unlock()
-	_ = c.drainDeclarations(context.WithoutCancel(ctx))
 	c.declMu.Lock()
-	c.declStores = nil
-	c.declMu.Unlock()
-}
-
-func (c *TreeStores) releaseDeclarationRoot(ctx context.Context, rootPath string) {
-	if c == nil {
-		return
-	}
-	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
-	c.declMu.Lock()
-	var files []string
+	var entries []retiringEntry
 	var pending []<-chan struct{}
+	var waitRetiring []<-chan struct{}
 	for key, s := range c.declStores {
-		if filepath.Clean(s.root.Path) != rootPath {
+		if !match(s) {
 			continue
 		}
 		s.mu.Lock()
+		if s.retiring {
+			if unlinkFiles {
+				s.retireUnlink = true
+			}
+			if s.retireDone != nil {
+				waitRetiring = append(waitRetiring, s.retireDone)
+			}
+			s.mu.Unlock()
+			continue
+		}
 		s.retired = true
+		s.retiring = true
+		s.retireUnlink = unlinkFiles
+		s.retireDone = make(chan struct{})
 		if s.warming && s.warmCancel != nil {
 			s.warmCancel()
 			pending = append(pending, s.warmDone)
 		}
 		s.mu.Unlock()
-		files = append(files, s.file)
-		delete(c.declStores, key)
+		entries = append(entries, retiringEntry{key: key, store: s})
 	}
 	c.declMu.Unlock()
 
 	for _, done := range pending {
-		select {
-		case <-ctx.Done():
-			return
-		case <-done:
+		<-done
+	}
+	for _, e := range entries {
+		e.store.drainAndCloseDB()
+		unlinked := false
+		for {
+			e.store.mu.Lock()
+			doUnlink := e.store.retireUnlink && !unlinked
+			e.store.mu.Unlock()
+			if doUnlink {
+				_ = os.Remove(e.store.file)
+				_ = os.Remove(e.store.file + "-wal")
+				_ = os.Remove(e.store.file + "-shm")
+				unlinked = true
+			}
+
+			c.declMu.Lock()
+			e.store.mu.Lock()
+			if e.store.retireUnlink && !unlinked {
+				e.store.mu.Unlock()
+				c.declMu.Unlock()
+				continue
+			}
+			e.store.retiring = false
+			e.store.retireUnlink = false
+			done := e.store.retireDone
+			e.store.retireDone = nil
+			e.store.mu.Unlock()
+			if c.declStores[e.key] == e.store {
+				delete(c.declStores, e.key)
+			}
+			if done != nil {
+				close(done)
+			}
+			c.declMu.Unlock()
+			break
 		}
 	}
-	for _, f := range files {
-		_ = os.Remove(f)
-		_ = os.Remove(f + "-wal")
-		_ = os.Remove(f + "-shm")
+	for _, done := range waitRetiring {
+		<-done
 	}
 }
 
+func (c *TreeStores) clearDeclarationStores(_ context.Context) {
+	c.retireDeclarationStores(func(*declarationStore) bool { return true }, false)
+}
+
+func (c *TreeStores) releaseDeclarationRoot(_ context.Context, rootPath string) {
+	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
+	c.retireDeclarationStores(func(s *declarationStore) bool {
+		return filepath.Clean(s.root.Path) == rootPath
+	}, true)
+}
+
 func (c *TreeStores) suspendProjectDeclarations(projectID string) {
-	if c == nil {
-		return
-	}
-	c.declMu.Lock()
-	for key, s := range c.declStores {
-		if s.projectID != projectID {
-			continue
-		}
-		s.mu.Lock()
-		s.retired = true
-		if s.warming && s.warmCancel != nil {
-			s.warmCancel()
-		}
-		s.mu.Unlock()
-		delete(c.declStores, key)
-	}
-	c.declMu.Unlock()
+	c.retireDeclarationStores(func(s *declarationStore) bool {
+		return s.projectID == projectID
+	}, false)
 }
 
 // sortDeclarationRows sorts rows in canonical readtags order.
