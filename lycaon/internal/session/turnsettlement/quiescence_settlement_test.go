@@ -25,6 +25,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type stubQuiescenceWorkflow struct{}
+
+func (stubQuiescenceWorkflow) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning}, nil
+}
+func (stubQuiescenceWorkflow) GetScaffoldVars(context.Context, string) (map[string]any, error) {
+	return nil, nil
+}
+func (stubQuiescenceWorkflow) HumanApprovalAwaiting(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (stubQuiescenceWorkflow) HostObligationHeld(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (stubQuiescenceWorkflow) HostObligationHoldKinds(context.Context, string) []string { return nil }
+
 type quiescenceHarness struct {
 	store       *store.Repositories
 	sess        *api.Session
@@ -33,6 +49,7 @@ type quiescenceHarness struct {
 	promptMutex *promptstate.MutexRegistry
 	rt          *coordinator.Runtime
 	svc         *Service
+	onQuiesce   *func(context.Context, string)
 }
 
 func newQuiescenceHarness(
@@ -57,27 +74,42 @@ func newQuiescenceHarness(
 	status := execution.NewStatus(st.Sessions, st.Transcript)
 	status.SetPublisher(&events.Publisher{Hub: hub})
 	promptMutex := &promptstate.MutexRegistry{}
-	svc := New(st.Sessions, stubGate{}, promptMutex, status, nil, &batchcontrol.Service{})
-	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{})
-	svc.SetRuntime(rt)
-	svc.SetProgress(stubProgressReader{snap: prog})
-
-	rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
-		GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
-			return st.Sessions.Get(gCtx, sessionID)
-		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
-		},
-		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		HostWakeActionable:   actionable,
-		RunPrompt:            runPrompt,
-		LoopProcessDeps: loopwake.LoopProcessDeps{
-			OnLoopQuiescent: func(qCtx context.Context, sessionID string) {
-				_ = svc.SettlePending(qCtx, sessionID)
-			},
+	var (
+		svc       *Service
+		onQuiesce func(context.Context, string)
+	)
+	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps {
+			return loopwake.LoopDeps{
+				GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
+					return st.Sessions.Get(gCtx, sessionID)
+				},
+				Limits: func(context.Context, *api.Session) settings.SessionLimits {
+					return settings.DefaultSessionLimits()
+				},
+				WorkflowSource: &loopwake.WorkflowDomains{
+					Runs:        stubQuiescenceWorkflow{},
+					Approvals:   stubQuiescenceWorkflow{},
+					Obligations: stubQuiescenceWorkflow{},
+				},
+				IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
+				HostWakeActionable:   actionable,
+				RunPrompt:            runPrompt,
+				LoopProcessDeps: loopwake.LoopProcessDeps{
+					OnLoopQuiescent: func(qCtx context.Context, sessionID string) {
+						if onQuiesce != nil {
+							onQuiesce(qCtx, sessionID)
+						}
+						_ = svc.SettlePending(qCtx, sessionID)
+					},
+				},
+			}
 		},
 	})
+	svc = New(st.Sessions, stubGate{}, promptMutex, status, nil, &batchcontrol.Service{})
+	svc.SetRuntime(rt)
+	svc.SetProgress(stubProgressReader{snap: prog})
+	_ = rt.CoordinatorLoop()
 
 	return &quiescenceHarness{
 		store:       st,
@@ -87,6 +119,7 @@ func newQuiescenceHarness(
 		promptMutex: promptMutex,
 		rt:          rt,
 		svc:         svc,
+		onQuiesce:   &onQuiesce,
 	}
 }
 
@@ -162,7 +195,7 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterDeferredRegistration(t *testing
 
 	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	if !h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
 		t.Fatal("expected pending loop wake while turn active")
 	}
@@ -218,7 +251,7 @@ func TestQuiescenceSettlement_StaleWakeDropsWhilePromptLockHeldBeforeDrain(t *te
 
 	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	testutil.FailErr(t, "finish turn under prompt lock", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
 	finishExec()
 
@@ -271,30 +304,11 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterClassificationBeforeRegistratio
 			return &promptresult.Result{}, nil
 		},
 	)
-	h.rt.CoordinatorLoop().SetDeps(loopwake.LoopDeps{
-		GetSession: func(gCtx context.Context, sessionID string) (*api.Session, error) {
-			return h.store.Sessions.Get(gCtx, sessionID)
-		},
-		Limits: func(context.Context, *api.Session) settings.SessionLimits {
-			return settings.DefaultSessionLimits()
-		},
-		IsCoordinatorSession: func(context.Context, *api.Session) bool { return true },
-		HostWakeActionable: func(context.Context, loopwake.HostWakeActionableInput) api.WakeReason {
-			return api.WakeReasonNonActionable
-		},
-		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
-			promptCalls.Add(1)
-			return &promptresult.Result{}, nil
-		},
-		LoopProcessDeps: loopwake.LoopProcessDeps{
-			OnLoopQuiescent: func(qCtx context.Context, sessionID string) {
-				if !h.svc.Pending(sessionID) {
-					quiescentSawNoEntry.Store(true)
-				}
-				_ = h.svc.SettlePending(qCtx, sessionID)
-			},
-		},
-	})
+	*h.onQuiesce = func(_ context.Context, sessionID string) {
+		if !h.svc.Pending(sessionID) {
+			quiescentSawNoEntry.Store(true)
+		}
+	}
 	h.svc.SetWorkflow(&WorkflowDomains{
 		Phases: stubWorkflowPhases{},
 		Policy: noopWorkflowPolicy{},
@@ -309,7 +323,7 @@ func TestQuiescenceSettlement_StaleWakeDropsAfterClassificationBeforeRegistratio
 
 	finishExec = h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	if !h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
 		t.Fatal("expected pending loop wake before Finish")
 	}
@@ -369,6 +383,7 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 				nil,
 				loopwake.SleepMoverHost,
 			)
+			h.rt.CoordinatorLoop().Waits.MarkWaitCalled(h.sess.ID)
 			testutil.FailErr(t, "finish parked successor turn", h.svc.Finish(runCtx, h.sess.ID, false, true, ""))
 			endSuccessor()
 			return &promptresult.Result{}, nil
@@ -377,13 +392,19 @@ func TestQuiescenceSettlement_RealSuccessorTakesOwnershipWithoutPrematureIdle(t 
 
 	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
+	if !h.rt.CoordinatorLoop().Nudges.HasPendingLoopWakes(h.sess.ID) {
+		t.Fatal("expected pending loop wake before Finish")
+	}
 	testutil.FailErr(t, "finish first turn with real wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
 	finishExec()
 	testutil.FailErr(t, "drain real successor wake", h.svc.Drain(ctx, h.sess.ID))
 
 	if promptCalls.Load() != 1 {
 		t.Fatalf("RunPrompt calls = %d, want 1", promptCalls.Load())
+	}
+	if rec, ok := h.rt.CoordinatorLoop().Waits.ActiveSleepRecord(h.sess.ID); !ok || rec.DecisionReason != "successor wait" {
+		t.Fatalf("expected successor to own active wait after drain, got ok=%t rec=%+v", ok, rec)
 	}
 	stillBusy, err := h.store.Sessions.Get(ctx, h.sess.ID)
 	testutil.FailErr(t, "read session after parked successor", err)
@@ -416,7 +437,7 @@ func TestQuiescenceSettlement_ChangedEligibilityBeforeDrainPreventsPrematureIdle
 
 	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	testutil.FailErr(t, "finish turn eligible except pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
 	finishExec()
 	if !h.svc.Pending(h.sess.ID) {
@@ -463,7 +484,7 @@ func TestQuiescenceSettlement_LiveObligationWithPendingWakeNeverSettlesIdle(t *t
 
 	finishExec := h.rt.CoordinatorLoop().Admission.BeginPromptExecution(ctx, h.sess.ID)
 	h.svc.Begin(h.sess.ID)
-	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.LoopWake, anchor.LoopWake, "", anchor.Envelope{})
+	_ = h.rt.CoordinatorLoop().Nudges.Nudge(ctx, h.sess.ID, anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{})
 	testutil.FailErr(t, "finish turn with open progress and pending wake", h.svc.Finish(ctx, h.sess.ID, false, true, ""))
 	finishExec()
 	if h.svc.Pending(h.sess.ID) {
