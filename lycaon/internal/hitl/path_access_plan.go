@@ -217,7 +217,7 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 		ids, idErr := CapturePathIdentities(s)
 		if idErr != nil {
 			var pathErr *PathAccessRecoveryError
-			if cfg.afterRefusal || (errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoverySymlinkSubstituted)) {
+			if errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoveryParentMissing || pathErr.Reason == PathRecoveryParentReplaced || pathErr.Reason == PathRecoverySymlinkSubstituted) {
 				return nil, idErr
 			}
 			// Mark identity required so submission cannot silently install an

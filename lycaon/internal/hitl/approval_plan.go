@@ -238,8 +238,8 @@ type ApprovalAuthorityDelta struct {
 	// ChatSessionID is the chat that chat-lifetime authority belongs to.
 	ChatSessionID              string                      `json:"chat_session_id,omitempty"`
 	CreateDirectories          []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
-	CheckedPathIdentities      map[string]string           `json:"checked_path_identities,omitempty"`
-	RequireCheckedPathIdentity bool                        `json:"require_checked_path_identity,omitempty"`
+	CheckedPathIdentities      map[string]string           `json:"checked_path_identities,omitempty,omitzero"`
+	RequireCheckedPathIdentity bool                        `json:"require_checked_path_identity,omitempty,omitzero"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -559,7 +559,7 @@ func approvalPlanFromMap(raw map[string]any) (*ApprovalPlan, error) {
 	if err := json.Unmarshal(encoded, &plan); err != nil {
 		return nil, err
 	}
-	if err := plan.Validate(); err != nil {
+	if err := plan.validateStored(); err != nil {
 		return nil, err
 	}
 	return &plan, nil

@@ -551,6 +551,148 @@ func TestPathAccessPostOfferExistingTargetBecomesInaccessible(t *testing.T) {
 			if len(g.ListGrants("sess-inacc")) != 0 || len(writeRT.SessionWriteRoots("sess-inacc", testdbseed.DefaultProjectID)) != 0 {
 				t.Fatalf("inaccessible target persisted grants: %+v", g.ListGrants("sess-inacc"))
 			}
+
+			if !tc.lockChild {
+				// Stale/inaccessible ancestor must not block explicit selection of a still-bound accessible ancestor (rung 2 = base).
+				baseID, idErr := fspath.EntryIdentity(base)
+				testutil.FailErr(t, "base identity", idErr)
+				resolved, ancestorErr := checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-inacc", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{2}))
+				testutil.FailErr(t, "ResolveApprovalOptionBy accessible ancestor rung 2", ancestorErr)
+				if resolved.Status != hitl.DecisionStatusApproved {
+					t.Fatalf("resolved status = %q, want approved", resolved.Status)
+				}
+				grants := g.ListGrants("sess-inacc")
+				if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != base || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != baseID {
+					t.Fatalf("persisted grant = %+v, want path=%q tree=true identity=%q", grants, base, baseID)
+				}
+			} else {
+				// Stale/inaccessible target must not prevent rejecting/dismissing the pending checkpoint.
+				rejected, rejectErr := checkpoints.ResolveCheckpoint(ctx, "sess-inacc", pending.CheckpointID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+				testutil.FailErr(t, "ResolveCheckpoint reject", rejectErr)
+				if rejected.Status != hitl.DecisionStatusRejected {
+					t.Fatalf("rejected status = %q, want rejected", rejected.Status)
+				}
+				if len(g.ListGrants("sess-inacc")) != 0 || len(writeRT.SessionWriteRoots("sess-inacc", testdbseed.DefaultProjectID)) != 0 {
+					t.Fatalf("rejected checkpoint persisted grants: %+v", g.ListGrants("sess-inacc"))
+				}
+			}
+		})
+	}
+}
+
+func TestPathAccessPostOfferCreateEntryAncestorBecomesInaccessible(t *testing.T) {
+	actions := loadTestCheckpointActions(t)
+
+	for _, tc := range []struct {
+		name             string
+		recoverByDismiss bool
+	}{
+		{"reject pending checkpoint when create ancestor becomes inaccessible", true},
+		{"select still-bound accessible ancestor when create ancestor becomes inaccessible", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve base", err)
+			baseID, err := fspath.EntryIdentity(base)
+			testutil.FailErr(t, "base identity", err)
+			workspace := filepath.Join(base, "workspace")
+			testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+			ancestor := filepath.Join(base, "ancestor")
+			parent := filepath.Join(ancestor, "parent")
+			testutil.FailErr(t, "mkdir parent", os.MkdirAll(parent, 0o700))
+			missingLeaf := filepath.Join(parent, "new-dir")
+
+			database := testdbfixture.Open(t, "post-offer-create-inaccessible.db")
+			testdbseed.InsertSessionWithRoot(t, database, "sess-create-inacc", testdbseed.DefaultProjectID, workspace)
+			ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+			g, _, writeRT := newPathGateFixture(t)
+			inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+			checkpoints := hitl.NewCheckpoints(
+				hitl.NewSQLStore(database),
+				&events.Publisher{Hub: events.NewMemoryHub()},
+				authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+			)
+			checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+
+			subj, err := pathgrant.BoundaryRefusalSubject(missingLeaf, pathgrant.AccessWrite, true)
+			testutil.FailErr(t, "BoundaryRefusalSubject", err)
+			if len(subj.Create) == 0 {
+				t.Fatal("expected non-empty Create entries for missingLeaf")
+			}
+			creations, err := hitl.ApprovedCreationsForSubject(subj)
+			testutil.FailErr(t, "ApprovedCreationsForSubject", err)
+			identities, err := hitl.CapturePathIdentities(subj)
+			testutil.FailErr(t, "CapturePathIdentities", err)
+
+			action := hitl.ProposedAction{
+				Invocation: hitl.ActionInvocation{Tool: "write_root", Args: map[string]any{"proposed_write_root": missingLeaf}},
+				Scope: hitl.ActionScope{
+					ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+					SessionID: "sess-create-inacc", RootSessionID: "sess-create-inacc",
+				},
+			}
+			plan, err := hitl.PathAccessPlan(
+				[]pathgrant.Subject{subj},
+				action,
+				hitl.WithPathCreations(subj.Path, creations),
+				hitl.WithPathIdentities(subj.Path, identities),
+				hitl.WithPathAfterRefusal(true),
+			)
+			testutil.FailErr(t, "PathAccessPlan", err)
+
+			pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+				SessionID:      "sess-create-inacc",
+				Kind:           wire.CheckpointKindToolApproval,
+				Title:          plan.Subject.Title,
+				ToolCallID:     "call-create-inacc",
+				ProjectID:      testdbseed.DefaultProjectID,
+				Type:           hitl.DecisionTypeApprove,
+				ProposedAction: &action,
+				ApprovalPlan:   plan,
+			})
+			testutil.FailErr(t, "RequestCheckpoint", err)
+
+			// Ancestor of the creation entry becomes inaccessible AFTER offer, BEFORE submission.
+			testutil.FailErr(t, "chmod 0000 ancestor", os.Chmod(ancestor, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ancestor, 0o700) })
+
+			// Rung 0 (missingLeaf under inaccessible ancestor) -> typed parent_inaccessible (HTTP 409).
+			_, err = checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-create-inacc", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{0}))
+			if err == nil {
+				t.Fatal("rung 0 unexpectedly succeeded after create ancestor became inaccessible")
+			}
+			var pathErr *hitl.PathAccessRecoveryError
+			if !errors.As(err, &pathErr) || pathErr.Reason != hitl.PathRecoveryParentInaccessible {
+				t.Fatalf("err = %v, want PathAccessRecoveryError(%q)", err, hitl.PathRecoveryParentInaccessible)
+			}
+			assertTypedPathUnavailableHTTP(t, actions, err, hitl.PathRecoveryParentInaccessible)
+			if len(g.ListGrants("sess-create-inacc")) != 0 || len(writeRT.SessionWriteRoots("sess-create-inacc", testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("failed create rung persisted grants: %+v", g.ListGrants("sess-create-inacc"))
+			}
+
+			if tc.recoverByDismiss {
+				rejected, rejectErr := checkpoints.ResolveCheckpoint(ctx, "sess-create-inacc", pending.CheckpointID, wire.CheckpointKindToolApproval, &hitl.DecisionResult{Approved: false}, nil)
+				testutil.FailErr(t, "ResolveCheckpoint reject", rejectErr)
+				if rejected.Status != hitl.DecisionStatusRejected {
+					t.Fatalf("rejected status = %q, want rejected", rejected.Status)
+				}
+				if len(g.ListGrants("sess-create-inacc")) != 0 {
+					t.Fatalf("rejected checkpoint persisted grants: %+v", g.ListGrants("sess-create-inacc"))
+				}
+				return
+			}
+
+			// Rung 3 = base (0=missingLeaf, 1=parent, 2=ancestor, 3=base).
+			resolved, ancestorErr := checkpoints.Authority.ResolveApprovalOptionBy(ctx, "sess-create-inacc", pending.CheckpointID, "path_access_chat", hitl.HumanApproval().WithPathRungs([]int{3}))
+			testutil.FailErr(t, "ResolveApprovalOptionBy accessible ancestor rung 3", ancestorErr)
+			if resolved.Status != hitl.DecisionStatusApproved {
+				t.Fatalf("resolved status = %q, want approved", resolved.Status)
+			}
+			grants := g.ListGrants("sess-create-inacc")
+			if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != base || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != baseID {
+				t.Fatalf("persisted grant = %+v, want path=%q tree=true identity=%q", grants, base, baseID)
+			}
 		})
 	}
 }

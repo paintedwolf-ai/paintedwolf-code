@@ -1,6 +1,8 @@
 package hitl
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -143,6 +145,38 @@ func TestApprovalPlanIdentityRejectsPersistedContentMutation(t *testing.T) {
 	targets[0].(map[string]any)["label"] = "different command"
 	if _, err := approvalPlanFromMap(raw); err == nil {
 		t.Fatal("mutated persisted plan must fail identity validation")
+	}
+}
+
+func TestApprovalPlanFromMapPathSubjectsStrictStructureAndLiveDrift(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	ancestor := filepath.Join(base, "ancestor")
+	leaf := filepath.Join(ancestor, "leaf")
+	testutil.FailErr(t, "mkdir leaf", os.MkdirAll(leaf, 0o700))
+
+	subj, err := pathgrant.BoundaryRefusalSubject(leaf, pathgrant.AccessWrite, true)
+	testutil.FailErr(t, "BoundaryRefusalSubject", err)
+	plan, err := PathAccessPlan([]pathgrant.Subject{subj}, ProposedAction{
+		Invocation: ActionInvocation{Tool: "write_root"},
+		Scope:      ActionScope{SessionID: "s1", RootSessionID: "s1", ProjectID: "p1"},
+	})
+	testutil.FailErr(t, "PathAccessPlan", err)
+	stored, err := storeApprovalPlan(plan)
+	testutil.FailErr(t, "storeApprovalPlan", err)
+
+	// Post-offer inaccessible ancestor must not fail stored plan reload.
+	testutil.FailErr(t, "chmod 0000 ancestor", os.Chmod(ancestor, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(ancestor, 0o700) })
+	if _, err := approvalPlanFromMap(stored); err != nil {
+		t.Fatalf("approvalPlanFromMap failed after ancestor became inaccessible: %v", err)
+	}
+
+	// Structurally non-canonical stored path must still be rejected.
+	bad := stored["path_subjects"].([]any)[0].(map[string]any)
+	bad["path"] = ancestor + "/./leaf"
+	if _, err := approvalPlanFromMap(stored); err == nil {
+		t.Fatal("approvalPlanFromMap accepted structurally non-canonical path subject")
 	}
 }
 

@@ -23,6 +23,7 @@ func authorityKnownType(t reflect.Type) bool {
 	}
 	switch t {
 	case reflect.TypeFor[socketref.Binding](), reflect.TypeFor[socketref.Enforcement](), reflect.TypeFor[string](), reflect.TypeFor[bool](), reflect.TypeFor[int](), reflect.TypeFor[uint16](), authorityTimeType,
+		reflect.TypeFor[map[string]string](),
 		reflect.TypeFor[ApprovalOption](), reflect.TypeFor[ApprovalOptionKind](), reflect.TypeFor[ApprovalOptionRung](), reflect.TypeFor[ApprovalOptionDecision](),
 		reflect.TypeFor[ApprovalGrantScope](), reflect.TypeFor[ApprovalAuthorityDelta](), reflect.TypeFor[AuthorityDeltaKind](),
 		reflect.TypeFor[ApprovalGrant](), reflect.TypeFor[ApprovalGrantPredicate](), reflect.TypeFor[LocalPort](),
