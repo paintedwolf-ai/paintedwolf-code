@@ -237,14 +237,10 @@ const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom", "other"] as con
 
 export type ProviderPickerGroup = (typeof PROVIDER_PICKER_GROUP_ORDER)[number];
 
-export const INCLUDED_PROVIDER_ID = "nativegen";
-
 export function isIncludedProvider(
-  provider: Pick<ProviderMeta, "id" | "kind">,
+  provider: Pick<ProviderMeta, "local_runtime">,
 ): boolean {
-  const id = provider.id?.trim() ?? "";
-  const kind = provider.kind?.trim() || id;
-  return id === INCLUDED_PROVIDER_ID || kind === INCLUDED_PROVIDER_ID;
+  return provider.local_runtime !== undefined;
 }
 
 /** Empty platforms and unknown hosts allow the provider. */
@@ -690,8 +686,8 @@ export function groupProvidersByKind(
     });
   }
   return [...groups.values()].sort((a, b) => {
-    const aIncluded = a.kind === INCLUDED_PROVIDER_ID ? 0 : 1;
-    const bIncluded = b.kind === INCLUDED_PROVIDER_ID ? 0 : 1;
+    const aIncluded = a.providers.some(isIncludedProvider) ? 0 : 1;
+    const bIncluded = b.providers.some(isIncludedProvider) ? 0 : 1;
     if (aIncluded !== bIncluded) return aIncluded - bIncluded;
     return a.label.localeCompare(b.label);
   });

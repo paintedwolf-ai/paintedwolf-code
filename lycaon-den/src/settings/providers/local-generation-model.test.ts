@@ -7,6 +7,8 @@ describe("included model readiness", () => {
   it("keeps the bundled provider first in the local group", () => {
     const included = includedProvider();
     expect(isIncludedProvider(included)).toBe(true);
+    expect(isIncludedProvider({ ...included, id: "custom-local", kind: "custom-local" })).toBe(true);
+    expect(isIncludedProvider({ ...included, local_runtime: undefined })).toBe(false);
     expect(providerPickerGroup(included)).toBe("local");
     expect(groupProvidersByKind([included])[0]?.kind).toBe("nativegen");
   });

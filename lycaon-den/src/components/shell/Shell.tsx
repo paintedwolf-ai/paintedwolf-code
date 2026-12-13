@@ -188,7 +188,7 @@ export function Shell(props: ShellProps) {
   });
 
   const { navigateFromSearch, revealFromSearch, crossbarGotoTargets, navigateFromCrossbarGoto } = createShellSearchNavigation({
-    ...scope, closeSearch, closeLauncher: () => setLauncherOpen(false),
+    ...scope, settingsStore: props.settingsStore, closeSearch, closeLauncher: () => setLauncherOpen(false),
     openProject: (id) => openProject(id), resumeSession: (row, options) => resumeSession(row, options),
     openWorkers, openWorklog: () => sessionDrawer.openWorklog(), attentionIndex, securityScannersFeatureOn, routeToStage, selectSettingsSection, openSettings,
     openStageWithPlacement: (stage, arrival) => openStageWithPlacement(stage, arrival),
