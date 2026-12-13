@@ -242,10 +242,14 @@ func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, wor
 	if workspaceID == "" {
 		workspaceID = sourceworkspace.ID(tctx.Identity.ProjectID, tctx.Source.Roots)
 	}
+	workspaceKind := tctx.Source.SourceWorkspaceKind
+	if root.ID != "" && root.ID == tctx.Source.OutsideRoot.ID {
+		workspaceKind = api.SourceWorkspaceKindProject
+	}
 	change := sourcefeed.Change{
 		ProjectID:     tctx.Identity.ProjectID,
 		WorkspaceID:   workspaceID,
-		WorkspaceKind: tctx.Source.SourceWorkspaceKind,
+		WorkspaceKind: workspaceKind,
 		RootID:        root.ID,
 		Path:          path,
 		FromPath:      fromPath,
