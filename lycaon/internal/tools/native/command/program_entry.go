@@ -729,14 +729,14 @@ func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontrac
 
 // settleProgram records the evaluator's aggregate; a supervisor stop or loss
 // overrides it with the interruption RunProgram reported.
-func (r *ProgramRuntime) settleProgram(ctx context.Context, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
+func settleProgram(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, result toolcontract.ProducerResult, evaluated commandprogram.ProgramOutcome, stopped bool) error {
 	settlement := evaluated.Settlement("output:program-source:" + run.root.Identity.ProgramID)
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
 		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, toolrejection.ToolOwnerInterruptedCode
 	}
-	return r.Recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
+	return recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
 }
 
 // evaluatedResult is the aggregate utility outcome of an evaluated program.

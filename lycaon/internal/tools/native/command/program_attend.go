@@ -287,7 +287,7 @@ func (r *ProgramRuntime) interruptProgram(ctx context.Context, run *programRun, 
 func (r *ProgramRuntime) recordDetachedSettlement(ctx context.Context, run *programRun, ending *programEnding) {
 	ending.recordOnce.Do(func() {
 		r.recordParkedRun(ctx, run)
-		r.recordDetachedEffects(ctx, run)
+		recordDetachedEffects(ctx, r.Effects, run)
 		r.reviewProgramPathRefusals(ctx, run)
 	})
 }
@@ -306,12 +306,12 @@ func (r *ProgramRuntime) recordParkedRun(ctx context.Context, run *programRun) {
 }
 
 // Commit effects recorded after the program's tool result was published.
-func (r *ProgramRuntime) recordDetachedEffects(ctx context.Context, run *programRun) {
+func recordDetachedEffects(ctx context.Context, effects tools.ProgramEffectSink, run *programRun) {
 	late := run.tc.Effects.Out.TakeCommitted()
-	if r.Effects == nil {
+	if effects == nil {
 		return
 	}
-	r.Effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
+	effects.AppendProgramEffects(ctx, run.tc.Identity.SessionID, run.tc.Identity.ToolCallID, tools.ProgramEffects{
 		FileEdits: late.FileEdits, Omitted: late.FileEditsOmitted, OmittedEdits: late.OmittedFileEdits(),
 		SourceContext: late.SourceContext, Observation: observationFact(run.window.fact()),
 	})
@@ -396,7 +396,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	settler := objective.Settler{Recorder: r.Recorder, ProgressStore: r.ProgressStore}
 	delayed := newDelayedVerificationHook(run, e, settler, r.SourceRuns, r.Sessions)
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
-		settled <- r.settleProgram(ctx, run, result, evaluated, stopped)
+		settled <- settleProgram(ctx, r.Recorder, run, result, evaluated, stopped)
 		delayed.onAfterJobs(ctx, stopped)
 		lifetime.settled()
 	})
