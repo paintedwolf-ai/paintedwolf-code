@@ -612,7 +612,11 @@ func (l *toolBatch) executeOneToolCall(
 	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
 	}
-	projected := l.fitToolOutput(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded())
+	projected := l.fitToolOutputWithMeta(ctx, sess, tc.Name, tc.Args, run.content, run.succeeded(), toolOutputFitMeta{
+		toolCallID:       tc.ID,
+		occurrenceKey:    toolCtx.Invocation.ID,
+		sessionOutputDir: toolCtx.Host.SessionOutputDir,
+	})
 	if projected.reject != nil {
 		run = l.Tools.refuseOutputDelivery(ctx, sess, tc, toolCtx, run, projected.reject.Code, projected.reject.Data)
 		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)

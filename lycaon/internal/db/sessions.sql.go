@@ -144,6 +144,9 @@ SELECT (
 ) + (
     SELECT COUNT(*) FROM compaction_spill_refs cref
     WHERE cref.project_id = ?1 AND cref.rel_path = ?2
+) + (
+    SELECT COUNT(*) FROM session_output_views vref
+    WHERE vref.project_id = ?1 AND vref.blob_rel_path = ?2
 ) AS count
 `
 

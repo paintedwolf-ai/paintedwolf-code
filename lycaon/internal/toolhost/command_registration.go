@@ -326,6 +326,11 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
+	if tc.Host.SessionOutputViews != nil && strings.TrimSpace(tc.Host.SessionOutputDir) != "" {
+		if err := tc.Host.SessionOutputViews.EnsureSessionViews(ctx, tc.Identity.SessionID, tc.Host.SessionOutputDir); err != nil {
+			return portablepython.ToolRequest{}, err
+		}
+	}
 	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor

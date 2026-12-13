@@ -2,8 +2,14 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/invocation"
@@ -69,4 +75,121 @@ func (r *ProgramRuntime) materializeProgramOutputs(ctx context.Context, outputs 
 			after = file.ID
 		}
 	}
+}
+
+// RepairCommandOutputView verifies one existing command stream view under
+// outputDir and repairs it from durable retention if missing or tampered.
+func (r *ProgramRuntime) RepairCommandOutputView(ctx context.Context, sessionID, outputDir, relPath string) error {
+	if r == nil || r.Recorder == nil || sessionID == "" || outputDir == "" {
+		return nil
+	}
+	parsed, ok := parseCommandOutputRel(relPath)
+	if !ok {
+		return nil
+	}
+	file, found, err := r.Recorder.LookupProgramOutputFile(ctx, sessionID, parsed.ProgramID, parsed.ExecutionID, parsed.Stream)
+	if err != nil || !found {
+		return err
+	}
+	return r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file)
+}
+
+// EnsureCommandOutputViews verifies and repairs missing or damaged command
+// stream views for sessionID before handing outputDir to a command or guest.
+func (r *ProgramRuntime) EnsureCommandOutputViews(ctx context.Context, sessionID, outputDir string) error {
+	if r == nil || r.Recorder == nil || sessionID == "" || outputDir == "" {
+		return nil
+	}
+	var after string
+	for {
+		files, err := r.Recorder.SessionProgramOutputFiles(ctx, sessionID, after)
+		if err != nil || len(files) == 0 {
+			return err
+		}
+		for _, file := range files {
+			after = file.ID
+			if err := r.verifyAndRepairCommandFile(ctx, sessionID, outputDir, file); err != nil {
+				slog.WarnContext(ctx, "command output view repair unavailable", "session_id", sessionID, "program_id", file.ProgramID, "stream", file.Stream, "error", err)
+			}
+		}
+	}
+}
+
+func (r *ProgramRuntime) verifyAndRepairCommandFile(ctx context.Context, sessionID, outputDir string, file invocation.ProgramOutputPublicationFile) error {
+	output := scratch.CommandOutput{ProgramID: file.ProgramID, ExecutionID: file.ExecutionID, Stream: file.Stream}
+	rel, err := output.Path()
+	if err != nil {
+		return err
+	}
+	abs := filepath.Join(outputDir, filepath.FromSlash(rel))
+	if info, statErr := os.Lstat(abs); statErr == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o444 && info.Size() == file.BlobSize {
+		if file.BlobSHA256 == "" {
+			return nil
+		}
+		if digest, hashErr := hashFileSHA256(abs); hashErr == nil && digest == file.BlobSHA256 {
+			return nil
+		}
+	}
+	outputs, err := r.sessionOutputs(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	body, err := outputs.Open(ctx, sessionID, file.ProgramID, file.Reference)
+	if err != nil {
+		return err
+	}
+	publishErr := scratch.PublishCommandOutput(outputDir, output, body.Reader)
+	return errors.Join(publishErr, body.Reader.Close())
+}
+
+func parseCommandOutputRel(rel string) (scratch.CommandOutput, bool) {
+	rel = filepath.ToSlash(strings.TrimSpace(rel))
+	if rel == "" || strings.HasPrefix(rel, scratch.ResultOutputsSubdir+"/") {
+		return scratch.CommandOutput{}, false
+	}
+	var prog, execID, leaf string
+	if strings.Contains(rel, "/") {
+		p, rest, ok := strings.Cut(rel, "/")
+		if !ok || strings.Contains(rest, "/") {
+			return scratch.CommandOutput{}, false
+		}
+		prog = p
+		leaf = rest
+	} else {
+		leaf = rel
+	}
+	var stream string
+	switch {
+	case strings.HasSuffix(leaf, ".stdout"):
+		stream = "stdout"
+		leaf = strings.TrimSuffix(leaf, ".stdout")
+	case strings.HasSuffix(leaf, ".stderr"):
+		stream = "stderr"
+		leaf = strings.TrimSuffix(leaf, ".stderr")
+	default:
+		return scratch.CommandOutput{}, false
+	}
+	if prog == "" {
+		prog = leaf
+	} else {
+		execID = leaf
+	}
+	out := scratch.CommandOutput{ProgramID: prog, ExecutionID: execID, Stream: stream}
+	if _, err := out.Path(); err != nil {
+		return scratch.CommandOutput{}, false
+	}
+	return out, true
+}
+
+func hashFileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

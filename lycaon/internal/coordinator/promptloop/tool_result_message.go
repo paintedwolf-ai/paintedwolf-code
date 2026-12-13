@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -11,11 +12,15 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/datamark"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -161,6 +166,18 @@ func (l *toolInvocations) truncateToolResultForSession(
 	maxBytes, maxSpillBytes int,
 	sess *api.Session,
 ) toolResultProjection {
+	return l.truncateToolResultForSessionWithMeta(ctx, tool, projection, rawContent, maxBytes, maxSpillBytes, sess, toolOutputFitMeta{})
+}
+
+func (l *toolInvocations) truncateToolResultForSessionWithMeta(
+	ctx context.Context,
+	tool string,
+	projection toolResultStorageProjection,
+	rawContent string,
+	maxBytes, maxSpillBytes int,
+	sess *api.Session,
+	meta toolOutputFitMeta,
+) toolResultProjection {
 	hostDataDir := ""
 	if sess != nil {
 		hostDataDir = project.HostDataDir(l.Deps.DataDir, sess.ProjectID)
@@ -238,7 +255,59 @@ func (l *toolInvocations) truncateToolResultForSession(
 			"spill_bytes", out.SpillBytes,
 			"spill_path", out.SpillPath)
 	}
-	hintVars := spillHintVars(out)
+	var view *outputviews.View
+	viewUnavailableReason := ""
+	if out.SpillPath != "" && l.Deps.OutputViews != nil && sess != nil && strings.TrimSpace(meta.sessionOutputDir) != "" {
+		origin := "tool_result"
+		if overlayPromote {
+			origin = "overlay_promote"
+		}
+		published, viewErr := l.Deps.OutputViews.Publish(ctx, outputviews.PublishRequest{
+			SessionID:      sess.ID,
+			ProjectID:      sess.ProjectID,
+			OccurrenceKey:  meta.occurrenceKey,
+			ToolName:       tool,
+			ToolCallID:     meta.toolCallID,
+			BlobRelPath:    out.SpillPath,
+			BlobSHA256:     out.RetainedSHA256,
+			Representation: out.Representation,
+			Complete:       out.Complete,
+			RetainedBytes:  int64(out.SpillBytes),
+			OriginalBytes:  int64(out.OriginalBytes),
+			Origin:         origin,
+			OutputDir:      meta.sessionOutputDir,
+		})
+		if viewErr == nil {
+			view = &published
+			if !overlayPromote && tooloutput.IsStructuredToolJSON(out.Preview) {
+				injected := tooloutput.InjectOutputView(out.Preview, tooloutput.OutputViewMetadata{
+					OutputPath:     published.OutputPath,
+					Representation: published.Representation,
+					Complete:       published.Complete,
+					RetainedBytes:  published.RetainedBytes,
+					OriginalBytes:  published.OriginalBytes,
+				})
+				if maxBytes <= 0 || len(injected) <= maxBytes {
+					out.Preview = injected
+				} else if fitted, ok := tooloutput.FitWireJSON(injected, maxBytes); ok {
+					out.Preview = fitted
+				}
+			}
+		} else {
+			if errors.Is(viewErr, outputviews.ErrQuotaExceeded) {
+				viewUnavailableReason = "quota_exceeded"
+			} else {
+				viewUnavailableReason = "unavailable"
+			}
+			spillWireLog.Warn("session output view unavailable",
+				"tool", tool,
+				"session_id", sess.ID,
+				"reason", viewUnavailableReason,
+				"error", viewErr)
+		}
+	}
+
+	hintVars := spillHintVars(out, view, viewUnavailableReason, durableContent)
 	if overlayPromote {
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
@@ -260,14 +329,44 @@ func (l *toolInvocations) truncateToolResultForSession(
 	}.withCode(hintCode)
 }
 
-func spillHintVars(out tooloutput.WireSpillOutcome) map[string]any {
-	return map[string]any{
-		"spill_path":     out.SpillPath,
-		"spill_bytes":    out.SpillBytes,
-		"original_bytes": out.OriginalBytes,
-		"max_file_bytes": readcaps.MaxFileBytes,
-		"spill_readable": out.SpillPath != "" && out.SpillBytes <= readcaps.MaxFileBytes,
+func spillHintVars(out tooloutput.WireSpillOutcome, view *outputviews.View, unavailableReason, durableContent string) map[string]any {
+	vars := map[string]any{
+		"spill_path":            out.SpillPath,
+		"spill_bytes":           out.SpillBytes,
+		"retained_bytes":        out.SpillBytes,
+		"original_bytes":        out.OriginalBytes,
+		"max_file_bytes":        readcaps.MaxFileBytes,
+		"spill_readable":        out.SpillPath != "" && out.SpillBytes <= readcaps.MaxFileBytes,
+		"output_representation": out.Representation,
+		"output_complete":       out.Complete,
 	}
+	if view != nil && view.OutputPath != "" {
+		vars["output_path"] = view.OutputPath
+		vars["shell_output_path"] = toolreach.QuotePath(view.OutputPath, nil)
+		vars["python_output_path"] = `os.path.join(os.environ["output"], "` + view.RelPath + `")`
+		vars["output_representation"] = view.Representation
+		vars["output_complete"] = view.Complete
+		vars["retained_bytes"] = view.RetainedBytes
+		vars["original_bytes"] = view.OriginalBytes
+	} else if unavailableReason != "" {
+		vars["output_unavailable_reason"] = unavailableReason
+	}
+	if handle := evidenceHandleFromContent(durableContent); handle != "" {
+		vars["evidence_handle"] = handle
+		// An evidence record captures at most 256 KiB; only advertise full
+		// recovery by handle when the handle holds the complete retained bytes.
+		vars["evidence_handle_full"] = !out.SpillCapped && out.SpillBytes > 0 && out.SpillBytes <= evidence.EvidenceCaptureBodyCapBytes
+	}
+	return vars
+}
+
+func evidenceHandleFromContent(content string) string {
+	if prefix, _ := hostmarker.SplitEvidenceHandleTag(content); prefix != "" {
+		if handle := hostmarker.EvidenceTagHandle(prefix); handle != "" {
+			return handle
+		}
+	}
+	return toolOutputField(content, "evidence_handle")
 }
 
 // toolOutputField reads a string member of the last JSON object in a tool's
