@@ -3,12 +3,12 @@ package page
 import (
 	"context"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"os"
-	"path/filepath"
-	"strings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"os"
+	"path/filepath"
+	"strings"
 )
 
 // resolveCaptureProjectDir resolves paths in the caller's workspace view.
