@@ -4,15 +4,13 @@ import re
 KINDS = frozenset({'runtime_service', 'construction', 'data_record', 'projection',
                    'algorithm', 'test_suite', 'module'})
 STATES = frozenset({'refactor', 'retained', 'ceiling_exceeded', 'boundary_changed', 'shape_changed'})
+# Retained reviews whose evidence no longer holds; each needs a renewed decision.
+RENEWED = frozenset({'ceiling_exceeded', 'boundary_changed', 'shape_changed'})
 FIELDS = frozenset({'kind', 'workstream', 'disposition', 'reason', 'reviewed_commit',
                     'ceiling', 'boundaries', 'state', 'reviewed_shape'})
 
 
-def has_review_shape(category):
-    return category.startswith('go_') or category in {'ts_local_dependencies', 'source_directories', 'test_directories'}
-
-
-def validate_review(review, row, relative):
+def validate_review(review, row, relative, has_shape):
     if not isinstance(review, dict) or set(review) != FIELDS:
         raise ValueError('invalid architectural review shape')
     if (not isinstance(review['kind'], str) or review['kind'] not in KINDS
@@ -41,7 +39,7 @@ def validate_review(review, row, relative):
         if not relative(path) or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
             raise ValueError('invalid architectural review boundary')
     shape = review['reviewed_shape']
-    if has_review_shape(row['category']):
+    if has_shape:
         if not isinstance(shape, str) or not re.fullmatch('[0-9a-f]{64}', shape):
             raise ValueError('retained structural artifact requires its reviewed shape')
     elif shape:

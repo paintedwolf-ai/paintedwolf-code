@@ -14,7 +14,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/captureprojection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Page evidence bounds. Every stream keeps its newest records; a report shows failures first.
@@ -443,7 +443,7 @@ func projectEvidence(ctx context.Context, projector *captureprojection.Projector
 		channel string
 		value   any
 	}{{"capture.browser.network", &ev.Network}, {"capture.browser.errors", &ev.Errors}} {
-		raw, err := surveyjson.Marshal(field.value)
+		raw, err := literaljson.Marshal(field.value)
 		if err != nil {
 			return PageEvidence{}, err
 		}

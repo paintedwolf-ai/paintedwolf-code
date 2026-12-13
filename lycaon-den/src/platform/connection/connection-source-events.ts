@@ -2,6 +2,7 @@ import { receiveSourceViewEvent } from "../../ui/paged-view/source-view-session.
 import { applyAgentPresenceEvent } from "../../files/components/agent-presence-store.ts";
 import { applySourceChangesEvent } from "../../files/source/source-events.ts";
 import { applySourceOperationEvent } from "../../store/source-operations.ts";
+import { applySourceIndexCoverageEvent } from "../../files/source/source-index-events.ts";
 import { applyFileBriefingEvent } from "../../files/components/file-briefing-live.ts";
 import { applyBriefingEvent } from "../../briefing/briefing-live.ts";
 import { receiveEditorDocumentEvent } from "../../files/documents/editor-document.ts";
@@ -20,6 +21,9 @@ export const connectionSourceEvents: TopicHandlers = {
   },
   source_operation: (ev) => {
     applySourceOperationEvent(ev);
+  },
+  source_index: (ev) => {
+    applySourceIndexCoverageEvent(ev);
   },
   file_briefing: (ev) => {
     if (fileSummariesSettingKnown() && fileSummariesEnabled()) {

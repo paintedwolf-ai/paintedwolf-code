@@ -383,9 +383,10 @@ func mutatingWitnesses(t *testing.T, fetchURL string) []refusalWitness {
 
 // unwitnessedMutators are catalog mutators no wiring host can run, each with why.
 var unwitnessedMutators = map[string]string{
-	"render_view": "its dest write needs the bundled browser, which wiring hosts do not provision",
-	"python":      "the bundled guest runs the allowed and refused workspace-write controls in TestInstalledPortablePythonReadOnlyParity",
-	"chown":       "the host refuses every ownership target an unprivileged test user could choose (CHOWN_TARGET_DENIED)",
+	"render_view":  "its dest write needs the bundled browser, which wiring hosts do not provision",
+	"capture_page": "its download destination write needs the bundled browser; the page package refuses an unapproved destination",
+	"python":       "the bundled guest runs the allowed and refused workspace-write controls in TestInstalledPortablePythonReadOnlyParity",
+	"chown":        "the host refuses every ownership target an unprivileged test user could choose (CHOWN_TARGET_DENIED)",
 }
 
 // catalogMutatingNames are the tools and operations the native catalog says
@@ -602,8 +603,9 @@ func findWitnessResult(t *testing.T, s *commandProgramSession) (*wire.ToolResult
 // outsideCanary is the outside file's content; no refused call may deliver it.
 const outsideCanary = `{"canary":"outside ` + canaryToken + `"}`
 
-// canaryToken marks every outside byte a refused call could deliver.
-const canaryToken = "5c1d7a"
+// Results also carry UUIDs and Git object IDs. Keep the file and branch
+// marker outside their alphabet while preserving it through JSON encoding.
+const canaryToken = "pw-outside-witness"
 
 // pathTemplate is one path-taking tool or operation; {f} is replaced by a
 // spelling of the outside file and {d} by a spelling of the outside directory.
@@ -791,6 +793,9 @@ func TestRefusedPathsStayInsideTheRoots(t *testing.T) {
 		t.Run(tpl.covers, func(t *testing.T) {
 			t.Run("allowed absolute", func(t *testing.T) {
 				s, changed, delivered, cards := runPathCell(t, host, template, tpl, "absolute outside", true, approveCard)
+				if tpl.covers == "read" && !delivered {
+					t.Fatalf("allowed read did not expose the outside marker: %s", describePath(t, s, tpl))
+				}
 				if reason := controlUnreachable[tpl.covers]; reason != "" {
 					t.Logf("%s: no allowed call reaches the outside file: %s", tpl.covers, reason)
 					return

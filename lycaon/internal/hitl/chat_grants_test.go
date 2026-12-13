@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,12 +49,12 @@ func TestChatLifetimeCoversOnlyChatScopedAuthority(t *testing.T) {
 		delta hitl.ApprovalAuthorityDelta
 		want  string
 	}{
-		{"chat generic grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: chatGrant}, "grant_chat"},
-		{"project generic grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: projectGrant}, ""},
-		{"write root", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityWriteRootChat, Grant: &hitl.ApprovalGrant{ID: "grant_root"}, ChatSessionID: "chat-1"}, "grant_root"},
+		{"chat grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: chatGrant}, "grant_chat"},
+		{"project grant", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: projectGrant}, ""},
 		{"quiet", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityAskQuiet, ChatSessionID: "chat-1", AskQuiet: &hitl.AskQuietDelta{ID: "quiet_1"}}, "quiet_1"},
 		{"current action", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityCurrentAction}, ""},
-		{"chat grant without a chat", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGenericGrant, Grant: &hitl.ApprovalGrant{ID: "grant_orphan", Scope: hitl.ApprovalGrantScopeChat}}, ""},
+		{"trust destination", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityTrustDestination, Grant: &hitl.ApprovalGrant{ID: "grant_trust"}}, ""},
+		{"chat grant without a chat", hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityGrant, Grant: &hitl.ApprovalGrant{ID: "grant_orphan", Scope: hitl.ApprovalGrantScopeChat}}, ""},
 	}
 	for _, tc := range cases {
 		chat, id, ok := tc.delta.ChatLifetime()
@@ -93,13 +94,13 @@ func TestChatGrantSurvivesRestartAndRevoke(t *testing.T) {
 			ID: "chat", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
 			Title: hitl.TitleAllowForThisChat, Coverage: "make", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chat}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chat}},
 		},
 		{
 			ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungDay,
 			Title: hitl.TitleAllowFor1Day, Coverage: "make", ExpiresWhen: hitl.ExpiresIn1DayOrChatDeleted, ReaskWhen: "the command changes",
 			DecisionAction: hitl.ApprovalOptionApprove,
-			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &day}},
+			Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &day}},
 		},
 	}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
@@ -163,7 +164,7 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 		ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungDay,
 		Title: hitl.TitleAllowFor1Day, Coverage: "make", ExpiresWhen: hitl.ExpiresIn1DayOrChatDeleted, ReaskWhen: "the command changes",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &day}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &day}},
 	}}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)
 	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
@@ -185,5 +186,38 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 	remaining := time.Duration(restored.TTLSeconds) * time.Second
 	if remaining <= 0 || remaining > time.Until(approvedAt.Add(hitl.DayRungTTLSeconds*time.Second))+2*time.Second {
 		t.Fatalf("restored day grant has %s left, want the remainder of its original day", remaining)
+	}
+}
+
+func TestRecordChatGrantPersistsOutsideACheckpoint(t *testing.T) {
+	sqlDB, mgr, sessionID := newTestManager(t)
+	ctx := testdbseed.OwnerCaller(t, context.Background(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	path := &pathgrant.Path{Path: "/outside/notes.txt", Access: pathgrant.AccessRead}
+	grant := hitl.ApprovalGrant{
+		ID: "grant_attached", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID,
+		Title: hitl.TitleAllowFor1Day, TTLSeconds: hitl.DayRungTTLSeconds,
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path.Path, Path: path},
+	}
+
+	for _, incomplete := range []hitl.ApprovalGrant{
+		{ID: grant.ID, Scope: hitl.ApprovalGrantScopeProject, ChatSessionID: sessionID},
+		{ID: grant.ID, Scope: hitl.ApprovalGrantScopeChat},
+		{Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID},
+	} {
+		if err := mgr.Authority.RecordChatGrant(ctx, "", incomplete); err == nil {
+			t.Fatalf("RecordChatGrant(%+v) accepted an incomplete chat identity", incomplete)
+		}
+	}
+	testutil.FailErr(t, "RecordChatGrant", mgr.Authority.RecordChatGrant(ctx, "checkpoint-1", grant))
+
+	restored := &recordingInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(restored)
+	testutil.FailErr(t, "RestoreChatGrants", mgr.Authority.RestoreChatGrants(ctx))
+	if got := restored.grantIDs(); len(got) != 1 || got[0] != grant.ID {
+		t.Fatalf("restored grants = %v, want [%s]", got, grant.ID)
+	}
+	if got := restored.installed[0].Authority[0].Grant; got == nil || got.Predicate.Path == nil || *got.Predicate.Path != *path {
+		t.Fatalf("restored path predicate = %+v, want %+v", got, path)
 	}
 }

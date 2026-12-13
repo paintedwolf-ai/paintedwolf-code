@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -33,7 +34,7 @@ func TestDetectorApplyFindingsAndWhen(t *testing.T) {
 		ID:          "DETECTOR_ECHO_THRESHOLD",
 		Kind:        KindDetector,
 		Anchor:      AnchorToolPreInvoke,
-		Effect:      EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Emit:        "guard:detector",
 		When:        "prompt_injection_score > 0.8",
 		Detector:    &DetectorRef{Ref: "detector://echo"},
@@ -47,7 +48,7 @@ func TestDetectorApplyFindingsAndWhen(t *testing.T) {
 
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, NewGuardContext())
 	testutil.FailErr(t, "evaluate", err)
-	if res.Decision == nil || res.Decision.Effect != EffectBlock {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("expected block, got %#v", res.Decision)
 	}
 
@@ -69,7 +70,7 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 		ID:          "DETECTOR_FAIL",
 		Kind:        KindDetector,
 		Anchor:      AnchorToolPreInvoke,
-		Effect:      EffectBlock,
+		Effect:      oarcore.EffectBlock,
 		Emit:        "guard:detector",
 		When:        "prompt_injection_score > 0.8",
 		Detector:    &DetectorRef{Ref: "detector://always-fail"},
@@ -82,7 +83,7 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 	p.SetDetectors(reg)
 	res, err := p.Evaluate(context.Background(), StagePreInvoke, NewGuardContext())
 	testutil.FailErr(t, "evaluate", err)
-	if res.Decision == nil || res.Decision.Effect != EffectBlock {
+	if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("fail_closed should treat detector error as block, got %#v", res.Decision)
 	}
 }
@@ -90,8 +91,8 @@ func TestDetectorOnErrorFailClosed(t *testing.T) {
 // [OAR-DOC-22] Provenance never permits replacing the same qualified rule.
 func TestMergeTieredRejectsEveryDuplicateIdentity(t *testing.T) {
 	for _, tier := range []Tier{TierBuiltin, TierPack} {
-		first := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: EffectBlock, Tier: TierBuiltin, Source: "builtin", Mandatory: true}})
-		second := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: EffectWarn, Tier: tier, Source: "extension"}})
+		first := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: oarcore.EffectBlock, Tier: TierBuiltin, Source: "builtin", Mandatory: true}})
+		second := NewRuleSet([]*Rule{{ID: "R1", Kind: KindPolicy, Anchor: "a", Effect: oarcore.EffectWarn, Tier: tier, Source: "extension"}})
 		if _, err := MergeTiered(first, second); err == nil {
 			t.Fatalf("duplicate identity accepted from %s", tier)
 		}

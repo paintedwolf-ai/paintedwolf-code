@@ -70,6 +70,8 @@ func (c *Directories) ObserveDirectory(ctx context.Context, projectID string, ro
 func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir string, limit int, priority backgroundwork.Priority) (DirectoryObservation, error) {
 	releaseInterest := store.observationInterests.join(dir, priority)
 	defer releaseInterest()
+	// A shared flight begun before the caller's invalidations lists what they replaced.
+	required := store.observationMark(dir)
 	for attempt := 0; attempt < 4; attempt++ {
 		observation, err := store.observations.Join(ctx, dir, limit, func(value DirectoryObservation) int { return value.Entries }, func(ctx context.Context, publish func(DirectoryObservation), demand func() int) (DirectoryObservation, error) {
 			observation, err := c.observeDirectory(ctx, store, dir, publish, demand)
@@ -81,7 +83,7 @@ func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir s
 			}
 			return observation, err
 		})
-		if errors.Is(err, errObservationChanged) || errors.Is(err, backgroundwork.ErrSuperseded) {
+		if errors.Is(err, errObservationChanged) || errors.Is(err, backgroundwork.ErrSuperseded) || err == nil && observation.Invalidation < required {
 			continue
 		}
 		if err != nil || observation.Complete || limit > 0 && observation.Entries >= limit {
@@ -143,15 +145,15 @@ func (c *Directories) observeDirectory(ctx context.Context, store *indexStore, d
 func readObservationNodes(root *os.Root, directory *observationDirectory, dir string, batch []directoryEntry) []indexNode {
 	nodes := make([]indexNode, 0, len(batch))
 	for _, entry := range batch {
-		rel := path.Join(dir, entry.Name())
 		if directory.privateFilter.Contains(entry.Name()) {
 			continue
 		}
-		physical := path.Join(directory.resolved, entry.Name())
+		rel := path.Join(dir, entry.Name())
 		node := indexNode{path: rel, parent: dir, name: entry.Name(), depth: pathDepth(rel),
 			isDir: entry.IsDir(), isSymlink: entry.Type()&os.ModeSymlink != 0,
 			regular: entry.Type().IsRegular(), hidden: hiddenIndexPath(rel)}
 		if node.isSymlink {
+			physical := path.Join(directory.resolved, entry.Name())
 			targetPath, targetErr := observationPath(root, physical)
 			if targetErr == nil {
 				target, statErr := root.Stat(filepath.FromSlash(targetPath))

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/promptunit"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -28,7 +29,7 @@ import (
 
 func promptNameCatalog(t *testing.T) (*toolvocab.Catalog, []sandbox.ToolProfile) {
 	t.Helper()
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	contractcheck.FailErr(t, "load tool profiles", err)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
@@ -180,7 +181,7 @@ func checkCorpusAgainstAuthority(
 // An Ask coordinator, which is not offered command, is told no command
 // utilities.
 func TestAskModeWithholdsCommandUtilities(t *testing.T) {
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	contractcheck.FailErr(t, "load profiles", err)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)

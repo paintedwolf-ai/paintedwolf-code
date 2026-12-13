@@ -26,6 +26,12 @@ schema:
     process_handle:
       type: string
       description: Running handle from command background:true for the loopback app.
+    download_dir:
+      type: string
+      description: >-
+        Existing folder for files the drive downloads: session folder, `@label/path`, or an
+        approved write root. Omit to deny downloads. Saved files appear in downloads with
+        path, size and sha256.
     actions:
       type: array
       description: >-

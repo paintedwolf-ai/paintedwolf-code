@@ -26,8 +26,7 @@ type SnapshotInput struct {
 	Reader      guidance.EvidenceLedgerReader
 }
 
-// ShouldCurateSynthesis implements the byte thresholds in
-// docs/tools.md § Synthesis evidence curate.
+// ShouldCurateSynthesis applies the synthesis evidence curate byte thresholds.
 func ShouldCurateSynthesis(stats SnapshotStats) bool {
 	if stats.WorkerCount == 0 || stats.MergedBytes == 0 {
 		return false

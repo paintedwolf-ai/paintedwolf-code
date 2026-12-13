@@ -1,9 +1,11 @@
 import type {
   CitationGrounding,
+  WorkerHistoryRound,
   WorkerSummaryMeta,
   WorkerTask,
 } from "../../api/types.ts";
 import { citationGroundingPresent } from "../grounding/citation-grounding-model.ts";
+import { matchesWorkerIdentity, workerJobRef } from "./worker-identity.ts";
 import {
   workerFailureDisplay,
   workerFailureStatusLines,
@@ -55,17 +57,20 @@ function workerStillRunning(worker?: WorkerTask): boolean {
   );
 }
 
+/**
+ * The audit for one job: the round summary's when it names that job, else the
+ * worker row's when the row is that job. The job is the one selected, else the
+ * summary's own, else the row's.
+ */
 export function resolveCitationGrounding(
   meta?: WorkerSummaryMeta,
   worker?: WorkerTask,
   selectedJobId?: string,
 ): CitationGrounding | undefined {
-  if (meta?.grounding) return meta.grounding;
-  const targetId = selectedJobId?.trim() || meta?.worker_id?.trim();
-  if (targetId && worker?.id?.trim() && targetId !== worker.id.trim()) {
-    return undefined;
-  }
-  return worker?.result?.grounding;
+  const jobId = workerEvidenceJobId(meta, worker, selectedJobId);
+  if (!jobId) return undefined;
+  if (meta?.grounding && meta.worker_id.trim() === jobId) return meta.grounding;
+  return worker && matchesWorkerIdentity(worker, workerJobRef(jobId)) ? worker.result?.grounding : undefined;
 }
 
 function pendingView(
@@ -113,4 +118,18 @@ export function buildWorkerEvidenceFallbackView(
   return pendingView(jobId, "Verification audit unavailable", [
     "This worker run has no grounding audit on the wire.",
   ]);
+}
+
+/** The result a reviewer round reviewed; the live worker row speaks only for its own job. */
+export function workerRoundReviewedHandle(
+  round: WorkerHistoryRound,
+  worker: WorkerTask,
+): string | undefined {
+  const liveJob = matchesWorkerIdentity(worker, workerJobRef(round.worker_id)) ? worker : undefined;
+  return round.review_of?.trim() || workerReviewedResultHandle(round.worker_summary, liveJob);
+}
+
+/** Whether the host audited this round's citations, so the Evidence section has its audit to open. */
+export function workerRoundHasEvidence(worker: WorkerTask, round: WorkerHistoryRound): boolean {
+  return citationGroundingPresent(resolveCitationGrounding(round.worker_summary, worker, round.worker_id));
 }

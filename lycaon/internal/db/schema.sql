@@ -1771,7 +1771,9 @@ CREATE TABLE IF NOT EXISTS messages (
     reasoning_json TEXT CHECK (reasoning_json = '' OR json_valid(reasoning_json)),
     completion_report_json TEXT CHECK (completion_report_json = '' OR json_valid(completion_report_json)),
     -- Secret-screen revision; zero means unscreened.
-    secret_screen_generation INTEGER NOT NULL DEFAULT 0
+    secret_screen_generation INTEGER NOT NULL DEFAULT 0,
+    -- For an agent note, the assistant message whose tool calls it reads above.
+    note_carrier_id TEXT NOT NULL DEFAULT '' CHECK (note_carrier_id = '' OR kind = 'agent_note')
 ) STRICT;
 
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
@@ -2939,7 +2941,13 @@ CREATE TABLE IF NOT EXISTS chat_grants (
     chat_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
     checkpoint_id TEXT NOT NULL,
-    delta_json TEXT NOT NULL CHECK (json_valid(delta_json)),
+    delta_json TEXT NOT NULL CHECK (
+        json_valid(delta_json) AND
+        json_extract(delta_json, '$.kind') IN (
+            'grant',
+            'ask_quiet'
+        )
+    ),
     created_at TEXT NOT NULL,
     expires_at TEXT,
     -- Lossless native authority; the JSON columns hold only its screened display.
@@ -5555,6 +5563,9 @@ BEGIN UPDATE workflow_runs SET review_revision=review_revision+1 WHERE id IN (SE
 
 -- A worker ties a child session's jobs together under one name in its
 -- coordinator's session. Roster states derive from these records and the jobs.
+-- charter_json is the worker's task charter, the one source of its goal and
+-- of every rendering of its assignment; criteria_json holds the typed criteria
+-- the host evaluates at closeout.
 CREATE TABLE workers (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -5566,7 +5577,7 @@ CREATE TABLE workers (
         'read', 'write'
         -- codegen:TaskScopeMode:end
     )),
-    brief TEXT NOT NULL DEFAULT '',
+    charter_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(charter_json)),
     child_session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
     delegation_id TEXT,
     leg_id TEXT,
@@ -5643,6 +5654,8 @@ CREATE TABLE worker_rounds (
     settled_at TEXT,
     -- The checkpoint the round published at settlement; '' when it changed nothing.
     checkpoint_id TEXT NOT NULL DEFAULT '',
+    -- The worker's standing brief when the round was admitted, after any change the admission made.
+    brief TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, ordinal),
     CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),

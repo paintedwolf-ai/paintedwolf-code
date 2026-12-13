@@ -2,16 +2,10 @@ package toolusage
 
 import (
 	"encoding/json"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/logview"
-)
-
-var (
-	reMatchLines  = regexp.MustCompile(`(?m)^\s*\d+:`)
-	reResultCount = regexp.MustCompile(`"count"\s*:\s*(\d+)`)
+	"github.com/lycaon/lycaon/internal/tools/native/survey"
 )
 
 type readArgs struct {
@@ -68,17 +62,12 @@ func AnalyzeCapture(mode, captureDir string, sessions []logview.SessionRecord, l
 				}
 			case "grep":
 				p.Search.GrepCalls++
-				if n := cardinalityFromResult(event.Result, "grep"); n >= 0 {
+				if n, ok := survey.GrepResultEntries(event.Result); ok {
 					p.Search.GrepMatchCardinality = append(p.Search.GrepMatchCardinality, n)
 				}
 			case "find":
 				p.Search.FindCalls++
-				if n := cardinalityFromResult(event.Result, "find"); n >= 0 {
-					p.Search.FindResultCardinality = append(p.Search.FindResultCardinality, n)
-				}
-			case "glob":
-				p.Search.GlobCalls++
-				if n := cardinalityFromResult(event.Result, "glob"); n >= 0 {
+				if n, ok := survey.FindResultEntries(event.Result); ok {
 					p.Search.FindResultCardinality = append(p.Search.FindResultCardinality, n)
 				}
 			}
@@ -249,25 +238,6 @@ func classifyRead(args json.RawMessage) (path string, wholeFile bool) {
 	path = strings.TrimSpace(a.Path)
 	scoped := a.Range != "" || a.Symbol != "" || a.Offset != nil || a.Full || strings.EqualFold(a.Mode, "content")
 	return path, !scoped
-}
-
-func cardinalityFromResult(result, tool string) int {
-	if strings.TrimSpace(result) == "" {
-		return -1
-	}
-	if m := reResultCount.FindStringSubmatch(result); len(m) == 2 {
-		if n, err := strconv.Atoi(m[1]); err == nil {
-			return n
-		}
-	}
-	switch tool {
-	case "grep":
-		return len(reMatchLines.FindAllStringIndex(result, -1))
-	case "find", "glob":
-		return strings.Count(result, "\n") + 1
-	default:
-		return -1
-	}
 }
 
 func cacheHitRate(prompt, cacheRead int) float64 {

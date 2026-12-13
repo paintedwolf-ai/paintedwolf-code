@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // RunningProgramResult identifies the original program; no statements are replayed.
@@ -133,7 +133,7 @@ func (r *ProgramRuntime) runningProgramResult(ctx context.Context, e *programEva
 			runningResult.OutputCursor = handoff.OutputCursor
 		}
 	}
-	result, err := surveyjson.Marshal(runningResult)
+	result, err := literaljson.Marshal(runningResult)
 	return string(result), err
 }
 

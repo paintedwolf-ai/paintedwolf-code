@@ -65,7 +65,7 @@ func settleRecoveredTask(ctx context.Context, queue WorkerQueue, branches Worker
 	if report.Reason != recovery.ReasonRecovered {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: report.Reason, Cause: report.Err})
 	}
-	_, lease, err := branches.EnsureWorkerBranch(ctx, task.ID)
+	_, lease, _, err := branches.EnsureWorkerBranch(ctx, task.ID)
 	if err != nil {
 		return failRecoveredTask(ctx, queue, task, &ViewRecoveryError{WorkerID: task.ID, Reason: recovery.ReasonCheckpointUnusable, Cause: err})
 	}

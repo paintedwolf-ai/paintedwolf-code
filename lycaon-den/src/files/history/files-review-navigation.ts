@@ -175,6 +175,7 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
       fileId: version.fileId,
       path: buffer.path,
       jobId: buffer.jobId,
+      workspaceKey: buffer.workspaceKey,
       intent: "permanent",
       revealLine: line,
     });
@@ -183,6 +184,7 @@ export function createFilesReviewNavigation(options: ReviewNavigationOptions) {
       rootId: buffer.rootId,
       path: buffer.path,
       ...(buffer.jobId ? { jobId: buffer.jobId } : {}),
+      workspaceKey: buffer.workspaceKey,
       line,
     });
   };

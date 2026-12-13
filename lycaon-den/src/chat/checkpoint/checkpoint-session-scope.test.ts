@@ -10,6 +10,7 @@ import {
 
 const workers: WorkerTask[] = [
   {
+    label: "implementer",
     id: "job-1",
     parent_session_id: "parent-1",
     child_session_id: "child-1",
@@ -18,6 +19,7 @@ const workers: WorkerTask[] = [
     created_at: "t",
   },
   {
+    label: "implementer",
     id: "job-2",
     parent_session_id: "parent-2",
     child_session_id: "child-other",

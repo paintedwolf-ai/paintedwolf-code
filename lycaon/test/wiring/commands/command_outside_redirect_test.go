@@ -25,7 +25,7 @@ func TestOutsideOutputRedirectAsksLikeANativeWrite(t *testing.T) {
 			s := newProgramHost(t, gate.PostureBalanced).programWithArgs(t, args, wire.CreateSessionRequest{}, "")
 			cards := runCommandWithApprovals(t, s, "recommended")
 			plan := cards[0].ToolApproval.Plan
-			if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || !slices.Contains(plan.Reasons, wire.GateOutsideRootsWrite) {
+			if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || !slices.Contains(plan.Reasons, wire.GateOutsideRootsWrite) {
 				t.Fatalf("redirect review = %+v", plan)
 			}
 			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != target {

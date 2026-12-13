@@ -4,9 +4,11 @@ import { expect, type Page } from "@playwright/test";
 import { openProjectFilesFixture, webE2e } from "./helpers.ts";
 
 async function fileAction(page: Page, name: string, action: string) {
-  // Row actions mount on hover.
-  await page.locator(`[data-files-ctx="tree-row"][data-name="${name}"]`).first().hover();
-  await page.getByRole("button", { name: `More actions for ${name}`, exact: true }).click();
+  // Focus keeps the action mounted when a new sibling moves the row under the pointer.
+  const row = page.locator(`[data-files-ctx="tree-row"][data-name="${name}"]`);
+  await row.getByTestId("files-tree-file").focus();
+  await row.hover();
+  await row.getByRole("button", { name: `More actions for ${name}`, exact: true }).click();
   await page.getByRole("menuitem", { name: action, exact: true }).click();
 }
 

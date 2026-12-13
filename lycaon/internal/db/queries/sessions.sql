@@ -230,7 +230,7 @@ LIMIT 1;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ?
 ORDER BY ord;
@@ -239,7 +239,7 @@ ORDER BY ord;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND worker_job_id = ?
 ORDER BY ord;
@@ -248,7 +248,7 @@ ORDER BY ord;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND worker_job_id = ?
 ORDER BY ord DESC
@@ -258,7 +258,7 @@ LIMIT ?;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND worker_job_id = ? AND ord < ?
 ORDER BY ord DESC
@@ -268,7 +268,7 @@ LIMIT ?;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND worker_job_id = ? AND ord > ?
 ORDER BY ord ASC
@@ -285,7 +285,7 @@ WHERE session_id = ? AND worker_job_id = ?;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ?
 ORDER BY ord DESC
@@ -295,7 +295,7 @@ LIMIT ?;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND ord < ?
 ORDER BY ord DESC
@@ -305,7 +305,7 @@ LIMIT ?;
 SELECT id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
        progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json,
        evidence_handles_json, tool_calls_json, tool_result_json, worker_summary_json,
-       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
+       grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
 FROM messages
 WHERE session_id = ? AND ord > ?
 ORDER BY ord ASC
@@ -342,8 +342,8 @@ INSERT INTO messages (
     id, entry_id, session_id, role, content, origin, authority, trust_tier, author_person_id, content_parts_json, host_secret_redaction_json, kind, host_signal_id, worker_job_id, workflow_run_id, workflow_boundary_json,
     progress_complete_json, progress_update_json, workflow_feedback_json, workflow_explain_json, index_warming_json, blueprint_json, artifact_ids_json, evidence_handles_json,
     tool_calls_json, tool_result_json, worker_summary_json,
-    grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    grounding_json, navigation_refs_json, compacted_chunk_json, compaction_checkpoint, visibility, draft_version_count, draft_status, seq, ord, ts, reasoning_json, completion_report_json, note_carrier_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertSessionEntry :exec
 INSERT INTO session_entries (id, session_id, ord, created_at)
@@ -371,6 +371,14 @@ WHERE session_id = ? AND id = ?;
 -- forward a settled checkpoint decision the updating producer never saw.
 -- name: GetMessageOrdAndTS :one
 SELECT ord, ts, worker_job_id, tool_result_json, author_person_id, seq FROM messages WHERE session_id = ? AND id = ?;
+
+-- name: GetMessageOrigin :one
+SELECT origin FROM messages
+WHERE session_id = sqlc.arg(session_id) AND id = sqlc.arg(id);
+
+-- name: ListMessageOriginsByIDs :many
+SELECT id, origin FROM messages
+WHERE session_id = sqlc.arg(session_id) AND id IN (sqlc.slice(ids));
 
 -- name: GetToolResultMessageID :one
 SELECT id FROM messages

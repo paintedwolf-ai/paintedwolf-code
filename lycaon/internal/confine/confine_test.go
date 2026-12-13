@@ -366,7 +366,7 @@ func TestProcessEnvironmentSetsDarwinXcrunDB(t *testing.T) {
 	if !ok || !filepath.IsAbs(gotDB) {
 		t.Fatalf("default confined xcrun_db=%q (ok=%v), want absolute path", gotDB, ok)
 	}
-	writeRoots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	writeRoots, err := confine.WriteRootsForBoundary(nil, nil, "")
 	testutil.FailErr(t, "resolve default write roots", err)
 	if !confine.PathWithinRoots(gotDB, writeRoots) {
 		t.Fatalf("default confined xcrun_db %q is not within default write roots %v", gotDB, writeRoots)

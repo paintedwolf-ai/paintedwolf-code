@@ -27,7 +27,8 @@ var sessionEntryResourceRetirement = Retirement{
 	Table: "session_entries", Capture: sessionEntrySlotRows, Rebuild: sessionEntrySlotRows,
 }
 
-func sessionEntrySlotsPart() Part {
+// SessionEntrySlots keeps transcript order and indexes model outputs by message.
+func SessionEntrySlots() Part {
 	source := append(append(append([]byte{}, sessionEntrySlotsImplementation...), sessionEntrySlotsSQL...), sessionEntrySlotsPublishSQL...)
 	return Part{
 		Source:        source,
@@ -49,7 +50,7 @@ func migrateSessionEntrySlots(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, string(sessionEntrySlotsSQL)); err != nil {
 		return fmt.Errorf("stage session_entries as ordering slots: %w", err)
 	}
-	if err := DropReleased(ctx, tx, sessionEntrySlotsStep.ID, sessionEntryResourceRetirement); err != nil {
+	if err := DropReleased(ctx, tx, "source-manifests-and-command-records", sessionEntryResourceRetirement); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, string(sessionEntrySlotsPublishSQL)); err != nil {

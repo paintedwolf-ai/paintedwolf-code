@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/search"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,6 +58,7 @@ func (s *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 			s.responses.InternalError(w, r, err)
 			return
 		}
+		searchWork.Inc("pages")
 		httpio.WriteJSON(w, http.StatusOK, page)
 		return
 	}
@@ -88,7 +90,30 @@ func (s *Handler) HandleSearch(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
+	countFreshQuery(budget, response.Issues)
 	httpio.WriteJSON(w, http.StatusOK, page)
+}
+
+var (
+	// searchWork counts fresh queries and retained cursor pages served.
+	searchWork = workcount.For("search")
+	// searchQueriesByBudget counts fresh queries by the budget they ran under.
+	searchQueriesByBudget = workcount.For("search_queries_by_budget")
+	// searchAnswerIssues counts, per fresh query, each issue reason its answer reports, keyed <budget>.<reason>.
+	searchAnswerIssues = workcount.For("search_answer_issues")
+)
+
+func countFreshQuery(budget search.SearchBudget, issues []wire.SearchIssue) {
+	searchWork.Inc("queries")
+	searchQueriesByBudget.Inc(string(budget))
+	reported := make(map[wire.SearchIssueReason]struct{}, len(issues))
+	for _, issue := range issues {
+		if _, seen := reported[issue.Reason]; seen {
+			continue
+		}
+		reported[issue.Reason] = struct{}{}
+		searchAnswerIssues.Inc(string(budget) + "." + string(issue.Reason))
+	}
 }
 
 // writeSearchError exposes structured query failures.

@@ -32,7 +32,7 @@ func TestBrowserProcessUsesOwnedNativeDoorInBothPostures(t *testing.T) {
 		t.Run(fmt.Sprint(strict), func(t *testing.T) {
 			root := t.TempDir()
 			entry := filepath.Join(root, "native-browser-fixture")
-			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nprintf '%s' \"$AWS_ACCESS_KEY_ID\" > \"$0.env\"\nprintf 'DevTools listening on ws://" + strings.TrimPrefix(server.URL, "http://") + "/devtools/browser/synthetic-fixture\\n' >&2\nsleep 30\n"
+			script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nprintf '%s' \"$AWS_ACCESS_KEY_ID\" > \"$0.env\"\nprintf '%s' \"$TMPDIR\" > \"$0.tmp\"\nprintf 'DevTools listening on ws://" + strings.TrimPrefix(server.URL, "http://") + "/devtools/browser/synthetic-fixture\\n' >&2\nsleep 30\n"
 			testutil.FailErr(t, "write native browser fixture", os.WriteFile(entry, []byte(script), 0700))
 			var boundary *confine.Confinement
 			if strict {
@@ -41,7 +41,8 @@ func TestBrowserProcessUsesOwnedNativeDoorInBothPostures(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			launcher := newHeadlessLauncher(ctx, entry, root, false, strict)
-			url, stop, err := launchBrowserProcess(ctx, launcher, entry, boundary)
+			temp := filepath.Join(root, "tmp")
+			url, stop, err := launchBrowserProcess(ctx, launcher, entry, boundary, temp)
 			testutil.FailErr(t, "launch owned native browser fixture", err)
 			if stop == nil || !strings.HasSuffix(url, "/devtools/browser/synthetic-fixture") {
 				t.Fatal("native readiness omitted settled owner")
@@ -64,6 +65,11 @@ func TestBrowserProcessUsesOwnedNativeDoorInBothPostures(t *testing.T) {
 			if len(environment) != 0 {
 				t.Fatal("native browser inherited ambient credential")
 			}
+			tmpdir, err := os.ReadFile(entry + ".tmp")
+			testutil.FailErr(t, "observe browser temporary folder", err)
+			if string(tmpdir) != temp {
+				t.Fatalf("browser TMPDIR = %q, want the launch folder %q", tmpdir, temp)
+			}
 		})
 	}
 }
@@ -78,7 +84,7 @@ func TestBrowserProcessCancellationSettlesBeforeReturning(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, stop, err := launchBrowserProcess(ctx, newHeadlessLauncher(ctx, entry, root, false, false), entry, nil)
+		_, stop, err := launchBrowserProcess(ctx, newHeadlessLauncher(ctx, entry, root, false, false), entry, nil, root)
 		if stop != nil {
 			stop()
 		}

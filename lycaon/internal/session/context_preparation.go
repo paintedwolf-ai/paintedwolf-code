@@ -13,8 +13,8 @@ func newContextPreparation(host *Host) *contextpreparation.Service {
 			return host.Coordinator.BuildNewChatPreparation(ctx, target.Project, api.HomeStartChoices{Mode: &target.Mode, ProviderID: target.Provider, Model: target.Model})
 		}
 		id := target.Session
-		status, pending, err := host.Runner.SubmissionState.SessionState(ctx, id)
-		if err != nil || pending || status != api.SessionStatusIdle {
+		state, err := host.Runner.SubmissionState.SessionState(ctx, id)
+		if err != nil || state.PromptPending || state.Status != api.SessionStatusIdle {
 			return contextpreparation.Candidate{}, err
 		}
 		return host.Coordinator.BuildPreparation(ctx, id)

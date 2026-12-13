@@ -51,8 +51,9 @@ func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
 	}
 }
 
-// The export shows exactly the kinds Den shows a person.
-func TestRenderTranscriptMarkdownExportsKindsShownToPerson(t *testing.T) {
+// The export holds exactly the kinds shown to a person that belong to the
+// conversation.
+func TestRenderTranscriptMarkdownExportsConversationShownToPerson(t *testing.T) {
 	t.Parallel()
 	for _, kind := range wire.AllMessageKindValues() {
 		t.Run(string(kind), func(t *testing.T) {
@@ -61,8 +62,10 @@ func TestRenderTranscriptMarkdownExportsKindsShownToPerson(t *testing.T) {
 			md := renderTranscriptMarkdown([]wire.Message{{
 				Role: wire.MessageRoleUser, Kind: kind, Content: content, Visibility: wire.MessageVisibilityTranscript,
 			}}, transcriptMarkdownOpts{SessionID: "s"})
-			if exported := strings.Contains(md, content); exported == kind.HiddenFromPerson() {
-				t.Fatalf("exported = %t, hidden from person = %t:\n%s", exported, kind.HiddenFromPerson(), md)
+			want := !kind.HiddenFromPerson() && !kind.ExcludedFromModelHistory()
+			if exported := strings.Contains(md, content); exported != want {
+				t.Fatalf("exported = %t, want %t (hidden from person %t, excluded from model history %t):\n%s",
+					exported, want, kind.HiddenFromPerson(), kind.ExcludedFromModelHistory(), md)
 			}
 		})
 	}

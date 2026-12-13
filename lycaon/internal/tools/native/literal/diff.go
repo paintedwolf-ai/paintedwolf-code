@@ -104,8 +104,8 @@ func (inv *invocation) diffSides(left, right commandprogram.Field, newFile bool)
 		return a, b, false, err
 	}
 	if a.absent && b.absent {
-		inv.fail(2, a.label, "No such file or directory")
-		inv.fail(2, b.label, "No such file or directory")
+		inv.fail(2, a.label, reasonNotFound)
+		inv.fail(2, b.label, reasonNotFound)
 		return a, b, false, nil
 	}
 	return a, b, okA && okB, nil

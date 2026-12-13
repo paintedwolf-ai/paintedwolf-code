@@ -172,7 +172,11 @@ func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, ru
 	if previousPhase != newPhase && r.parkWorkflowObligation(ctx, sessionID, starting) {
 		return
 	}
-	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, "", "", anchor.Envelope{})
+	env := anchor.Envelope{}
+	if def, ok := manifest.PhaseByID(newPhase); ok && previousPhase != newPhase && run.CurrentPhase == newPhase && def.OnEnter.PromptCoordinator {
+		env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: run.ID, PhaseID: newPhase, Revision: run.Revision}
+	}
+	_ = r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sessionID, anchor.PhaseAdvanced, "", "", env)
 }
 
 func (r *Runtime) parkWorkflowObligation(ctx context.Context, sessionID string, cancelTurn bool) bool {

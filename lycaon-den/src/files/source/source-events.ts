@@ -10,12 +10,14 @@ import { refreshWalkPreviews } from "../walk/walk-preview.ts";
 import { invalidateTurnDiffs } from "../review/turn-diffs.ts";
 import { refreshChatLocations } from "./chat-locations.ts";
 import { outsideRootId } from "./outside-namespace.ts";
+import { notifyWorkerSourceChanges } from "./worker-workspaces.ts";
 
 /** Routes changes by workspace kind. */
 export function applySourceChangesEvent(event: SourceChangesEvent): void {
   const pid = event.project_id.trim();
   if (!pid) return;
   const projectWorkspace = event.workspace_kind === "project";
+  const workerWorkspace = event.workspace_kind === "worker";
   if (projectWorkspace) {
     applySourceTreeChanges(event);
     const scope = { projectId: pid, workspaceId: event.workspace_id };
@@ -23,6 +25,8 @@ export function applySourceChangesEvent(event: SourceChangesEvent): void {
     if (event.changes.length > 0 || event.resync || event.git_changed === true) {
       invalidateSourceQueries(scope);
     }
+  } else if (workerWorkspace) {
+    notifyWorkerSourceChanges(pid, event);
   }
   if (projectWorkspace && event.resync) applyBufferSourceResync(pid);
   for (const change of event.changes) {

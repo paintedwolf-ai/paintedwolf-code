@@ -1,5 +1,6 @@
 """Comparable execution estimates for a capped hosted matrix."""
 from ci_policy.timings import valid_seconds
+from verification_plan import module_path
 
 PRIORITIES = {"reject": 0, "critical": 1, "normal": 2}
 
@@ -43,3 +44,22 @@ def summarize(matrix, timings=None):
     for index, row in enumerate(rows, 1):
         lines.append(f"| {index} | {row['lane']} | {row['shard']} | {row['priority']} | {row['expected_seconds']} | {row['timing_row']} |")
     return "\n".join(lines) + "\n"
+
+
+def selection_shards(lane, packages, timings, limit):
+    """The lane's packages dealt into as many shards as their race durations fill, each within the lane's
+    shard seconds and no more than `limit`. Nightly's race measurements weigh each package; one it has not
+    measured counts as the median measured one, or as the lane's package seconds before any measurement."""
+    from verification_execute import shard_packages
+    module = module_path()
+    measured = {name.removeprefix(module + "/"): seconds
+                for name, seconds in ((timings or {}).get("race_packages") or {}).items()
+                if type(seconds) in (int, float) and seconds >= 0}
+    weights = {"./" + name: seconds for name, seconds in measured.items()}
+    default = sorted(measured.values())[len(measured) // 2] if measured else lane["package_seconds"]
+    total = sum(weights.get(package, default) for package in packages)
+    count = max(1, min(len(packages), limit, -(-int(total) // lane["shard_seconds"])))
+    if count == 1:
+        return [list(packages)]
+    durations = {package: weights.get(package, default) for package in packages}
+    return [shard_packages(packages, f"{index}/{count}", durations) for index in range(1, count + 1)]

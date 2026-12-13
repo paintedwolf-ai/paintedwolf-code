@@ -153,8 +153,8 @@ export function progressHistoryFromMessages(
 ): ProgressHistoryEntry[] {
   const updates = messages
     .filter((message) =>
-      message.progress_update !== undefined ||
-      message.progress_complete !== undefined
+      message.kind === "progress_update" ||
+      message.kind === "progress_complete"
     )
     .slice()
     .sort((a, b) => {
@@ -166,8 +166,8 @@ export function progressHistoryFromMessages(
 
   const entries: ProgressHistoryEntry[] = [];
   for (const msg of updates) {
-    if (msg.progress_complete) {
-      entries.push(...progressCompleteEntries(msg, msg.progress_complete));
+    if (msg.kind === "progress_complete") {
+      if (msg.progress_complete) entries.push(...progressCompleteEntries(msg, msg.progress_complete));
       continue;
     }
 
@@ -230,7 +230,7 @@ function latestProgressCompleteMessage(
 ): ProgressCompleteMeta | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i]!;
-    if (m.progress_complete) return m.progress_complete;
+    if (m.kind === "progress_complete" && m.progress_complete) return m.progress_complete;
   }
   return undefined;
 }

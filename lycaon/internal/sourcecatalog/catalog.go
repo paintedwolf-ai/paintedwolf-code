@@ -144,24 +144,28 @@ var (
 func Process() *Catalog {
 	processOnce.Do(func() {
 		process = New()
-		repochange.RegisterObserver(func(_ context.Context, event repochange.Event) {
-			switch event.Kind {
-			case repochange.WorktreeChanged:
-				process.InvalidateRootChange(event.ProjectDir, event.Paths, repochange.StructuralPaths(event)) //nolint:contextcheck // Catalog refresh outlives event delivery.
-			case repochange.HeadMoved:
-				if !repochange.Coverage(event.ProjectDir).Complete {
-					process.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
-					return
-				}
-				// Complete watcher coverage supplies the worktree events for a ref move.
-				process.observeEpoch(event.ProjectDir)
-			case repochange.IndexChanged:
-				// An index write leaves the tree as it was.
-				process.observeEpoch(event.ProjectDir)
-			}
-		})
+		process.Trees.watch = repochange.EnsureRoot
+		repochange.RegisterObserver(process.observeRepoChange)
 	})
 	return process
+}
+
+// observeRepoChange applies one repository change to the catalog's generations.
+func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
+	switch event.Kind {
+	case repochange.WorktreeChanged:
+		c.InvalidateRootChange(event.ProjectDir, event.Paths, repochange.StructuralPaths(event)) //nolint:contextcheck // Catalog refresh outlives event delivery.
+	case repochange.HeadMoved:
+		if !repochange.Coverage(event.ProjectDir).Complete {
+			c.InvalidateRoot(event.ProjectDir) //nolint:contextcheck // Catalog refresh outlives event delivery.
+			return
+		}
+		// Complete watcher coverage supplies the worktree events for a ref move.
+		c.observeEpoch(event.ProjectDir)
+	case repochange.IndexChanged:
+		// An index write leaves the tree as it was.
+		c.observeEpoch(event.ProjectDir)
+	}
 }
 
 // OpenDependencyIndex builds a fresh request-owned index without expanding the eager catalog.
