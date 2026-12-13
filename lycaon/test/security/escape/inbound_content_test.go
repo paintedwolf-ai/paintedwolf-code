@@ -36,7 +36,7 @@ func (m *countingCheckpointManager) RequestCheckpoint(_ context.Context, req hit
 	return &hitl.CheckpointResponse{
 		CheckpointID: uuid.NewString(),
 		Kind:         req.Kind,
-		Status:       hitl.DecisionStatusDenied,
+		Status:       wire.CheckpointStatusRejected,
 		Result:       &hitl.DecisionResult{Approved: false},
 		ResolvedAt:   &now,
 	}, nil
@@ -60,6 +60,10 @@ func (m *countingCheckpointManager) ListPending(context.Context, string, *wire.C
 
 func (m *countingCheckpointManager) OldestPendingCheckpoints(context.Context) (map[string]time.Time, error) {
 	return nil, nil
+}
+
+func (m *countingCheckpointManager) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
 }
 
 func (m *countingCheckpointManager) count() int {
