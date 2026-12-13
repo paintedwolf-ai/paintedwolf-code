@@ -12,6 +12,13 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+func defaultDerivedSessionLimits() llm.SessionLimitFields {
+	sizingWindow := llm.SizingWindowForBudget(modelinfo.DefaultFallbackTrueWindow, 0, 0)
+	derived := llm.ScaleLimitsFromTrueWindow(sizingWindow)
+	derived.MaxCoordinatorLoopCycles = llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow).MaxCoordinatorLoopCycles
+	return derived
+}
+
 func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 	scope, ref, err := requestscope.Settings(r, s.Projects)
 	projectDir := ref.Dir
@@ -20,8 +27,8 @@ func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lim := s.Service.Limits.Get(scope, projectDir)
-	// Fill unset display fields from the default model window.
-	lim = settings.ApplyDerivedSessionLimits(lim, llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow))
+	// Apply derived effective ceilings without mutating stored preferences.
+	lim = settings.ApplyDerivedSessionLimits(lim, defaultDerivedSessionLimits())
 	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
 		wire.SettingsScope(string(scope)),
 		lim,
@@ -73,9 +80,10 @@ func (s *Handler) HandleUpdateLimits(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	projectview.PublishSettings(s.Events, s.Projects, r.Context(), wire.SettingsAreaLimits, string(scope), projectDir, "updated")
+	effective := settings.ApplyDerivedSessionLimits(s.Service.Limits.Get(scope, projectDir), defaultDerivedSessionLimits())
 	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
 		wire.SettingsScope(string(scope)),
-		s.Service.Limits.Get(scope, projectDir),
+		effective,
 		s.Service.Limits.MergedFrom(scope, projectDir),
 		s.Service.Limits.ProjectRejected(projectDir),
 	))

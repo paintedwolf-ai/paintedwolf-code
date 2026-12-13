@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -88,14 +87,13 @@ func capPropertyViolation(tool, content string, got toolResultProjection, hostDi
 			code = candidate
 		}
 	}
-	body, _, _ := strings.Cut(got.content, "\n\n"+hostmarker.GuidanceBlockOpen)
 	switch {
 	case code == "" && got.content != content:
 		return "changed a result without a receipt"
 	case code == "" && len(content) > limit:
 		return "delivered past the cap without a receipt"
-	case code != "" && len(body) > limit:
-		return code + " delivered " + strconv.Itoa(len(body)) + " bytes past the cap"
+	case code != "" && len(got.content) > limit:
+		return code + " delivered " + strconv.Itoa(len(got.content)) + " bytes past the cap (including truncation notice)"
 	case code == "TOOL_OUTPUT_TRUNCATED" && !spillHolds(hostDir, content):
 		return "truncated without spilling the whole result; spill files: " + spillFiles(hostDir)
 	}

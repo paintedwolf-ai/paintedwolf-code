@@ -1,11 +1,12 @@
 package llm
 
 import (
-	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 )
 
 // ContextLengthLookup returns a model's usable context window from a merged
@@ -90,17 +91,50 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 	return fb, WindowResolveFallback
 }
 
+// SizingWindowForBudget computes sizingWindow = min(trueWindow, floor(maxLive * 100 / pct))
+// with normalized positive policy values and overflow-safe arithmetic across both
+// auto and explicit window modes.
+func SizingWindowForBudget(trueWindow, liveBudgetPct, maxLiveBudgetTokens int) int {
+	if trueWindow < 1 {
+		trueWindow = 1
+	}
+	pct := liveBudgetPct
+	if pct <= 0 {
+		pct = compaction.DefaultLiveBudgetPct
+	}
+	maxLive := maxLiveBudgetTokens
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	}
+	cap64 := (int64(maxLive) * 100) / int64(pct)
+	if cap64 < 1 {
+		cap64 = 1
+	}
+	if int64(trueWindow) < cap64 || cap64 > int64(math.MaxInt) {
+		return trueWindow
+	}
+	return int(cap64)
+}
+
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget
 // (min(true_window × live_budget_pct, max_live_budget_tokens), or the explicit window), re-derives token
-// ceilings, and stamps MaxWorkerSummaryChars from ScaleLimitsFromTrueWindow
-// unless an overlay already set a positive value.
+// ceilings, and caps MaxWorkerSummaryChars to the smaller of the derived ceiling
+// from sizingWindow and any positive configured override.
 func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup ContextLengthLookup, windows modelinfo.ModelContextWindows) (compaction.CompactionConfig, SessionLimitFields, error) {
 	trueWindow, _ := ResolveTrueWindow(policy, lookup, windows, cfg)
 
 	overlayWorkerSummary := cfg.MaxWorkerSummaryChars
-	// Limits that size prompt content follow the capped budget; a larger window
-	// must not let one tool result or summary grow past what the budget assumes.
-	sizingWindow := trueWindow
+	pct := cfg.LiveBudgetPct
+	if pct <= 0 {
+		pct = compaction.DefaultLiveBudgetPct
+	}
+	maxLive := cfg.MaxLiveBudgetTokens
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultMaxLiveBudgetTokens
+	}
+	// Content limits follow sizingWindow across both auto and explicit window
+	// sources so a larger window cannot enlarge single tool results or summaries.
+	sizingWindow := SizingWindowForBudget(trueWindow, pct, maxLive)
 
 	src := strings.TrimSpace(cfg.WindowSource)
 	if src == "" {
@@ -109,16 +143,14 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	if src == compaction.WindowSourceExplicit && cfg.ModelContextWindow > 0 {
 		cfg.ModelContextWindow = trueWindow
 	} else {
-		pct := cfg.LiveBudgetPct
-		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
+		scaled := (int64(trueWindow) * int64(pct)) / 100
+		if scaled > int64(maxLive) {
+			scaled = int64(maxLive)
 		}
-		maxLive := cfg.MaxLiveBudgetTokens
-		if maxLive <= 0 {
-			maxLive = compaction.DefaultMaxLiveBudgetTokens
+		if scaled < 1 {
+			scaled = 1
 		}
-		cfg.ModelContextWindow = min(trueWindow*pct/100, maxLive)
-		sizingWindow = min(trueWindow, maxLive*100/pct)
+		cfg.ModelContextWindow = int(scaled)
 	}
 	cfg.HardCeilingTokens = 0
 	cfg.TargetTokens = 0
@@ -128,7 +160,7 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	}
 	limits := ScaleLimitsFromTrueWindow(sizingWindow)
 	limits.MaxCoordinatorLoopCycles = ScaleLimitsFromTrueWindow(trueWindow).MaxCoordinatorLoopCycles
-	if overlayWorkerSummary > 0 {
+	if overlayWorkerSummary > 0 && overlayWorkerSummary < limits.MaxWorkerSummaryChars {
 		normalized.MaxWorkerSummaryChars = overlayWorkerSummary
 	} else {
 		normalized.MaxWorkerSummaryChars = limits.MaxWorkerSummaryChars

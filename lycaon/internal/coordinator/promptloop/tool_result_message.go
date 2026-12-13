@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
@@ -184,8 +185,22 @@ func (l *toolInvocations) truncateToolResultForSession(
 	// Clamp after redaction so truncation cannot split a matched secret.
 	if clamp, ok := surveyreceipt.ClampSessionToolOutput(durableContent, maxBytes); ok {
 		msg := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, "TOOL_SURVEY_BYTE_CLAMPED", clamp.Vars)
+		combined := guidance.AppendOutputBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg)
+		if maxBytes > 0 && len(combined) > maxBytes {
+			banner := guidance.AppendOutputBanner("", "TOOL_SURVEY_BYTE_CLAMPED", msg)
+			if bodyBudget := maxBytes - len(banner) - 2; bodyBudget > 0 {
+				if reclamp, ok2 := surveyreceipt.ClampSessionToolOutput(durableContent, bodyBudget); ok2 {
+					clamp = reclamp
+					msg = guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, "TOOL_SURVEY_BYTE_CLAMPED", clamp.Vars)
+					combined = guidance.AppendOutputBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg)
+				}
+			}
+			if len(combined) > maxBytes {
+				combined = fitTruncatedToolOutputWithBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg, maxBytes)
+			}
+		}
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(clamp.Output, "TOOL_SURVEY_BYTE_CLAMPED", msg),
+			content: combined,
 			limit:   agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
 		}.withCode("TOOL_SURVEY_BYTE_CLAMPED")
 	}
@@ -243,7 +258,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 		hintVars["overlay_id"] = toolOutputField(durableContent, "result_handle")
 		hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, compaction.OverlayPromoteSpillCode, hintVars)
 		return toolResultProjection{
-			content: guidance.AppendOutputBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint),
+			content: fitTruncatedToolOutputWithBanner(out.Preview, compaction.OverlayPromoteSpillCode, hint, maxBytes),
 			limit:   agentpresence.OutputLimit{Spilled: true},
 		}.withCode(compaction.OverlayPromoteSpillCode)
 	}
@@ -255,9 +270,44 @@ func (l *toolInvocations) truncateToolResultForSession(
 
 	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
 	return toolResultProjection{
-		content: guidance.AppendOutputBanner(out.Preview, hintCode, hint),
+		content: fitTruncatedToolOutputWithBanner(out.Preview, hintCode, hint, maxBytes),
 		limit:   agentpresence.OutputLimit{Spilled: true},
 	}.withCode(hintCode)
+}
+
+// fitTruncatedToolOutputWithBanner enforces maxBytes on the final model-visible
+// UTF-8 payload including the very last byte of the truncation/recall notice
+// banner without splitting any multibyte UTF-8 rune.
+func fitTruncatedToolOutputWithBanner(preview, code, hint string, maxBytes int) string {
+	combined := guidance.AppendOutputBanner(preview, code, hint)
+	if maxBytes <= 0 || len(combined) <= maxBytes {
+		return combined
+	}
+	banner := guidance.AppendOutputBanner("", code, hint)
+	if len(banner) >= maxBytes {
+		return runeclamp.CutBytes(banner, maxBytes)
+	}
+	bodyBudget := maxBytes - len(banner) - 2 // reserve "\n\n" separator
+	if bodyBudget <= 0 {
+		return banner
+	}
+	if tooloutput.IsStructuredToolJSON(preview) {
+		if fitted, ok := tooloutput.FitWireJSON(preview, bodyBudget); ok && len(fitted)+2+len(banner) <= maxBytes {
+			return fitted + "\n\n" + banner
+		}
+	}
+	base := strings.TrimSuffix(preview, runeclamp.TruncatedSuffix)
+	const suffix = runeclamp.TruncatedSuffix
+	var cut string
+	if bodyBudget <= len(suffix) {
+		cut = runeclamp.CutBytes(base, bodyBudget)
+	} else {
+		cut = runeclamp.CutBytes(base, bodyBudget-len(suffix)) + suffix
+	}
+	if strings.TrimSpace(cut) == "" {
+		return banner
+	}
+	return cut + "\n\n" + banner
 }
 
 func spillHintVars(out tooloutput.WireSpillOutcome) map[string]any {

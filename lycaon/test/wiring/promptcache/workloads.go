@@ -17,9 +17,12 @@ func WindowSweepCells(cfg ConfigBudgetSnapshot) []WindowCell {
 	cells := make([]WindowCell, 0, len(windows)*len(modes))
 	for _, w := range windows {
 		for _, mode := range modes {
-			live := (w.tokens * cfg.LiveBudgetPct) / 100
-			if mode == WindowSourceAuto && cfg.MaxLiveBudgetTokens > 0 && live > cfg.MaxLiveBudgetTokens {
-				live = cfg.MaxLiveBudgetTokens
+			live := w.tokens
+			if mode == WindowSourceAuto {
+				live = (w.tokens * cfg.LiveBudgetPct) / 100
+				if cfg.MaxLiveBudgetTokens > 0 && live > cfg.MaxLiveBudgetTokens {
+					live = cfg.MaxLiveBudgetTokens
+				}
 			}
 			crossesMaxLive := mode == WindowSourceExplicit && live > cfg.MaxLiveBudgetTokens
 			ceilings := []string{"chunk_token_threshold", "summary_input_tokens"}
