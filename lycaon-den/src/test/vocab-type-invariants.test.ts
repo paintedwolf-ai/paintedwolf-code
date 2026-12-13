@@ -26,6 +26,19 @@ function createFixture(files: Record<string, string>): string {
   fixtureRoots.push(root);
   const allFiles: Record<string, string> = {
     "api/types.ts": `
+export interface components {
+  schemas: {
+    ApprovalPathAccess: "read" | "write";
+    TaskScopeMode: "read" | "write";
+    TaskSpec: {
+      access: components["schemas"]["ApprovalPathAccess"];
+      mode: components["schemas"]["TaskScopeMode"];
+    };
+  };
+}
+export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
+export type TaskScopeMode = components["schemas"]["TaskScopeMode"];
+export type TaskSpec = components["schemas"]["TaskSpec"];
 export type MessageKind = "draft" | "agent_note";
 export type WorkerStatus = "pending" | "running" | "complete";
 export type SingleValue = "only";
@@ -268,6 +281,59 @@ export function narrowedGeneratedPreservesIdentity(status: WorkerStatus): number
         'string literal "pending" compared with generated union WorkerStatus',
         'string literal "running" compared with generated union WorkerStatus',
         'string literal "complete" compared with generated union WorkerStatus',
+      ]);
+    });
+
+    it("handles deep alias and initializer chains and disambiguates shared member signatures", () => {
+      const root = createFixture({
+        "consumer/deep-and-shared.ts": `
+import type { ApprovalPathAccess, TaskScopeMode, TaskSpec, WorkerStatus } from "../api/types.ts";
+
+type Alias1 = WorkerStatus;
+type Alias2 = Alias1;
+type Alias3 = Alias2;
+type Alias4 = Alias3;
+type Alias5 = Alias4;
+type Alias6 = Alias5;
+
+type UnrelatedLocalAccess = "read" | "write";
+
+export function deepTypeAlias(status: Alias6): boolean {
+  return status === "pending";
+}
+
+export function deepInitializerChain(status: WorkerStatus): boolean {
+  const s1 = status;
+  const s2 = s1;
+  const s3 = s2;
+  const s4 = s3;
+  const s5 = s4;
+  const s6 = s5;
+  return s6 === "running";
+}
+
+export function unrelatedSameMemberLocal(local: UnrelatedLocalAccess): boolean {
+  return local === "read";
+}
+
+export function sharedSignatureGenerated(
+  access: ApprovalPathAccess,
+  mode: TaskScopeMode,
+  spec: TaskSpec,
+): boolean {
+  return access === "read" && mode === "write" && spec.access === "write" && spec.mode === "read";
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      const violations = findVocabLiteralViolations(analysis);
+      expect(violations.map((v) => v.message)).toEqual([
+        'string literal "pending" compared with generated union WorkerStatus',
+        'string literal "running" compared with generated union WorkerStatus',
+        'string literal "read" compared with generated union ApprovalPathAccess',
+        'string literal "write" compared with generated union TaskScopeMode',
+        'string literal "write" compared with generated union ApprovalPathAccess',
+        'string literal "read" compared with generated union TaskScopeMode',
       ]);
     });
 

@@ -11,7 +11,7 @@ export type VocabUnion = {
 export type VocabUnionRegistry = {
   readonly unions: readonly VocabUnion[];
   readonly byName: ReadonlyMap<string, VocabUnion>;
-  readonly bySignature: ReadonlyMap<string, VocabUnion>;
+  readonly bySignature: ReadonlyMap<string, readonly VocabUnion[]>;
 };
 
 export type VocabProgramAnalysis = {
@@ -57,7 +57,7 @@ export function discoverGeneratedUnionTypes(
   checker: ts.TypeChecker,
 ): VocabUnionRegistry {
   const byName = new Map<string, VocabUnion>();
-  const bySignature = new Map<string, VocabUnion>();
+  const bySignature = new Map<string, VocabUnion[]>();
 
   for (const sf of program.getSourceFiles()) {
     const rel = toRelPath(srcRoot, sf.fileName);
@@ -90,12 +90,28 @@ export function matchVocabExpression(
   // narrowing (e.g. after `if (k === "a")`) preserves original union identity.
   if (sym) {
     const declaredType = checker.getTypeOfSymbolAtLocation(sym, unwrapped);
-    const direct = matchFromAliasOrOrigin(checker, registry, root, declaredType, sym, unwrapped, 0);
+    const direct = matchFromAliasOrOrigin(
+      checker,
+      registry,
+      root,
+      declaredType,
+      sym,
+      unwrapped,
+      new Set<ts.Symbol>(),
+    );
     if (direct) return direct;
   }
 
   const flowType = checker.getTypeAtLocation(unwrapped);
-  return matchFromAliasOrOrigin(checker, registry, root, flowType, sym, unwrapped, 0);
+  return matchFromAliasOrOrigin(
+    checker,
+    registry,
+    root,
+    flowType,
+    sym,
+    unwrapped,
+    new Set<ts.Symbol>(),
+  );
 }
 
 function matchFromAliasOrOrigin(
@@ -105,9 +121,8 @@ function matchFromAliasOrOrigin(
   type: ts.Type,
   sym: ts.Symbol | undefined,
   expr: ts.Expression,
-  depth: number,
+  visitedInitSymbols: Set<ts.Symbol>,
 ): VocabUnion | undefined {
-  if (depth > 4) return undefined;
   const nonNullable = type.getNonNullableType();
   const aliasSym = nonNullable.aliasSymbol;
   if (aliasSym) {
@@ -116,35 +131,38 @@ function matchFromAliasOrOrigin(
       return registry.byName.get(aliasName);
     }
     // A local type alias (e.g. `type SortDirection = "asc" | "desc"`) is only
-    // a generated union if its RHS references a generated union type.
-    const namedFromAlias = namedGeneratedUnionInSymbol(checker, registry, root, aliasSym);
-    if (namedFromAlias) return namedFromAlias;
-    return undefined;
+    // a generated union if its alias chain resolves to a generated union type.
+    return namedGeneratedUnionInSymbol(checker, registry, root, aliasSym, new Set<ts.Symbol>());
   }
 
   const members = extractClosedStringUnion(nonNullable);
   if (!members || members.length < 2) return undefined;
 
   if (sym) {
-    const explicit = namedGeneratedUnionInSymbol(checker, registry, root, sym);
+    const explicit = namedGeneratedUnionInSymbol(checker, registry, root, sym, new Set<ts.Symbol>());
     if (explicit) return explicit;
     if (symbolDeclaredInGenerated(root, sym)) {
-      return registry.bySignature.get(signatureOf(members));
+      return uniqueSignatureMatch(registry, members);
     }
-    if (symbolInitializedFromGenerated(checker, registry, root, sym, depth)) {
-      return registry.bySignature.get(signatureOf(members));
-    }
+    const fromInit = symbolInitializedFromGenerated(
+      checker,
+      registry,
+      root,
+      sym,
+      visitedInitSymbols,
+    );
+    if (fromInit) return fromInit;
   }
 
   if (ts.isCallExpression(expr)) {
     const sig = checker.getResolvedSignature(expr);
     const decl = sig?.getDeclaration();
     if (decl && (ts.isFunctionLike(decl) || ts.isCallSignatureDeclaration(decl)) && decl.type) {
-      const explicit = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type);
+      const explicit = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type, new Set<ts.Symbol>());
       if (explicit) return explicit;
     }
     if (decl && isGeneratedDefinitionFile(toRelPath(root, decl.getSourceFile().fileName))) {
-      return registry.bySignature.get(signatureOf(members));
+      return uniqueSignatureMatch(registry, members);
     }
   }
 
@@ -156,8 +174,11 @@ function symbolInitializedFromGenerated(
   registry: VocabUnionRegistry,
   root: string,
   sym: ts.Symbol,
-  depth: number,
-): boolean {
+  visitedInitSymbols: Set<ts.Symbol>,
+): VocabUnion | undefined {
+  if (visitedInitSymbols.has(sym)) return undefined;
+  visitedInitSymbols.add(sym);
+
   for (const decl of sym.getDeclarations() ?? []) {
     if (ts.isVariableDeclaration(decl) && decl.initializer) {
       const init = unwrapExpr(decl.initializer);
@@ -165,9 +186,16 @@ function symbolInitializedFromGenerated(
       const initType = initSym
         ? checker.getTypeOfSymbolAtLocation(initSym, init)
         : checker.getTypeAtLocation(init);
-      if (matchFromAliasOrOrigin(checker, registry, root, initType, initSym, init, depth + 1)) {
-        return true;
-      }
+      const matched = matchFromAliasOrOrigin(
+        checker,
+        registry,
+        root,
+        initType,
+        initSym,
+        init,
+        visitedInitSymbols,
+      );
+      if (matched) return matched;
     }
     if (ts.isBindingElement(decl) && decl.parent && ts.isObjectBindingPattern(decl.parent)) {
       const parentDecl = decl.parent.parent;
@@ -180,12 +208,20 @@ function symbolInitializedFromGenerated(
             : undefined;
         if (propName) {
           const propSym = parentType.getProperty(propName);
-          if (propSym && symbolDeclaredInGenerated(root, propSym)) return true;
+          if (propSym) {
+            const explicit = namedGeneratedUnionInSymbol(checker, registry, root, propSym, new Set<ts.Symbol>());
+            if (explicit) return explicit;
+            if (symbolDeclaredInGenerated(root, propSym)) {
+              const propType = checker.getTypeOfSymbolAtLocation(propSym, decl);
+              const propMembers = extractClosedStringUnion(propType);
+              if (propMembers) return uniqueSignatureMatch(registry, propMembers);
+            }
+          }
         }
       }
     }
   }
-  return false;
+  return undefined;
 }
 
 function namedGeneratedUnionInSymbol(
@@ -193,8 +229,18 @@ function namedGeneratedUnionInSymbol(
   registry: VocabUnionRegistry,
   root: string,
   sym: ts.Symbol,
+  visitedSymbols: Set<ts.Symbol>,
 ): VocabUnion | undefined {
-  for (const decl of sym.getDeclarations() ?? []) {
+  const resolved = sym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(sym) : sym;
+  if (visitedSymbols.has(resolved)) return undefined;
+  visitedSymbols.add(resolved);
+
+  if (symbolDeclaredInGenerated(root, resolved)) {
+    const direct = registry.byName.get(resolved.getName());
+    if (direct) return direct;
+  }
+
+  for (const decl of resolved.getDeclarations() ?? []) {
     if (
       (ts.isPropertySignature(decl) ||
         ts.isPropertyDeclaration(decl) ||
@@ -203,7 +249,7 @@ function namedGeneratedUnionInSymbol(
         ts.isTypeAliasDeclaration(decl)) &&
       decl.type
     ) {
-      const found = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type);
+      const found = namedGeneratedUnionInTypeNode(checker, registry, root, decl.type, visitedSymbols);
       if (found) return found;
     }
   }
@@ -215,9 +261,10 @@ function namedGeneratedUnionInTypeNode(
   registry: VocabUnionRegistry,
   root: string,
   node: ts.TypeNode,
+  visitedSymbols: Set<ts.Symbol>,
 ): VocabUnion | undefined {
   if (ts.isParenthesizedTypeNode(node)) {
-    return namedGeneratedUnionInTypeNode(checker, registry, root, node.type);
+    return namedGeneratedUnionInTypeNode(checker, registry, root, node.type, visitedSymbols);
   }
   if (ts.isUnionTypeNode(node)) {
     for (const part of node.types) {
@@ -227,7 +274,7 @@ function namedGeneratedUnionInTypeNode(
       ) {
         continue;
       }
-      const found = namedGeneratedUnionInTypeNode(checker, registry, root, part);
+      const found = namedGeneratedUnionInTypeNode(checker, registry, root, part, visitedSymbols);
       if (found) return found;
     }
     return undefined;
@@ -235,29 +282,61 @@ function namedGeneratedUnionInTypeNode(
   if (ts.isTypeReferenceNode(node)) {
     const refSym = checker.getSymbolAtLocation(node.typeName);
     if (refSym) {
-      const resolved = refSym.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(refSym) : refSym;
-      if (symbolDeclaredInGenerated(root, resolved)) {
-        const direct = registry.byName.get(resolved.getName());
-        if (direct) return direct;
-      }
+      const found = namedGeneratedUnionInSymbol(checker, registry, root, refSym, visitedSymbols);
+      if (found) return found;
     }
     if (node.typeArguments && node.typeArguments.length === 1) {
       const arg = node.typeArguments[0];
-      if (arg) return namedGeneratedUnionInTypeNode(checker, registry, root, arg);
+      if (arg) return namedGeneratedUnionInTypeNode(checker, registry, root, arg, visitedSymbols);
     }
   }
   if (ts.isIndexedAccessTypeNode(node)) {
+    const schemaName = extractComponentsSchemaIndexName(node);
+    if (schemaName) {
+      const direct = registry.byName.get(schemaName);
+      if (direct) return direct;
+    }
     const t = checker.getTypeFromTypeNode(node).getNonNullableType();
     const members = extractClosedStringUnion(t);
     if (members && members.length >= 2) {
       const objType = checker.getTypeFromTypeNode(node.objectType).getNonNullableType();
       const objSym = objType.aliasSymbol ?? objType.getSymbol();
       if (objSym && symbolDeclaredInGenerated(root, objSym)) {
-        return registry.bySignature.get(signatureOf(members));
+        return uniqueSignatureMatch(registry, members);
       }
     }
   }
   return undefined;
+}
+
+// Extracts `Name` from `components["schemas"]["Name"]` so generated properties
+// sharing a member signature resolve to their exact schema vocabulary.
+function extractComponentsSchemaIndexName(node: ts.IndexedAccessTypeNode): string | undefined {
+  if (!ts.isLiteralTypeNode(node.indexType) || !ts.isStringLiteral(node.indexType.literal)) {
+    return undefined;
+  }
+  if (!ts.isIndexedAccessTypeNode(node.objectType)) return undefined;
+  const mid = node.objectType;
+  if (
+    !ts.isLiteralTypeNode(mid.indexType) ||
+    !ts.isStringLiteral(mid.indexType.literal) ||
+    mid.indexType.literal.text !== "schemas"
+  ) {
+    return undefined;
+  }
+  if (ts.isTypeReferenceNode(mid.objectType) && ts.isIdentifier(mid.objectType.typeName) && mid.objectType.typeName.text === "components") {
+    return node.indexType.literal.text;
+  }
+  return undefined;
+}
+
+function uniqueSignatureMatch(
+  registry: VocabUnionRegistry,
+  sortedMembers: readonly string[],
+): VocabUnion | undefined {
+  const candidates = registry.bySignature.get(signatureOf(sortedMembers));
+  if (!candidates || candidates.length !== 1) return undefined;
+  return candidates[0];
 }
 
 function symbolDeclaredInGenerated(root: string, sym: ts.Symbol): boolean {
@@ -335,7 +414,7 @@ function extractClosedStringUnion(type: ts.Type): string[] | undefined {
 
 function registerUnion(
   byName: Map<string, VocabUnion>,
-  bySignature: Map<string, VocabUnion>,
+  bySignature: Map<string, VocabUnion[]>,
   name: string,
   sortedMembers: readonly string[],
 ): void {
@@ -343,7 +422,12 @@ function registerUnion(
   const entry: VocabUnion = { name, members: new Set(sortedMembers), sortedMembers };
   byName.set(name, entry);
   const sig = signatureOf(sortedMembers);
-  if (!bySignature.has(sig)) bySignature.set(sig, entry);
+  const list = bySignature.get(sig);
+  if (list) {
+    list.push(entry);
+  } else {
+    bySignature.set(sig, [entry]);
+  }
 }
 
 function hasExportModifier(node: ts.HasModifiers): boolean {
