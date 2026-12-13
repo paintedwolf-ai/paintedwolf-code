@@ -93,7 +93,16 @@ def serialize_and_screen(
     forbidden_values: Iterable[str] = (),
     indent: int | None = 2,
 ) -> CheckedReceipt:
-    """Serialize an allowlisted public receipt once and screen those exact serialized bytes."""
+    """Serialize an allowlisted public receipt once and screen those exact serialized bytes.
+
+    Public receipt projection contract:
+    - When ``allowlist`` is supplied, only allowlisted keys are projected before serialization.
+    - The exact ASCII-JSON bytes returned in ``CheckedReceipt.raw_bytes`` are screened against
+      ``CANARY_PREFIX`` and every raw/encoded spelling of ``forbidden_values``.
+    - On screening failure, this function fails closed: it serializes and screens
+      ``failure_receipt``; if that fallback also fails screening, it emits the hardcoded
+      minimal failure payload (``_HARDCODED_MINIMAL_FAILURE``) so tainted bytes are never emitted.
+    """
     allowed = tuple(allowlist) if allowlist is not None else None
     if allowed is not None:
         projected = {key: payload[key] for key in allowed if key in payload}
