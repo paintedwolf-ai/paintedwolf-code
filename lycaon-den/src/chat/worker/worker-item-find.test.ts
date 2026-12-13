@@ -31,8 +31,10 @@ describe("searchWorkerItem", () => {
         item: {
           kind: "progress_update",
           key: "p1",
-          steps: [{ id: "s1", label: "Step epsilon", status: "in_progress" }],
-        } as DisplayTranscriptItem,
+          initial: false,
+          steps: [{ label: "Step epsilon", state: "pending" }],
+          changes: [],
+        },
         query: "epsilon",
         wantMatches: 1,
       },
