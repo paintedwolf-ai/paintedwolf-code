@@ -90,3 +90,29 @@ func TestSelectionFailureIsTypedWithoutMatchingReason(t *testing.T) {
 		t.Fatalf("empty candidate set became a failure: %+v", got)
 	}
 }
+
+func TestLedgerDropOptionalLoadsKeepsRequestedAndDropsFallbackAndPredicted(t *testing.T) {
+	var nilLedger *Ledger
+	if nilLedger.DropOptionalLoads("s") {
+		t.Fatal("nil ledger reported dropped loads")
+	}
+	ledger := NewLedger()
+	if ledger.DropOptionalLoads("s") {
+		t.Fatal("empty ledger reported dropped loads")
+	}
+	ledger.BeginTurn("s", TurnOpening{
+		OpeningMessageID: "u1",
+		Loadable:         []string{"task", "verify", "scan_pack"},
+		Boundary:         Boundary{Cache: CacheCold, Reason: ColdFirstTurn},
+	}, Decision{Tools: map[string]float64{"verify": 0.9}, Failure: RankingUnavailable})
+	ledger.Activate("s", []string{"task"}, "explicit request")
+	if !ledger.DropOptionalLoads("s") {
+		t.Fatal("expected optional fallback/predicted loads to be dropped")
+	}
+	if !reflect.DeepEqual(ledger.Active("s"), map[string]bool{"task": true}) {
+		t.Fatalf("remaining active loads = %+v, want only explicitly requested task", ledger.Active("s"))
+	}
+	if ledger.DropOptionalLoads("s") {
+		t.Fatal("second drop should report false when only requested tools remain")
+	}
+}

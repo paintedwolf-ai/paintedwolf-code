@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -180,15 +179,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	testutil.FailErr(t, "build app", err)
 	t.Cleanup(func() { testutil.FailErr(t, "close test app", sa.Close()) })
 
-	if svc := sa.Sessions.Manager.Coordinator.Model.LLMService; svc != nil && svc.Mock != nil {
-		compCfg := compaction.DefaultCompactionConfig()
-		mockWindow := compCfg.MaxLiveBudgetTokens * 100 / compCfg.LiveBudgetPct
-		sa.Sessions.Manager.Limits.SetModelSources(svc.Policy, harnessMockContextLookup{
-			base:   svc.Registry,
-			window: mockWindow,
-		})
-	}
-
 	if o.replaceManifests != nil {
 		sa.Workflows.Manager.Resolver.Overlay = workflowdef.NewRegistry(o.replaceManifests)
 	}
@@ -211,26 +201,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		startup:         startup,
 	}
 	return h
-}
-
-// harnessMockContextLookup declares a capacity for the harness's synthetic
-// mock client (which bypasses llm.Registry), while delegating every real
-// provider lookup to the registry.
-type harnessMockContextLookup struct {
-	base   llm.ContextLengthLookup
-	window int
-}
-
-func (l harnessMockContextLookup) ContextLength(provider, model string) int {
-	if l.base != nil {
-		if n := l.base.ContextLength(provider, model); n > 0 {
-			return n
-		}
-	}
-	if strings.TrimSpace(provider) == "mock" && strings.TrimSpace(model) != "" {
-		return l.window
-	}
-	return 0
 }
 
 // ProjectDir creates a fixture under the harness teardown root.

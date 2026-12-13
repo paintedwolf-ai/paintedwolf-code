@@ -119,6 +119,28 @@ func (l *Ledger) Active(sessionID string) map[string]bool {
 	return out
 }
 
+// DropOptionalLoads removes speculative and fallback preloaded tools from the
+// session's standing set while preserving explicitly requested tools.
+func (l *Ledger) DropOptionalLoads(sessionID string) bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.sessions[strings.TrimSpace(sessionID)]
+	if s == nil || len(s.standing) == 0 {
+		return false
+	}
+	dropped := false
+	for name, load := range s.standing {
+		if load.Source != SourceRequested {
+			delete(s.standing, name)
+			dropped = true
+		}
+	}
+	return dropped
+}
+
 // Activate records tools request_tools loaded for need; they stand while the
 // surface can load them.
 func (l *Ledger) Activate(sessionID string, names []string, need string) {

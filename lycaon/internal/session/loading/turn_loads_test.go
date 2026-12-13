@@ -142,6 +142,14 @@ func TestManagerWithoutLedgerOrDeciderAbstains(t *testing.T) {
 	if m.LoadedTools("s") != nil {
 		t.Fatal("nil manager must report nothing loaded")
 	}
+	if m.DropOptionalLoads("s") {
+		t.Fatal("nil manager must not report dropped loads")
+	}
+	svc := &Service{Ledger: turnload.NewLedger()}
+	svc.Ledger.BeginTurn("s", turnload.TurnOpening{Loadable: []string{"task"}}, turnload.Decision{Failure: turnload.RankingUnavailable})
+	if !svc.DropOptionalLoads("s") || len(svc.LoadedTools("s")) != 0 {
+		t.Fatalf("DropOptionalLoads left %+v", svc.LoadedTools("s"))
+	}
 	if (&Service{}).Decider().Available() {
 		t.Fatal("an unwired decider must be absent")
 	}

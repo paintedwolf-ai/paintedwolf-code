@@ -46,6 +46,15 @@ func (m *Service) LoadedTools(sessionID string) map[string]bool {
 	return m.Ledger.Active(sessionID)
 }
 
+// DropOptionalLoads drops speculative and fallback preloaded tools for a
+// session while retaining tools explicitly requested via request_tools.
+func (m *Service) DropOptionalLoads(sessionID string) bool {
+	if m == nil {
+		return false
+	}
+	return m.Ledger.DropOptionalLoads(sessionID)
+}
+
 func (m *Service) Decider() decide.Decider {
 	if m == nil || m.decider == nil {
 		return decide.Absent{}
