@@ -587,6 +587,7 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 	svc := newNativeQualService(t, t.TempDir())
 	boundary := newCommandStreamsBoundary(t)
 	runner := toolhost.NewPortablePythonRunner(svc, boundary, new(toolexecution.Secrets), pythonhttp.HTTPAuthority{})
+	cmdServices := toolhost.NewCommandServicesWithPython(runner)
 	t.Setenv("VIRTUAL_ENV", "")
 
 	callBundled := func(t *testing.T, fix *programtest.Fixture, cmd string) command.ProgramOutcome {
@@ -616,7 +617,8 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 		var persistedOwnerRef, persistedEvidenceRef string
 		testutil.FailErr(t, "query persisted help execution receipt", fix.Database.QueryRowContext(
 			t.Context(),
-			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE program_id = ? LIMIT 1`,
+			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
 			outcome.ProgramID,
 		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
 		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
@@ -654,11 +656,12 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 			t.Fatalf("expected linked bundled guest receipt for http.server, got %+v", outcome.PythonRuntimes)
 		}
 
-		// Verify persisted receipt link in invocation_program_executions.
+		// Verify persisted receipt link for the exact producing stage in invocation_program_executions.
 		var persistedOwnerRef, persistedEvidenceRef string
 		testutil.FailErr(t, "query persisted http.server receipt", fix.Database.QueryRowContext(
 			t.Context(),
-			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE program_id = ? LIMIT 1`,
+			`SELECT owner_ref, evidence_ref FROM invocation_program_executions WHERE id = ? AND program_id = ?`,
+			outcome.PythonRuntimes[0].StageExecutionID,
 			outcome.ProgramID,
 		).Scan(&persistedOwnerRef, &persistedEvidenceRef))
 		if persistedOwnerRef != outcome.PythonRuntimes[0].ReceiptID || persistedEvidenceRef != outcome.PythonRuntimes[0].ExecutionID {
@@ -666,8 +669,8 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 				persistedOwnerRef, persistedEvidenceRef, outcome.PythonRuntimes[0].ReceiptID, outcome.PythonRuntimes[0].ExecutionID)
 		}
 
-		// Verify handle identity and active listing through the product service job boundary.
-		active := svc.ActivePreviewJobs()
+		// Verify handle identity and active listing through the CommandServices product boundary.
+		active := cmdServices.ActivePythonPreviewJobs()
 		if len(active) != 1 || active[0].JobID == "" || !active[0].Active || active[0].Address == "" || active[0].ExecutionID != outcome.PythonRuntimes[0].ExecutionID {
 			t.Fatalf("expected 1 active preview job matching execution %q, got %+v", outcome.PythonRuntimes[0].ExecutionID, active)
 		}
@@ -685,12 +688,12 @@ func TestNativeQual_CommandBundledHelpPipAndHTTPServerLifecycle(t *testing.T) {
 			t.Fatalf("preview GET = %d %q, want 200 %q", resp.StatusCode, string(body), "hello-preview\n")
 		}
 
-		// Stop via product job boundary, verify removal from active jobs and listener shutdown.
+		// Stop via CommandServices product job boundary, verify removal from active jobs and listener shutdown.
 		stopCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		testutil.FailErr(t, "StopPreviewJob", svc.StopPreviewJob(stopCtx, jobID))
-		if remaining := svc.ActivePreviewJobs(); len(remaining) != 0 {
-			t.Fatalf("preview job still listed active after StopPreviewJob: %+v", remaining)
+		testutil.FailErr(t, "StopPythonPreviewJob", cmdServices.StopPythonPreviewJob(stopCtx, jobID))
+		if remaining := cmdServices.ActivePythonPreviewJobs(); len(remaining) != 0 {
+			t.Fatalf("preview job still listed active after StopPythonPreviewJob: %+v", remaining)
 		}
 		if afterResp, afterErr := client.Get(previewURL + "/index.html"); afterErr == nil {
 			_ = afterResp.Body.Close()
