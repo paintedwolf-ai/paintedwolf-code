@@ -487,4 +487,44 @@ func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryA
 	if _, err := store.LoadUnansweredBody(ctx, malformedPending[0], allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
 		t.Fatalf("malformed SQL attribution_json = %v, want ErrOutcomeUnavailable", err)
 	}
+
+	// Intermediate symlink refusal: replace invocation_outcomes/<prefix> with a
+	// symlink to an outside directory; SettleWithOutcome must fail closed with
+	// ErrOutcomeUnavailable and write ZERO files into the outside directory.
+	outsideDir := t.TempDir()
+	symBody := []byte(`{"record":{"view":"job.output","data":{"chunks":["symlink-probe"]}}}`)
+	symSum := sha256.Sum256(symBody)
+	symPrefix := hex.EncodeToString(symSum[:])[:2]
+	hostDir, err := project.EnsureHostDataDir(dataDir, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "EnsureHostDataDir", err)
+	prefixPath := filepath.Join(hostDir, "invocation_outcomes", symPrefix)
+	_ = os.RemoveAll(prefixPath)
+	testutil.FailErr(t, "create intermediate symlink", os.Symlink(outsideDir, prefixPath))
+
+	symArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h-sym", "cursor": "0"}}}
+	seedAssistantToolCall(t, db, "s1", "asst-sym", "call-sym", "recall", 3, symArgs)
+	rSym, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
+		AssistantMessageID: "asst-sym", ToolCallID: "call-sym", ToolName: "recall",
+		Args: symArgs, Contract: contract,
+	})
+	testutil.FailErr(t, "begin rSym", err)
+	_, err = store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()), EvidenceRef: "msg-sym",
+	}, invocation.OutcomeRecord{
+		Tuple: invocation.OutcomeTuple{
+			ReceiptID: rSym.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+			AssistantMessageID: "asst-sym", ToolCallID: "call-sym", ToolName: "recall", ViewName: "job.output", ArgsDigest: rSym.ArgsDigest,
+		},
+		Outcome:         api.ToolResultOutcomeCompleted,
+		AttributionJSON: `{"view":"job.output","target_handle":"h-sym"}`,
+	}, symBody)
+	if !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("intermediate symlink publication = %v, want ErrOutcomeUnavailable", err)
+	}
+	entries, err := os.ReadDir(outsideDir)
+	testutil.FailErr(t, "ReadDir outsideDir", err)
+	if len(entries) != 0 {
+		t.Fatalf("intermediate symlink leaked %d files into outsideDir", len(entries))
+	}
 }

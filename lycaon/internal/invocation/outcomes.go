@@ -1,6 +1,7 @@
 package invocation
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -914,10 +915,18 @@ func (s *OutcomeStore) writePrivateBlobLocked(ctx context.Context, projectID str
 	shaHex = hex.EncodeToString(sum[:])
 	relPath = outcomeBlobPrefix + "/" + shaHex[:2] + "/" + shaHex + ".bin"
 
-	dst := filepath.Join(project.HostDataDir(s.dataDir, projectID), filepath.FromSlash(relPath))
-	if err := fseffect.Replace(dst, data, fseffect.ReplaceOptions{
-		FileMode: 0o600,
+	hostDir, err := project.EnsureHostDataDir(s.dataDir, projectID)
+	if err != nil {
+		return "", "", 0, err
+	}
+	if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: hostDir, Rel: relPath},
+		Source:   bytes.NewReader(data),
+		Mode:     0o600,
 		DirMode:  0o700,
+		BeforeCommit: func(fseffect.Target, fseffect.Result) error {
+			return ctx.Err()
+		},
 	}); err != nil {
 		return "", "", 0, err
 	}
