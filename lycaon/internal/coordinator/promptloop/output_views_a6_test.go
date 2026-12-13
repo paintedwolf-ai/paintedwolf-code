@@ -158,14 +158,9 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 	}
 	ledger, err := sqlStore.Evidence.LoadLedger(t.Context(), sess.ID)
 	testutil.FailErr(t, "load ledger for recall check", err)
-	foundRec := false
-	for _, rec := range ledger.Records {
-		if rec.Handle == handleFull && !rec.Truncated && strings.Join(rec.Body, "\n") == smallRaw {
-			foundRec = true
-		}
-	}
-	if !foundRec {
-		t.Fatalf("authoritative evidence ledger did not resolve complete bytes for %s", handleFull)
+	rec, ok := ledger.Handles[handleFull]
+	if !ok || rec.Truncated || strings.Join(rec.Body, "\n") != smallRaw {
+		t.Fatalf("authoritative evidence ledger did not resolve complete bytes for %s: found=%v truncated=%v", handleFull, ok, rec.Truncated)
 	}
 
 	// 5b. Missing handle (never committed) -> must NOT advertise full handle recovery.
