@@ -39,10 +39,16 @@ type RecordAuthorizer func(ctx context.Context, caller Caller, view string) bool
 // ViewHandler executes a validated and authorized record view request.
 type ViewHandler func(ctx context.Context, caller Caller, params map[string]any) (*RecordResult, error)
 
-// ViewSpec declaratively defines one recall record view: its closed parameter
-// schema, optional semantic validation, help metadata, and execution handler.
+// RecordOperationGate enforces operation-specific host admission (such as
+// workflow gates, approval, or resource controls) before dispatching a view.
+type RecordOperationGate func(ctx context.Context, caller Caller, view, operation string, params map[string]any) error
+
+// ViewSpec declaratively defines one recall record view: its mapped host
+// operation, closed parameter schema, optional semantic validation, help
+// metadata, and execution handler.
 type ViewSpec struct {
 	Name             string
+	Operation        string
 	Description      string
 	Modes            []string
 	ParamsSchema     map[string]any
@@ -76,7 +82,7 @@ type registeredView struct {
 // listing, side-effect-free help, canonical next requests, and validated dispatch.
 type RecordRegistry struct {
 	mu    sync.RWMutex
-	views map[string]*registeredView
+	views map[string]registeredView
 	order []string
 }
 
@@ -94,7 +100,7 @@ var helpParamsSchemaBytes = mustMarshalSchema(map[string]any{
 
 // NewRecordRegistry creates an empty record view registry.
 func NewRecordRegistry() *RecordRegistry {
-	return &RecordRegistry{views: make(map[string]*registeredView)}
+	return &RecordRegistry{views: make(map[string]registeredView)}
 }
 
 // NewStockRecordRegistry builds a registry pre-populated with the five CT09
@@ -147,22 +153,64 @@ func (r *RecordRegistry) Register(spec ViewSpec) error {
 	if _, exists := r.views[name]; exists {
 		return fmt.Errorf("recall record registry: duplicate view %q", name)
 	}
-	r.views[name] = &registeredView{spec: spec, schemaBytes: schemaBytes}
+	r.views[name] = registeredView{spec: spec, schemaBytes: schemaBytes}
 	r.order = append(r.order, name)
 	slices.Sort(r.order)
 	return nil
 }
 
-// BindHandler attaches or replaces the execution handler for a registered view.
+// BindHandler attaches or replaces the execution handler for a registered view
+// by replacing its registry entry immutably.
 func (r *RecordRegistry) BindHandler(view string, handler ViewHandler) error {
+	key := strings.TrimSpace(view)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	entry, ok := r.views[strings.TrimSpace(view)]
+	entry, ok := r.views[key]
 	if !ok {
 		return fmt.Errorf("recall record registry: unknown view %q", view)
 	}
-	entry.spec.Handler = handler
+	updated := entry
+	updated.spec.Handler = handler
+	r.views[key] = updated
 	return nil
+}
+
+// OperationForView returns the underlying host operation mapped to view.
+func (r *RecordRegistry) OperationForView(view string) (string, bool) {
+	r.mu.RLock()
+	entry, ok := r.views[strings.TrimSpace(view)]
+	r.mu.RUnlock()
+	if !ok || strings.TrimSpace(entry.spec.Operation) == "" {
+		return "", false
+	}
+	return entry.spec.Operation, true
+}
+
+// ViewForOperation returns the registered record view mapped from operation.
+func (r *RecordRegistry) ViewForOperation(operation string) (string, bool) {
+	target := strings.TrimSpace(operation)
+	if target == "" {
+		return "", false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, name := range r.order {
+		if r.views[name].spec.Operation == target {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// RegisteredViewOperations returns a snapshot map of view name -> host operation.
+func (r *RecordRegistry) RegisteredViewOperations() map[string]string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]string, len(r.order))
+	for _, name := range r.order {
+		out[name] = r.views[name].spec.Operation
+	}
+	return out
 }
 
 // ValidateRequest validates a record request against the closed host schema
@@ -188,7 +236,7 @@ func (r *RecordRegistry) ValidateRequest(req RecordRequest) error {
 	if !ok {
 		return &ErrRecordInvalid{Field: "record.view", View: view, Reason: fmt.Sprintf("unknown record view %q", view)}
 	}
-	return validateViewParams(entry, req.Params)
+	return validateViewParams(&entry, req.Params)
 }
 
 // CanonicalNextRequest constructs a canonical recall record continuation and
@@ -204,6 +252,12 @@ func (r *RecordRegistry) CanonicalNextRequest(view string, params map[string]any
 // Dispatch validates authorization and closed parameter schemas before invoking
 // the registered view handler. Help requests are always side-effect-free.
 func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth RecordAuthorizer, req RecordRequest) (*RecordResult, error) {
+	return r.DispatchWithGate(ctx, caller, auth, nil, req)
+}
+
+// DispatchWithGate validates authorization, operation-specific admission gates,
+// and closed parameter schemas before invoking the registered view handler.
+func (r *RecordRegistry) DispatchWithGate(ctx context.Context, caller Caller, auth RecordAuthorizer, gate RecordOperationGate, req RecordRequest) (*RecordResult, error) {
 	view := strings.TrimSpace(req.View)
 	if view == "" {
 		return nil, &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
@@ -228,17 +282,23 @@ func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth Recor
 	if auth == nil || !auth(ctx, caller, view) {
 		return nil, &ErrRecordDenied{View: view, Reason: "view is not authorized for this caller"}
 	}
-	if err := validateViewParams(entry, req.Params); err != nil {
+	if err := validateViewParams(&entry, req.Params); err != nil {
 		return nil, err
-	}
-	if entry.spec.Handler == nil {
-		return nil, &ErrRecordUnavailable{View: view, Reason: "view handler is not bound"}
 	}
 	params := req.Params
 	if params == nil {
 		params = map[string]any{}
 	}
-	return entry.spec.Handler(ctx, caller, params)
+	if gate != nil {
+		if err := gate(ctx, caller, view, entry.spec.Operation, params); err != nil {
+			return nil, err
+		}
+	}
+	handler := entry.spec.Handler
+	if handler == nil {
+		return nil, &ErrRecordUnavailable{View: view, Reason: "view handler is not bound"}
+	}
+	return handler(ctx, caller, params)
 }
 
 func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth RecordAuthorizer, params map[string]any) (*RecordResult, error) {
@@ -362,6 +422,7 @@ func stockViewSpecs() []ViewSpec {
 	return []ViewSpec{
 		{
 			Name:        "held.call",
+			Operation:   "held_result",
 			Description: "Read a held call by its exact handle in this session (running, stopped, or settled).",
 			ParamsSchema: map[string]any{
 				"type": "object",
@@ -381,6 +442,7 @@ func stockViewSpecs() []ViewSpec {
 		},
 		{
 			Name:        "source.history",
+			Operation:   "source_history",
 			Description: "Query the source ledger for file effects, line attribution, session paths, historical version content, diffs, or session overview.",
 			Modes:       []string{"effects", "lines", "mine", "version", "diff", "overview"},
 			ParamsSchema: map[string]any{
@@ -403,6 +465,7 @@ func stockViewSpecs() []ViewSpec {
 		},
 		{
 			Name:        "worker.history",
+			Operation:   "worker_history",
 			Description: "Read one worker's rounds, result handles, and messages newest first.",
 			ParamsSchema: map[string]any{
 				"type": "object",
@@ -419,6 +482,7 @@ func stockViewSpecs() []ViewSpec {
 		},
 		{
 			Name:        "shared.findings",
+			Operation:   "read_findings",
 			Description: "Read one shared finding's retained body by finding_id, or page ordered finding summaries via findings_after.",
 			ParamsSchema: map[string]any{
 				"type": "object",
@@ -433,6 +497,7 @@ func stockViewSpecs() []ViewSpec {
 		},
 		{
 			Name:        "workflow.review",
+			Operation:   "read_review",
 			Description: "Read workflow review summary, sealed assignments, or a reviewer's assigned subject page.",
 			Modes:       []string{"summary", "assignments", "subject"},
 			ParamsSchema: map[string]any{

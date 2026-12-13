@@ -61,7 +61,8 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 			ThroughOrd: int64(intArgOrZero(fields, "through_ord")), SourceSeq: int64(intArgOrZero(fields, "source_seq")),
 			MessageID: stringArgOrEmpty(fields, "message_id"), Offset: intArgOrZero(fields, "offset")}
 	}
-	result, err := svc.Answer(ctx, recall.Request{
+	callCtx := WithRecallToolContext(ctx, tctx)
+	result, err := svc.Answer(callCtx, recall.Request{
 		History: history,
 		Record:  recordReq,
 		Window:  windowReq,
@@ -176,8 +177,13 @@ func strictIntArg(v any) (int, bool) {
 	return 0, false
 }
 
-// recallReject preserves structured recovery failures.
+// recallReject preserves structured recovery failures, including original
+// domain-reader ToolReject errors returned through bound record views.
 func recallReject(err error) error {
+	var existing *toolrejection.ToolReject
+	if errors.As(err, &existing) {
+		return existing
+	}
 	var recordInvalid *recall.ErrRecordInvalid
 	if errors.As(err, &recordInvalid) {
 		data := map[string]any{"field": recordInvalid.Field, "reason": recordInvalid.Reason}

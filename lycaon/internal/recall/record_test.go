@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recall"
@@ -183,6 +185,79 @@ func TestRecordHelpAuthorizerDoesNotHoldRegistryLock(t *testing.T) {
 		Params: map[string]any{"view": "source.history"},
 	})
 	testutil.FailErr(t, "help detail without lock contention", err)
+}
+
+func TestRecordRegistryConcurrentBindDispatchAndReentrantAuth(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	var calls atomic.Int64
+	makeHandler := func(tag string) recall.ViewHandler {
+		return func(_ context.Context, _ recall.Caller, _ map[string]any) (*recall.RecordResult, error) {
+			calls.Add(1)
+			return &recall.RecordResult{View: "source.history", Status: "ok", Data: tag}, nil
+		}
+	}
+	testutil.FailErr(t, "initial bind", reg.BindHandler("source.history", makeHandler("v0")))
+
+	auth := func(_ context.Context, _ recall.Caller, view string) bool {
+		// Re-entrantly inspect registry inside auth callback.
+		_, _ = reg.OperationForView(view)
+		return view == "source.history"
+	}
+
+	var wg sync.WaitGroup
+	// Concurrent binders toggling between two valid handlers and nil.
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 60 {
+				if i%3 == 0 {
+					_ = reg.BindHandler("source.history", nil)
+				} else {
+					_ = reg.BindHandler("source.history", makeHandler("v"))
+				}
+				if i%15 == 0 {
+					_ = reg.Register(recall.ViewSpec{
+						Name:         "race.probe." + string(rune('a'+id)) + "." + string(rune('0'+(i/15))),
+						Operation:    "race_op",
+						Description:  "Concurrent registration probe.",
+						ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+					})
+				}
+			}
+		}(g)
+	}
+
+	// Concurrent dispatchers exercising direct dispatch and help listing/detail.
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 60 {
+				res, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+					View:   "source.history",
+					Params: map[string]any{"mode": "overview"},
+				})
+				if err != nil {
+					var unavail *recall.ErrRecordUnavailable
+					if !errors.As(err, &unavail) {
+						t.Errorf("unexpected dispatch error under race: %v", err)
+					}
+				} else if res == nil || res.Status != "ok" {
+					t.Errorf("unexpected dispatch result: %+v", res)
+				}
+				_, _ = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
+				_, _ = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+					View:   recall.RecordViewHelp,
+					Params: map[string]any{"view": "source.history"},
+				})
+			}
+		}()
+	}
+	wg.Wait()
+	if calls.Load() == 0 {
+		t.Fatal("expected at least one successful concurrent dispatch")
+	}
 }
 
 func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
