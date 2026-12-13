@@ -161,6 +161,7 @@ func TestPublishingSurfaces(t *testing.T) {
 func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
 	catalog, err := Load()
 	testutil.FailErr(t, "load command surfaces", err)
+	implied := toolcontract.Implied(toolcontract.ResourcePresence{CommandJobs: true})
 	for _, id := range catalog.SurfaceIDs() {
 		row, err := catalog.Surface(id)
 		testutil.FailErr(t, "read command surface", err)
@@ -168,8 +169,11 @@ func TestCommandSurfacesCanInspectAndStopContinuations(t *testing.T) {
 			continue
 		}
 		for _, name := range []string{"command_output", "command_stop"} {
-			if !contains(row.FloorTools(), name) && !contains(row.LoadableTools(), name) {
-				t.Errorf("%s cannot access %s for a running program", id, name)
+			if contains(row.FloorTools(), name) || contains(row.LoadableTools(), name) {
+				t.Errorf("%s unconditionally offers %s without a live or retained job", id, name)
+			}
+			if !contains(implied, name) {
+				t.Errorf("%s live-job promotion missing %s (implied=%v)", id, name, implied)
 			}
 		}
 	}

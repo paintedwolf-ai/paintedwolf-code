@@ -83,8 +83,8 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
 	for _, name := range []string{"command_output", "command_stop"} {
-		if !plan.Immediate(name) {
-			t.Fatalf("park floor must offer %s without live jobs: %v", name, plan.ImmediateNames())
+		if plan.Addressable(name) {
+			t.Fatalf("park floor without live jobs must not offer %s: %v", name, plan.AddressableNames())
 		}
 	}
 	if plan.Addressable("request_tools") {

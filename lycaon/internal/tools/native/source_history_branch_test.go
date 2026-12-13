@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -156,26 +155,6 @@ func TestSourceHistoryBranchScope(t *testing.T) {
 		assertEffectActors(t, page, 5, "agent")
 		if page.NextBeforeOrdinal != 0 {
 			t.Fatalf("cursor = %d, want none", page.NextBeforeOrdinal)
-		}
-	})
-
-	t.Run("AC-BR-06 edit reject counts only same-branch foreign changes", func(t *testing.T) {
-		f := newBranchScopeFixture(t)
-		f.record(sourcebranch.Trunk, 1)
-		_, err := f.ledger.Checkpoints.CreateStructuralCheckpoint(t.Context(), sourceledger.StructuralCheckpointInput{
-			ProjectID: "p1", Kind: sourceledger.CheckpointTurn, Label: "Turn start", SessionID: "s1", Turn: 1,
-		})
-		testutil.FailErr(t, "create session floor", err)
-		f.record(sourcebranch.Trunk, 2)
-		f.record(branchScopeWorker, 60)
-		err = EditMiss(t.Context(), f.tc, "main.go", filepath.Join(f.dir, "main.go"), "package main\n", "package moved", "package main")
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "EDIT_TARGET_CHANGED_BY_OTHERS" {
-			t.Fatalf("edit miss = %v, want EDIT_TARGET_CHANGED_BY_OTHERS", err)
-		}
-		rows, _ := reject.Data["changed_by"].([]map[string]any)
-		if reject.Data["change_count"] != 2 || len(rows) != 2 || rows[0]["actor"] != "user" || rows[1]["actor"] != "user" {
-			t.Fatalf("change_count = %v, changed_by = %v, want both trunk changes only", reject.Data["change_count"], rows)
 		}
 	})
 }

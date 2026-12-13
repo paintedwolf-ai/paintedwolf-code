@@ -9,7 +9,7 @@ hosts: [coordinator, worker]
 ---
 Publish supported source with a syntax-health result. New/clean files finish clean; broken files require strictly healthier repairs. Promotion needs a clean final merge plan.
 
-{% if profile_command_mutation != false %}- Inspect the relevant source before editing. Use quoted here-documents or `printf` redirects for new files; `patch`, `sed`, `awk`, `git apply`, or `jq`/`yq` preserving writes{% if profile_has_python %}, or `python`{% endif %} for targeted edits of existing content. On a conflict, inspect current state before retrying.
+{% if profile_command_mutation != false %}- Inspect the relevant source before editing. Use quoted here-documents or `printf` redirects for new files; `patch`, `sed`, `awk`, `git apply`, or `jq`/`yq` preserving writes for targeted edits of existing content. On a conflict, inspect current state before retrying.
 {% endif %}{% if profile_has_restore_version %}- `restore_version` restores a retained ledger version or removes a newly authored file; prefer it to hand-reverting.
 {% endif %}{% if profile_command_mutation != false %}- For large files, use bounded `grep -n` and `sed -n` before changing scoped source; any delivered source read establishes the edit base; one `command` program can read then edit. Line numbers from `cat -n` or `grep -n` are not file content: never copy them into new text.
 - Use `CMD --help` for native command forms. Scope structural rewrites narrowly.

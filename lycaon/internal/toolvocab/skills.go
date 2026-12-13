@@ -79,7 +79,6 @@ func AgentSurfaces(agents []agentdef.Profile, profiles []sandbox.ToolProfile) ([
 var profileHasCapabilityAliases = map[string]bool{
 	"write_tools":      true,
 	"terminal_capture": true,
-	"jq_edit":          true,
 	"page_controls":    true,
 	"managed_secrets":  true,
 }

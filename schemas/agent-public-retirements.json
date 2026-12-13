@@ -686,6 +686,9 @@
       "EDIT_ARGS_CONFLICT": [
         "TOOL_NOT_OFFERED"
       ],
+      "EDIT_TARGET_CHANGED_BY_OTHERS": [
+        "EDIT_OLD_STRING_NOT_FOUND"
+      ],
       "FIND_OVERFLOW_NARROW": {
         "content_contract": "paintedwolf.find_overflow_narrow",
         "version": 1
@@ -724,6 +727,12 @@
         "SANDBOX_BOUNDARY_REFUSED"
       ],
       "STRUCTURAL_APPLY_FAILED": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "STRUCTURAL_LANG_UNKNOWN": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "STRUCTURAL_PATTERN_INVALID": [
         "TOOL_NOT_OFFERED"
       ],
       "SUMMARIZE_CONTENT_TOO_LARGE": [

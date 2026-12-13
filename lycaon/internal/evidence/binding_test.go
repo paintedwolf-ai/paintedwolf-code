@@ -170,14 +170,8 @@ func TestMintedKindsCountOperationsOnlyThroughCommand(t *testing.T) {
 func TestFormToolDoorMintsItsProgramsKinds(t *testing.T) {
 	b, err := evidence.LoadBinding()
 	testutil.FailErr(t, "load binding", err)
-	receipt := b.ReceiptKind("code_rewrite")
-	if receipt != b.ToolKind("command") {
-		t.Fatalf("code_rewrite runs as its command form; receipt kind = %q", receipt)
-	}
-	minted, err := b.MintedKinds(map[string]bool{"code_rewrite": true})
-	testutil.FailErr(t, "minted", err)
-	if !minted[receipt] {
-		t.Fatalf("code_rewrite alone must mint command receipt %q: %v", receipt, minted)
+	if b.ToolKind("code_rewrite") != "rewrite" {
+		t.Fatalf("historical code_rewrite kind lost: got %q, want rewrite", b.ToolKind("code_rewrite"))
 	}
 	if b.ToolKind("summarize") != "summarize" || b.ToolKind("survey_repo") != "survey" {
 		t.Fatalf("historical tool kinds lost: summarize=%q survey_repo=%q", b.ToolKind("summarize"), b.ToolKind("survey_repo"))

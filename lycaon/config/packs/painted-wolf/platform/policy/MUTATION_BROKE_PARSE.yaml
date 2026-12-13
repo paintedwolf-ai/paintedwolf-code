@@ -30,7 +30,6 @@ x-paintedwolf-scenarios:
       admitted_mutation_forms: [patch -p1 -i PATCH, sed -i s/OLD/NEW/ FILE, tee FILE]
       can_command: true
       command_tee_reachable: true
-      native_operation: replace_lines
       parse_error: 'line 55: raise ValueError'
       path: ntp_check.py
       profile: implement

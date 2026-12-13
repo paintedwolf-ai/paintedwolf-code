@@ -1,6 +1,7 @@
 package toolvocab_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -37,18 +38,37 @@ func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 }
 
 func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
-	for _, retired := range []string{"list_dir", "grep", "read", "write", "edit", "replace_lines"} {
-		t.Run(retired, func(t *testing.T) {
-			sk := skills.Skill{Name: "retired-" + retired, Body: "Run `" + retired + "` to inspect the tree."}
-			// A reader without command cannot reach the replacing forms, so
-			// the retired name gates the skill off that reader.
+	// Live command-backed operations (retired standalone tools that still run
+	// through command) gate off readers without command/mutation and resolve
+	// when mutating command is held.
+	for _, op := range []string{"list_dir", "grep", "read", "write"} {
+		t.Run("live_op/"+op, func(t *testing.T) {
+			sk := skills.Skill{Name: "op-" + op, Body: "Run `" + op + "` to inspect or update the tree."}
 			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
-				t.Fatalf("retired operation %q escaped the offered-tools gate", retired)
+				t.Fatalf("command operation %q escaped the offered-tools gate", op)
 			}
-			// Retired names resolve through the forms that replaced them, so
-			// a mutating command reader is offered the skill.
 			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
-				t.Fatalf("retired operation %q did not resolve through its replacing forms", retired)
+				t.Fatalf("command operation %q did not resolve through command", op)
+			}
+		})
+	}
+	// Fully retired edit-family tool names are rejected in authored skill
+	// any_of_tools via toolvocab.RetiredNames with typed successors, without
+	// remaining callable through command.
+	for _, retired := range []string{"edit", "replace_lines", "jq_edit", "code_rewrite"} {
+		t.Run("retired_any_of_tools/"+retired, func(t *testing.T) {
+			sk := skills.Skill{
+				Name:     "retired-" + retired,
+				Body:     "Apply the change.",
+				Metadata: map[string]string{"any_of_tools": retired},
+			}
+			err := toolvocab.RetiredNames(nil, nil, []skills.Skill{sk})
+			var retErr *toolcontract.RetiredToolError
+			if !errors.As(err, &retErr) || retErr.Tool != retired {
+				t.Fatalf("RetiredNames(%q) = %v, want *RetiredToolError for %q", retired, err, retired)
+			}
+			if toolcontract.CommandLanguageReachable(retired, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+				t.Fatalf("fully retired tool %q must not be command-language reachable", retired)
 			}
 		})
 	}
@@ -230,33 +250,34 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 		{ID: "readonly", Tools: map[string]bool{"command": true}, CommandEffects: readOnly},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	// An unguarded mutating form is a hard requirement no profile's offered
-	// set satisfies (the form resolves through command mutation, not a tool
-	// grant), so the skill is not offered to either reader and validation
-	// stays silent.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
-		t.Run("unguarded/"+form, func(t *testing.T) {
-			sk := skills.Skill{Name: "fixer", Body: "Run `" + form + "` to apply the change."}
+	// Surviving mixed-mode mutating invocations (`sed -i`, `yq -i`, `patch`)
+	// require command mutation: unguarded they are gated off read-only readers,
+	// and guarded on profile_command_mutation they validate for both profiles.
+	for _, form := range []struct {
+		name string
+		cmd  string
+	}{
+		{"sed-i", "sed -i 's/a/b/' FILE"},
+		{"yq-i", "yq -i '.k = 1' FILE"},
+		{"patch", "patch -p1 < diff.patch"},
+	} {
+		t.Run("unguarded/"+form.name, func(t *testing.T) {
+			sk := skills.Skill{Name: "fixer", Body: "Run `" + form.cmd + "` to apply the change."}
 			if skillOffered(t, sk, map[string]bool{"command": true}) {
-				t.Fatalf("form %s escaped the offered-tools gate", form)
+				t.Fatalf("form %s escaped the offered-tools gate", form.name)
 			}
 			if err := validateWith(t, catalog, "readonly", sk); err != nil {
 				t.Fatalf("unoffered skill must be skipped, not rejected: %v", err)
 			}
 		})
-	}
-	// Guarded on profile_command_mutation the skill is offered to both
-	// readers: the branch drops for the read-only profile and resolves
-	// through command mutation for the mutating one.
-	for _, form := range []string{"edit", "replace-lines", "jq-edit"} {
-		t.Run("guarded/"+form, func(t *testing.T) {
+		t.Run("guarded/"+form.name, func(t *testing.T) {
 			sk := skills.Skill{
 				Name: "fixer",
-				Body: "{% if profile_command_mutation %}Run `" + form + "` to apply the change.{% endif %}",
+				Body: "{% if profile_command_mutation %}Run `" + form.cmd + "` to apply the change.{% endif %}",
 			}
 			for _, profile := range []string{"mutating", "readonly"} {
 				if err := validateWith(t, catalog, profile, sk); err != nil {
-					t.Fatalf("profile=%s form=%s: %v", profile, form, err)
+					t.Fatalf("profile=%s form=%s: %v", profile, form.name, err)
 				}
 			}
 		})
@@ -266,17 +287,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `edit`, `replace-lines`, `code-rewrite`, and `code_rewrite`."
+	corpus := "Run `write` and `capture_page` to update and inspect."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command only", map[string]bool{"command": true}, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
-		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code-rewrite", "code_rewrite"}},
-		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, nil},
-		{"rewrite tool without command", map[string]bool{"code_rewrite": true}, []string{"code-rewrite", "edit", "replace-lines"}},
+		{"nothing", nil, []string{"capture_page", "write"}},
+		{"command only", map[string]bool{"command": true}, []string{"capture_page", "write"}},
+		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"capture_page"}},
+		{"mutation and capture", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "capture_page": true}, nil},
+		{"capture without command", map[string]bool{"capture_page": true}, []string{"write"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -306,14 +327,14 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 		toolcontract.CommandLanguageReachable("egrep", nil) {
 		t.Fatal("egrep alias must follow command reachability")
 	}
-	// Removed bare external names must not be reserved as native command forms.
-	removed := "Run `repo-map`, `survey-repo`, `summarize`, or `outline` if installed."
+	// Removed bare external and retired edit-family names must not be reserved as callable native command forms.
+	removed := "Run `repo-map`, `survey-repo`, `summarize`, `outline`, `edit`, `replace-lines`, `jq-edit`, or `code-rewrite` if installed."
 	if got := toolvocab.UnreachableNames(catalog, removed, nil); len(got) != 0 {
-		t.Fatalf("removed bare external names flagged as reserved command forms: %v", got)
+		t.Fatalf("removed names flagged as reserved command forms: %v", got)
 	}
-	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline"} {
-		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true}) {
-			t.Fatalf("removed bare external name %q still reported command-language reachable", name)
+	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline", "edit", "replace-lines", "jq-edit", "code-rewrite"} {
+		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
+			t.Fatalf("removed name %q still reported command-language reachable", name)
 		}
 	}
 }
@@ -321,9 +342,9 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 func TestUnreachableNamesFlagInvocations(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Write the key with `edit --path FILE --old-string OLD --new-string NEW`, or `jq-edit --path FILE --query '.k = $v' --arg v '<ref>'` for JSON."
+	corpus := "Write the key with `sed -i 's/OLD/NEW/' FILE`, or `yq -i '.k = \"v\"' FILE` for YAML."
 	nothing := toolvocab.UnreachableNames(catalog, corpus, nil)
-	if strings.Join(nothing, ",") != "edit,jq-edit" {
+	if strings.Join(nothing, ",") != "sed -i,yq -i" {
 		t.Fatalf("nothing held: %v", nothing)
 	}
 	held := toolvocab.UnreachableNames(catalog, corpus, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true})

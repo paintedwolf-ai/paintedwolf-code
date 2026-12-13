@@ -166,15 +166,15 @@ func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 			}
 		})
 	}
-	t.Run("edit/missing substring", func(t *testing.T) {
+	t.Run("command/missing substring", func(t *testing.T) {
 		reject := &toolrejection.ToolReject{Code: "EDIT_OLD_STRING_NOT_FOUND", Data: map[string]any{
-			"path": "src/existing.py", "old_string_chars": 42, "total_lines": 120,
+			"path": "src/existing.py", "total_lines": 120,
 		}}
-		err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "edit", "implement", nil, reject)
+		err := bp.RejectFromObservation(context.Background(), oar.AnchorToolRejected, "command", "implement", nil, reject)
 		if err == nil {
 			t.Fatal("missing substring must produce actionable feedback")
 		}
-		for _, want := range []string{"Code: EDIT_OLD_STRING_NOT_FOUND", "src/existing.py", "42 chars", "120 lines"} {
+		for _, want := range []string{"Code: EDIT_OLD_STRING_NOT_FOUND", "src/existing.py", "120 lines"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("missing substring feedback lacks %q: %v", want, err)
 			}

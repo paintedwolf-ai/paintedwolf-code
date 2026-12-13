@@ -902,13 +902,7 @@
       "branch_instruction": "{{ paintedwolf.next_steps }} Do not replace the whole file to bypass a missing match.",
       "category": "recoverable",
       "emit": "guard:edit",
-      "summary": "{% if paintedwolf.replacement_matches %}No edit was applied to {{ paintedwolf.path }}. The requested replacement is already present {{ paintedwolf.replacement_matches }} time(s), first at line {{ paintedwolf.replacement_line }}.{% else %}No edit was applied to {{ paintedwolf.path }}: The searched text ({{ paintedwolf.old_string_chars }} chars) is absent from the edit basis ({{ paintedwolf.total_lines }} lines).{% endif %}"
-    },
-    "EDIT_TARGET_CHANGED_BY_OTHERS": {
-      "branch_instruction": "{{ paintedwolf.next_steps }} Do not repeat the same edit or replace the whole file merely to bypass a missing match.",
-      "category": "recoverable",
-      "emit": "guard:edit",
-      "summary": "edit on {{ paintedwolf.path }} could not find old_string ({{ paintedwolf.old_string_chars }} chars), and the ledger recorded {{ paintedwolf.change_count }} change(s) to this file by other actors during this session."
+      "summary": "No edit was applied to {{ paintedwolf.path }} because the searched text is absent from the edit basis ({{ paintedwolf.total_lines }} lines)."
     },
     "ENV_KEY_INVALID": {
       "category": "recoverable",
@@ -3071,18 +3065,6 @@
       "category": "recoverable",
       "emit": "guard:sandbox",
       "summary": "The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}."
-    },
-    "STRUCTURAL_LANG_UNKNOWN": {
-      "branch_instruction": "Branch on Code; fix the lang name (or omit it) and retry",
-      "category": "recoverable",
-      "emit": "guard:structural",
-      "summary": "structural matching on {{ paintedwolf.path }} could not resolve language — {{ paintedwolf.detail }}."
-    },
-    "STRUCTURAL_PATTERN_INVALID": {
-      "branch_instruction": "Branch on Code; fix the pattern syntax and retry",
-      "category": "recoverable",
-      "emit": "guard:structural",
-      "summary": "structural matching on {{ paintedwolf.path }} rejected the pattern — {{ paintedwolf.rejection_reason }}."
     },
     "SUBMIT_VERDICT_CITATIONS_REQUIRED": {
       "branch_instruction": "Add citations from retained review evidence and resubmit; do not invent tokens or repeat completed reviews merely to cite them.",
