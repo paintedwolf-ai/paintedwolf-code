@@ -27,7 +27,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "api",
 			Roots: []projectroot.RootRef{
 				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
@@ -35,7 +35,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 				{ID: "reserved", Label: "Dev", Variable: "dev", Path: "/dev/sub"},
 			},
 		},
-		Host: tools.ToolHostContext{
+		Host: tools.InvocationHost{
 			SessionScratchDir: scratchDir,
 			SessionOutputDir:  outputDir,
 		},
@@ -61,7 +61,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 
 	// Ambiguous same-path attachments with distinct identities block both.
 	ambTC := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
 				{ID: "r1", Label: "One", Variable: "one", Path: apiDir, IsPrimary: true},
@@ -83,7 +83,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 
 	// Slash root remains usable outside reserved subtrees.
 	slashTC := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "slash",
 			Roots: []projectroot.RootRef{
 				{ID: "slash", Label: "Root", Variable: "root", Path: "/", IsPrimary: true},
@@ -114,7 +114,7 @@ func TestBindPythonCWDAndScript(t *testing.T) {
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "api",
 			Roots: []projectroot.RootRef{
 				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
@@ -191,7 +191,7 @@ func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testi
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "api",
 			Roots: []projectroot.RootRef{
 				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},

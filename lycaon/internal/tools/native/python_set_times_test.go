@@ -29,7 +29,7 @@ func TestPythonMutationDoorSetTimesPreconditionsAndTwoActors(t *testing.T) {
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
 				{ID: "r1", Label: "repo", Variable: "repo", Path: rootDir, IsPrimary: true},
