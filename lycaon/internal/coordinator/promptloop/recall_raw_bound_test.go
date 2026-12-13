@@ -110,8 +110,12 @@ func TestPromptLoopEnforcesRawRecordBoundAcrossCoordinatorAndWorker(t *testing.T
 				}
 				return
 			}
-			if settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
-				t.Fatalf("expected RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
+			// Native tool-handler ToolReject refusals settle as InvocationStatusError
+			// with Failure.Class == "host_rejection" (distinct from pre-handler schema
+			// rejections which settle as InvocationStatusRejected).
+			if settlement.Status != api.InvocationStatusError || settlement.Failure == nil ||
+				settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
+				t.Fatalf("expected error settlement with RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
 					settlement.Status, dispatched, settlement.Failure)
 			}
 		})
@@ -190,8 +194,9 @@ func TestPromptLoopRawRecordBoundIsInvocationLocalAcrossSameAndRewrittenIDs(t *t
 			}
 			return
 		}
-		if settlement.Failure == nil || settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
-			t.Fatalf("expected RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
+		if settlement.Status != api.InvocationStatusError || settlement.Failure == nil ||
+			settlement.Failure.Code != "RECALL_RECORD_INVALID" || dispatched != 0 {
+			t.Fatalf("expected error settlement with RECALL_RECORD_INVALID before dispatch, got status=%s dispatched=%d failure=%+v",
 				settlement.Status, dispatched, settlement.Failure)
 		}
 	}
