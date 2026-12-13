@@ -270,14 +270,22 @@ func TestEnsureInventorySkipsSupersededRootsGenerationAndDeletedProject(t *testi
 		repochange.CloseRoot(detached)
 		repochange.CloseRoot(surviving)
 	})
-	_, err := st.sqlDB.ExecContext(ctx, `UPDATE projects SET roots_generation = 2 WHERE id = ?`, "p1")
-	testutil.FailErr(t, "advance roots_generation", err)
 
-	// A stale pre-detach request must not run or reopen a watcher on the departed root.
+	// Controlled interleaving of HandleDetachProjectRoot:
+	// SuspendInventory -> DetachRoot bumps roots_generation -> CloseRoot -> resume ->
+	// pre-detach scheduleWorkspaceInventory goroutine calls EnsureInventory with stale gen.
+	resume, err := st.Inventory.SuspendInventory(ctx, "p1")
+	testutil.FailErr(t, "suspend inventory", err)
+	_, err = st.sqlDB.ExecContext(ctx, `UPDATE projects SET roots_generation = 2 WHERE id = ?`, "p1")
+	testutil.FailErr(t, "advance roots_generation", err)
+	repochange.CloseRoot(detached)
+	resume()
+
+	// A stale pre-detach request arriving after resume must not run or reopen a watcher.
 	testutil.FailErr(t, "stale generation ensure", st.Inventory.EnsureInventory(ctx, InventoryRequest{
 		ProjectID:       "p1",
 		RootsGeneration: 1,
-		Roots:           []RootSpec{{ID: "detached", Path: detached}},
+		Roots:           []RootSpec{{ID: "surviving", Path: surviving}, {ID: "detached", Path: detached}},
 	}))
 	if cov := repochange.Coverage(detached); cov.Watching {
 		t.Fatalf("stale inventory request reopened detached watcher: %+v", cov)
