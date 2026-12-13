@@ -10,8 +10,14 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide/decidetest"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -28,6 +34,7 @@ func TestCT02DisclosureAndRetirement(t *testing.T) {
 	t.Run("retired_code_rewrite_absent_and_refused", runCT02RetiredCodeRewriteRefused)
 	t.Run("coordinator_disclosure_narrowed_without_handles", runCT02CoordinatorDisclosureNarrowed)
 	t.Run("coordinator_resource_promotion_and_explicit_deny", runCT02CoordinatorResourcePromotion)
+	t.Run("a3_surfaces_and_retained_resource_handles", runCT02A3SurfacesAndHandles)
 	t.Run("legacy_deny_tools_compatibility", runCT02LegacyDenyToolsCompat)
 	t.Run("worker_isolation_preserved", runCT02WorkerIsolation)
 }
@@ -384,18 +391,28 @@ wait_conditions: [process_done, watch_match, http_ready, port_ready]
 
 	// 1. Historical underscore retired tool names: ParseToolProfile loads the YAML,
 	// while toolvocab.RetiredNames returns typed *toolcontract.RetiredToolError with
-	// exact Tool, Site, and Retirement.Successors == ["command"].
-	for _, retired := range []string{"code_rewrite", "edit", "jq_edit", "replace_lines"} {
-		prof := parseDenyYAML(t, "ct02_retired_"+retired, retired)
+	// exact Tool, Site, and Retirement.Successors (code_rewrite -> [command, python];
+	// historical edit/jq_edit/replace_lines -> [command]).
+	retiredExpectations := []struct {
+		name       string
+		successors []string
+	}{
+		{name: "code_rewrite", successors: []string{"command", "python"}},
+		{name: "edit", successors: []string{"command"}},
+		{name: "jq_edit", successors: []string{"command"}},
+		{name: "replace_lines", successors: []string{"command"}},
+	}
+	for _, tc := range retiredExpectations {
+		prof := parseDenyYAML(t, "ct02_retired_"+tc.name, tc.name)
 		err := toolvocab.RetiredNames([]sandbox.ToolProfile{prof}, nil, nil)
 		var retiredErr *toolcontract.RetiredToolError
 		if !errors.As(err, &retiredErr) {
-			t.Fatalf("RetiredNames(%q) = %v, want *toolcontract.RetiredToolError", retired, err)
+			t.Fatalf("RetiredNames(%q) = %v, want *toolcontract.RetiredToolError", tc.name, err)
 		}
 		wantSite := fmt.Sprintf("profile %q deny", prof.ID)
-		if retiredErr.Tool != retired || retiredErr.Site != wantSite || !slices.Equal(retiredErr.Retirement.Successors, []string{"command"}) {
-			t.Fatalf("RetiredToolError(%q) = {Tool:%q Site:%q Successors:%v}, want {Tool:%q Site:%q Successors:[command]}",
-				retired, retiredErr.Tool, retiredErr.Site, retiredErr.Retirement.Successors, retired, wantSite)
+		if retiredErr.Tool != tc.name || retiredErr.Site != wantSite || !slices.Equal(retiredErr.Retirement.Successors, tc.successors) {
+			t.Fatalf("RetiredToolError(%q) = {Tool:%q Site:%q Successors:%v}, want {Tool:%q Site:%q Successors:%v}",
+				tc.name, retiredErr.Tool, retiredErr.Site, retiredErr.Retirement.Successors, tc.name, wantSite, tc.successors)
 		}
 	}
 
@@ -529,5 +546,233 @@ func runCT02WorkerIsolation(t *testing.T) {
 		if _, hasInstruct := prof.Tools["instruct_worker"]; hasInstruct {
 			t.Fatalf("worker profile %q unexpectedly allows coordinator tool instruct_worker", workerID)
 		}
+	}
+}
+
+func runCT02A3SurfacesAndHandles(t *testing.T) {
+	t.Run("coordinator_phases_and_ask_exclude_resource_controls", runCT02A3PhasesAndAsk)
+	t.Run("retained_job_and_pty_handles_promote_controls", runCT02A3RetainedJobAndPTY)
+	t.Run("deferred_request_tools_loads_active_not_resource_exclusive", runCT02A3DeferredRequestTools)
+}
+
+func runCT02A3PhasesAndAsk(t *testing.T) {
+	cases := []struct {
+		name      string
+		surfaceID string
+		mode      wire.SessionMode
+	}{
+		{name: "implement_dispatch", surfaceID: "implement_dispatch", mode: wire.SessionModeAgent},
+		{name: "implement_overlay_review", surfaceID: "implement_overlay_review", mode: wire.SessionModeAgent},
+		{name: "implement_park", surfaceID: "implement_park", mode: wire.SessionModeAgent},
+		{name: "ask_plain", surfaceID: "", mode: wire.SessionModeAsk},
+	}
+	forbidden := []string{
+		"code_rewrite", "command_output", "command_stop",
+		"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close",
+		"held_result", "held_stop",
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+				Responses: []llm.MockResponseEntry{{Pattern: "a3 surface probe", FollowUpText: "ok"}},
+			}))
+			opts := []Option{WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop()}
+			wfID := ""
+			if tc.surfaceID != "" {
+				wfID = "ct02-a3-" + tc.surfaceID
+				manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+					ID:      wfID,
+					Version: "1.0.0",
+					PhaseDefs: []workflowdef.PhaseDef{{
+						ID:                 "probe",
+						CoordinatorSurface: tc.surfaceID,
+						CompleteWhen:       "gates_satisfied",
+					}},
+				})
+				opts = append(opts, WithManifestRegistry(map[string]workflowdef.Manifest{wfID + "@1.0.0": manifest}))
+			}
+			h := BuildForTest(t, opts...)
+			h.Start(t)
+			dir := t.TempDir()
+			WriteTestProjectApprovalsAllowWrite(t, dir)
+			sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
+				Posture: wire.SessionPostureBuild,
+				Mode:    tc.mode,
+			}, dir)
+			testutil.FailErr(t, "create session", err)
+			if wfID != "" {
+				_, err = h.Workflows.Manager.Starts.StartHuman(h.OwnerCtx(t, t.Context()), sess.ID, wire.StartWorkflowRunRequest{
+					WorkflowID:      wfID,
+					WorkflowVersion: "1.0.0",
+					Request:         "a3 surface probe",
+				})
+				testutil.FailErr(t, "start workflow", err)
+			}
+			ct02PromptAndWait(t, h, sess.ID, "a3 surface probe")
+			reqs := conversationRequests(rec)
+			if len(reqs) == 0 {
+				t.Fatal("expected model request")
+			}
+			offered := ct02OfferedNames(reqs[0])
+			for _, f := range forbidden {
+				if slices.Contains(offered, f) {
+					t.Fatalf("surface %s unexpectedly offered %q without handle (%v)", tc.name, f, offered)
+				}
+			}
+			if testing.Verbose() {
+				t.Logf("post_removal_bytes surface=%s offered=%d system_bytes=%d tool_def_bytes=%d",
+					tc.name, len(reqs[0].Tools), len(reqs[0].SystemPrompt()), ct02ToolDefBytes(t, reqs[0]))
+			}
+		})
+	}
+}
+
+func runCT02A3RetainedJobAndPTY(t *testing.T) {
+	t.Run("retained_job_keeps_command_output_promoted", func(t *testing.T) {
+		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: "check after job settles", FollowUpText: "settled check done"}},
+		}))
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h.Start(t)
+		dir := t.TempDir()
+		WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+
+		bg := h.Sessions.BGProcess
+		runner := hostcmd.NewRunner()
+		handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
+			SessionID: sess.ID,
+			ProjectID: sess.ProjectID,
+			Request: hostcmd.Request{
+				ProjectDir: dir,
+				Launch:     lycexec.HostLaunch("ct02 retained job"),
+				Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "echo done"}}},
+			},
+			Runner: runner,
+			Mode:   bgprocess.JobModeBackground,
+		})
+		testutil.FailErr(t, "start background job", err)
+		t.Cleanup(func() { _, _ = bg.Lifecycle.Stop(sess.ID, handle, bgprocess.TerminationAppQuit) })
+		testutil.WaitFor(t, "job settles into retained handle", func() bool {
+			known, running := bg.State(sess.ID, handle)
+			return known && !running && len(bg.ActiveJobs(sess.ID)) == 0 && bg.HasPipelineHandles(sess.ID)
+		})
+
+		ct02PromptAndWait(t, h, sess.ID, "check after job settles")
+		reqs := conversationRequests(rec)
+		last := ct02OfferedNames(reqs[len(reqs)-1])
+		if !slices.Contains(last, "command_output") || !slices.Contains(last, "command_stop") {
+			t.Fatalf("retained job handle did not keep command_output/command_stop promoted: %v", last)
+		}
+	})
+
+	t.Run("retained_pty_keeps_terminal_controls_promoted", func(t *testing.T) {
+		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: "check after pty settles", FollowUpText: "pty settled"}},
+		}))
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h.Start(t)
+		dir := t.TempDir()
+		WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+
+		bg := h.Sessions.BGProcess
+		handle, err := bg.Terminal.StartPTY(t.Context(), sess.ID, sess.ID, sess.ProjectID, hostcmd.Request{
+			ProjectDir: dir,
+			Launch:     lycexec.HostLaunch("ct02 retained pty"),
+			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "echo done"}}},
+		}, hostcmd.NewRunner(), lycexec.WinSize{}, confine.SpawnFacts{})
+		testutil.FailErr(t, "start pty", err)
+		t.Cleanup(func() { _, _ = bg.Terminal.ClosePTY(sess.ID, handle) })
+		testutil.WaitFor(t, "pty settles into retained handle", func() bool {
+			return bg.CountLivePTYs(sess.ID) == 0 && bg.HasPTYHandles(sess.ID)
+		})
+
+		ct02PromptAndWait(t, h, sess.ID, "check after pty settles")
+		reqs := conversationRequests(rec)
+		last := ct02OfferedNames(reqs[len(reqs)-1])
+		for _, want := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
+			if !slices.Contains(last, want) {
+				t.Fatalf("retained PTY handle did not keep %q promoted (offered=%v)", want, last)
+			}
+		}
+	})
+
+	t.Run("retained_held_call_keeps_held_controls_promoted", func(t *testing.T) {
+		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+			Responses: []llm.MockResponseEntry{{Pattern: "check after held settles", FollowUpText: "held settled"}},
+		}))
+		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+		h.Start(t)
+		dir := t.TempDir()
+		WriteTestProjectApprovalsAllowWrite(t, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+
+		held := h.Sessions.HeldCalls
+		release := make(chan struct{})
+		out, err := held.Run(t.Context(), heldcall.Spec{
+			DisplayTitle: "ct02 retained held",
+			ProjectID:    sess.ProjectID,
+			SessionID:    sess.ID,
+			ToolCallID:   "ct02-held-ret-1",
+			Tool:         "command",
+			Budget:       5 * time.Millisecond,
+		}, func(runCtx context.Context) heldcall.Settled {
+			select {
+			case <-release:
+			case <-runCtx.Done():
+			}
+			return heldcall.Settled{Tool: "command", Content: "done", Outcome: wire.ToolResultOutcomeCompleted}
+		})
+		testutil.FailErr(t, "held.Run", err)
+		close(release)
+		testutil.WaitFor(t, "held call settles into retained handle", func() bool {
+			st, stErr := held.Status(sess.ID, out.Handle)
+			return stErr == nil && st.Known && !st.Running && st.Settled != nil && held.HasHandles(sess.ID)
+		})
+
+		ct02PromptAndWait(t, h, sess.ID, "check after held settles")
+		reqs := conversationRequests(rec)
+		last := ct02OfferedNames(reqs[len(reqs)-1])
+		for _, want := range []string{"held_result", "held_stop"} {
+			if !slices.Contains(last, want) {
+				t.Fatalf("retained held handle did not keep %q promoted (offered=%v)", want, last)
+			}
+		}
+	})
+}
+
+func runCT02A3DeferredRequestTools(t *testing.T) {
+	rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
+		Responses: []llm.MockResponseEntry{{
+			Pattern: "load deferred scan_query",
+			ToolCalls: []llm.MockToolCall{{
+				ID:   "ct02-load-scan",
+				Name: "request_tools",
+				Args: map[string]any{"need": "scan_query"},
+			}},
+			FollowUpText: "loaded scan_query",
+		}},
+	}))
+	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop())
+	h.Start(t)
+	dir := t.TempDir()
+	WriteTestProjectApprovalsAllowWrite(t, dir)
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	ct02PromptAndWait(t, h, sess.ID, "load deferred scan_query")
+	reqs := conversationRequests(rec)
+	if len(reqs) < 2 {
+		t.Fatalf("expected >= 2 requests, got %d", len(reqs))
+	}
+	if slices.Contains(ct02OfferedNames(reqs[0]), "scan_query") {
+		t.Fatal("turn 0 offered deferred scan_query before request_tools")
+	}
+	if !slices.Contains(ct02OfferedNames(reqs[1]), "scan_query") {
+		t.Fatalf("request_tools(scan_query) did not promote scan_query: %v", ct02OfferedNames(reqs[1]))
 	}
 }

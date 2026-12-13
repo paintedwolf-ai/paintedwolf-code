@@ -341,7 +341,7 @@ var compiledRetiredToContent = map[string]string{
 var compiledRetirements = map[string]Retirement{
 	"chmod":                       {Successors: []string{"command"}},
 	"chown":                       {Successors: []string{"command"}},
-	"code_rewrite":                {Successors: []string{"command"}},
+	"code_rewrite":                {Successors: []string{"command", "python"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},

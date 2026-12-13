@@ -880,7 +880,8 @@
         "command"
       ],
       "code_rewrite": [
-        "command"
+        "command",
+        "python"
       ],
       "copy": [
         "command"

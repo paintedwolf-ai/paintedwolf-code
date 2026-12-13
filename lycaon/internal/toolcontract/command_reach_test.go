@@ -2,10 +2,10 @@ package toolcontract
 
 import "testing"
 
-func TestHyphenatedCommandFormsInExcludesRetiredOrientationForms(t *testing.T) {
-	corpus := "Run `replace-lines` or `code-rewrite`; retired `repo-map` and `survey-repo` are undeclared."
+func TestHyphenatedCommandFormsInExcludesRetiredForms(t *testing.T) {
+	corpus := "Run `markdown-it`; retired `edit`, `replace-lines`, `jq-edit`, `code-rewrite`, `repo-map`, and `survey-repo` are undeclared."
 	got := HyphenatedCommandFormsIn(corpus)
-	want := []string{"replace-lines", "code-rewrite"}
+	want := []string{"markdown-it"}
 	if len(got) != len(want) {
 		t.Fatalf("HyphenatedCommandFormsIn(%q) = %v, want %v", corpus, got, want)
 	}
@@ -16,26 +16,35 @@ func TestHyphenatedCommandFormsInExcludesRetiredOrientationForms(t *testing.T) {
 	}
 }
 
-func TestCommandLanguageReachableExcludesRetiredOrientationForms(t *testing.T) {
-	held := map[string]bool{"command": true, ReachCommandMutation: true, "code_rewrite": true}
-	if !CommandLanguageReachable("code-rewrite", held) {
-		t.Fatal("code-rewrite should be reachable with command, mutation, and code_rewrite held")
+func TestCommandLanguageReachableExcludesRetiredFormsEvenWithLegacyGrants(t *testing.T) {
+	held := map[string]bool{
+		"command":            true,
+		ReachCommandMutation: true,
+		"code_rewrite":       true,
+		"edit":               true,
+		"replace_lines":      true,
+		"jq_edit":            true,
 	}
-	if CommandLanguageReachable("code-rewrite", map[string]bool{"command": true, ReachCommandMutation: true}) {
-		t.Fatal("code-rewrite must require the code_rewrite tool")
+	for _, active := range []string{"patch", "tee", "rm", "mkdir"} {
+		if !CommandLanguageReachable(active, held) {
+			t.Fatalf("active mutating form %q should be reachable with command mutation held", active)
+		}
 	}
-	for _, retired := range []string{"summarize", "repo-map", "survey-repo", "outline"} {
+	for _, retired := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "summarize", "repo-map", "survey-repo", "outline"} {
 		if CommandLanguageReachable(retired, held) {
-			t.Fatalf("retired form %q must not be reachable in command language", retired)
+			t.Fatalf("retired form %q must not be reachable in command language even with legacy grants", retired)
 		}
 	}
 }
 
 func TestCommandFormToolOfResolvesActiveAndIgnoresRetired(t *testing.T) {
-	if got := CommandFormToolOf("code-rewrite"); got != "code_rewrite" {
-		t.Fatalf("CommandFormToolOf(code-rewrite) = %q, want code_rewrite", got)
+	if got := CommandFormToolOf("rm"); got != "delete" {
+		t.Fatalf("CommandFormToolOf(rm) = %q, want delete", got)
 	}
-	for _, name := range []string{"survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
+	if got := CommandFormToolOf("cp"); got != "copy" {
+		t.Fatalf("CommandFormToolOf(cp) = %q, want copy", got)
+	}
+	for _, name := range []string{"edit", "replace-lines", "jq-edit", "code-rewrite", "survey-repo", "repo-map", "summarize", "outline", "not-a-form"} {
 		if got := CommandFormToolOf(name); got != "" {
 			t.Fatalf("CommandFormToolOf(%q) = %q, want empty", name, got)
 		}
@@ -45,12 +54,12 @@ func TestCommandFormToolOfResolvesActiveAndIgnoresRetired(t *testing.T) {
 func TestCommandLanguageReachableMixedModeAndMutatingForms(t *testing.T) {
 	readOnly := map[string]bool{"command": true}
 	mutating := map[string]bool{"command": true, ReachCommandMutation: true}
-	for _, form := range []string{"find", "sed", "yq"} {
+	for _, form := range []string{"find", "sed", "yq", "patch"} {
 		if !CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s has a read-only mode and must be reachable on read-only command surfaces", form)
 		}
 	}
-	for _, form := range []string{"edit", "replace-lines", "jq-edit", "rm", "mkdir"} {
+	for _, form := range []string{"rm", "mkdir", "cp", "mv", "tee"} {
 		if CommandLanguageReachable(form, readOnly) {
 			t.Fatalf("%s requires mutation and must not be reachable on read-only command surfaces", form)
 		}

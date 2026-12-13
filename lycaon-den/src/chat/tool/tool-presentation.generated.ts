@@ -410,7 +410,6 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
 
 /** Retired tools in saved transcripts, presented as their successor. */
 export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
-  code_rewrite: "command",
   delegate_dispatch: "task",
   edit: "command",
   jq_edit: "command",

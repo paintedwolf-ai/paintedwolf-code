@@ -104,11 +104,30 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	}
 
 	callableReq := toolreach.Offered([]string{"command"}).
-		WithPrograms(func(name string) bool {
-			return name == "external" || name == "sed" || name == "awk" || name == "unzip" || name == "tar" ||
-				name == "edit" || name == "jq-edit" || name == "rg" || name == "head" || name == "git config" ||
-				name == "wc" || name == "tee" || name == "find" || name == "grep" || name == "cat"
-		}).
+		WithProgramTable(toolreach.NewProgramTable(
+			map[string]bool{
+				"external": true, "sed": true, "awk": true, "unzip": true, "tar": true,
+				"patch": true, "yq": true, "rg": true, "head": true, "git config": true,
+				"wc": true, "tee": true, "find": true, "grep": true, "cat": true,
+			},
+			map[string]map[string]bool{
+				"external":   {"dispatch": true},
+				"sed":        {"default": true, "-i": true},
+				"awk":        {"default": true},
+				"unzip":      {"list-or-stream": true},
+				"tar":        {"list-or-stream": true},
+				"patch":      {"dry-run": true, "mutation": true},
+				"yq":         {"default": true, "-i": true},
+				"rg":         {"default": true},
+				"head":       {"default": true},
+				"git config": {"read-only": true},
+				"wc":         {"default": true},
+				"tee":        {"each-target": true},
+				"find":       {"read-only": true},
+				"grep":       {"default": true},
+				"cat":        {"default": true},
+			},
+		)).
 		WithSchemas(map[string]map[string]any{
 			"command": {
 				"properties": map[string]any{
@@ -129,7 +148,7 @@ func TestRecoveryFormFactsSupplyIdentifiersAndQuotedCallsAcrossLoadingStates(t *
 	if !slices.Equal(gotCallable["admitted_stream_edit_forms"].([]string), []string{"sed", "awk"}) {
 		t.Fatalf("admitted_stream_edit_forms = %v", gotCallable["admitted_stream_edit_forms"])
 	}
-	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"edit --path FILE --old-string OLD --new-string 'KEY=<reference>'"}) ||
+	if !slices.Equal(gotCallable["admitted_secret_config_forms"].([]string), []string{"sed -i 's/OLD/KEY=<reference>/' FILE"}) ||
 		gotCallable["secret_external_command_admitted"] != true {
 		t.Fatalf("secret facts = %v / %v", gotCallable["admitted_secret_config_forms"], gotCallable["secret_external_command_admitted"])
 	}

@@ -71,7 +71,6 @@ retired_presented_as:
   delegate_dispatch: task
   summarize: command
   survey_repo: command
-  code_rewrite: command
   edit: command
   jq_edit: command
   replace_lines: command
