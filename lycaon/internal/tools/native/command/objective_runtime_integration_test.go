@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -146,11 +145,10 @@ func TestObjectiveDelayedAfterJobsBackgroundCompletion(t *testing.T) {
 }
 
 func TestCommandAndVerifyExactBindingThroughProgramRuntime(t *testing.T) {
-	trueBin, err := exec.LookPath("true")
-	testutil.FailErr(t, "locate true binary", err)
-	cmdSrc := "external -- " + trueBin
+	const cmdSrc = "cat check.txt"
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"command", "verify"}})
+	testutil.FailErr(t, "seed check target", os.WriteFile(filepath.Join(f.Dir, "check.txt"), []byte("ok\n"), 0o600))
 	store := progress.NewSQLStore(f.Database)
 	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
 	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)

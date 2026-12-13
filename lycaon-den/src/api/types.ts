@@ -12582,6 +12582,8 @@ export interface components {
         /** @description One host-observed verification attempt or check observation. */
         CompletionReportVerificationAttempt: {
             check_ref: string;
+            /** @description Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise. */
+            tool_call_id?: string;
             display_name: string;
             objective_id?: string;
             subject?: string;
