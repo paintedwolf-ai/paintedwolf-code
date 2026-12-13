@@ -654,6 +654,7 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 
 		var mu sync.Mutex
 		coordCallNum := 0
+		var turn2WireBody string
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
@@ -669,8 +670,8 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			if prod == modelcall.ProducerCoordinator {
 				coordCallNum++
 				cacheReads += res.Bins.Read
-				if coordCallNum == 2 && strings.Contains(string(raw), "call_re04_1") && strings.Contains(string(raw), "ComputeCacheAnchor") {
-					sawToolResultOnNextWire = true
+				if coordCallNum == 2 {
+					turn2WireBody = string(raw)
 				}
 			}
 			n := coordCallNum
@@ -738,12 +739,21 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect module.go and report its exported symbol.")
 		testutil.FailErr(t, "submit prompt", err)
 
+		var assistantToolCallID string
 		var lastToolDiag string
 		deadline := time.Now().Add(20 * time.Second)
 		for time.Now().Before(deadline) {
 			msgs, lErr := h.Store.Transcript.GetMessages(ctx, sess.ID)
 			testutil.FailErr(t, "get transcript", lErr)
 			for _, m := range msgs {
+				if m.Role == api.MessageRoleAssistant && assistantToolCallID == "" {
+					for _, tc := range m.ToolCalls {
+						if tc.Name == "command" && tc.ID != "" {
+							assistantToolCallID = tc.ID
+							break
+						}
+					}
+				}
 				if m.Role == api.MessageRoleTool && m.ToolResult != nil {
 					toolBody := m.Content + "\n" + m.ToolResult.Content
 					preview := strings.TrimSpace(toolBody)
@@ -752,7 +762,8 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 					}
 					lastToolDiag = fmt.Sprintf("id=%q tool=%q outcome=%q body=%q",
 						m.ToolResult.ToolCallID, m.ToolResult.Tool, m.ToolResult.Outcome, preview)
-					if m.ToolResult.ToolCallID == "call_re04_1" &&
+					if assistantToolCallID != "" &&
+						m.ToolResult.ToolCallID == assistantToolCallID &&
 						m.ToolResult.Tool == "command" &&
 						m.ToolResult.Outcome == api.ToolResultOutcomeCompleted &&
 						strings.Contains(toolBody, "ComputeCacheAnchor") {
@@ -771,10 +782,14 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		mu.Lock()
 		out := append([]ObservedWireAttempt(nil), attempts...)
 		reads := cacheReads
-		wireSawTool := sawToolResultOnNextWire
+		wire2 := turn2WireBody
 		mu.Unlock()
+		wireSawTool := assistantToolCallID != "" &&
+			strings.Contains(wire2, assistantToolCallID) &&
+			strings.Contains(wire2, "ComputeCacheAnchor")
 		if !sawRealReadResult || !wireSawTool {
-			t.Logf("smoke tool diagnostic: sawRead=%v sawWireTool=%v lastTool={%s}", sawRealReadResult, wireSawTool, lastToolDiag)
+			t.Logf("smoke tool diagnostic: assistantToolID=%q sawRead=%v sawWireTool=%v lastTool={%s}",
+				assistantToolCallID, sawRealReadResult, wireSawTool, lastToolDiag)
 		}
 		return out, reads, sawRealReadResult, wireSawTool, sawFinalAnswer
 	}
