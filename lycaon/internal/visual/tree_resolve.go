@@ -1,6 +1,7 @@
 package visual
 
 import (
+	"fmt"
 	"context"
 	"database/sql"
 	"errors"

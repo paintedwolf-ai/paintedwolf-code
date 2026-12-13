@@ -1,6 +1,7 @@
 package toolprofiles
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"

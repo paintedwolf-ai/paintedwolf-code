@@ -2,6 +2,7 @@
 package toolcontract
 
 import (
+	"fmt"
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"

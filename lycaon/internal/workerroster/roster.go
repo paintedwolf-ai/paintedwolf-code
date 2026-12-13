@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/overlayplan"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"

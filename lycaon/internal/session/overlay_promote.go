@@ -1,6 +1,7 @@
 package session
 
 import (
+	"fmt"
 	"context"
 	"log/slog"
 	"os"

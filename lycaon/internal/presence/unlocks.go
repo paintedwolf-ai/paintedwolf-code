@@ -1,6 +1,7 @@
 package presence
 
 import (
+	"fmt"
 	"context"
 	"sync"
 	"time"

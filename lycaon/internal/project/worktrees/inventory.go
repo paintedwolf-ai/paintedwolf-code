@@ -2,6 +2,7 @@
 package worktrees
 
 import (
+	"fmt"
 	"context"
 	"errors"
 	"path/filepath"

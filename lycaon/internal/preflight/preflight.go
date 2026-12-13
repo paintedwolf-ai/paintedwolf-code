@@ -2,6 +2,7 @@
 package preflight
 
 import (
+	"fmt"
 	"context"
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"time"

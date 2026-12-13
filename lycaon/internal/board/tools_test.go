@@ -239,7 +239,7 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 				}},
 			}
 		},
-		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
 				return storedSummary.Clone(), true
 			}
@@ -326,7 +326,7 @@ func TestPackBoardToolLegacyFallbackAccountingAndAllOmitted(t *testing.T) {
 	var decoded struct {
 		Workers []struct {
 			Name    string                               `json:"name"`
-			Changed *workercompletion.ChangedPathSummary `json:"changed"`
+			Changed *api.ChangedPathSummary `json:"changed"`
 		} `json:"workers"`
 	}
 	testutil.FailErr(t, "decode pack_board", json.Unmarshal([]byte(raw), &decoded))
@@ -334,7 +334,7 @@ func TestPackBoardToolLegacyFallbackAccountingAndAllOmitted(t *testing.T) {
 		t.Fatalf("workers = %d, want 3", len(decoded.Workers))
 	}
 
-	byName := map[string]*workercompletion.ChangedPathSummary{}
+	byName := map[string]*api.ChangedPathSummary{}
 	for _, w := range decoded.Workers {
 		byName[w.Name] = w.Changed
 	}
@@ -413,7 +413,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				}},
 			}
 		},
-		ChangedSummary: func(jobID string) (*workercompletion.ChangedPathSummary, bool) {
+		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {
 				return newerSummary.Clone(), true
 			}
@@ -435,7 +435,7 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
 				OverlayID            string                               `json:"overlay_id"`
-				Changed              *workercompletion.ChangedPathSummary `json:"changed"`
+				Changed              *api.ChangedPathSummary `json:"changed"`
 				CleanPaths           []string                             `json:"clean_paths"`
 				CleanPathsOmitted    int                                  `json:"clean_paths_omitted"`
 				ConflictPaths        []string                             `json:"conflict_paths"`

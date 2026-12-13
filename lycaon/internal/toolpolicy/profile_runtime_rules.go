@@ -1,6 +1,7 @@
 package toolpolicy
 
 import (
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"fmt"
 	"strings"
 

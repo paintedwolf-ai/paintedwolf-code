@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"os"
 	"path"
 	"path/filepath"

@@ -1,6 +1,7 @@
 package agentpresence
 
 import (
+	"fmt"
 	"context"
 	"encoding/json"
 	"slices"

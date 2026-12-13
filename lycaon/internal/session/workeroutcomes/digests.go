@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/scopedstore"
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 )
 
 type Digests struct {
