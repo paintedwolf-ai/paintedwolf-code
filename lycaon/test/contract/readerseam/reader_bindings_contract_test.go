@@ -35,16 +35,18 @@ func TestReaderBindingsInterleavedSessionsAndIndependentExpectations(t *testing.
 	contractcheck.FailErr(t, "write file B", os.WriteFile(filepath.Join(dirB, "b.txt"), []byte("beta\n"), 0o600))
 	gittest.InitCommit(t, dirA, "init alpha") // dirA is a Git repo; dirB is NOT a Git repo.
 
+	modeAgent := api.SessionModeAgent
 	sessA, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
 		ProviderID: "mock",
 		Model:      "mock",
-		Mode:       api.SessionModeAgent,
+		Mode:       &modeAgent,
 	}, dirA)
 	contractcheck.FailErr(t, "create session A", err)
+	modeAsk := api.SessionModeAsk
 	sessB, err := h.CreateHarnessSession(t, api.CreateSessionRequest{
 		ProviderID: "mock",
 		Model:      "mock",
-		Mode:       api.SessionModeAsk,
+		Mode:       &modeAsk,
 	}, dirB)
 	contractcheck.FailErr(t, "create session B", err)
 
