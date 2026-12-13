@@ -142,7 +142,7 @@ func LoadConfigBudgetSnapshot() (ConfigBudgetSnapshot, error) {
 }
 
 func decodeShippedYAML(path string, dst any) error {
-	data, err := config.Read(path)
+	data, err := config.Read(config.Rel(path))
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

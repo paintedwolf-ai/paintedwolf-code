@@ -11,7 +11,7 @@ import (
 // fail-closed loopback fake endpoint (never trusting candidate telemetry alone).
 type ObservedWireAttempt struct {
 	// TransportID is an independent test-only correlation identity (such as a
-	// per-connection or barrier-assigned handle) that never alters paid bytes.
+	// per-logical-call transport handle) that never alters paid JSON bytes.
 	// Empty means attribution is ambiguous on byte-identical concurrent sends.
 	TransportID  string
 	Route        string
@@ -21,6 +21,14 @@ type ObservedWireAttempt struct {
 	InputTokens  int
 	StatusCode   int
 	IsRetry      bool
+}
+
+// ReconcileOptions controls strict count and route enforcement during
+// reconciliation against an AllowanceManifest.
+type ReconcileOptions struct {
+	AllowedRoutes      []string
+	EnforceExactCounts bool
+	ObservedRefusals   map[modelcall.SessionProducerKind]int
 }
 
 // ReconcileReport summarizes logical-call and retry reconciliation against an
@@ -35,7 +43,7 @@ type ReconcileReport struct {
 // ReconcileObservedAttempts reconciles physical HTTP attempts captured at the
 // loopback server against an independent AllowanceManifest without conflating
 // byte-identical concurrent logical calls as retries.
-func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWireAttempt) ReconcileReport {
+func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWireAttempt, opts ReconcileOptions) ReconcileReport {
 	report := ReconcileReport{
 		LogicalCallsByProducer: make(map[modelcall.SessionProducerKind]int),
 		RetriesByProducer:      make(map[modelcall.SessionProducerKind][]int),
@@ -45,13 +53,14 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 		allowByKind[item.Kind] = item
 	}
 
-	// Track active logical calls keyed by independent TransportID.
-	// Two byte-identical calls with distinct TransportIDs are NEVER merged as retries.
 	seenTransport := make(map[string]ObservedWireAttempt)
-	// Detect ambiguous concurrent identical sends lacking TransportID.
+	retriesPerTransport := make(map[string]int)
 	unidentifiedByRouteDigest := make(map[string]int)
 
 	for i, att := range attempts {
+		if len(opts.AllowedRoutes) > 0 && !slices.Contains(opts.AllowedRoutes, att.Route) {
+			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: wrong route %q (allowed %v)", i, att.Route, opts.AllowedRoutes))
+		}
 		allow, declared := allowByKind[att.ProducerKind]
 		if !declared {
 			report.Violations = append(report.Violations, fmt.Sprintf("attempt[%d]: undeclared producer %q", i, att.ProducerKind))
@@ -79,13 +88,19 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 		}
 
 		if first, exists := seenTransport[att.TransportID]; exists {
-			// Same TransportID => genuine retry of the same logical call.
+			if first.ProducerKind != att.ProducerKind {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (transport %q): producer changed on retry (%s -> %s)",
+					i, att.TransportID, first.ProducerKind, att.ProducerKind,
+				))
+			}
 			if first.BodyDigest != att.BodyDigest {
 				report.Violations = append(report.Violations, fmt.Sprintf(
 					"attempt[%d] (%s transport %q): retry body digest changed (%s -> %s)",
 					i, att.ProducerKind, att.TransportID, first.BodyDigest, att.BodyDigest,
 				))
 			}
+			retriesPerTransport[att.TransportID]++
 			report.RetriesByProducer[att.ProducerKind] = append(report.RetriesByProducer[att.ProducerKind], att.StepIndex)
 			if !slices.Contains(allow.AllowedRetrySteps, att.StepIndex) {
 				report.Violations = append(report.Violations, fmt.Sprintf(
@@ -93,10 +108,37 @@ func ReconcileObservedAttempts(manifest AllowanceManifest, attempts []ObservedWi
 					i, att.ProducerKind, att.StepIndex, allow.AllowedRetrySteps,
 				))
 			}
+			if retriesPerTransport[att.TransportID] > len(allow.AllowedRetrySteps) {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"attempt[%d] (%s transport %q): excess retries %d > allowed %d",
+					i, att.ProducerKind, att.TransportID, retriesPerTransport[att.TransportID], len(allow.AllowedRetrySteps),
+				))
+			}
 			continue
 		}
 		seenTransport[att.TransportID] = att
 		report.LogicalCallsByProducer[att.ProducerKind]++
+	}
+
+	if opts.EnforceExactCounts {
+		for _, item := range manifest.SendInventory {
+			gotSends := report.LogicalCallsByProducer[item.Kind]
+			if gotSends < item.ExpectedSends {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"producer %s: missing logical sends (%d < expected %d)", item.Kind, gotSends, item.ExpectedSends,
+				))
+			} else if gotSends > item.ExpectedSends {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"producer %s: extra logical sends (%d > expected %d)", item.Kind, gotSends, item.ExpectedSends,
+				))
+			}
+			gotRefusals := opts.ObservedRefusals[item.Kind]
+			if gotRefusals != item.ExpectedPreSendRefusals {
+				report.Violations = append(report.Violations, fmt.Sprintf(
+					"producer %s: pre-send refusals %d != expected %d", item.Kind, gotRefusals, item.ExpectedPreSendRefusals,
+				))
+			}
+		}
 	}
 	return report
 }
