@@ -29,7 +29,7 @@ func TestEnricher_DoesNotRenderSandboxCodes(t *testing.T) {
 
 func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"BOARD_EMPTY_SKIP_TO_VERIFY": {
+		"REPO_MAP_EMPTY": {
 			Emit: "banner", What: "Worker {{ paintedwolf.job_id }} queued", Fix: "Wait for completion",
 		},
 	}}
@@ -43,7 +43,7 @@ func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
 			policycode.RepoMapEmpty, map[string]any{"job_id": "job-1"}, nil,
 		),
 	}).Output
-	for _, want := range []string{"Worker job-1 queued", "Code: BOARD_EMPTY_SKIP_TO_VERIFY"} {
+	for _, want := range []string{"Worker job-1 queued", "Code: REPO_MAP_EMPTY"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("raised banner missing %q:\n%s", want, out)
 		}

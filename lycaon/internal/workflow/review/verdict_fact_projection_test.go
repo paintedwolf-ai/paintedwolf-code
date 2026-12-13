@@ -10,12 +10,12 @@ import (
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 // TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches exercises the real
@@ -90,7 +90,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 			out := &tools.ToolInvocationOut{}
 			_, rawErr := rejectSubmitVerdict(
 				tools.ToolContext{Effects: tools.InvocationEffects{Out: out}},
-				workflowvalidation.ReviewLoopVerdictInvalidCode,
+				policycode.SubmitVerdictInvalid,
 				"review-phase",
 				details,
 			)
@@ -153,7 +153,7 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 	t.Run("rejects_mismatched_review_detail_type", func(t *testing.T) {
 		_, err := rejectSubmitVerdict(
 			tools.ToolContext{},
-			workflowvalidation.ReviewLoopVerdictInvalidCode,
+			policycode.SubmitVerdictInvalid,
 			"review-phase",
 			map[string]any{"attempt": "not-an-int"},
 		)
