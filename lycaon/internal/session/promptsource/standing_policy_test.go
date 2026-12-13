@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
@@ -16,8 +17,16 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessionlimits "github.com/lycaon/lycaon/internal/session/limits"
 	"github.com/lycaon/lycaon/internal/session/loading"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
+	"github.com/lycaon/lycaon/internal/session/policyindex"
+	"github.com/lycaon/lycaon/internal/session/profiles"
+	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/turnguards"
+	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -401,5 +410,129 @@ func TestProductionPromptLoopStandingPolicyReconciliationAndDenials(t *testing.T
 	}
 	if !sawFailover {
 		t.Fatalf("expected typed StandingChangeFailover event, got %+v", h.ledger.ChangeEvents(h.sess.ID))
+	}
+}
+
+func TestContextBuildWiresStandingToolCallbacks(t *testing.T) {
+	ctx := t.Context()
+	ledger := turnload.NewLedger()
+	reg := newProdTestRegistry()
+	for _, meta := range []tools.ToolMeta{
+		{Name: "survey_repo", Deferred: true, Description: "Survey repo"},
+		{Name: "verify", Deferred: true, Description: "Verify"},
+		{Name: "web_search", Deferred: true, Description: "Web search"},
+		{Name: "mcp_alpha", Deferred: true, Source: tools.ToolSourceMCP, SourceID: "alpha", Description: "MCP alpha"},
+	} {
+		meta.ArgsSchema = map[string]any{"type": "object"}
+		testutil.FailErr(t, "register "+meta.Name, reg.RegisterDefinition(tools.Definition{
+			Meta:     meta,
+			Contract: contractForProdTest(meta.Name),
+			Handler: func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+				return "ok", nil
+			},
+		}))
+	}
+
+	sess := &api.Session{
+		ID:            "sess-ctx-build-standing",
+		WorkspacePath: t.TempDir(),
+		Mode:          api.SessionModeAgent,
+		ProviderID:    "anthropic-primary",
+		Model:         "claude-sonnet-4-6",
+	}
+	loadable := []string{"survey_repo", "verify", "web_search", "mcp_alpha"}
+	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u1",
+		Loadable:         loadable,
+		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
+	}, turnload.Decision{Tools: map[string]float64{"survey_repo": 0.9, "verify": 0.9}})
+	ledger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u2",
+		Loadable:         loadable,
+		Boundary:         turnload.Boundary{Cache: turnload.CacheWarm},
+	}, turnload.Decision{})
+
+	newContext := func(loadingSvc *loading.Service) *Context {
+		prof := &profiles.Service{}
+		scope := &sessionscope.Service{}
+		return &Context{
+			Guards: &turnguards.Service{
+				Feedback:   &policyfeedback.Service{},
+				Profiles:   prof,
+				ToolPolicy: &policyfacts.Service{},
+				Workspace:  scope,
+			},
+			Limits:      &sessionlimits.Service{},
+			Loading:     loadingSvc,
+			PolicyIndex: &policyindex.Service{},
+			Profiles:    prof,
+			Runtime:     coordinator.NewRuntime(coordinator.RuntimeDeps{}),
+			Tools:       reg,
+			WorkerState: &workeroutcomes.State{},
+			Workspace:   scope,
+		}
+	}
+
+	deps := newContext(&loading.Service{Ledger: ledger}).Build()
+
+	// 1. Proposing speculative tools during a warm turn defers them.
+	applied, deferred := deps.ProposeSpeculativeTools(ctx, sess, map[string]float64{
+		"web_search": 0.95,
+		"mcp_alpha":  0.85,
+	})
+	if len(applied) != 0 || !slices.Equal(deferred, []string{"mcp_alpha", "web_search"}) {
+		t.Fatalf("ProposeSpeculativeTools = (applied=%v, deferred=%v), want ([], [mcp_alpha web_search])", applied, deferred)
+	}
+	loaded := deps.LoadedTools(sess.ID)
+	if loaded["web_search"] || loaded["mcp_alpha"] {
+		t.Fatalf("warm speculative tools must stay deferred, loaded=%v", loaded)
+	}
+
+	// 2. Reconcile after revoking active verify and deferred mcp_alpha.
+	permitted := []tools.ToolMeta{
+		{Name: "survey_repo"},
+		{Name: "web_search"},
+	}
+	withdrawn := deps.ReconcileStandingTools(ctx, sess, permitted)
+	if !slices.Equal(withdrawn, []string{"verify"}) {
+		t.Fatalf("ReconcileStandingTools = %v, want [verify]", withdrawn)
+	}
+	if deferredAfter := ledger.DeferredSpeculative(sess.ID); !slices.Equal(deferredAfter, []string{"web_search"}) {
+		t.Fatalf("deferred after revocation = %v, want [web_search]", deferredAfter)
+	}
+	loaded = deps.LoadedTools(sess.ID)
+	if loaded["verify"] || !loaded["survey_repo"] {
+		t.Fatalf("after revocation loaded=%v, want survey_repo active and verify withdrawn", loaded)
+	}
+
+	// 3. Fail over to a new provider/model: only still-permitted deferred tools promote.
+	promoted := deps.OnModelFailover(ctx, sess, "anthropic-primary", "claude-sonnet-4-6", "openai-backup", "gpt-5")
+	if !slices.Equal(promoted, []string{"web_search"}) {
+		t.Fatalf("OnModelFailover promoted = %v, want [web_search]", promoted)
+	}
+	loaded = deps.LoadedTools(sess.ID)
+	if !loaded["survey_repo"] || !loaded["web_search"] || loaded["verify"] || loaded["mcp_alpha"] {
+		t.Fatalf("after failover loaded=%v, want survey_repo and web_search only", loaded)
+	}
+	sawFailover := false
+	for _, ev := range ledger.ChangeEvents(sess.ID) {
+		if ev.Kind == turnload.StandingChangeFailover && ev.Reason == string(turnload.ColdModelChanged) && slices.Equal(ev.Tools, []string{"web_search"}) {
+			sawFailover = true
+		}
+	}
+	if !sawFailover {
+		t.Fatalf("expected failover boundary event promoting web_search, got %+v", ledger.ChangeEvents(sess.ID))
+	}
+
+	// 4. Nil Loading service behaves safely on optional standing callbacks.
+	nilDeps := newContext(nil).Build()
+	if got := nilDeps.ReconcileStandingTools(ctx, sess, permitted); got != nil {
+		t.Fatalf("nil loading ReconcileStandingTools = %v, want nil", got)
+	}
+	if gotApplied, gotDeferred := nilDeps.ProposeSpeculativeTools(ctx, sess, map[string]float64{"web_search": 0.95}); gotApplied != nil || gotDeferred != nil {
+		t.Fatalf("nil loading ProposeSpeculativeTools = (%v, %v), want (nil, nil)", gotApplied, gotDeferred)
+	}
+	if got := nilDeps.OnModelFailover(ctx, sess, "anthropic-primary", "claude-sonnet-4-6", "openai-backup", "gpt-5"); got != nil {
+		t.Fatalf("nil loading OnModelFailover = %v, want nil", got)
 	}
 }
