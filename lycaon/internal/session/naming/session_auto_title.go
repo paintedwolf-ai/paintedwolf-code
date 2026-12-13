@@ -23,6 +23,7 @@ func (m *Service) SessionFromPrompt(ctx context.Context, sess *wire.Session, pro
 	projectDir := m.roots.SettingsPath(ctx, sess)
 	titleCtx := curationctx.WithSession(ctx, curationctx.Session{
 		SessionID:       sess.ID,
+		OwnerPersonID:   sess.OwnerPersonID,
 		ParentSessionID: sess.ParentSessionID,
 		ProjectID:       sess.ProjectID,
 		ProjectDir:      projectDir,
