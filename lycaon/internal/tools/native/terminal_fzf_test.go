@@ -365,7 +365,7 @@ func TestFzfHistoryFailClosedConcurrentAndPostFailReceipt(t *testing.T) {
 
 	// Denied read with write access fails closed and leaves existing history untouched.
 	writeOnlyBoundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
-		{ID: "writeonly", Tools: map[string]bool{"write": true, "command": true}},
+		{ID: "writeonly", Tools: map[string]bool{"read": true, "write": true, "command": true}, ReadGlobs: []string{"allowed/**"}},
 	})
 	woCtx := rwCtx
 	woCtx.Identity.Agent = "writeonly"

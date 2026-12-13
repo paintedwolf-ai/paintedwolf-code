@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -380,13 +381,11 @@ func (h *HostAuthority) ReadHistoryLines(ctx context.Context, path string) ([]st
 	return strings.Split(trimmed, "\n"), nil
 }
 
-var errHistoryAlreadyExists = errors.New("history file already exists")
-
 // EnsureHistoryFile implements fzf filter-mode --history setup through the
 // held-path owner: authorizes both read and write access, fails closed on
-// denied/unknown reads, leaves an existing history file unchanged, and uses a
-// held create-if-absent publication that rechecks live authority under the
-// destination lock and cannot overwrite a concurrent occupant.
+// denied/unknown reads, leaves an existing history file unchanged, and creates
+// an empty file exclusively via fseffect.CreateApprovedFile (O_CREAT|O_EXCL|O_NOFOLLOW)
+// after revalidating live authority so a concurrent occupant is never replaced.
 func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (created bool, err error) {
 	if _, err := h.AuthorizeHistory(ctx, path, false); err != nil {
 		return false, err
@@ -407,32 +406,35 @@ func (h *HostAuthority) EnsureHistoryFile(ctx context.Context, path string) (cre
 	if err != nil {
 		return false, &RefusalError{Code: "FZF_HISTORY_REFUSED", Effect: "history", Reason: "history_write_refused", Detail: err.Error()}
 	}
+	parentID, err := reviewedParentIdentity(filepath.Dir(boundWrite.Resolved.Abs))
+	if err != nil {
+		return false, err
+	}
 	if h.cfg.BeforeHistoryCreate != nil {
 		h.cfg.BeforeHistoryCreate()
 	}
-	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel},
-		Source:   bytes.NewReader(nil),
-		Mode:     0o600,
-		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
-			if authErr := h.CheckCurrentAuthority(ctx); authErr != nil {
-				return authErr
-			}
-			if _, lstatErr := target.Lstat(); lstatErr == nil {
-				return errHistoryAlreadyExists
-			} else if !errors.Is(lstatErr, os.ErrNotExist) {
-				return lstatErr
-			}
-			return nil
-		},
-	})
-	if errors.Is(err, errHistoryAlreadyExists) {
+	// Revalidate live authority immediately before exclusive creation.
+	if authErr := h.CheckCurrentAuthority(ctx); authErr != nil {
+		return false, authErr
+	}
+	loc := fseffect.Location{Root: boundWrite.Resolved.Root.Path, Rel: boundWrite.Resolved.ScopeRel}
+	_, _, err = fseffect.CreateApprovedFile(loc, parentID, 0o600)
+	if errors.Is(err, os.ErrExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+func reviewedParentIdentity(dir string) (string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	return fspath.FileIdentity(f)
 }
 
 // AppendHistoryLine appends entry to path using held-path write authority and
