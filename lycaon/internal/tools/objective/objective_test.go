@@ -641,7 +641,7 @@ func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptI
 	// Program root row (excluded by e.id <> p.root_execution_id).
 	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-		VALUES (?, ?, 'node-1', 1, '', 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-0', 'ref-0', ?, 'rejected', 'processes', 'durable_job', 1, 126, 0, 0, 'no_effect', ?, ?)`,
+		VALUES (?, ?, 'node-1', 1, '', 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-0', 'ref-0', ?, 'refused', 'processes', 'durable_job', 1, 126, 0, 0, 'no_effect', ?, ?)`,
 		"root-"+programID, programID, src, now, now)
 	testutil.FailErr(t, "seed root execution row", err)
 	ordinal := 2
