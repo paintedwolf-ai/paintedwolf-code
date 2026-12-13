@@ -567,35 +567,27 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 	})
 
 	t.Run("all_three_read_routes_and_measured_advisory_bytes", func(t *testing.T) {
+		// Hold tool, outcome, and folder display constant so route differences
+		// are proven solely by varying tool reach.
 		cases := []struct {
-			name       string
-			tool       string
-			reach      toolreach.Request
-			outcome    api.ToolResultOutcome
-			folderVars []string
-			wantRoute  string
+			name      string
+			reach     toolreach.Request
+			wantRoute string
 		}{
 			{
-				name:       "command_route_direct_python",
-				tool:       "python",
-				reach:      toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
-				folderVars: []string{"repo", "scratch"},
-				wantRoute:  "command",
+				name:      "command_route",
+				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "cat" }),
+				wantRoute: "command",
 			},
 			{
-				name:       "read_route_command_without_cat",
-				tool:       "python",
-				reach:      toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
-				folderVars: []string{"repo"},
-				wantRoute:  "read",
+				name:      "read_route",
+				reach:     toolreach.Offered([]string{"command", "python", "read"}).WithPrograms(func(name string) bool { return name == "python3" }),
+				wantRoute: "read",
 			},
 			{
-				name:       "attach_route_managed_command_terminal_stop",
-				tool:       "command",
-				reach:      toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "python3" }),
-				outcome:    api.ToolResultOutcomeError,
-				folderVars: nil,
-				wantRoute:  "attach",
+				name:      "attach_route",
+				reach:     toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "python3" }),
+				wantRoute: "attach",
 			},
 		}
 
@@ -603,7 +595,7 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := toolreach.WithRequest(t.Context(), tc.reach)
-				raised := guidance.ToolResultFacts{Outcome: tc.outcome}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+				raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeSuccess}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 					Summary: &pythonruntime.OutsidePathSummary{
 						Attempts: 3,
 						Samples: []pythonruntime.OutsidePathSample{
@@ -611,10 +603,10 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 							outsidePathSample("/var/log/app.log"),
 						},
 					},
-					FolderVars: tc.folderVars,
+					FolderVars: []string{"repo", "scratch"},
 				})
 				base := `{"exit_code":0}`
-				out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, tc.tool, map[string]any{}, base, 1, raised)
+				out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "python", map[string]any{}, base, 1, raised)
 				if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
 					t.Fatalf("expected %s advisory, got codes=%v", toolrejection.PythonPathOutsideFoldersCode, facts.Codes)
 				}
@@ -644,6 +636,29 @@ func TestPythonOutsidePathsPostInvokeOARDelivery(t *testing.T) {
 			renderedByRoute["read"] == renderedByRoute["attach"] ||
 			renderedByRoute["command"] == renderedByRoute["attach"] {
 			t.Fatal("distinct read routes must produce distinct rendered advisories")
+		}
+	})
+
+	t.Run("managed_command_terminal_stop_with_empty_folders", func(t *testing.T) {
+		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}).WithPrograms(func(name string) bool { return name == "python3" }))
+		raised := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
+			Summary: &pythonruntime.OutsidePathSummary{
+				Attempts: 1,
+				Samples:  []pythonruntime.OutsidePathSample{outsidePathSample("/etc/passwd")},
+			},
+			FolderVars: nil,
+		})
+		base := `{"exit_code":1}`
+		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "python3 a.py"}, base, 1, raised)
+		if !facts.HasCode(toolrejection.PythonPathOutsideFoldersCode) {
+			t.Fatalf("expected %s advisory on managed terminal stop", toolrejection.PythonPathOutsideFoldersCode)
+		}
+		if !strings.HasPrefix(out, base) || len(out) <= len(base) {
+			t.Fatal("expected primary output followed by rendered advisory")
+		}
+		fb := facts.FeedbackFor(toolrejection.PythonPathOutsideFoldersCode)
+		if fb.Details["python_outside_read_route"] != "attach" {
+			t.Fatalf("read_route detail = %v, want attach", fb.Details["python_outside_read_route"])
 		}
 	})
 
