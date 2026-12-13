@@ -127,12 +127,14 @@ func TestNativeGenPrefillVsBeginRuntimeParity(t *testing.T) {
 	}{
 		{
 			name:         "partial_chunk_with_nonempty_tools_and_root_nested_guidance",
-			prefillChunk: 4,
+			prefillChunk: 8,
 			knownMsgs: []api.Message{
 				{Role: api.MessageRoleSystem, Content: "Standing instructions", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				nativeRootGuidance(),
 				{Role: api.MessageRoleUser, Content: "First user turn"},
 				{Role: api.MessageRoleAssistant, Content: "First assistant reply"},
+				{Role: api.MessageRoleUser, Content: "Second user turn"},
+				{Role: api.MessageRoleAssistant, Content: "Second assistant reply"},
 				{Role: api.MessageRoleUser, Content: "Coalesced user turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
 			},
 			liveExtra: []api.Message{
@@ -143,7 +145,7 @@ func TestNativeGenPrefillVsBeginRuntimeParity(t *testing.T) {
 		},
 		{
 			name:         "empty_history_with_root_and_nested_guidance",
-			prefillChunk: 2,
+			prefillChunk: 8,
 			knownMsgs: []api.Message{
 				{Role: api.MessageRoleSystem, Content: "Standing instructions", PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				nativeRootGuidance(),
