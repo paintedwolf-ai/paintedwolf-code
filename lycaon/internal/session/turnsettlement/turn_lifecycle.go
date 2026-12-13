@@ -164,6 +164,21 @@ func (m *Service) Settle(ctx context.Context, sessionID string, disposition api.
 	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{disposition: disposition})
 }
 
+// SettleBlocked settles a session idle with a visible host notice when bounded
+// continuation or read-recovery exhausts so the session never strands busy.
+func (m *Service) SettleBlocked(ctx context.Context, sessionID string, disposition api.SessionIdleDisposition, code, notice string) error {
+	if m == nil {
+		return nil
+	}
+	return m.settleEntry(ctx, sessionID, deferredTurnSettlement{
+		disposition: disposition,
+		closeoutBlocked: &promptresult.CloseoutBlocked{
+			Code:   code,
+			Notice: notice,
+		},
+	})
+}
+
 func (m *Service) settleEntry(ctx context.Context, sessionID string, entry deferredTurnSettlement) error {
 	if m == nil || m.store == nil {
 		return nil

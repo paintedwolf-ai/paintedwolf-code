@@ -464,6 +464,14 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 			turnID:  facts.TurnID,
 			reason:  "side reply settled without completing assignment",
 		})
+		// Preserve and schedule assignment continuation when open work remains
+		// with no live worker, lease, or pending wake owning the next turn.
+		if l.Nudges != nil && !l.Nudges.HasPendingLoopWakes(sessionID) &&
+			!hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
+			hasActionableRemainingWork(facts, elig) &&
+			l.Nudges.canAdmitHostContinuation(ctx, sessionID) {
+			l.Nudges.scheduleSettlementContinuation(ctx, sessionID, facts, elig)
+		}
 		return UserTurnSettled
 	}
 	if facts.Origin == TurnOriginHost {

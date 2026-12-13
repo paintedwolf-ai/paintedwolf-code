@@ -220,14 +220,16 @@ func TestCaseC_OrdinarySettledEligibilityAndThreeHourClockExpiry(t *testing.T) {
 		})
 	}
 
-	t.Run("side reply settles reply without arming awaiting-user sleep", func(t *testing.T) {
+	t.Run("side reply with open progress settles reply and schedules assignment continuation", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-side-reply")
 		h.loop.Subscriptions.SetClock(fakeProgramClock{h.clock})
 		h.setReading(workeroutcomes.ParentReading{Known: true}, nil)
 		cont := h.loop.Waits.OnTurnComplete(t.Context(), h.sessionID, TurnSettlementFacts{
-			Origin:    TurnOriginHost,
-			TurnID:    "t-side",
-			SideReply: true,
+			Origin:               TurnOriginHost,
+			TurnID:               "t-side",
+			RunID:                "run-1",
+			SideReply:            true,
+			OpenRequiredProgress: true,
 		})
 		if cont != UserTurnSettled {
 			t.Fatalf("side reply continuation = %v, want UserTurnSettled", cont)
@@ -235,6 +237,9 @@ func TestCaseC_OrdinarySettledEligibilityAndThreeHourClockExpiry(t *testing.T) {
 		if h.loop.Waits.IsSleeping(h.sessionID) {
 			t.Fatal("side reply must not arm awaiting-user sleep")
 		}
+		testutil.WaitFor(t, "side reply schedules continuation for open assignment progress", func() bool {
+			return h.promptCount.Load() == 1
+		})
 	})
 
 	t.Run("normal settled host turn records metadata and stays quiet past 3h", func(t *testing.T) {
@@ -435,9 +440,9 @@ func TestCaseC_ReplayWorkerFinishAcrossAllHoldRegimes(t *testing.T) {
 				t.Fatal("genuine hold must remain armed while worker finish is held")
 			}
 
-			// Release the genuine hold and drain: still-owed work drains ONCE.
+			// Release the genuine hold and drain via production DrainPending: still-owed work drains ONCE.
 			wf.setHolds(false, false, false)
-			h.loop.Nudges.ReleaseHoldAndDrain(t.Context(), h.sessionID)
+			h.loop.Nudges.DrainPending(t.Context(), h.sessionID)
 			testutil.WaitFor(t, "released hold drains owed worker result once", func() bool {
 				return h.promptCount.Load() == 1
 			})
@@ -633,11 +638,12 @@ func TestCaseC_DeduplicationByJobAndAccountedStaleCannotReopen(t *testing.T) {
 // Case C6: Restart recovery (crash after outcome commit before wake enqueue)
 // and bounded read-retry recovery surfacing a recoverable host failure on exhaustion.
 func TestCaseC_RestartRecoveryAndBoundedUnknownStateRecovery(t *testing.T) {
-	t.Run("crash after outcome commit before wake enqueue recovers from durable facts", func(t *testing.T) {
+	t.Run("crash after outcome commit before wake enqueue recovers through RecoverWaitLeases with no armed lease", func(t *testing.T) {
 		h := newWholeSetHarness(t, "sess-restart-owed")
+		gen := h.bumpGen()
 		h.setReading(workeroutcomes.ParentReading{
 			Known:      true,
-			Generation: 2,
+			Generation: gen,
 			Workers: []workeroutcomes.WorkerReading{{
 				Key:               workeroutcomes.WorkerRoundKey{WorkerID: "w7", WorkerName: "reader", JobID: "job-7"},
 				State:             workerstate.Delivered,
@@ -647,8 +653,8 @@ func TestCaseC_RestartRecoveryAndBoundedUnknownStateRecovery(t *testing.T) {
 			}},
 		}, nil)
 
-		testutil.FailErr(t, "RecoverOwedWorkerWakes", RecoverOwedWorkerWakes(t.Context(), h.loop.Subscriptions, h.sessionID))
-		testutil.WaitFor(t, "restarted coordinator recovers owed completion", func() bool {
+		testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+		testutil.WaitFor(t, "restarted coordinator recovers owed completion without armed lease", func() bool {
 			return h.promptCount.Load() == 1
 		})
 	})

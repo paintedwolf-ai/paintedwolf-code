@@ -113,6 +113,40 @@ type Lease struct {
 
 type Store struct{ DB db.Handle }
 
+// ParentSessionsWithWorkerState returns distinct parent session IDs that have
+// durable worker generation or unacknowledged worker outcome rows, so boot
+// recovery can reconcile owed worker wakes even when no wait lease is armed.
+func (s *Store) ParentSessionsWithWorkerState(ctx context.Context) ([]string, error) {
+	if s == nil || s.DB == nil {
+		return nil, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT parent_session_id FROM worker_parent_generations WHERE parent_session_id != ''
+		UNION
+		SELECT DISTINCT wj.parent_session_id
+		FROM worker_jobs wj
+		LEFT JOIN worker_outcome_deliveries wod ON wod.worker_job_id = wj.id
+		WHERE COALESCE(wj.parent_session_id, '') != ''
+		  AND wj.status IN ('complete', 'failed', 'canceled', 'held')
+		  AND wod.worker_job_id IS NULL
+		ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if id = strings.TrimSpace(id); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out, rows.Err()
+}
+
 // VerifyParentGeneration checks inside a SQLite transaction that the parent
 // session's durable worker generation still matches guard.Expected, returning
 // ErrGenerationMismatch if a concurrent worker mutation committed.

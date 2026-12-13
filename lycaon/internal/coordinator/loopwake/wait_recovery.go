@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -120,14 +121,34 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ID, lease.Winner)
 		_ = loop.Nudges.Nudge(ctx, lease.SessionID, anchor.LoopWake, anchor.LoopWake, lease.ID, anchor.Envelope{})
 	}
+	return recoverOwedWorkerWakesForStore(ctx, loop, store)
+}
+
+func recoverOwedWorkerWakesForStore(ctx context.Context, loop *WaitSubscriptions, store *awaitstore.Store) error {
+	if loop == nil || store == nil || !loop.Cycles.hasParentWorkerReading() {
+		return nil
+	}
+	parents, err := store.ParentSessionsWithWorkerState(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sessionID := range parents {
+		if lease, active, err := store.ForSession(ctx, sessionID); err == nil && active && strings.TrimSpace(lease.WorkerJobID) == "" {
+			continue
+		}
+		if err := recoverOwedWorkerWakes(ctx, loop, sessionID); err != nil {
+			slog.WarnContext(ctx, "owed worker wake recovery deferred on unreadable state",
+				"component", loopLogComponent, "session_id", sessionID, "error", err)
+		}
+	}
 	return nil
 }
 
-// RecoverOwedWorkerWakes inspects durable parent worker facts for sessionID
+// recoverOwedWorkerWakes inspects durable parent worker facts for sessionID
 // after a restart (including a crash after outcome commit before wake enqueue)
 // and re-enqueues deduplicated wakes for still-owed completions while
 // preserving genuine holds, explicit stops, and active durable leases.
-func RecoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessionID string) error {
+func recoverOwedWorkerWakes(ctx context.Context, loop *WaitSubscriptions, sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if loop == nil || sessionID == "" {
 		return nil

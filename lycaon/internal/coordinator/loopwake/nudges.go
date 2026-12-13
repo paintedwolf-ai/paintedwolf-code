@@ -354,17 +354,6 @@ func (l *Nudges) DrainPending(ctx context.Context, sessionID string) {
 	l.drainPending(drainCtx, sessionID, false)
 }
 
-// ReleaseHoldAndDrain clears any sleep projection whose genuine hold has ended
-// and drains still-owed worker wakes once.
-func (l *Nudges) ReleaseHoldAndDrain(ctx context.Context, sessionID string) {
-	if l == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	drainCtx := context.WithoutCancel(ctx)
-	l.releaseHeldIfClear(drainCtx, sessionID)
-	l.drainPending(drainCtx, sessionID, false)
-}
-
 func (l *Nudges) releaseHeldIfClear(ctx context.Context, sessionID string) {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -484,6 +473,9 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.Waits.breakSleep(ctx, sessionID, "wait resolved", false)
 		l.Deliveries.runWaitResumeAsync(ctx, sessionID)
 		return
+	}
+	if l.sessionPendingQueue(sessionID).hasHeld() && !l.Waits.hasActiveGenuineHold(ctx, sessionID) {
+		l.releaseHeldIfClear(ctx, sessionID)
 	}
 	if _, pending := l.sessionPendingQueue(sessionID).peek(); !pending {
 		l.notifyLoopQuiescent(ctx, sessionID)
