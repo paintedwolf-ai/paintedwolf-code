@@ -240,9 +240,7 @@ func TestLintPortability(t *testing.T) {
 	l := testLoader(t)
 	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
 	testutil.FailErr(t, "load host profile", err)
-	prev := InstalledEngineDeclaration()
-	InstallEngineDeclaration(p)
-	t.Cleanup(func() { InstallEngineDeclaration(prev) })
+	installTestDeclaration(t, p)
 
 	core, _, err := l.parseRule("PORTABLE_RULE", ruleDoc(t, map[string]any{
 		"id": "PORTABLE_RULE", "on": "agent.post_turn",
