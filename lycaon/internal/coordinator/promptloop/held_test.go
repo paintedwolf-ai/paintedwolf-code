@@ -383,10 +383,12 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
-	// Settled rejection path: a forbidden recall(job.output) against a known valid
-	// handle settles as rejected via production settleRejectedInvocation and recovers
-	// once by identity. Missing-handle reader behavior is separately covered in the
-	// native reader parity tests.
+	// Settled denied-access path: a forbidden recall(job.output) against a known
+	// valid handle produces the integrated prompt-loop host_rejection contract
+	// (status=error, class=host_rejection, code=RECALL_SCOPE_NOT_PERMITTED,
+	// matching CT09 assertRecallScopeDenied), settles via production settleToolResult,
+	// releases inflight, and recovers once by identity. Missing-handle reader
+	// behavior is separately covered in the native reader parity tests.
 	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hJob, "cursor": "0"}}}
 	testutil.FailErr(t, "append assistant bad job call", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
 		ID: "asst-job-bad", Role: api.MessageRoleAssistant,
@@ -395,23 +397,30 @@ func runJobOutputSettlementRecoveryA7(
 	badTC := api.ToolCall{ID: "call-job-bad", Name: "recall", Args: badArgs}
 	badRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall forbidden job.output", nil,
 		badTC, revokedTC, nil, 0, "asst-job-bad", api.CoordinatorRunContext{})
-	if badRun.receipt == nil || badRun.reject == nil {
-		t.Fatalf("expected rejected recall job.output with receipt, got receipt=%+v reject=%+v", badRun.receipt, badRun.reject)
+	if badRun.receipt == nil || badRun.invoked || badRun.reject != nil || badRun.facts.Outcome != api.ToolResultOutcomeError {
+		t.Fatalf("expected denied recall job.output error invocation with receipt, got invoked=%v reject=%+v outcome=%s receipt=%+v",
+			badRun.invoked, badRun.reject, badRun.facts.Outcome, badRun.receipt)
 	}
-	if badRun.reject.Code() != "RECALL_RECORD_FORBIDDEN" {
-		t.Fatalf("expected RECALL_RECORD_FORBIDDEN rejection code, got %q", badRun.reject.Code())
+	if badRun.failure == nil || badRun.failure.Code != "RECALL_SCOPE_NOT_PERMITTED" || badRun.failure.Class != api.FailureClassHostRejection {
+		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED / host_rejection failure, got %+v", badRun.failure)
 	}
-	badSettled := loop.Batch.settleRejectedInvocation(ctx, sess, sessionID, badTC, "asst-job-bad", badRun)
-	if badSettled.toolMsg.ToolResult == nil || badSettled.toolMsg.ToolResult.Invocation == nil {
-		t.Fatalf("settleRejectedInvocation missing receipt: %+v", badSettled.toolMsg)
+	badMsg := api.Message{
+		ID: "tool-msg-job-bad", Role: api.MessageRoleTool, Content: badRun.content,
+		ToolResult: &api.ToolResult{Tool: "recall", ToolCallID: badTC.ID, AssistantMessageID: "asst-job-bad", Content: badRun.content, Outcome: api.ToolResultOutcomeError},
+	}
+	badSettled, err := loop.Batch.settleToolResult(ctx, badTC, revokedTC, badMsg, badRun)
+	testutil.FailErr(t, "settleToolResult denied job.output", err)
+	if badSettled.receipt == nil || badSettled.receipt.Status != api.InvocationStatusError || badSettled.receipt.Failure == nil ||
+		badSettled.receipt.Failure.Code != "RECALL_SCOPE_NOT_PERMITTED" || badSettled.receipt.Failure.Class != api.FailureClassHostRejection {
+		t.Fatalf("unexpected settled denied job receipt: %+v", badSettled.receipt)
 	}
 	testutil.FailErr(t, "ReconcileToolResults bad 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults bad 2", recovery.RecoverSettledToolResults(ctx))
 	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages bad", err)
-	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.toolMsg.ToolResult.Invocation.ID, "RECALL_RECORD_FORBIDDEN")
+	assertRecoveredDeniedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.receipt.ID, "RECALL_SCOPE_NOT_PERMITTED")
 	if jobDispatches.Load() != 1 {
-		t.Fatalf("recovery or forbidden rejection dispatched job.output: dispatches=%d, want 1", jobDispatches.Load())
+		t.Fatalf("recovery or forbidden denial dispatched job.output: dispatches=%d, want 1", jobDispatches.Load())
 	}
 
 	// Rejection followed by same-occurrence retry with permissions restored (baseTC)
@@ -540,7 +549,7 @@ func assertRecoveredCompletedOutcome(t *testing.T, msgs []api.Message, toolCallI
 	}
 }
 
-func assertRecoveredRejectedRecall(t *testing.T, msgs []api.Message, toolCallID, assistantMsgID, receiptID, wantCode string) {
+func assertRecoveredDeniedRecall(t *testing.T, msgs []api.Message, toolCallID, assistantMsgID, receiptID, wantCode string) {
 	t.Helper()
 	found := 0
 	for _, msg := range msgs {
@@ -549,18 +558,18 @@ func assertRecoveredRejectedRecall(t *testing.T, msgs []api.Message, toolCallID,
 			continue
 		}
 		found++
-		if res.Tool != "recall" || res.AssistantMessageID != assistantMsgID || res.Outcome != api.ToolResultOutcomeRejected {
-			t.Fatalf("recovered rejected result mismatch: %+v", res)
+		if res.Tool != "recall" || res.AssistantMessageID != assistantMsgID || res.Outcome != api.ToolResultOutcomeError {
+			t.Fatalf("recovered denied result mismatch: %+v", res)
 		}
-		if res.Invocation == nil || res.Invocation.ID != receiptID || res.Invocation.Status != api.InvocationStatusRejected {
-			t.Fatalf("recovered rejected invocation receipt mismatch: %+v", res.Invocation)
+		if res.Invocation == nil || res.Invocation.ID != receiptID || res.Invocation.Status != api.InvocationStatusError {
+			t.Fatalf("recovered denied invocation receipt mismatch: %+v", res.Invocation)
 		}
 		if !strings.Contains(res.Content, wantCode) {
-			t.Fatalf("recovered rejection content %q missing code %q", res.Content, wantCode)
+			t.Fatalf("recovered denial content %q missing code %q", res.Content, wantCode)
 		}
 	}
 	if found != 1 {
-		t.Fatalf("recovered rejected rows for %q = %d, want 1", toolCallID, found)
+		t.Fatalf("recovered denied rows for %q = %d, want 1", toolCallID, found)
 	}
 }
 
@@ -583,71 +592,94 @@ func TestFinalizeToolRunPreservesRefusalFactsPartialOutputAndOrdinaryErrors(t *t
 	if !ok {
 		t.Fatal("recall contract not declared")
 	}
+	promoteContract, ok := toolcontract.Lookup("promote_overlay")
+	if !ok {
+		t.Fatal("promote_overlay contract not declared")
+	}
 	writeContract, ok := toolcontract.Lookup("write")
 	if !ok {
 		t.Fatal("write contract not declared")
 	}
 
-	// 1. Pre-effect refusal (recall) keeps BeforeEffect semantics and typed refusal code.
+	// 1. Rendered guidance.Refusal (pre-effect policy refusal) yields Outcome=rejected.
 	preOut := &tools.ToolInvocationOut{OwnerInvoked: false}
 	preRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
 		sessionID: sess.ID, responseID: "asst-pre",
-		call:     api.ToolCall{ID: "call-pre", Name: "recall"},
-		toolCtx:  tools.ToolContext{Effects: tools.InvocationEffects{Out: preOut}},
-		receipt:  &api.InvocationReceipt{ID: "rcpt-pre", Tool: "recall"},
-		contract: recallContract,
-		runErr: &toolrejection.ToolReject{
-			Code: "RECALL_RECORD_FORBIDDEN", FailureClass: api.FailureClassPolicyRejection, BeforeEffect: true,
-		},
+		call:      api.ToolCall{ID: "call-pre", Name: "recall"},
+		toolCtx:   tools.ToolContext{Effects: tools.InvocationEffects{Out: preOut}},
+		receipt:   &api.InvocationReceipt{ID: "rcpt-pre", Tool: "recall"},
+		contract:  recallContract,
+		runErr:    guidance.NewRefusal("POLICY_BLOCKED", "policy denied"),
 		startedAt: time.Now(),
 	})
-	if preRes.reject == nil || preRes.reject.Code() != "RECALL_RECORD_FORBIDDEN" {
-		t.Fatalf("expected RECALL_RECORD_FORBIDDEN refusal, got reject=%+v", preRes.reject)
+	if preRes.reject == nil || preRes.reject.Code() != "POLICY_BLOCKED" || preRes.facts.Outcome != api.ToolResultOutcomeRejected {
+		t.Fatalf("expected rendered refusal Outcome=rejected, got reject=%+v outcome=%s", preRes.reject, preRes.facts.Outcome)
 	}
 	if preRes.invoked {
 		t.Fatalf("pre-effect refusal must remain uninvoked, got invoked=true")
 	}
-	if preRes.failure == nil || preRes.failure.Code != "RECALL_RECORD_FORBIDDEN" || preRes.failure.Class != api.FailureClassPolicyRejection {
+	if preRes.failure == nil || preRes.failure.Code != "POLICY_BLOCKED" || preRes.failure.Class != api.FailureClassPolicyRejection {
 		t.Fatalf("pre-effect failure metadata lost: %+v", preRes.failure)
 	}
 
-	// 2. Non-recall partial-effect owner failure preserves output, AfterToolRun,
-	// captures, owner attribution, failure class, and delivery facts.
+	// 2. Unrendered recall ToolReject (RECALL_SCOPE_NOT_PERMITTED) yields the exact
+	// CT09/CT10 contract: Outcome=error, Class=host_rejection, Code=RECALL_SCOPE_NOT_PERMITTED.
+	deniedOut := &tools.ToolInvocationOut{OwnerInvoked: false}
+	deniedRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
+		sessionID: sess.ID, responseID: "asst-denied",
+		call:      api.ToolCall{ID: "call-denied", Name: "recall"},
+		toolCtx:   tools.ToolContext{Effects: tools.InvocationEffects{Out: deniedOut}},
+		receipt:   &api.InvocationReceipt{ID: "rcpt-denied", Tool: "recall"},
+		contract:  recallContract,
+		runErr:    &toolrejection.ToolReject{Code: "RECALL_SCOPE_NOT_PERMITTED", FailureClass: api.FailureClassHostRejection},
+		startedAt: time.Now(),
+	})
+	if deniedRes.reject != nil || deniedRes.facts.Outcome != api.ToolResultOutcomeError || deniedRes.invoked {
+		t.Fatalf("denied recall contract mismatch: reject=%+v outcome=%s invoked=%v", deniedRes.reject, deniedRes.facts.Outcome, deniedRes.invoked)
+	}
+	if deniedRes.failure == nil || deniedRes.failure.Code != "RECALL_SCOPE_NOT_PERMITTED" || deniedRes.failure.Class != api.FailureClassHostRejection {
+		t.Fatalf("denied recall failure metadata mismatch: %+v", deniedRes.failure)
+	}
+
+	// 3. Supported overlay promote operation (promote_overlay) partial-effect owner
+	// failure invokes AfterToolRun and preserves output, captures, owner attribution,
+	// failure class (owner_error), and delivery facts.
 	partialOut := &tools.ToolInvocationOut{
 		OwnerInvoked:   true,
-		OwnerRef:       "owner-write-1",
-		DisplaySubject: "plan.md",
+		OwnerRef:       "owner-promote-1",
+		DisplaySubject: "overlay-1",
 		Facts:          guidance.ToolResultFacts{}.WithCode("DELIVERY_DIAG"),
 	}
 	partialRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
 		sessionID: sess.ID, responseID: "asst-partial",
-		call:     api.ToolCall{ID: "call-partial", Name: "write", Args: map[string]any{"path": "plan.md"}},
+		call:     api.ToolCall{ID: "call-partial", Name: "promote_overlay", Args: map[string]any{"job_id": "overlay-1"}},
 		toolCtx:  tools.ToolContext{Effects: tools.InvocationEffects{Out: partialOut}},
-		receipt:  &api.InvocationReceipt{ID: "rcpt-partial", Tool: "write"},
-		contract: writeContract,
+		receipt:  &api.InvocationReceipt{ID: "rcpt-partial", Tool: "promote_overlay"},
+		contract: promoteContract,
 		output:   "partial-screened-output",
 		runErr: &toolrejection.ToolReject{
 			Code: "OWNER_PARTIAL_FAIL", FailureClass: api.FailureClassOwnerError, BeforeEffect: false,
 		},
 		startedAt: time.Now(),
 	})
-	if !partialRes.invoked {
-		t.Fatalf("partial-effect owner failure must preserve invoked=true")
+	if !partialRes.invoked || partialRes.facts.Outcome != api.ToolResultOutcomeError || partialRes.reject != nil {
+		t.Fatalf("partial-effect owner failure misclassified: invoked=%v outcome=%s reject=%+v", partialRes.invoked, partialRes.facts.Outcome, partialRes.reject)
 	}
-	if !strings.Contains(partialRes.content, "partial-screened-output") || !strings.Contains(partialRes.content, "after-hook-enrichment") {
+	if afterCalls != 1 || !strings.Contains(partialRes.content, "partial-screened-output") || !strings.Contains(partialRes.content, "after-hook-enrichment") {
 		t.Fatalf("partial-effect output/AfterToolRun lost: %q (afterCalls=%d)", partialRes.content, afterCalls)
 	}
-	if partialRes.captures.ownerRef != "owner-write-1" || partialRes.captures.displaySubject != "plan.md" {
+	if partialRes.captures.ownerRef != "owner-promote-1" || partialRes.captures.displaySubject != "overlay-1" {
 		t.Fatalf("partial-effect captures lost: %+v", partialRes.captures)
 	}
-	if partialRes.failure == nil || partialRes.failure.Code != "OWNER_PARTIAL_FAIL" || partialRes.failure.Class != api.FailureClassOwnerError || partialRes.failure.OwnerRef != "owner-write-1" {
+	if partialRes.failure == nil || partialRes.failure.Code != "OWNER_PARTIAL_FAIL" || partialRes.failure.Class != api.FailureClassOwnerError || partialRes.failure.OwnerRef != "owner-promote-1" {
 		t.Fatalf("partial-effect failure ownership/class lost: %+v", partialRes.failure)
 	}
 	if !partialRes.facts.HasCode("DELIVERY_DIAG") {
 		t.Fatalf("partial-effect delivery facts lost: %+v", partialRes.facts)
 	}
 
-	// 3. Ordinary error control remains a non-refusal error with output and captures intact.
+	// 4. Non-hook control (write) ordinary error does NOT invoke AfterToolRun
+	// and remains a non-refusal error with output and captures intact.
 	ordOut := &tools.ToolInvocationOut{OwnerInvoked: true, OwnerRef: "owner-err-1"}
 	ordRes := loop.Tools.finalizeToolRun(ctx, sess, completedToolRun{
 		sessionID: sess.ID, responseID: "asst-ord",
@@ -659,6 +691,9 @@ func TestFinalizeToolRunPreservesRefusalFactsPartialOutputAndOrdinaryErrors(t *t
 		runErr:    errors.New("ordinary boom"),
 		startedAt: time.Now(),
 	})
+	if afterCalls != 1 {
+		t.Fatalf("non-hook write error must not invoke AfterToolRun: afterCalls=%d, want 1", afterCalls)
+	}
 	if ordRes.reject != nil || ordRes.facts.Outcome != api.ToolResultOutcomeError || !ordRes.invoked {
 		t.Fatalf("ordinary error misclassified: reject=%+v outcome=%s invoked=%v", ordRes.reject, ordRes.facts.Outcome, ordRes.invoked)
 	}
