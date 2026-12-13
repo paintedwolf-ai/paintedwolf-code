@@ -625,7 +625,6 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
       op: "append",
       message: {
         id: "msg-replayed-tool",
-        session_id: "sess-1",
         role: "assistant",
         origin: "model",
         authority: "none",
