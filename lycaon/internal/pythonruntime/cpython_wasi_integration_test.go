@@ -462,12 +462,12 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 	rt, _, _ := loadRealCPythonRuntime(t, true)
 	ctx := context.Background()
 
-	// Call 1 writes /tmp/leak.txt.
+	// Call 1 writes TMPDIR/leak.txt.
 	var out1 bytes.Buffer
 	res1, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "scratch-call-1",
 		Mode:        ModeCode,
-		Code:        "open('/tmp/leak.txt', 'w').write('secret'); import os; print(os.path.exists('/tmp/leak.txt'))",
+		Code:        "import os; p = os.path.join(os.environ['TMPDIR'], 'leak.txt'); open(p, 'w').write('secret'); print(os.path.exists(p))",
 		Stdout:      &out1,
 		Workspace:   newMemWorkspaceAdapter(nil),
 		Limits:      ResourceLimits{Timeout: 30 * time.Second},
@@ -477,12 +477,12 @@ func TestCPythonWASIPerInvocationScratchIsolation(t *testing.T) {
 		t.Fatalf("call 1 failed: clean=%v out=%q stderr=%q", res1.CleanCompletion, out1.String(), res1.GuestStderr)
 	}
 
-	// Call 2 must NOT see /tmp/leak.txt.
+	// Call 2 must NOT see leak.txt in its fresh TMPDIR.
 	var out2 bytes.Buffer
 	res2, err := rt.Execute(ctx, Invocation{
 		ExecutionID: "scratch-call-2",
 		Mode:        ModeCode,
-		Code:        "import os; print(os.path.exists('/tmp/leak.txt'))",
+		Code:        "import os; print(os.path.exists(os.path.join(os.environ['TMPDIR'], 'leak.txt')))",
 		Stdout:      &out2,
 		Workspace:   newMemWorkspaceAdapter(nil),
 		Limits:      ResourceLimits{Timeout: 30 * time.Second},
