@@ -235,13 +235,20 @@ func runProductionWorkerScanScript(t *testing.T, packDir string, buildCalls func
 		ProjectID: parent.ProjectID, ExecutionTarget: api.ExecutionTargetLocal, ClaimedBy: "recall-scan-authority-test",
 	})
 	testutil.FailErr(t, "claim worker", err)
+	if claimed == nil || claimed.ID != jobID {
+		t.Fatalf("claimed job = %+v, want enqueued job %s", claimed, jobID)
+	}
 	_, err = wiring.WiringWorkerExecutor(h).Execute(ctx, *claimed, worker.RunContextForTask(*claimed, dir))
 	testutil.FailErr(t, "worker Execute", err)
 
-	reloaded, err := h.Workers.Queue.Get(ctx, jobID)
-	testutil.FailErr(t, "reload worker task", err)
-	if reloaded == nil || strings.TrimSpace(reloaded.ChildSessionID) == "" {
-		t.Fatalf("reloaded worker task %s missing ChildSessionID: %+v", jobID, reloaded)
+	reloaded, ok := h.Workers.Queue.Get(jobID)
+	if !ok || reloaded == nil || reloaded.ID != jobID || strings.TrimSpace(reloaded.ChildSessionID) == "" {
+		t.Fatalf("reload worker task %s: ok=%v task=%+v", jobID, ok, reloaded)
+	}
+	childSess, err := h.Store.Sessions.Get(ctx, reloaded.ChildSessionID)
+	testutil.FailErr(t, "get child session", err)
+	if childSess == nil || childSess.ParentSessionID != parent.ID {
+		t.Fatalf("child session %s parent mismatch: %+v (want parent %s)", reloaded.ChildSessionID, childSess, parent.ID)
 	}
 	mock.mu.Lock()
 	offered := append([]tools.ToolMeta(nil), mock.offeredTools...)
