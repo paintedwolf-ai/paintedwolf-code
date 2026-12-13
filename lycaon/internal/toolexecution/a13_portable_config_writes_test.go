@@ -92,6 +92,7 @@ type a13Harness struct {
 	newVal       string
 	oldFrag      string
 	newFrag      string
+	onResolve    func()
 }
 
 func (h *a13Harness) assertNoSecretExposure(t *testing.T, text string) {
@@ -241,6 +242,9 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 									orig := admitted.Effects.ResolveFileSecretWrite
 									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
 										h.resolveCalls.Add(1)
+										if h.onResolve != nil {
+											h.onResolve()
+										}
 										res, err := orig(ctx, tc, rr)
 										if err == nil {
 											h.resolveOK.Add(1)
@@ -272,6 +276,9 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 									orig := admitted.Effects.ResolveFileSecretWrite
 									admitted.Effects.ResolveFileSecretWrite = func(ctx context.Context, tc tools.ToolContext, rr tools.FileSecretWriteRequest) (*secretcap.Resolution, error) {
 										h.resolveCalls.Add(1)
+										if h.onResolve != nil {
+											h.onResolve()
+										}
 										res, err := orig(ctx, tc, rr)
 										if err == nil {
 											h.resolveOK.Add(1)
@@ -381,8 +388,17 @@ func TestA13PortableConfigWritesEndToEnd(t *testing.T) {
 	h.assertNoSecretExposure(t, raw)
 	yamlAfter, err := os.ReadFile(yamlFile)
 	testutil.FailErr(t, "read config.yaml", err)
-	if !strings.Contains(string(yamlAfter), "# db") || !strings.Contains(string(yamlAfter), "synthetic-new-val") {
+	if !strings.Contains(string(yamlAfter), "# db") || !strings.Contains(string(yamlAfter), h.newFrag) {
 		t.Fatalf("config.yaml after yq = %q", string(yamlAfter))
+	}
+	var parsedAfter struct {
+		Database struct {
+			Password string `yaml:"password"`
+		} `yaml:"database"`
+	}
+	testutil.FailErr(t, "decode config.yaml", yaml.Unmarshal(yamlAfter, &parsedAfter))
+	if parsedAfter.Database.Password != h.newVal {
+		t.Fatalf("decoded config.yaml password = %q, want %q", parsedAfter.Database.Password, h.newVal)
 	}
 
 	// 5. Verify use history recorded DeliveryHandedOff for both rotations.
@@ -534,14 +550,12 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 	usesBefore, err := h.sec.Service.Uses(t.Context(), "proj-a13", h.newRef, 0)
 	testutil.FailErr(t, "uses before race", err)
 
-	origConfigure := h.fixture.Configure
-	h.fixture.Configure = func(tc *tools.ToolContext) {
-		origConfigure(tc)
-		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
-			// Simulate concurrent external writer mutating race.yaml during review.
-			return os.WriteFile(racePath, []byte("password: concurrent-external-write\n"), 0o600)
-		}
+	// Simulate concurrent external writer mutating race.yaml after pin capture
+	// and before WriteTool commits.
+	h.onResolve = func() {
+		_ = os.WriteFile(racePath, []byte("password: concurrent-external-write\n"), 0o600)
 	}
+	defer func() { h.onResolve = nil }()
 	out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.password = $v' race.yaml`)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected revision conflict, got success: %s", raw)
@@ -665,8 +679,12 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	sedReqBytes, err := json.Marshal(h.checkpoints.reqs)
 	testutil.FailErr(t, "marshal sed approval reqs", err)
 	sedReqJSON := string(sedReqBytes)
-	if !strings.Contains(sedReqJSON, h.oldRef) || !strings.Contains(sedReqJSON, h.newRef) {
-		t.Fatalf("sed approval request missing managed refs: %s", sedReqJSON)
+	sedScreen := h.checkpoints.reqs[0].SecretScreen
+	if sedScreen == nil || !sedScreen.Managed || sedScreen.DestinationID != "file:app.env" || sedScreen.SourceTool != "sed" {
+		t.Fatalf("unexpected sed approval SecretScreen: %+v", sedScreen)
+	}
+	if !strings.Contains(sedReqJSON, "OLD_KEY") || !strings.Contains(sedReqJSON, "NEW_KEY") {
+		t.Fatalf("sed approval request missing managed secret names: %s", sedReqJSON)
 	}
 	h.assertNoSecretExposure(t, sedReqJSON+"\n"+raw)
 
@@ -683,8 +701,12 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	yqReqBytes, err := json.Marshal(h.checkpoints.reqs)
 	testutil.FailErr(t, "marshal yq approval reqs", err)
 	yqReqJSON := string(yqReqBytes)
-	if !strings.Contains(yqReqJSON, h.oldRef) || !strings.Contains(yqReqJSON, h.newRef) {
-		t.Fatalf("yq approval request missing managed refs: %s", yqReqJSON)
+	yqScreen := h.checkpoints.reqs[0].SecretScreen
+	if yqScreen == nil || !yqScreen.Managed || yqScreen.DestinationID != "file:config.yaml" {
+		t.Fatalf("unexpected yq approval SecretScreen: %+v", yqScreen)
+	}
+	if !strings.Contains(yqReqJSON, "OLD_KEY") || !strings.Contains(yqReqJSON, "NEW_KEY") {
+		t.Fatalf("yq approval request missing managed secret names: %s", yqReqJSON)
 	}
 	h.assertNoSecretExposure(t, yqReqJSON+"\n"+raw)
 
