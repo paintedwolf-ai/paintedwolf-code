@@ -1,6 +1,6 @@
 spec_version: "1.0"
 id: SOURCE_AREA_CONTEXT
-kind: policy
+kind: invariant
 on: tool.post_invoke
 selector:
   tools: [command, python]
