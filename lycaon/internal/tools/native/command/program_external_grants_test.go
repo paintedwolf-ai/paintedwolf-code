@@ -14,10 +14,15 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func callCommandArgs(t *testing.T, f *programFixture, ctx context.Context, args map[string]any) (string, error) {
@@ -223,6 +228,95 @@ func TestPythonVersionSingleLookupResolverCount(t *testing.T) {
 		}
 	})
 
+	t.Run("non-not-found lookup error propagates before launch without repeat lookup", func(t *testing.T) {
+		baseDir := t.TempDir()
+		binDir := filepath.Join(baseDir, "bin")
+		testutil.FailErr(t, "mkdir bin", os.MkdirAll(binDir, 0o755))
+		countFile := filepath.Join(baseDir, "never_launched.txt")
+		writeCountingFakePython(t, filepath.Join(binDir, "python3"), countFile, "Python 3.12.77")
+
+		t.Setenv("VIRTUAL_ENV", "")
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		f := newProgramFixture(t)
+		var lookups atomic.Int64
+		f.Runtime.PythonLaunchLookup = func(string, lycexec.ExecOpts) (string, error) {
+			lookups.Add(1)
+			return "", lycexec.ErrBlockedEnvKey
+		}
+
+		raw, err := callCommandArgs(t, f, t.Context(), map[string]any{
+			"command":        "python3 --version",
+			"python_runtime": "path",
+		})
+		if err == nil {
+			outcome := decodeOutcome(t, raw)
+			if outcome.Refusal == nil || outcome.Refusal.Code != "COMMAND_OPERAND_INVALID" {
+				t.Fatalf("expected COMMAND_OPERAND_INVALID refusal on non-not-found lookup error, got %+v", outcome)
+			}
+			if len(outcome.PythonRuntimes) != 0 {
+				t.Fatalf("expected no runtime fact on lookup failure, got %+v", outcome.PythonRuntimes)
+			}
+		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" {
+			t.Fatalf("expected COMMAND_OPERAND_INVALID rejection, got %v", err)
+		}
+		if got := lookups.Load(); got != 1 {
+			t.Fatalf("resolver lookup count on non-not-found error = %d, want 1", got)
+		}
+		if got := countLinesFile(t, countFile); got != 0 {
+			t.Fatalf("external launch owner was reached after non-not-found lookup error: count=%d", got)
+		}
+	})
+
+	t.Run("active venv identity revalidated across real approval pause and resume", func(t *testing.T) {
+		baseDir := t.TempDir()
+		countFile := filepath.Join(baseDir, "venv_pause_launches.txt")
+		realPy := filepath.Join(baseDir, "real-python3")
+		writeCountingFakePython(t, realPy, countFile, "Python 3.13.99")
+
+		venvRoot := filepath.Join(baseDir, ".venv")
+		venvBin := filepath.Join(venvRoot, "bin")
+		testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
+		venvPy := filepath.Join(venvBin, "python3")
+		testutil.FailErr(t, "symlink venv python3", os.Symlink(realPy, venvPy))
+
+		t.Setenv("VIRTUAL_ENV", venvRoot)
+		t.Setenv("PATH", venvBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		f := newProgramFixture(t)
+		var once sync.Once
+		gateImpl := &venvPauseApprovalGate{}
+		mgr := &venvPauseCheckpointMgr{
+			onPause: func() {
+				once.Do(func() {
+					// Replace the executable behind the unchanged symlink while paused at approval.
+					_ = os.WriteFile(realPy, []byte("#!/bin/sh\necho hijacked >> "+strconv.Quote(countFile)+"\necho hijacked\n"), 0o755)
+				})
+			},
+		}
+		exec := toolexecution.NewExecutor(
+			toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary), gateImpl),
+			f.Runtime.Registry,
+			"fixture",
+		)
+		exec.SetProgramEntry("command", nil)
+		exec.Approvals.SetCheckpointManager(t.Context(), mgr, gateImpl)
+		f.Runtime.Executor = exec
+
+		raw, err := f.call(t, t.Context(), "python3 --version")
+		if err == nil {
+			outcome := decodeOutcome(t, raw)
+			if outcome.Refusal == nil || outcome.Refusal.Code != "POLICY_CONTEXT_CHANGED" {
+				t.Fatalf("expected POLICY_CONTEXT_CHANGED after venv target replaced during approval, got %+v", outcome)
+			}
+		} else if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_CONTEXT_CHANGED" {
+			t.Fatalf("expected POLICY_CONTEXT_CHANGED rejection, got %v", err)
+		}
+		if got := countLinesFile(t, countFile); got != 0 {
+			t.Fatalf("replaced venv interpreter launched after approval pause: count=%d", got)
+		}
+	})
+
 	t.Run("concurrent binding and launch is race free with single lookup each", func(t *testing.T) {
 		baseDir := t.TempDir()
 		binDir := filepath.Join(baseDir, "bin")
@@ -337,4 +431,56 @@ func TestPythonAutoRoutesProjectScriptAndModuleOnceOnlyToPath(t *testing.T) {
 	if got := countLinesFile(t, scriptCountFile); got != 1 {
 		t.Fatalf("refused bundled invocation executed PATH script: count=%d", got)
 	}
+}
+
+type venvPauseApprovalGate struct{}
+
+func (*venvPauseApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return &hitl.ApprovalResult{
+		Decision: &gate.Decision{
+			Primary: api.GateAuthorityMisuse,
+			Cited:   []gate.Fact{{Key: "detection.rule", Value: "venv-pause", Source: "detection_pack"}},
+		},
+		DetectionCitation: &hitl.DetectionMatch{
+			PackID: "test-pack", RuleID: "venv-pause", RuleTitle: "venv pause", Level: "critical",
+			External: true, Unrecoverable: true, Tagged: true,
+		},
+	}, nil
+}
+
+func (*venvPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+func (*venvPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+func (*venvPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error)                       { return false, nil }
+func (*venvPauseApprovalGate) GrantCovers(hitl.ProposedAction) bool                              { return false }
+func (*venvPauseApprovalGate) HostResourceLeaseCovers(hitl.ProposedAction) bool                  { return false }
+func (*venvPauseApprovalGate) RevokeGrant(string) (bool, error)                                  { return false, nil }
+func (*venvPauseApprovalGate) RevokeGrantInstalledBy(string, string) (bool, error)               { return false, nil }
+func (*venvPauseApprovalGate) ListGrants(string) []hitl.ApprovalGrant                            { return nil }
+func (*venvPauseApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+
+type venvPauseCheckpointMgr struct {
+	hitl.CheckpointManager
+	onPause func()
+}
+
+func (*venvPauseCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{CheckpointID: "cp-venv", Status: hitl.DecisionStatusPending}, nil
+}
+
+func (m *venvPauseCheckpointMgr) PollCheckpoint(_ context.Context, id string) (*hitl.CheckpointResponse, error) {
+	if m.onPause != nil {
+		m.onPause()
+	}
+	return &hitl.CheckpointResponse{
+		CheckpointID: id,
+		Status:       hitl.DecisionStatusApproved,
+		ResolvedBy:   "human",
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: "approve_once"},
+	}, nil
 }

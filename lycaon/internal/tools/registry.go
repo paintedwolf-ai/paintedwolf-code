@@ -56,8 +56,10 @@ type SourceRunCapture struct {
 	ProgramID        string
 	CheckID          string
 	IsCheck          bool
-	Command          string
-	ExitCode         int
+	Command             string
+	PythonRuntime       string
+	PythonStageObserved bool
+	ExitCode            int
 	Verdict          string
 	SourceRevision   string
 	SourceRootDigest string

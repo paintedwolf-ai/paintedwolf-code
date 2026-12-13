@@ -34,8 +34,18 @@ func (m *Summaries) Proof(ctx context.Context, task *api.WorkerTask, messages []
 		source.Revision, source.RootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
 	}
 	proof := workercompletion.BuildWorkerCompletionProofWithEntries(messages, entries, taskSuggestedPaths(task), source)
-	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
+	var command, declaredRuntime string
+	if rr, ok := m.verification.(interface {
+		SourceVerifyRecipe(context.Context, string) (string, string)
+	}); ok {
+		command, declaredRuntime = rr.SourceVerifyRecipe(ctx, projectDir)
+		command = strings.TrimSpace(command)
+		declaredRuntime = strings.TrimSpace(declaredRuntime)
+	} else {
+		command = strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
+	}
 	proof.DeclaredCommand = &command
+	proof.DeclaredPythonRuntime = declaredRuntime
 	if changeErr != nil {
 		slog.WarnContext(ctx, "worker baseline unavailable", "error", changeErr)
 		proof.WorkspaceDirty = true

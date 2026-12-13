@@ -383,11 +383,9 @@ func (d *ProgramDispatcher) invokeExternalWithHooks(ctx context.Context, request
 		// The existing command review, detection and policy read these fields.
 		Arguments: arguments,
 		Stage:     toolcontract.ExecutionStage{ExecutionID: request.Invocation.Identity.ExecutionID, OperationID: definition.ReadOnlyFacts().Identity, Argv: argv, CommandLine: line, PipelineCommandLine: line},
-		PrepareReviewed: func(_ context.Context, resolved map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
-			if hooks.preLaunchCheck != nil {
-				if err := hooks.preLaunchCheck(); err != nil {
-					return toolexecution.PreparedNativeEffect{}, err
-				}
+		PrepareReviewed: func(ctx context.Context, resolved map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
+			if err := runPreLaunchChecks(ctx, hooks.preLaunchCheck); err != nil {
+				return toolexecution.PreparedNativeEffect{}, err
 			}
 			execution, err := externalResolvedRequest(request, resolved)
 			if err != nil {
@@ -532,7 +530,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 			// The program's directory frame predates this child's approval. Bind
 			// the owner again with the admitted context so exact file access is
 			// available to the path authority used by the native operation.
-			frame, err := d.paths.Rebind(ctx, admitted)
+			frame, err := rebindReviewedFrame(ctx, d.paths, admitted)
 			if err != nil {
 				return toolexecution.PreparedNativeEffect{}, err
 			}

@@ -71,6 +71,20 @@ func (t *VerifyTool) Run(ctx context.Context, args map[string]any, tc tools.Tool
 		}
 		requested["command"] = declared
 		requested["python_runtime"] = declaredRuntime
+		projectDir := tc.ActiveRootPath()
+		ctx = command.WithPreLaunchCheck(ctx, func() error {
+			curDeclared, curRuntime := t.resolveDeclaredRecipe(projectDir)
+			if curDeclared == "" || !commandsurface.SameCommandLine(curDeclared, declared) || curRuntime != declaredRuntime {
+				return toolrejection.RejectInvalidArguments("POLICY_CONTEXT_CHANGED", map[string]any{
+					"tool":             "verify",
+					"declared_runtime": declaredRuntime,
+					"current_runtime":  curRuntime,
+					"recipe_removed":   curDeclared == "",
+					"reason":           "declared verify recipe changed while awaiting approval",
+				})
+			}
+			return nil
+		})
 	} else if source, _ := program["command"].(string); strings.TrimSpace(source) == "" {
 		return "", &toolrejection.ToolReject{Code: "VERIFY_COMMAND_UNDECLARED"}
 	}

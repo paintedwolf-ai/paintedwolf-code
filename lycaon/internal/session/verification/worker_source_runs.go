@@ -33,12 +33,14 @@ func (m *Service) WorkerSourceRuns(ctx context.Context, sessionID string) ([]wor
 			continue
 		}
 		command, _ := record.Artifacts["command"].(string)
+		pyRuntime, _ := record.Artifacts["python_runtime"].(string)
+		pyObserved, _ := record.Artifacts["python_stage_observed"].(bool)
 		cwd, _ := record.Artifacts["cwd"].(string)
 		revision, _ := record.Artifacts["source_revision"].(string)
 		root, _ := record.Artifacts["source_root_digest"].(string)
 		isCheck, _ := record.Artifacts["is_check"].(bool)
 		out = append(out, workercompletion.WorkerInvocationReceipt{
-			ID: "source-run:" + id, CheckID: id, Tool: producer, Command: command, Cwd: cwd, IsCheck: isCheck,
+			ID: "source-run:" + id, CheckID: id, Tool: producer, Command: command, PythonRuntime: pyRuntime, PythonStageObserved: pyObserved, Cwd: cwd, IsCheck: isCheck,
 			Status: api.InvocationStatusCompleted, EvidenceKind: "source_run", Verdict: record.GateVerdict,
 			SourceRevision: revision, SourceRootDigest: root,
 		})
