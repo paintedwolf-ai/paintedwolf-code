@@ -643,6 +643,28 @@ func TestCapacityGateWakeupCoordinationConcurrencyCases(t *testing.T) {
 			t.Fatalf("earlier peer B wake=%v ok=%v, want unblocked %v true", wakeB, ok, early)
 		}
 	})
+
+	t.Run("peer NoteSuccess clears cooldown while preserving live wakeup spacing", func(t *testing.T) {
+		gate.Reset()
+		desired := t0.Add(2 * time.Second)
+		deadline := t0.Add(5 * time.Minute)
+
+		// Put slot in cooldown, then A reserves wake at t0+2s.
+		gate.NoteFailure("p", "m", &failure.ProviderOverloadedError{Status: 503})
+		wakeA, ok := gate.ReserveWakeupWithin("p", "m", desired, deadline, true)
+		if !ok || !wakeA.Equal(desired) {
+			t.Fatalf("A wake=%v ok=%v", wakeA, ok)
+		}
+		// Peer B succeeds before t0+2s: cooldown clears, but A's live reservation survives!
+		gate.NoteSuccess("p", "m")
+		if err := gate.Await(t.Context(), "p", "m"); err != nil {
+			t.Fatalf("cooldown should be cleared after NoteSuccess: %v", err)
+		}
+		wakeC, ok := gate.ReserveWakeupWithin("p", "m", desired, deadline, true)
+		if !ok || !wakeC.Equal(desired.Add(250*time.Millisecond)) {
+			t.Fatalf("C wake=%v ok=%v, want %v (spacing must survive peer NoteSuccess)", wakeC, ok, desired.Add(250*time.Millisecond))
+		}
+	})
 }
 
 func TestRoutingCancellationDuringBackoffDoesNotCancelPeer(t *testing.T) {

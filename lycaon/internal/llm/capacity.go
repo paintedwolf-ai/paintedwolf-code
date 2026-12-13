@@ -318,7 +318,8 @@ func (g *CapacityGate) Await(ctx context.Context, providerID, model string) erro
 	return nil
 }
 
-// NoteSuccess clears the slot and wakeup reservation after a 2xx stream opens.
+// NoteSuccess clears the slot cooldown after a 2xx stream opens while
+// preserving live scheduled wakeups of other sleeping callers on the same scope.
 func (g *CapacityGate) NoteSuccess(providerID, model string) {
 	if g == nil {
 		return
@@ -326,7 +327,11 @@ func (g *CapacityGate) NoteSuccess(providerID, model string) {
 	key := capacitySlotKey(providerID, model)
 	g.mu.Lock()
 	delete(g.slots, key)
-	delete(g.wakeups, key)
+	if live := pruneExpiredWakeups(g.wakeups[key], g.nowTime()); len(live) == 0 {
+		delete(g.wakeups, key)
+	} else {
+		g.wakeups[key] = live
+	}
 	g.mu.Unlock()
 }
 
