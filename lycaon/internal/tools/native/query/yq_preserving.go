@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -14,6 +16,8 @@ import (
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
+
+var jsonDecimalLiteralPattern = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
 // isSameFormatPreservingEdit reports whether an ordinary nonsecret yq -i
 // invocation targets a single JSON, YAML, or TOML document without explicit
@@ -72,12 +76,22 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 	if err != nil {
 		return err
 	}
-	collector := &candidateCollector{}
-	if err := r.evaluate(collector); err != nil {
+	var nodes []*yqlib.CandidateNode
+	if doc.Format() == "json" {
+		// Build CandidateNodes directly from the exact UseNumber JSON parse so
+		// yqlib's JSON decoder never rounds non-binary-exact decimals or
+		// high-precision numbers through float64.
+		nodes, err = r.evaluatePreservingJSON(doc.Inputs(), src.label)
+	} else {
+		collector := &candidateCollector{}
+		err = r.evaluate(collector)
+		nodes = collector.nodes
+	}
+	if err != nil {
 		return r.fail(err)
 	}
-	values := make([]any, 0, len(collector.nodes))
-	for _, node := range collector.nodes {
+	values := make([]any, 0, len(nodes))
+	for _, node := range nodes {
 		v, err := candidateNodeToValue(node)
 		if err != nil {
 			return r.fail(err)
@@ -97,6 +111,70 @@ func (r *yqRun) inPlacePreserving(displayPath string, src *source, destination t
 		return err
 	}
 	return r.inv.publishText(src, destination, encoded, work)
+}
+
+func (r *yqRun) evaluatePreservingJSON(inputs []any, label string) ([]*yqlib.CandidateNode, error) {
+	expr := r.expression
+	if expr == "" {
+		expr = "."
+	}
+	eval := yqlib.NewAllAtOnceEvaluator()
+	var out []*yqlib.CandidateNode
+	for i, input := range inputs {
+		root := valueToCandidateNode(input)
+		root.SetDocument(uint(i))
+		root.SetFilename(label)
+		docs := list.New()
+		docs.PushBack(root)
+		matches, err := eval.EvaluateCandidateNodes(expr, docs)
+		if err != nil {
+			return nil, err
+		}
+		for el := matches.Front(); el != nil; el = el.Next() {
+			if node, ok := el.Value.(*yqlib.CandidateNode); ok && node != nil {
+				out = append(out, node)
+			}
+		}
+	}
+	return out, nil
+}
+
+func valueToCandidateNode(v any) *yqlib.CandidateNode {
+	switch t := v.(type) {
+	case nil:
+		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!null", Value: "null"}
+	case bool:
+		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!bool", Value: strconv.FormatBool(t)}
+	case string:
+		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!str", Value: t}
+	case json.Number:
+		tag := "!!int"
+		if strings.ContainsAny(t.String(), ".eE") {
+			tag = "!!float"
+		}
+		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: tag, Value: t.String()}
+	case map[string]any:
+		n := &yqlib.CandidateNode{Kind: yqlib.MappingNode, Tag: "!!map"}
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			kNode := &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!str", Value: k, IsMapKey: true}
+			vNode := valueToCandidateNode(t[k])
+			n.AddKeyValueChild(kNode, vNode)
+		}
+		return n
+	case []any:
+		n := &yqlib.CandidateNode{Kind: yqlib.SequenceNode, Tag: "!!seq"}
+		for _, elem := range t {
+			n.AddChild(valueToCandidateNode(elem))
+		}
+		return n
+	default:
+		return &yqlib.CandidateNode{Kind: yqlib.ScalarNode, Tag: "!!str", Value: fmt.Sprint(t)}
+	}
 }
 
 // candidateCollector implements yqlib.Printer to capture evaluated
@@ -176,10 +254,9 @@ func candidateScalarToValue(n *yqlib.CandidateNode) (any, error) {
 		return b, nil
 	case "!!int":
 		cleaned := strings.ReplaceAll(strings.TrimSpace(n.Value), "_", "")
-		if isJSONDecimalLiteral(cleaned) {
+		if jsonDecimalLiteralPattern.MatchString(cleaned) {
 			return json.Number(cleaned), nil
 		}
-		// Non-decimal integer literal (e.g. YAML 0x10 or 0o10).
 		iv, err := strconv.ParseInt(cleaned, 0, 64)
 		if err != nil {
 			return nil, err
@@ -195,7 +272,7 @@ func candidateScalarToValue(n *yqlib.CandidateNode) (any, error) {
 		case "-.inf", "-inf":
 			return math.Inf(-1), nil
 		}
-		if isJSONDecimalLiteral(cleaned) {
+		if jsonDecimalLiteralPattern.MatchString(cleaned) {
 			return json.Number(cleaned), nil
 		}
 		f, err := strconv.ParseFloat(cleaned, 64)
@@ -206,17 +283,4 @@ func candidateScalarToValue(n *yqlib.CandidateNode) (any, error) {
 	default:
 		return n.Value, nil
 	}
-}
-
-func isJSONDecimalLiteral(s string) bool {
-	if s == "" {
-		return false
-	}
-	var num json.Number
-	dec := json.NewDecoder(strings.NewReader(s))
-	dec.UseNumber()
-	if err := dec.Decode(&num); err != nil {
-		return false
-	}
-	return dec.More() == false && num.String() == s
 }

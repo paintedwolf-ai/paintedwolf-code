@@ -61,7 +61,9 @@ func newA13Harness(t *testing.T, profile sandbox.ToolProfile) *a13Harness {
 	})
 	h.fixture = f
 	if profile.ID != "" {
-		f.Boundary.SetProfiles([]sandbox.ToolProfile{profile})
+		f.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
+			return []sandbox.ToolProfile{profile}
+		})
 	}
 	f.Configure = func(tc *tools.ToolContext) {
 		tc.Identity.ProjectID = "proj-a13"
@@ -516,17 +518,17 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 		},
 		{
 			name:    "deny_write_blocks_sed",
-			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DeniedTools: []string{"write"}},
+			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DenyTools: []string{"write"}},
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
 		},
 		{
 			name:    "deny_edit_blocks_sed",
-			profile: sandbox.ToolProfile{ID: "deny-edit", CommandEffects: allEffects, DeniedTools: []string{"edit"}},
+			profile: sandbox.ToolProfile{ID: "deny-edit", CommandEffects: allEffects, DenyTools: []string{"edit"}},
 			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
 		},
 		{
 			name:    "deny_jq_edit_blocks_yq",
-			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DeniedTools: []string{"jq_edit"}},
+			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}},
 			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
 		},
 	}
