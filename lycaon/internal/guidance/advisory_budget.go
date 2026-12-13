@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 const (
@@ -35,16 +33,16 @@ const (
 // optionalPostInvokeWarnCodes is the explicit inventory of stock optional
 // tool.post_invoke warn policies (category informational or advisory).
 var optionalPostInvokeWarnCodes = map[string]bool{
-	"COMMAND_SETTLED_PROCESSES":                       true,
-	toolrejection.EditorConfigMismatchCode:            true,
-	toolrejection.GitNoRepositoryOnWriteLegCode:       true,
-	toolrejection.GrepStoppedFilesCode:                true,
-	toolrejection.HTTPRequestLoopbackOtherSessionCode: true,
-	toolrejection.HTTPRequestWebPageCode:              true,
-	"OPTIONAL_PROTECTED_READ_WITHHELD":                true,
-	toolrejection.SecretReferenceNotResolvedCode:      true,
-	toolrejection.SourceAnalysisUnavailableCode:       true,
-	"SYNTAX_CHECK_OVERRIDDEN":                         true,
+	"COMMAND_SETTLED_PROCESSES":           true,
+	"EDITORCONFIG_MISMATCH":               true,
+	"GIT_NO_REPOSITORY_ON_WRITE_LEG":      true,
+	"GREP_STOPPED_FILES":                  true,
+	"HTTP_REQUEST_LOOPBACK_OTHER_SESSION": true,
+	"HTTP_REQUEST_WEB_PAGE":               true,
+	"OPTIONAL_PROTECTED_READ_WITHHELD":    true,
+	"SECRET_REFERENCE_NOT_RESOLVED":       true,
+	"SOURCE_ANALYSIS_UNAVAILABLE":         true,
+	"SYNTAX_CHECK_OVERRIDDEN":             true,
 }
 
 // IsSourceNavigationNoteCode reports whether code is one of the source
@@ -96,14 +94,14 @@ func OptionalPostInvokeCeiling(code string) int {
 func OptionalPostInvokeWarnInventory() []string {
 	return []string{
 		"COMMAND_SETTLED_PROCESSES",
-		toolrejection.EditorConfigMismatchCode,
-		toolrejection.GitNoRepositoryOnWriteLegCode,
-		toolrejection.GrepStoppedFilesCode,
-		toolrejection.HTTPRequestLoopbackOtherSessionCode,
-		toolrejection.HTTPRequestWebPageCode,
+		"EDITORCONFIG_MISMATCH",
+		"GIT_NO_REPOSITORY_ON_WRITE_LEG",
+		"GREP_STOPPED_FILES",
+		"HTTP_REQUEST_LOOPBACK_OTHER_SESSION",
+		"HTTP_REQUEST_WEB_PAGE",
 		"OPTIONAL_PROTECTED_READ_WITHHELD",
-		toolrejection.SecretReferenceNotResolvedCode,
-		toolrejection.SourceAnalysisUnavailableCode,
+		"SECRET_REFERENCE_NOT_RESOLVED",
+		"SOURCE_ANALYSIS_UNAVAILABLE",
 		"SYNTAX_CHECK_OVERRIDDEN",
 	}
 }
