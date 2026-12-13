@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 )
@@ -27,32 +28,44 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 		plansMu.Unlock()
 	}
 
-	envOn, catOn := newIndexedPipelineEnv(t, search.PlanModeAuto, 0, recordPlan)
-	envOff, catOff := newIndexedPipelineEnv(t, search.PlanModeForceOff, 0, nil)
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	t.Setenv("HOME", cfgDir)
 
-	// Seed 100k files across 1,000 directories with 10 crossbar targets and 250 SearchSource declarations.
-	seed100k := func(dir string) {
-		for d := range 1000 {
-			sub := filepath.Join(dir, fmt.Sprintf("d%04d", d))
-			testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
-			for f := range 100 {
-				idx := d*100 + f
-				name := fmt.Sprintf("item_%06d.go", idx)
-				body := fmt.Sprintf("package p\nfunc GenDecl%06d() int { return %d }\n", idx, idx)
-				if d < 10 && f == 0 {
-					name = fmt.Sprintf("crossbar_target_%02d.go", d)
-				}
-				if idx < 250 {
-					body = fmt.Sprintf("package p\nfunc SearchSourceTarget%03d() int { return %d }\n", idx, idx)
-				}
-				testutil.FailErr(t, "write", os.WriteFile(filepath.Join(sub, name), []byte(body), 0o644))
+	env := newPipeSemanticsEnv(t)
+	cat := sourcecatalog.New()
+
+	composeOwners := func(mode search.PlanMode, onPlan func(commandprogram.TypedPipePlan)) commandprogram.OperationRegistry {
+		ownerTools := pipeSemanticsOwnerTools(env.Fixture)
+		ownerTools.catalog = cat
+		ownerTools.searchPlanMode = mode
+		ownerTools.onPipelinePlan = onPlan
+		owners, err := ownerTools.compose(env.Recorder)
+		testutil.FailErr(t, "compose indexed pipeline owners", err)
+		return owners
+	}
+	ownersOn := composeOwners(search.PlanModeAuto, recordPlan)
+	ownersOff := composeOwners(search.PlanModeForceOff, nil)
+
+	// Seed ONE 100k tree across 1,000 directories with 10 crossbar targets and 250 SearchSource declarations,
+	// shared identically by PlanModeAuto and PlanModeForceOff at the same catalog temperature.
+	for d := range 1000 {
+		sub := filepath.Join(env.Dir, fmt.Sprintf("d%04d", d))
+		testutil.FailErr(t, "mkdir", os.MkdirAll(sub, 0o755))
+		for f := range 100 {
+			idx := d*100 + f
+			name := fmt.Sprintf("item_%06d.go", idx)
+			body := fmt.Sprintf("package p\nfunc GenDecl%06d() int { return %d }\n", idx, idx)
+			if d < 10 && f == 0 {
+				name = fmt.Sprintf("crossbar_target_%02d.go", d)
 			}
+			if idx < 250 {
+				body = fmt.Sprintf("package p\nfunc SearchSourceTarget%03d() int { return %d }\n", idx, idx)
+			}
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(sub, name), []byte(body), 0o644))
 		}
 	}
-	seed100k(envOn.Dir)
-	seed100k(envOff.Dir)
-	warmCatalogForEnv(t, catOn, envOn)
-	warmCatalogForEnv(t, catOff, envOff)
+	warmCatalogForEnv(t, cat, env)
 
 	shapes := []struct {
 		name     string
@@ -69,12 +82,14 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
 			for range warmups {
-				wOn, err := envOn.Call(t, context.Background(), shape.cmd)
+				env.Runtime.Owners = ownersOn
+				wOn, err := env.Call(t, context.Background(), shape.cmd)
 				testutil.FailErr(t, "warmup on", err)
 				if r := decodePipeOutcome(t, wOn); r.Status != 0 {
 					t.Fatalf("warmup on failed: status=%d stderr=%q", r.Status, r.Stderr)
 				}
-				wOff, err := envOff.Call(t, context.Background(), shape.cmd)
+				env.Runtime.Owners = ownersOff
+				wOff, err := env.Call(t, context.Background(), shape.cmd)
 				testutil.FailErr(t, "warmup off", err)
 				if r := decodePipeOutcome(t, wOff); r.Status != 0 {
 					t.Fatalf("warmup off failed: status=%d stderr=%q", r.Status, r.Stderr)
@@ -87,16 +102,18 @@ func TestIndexedPipeline100kPreflightTiming(t *testing.T) {
 				lastPlan = commandprogram.TypedPipePlan{}
 				plansMu.Unlock()
 
+				env.Runtime.Owners = ownersOn
 				t0 := time.Now()
-				outOn, errOn := envOn.Call(t, context.Background(), shape.cmd)
+				outOn, errOn := env.Call(t, context.Background(), shape.cmd)
 				dOn := time.Since(t0)
 				testutil.FailErr(t, "sample on", errOn)
 				plansMu.Lock()
 				samplePlan = lastPlan
 				plansMu.Unlock()
 
+				env.Runtime.Owners = ownersOff
 				t1 := time.Now()
-				outOff, errOff := envOff.Call(t, context.Background(), shape.cmd)
+				outOff, errOff := env.Call(t, context.Background(), shape.cmd)
 				dOff := time.Since(t1)
 				testutil.FailErr(t, "sample off", errOff)
 
