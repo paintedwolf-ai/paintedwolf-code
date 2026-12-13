@@ -217,11 +217,6 @@ func TestPinnedGitChildSelectionIgnoresSentinelPathGit(t *testing.T) {
 	writeExecutable(t, filepath.Join(sentinelDir, "git-lfs"), fmt.Sprintf("#!/bin/sh\necho \"git-lfs $*\" >> %q\nexit 98\n", sentinelLog))
 	sentinelPath := sentinelDir + string(filepath.ListSeparator) + "/usr/bin:/bin"
 	t.Setenv("PATH", sentinelPath)
-	if prev := exec.ResolvedPathValue(); prev != "" {
-		t.Fatalf("unexpected pre-existing resolved PATH source: %q", prev)
-	}
-	exec.SetResolvedPathSource(func() string { return sentinelPath })
-	t.Cleanup(func() { exec.SetResolvedPathSource(nil) })
 	if got := exec.EffectivePathValue(); got != sentinelPath {
 		t.Fatalf("EffectivePathValue() = %q, want %q", got, sentinelPath)
 	}
