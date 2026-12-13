@@ -29,8 +29,10 @@ func TestSessionOccurrencesPreserveOfferedRecoverySnapshot(t *testing.T) {
 				t.Fatal("recovery observations assembled before reference")
 			}
 			testutil.FailErr(t, "publish recovery fact", gc.Ensure("paintedwolf.can_"+name))
-			if gc.ObservationData["can_"+name] != offered {
-				t.Fatalf("recovery %s did not preserve offered=%v", name, offered)
+			act, err := oar.ProjectActivation(gc)
+			testutil.FailErr(t, "ProjectActivation", err)
+			if act["paintedwolf.can_"+name] != offered {
+				t.Fatalf("recovery %s did not preserve offered=%v (got %v)", name, offered, act["paintedwolf.can_"+name])
 			}
 		}
 	}

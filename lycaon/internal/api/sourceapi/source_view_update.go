@@ -46,7 +46,6 @@ func (s *Trees) HandleApplySourceViewIntent(w http.ResponseWriter, r *http.Reque
 		s.Views.writeSourceViewError(w, r, err)
 		return
 	}
-	var previous *sourcetree.Filtered
 	changed := false
 	view.intentMu.Lock()
 	_, _, err = view.commands.Apply(r.Context(), id, expected, canonical, func(_ string) (string, error) {
@@ -58,7 +57,7 @@ func (s *Trees) HandleApplySourceViewIntent(w http.ResponseWriter, r *http.Reque
 		}
 		var err error
 		if request.Tree != nil {
-			previous, err = s.applySourceTreeUpdate(r, view, *request.Tree)
+			err = s.applySourceTreeUpdate(r, view, *request.Tree)
 		} else {
 			err = view.applyComparisonIntent(r, request.Comparison.Intent)
 		}
@@ -66,14 +65,10 @@ func (s *Trees) HandleApplySourceViewIntent(w http.ResponseWriter, r *http.Reque
 		return view.id, err
 	})
 	view.intentMu.Unlock()
-	if previous != nil {
-		previous.Close()
-	}
 	if changed {
 		if view.navigation.tree != nil {
 			s.retainSourceWork(view, view.navigation.tree.Prepare())
 			s.refreshTreeReview(view)
-			s.refreshTreeFilter(view)
 		}
 		view.notifier.Notify(true)
 	}
@@ -112,40 +107,32 @@ func (view *sourceView) applyComparisonIntent(r *http.Request, intent wire.Sourc
 	return nil
 }
 
-func (s *Trees) applySourceTreeCommand(r *http.Request, view *sourceView, basis *sourcetree.RulesBasis, command wire.SourceTreeCommand) (*sourcetree.Filtered, error) {
+func (s *Trees) applySourceTreeCommand(r *http.Request, view *sourceView, basis *sourcetree.RulesBasis, command wire.SourceTreeCommand) error {
 	if err := command.Validate(); err != nil {
-		return nil, rejectedSourceIntent(err.Error())
+		return rejectedSourceIntent(err.Error())
 	}
 	switch {
 	case command.Toggle != nil:
-		return nil, view.navigation.tree.Toggle(r.Context(), basis, treeAddress(command.Toggle.Address), command.Toggle.CollapseDescendants)
+		return view.navigation.tree.Toggle(r.Context(), basis, treeAddress(command.Toggle.Address), command.Toggle.CollapseDescendants)
 	case command.Disclose != nil:
 		if len(command.Disclose.Disclosures) == 0 || len(command.Disclose.Disclosures) > 2048 {
-			return nil, pagedview.ErrRange
+			return pagedview.ErrRange
 		}
-		return nil, view.navigation.tree.Disclose(r.Context(), basis, treeDisclosures(command.Disclose.Disclosures)...)
+		return view.navigation.tree.Disclose(r.Context(), basis, treeDisclosures(command.Disclose.Disclosures)...)
 	case command.Reveal != nil:
-		return nil, view.navigation.tree.Reveal(r.Context(), treeAddress(command.Reveal.Address))
-	case command.Filter != nil:
-		if len(command.Filter.Query) > 4096 {
-			return nil, pagedview.ErrRange
-		}
-		view.mu.Lock()
-		previous := view.changeTreeFilter(command.Filter.Query)
-		view.mu.Unlock()
-		return previous, nil
+		return view.navigation.tree.Reveal(r.Context(), treeAddress(command.Reveal.Address))
 	case command.SelectChat != nil:
 		return s.selectTreeChat(r.Context(), view, command.SelectChat.ChatID)
 	case command.Review != nil:
 		if err := validateTreeReview(command.Review.Scope); err != nil {
-			return nil, err
+			return err
 		}
 		view.mu.Lock()
-		previous := view.changeTreeReview(command.Review.Scope)
+		view.changeTreeReview(command.Review.Scope)
 		view.mu.Unlock()
-		return previous, nil
+		return nil
 	default:
-		return nil, rejectedSourceIntent("Unknown tree command.")
+		return rejectedSourceIntent("Unknown tree command.")
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -572,12 +573,15 @@ func (c *Controller) castLoop(ctx context.Context, st *stream, page *rod.Page, h
 
 	ticker := time.NewTicker(st.minInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("browser/preview.Controller.castLoop", st.minInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			<-waitDone
 			return
 		case <-ticker.C:
+			tick.Wake()
 			c.flushPending(ctx, st, h)
 		}
 	}

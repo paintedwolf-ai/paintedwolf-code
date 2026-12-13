@@ -64,7 +64,7 @@ func (f *fixture) worker(t *testing.T, name, agent string) string {
 		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', ?, ?, ?, ?, 'coord', NULL)`, child, testdbseed.DefaultProjectID, agent, now(), now(), now())
 	testutil.FailErr(t, "insert child", err)
 	w, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-" + name}, workerrecords.WorkerSpec{
-		Name: name, AgentType: agent, ScopeMode: "write", Brief: "brief of " + name, ChildSessionID: child,
+		Name: name, AgentType: agent, ScopeMode: "write", Charter: api.WorkerTaskCharter{Goal: "brief of " + name}, ChildSessionID: child,
 	})
 	testutil.FailErr(t, "create worker", err)
 	return w.WorkerID
@@ -268,7 +268,7 @@ func TestRosterScaleRecencyWorkspaceStatesLabelsAndRoundPathScanBound(t *testing
 		VALUES ('child-reader', ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 'coord', 'repo-researcher', ?, ?, ?, 'coord', NULL)`, testdbseed.DefaultProjectID, now(), now(), now())
 	testutil.FailErr(t, "insert reader child", err)
 	readerW, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-reader"}, workerrecords.WorkerSpec{
-		Name: "reader", AgentType: "repo-researcher", ScopeMode: "read", Brief: "read repo", ChildSessionID: "child-reader",
+		Name: "reader", AgentType: "repo-researcher", ScopeMode: "read", Charter: api.WorkerTaskCharter{Goal: "read repo"}, ChildSessionID: "child-reader",
 	})
 	testutil.FailErr(t, "create reader", err)
 	f.admit(t, readerW.WorkerID, "job-reader-1", api.WorkerStatusRunning)

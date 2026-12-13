@@ -175,7 +175,7 @@ type suiteMemberInput struct {
 
 // resolveSuiteMembers builds the suite member graph and desired roots.
 func resolveSuiteMembers(ctx context.Context, in suiteMemberInput) (map[string]packageCandidate, []DesiredPack, []string, error) {
-	inventory, err := inventoryPackIDSet()
+	inventory, err := inventoryPackIDSet(ctx)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -220,7 +220,7 @@ func resolveSuiteMembers(ctx context.Context, in suiteMemberInput) (map[string]p
 }
 
 // RemoveMetaPack removes suite metadata without changing member selection.
-func RemoveMetaPack(metaID string) error {
+func RemoveMetaPack(ctx context.Context, metaID string) error {
 	metaID = strings.TrimSpace(metaID)
 	if metaID == "" {
 		return fmt.Errorf("remove-meta: meta-pack id required")
@@ -235,13 +235,11 @@ func RemoveMetaPack(metaID string) error {
 	if err != nil {
 		return err
 	}
-	unlock := lockExtensionPath(metaDir)
-	defer unlock()
-	releaseFile, err := lockExtensionPathAcrossProcesses(metaDir)
+	release, err := lockExtensionPath(ctx, metaDir)
 	if err != nil {
 		return err
 	}
-	defer releaseFile()
+	defer release()
 	if _, err := os.Stat(metaDir); os.IsNotExist(err) {
 		return nil
 	} else if err != nil {

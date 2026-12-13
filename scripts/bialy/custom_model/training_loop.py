@@ -59,7 +59,7 @@ def run_loop(model, optimizer, training, validation, loss, args, manifest, start
                    "elapsed_seconds":time.monotonic()-started,"median_update_seconds":per_step,
                    "estimated_training_seconds_remaining":remaining*per_step if per_step is not None else None,
                    "observed_update_range_seconds":[min(durations),max(durations)] if durations else None,
-                   "estimate_excludes":"model loading, reference scoring, validation, checkpoint I/O, export, and collection",
+                   "estimate_excludes":"model loading, validation, checkpoint I/O, export, and collection",
                    "peak_process_rss_bytes":rss if sys.platform == "darwin" else rss*1024,
                    "peak_cuda_bytes":torch.cuda.max_memory_allocated() if args.device.startswith("cuda") else None,
                    "rejected_checkpoints":rejected,"history":cursor["history"]}

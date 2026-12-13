@@ -202,7 +202,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 	sess := &api.Session{ID: "session", ProjectID: projectID}
 	for _, path := range []string{t.TempDir(), t.TempDir(), ""} {
 		sess.WorkspacePath = path
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID, EntityRevision: 1}
 		if key.Project != projectID {
 			t.Fatalf("workspace %q changed project identity to %q, want %q", path, key.Project, projectID)
 		}
@@ -212,7 +212,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 
 func TestSessionEventRequiresPersistedProjectIdentity(t *testing.T) {
 	for _, sess := range []*api.Session{nil, {ID: "session", WorkspacePath: t.TempDir()}, {ID: "session"}} {
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session"}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session", EntityRevision: 1}
 		if key.Project != "" {
 			t.Fatalf("session without persisted project produced identity %q", key.Project)
 		}
@@ -252,6 +252,20 @@ func TestOARContentSegmentsPreserveDeveloperRoleAndAuthority(t *testing.T) {
 	}})
 	if len(segments) != 1 || segments[0].Role != "developer" || segments[0].Authority != "developer" {
 		t.Fatalf("developer segment = %+v", segments)
+	}
+}
+
+// Only the declared trusted tier reads as trusted; anything else is unknown
+// unless it is declared untrusted.
+func TestOARContentTrustTierTrustsOnlyDeclaredTrust(t *testing.T) {
+	for _, tier := range []api.ContentTrustTier{api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown, "", "verified"} {
+		want := "unknown"
+		if tier == api.ContentTrustTierTrusted || tier == api.ContentTrustTierUntrusted {
+			want = string(tier)
+		}
+		if got := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tier, "").TrustTier; got != want {
+			t.Errorf("tier %q: %q, want %q", tier, got, want)
+		}
 	}
 }
 

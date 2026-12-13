@@ -51,7 +51,7 @@ rows:
       Pinned per platform in `lycaon/config/gitengine/pin.yaml`. Dugite trails upstream Git, so
       a newer Git is usable only once a dugite release ships it; Linux needs a matching
       paintedwolf-git release. Follow the
-      [bump procedure](../dependencies.md#bump-procedure), including the parity suite. The fetch fails
+      [git toolchain bump](#git-toolchain-bump), including the parity suite. The fetch fails
       closed on a hash mismatch, prunes to a 40 MB Unix and 140 MB Windows budget, and the macOS
       bundle signs every Mach-O with Developer ID and hardened runtime.
 
@@ -91,7 +91,7 @@ rows:
     friction_reason: |
       Built statically by `paintedwolf-ai/paintedwolf-tesseract` and pinned in
       `lycaon/config/runtime/ocrengine/pin.yaml`. Follow the
-      [OCR engine bump procedure](../dependencies.md#bundled-ocr-engine), then run the
+      [OCR engine bump](#ocr-engine-bump), then run the
       engine-required Linux digest.
 
   - id: document-core

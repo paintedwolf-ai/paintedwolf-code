@@ -12,6 +12,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 SECRET = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
+CREDENTIAL = re.compile(r"\bsecrets\.[A-Za-z_]|\bgithub\.token\b")
 PINNED = re.compile(r"[^@\s]+@[0-9a-f]{40}")
 
 
@@ -50,12 +51,18 @@ def commands(script):
     return found
 
 
+# Interpreters a command names to run a script or module, by their exact program names.
+PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
+SHELLS = {"bash", "sh"}
+
+
 def invocation(argv):
     """The program a command runs and its arguments: interpreters and `./task` are looked through."""
     program, rest = argv[0], argv[1:]
-    if program.startswith("python") and rest[:1] == ["-m"]:
+    python = PYTHON.fullmatch(program) is not None
+    if python and rest[:1] == ["-m"]:
         return (rest[1], rest[2:]) if len(rest) > 1 else (program, rest)
-    if program.startswith(("python", "bash", "sh")) or program in {"./task", "task"}:
+    if python or program in SHELLS or program in {"./task", "task"}:
         rest = [token for token in rest if token != "--"]
         return (rest[0], rest[1:]) if rest else (program, rest)
     return program, rest
@@ -212,6 +219,23 @@ def action(name):
 
 def actions():
     return sorted(path.parent.name for path in (ROOT / ".github/actions").glob("*/action.yml"))
+
+
+def credential_variables():
+    """Every secret name, and every environment variable a workflow or action fills from a secret or the job token."""
+    blocks, names = [], set()
+    for spec in workflows():
+        blocks.append(spec.raw.get("env") or {})
+        for job in spec.jobs.values():
+            names |= job.secrets()
+            blocks.append(job.raw.get("env") or {})
+            blocks.extend(step.raw.get("env") or {} for step in job.steps)
+    for name in actions():
+        for step in action(name):
+            names |= step.secrets()
+            blocks.append(step.raw.get("env") or {})
+    return names | {key for block in blocks for key, value in block.items()
+                    if any(CREDENTIAL.search(text) for text in strings(value))}
 
 
 @cache

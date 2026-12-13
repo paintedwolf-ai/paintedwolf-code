@@ -2,6 +2,7 @@ package sourcecontracts
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,11 +16,13 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,6 +43,7 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	queue := worker.NewSQLServices(database, 1).Queue
 	srv := contractfixture.NewTestServer(t, contractfixture.WithWorkers(queue), func(d *hostapi.Dependencies) {
 		d.Core.Database = database
+		d.Core.Store = store.NewSQL(database)
 		d.Core.Projects = project.NewSQLRegistry(database)
 	})
 	primary, branchRoot := t.TempDir(), workertest.NewBranch(t, database)
@@ -60,10 +64,22 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	testutil.FailErr(t, "record worker roots", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), workspace.JobMeta{
 		Roots: roots, SnapshotComplete: true,
 	}))
-	workerID := contractfixture.EnqueueBranchJob(t, queue, database, p.ID, branchRoot)
+	sess := contractfixture.CreateSessionForProject(t, srv, p.ID)
+	workerID, err := queue.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+		Prompt:          "fixture",
+		Brief:           "fixture",
+		ProjectID:       p.ID,
+		ParentSessionID: sess.ID,
+		WorkspacePath:   primary,
+		WorkspaceRoot:   branchRoot,
+		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	workertest.BindBranch(t, database, workerID, branchRoot)
+	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", workerID)
 	read := func(root string) *httptest.ResponseRecorder {
 		t.Helper()
-		q := url.Values{"path": {"same.go"}, "root_id": {root}, "worker_id": {workerID}, "include_deleted": {"true"}}
+		q := url.Values{"path": {"same.go"}, "root_id": {root}, "session_id": {sess.ID}, "workspace_key": {workspaceKey}}
 		rec := httptest.NewRecorder()
 		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))
 		return rec
@@ -74,7 +90,7 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	}
 	var result wire.ProjectSourceReadResponse
 	testutil.FailErr(t, "decode worker contents", json.Unmarshal(rec.Body.Bytes(), &result))
-	if result.Content != "worker\n" || result.WorkspaceKind != wire.SourceWorkspaceKindWorker {
+	if result.Content != "worker\n" || result.WorkspaceKind != wire.SourceWorkspaceKindWorker || result.Writable {
 		t.Fatalf("worker source = %+v", result)
 	}
 	if rec := read("detached-root"); rec.Code != http.StatusNotFound {

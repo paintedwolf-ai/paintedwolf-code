@@ -40,6 +40,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.BrowserUnavailable.String():                   "unavailable",
 	policycode.CaptureActionsBounds.String():                 "resource_limit",
 	policycode.CaptureActionFailed.String():                  "action_failed",
+	policycode.CaptureDownloadDirDenied.String():             "download_dir_denied",
 	policycode.CaptureModeInvalid.String():                   "mode_invalid",
 	policycode.CaptureNavigationDenied.String():              "policy_denied",
 	policycode.CaptureOutputOversized.String():               "resource_limit",

@@ -57,7 +57,7 @@ func executeSecretWorkflow(op, dir string) (string, error) {
 		if err := seedLegacySecretFiles(dir); err != nil {
 			return "", fmt.Errorf("seedLegacySecretFiles: %w", err)
 		}
-		id, err := hostidentity.LoadOrCreate(dir)
+		id, err := hostidentity.LoadOrCreate(context.Background(), dir)
 		if err != nil {
 			return "", fmt.Errorf("hostidentity.LoadOrCreate: %w", err)
 		}
@@ -95,7 +95,7 @@ func executeSecretWorkflow(op, dir string) (string, error) {
 			return "", fmt.Errorf("mcp.UpdateProvider: %w", err)
 		}
 
-		if _, err := internalapi.WriteAPIToken("daemon-bearer-token-from-protected-launch"); err != nil {
+		if _, err := internalapi.WriteAPIToken(context.Background(), "daemon-bearer-token-from-protected-launch"); err != nil {
 			return "", fmt.Errorf("WriteAPIToken: %w", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, internalapi.LegacyTokenFileName)); !errors.Is(err, os.ErrNotExist) {
@@ -108,7 +108,7 @@ func executeSecretWorkflow(op, dir string) (string, error) {
 		return id.HostID + "|" + id.EncodedPublicKey(), nil
 
 	case "verify_reopen_and_token_print":
-		id, err := hostidentity.LoadOrCreate(dir)
+		id, err := hostidentity.LoadOrCreate(context.Background(), dir)
 		if err != nil {
 			return "", fmt.Errorf("reopen hostidentity.LoadOrCreate: %w", err)
 		}

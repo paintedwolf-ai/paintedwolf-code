@@ -79,7 +79,7 @@ func TestSQLSessionEventStatesPromptPendingFromItsTransaction(t *testing.T) {
 	database := testdbfixture.Open(t, "store.core.db.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := NewSQL(database)
-	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 	pending := &recordingPromptPending{}
 	st.SetPromptPending(pending)
 

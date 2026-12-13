@@ -69,7 +69,7 @@ func TestWEATB07_A02_ManualClockChatGrantRebaseAndExpiryPrune(t *testing.T) {
 	}
 	opt := ApprovalOption{
 		ID:        "day",
-		Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &dayGrant, TTLSeconds: DayRungTTLSeconds}},
+		Authority: []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &dayGrant, TTLSeconds: DayRungTTLSeconds}},
 	}
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	if err != nil {

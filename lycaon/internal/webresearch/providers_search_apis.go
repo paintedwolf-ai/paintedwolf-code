@@ -3,8 +3,8 @@ package webresearch
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,7 +25,7 @@ func kagiRESTSpec() RESTSpec {
 			if count > 20 {
 				count = 20
 			}
-			return surveyjson.Marshal(map[string]any{
+			return literaljson.Marshal(map[string]any{
 				"query":    query,
 				"workflow": "search",
 				"format":   "json",

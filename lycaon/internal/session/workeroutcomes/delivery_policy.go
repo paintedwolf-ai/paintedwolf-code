@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -100,7 +101,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Envelope.Proof = workercompletion.WorkerCompletionProof{}
 		out.Envelope.Report = workercompletion.WorkerCompletionReport{}
 		out.Envelope.DecisionRequest = nil
-	} else if res.Decision.Effect == oar.EffectWarn || res.Decision.Effect == oar.EffectNudge {
+	} else if res.Decision.Effect == oarcore.EffectWarn || res.Decision.Effect == oarcore.EffectNudge {
 		out.Envelope.Summary = strings.TrimSpace(env.Summary + "\n" + text)
 		out.Envelope.Digest = strings.TrimSpace(env.Digest + "\n" + text)
 	}
@@ -131,16 +132,16 @@ func (m *DeliveryPolicy) registerWorkerSessionFacts(ctx context.Context, gc *oar
 		})
 		return sessionErr
 	}
-	for _, name := range []string{"session_posture", "principal", "principal_roles"} {
-		if name == "principal" && gc.Session.Principal != "" {
+	for _, name := range []string{"paintedwolf.session_posture", "paintedwolf.principal", "paintedwolf.principal_roles"} {
+		if name == "paintedwolf.principal" && gc.Session.Principal != "" {
 			continue
 		}
-		if name == "principal_roles" && len(gc.Session.PrincipalRoles) != 0 {
+		if name == "paintedwolf.principal_roles" && len(gc.Session.PrincipalRoles) != 0 {
 			continue
 		}
 		gc.RegisterProvider(name, bindSession)
 	}
-	gc.RegisterProvider("profile", func(gc *oar.GuardContext) error {
+	gc.RegisterProvider("paintedwolf.tool_profile", func(gc *oar.GuardContext) error {
 		if err := bindSession(gc); err != nil {
 			return err
 		}

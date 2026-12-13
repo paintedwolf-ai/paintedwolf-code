@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/browser/preview"
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -153,18 +154,19 @@ type ScansDependencies struct {
 }
 
 type WorkflowDependencies struct {
-	Branches          *worker.BranchService
-	Workflows         *workflow.RunManager
-	WorkflowCatalog   workflowcatalog.Resolver
-	WorkflowRuns      *runstate.Repository
-	WorkflowComposer  *workflowcomposition.Composer
-	WorkflowPersister *workflowcomposition.Persister
-	Blueprints        *blueprint.Manager
-	Orchestrator      orchestration.Orchestrator
-	Workers           worker.WorkerQueue
-	WorkerCancel      *worker.CancelService
-	Board             *board.SnapshotBuilder
-	RepoSetCache      *git.RepoSetCache
+	Branches           *worker.BranchService
+	BranchIncarnations *branchgen.Registry
+	Workflows          *workflow.RunManager
+	WorkflowCatalog    workflowcatalog.Resolver
+	WorkflowRuns       *runstate.Repository
+	WorkflowComposer   *workflowcomposition.Composer
+	WorkflowPersister  *workflowcomposition.Persister
+	Blueprints         *blueprint.Manager
+	Orchestrator       orchestration.Orchestrator
+	Workers            worker.WorkerQueue
+	WorkerCancel       *worker.CancelService
+	Board              *board.SnapshotBuilder
+	RepoSetCache       *git.RepoSetCache
 }
 
 type SourceDependencies struct {

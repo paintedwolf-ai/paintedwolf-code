@@ -1,4 +1,5 @@
 import { readSourceText } from "../test/stylesheet-source.ts";
+import { parse, type AtRule, type Rule } from "postcss";
 
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -37,6 +38,30 @@ describe("scalable layout chrome", () => {
     expect(workers).toMatch(/@utility den-worker-transcript \{[^}]*\}/);
     expect(workers.match(/@utility den-worker-transcript \{([^}]+)\}/)?.[1])
       .not.toMatch(/(?:^|[;\s])gap:/);
+  });
+
+  it("lets the worker drawer's Activity rows take the reader's font and text size as chat rows do", () => {
+    // The boxes that hold Activity rows, and the chat row classes drawn inside them.
+    const holders = new Set(["den-worker-transcript", "den-worker-transcript-pane", "den-worker-transcript-section",
+      "den-worker-transcript-section-body", "den-worker-transcript-activity"]);
+    const rowClasses = /\.(?:bubble|assistant-turn|user-turn|den-activity[\w-]*|markdown-body|den-seam)\b/;
+    const typeProperty = /^(?:font|font-family|font-size|line-height)$/;
+    const offending: string[] = [];
+    parse(read("tailwind.css")).walk((node) => {
+      let scope: string | undefined;
+      if (node.type === "atrule" && (node as AtRule).name === "utility") {
+        if (holders.has((node as AtRule).params.trim())) scope = `@utility ${(node as AtRule).params}`;
+      } else if (node.type === "rule") {
+        const selector = (node as Rule).selector;
+        const reachesActivity = /\.den-worker-transcript(?:-activity|-pane|-section-body)?(?![\w-])/.test(selector);
+        if (reachesActivity && rowClasses.test(selector)) scope = selector;
+      }
+      if (!scope) return;
+      (node as AtRule | Rule).each((child) => {
+        if (child.type === "decl" && typeProperty.test(child.prop)) offending.push(`${scope} { ${child.prop} }`);
+      });
+    });
+    expect(offending).toEqual([]);
   });
 
   it("spaces stray elements outside the rung set", () => {
@@ -125,15 +150,11 @@ describe("scalable layout chrome", () => {
     );
   });
 
-  it("aligns disclosure marks and sizes worker cards", () => {
+  it("aligns disclosure marks", () => {
     const tools = read("tool-utilities.css");
-    const workers = read("worker-utilities.css");
 
     expect(tools).toMatch(
       /\.den-tool-part\[data-accordion-row\] \.den-row-mark\s*\{\s*margin-left:\s*auto/,
-    );
-    expect(workers).toMatch(
-      /\.den-worker-part--tool-card\s+\.den-tool-part:not\(\[data-expanded="true"\]\):not\(\[data-accordion-row\]\)\s*\{[\s\S]*?width:\s*auto/,
     );
   });
 
@@ -191,9 +212,7 @@ describe("scalable layout chrome", () => {
   });
 
   it("choice marks share a rem floor; text inputs keep a 24px floor", () => {
-    const toolDomain = read("tool-domain.css");
     const tw = read("tailwind.css");
-    expect(toolDomain).toMatch(/\.den-task-card-status[\s\S]*?min-height:\s*max\(24px/);
     const radioWidth = tw.match(/@utility den-radio\s*\{[\s\S]*?width:\s*([^;]+)/)?.[1];
     const checkboxWidth = tw.match(/@utility den-checkbox\s*\{[\s\S]*?width:\s*([^;]+)/)?.[1];
     expect(radioWidth).toBe(checkboxWidth);

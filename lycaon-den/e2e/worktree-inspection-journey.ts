@@ -5,6 +5,7 @@ import {
   expect,
   type APIRequestContext,
   type BrowserContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -13,12 +14,16 @@ import {
   apiAttachProjectRoot,
   apiCreateProjectWithRoot,
   apiJson,
+  apiSeedSessionTranscript,
   e2eTempDir,
   e2eUniqueLabel,
   gotoShell,
   openBottomTab,
+  openNewChatSession,
+  openSessionRow,
   seedAppState,
   settledChatSessionId,
+  transcriptMessages,
 } from "./helpers.ts";
 
 type GitWorktreeView = {
@@ -79,12 +84,44 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-async function setBranchMenuOpen(page: Page, open: boolean) {
-  const trigger = page.getByTestId("git-branch");
+/** Other chats keep hidden Git panels mounted, and another stage includes the tab label in its title bar. */
+async function shownGitPanel(page: Page, label: string): Promise<Locator> {
+  const tab = page.locator('[data-testid="tab-git"], [data-testid="stage-tab-git"]').filter({ visible: true }).first();
+  await expect(tab).toBeVisible({ timeout: 20_000 });
+  if ((await tab.getAttribute("aria-expanded")) !== "true") await tab.click();
+  await expect(tab).toHaveAttribute("aria-expanded", "true");
+  const panel = page.locator(`[id="${await tab.getAttribute("aria-controls")}"]`);
+  const scope = panel.getByTestId("git-scope");
+  await expect(scope).toBeVisible({ timeout: 20_000 });
+  if (!((await scope.textContent()) ?? "").includes(label)) {
+    await scope.click();
+    await page.getByTestId("git-scope-item").filter({ hasText: label }).first().click();
+  }
+  await expect(scope).toContainText(label);
+  return panel;
+}
+
+async function setBranchMenuOpen(root: Page | Locator, open: boolean) {
+  const trigger = root.getByTestId("git-branch");
   await expect(trigger).toBeVisible({ timeout: 20_000 });
   if (((await trigger.getAttribute("aria-expanded")) === "true") !== open) {
     await trigger.click();
   }
+}
+
+/** PR evidence: the current screen in light and dark, at the journey's width and, unless a menu is open, at 390 px. */
+async function captureScreens(page: Page, testInfo: TestInfo, name: string, options: { keepViewport?: boolean } = {}) {
+  const viewport = page.viewportSize();
+  const widths = options.keepViewport || !viewport ? [undefined] : [undefined, 390];
+  for (const width of widths) {
+    if (width && viewport) await page.setViewportSize({ width, height: viewport.height });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: testInfo.outputPath(`${name}-${width ?? viewport?.width ?? "default"}-${colorScheme}.png`) });
+    }
+    if (width && viewport) await page.setViewportSize(viewport);
+  }
+  await page.emulateMedia({ colorScheme: null });
 }
 
 export async function runWorktreeInspectionQualificationJourney(args: {
@@ -209,7 +246,7 @@ export async function runWorktreeInspectionQualificationJourney(args: {
 
     // Bind a managed chat worktree while inspecting feat/worker-one and verify removal blockers.
     await setBranchMenuOpen(page, true);
-    await page.getByTestId("git-worktree-unpin").click();
+    await page.getByTestId("git-worktree-show-default").click();
     await expect(page.getByTestId("git-branch")).toContainText("main");
 
     await setBranchMenuOpen(page, true);
@@ -256,6 +293,89 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     expect(existsSync(managedPath)).toBe(false);
     expect(existsSync(workerOneDir)).toBe(true);
     expect(existsSync(staleGitdirFile)).toBe(true);
+
+    // A pick belongs to one chat: chat B shows its own worktree and chat A keeps its pick.
+    await setBranchMenuOpen(page, true);
+    await page.getByTestId("git-worktree-option").filter({ hasText: "feat/worker-one" }).first().click();
+    await expect(page.getByTestId("git-branch")).toContainText("feat/worker-one");
+    await setBranchMenuOpen(page, false);
+    await apiSeedSessionTranscript(request, sessionId, transcriptMessages([
+      { id: crypto.randomUUID(), role: "user", content: "Inspect worktrees", seq: 1, ord: 1 },
+    ]));
+    await expect(page.getByTestId("new-chat-btn")).toBeEnabled({ timeout: 30_000 });
+    const chatB = await openNewChatSession(page);
+    expect(chatB).not.toBe(sessionId);
+    let panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("main");
+    await setBranchMenuOpen(panel, true);
+    await page.getByTestId("git-worktree-bind-open").click();
+    await page.getByTestId("git-worktree-branch").fill("session/e2e-chat-b");
+    await page.getByTestId("git-worktree-create").click();
+    await expect(page.getByTestId("git-checkout-create-modal")).toHaveCount(0, { timeout: 30_000 });
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 30_000 });
+
+    await openSessionRow(page, sessionId);
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("feat/worker-one", { timeout: 20_000 });
+    await openSessionRow(page, chatB);
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 20_000 });
+
+    // Files: chat B's root carries its chat worktree, and chat A's root shows and changes its pick.
+    await page.getByTestId("project-files-entry").click();
+    await expect(page.getByTestId("files-tree")).toBeVisible({ timeout: 20_000 });
+    const alphaRoot = page.locator('[data-testid="files-tree-dir"][data-isroot="true"]').filter({ hasText: "repo-alpha" }).first();
+    const alphaTag = alphaRoot.getByTestId("files-root-worktree-tag");
+    await expect(alphaTag).toHaveText("session/e2e-chat-b", { timeout: 30_000 });
+    await expect(alphaTag).not.toHaveAttribute("data-picked", "true");
+    await captureScreens(page, testInfo, "root-tag-chat-worktree");
+
+    // Files stays open beside the chat, so the switch is the session row itself.
+    await page.locator(`[data-testid="focused-session-list"] [data-session-id="${sessionId}"]`).click();
+    await expect(alphaTag).toHaveText("feat/worker-one", { timeout: 30_000 });
+    await expect(alphaTag).toHaveAttribute("data-picked", "true");
+
+    const openRootMenu = async () => {
+      await alphaRoot.locator(".den-files-tree__label--dir").click({ button: "right" });
+      await expect(page.getByTestId("files-ctx-show-worktree")).toBeVisible({ timeout: 10_000 });
+    };
+    const chooseRootWorktree = async (branch: string) => {
+      await openRootMenu();
+      await page.getByTestId("files-ctx-show-worktree").click();
+      await page.getByTestId("files-ctx-worktree-option").filter({ hasText: branch }).click();
+    };
+    await openRootMenu();
+    await page.getByTestId("files-ctx-show-worktree").click();
+    await expect(page.getByTestId("files-ctx-worktree-option").filter({ hasText: "feat/worker-two" })).toBeVisible();
+    await captureScreens(page, testInfo, "root-menu-show-worktree", { keepViewport: true });
+    await page.getByTestId("files-ctx-worktree-option").filter({ hasText: "feat/worker-two" }).click();
+    await expect(alphaTag).toHaveText("feat/worker-two", { timeout: 30_000 });
+    await expect(alphaTag).toHaveAttribute("data-picked", "true");
+    await captureScreens(page, testInfo, "root-tag-picked");
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("feat/worker-two", { timeout: 20_000 });
+    await setBranchMenuOpen(panel, true);
+    await captureScreens(page, testInfo, "git-panel-worktrees", { keepViewport: true });
+    await setBranchMenuOpen(panel, false);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+
+    // Show project folder returns chat A's root to its default.
+    await openRootMenu();
+    await page.getByTestId("files-ctx-show-default-worktree").click();
+    await expect(alphaTag).toHaveCount(0, { timeout: 30_000 });
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("main", { timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
+
+    // A picked worktree whose folder is removed drops back to the default, and the tree still loads.
+    await chooseRootWorktree("feat/worker-two");
+    await expect(alphaTag).toHaveText("feat/worker-two", { timeout: 30_000 });
+    rmSync(workerTwoDir, { recursive: true, force: true });
+    await expect(alphaTag).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.locator('[data-testid="files-tree-dir"][data-path="src"]').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("files-tree").getByRole("alert")).toHaveCount(0);
 
     await page.screenshot({ path: testInfo.outputPath("worktree-qualification-win1.png") });
     await secondWindow.screenshot({ path: testInfo.outputPath("worktree-qualification-win2.png") });

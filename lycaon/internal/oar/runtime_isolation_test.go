@@ -6,12 +6,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestConcurrentEvaluationsKeepRulesSessionAndSnapshotTogether(t *testing.T) {
-	readA := &Rule{ID: "READ", Namespace: "publisher.a", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectBlock, Enforcement: "enforce", When: `paintedwolf.workers_idle && fire_count == 1`}
-	readB := &Rule{ID: "READ", Namespace: "publisher.b", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectBlock, Enforcement: "enforce", When: `paintedwolf.workers_idle && fire_count == 1`}
+	readA := &Rule{ID: "READ", Namespace: "publisher.a", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `paintedwolf.workers_idle && fire_count == 1`}
+	readB := &Rule{ID: "READ", Namespace: "publisher.b", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `paintedwolf.workers_idle && fire_count == 1`}
 	rulesA := NewRuleSet([]*Rule{readA})
 	rulesB := NewRuleSet([]*Rule{readB})
 	loader, err := NewLoader("")
@@ -70,7 +71,7 @@ func TestConcurrentEvaluationsKeepRulesSessionAndSnapshotTogether(t *testing.T) 
 
 func TestCopyProviderFailureUsesRuleOnError(t *testing.T) {
 	rule := &Rule{
-		ID: "COPY", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn,
+		ID: "COPY", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn,
 		Enforcement: "enforce", OnError: "fail_open", Copy: Copy{Title: "Role {{ paintedwolf.session_role }}"},
 	}
 	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{rule}), nil, nil)
@@ -95,8 +96,8 @@ func (d fixedDetector) Inspect(*GuardContext) ([]Finding, error) {
 }
 
 func TestDetectorFactsAreRuleLocal(t *testing.T) {
-	first := &Rule{ID: "A_FIRST", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://high"}, When: "jailbreak_score > 0.5"}
-	second := &Rule{ID: "B_SECOND", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://none"}, When: "jailbreak_score > 0.5"}
+	first := &Rule{ID: "A_FIRST", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: oarcore.EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://high"}, When: "jailbreak_score > 0.5"}
+	second := &Rule{ID: "B_SECOND", Kind: KindDetector, Anchor: AnchorContentOutput, Effect: oarcore.EffectWarn, Enforcement: "enforce", Detector: &DetectorRef{Ref: "detector://none"}, When: "jailbreak_score > 0.5"}
 	registry := NewDetectorRegistry()
 	registry.Register(fixedDetector{name: "high", findings: []Finding{{Fact: "jailbreak_score", Score: 0.9}}})
 	registry.Register(fixedDetector{name: "none"})

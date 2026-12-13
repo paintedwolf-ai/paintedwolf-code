@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -40,7 +41,10 @@ func TestSetTitleOverwritesAndPublishes(t *testing.T) {
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 	hub := events.NewMemoryHub()
-	mgr.SetEventPublisher(&events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}})
+	publisher := &events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}}
+	mgr.SetEventPublisher(publisher)
+	outbox := eventoutbox.New(sessionFixture.DB(), hub)
+	sessionFixture.SetEventOutbox(outbox, publisher)
 
 	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
@@ -51,6 +55,7 @@ func TestSetTitleOverwritesAndPublishes(t *testing.T) {
 
 	updated, err := mgr.Chats.Naming.SetTitle(ctx, sess.ID, "  Ship readiness checklist  ")
 	testutil.FailErr(t, "set title", err)
+	testutil.FailErr(t, "deliver session events", outbox.Wait(ctx))
 	if updated.Title != "Ship readiness checklist" {
 		t.Fatalf("title = %q", updated.Title)
 	}

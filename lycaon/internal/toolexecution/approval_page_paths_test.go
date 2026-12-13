@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -11,10 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/toolschema"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 )
 
@@ -115,27 +114,22 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 	}
 }
 
-// Approval path review reads each bundled tool's declared path arguments, and
-// treats every string of a tool without a bundled schema as a file.
-func TestApprovalFilesFollowSchemaPathArguments(t *testing.T) {
-	schemas, err := toolschema.LoadBundled()
-	if err != nil {
-		t.Fatalf("LoadBundled: %v", err)
+func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
+	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
+	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}
+	if !reflect.DeepEqual(read, want) {
+		t.Fatalf("capture without download_dir targets = %+v, want %+v", read, want)
 	}
-	for name, entry := range schemas.Tools {
-		if toolPathEntry(name) == nil {
-			t.Errorf("%s: bundled schema not found for approval review", name)
-			continue
-		}
-		args := map[string]any{"undefined_argument": "undefined"}
-		got := toolschema.PathArgumentValues(&entry, args)
-		if !slices.Equal(got, []string{"undefined"}) {
-			t.Errorf("%s: undefined argument = %q", name, got)
-		}
+	url := nativePathTargetsFromArgs("capture_page", map[string]any{"url": "http://localhost:3000/"})
+	if url == nil || len(url) != 0 {
+		t.Fatalf("url capture targets = %#v, want declared and empty", url)
 	}
-	got := filesFromArgs("tool_without_a_bundled_schema", map[string]any{"query": "text", "nested": []any{"value"}})
-	slices.Sort(got)
-	if !slices.Equal(got, []string{"text", "value"}) {
-		t.Errorf("unknown tool files = %q", got)
+	write := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": " downloads "})
+	want = append(want, hitl.NativePathTarget{Path: "downloads", Write: true})
+	if !reflect.DeepEqual(write, want) {
+		t.Fatalf("capture with download_dir targets = %+v, want %+v", write, want)
+	}
+	if got := filesFromArgs("capture_page", map[string]any{"project_dir": "site", "download_dir": "downloads"}); !reflect.DeepEqual(got, []string{"site", "site/index.html", "downloads"}) {
+		t.Fatalf("capture files = %v", got)
 	}
 }

@@ -9,12 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -39,7 +41,7 @@ func (m *denySocketHITL) RequestCheckpoint(ctx context.Context, request hitl.Che
 }
 
 func (m *denySocketHITL) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
-	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+	return &hitl.CheckpointResponse{CheckpointID: checkpointID, Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman, Result: &hitl.DecisionResult{Approved: false}}, nil
 }
 
 func (m *denySocketHITL) socketCards() int {
@@ -114,7 +116,13 @@ func TestHTTPRequestUnixSocketDenialRecordsNoGrantAndRetryAsksAgain(t *testing.T
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+	profiles := fixtureToolProfiles(t)
+	for i := range profiles {
+		if profiles[i].ID == "implement" {
+			profiles[i].Tools["http_request"] = true
+		}
+	}
+	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
 	registry := tools.NewDefaultRegistry()
 	handlerRuns := 0
 	testutil.FailErr(t, "register http_request", registry.Register("http_request", func(context.Context, map[string]any, tools.ToolContext) (string, error) {

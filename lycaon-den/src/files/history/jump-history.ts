@@ -5,6 +5,7 @@ export type JumpEntry = {
   rootId: string;
   path: string;
   jobId?: string;
+  workspaceKey?: string;
   line: number;
 };
 

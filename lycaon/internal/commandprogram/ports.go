@@ -1,5 +1,3 @@
-// Package commandprogram defines execution coordination and its consumer ports.
-// Process supervision settles aggregates; invoked domains settle their effects.
 package commandprogram
 
 import (

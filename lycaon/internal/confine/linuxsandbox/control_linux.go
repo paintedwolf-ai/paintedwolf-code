@@ -34,7 +34,9 @@ func receiveControl(control *os.File, header, rights []byte) (n, oobn int, err e
 		return !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EWOULDBLOCK)
 	})
 	if readErr != nil {
-		if readErr.Error() == "use of closed file" {
+		// RawConn reports closure with an internal poll error; os.File methods
+		// translate that same state to os.ErrClosed.
+		if _, statErr := control.Stat(); errors.Is(statErr, os.ErrClosed) {
 			return 0, 0, os.ErrClosed
 		}
 		return 0, 0, readErr

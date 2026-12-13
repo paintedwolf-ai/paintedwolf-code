@@ -14,7 +14,7 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from verification_batch import child_options
+from verification_batch import child_options, inherited_custody
 
 
 def signal_group(pgid: int, sig: int) -> bool:
@@ -73,6 +73,8 @@ fi'''
 
 
 def main() -> int:
+    # Read before this process opens files of its own.
+    custody = inherited_custody(os.environ)
     if len(sys.argv) < 2:
         print("usage: supervise.py SCRIPT [ARGS...]", file=sys.stderr)
         return 2
@@ -107,7 +109,7 @@ def main() -> int:
     cleanup_status = 0
     try:
         child = subprocess.Popen(["bash", sys.argv[1], "--supervised", *sys.argv[2:]],
-                                 env=env, **child_options())
+                                 env=env, **child_options(custody))
         deadline = time.monotonic() + timeout if timeout else math.inf
         while True:
             if interrupted:

@@ -37,7 +37,7 @@ function heightKey(presentation: string): string {
 }
 /** Content revisions of the rows the transcript projects from these messages. */
 function revisionsOf(messages: readonly Message[]): Record<string, string> {
-  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, { layout: "chat" }), { layout: "chat", messages });
+  const items = finalizeTranscriptItems(messagesToTranscriptItems(messages, {}), { messages });
   return Object.fromEntries(items.map((item) => [item.key, transcriptRowContentRevision(item)]));
 }
 function seedTranscriptRowHeightsForTests(
@@ -951,8 +951,7 @@ describe("SessionTranscript virtual window", () => {
       ).toBe(true);
       await Promise.resolve();
 
-      expect(view.container.querySelector('[data-testid="worker-group-card"].den-enter-fade')).toBeTruthy();
-      expect(view.container.querySelector('[data-testid="task-card"].den-enter-fade')).toBeTruthy();
+      expect(view.container.querySelector('[data-testid="activity-group-card"].den-enter-fade')).toBeTruthy();
     } finally {
       view.unmount();
       clearTranscriptEntryMemory(sid);

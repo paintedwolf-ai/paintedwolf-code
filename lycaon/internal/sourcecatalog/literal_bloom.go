@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 var errLiteralReadIncomplete = errors.New("content observation was incomplete")
@@ -88,7 +89,7 @@ func foldRequirement(req litprefilter.Requirement) foldedRequirement {
 			if !utf8.Valid(lit.Bytes) {
 				folded = append(folded, nil)
 			} else {
-				folded = append(folded, litprefilter.AppendCanonicalFold(nil, lit.Bytes))
+				folded = append(folded, gconfig.AppendFoldedKeyword(nil, lit.Bytes))
 			}
 		}
 		out = append(out, folded)
@@ -112,7 +113,7 @@ func (b literalBloom) admitsRequirement(req litprefilter.Requirement) bool {
 	for _, clause := range req.Clauses {
 		matched := false
 		for _, lit := range clause {
-			if !utf8.Valid(lit.Bytes) || b.mayContain(litprefilter.AppendCanonicalFold(buf[:0], lit.Bytes)) {
+			if !utf8.Valid(lit.Bytes) || b.mayContain(gconfig.AppendFoldedKeyword(buf[:0], lit.Bytes)) {
 				matched = true
 				break
 			}

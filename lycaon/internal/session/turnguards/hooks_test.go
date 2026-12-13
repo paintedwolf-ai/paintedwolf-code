@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
@@ -63,7 +64,7 @@ func (stubSurface) PromptTurnSurfaceID(string) string { return "implement_routin
 type stubFeedback struct{}
 
 func (stubFeedback) RenderResult(_ context.Context, _ string, res *oar.PipelineResult) (*guidance.Refusal, bool, error) {
-	if res == nil || res.Decision == nil || res.Decision.Effect != oar.EffectBlock {
+	if res == nil || res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		return nil, false, nil
 	}
 	return guidance.NewRefusal(res.Decision.Code, res.Decision.Code.String()), true, nil

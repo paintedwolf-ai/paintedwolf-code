@@ -33,7 +33,7 @@ type Report struct {
 // Empty reports that the window shows nothing worth telling.
 func (r Report) Empty() bool {
 	v := r.View
-	return v.Editor == nil && v.Diff == nil && v.Folder == nil && v.Search == nil && len(v.Findings) == 0
+	return v.Editor == nil && v.Preview == nil && v.Diff == nil && v.Folder == nil && v.Search == nil && len(v.Findings) == 0
 }
 
 type Service struct {

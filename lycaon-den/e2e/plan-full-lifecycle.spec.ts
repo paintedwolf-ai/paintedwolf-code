@@ -48,33 +48,44 @@ webE2e.describe("plan full lifecycle", () => {
     await activateProject(page, project.id);
     const sessionId = await openNewChatSession(page);
 
-    let run = await apiStartWorkflowRun(request, sessionId, {
-      workflow_id: "plan",
-      request: "Plan a ready endpoint for the fixture project.",
-      parameters: { research_depth: "none" },
-    });
-    expect(run.workflow_id).toBe("plan");
-    // Research depth none starts directly in plan writing.
-    const planRunId = run.id;
-    expect(run.current_phase).toBe("expand");
-    expect(run.blueprint_path).toBeTruthy();
-    let blueprintPath = run.blueprint_path!;
+    // The host starts a coordinator turn for expand. Ground it in the bound plan
+    // before the fixture's editor write advances to human approval.
+    await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
+    let planRunId: string;
+    try {
+      const run = await apiStartWorkflowRun(request, sessionId, {
+        workflow_id: "plan",
+        request: "Plan a ready endpoint for the fixture project.",
+        parameters: { research_depth: "none" },
+      });
+      expect(run.workflow_id).toBe("plan");
+      // Research depth none starts directly in plan writing.
+      expect(run.current_phase).toBe("expand");
+      expect(run.blueprint_path).toBeTruthy();
+      const blueprintPath = run.blueprint_path!;
+      const writer = manualHarnessTools(request, sessionId);
+      const read = await writer.invoke("command", { command: `cat ${shellWord(blueprintPath)}` });
+      await writer.completed(read);
 
-    await apiUpdatePlanContent(
-      request,
-      project.id,
-      blueprintPath,
-      PLAN_STUB_VALID_CONTENT,
-    );
+      await apiUpdatePlanContent(
+        request,
+        project.id,
+        blueprintPath,
+        PLAN_STUB_VALID_CONTENT,
+      );
+      planRunId = run.id;
+    } finally {
+      await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "The plan is ready for review." });
+    }
     // The bound-file write advances expand to approval asynchronously.
     await expect
       .poll(async () => (await apiGetWorkflowRun(request, planRunId)).current_phase, {
         timeout: 30_000,
       })
       .toBe("approve");
-    run = await apiGetWorkflowRun(request, planRunId);
+    let run = await apiGetWorkflowRun(request, planRunId);
     expect(run.blueprint_path).toBeTruthy();
-    blueprintPath = run.blueprint_path!;
+    const blueprintPath = run.blueprint_path!;
     expect(run.ui?.choice_transitions?.some((t) => t.id === "critique")).toBeTruthy();
 
     // Approval controls remain reachable at maximum text scale.

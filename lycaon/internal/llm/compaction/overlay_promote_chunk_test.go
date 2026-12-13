@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,20 +10,26 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Protection follows the raised spill code and the payload's structure; text
+// in the output that names the code decides nothing.
 func TestIsOverlayPromoteConflictProtected(t *testing.T) {
-	payload := `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["L1-2"]}]}`
-	if !IsOverlayPromoteConflictProtected(payload) {
-		t.Fatal("expected protected preview payload")
+	payloads := []struct {
+		body       string
+		structural bool
+	}{
+		{body: `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["L1-2"]}]}`, structural: true},
+		{body: `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["literal } brace"]}]}`, structural: true},
+		{body: `{"job_id":"job-1","clean_paths":["a.go"]}`},
+		{body: `{"job_id":"job-1","clean_paths":["OVERLAY_PROMOTE_SPILL"]}`},
+		{body: "not json OVERLAY_PROMOTE_SPILL"},
 	}
-	if IsOverlayPromoteConflictProtected(`{"job_id":"job-1","clean_paths":["a.go"]}`) {
-		t.Fatal("clean-only preview should not be protected")
-	}
-}
-
-func TestIsOverlayPromoteConflictProtected_handlesQuotedBraces(t *testing.T) {
-	payload := `{"job_id":"job-1","conflict_digest":[{"path":"a.go","summary":["literal } brace"]}]}`
-	if !IsOverlayPromoteConflictProtected(payload) {
-		t.Fatal("quoted brace must not terminate the merge payload")
+	for _, payload := range payloads {
+		for _, codes := range [][]string{nil, {"OTHER"}, {OverlayPromoteSpillCode}} {
+			want := payload.structural || slices.Contains(codes, OverlayPromoteSpillCode)
+			if got := IsOverlayPromoteConflictProtected(payload.body, codes); got != want {
+				t.Errorf("payload %s, codes %v: protected %v, want %v", payload.body, codes, got, want)
+			}
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ type Props = {
   rootId: string;
   rootLabel: string;
   path: string;
+  workerLabel?: string;
   testId?: string;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
   /** Replaces the default file segment. */
@@ -69,6 +70,21 @@ export function FilesPathCrumbs(props: Props) {
       aria-label="File path"
       data-testid={props.testId}
     >
+      <Show when={props.workerLabel?.trim()}>
+        {(label) => (
+          <>
+            <span
+              class="den-files-editor__crumb-seg den-files-editor__crumb-worker"
+              data-testid="files-editor-crumb-worker"
+            >
+              {label()}
+            </span>
+            <Show when={props.rootLabel || segments().length > 0}>
+              <span class="den-files-editor__crumb-sep" aria-hidden="true">/</span>
+            </Show>
+          </>
+        )}
+      </Show>
       <Show when={props.rootLabel}>
         <button
           type="button"

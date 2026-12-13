@@ -101,7 +101,7 @@ func (s *Service) Put(ctx context.Context, req PutRequest) (PutResult, error) {
 		return PutResult{}, err
 	}
 	// Idempotency is per operation, never per value.
-	if existing, ok, err := s.existingByOperation(ctx, req); err != nil {
+	if existing, ok, err := operationRow(ctx, s.repository.queries, req); err != nil {
 		return PutResult{}, err
 	} else if ok {
 		same, err := s.repository.sameOperationInput(ctx, existing, req)
@@ -132,7 +132,7 @@ func (s *Service) Put(ctx context.Context, req PutRequest) (PutResult, error) {
 		if createErr == nil {
 			break
 		}
-		if isVariableUniqueConstraintError(createErr) {
+		if errors.Is(createErr, errVariableHeld) {
 			if req.Variable != "" {
 				return PutResult{}, &VariableInvalidError{
 					Variable: req.Variable,
@@ -142,12 +142,9 @@ func (s *Service) Put(ctx context.Context, req PutRequest) (PutResult, error) {
 			}
 			continue
 		}
-		if req.OperationID != "" && isOperationIDUniqueConstraintError(createErr) {
-			existing, lookupErr := s.repository.queries.GetManagedSecretByOperation(ctx, db.GetManagedSecretByOperationParams{
-				ProjectID:   req.ProjectID,
-				OperationID: req.OperationID,
-			})
-			if lookupErr == nil {
+		if errors.Is(createErr, errOperationHeld) {
+			existing, ok, lookupErr := operationRow(ctx, s.repository.queries, req)
+			if lookupErr == nil && ok {
 				meta, metaErr := s.repository.metadataRow(ctx, existing)
 				return PutResult{Metadata: meta}, metaErr
 			}
@@ -201,8 +198,11 @@ func (s *repository) createWithFirstVersion(ctx context.Context, id string, req 
 		params.AgentUseEndsAt = nullable(now.Add(req.AgentUseTTL).Format(time.RFC3339Nano))
 	}
 	err := s.inTx(ctx, func(q *db.Queries) error {
+		if err := claimUniqueKeys(ctx, q, req); err != nil {
+			return err
+		}
 		if err := q.CreateManagedSecret(ctx, params); err != nil {
-			return fmt.Errorf("record managed secret: %w", err)
+			return fmt.Errorf("record managed secret: %w", db.UniqueConflict(err))
 		}
 		if err := q.CreateManagedSecretVersion(ctx, db.CreateManagedSecretVersionParams{
 			ID: valueID, SecretID: id, Version: 1, CreatedAt: stamp,
@@ -221,16 +221,17 @@ func (s *repository) createWithFirstVersion(ctx context.Context, id string, req 
 	return nil
 }
 
-// existingByOperation resolves session and project idempotency keys.
-func (s *Service) existingByOperation(ctx context.Context, req PutRequest) (db.ManagedSecrets, bool, error) {
+// operationRow resolves session and project idempotency keys, the same keys
+// as the operation unique indexes.
+func operationRow(ctx context.Context, q *db.Queries, req PutRequest) (db.ManagedSecrets, bool, error) {
 	var row db.ManagedSecrets
 	var err error
 	if req.SessionID == "" {
-		row, err = s.repository.queries.GetSessionlessManagedSecretByOperation(ctx, db.GetSessionlessManagedSecretByOperationParams{
+		row, err = q.GetSessionlessManagedSecretByOperation(ctx, db.GetSessionlessManagedSecretByOperationParams{
 			ProjectID: req.ProjectID, OperationID: req.OperationID,
 		})
 	} else {
-		row, err = s.repository.queries.GetManagedSecretByOperation(ctx, db.GetManagedSecretByOperationParams{
+		row, err = q.GetManagedSecretByOperation(ctx, db.GetManagedSecretByOperationParams{
 			ProjectID: req.ProjectID, CreatedBySessionID: nullable(req.SessionID), OperationID: req.OperationID,
 		})
 	}

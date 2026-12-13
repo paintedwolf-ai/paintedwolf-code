@@ -52,10 +52,10 @@ func (r Ranking) Select(at, margin float64) (SkillRank, bool) {
 func RankSkills(ctx context.Context, d decide.Decider, deadline time.Duration, task string, roster []skills.Skill) Ranking {
 	task = strings.TrimSpace(task)
 	if d == nil || !d.Available() {
-		return Ranking{Skipped: "engine unavailable", Failure: RankingUnavailable}
+		return Ranking{Skipped: string(decide.AbstainEngineUnavailable), Failure: RankingUnavailable}
 	}
 	if task == "" || len(roster) == 0 {
-		return Ranking{Skipped: "nothing to rank"}
+		return Ranking{Skipped: string(decide.AbstainNothingToRank)}
 	}
 	candidates := make([]string, len(roster))
 	for i, sk := range roster {
@@ -137,7 +137,7 @@ func LookupSkills(ctx context.Context, d decide.Decider, spec LookupSpec, need s
 	need = strings.TrimSpace(need)
 	out := LookupOutcome{Need: need}
 	if need == "" || len(roster) == 0 {
-		out.Abstained, out.Reason = true, "nothing to rank"
+		out.Abstained, out.Reason = true, string(decide.AbstainNothingToRank)
 		return out
 	}
 	if name := ExactSkill(need, roster); name != "" {

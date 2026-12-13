@@ -10,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -107,7 +107,7 @@ func TestACOP01WriteLegAbsoluteDirectoryOutsideTheLeg(t *testing.T) {
 		configure := f.Configure
 		f.Configure = func(toolCtx *tools.ToolContext) {
 			configure(toolCtx)
-			toolCtx.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: dir}}
+			toolCtx.Files.ApprovedFileAccess = []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead}}
 		}
 		outcome := runGitProgram(t, f, "git -C '"+dir+"' status")
 		if outcome.Refusal != nil || outcome.Status != 128 || !f.warned() {

@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext, svc *recall.Service) (string, error) {
@@ -65,7 +65,7 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	for _, hit := range result.Hits {
 		tctx.RecordSourceContext(hit.SourceContext)
 	}
-	raw, err := surveyjson.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	if err != nil {
 		return "", fmt.Errorf("encode recall result: %w", err)
 	}

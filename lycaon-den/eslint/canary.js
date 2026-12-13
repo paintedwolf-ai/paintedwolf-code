@@ -47,7 +47,7 @@ const cases = [
     ...entry,
     label: "tailwindcss/no-contradicting-classname",
     rule: "tailwindcss/no-contradicting-classname",
-    file: "src/components/TaskCard.tsx",
+    file: "src/components/tool/ToolPartCard.tsx",
   })),
 ];
 

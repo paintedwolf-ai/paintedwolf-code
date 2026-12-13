@@ -161,4 +161,8 @@ font-weight: 600;
   }
 }
 
+@utility den-transcript-fallback {
+  color: var(--den-text-muted);
+}
+
 

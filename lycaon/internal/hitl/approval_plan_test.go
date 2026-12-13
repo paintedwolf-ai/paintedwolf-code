@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -173,7 +174,7 @@ func TestApprovalPlanRejectsProjectGrantWithoutProjectID(t *testing.T) {
 		ID: "day", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeProject,
 		Title: hitl.TitleAllowFor1Day, Coverage: "pwd", ExpiresWhen: hitl.ExpiresIn1DayOrRevoked,
 		ReaskWhen: "action changes", Rung: hitl.ApprovalRungDay, DecisionAction: hitl.ApprovalOptionApprove,
-		Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
+		Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &grant}},
 	}}, hitl.FaceContext{})
 	if err == nil {
 		t.Fatal("project grant without project_id unexpectedly validated")
@@ -359,5 +360,67 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	}
 	if _, ok := plan.Option("send_unchanged"); !ok {
 		t.Fatal("send_unchanged missing")
+	}
+}
+
+func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "test"}},
+		Scope:      hitl.ActionScope{SessionID: "s1", ProjectID: "p1"},
+	}
+	presentation, reasons := approvalPlanPresentation()
+	validSocket := hitl.ApprovalGrant{
+		ID: "g-sock", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategorySocketPath, Pattern: "/run/a.sock",
+			Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{ApprovedPath: "/run/a.sock", ResolvedPath: "/run/a.sock"}}},
+		},
+	}
+	validPort := hitl.ApprovalGrant{
+		ID: "g-port", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8080 (listen)",
+			LocalPort: &hitl.LocalPort{Port: 8080, Listen: true},
+		},
+	}
+	readPath := hitl.ApprovalGrant{
+		ID: "g-read", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "s1",
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath, Pattern: "/tmp/a",
+			Path: &pathgrant.Path{Path: "/tmp/a", Access: pathgrant.AccessRead, Tree: true},
+		},
+	}
+	cases := []struct {
+		name    string
+		subject hitl.ApprovalSubject
+		deltas  []hitl.ApprovalAuthorityDelta
+	}{
+		{
+			name:    "port grant smuggled onto socket_set",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectSocketSet, Title: "Socket", Targets: []hitl.ApprovalTarget{{Kind: "socket", Label: "/run/a.sock"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}, {Kind: hitl.AuthorityGrant, Grant: &validPort}},
+		},
+		{
+			name:    "socket grant on action subject",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Action", Targets: []hitl.ApprovalTarget{{Kind: "action", Label: "cmd"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}},
+		},
+		{
+			name:    "read path grant on path_access without subjects",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: "Write", Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: "/tmp/a"}}},
+			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &readPath}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opt := hitl.ApprovalOption{
+				ID: "chat", Kind: hitl.ApprovalOptionLease, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
+				Title: hitl.TitleAllowForThisChat, Coverage: "c", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "r",
+				DecisionAction: hitl.ApprovalOptionApprove, Authority: tc.deltas,
+			}
+			if _, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, tc.subject, presentation, reasons, []hitl.ApprovalOption{opt}, hitl.FaceContext{}); err == nil {
+				t.Fatalf("%s: expected validation error for mismatched grant subject", tc.name)
+			}
+		})
 	}
 }

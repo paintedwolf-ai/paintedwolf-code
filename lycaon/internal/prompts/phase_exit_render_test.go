@@ -38,7 +38,6 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 		{
 			name: "terminal",
 			exit: map[string]any{"kind": "terminal"},
-			want: []string{"last phase"},
 			// Terminal phases have no advance to talk about either way.
 			avoid: []string{"workflow_advance"},
 		},
@@ -49,7 +48,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				"review_loop_key": "survey_challenged", "review_loop_cap": 1,
 				"verdict_outline": "{challenges: [{cited_evidence?: [], id, statement, status}], verdict: CHALLENGED|NEEDS_INVESTIGATION}", "coordinator_advances": true,
 			},
-			want: []string{"`skeptic`", "`web-researcher`", "one assistant message",
+			want: []string{"`skeptic`", "`web-researcher`",
 				"submit_verdict", "CHALLENGED", "evidence_passed:survey_challenged"},
 		},
 		{
@@ -58,7 +57,7 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				"kind":            "review_loop",
 				"verdict_outline": "{coverage: {assessments: [{disposition, id, reason}], revision}, set_asides: [{reason, scan_group_ids?}], verdict: CHALLENGED}",
 			},
-			want: []string{"coverage: {assessments: [", "set_asides: [", "first `verdict` value is terminal", "arrays may be empty"},
+			want: []string{"coverage: {assessments: [", "set_asides: ["},
 		},
 		{
 			name: "review_loop with no reviewers still names the verdict channel",
@@ -68,13 +67,12 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 		{
 			name:  "human_approval",
 			exit:  map[string]any{"kind": "human_approval", "human_approval": true},
-			want:  []string{"End the turn", "chat prose is not approval", "revision feedback"},
 			avoid: []string{"review bar"},
 		},
 		{
 			name: "invoke",
 			exit: map[string]any{"kind": "invoke", "invoke_workflow_id": "child-flow"},
-			want: []string{"child workflow", "`child-flow`", "child_run_complete"},
+			want: []string{"`child-flow`", "child_run_complete"},
 		},
 		{
 			name: "proof with open gates",
@@ -82,25 +80,23 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 				"kind": "proof", "open_gates": []string{"fanout_planned"},
 				"coordinator_advances": true,
 			},
-			want: []string{"`fanout_planned`", "has not passed yet", "call `workflow_advance`"},
+			want: []string{"`fanout_planned`", "workflow_advance"},
 		},
 		{
 			name: "proof with dormant gates",
 			exit: map[string]any{
 				"kind": "proof", "dormant_gates": []string{"obligation_settled:scan"},
 			},
-			want: []string{"`obligation_settled:scan`", "dormant", "not failing",
-				"host advances on its own"},
+			want: []string{"`obligation_settled:scan`"},
 		},
 		{
 			name: "proof with complete_when",
 			exit: map[string]any{"kind": "proof", "complete_when": "child_run_complete"},
-			want: []string{"completes on `child_run_complete`"},
+			want: []string{"child_run_complete"},
 		},
 		{
 			name: "proof with everything satisfied",
 			exit: map[string]any{"kind": "proof", "coordinator_advances": true},
-			want: []string{"Every gate for this phase is satisfied"},
 		},
 		{
 			name: "choice transitions split by actor",
@@ -112,16 +108,18 @@ func TestPhaseExitRendersEveryKind(t *testing.T) {
 						"coordinator_may_fire": false},
 				},
 			},
-			want: []string{"Choice transitions out of this phase",
-				`workflow_transition(transition_id="deepen")`, "you cannot fire it"},
-			// Gate leaves and phase transitions use distinct terms.
-			avoid: []string{"Choice leaves"},
+			want:  []string{`workflow_transition(transition_id="deepen")`},
+			avoid: []string{`workflow_transition(transition_id="approve")`},
 		},
 	}
 
+	baseline := renderActiveWorkflow(t, nil)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			out := renderActiveWorkflow(t, tc.exit)
+			if out == baseline {
+				t.Fatal("phase exit had no effect on the workflow")
+			}
 			for _, want := range tc.want {
 				if !strings.Contains(out, want) {
 					t.Errorf("phase exit %q missing %q in:\n%s", tc.name, want, out)

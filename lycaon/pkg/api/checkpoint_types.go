@@ -41,39 +41,19 @@ const (
 	ApprovalSubjectKindDirectIP        ApprovalSubjectKind = "direct_ip"
 	ApprovalSubjectKindProcessControl  ApprovalSubjectKind = "process_control"
 	ApprovalSubjectKindHostExecution   ApprovalSubjectKind = "host_execution"
-	ApprovalSubjectKindLocalListen     ApprovalSubjectKind = "local_listen"
-	ApprovalSubjectKindLoopbackConnect ApprovalSubjectKind = "loopback_connect"
+	ApprovalSubjectKindLocalPort       ApprovalSubjectKind = "local_port"
 	ApprovalSubjectKindDestinationSet  ApprovalSubjectKind = "destination_set"
-	ApprovalSubjectKindWriteRootSet    ApprovalSubjectKind = "write_root_set"
-	ApprovalSubjectKindReadPathSet     ApprovalSubjectKind = "read_path_set"
+	ApprovalSubjectKindPathAccess      ApprovalSubjectKind = "path_access"
 	ApprovalSubjectKindSecret          ApprovalSubjectKind = "secret"
 	ApprovalSubjectKindPackageSet      ApprovalSubjectKind = "package_set"
 	ApprovalSubjectKindCredentialStore ApprovalSubjectKind = "credential_store"
 )
 
-// ApprovalTargetKind is what one reviewed target of an approval subject is.
-type ApprovalTargetKind string
+type ApprovalPathAccess string
 
 const (
-	ApprovalTargetKindAction            ApprovalTargetKind = "action"
-	ApprovalTargetKindPackage           ApprovalTargetKind = "package"
-	ApprovalTargetKindSocket            ApprovalTargetKind = "socket"
-	ApprovalTargetKindDestination       ApprovalTargetKind = "destination"
-	ApprovalTargetKindDirectIP          ApprovalTargetKind = "direct_ip"
-	ApprovalTargetKindSecret            ApprovalTargetKind = "secret"
-	ApprovalTargetKindProcessInventory  ApprovalTargetKind = "process_inventory"
-	ApprovalTargetKindProcess           ApprovalTargetKind = "process"
-	ApprovalTargetKindProcessControl    ApprovalTargetKind = "process_control"
-	ApprovalTargetKindCredentialStore   ApprovalTargetKind = "credential_store"
-	ApprovalTargetKindHostExecution     ApprovalTargetKind = "host_execution"
-	ApprovalTargetKindLocalListen       ApprovalTargetKind = "local_listen"
-	ApprovalTargetKindLoopbackConnect   ApprovalTargetKind = "loopback_connect"
-	ApprovalTargetKindReadPath          ApprovalTargetKind = "read_path"
-	ApprovalTargetKindWriteRoot         ApprovalTargetKind = "write_root"
-	ApprovalTargetKindCredentialFile    ApprovalTargetKind = "credential_file"
-	ApprovalTargetKindKeyMaterial       ApprovalTargetKind = "key_material"
-	ApprovalTargetKindControlPlaneRead  ApprovalTargetKind = "control_plane_read"
-	ApprovalTargetKindControlPlaneWrite ApprovalTargetKind = "control_plane_write"
+	ApprovalPathAccessRead  ApprovalPathAccess = "read"
+	ApprovalPathAccessWrite ApprovalPathAccess = "write"
 )
 
 type ApprovalSecretOriginKind string
@@ -151,6 +131,9 @@ type ResolveCheckpointRequest struct {
 	Action ApprovalDecisionAction `json:"action,omitempty"`
 	// OptionID selects one exact host-authored option from tool_approval.plan.
 	OptionID string `json:"option_id,omitempty"`
+	// PathRungs selects one rung per entry in tool_approval.plan.path_subjects
+	// (0 for the requested path itself, 1 for its parent folder, up to "/").
+	PathRungs []int `json:"path_rungs,omitempty"`
 	// Presence is the desktop shell's proof for an option that releases
 	// values a person holds.
 	Presence *PresenceProof `json:"presence,omitempty"`

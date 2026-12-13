@@ -8,6 +8,7 @@ import { flushWorkerTranscriptCoalesce } from "../../chat/worker/worker-transcri
 import { latestWorkerForChildSession } from "../../chat/worker/worker-transcript.ts";
 import {
   findSessionWorker,
+  workerJobRef,
   type OpenWorkerOptions,
   type WorkerDrawerFocus,
 } from "../../chat/worker/workers-model.ts";
@@ -34,7 +35,7 @@ function drawerFocusFromOptions(opts?: OpenWorkerOptions): WorkerDrawerFocus {
     return {
       section: "history",
       messageSeq: opts.messageSeq,
-      roundOrdinal: opts.roundOrdinal,
+      roundJobId: opts.roundJobId,
     };
   }
   return null;
@@ -86,7 +87,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
     setWorkerDrawerFocus(drawerFocusFromOptions(opts));
     const list = sessionWorkers(appStore, chat.sessionId);
     if (workerId) {
-      const resolved = findSessionWorker(list, workerId, appStore.state.workers);
+      const resolved = findSessionWorker(list, workerJobRef(workerId), appStore.state.workers);
       setSelectedWorkerId(resolved?.id ?? workerId);
       return;
     }
@@ -184,7 +185,7 @@ export function createShellSessionDrawer({ appStore, recents, activeChat,
       openWorkers(target.workerId);
       const worker = findSessionWorker(
         sessionWorkers(appStore, target.sessionId),
-        target.workerId,
+        workerJobRef(target.workerId),
         appStore.state.workers,
       );
       if (target.anchor && worker?.child_session_id) {

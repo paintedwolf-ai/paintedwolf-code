@@ -109,24 +109,9 @@ func (ev *sqlEvidence) SessionURLStanding(ctx context.Context, sessionID, rawURL
 
 // RecordContact adds an allowed dial to the chat's contacts.
 func (ev *sqlEvidence) RecordContact(ctx context.Context, sessionID, host string, contact evidence.Contact) error {
-	rec, ok := contactRecord(host, contact)
+	rec, ok := evidence.ContactRecord(contact, host)
 	if !ok || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
 	return upsertEvidenceRecordSQL(ctx, ev.core, sessionID, rec)
-}
-
-func contactRecord(host string, contact evidence.Contact) (evidence.Record, bool) {
-	switch contact {
-	case evidence.ContactNone:
-		// No contact: nothing was dialed, so there is no record.
-		return evidence.Record{}, false
-	case evidence.ContactRetrieval:
-		return evidence.RetrievedHostRecord(host)
-	case evidence.ContactAudited:
-		return evidence.AuditedHostRecord(host)
-	case evidence.ContactOwn:
-		return evidence.DialedHostRecord(host)
-	}
-	return evidence.DialedHostRecord(host)
 }

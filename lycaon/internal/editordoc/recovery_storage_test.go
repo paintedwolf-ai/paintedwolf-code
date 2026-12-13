@@ -40,7 +40,7 @@ func TestEditorRecoveryBackupLifecycle(t *testing.T) {
 	testutil.FailErr(t, "init migration", db.MigrateRecoveryStorage(ctx, database, "editor-v1", service.store.SealLegacyRecovery))
 	const text = "Ordinary editor recovery document, spring edition."
 	const capability = "Separate harmless settings fixture."
-	_, err := credentialstore.LoadOrInit(credentialstore.Slot{Path: credentialstore.DefaultVaultPath(dir), Namespace: credentialstore.NamespaceManagedSecrets, Context: "fixture"}, "fixture", func(string) error { return nil }, func() (string, error) { return capability, nil }, nil)
+	_, err := credentialstore.LoadOrInit(t.Context(), credentialstore.Slot{Path: credentialstore.DefaultVaultPath(dir), Namespace: credentialstore.NamespaceManagedSecrets, Context: "fixture"}, "fixture", func(string) error { return nil }, func() (string, error) { return capability, nil }, nil)
 	testutil.FailErr(t, "seed separate capability", err)
 	file := filepath.Join(root, "example.txt")
 	testutil.FailErr(t, "write working file", os.WriteFile(file, []byte(text), 0600))

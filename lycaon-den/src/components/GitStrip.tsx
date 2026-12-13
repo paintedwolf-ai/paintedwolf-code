@@ -22,7 +22,7 @@ import type {
   GitFileEntry,
   GitRepoEntry,
 } from "../api/types.ts";
-import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
+import { GitStatusLoadingError, type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { ResolveProjectRoot } from "../api/project-path.ts";
 import type { AppStore } from "../store/app-state-model.ts";
 import { GitCheckout, type GitCheckoutActions } from "./GitCheckout.tsx";
@@ -36,6 +36,7 @@ import {
 import { createModalFocusTrap } from "../platform/interaction/modal-focus-trap.ts";
 import {
   type LoadState,
+  causeOf,
   errorOf,
   isLoaded,
   valueOf,
@@ -108,7 +109,6 @@ export function GitStrip(props: Props) {
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [drafting, setDrafting] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
-  const [checkoutUnavailable, setCheckoutUnavailable] = createSignal(false);
   const [inspectedTarget, setInspectedTarget] = createSignal<{
     branchLabel: string;
     shortDir: string;
@@ -153,6 +153,10 @@ export function GitStrip(props: Props) {
   // A cached status remains usable during refresh.
   const statusKnown = () => isLoaded(props.status) || status() !== undefined;
   const statusError = () => errorOf(props.status);
+  const firstSnapshotLoading = () => {
+    const cause = causeOf(props.status);
+    return cause instanceof GitStatusLoadingError && cause.reason === "loading";
+  };
   const pendingStatusRefresh = createAdaptivePoller(async () => {
     await props.onRefreshRepos?.();
   }, 250, 2_000);
@@ -161,7 +165,7 @@ export function GitStrip(props: Props) {
     () => live() && !busy()
       && (repoSummaryPending(repos())
         || status()?.refreshing === true
-        || statusError()?.includes("Git status is still loading") === true),
+        || firstSnapshotLoading()),
     pendingStatusRefresh.setEnabled,
   );
   const available = () => status()?.available === true;
@@ -170,7 +174,7 @@ export function GitStrip(props: Props) {
   const upstream = () => (status()?.upstream ?? "").trim().length > 0;
   const ahead = () => status()?.ahead ?? 0;
   const behind = () => status()?.behind ?? 0;
-  const canMutateCheckout = () => !busy() && !checkoutUnavailable();
+  const canMutateCheckout = () => !busy();
   const canCommit = () => canMutateCheckout() && dirty() && message().trim().length > 0;
   const linkedCommitTarget = () => {
     const target = inspectedTarget();
@@ -336,11 +340,8 @@ export function GitStrip(props: Props) {
       onBindWorktree={props.onBindWorktree}
       onLandWorktree={props.onLandWorktree}
       onUnbindWorktree={props.onUnbindWorktree}
-      onListWorktrees={props.onListWorktrees}
-      onSelectWorktree={props.onSelectWorktree}
-      onClearWorktreePin={props.onClearWorktreePin}
+      onLoadWorktrees={props.onLoadWorktrees}
       onOpenInFiles={props.onOpenInFiles}
-      onInspectionUnavailableChange={setCheckoutUnavailable}
       onInspectedTargetChange={setInspectedTarget}
     >
       {children}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,9 +13,7 @@ import (
 // code; the zero code is an ordinary result.
 func TestCodeTextFormAcceptsOnlyDeclaredCodes(t *testing.T) {
 	raw, err := json.Marshal(struct{ Code policycode.Code }{policycode.ToolArgsInvalid})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.Marshal failed", err)
 	var back struct{ Code policycode.Code }
 	if err := json.Unmarshal(raw, &back); err != nil || back.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("round trip = %+v, %v", back, err)

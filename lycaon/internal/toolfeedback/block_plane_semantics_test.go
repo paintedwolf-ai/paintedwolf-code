@@ -6,13 +6,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 )
 
 func TestBlockPlaneCarriesSessionIdentityIntoOccurrence(t *testing.T) {
 	rule := &oar.Rule{
 		ID: "IDENTITY", Code: policycodetest.Declare(t, "IDENTITY"), Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke,
-		Effect: oar.EffectBlock, Enforcement: "enforce", When: `principal == "owner-person"`,
+		Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `principal == "owner-person"`,
 	}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
@@ -26,7 +27,7 @@ func TestBlockPlaneCarriesSessionIdentityIntoOccurrence(t *testing.T) {
 func TestBlockPlaneWarnDoesNotRejectTool(t *testing.T) {
 	rule := &oar.Rule{
 		ID: "ADVISORY", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke,
-		Effect: oar.EffectWarn, Enforcement: "enforce",
+		Effect: oarcore.EffectWarn, Enforcement: "enforce",
 	}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
@@ -37,7 +38,7 @@ func TestBlockPlaneWarnDoesNotRejectTool(t *testing.T) {
 }
 
 func TestBlockPlanePropagatesObservationFailureWithoutInventingPolicyDecision(t *testing.T) {
-	rule := &oar.Rule{ID: "BLOCK", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock, Enforcement: "enforce"}
+	rule := &oar.Rule{ID: "BLOCK", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce"}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	failure := errors.New("catalog observation unavailable")

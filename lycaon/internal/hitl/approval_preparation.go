@@ -80,11 +80,14 @@ func preparedApprovalKey(action *ProposedAction, plan *ApprovalPlan) identitykey
 	if err != nil {
 		return ""
 	}
-	reasons, err := json.Marshal(plan.Reasons)
+	details, err := json.Marshal(struct {
+		Reasons       []api.ApprovalGate
+		ApprovalRules []ApprovalRuleMatch
+	}{plan.Reasons, plan.Presentation.ApprovalRules})
 	if err != nil {
 		return ""
 	}
-	return key.With(session.String(), action.Invocation.ActionID, string(reasons)).Digest("")
+	return key.With(session.String(), action.Invocation.ActionID, string(details)).Digest("")
 }
 
 // CapabilityApprovalKey separates different held subsets of one invocation.

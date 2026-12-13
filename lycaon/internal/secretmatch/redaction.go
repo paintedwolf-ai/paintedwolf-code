@@ -67,6 +67,7 @@ func rewriteMatches(s string, hits []Match, references bool) (string, []Replacem
 		return s, nil
 	}
 	runes := []rune(s)
+	hits = orderedMatches(hits)
 	merged := mergeIntervals(runes, hits)
 	if references {
 		carved := make([]redactionInterval, 0, len(merged))
@@ -110,12 +111,8 @@ func rewriteMatches(s string, hits []Match, references bool) (string, []Replacem
 
 // mergeIntervals unions overlapping in-bounds matches under the preferred one.
 func mergeIntervals(runes []rune, hits []Match) []redactionInterval {
-	ordered := make([]Match, len(hits))
-	copy(ordered, hits)
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Start < ordered[j].Start })
-
-	merged := make([]redactionInterval, 0, len(ordered))
-	for _, span := range ordered {
+	merged := make([]redactionInterval, 0, len(hits))
+	for _, span := range hits {
 		if span.End <= span.Start || span.Start < 0 || span.End > len(runes) {
 			continue
 		}

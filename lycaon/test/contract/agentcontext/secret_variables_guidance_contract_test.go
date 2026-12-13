@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -80,7 +81,7 @@ func TestSecretUsageForTurnRespectsOfferedTools_Card05(t *testing.T) {
 
 func TestSecretGuidanceProfileMatrix_Card05(t *testing.T) {
 	t.Parallel()
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	contractcheck.FailErr(t, "load tool profiles", err)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)

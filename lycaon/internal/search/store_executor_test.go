@@ -485,8 +485,8 @@ func TestStoreExecutorFiltersAndProjectsWorkerName(t *testing.T) {
 	})
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers (
-		id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id, operation_id, created_at, updated_at
-	) VALUES ('w-1', ?, 'coord-w', 'surveyor', 'repo-researcher', 'read', 'survey', 'child-surveyor', 'op-w1', ?, ?)`,
+		id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id, operation_id, created_at, updated_at
+	) VALUES ('w-1', ?, 'coord-w', 'surveyor', 'repo-researcher', 'read', '{"goal":"survey"}', 'child-surveyor', 'op-w1', ?, ?)`,
 		testdbseed.DefaultProjectID, now, now)
 	testutil.FailErr(t, "insert worker", err)
 

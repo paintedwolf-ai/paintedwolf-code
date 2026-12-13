@@ -6,9 +6,6 @@
   background: var(--den-surface);
   overflow: hidden;
 }
-.den-worker-msg--file-edit .den-file-edit-diff {
-  border-color: color-mix(in srgb, var(--den-line) 85%, transparent);
-}
 .den-file-edit-diff-header {
   width: 100%;
   display: flex;

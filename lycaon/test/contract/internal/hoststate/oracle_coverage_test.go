@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -268,7 +269,7 @@ func TestCoverageTrackerFlagsDeadAndVacuousBranches(t *testing.T) {
 		Kind:   oar.KindPolicy,
 		Anchor: oar.AnchorToolPreInvoke,
 		When:   `tool == "command"`,
-		Effect: oar.EffectBlock,
+		Effect: oarcore.EffectBlock,
 		NextSteps: &oar.NextSteps{
 			Steps: []oar.NextStep{{
 				Tool:      "recall",

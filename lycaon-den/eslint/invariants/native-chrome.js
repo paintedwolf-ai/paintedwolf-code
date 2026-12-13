@@ -9,7 +9,7 @@ export default [
     message: "Render DenSelect; a native select paints platform chrome.",
     files: [TSX],
     syntax: ["JSXOpeningElement[name.name=/^(select|option|optgroup)$/]"],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Pick = () => <select><option>one</option></select>;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Pick = () => <select><option>one</option></select>;` },
   },
   {
     name: "checkbox-and-radio-are-primitives",
@@ -17,7 +17,7 @@ export default [
     files: [TSX],
     ignores: ["src/components/primitives/DenCheckbox.tsx", "src/components/primitives/DenRadio.tsx"],
     syntax: [typedInput("checkbox|radio")],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Tick = () => <input type="checkbox" />;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Tick = () => <input type="checkbox" />;` },
   },
   {
     name: "number-input-is-a-primitive",
@@ -25,14 +25,14 @@ export default [
     files: [TSX],
     ignores: ["src/components/primitives/DenNumberInput.tsx"],
     syntax: [typedInput("number")],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Count = () => <input type="number" />;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Count = () => <input type="number" />;` },
   },
   {
     name: "file-input-stays-hidden",
     message: "A file input is hidden and opened from a Den control.",
     files: [TSX],
     syntax: [`${typedInput("file")}:not(:has(JSXAttribute[name.name='hidden']))`],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Upload = () => <input type="file" />;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Upload = () => <input type="file" />;` },
   },
   {
     name: "disclosure-summaries-carry-a-themed-marker",
@@ -41,7 +41,7 @@ export default [
     syntax: [
       "JSXElement[openingElement.name.name='summary']:not(:has(Literal[value=/den-(disclosure-caret|tool-chicklet-caret|tool-row-mark)/]))",
     ],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Fold = () => <details><summary>More</summary></details>;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Fold = () => <details><summary>More</summary></details>;` },
   },
   {
     name: "popups-use-the-anchored-surface",
@@ -52,7 +52,7 @@ export default [
     syntax: [
       "Program:not(:has(JSXIdentifier[name='AnchoredSurface'])) JSXAttribute[name.name='role'][value.value=/^(menu|listbox)$/]",
     ],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Menu = () => <div role="menu" />;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Menu = () => <div role="menu" />;` },
   },
   {
     name: "glyphs-go-through-icon-slots",
@@ -69,6 +69,6 @@ export default [
       "src/components/onboarding/OnboardingGate.tsx",
     ],
     syntax: ["JSXOpeningElement[name.name='svg']"],
-    seed: { file: "src/components/TaskCard.tsx", code: `export const Mark = () => <svg viewBox="0 0 16 16" />;` },
+    seed: { file: "src/components/tool/ToolPartCard.tsx", code: `export const Mark = () => <svg viewBox="0 0 16 16" />;` },
   },
 ];

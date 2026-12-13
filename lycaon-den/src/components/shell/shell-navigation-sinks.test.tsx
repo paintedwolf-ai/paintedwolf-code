@@ -5,6 +5,10 @@ import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createShellStore } from "../../store/shell-store.ts";
+import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import { loadWorktreeInventory } from "../git/worktree-inventory.ts";
+import { worktreeEntry } from "../../test/worktree-catalog.ts";
+import { flush } from "solid-js";
 import type { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.ts";
 import type { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
 import type { setShellNoticeActionSinks } from "../../notices/notice-actions.ts";
@@ -61,6 +65,11 @@ describe("shell navigation sink lifetime", () => {
     expect(seams.attachment.projectRoots()).toEqual([{ id: "root" }]); expect(seams.attachment.blockReason()).toBeNull();
     seams.attachment.reveal(); expect(calls.setNav).toHaveBeenCalledWith("projects"); expect(calls.closeSearch).toHaveBeenCalledOnce();
     const lookup = () => ({ roots: [{ id: "root", path: "/repo", label: "repo", is_primary: true }] });
+    await loadWorktreeInventory({ listGitWorktrees: async () => ({
+      repo_id: "repo-1",
+      project_checkout_id: "wt-0",
+      worktrees: [worktreeEntry("wt-0", { is_project_checkout: true }), worktreeEntry("wt-1")],
+    }) }, "other-project", "", "repo-1");
     await openSourceLocation({
       projectId: "other-project",
       rootId: "root",
@@ -71,7 +80,8 @@ describe("shell navigation sink lifetime", () => {
       entryKind: "file",
       intent: "permanent",
     }, { lookup });
-    expect(appStore.state.gitWorktreeTargets["other-project\0repo-1"]).toBe("wt-1");
+    flush();
+    expect(resolveGitWorktreeTarget(appStore.state, "other-project", "repo-1")).toBe("wt-1");
     await openSourceLocation({
       projectId: "project",
       rootId: "root",

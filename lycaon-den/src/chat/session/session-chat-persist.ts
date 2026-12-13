@@ -108,6 +108,7 @@ export function parsePersistedSessionSnapshot(
     !Array.isArray(raw.turnClocks) ||
     !Array.isArray(raw.turnLoads) ||
     !Array.isArray(raw.workers) ||
+    !raw.workers.every((worker) => isRecord(worker) && typeof worker.label === "string" && worker.label.trim()) ||
     !Array.isArray(raw.workflowRuns) ||
     !Array.isArray(raw.workflowCatalog) ||
     !Array.isArray(raw.blueprints) ||

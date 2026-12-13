@@ -1,7 +1,6 @@
 package toolcontract
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -169,11 +168,6 @@ func IsClass(name string, class Class) bool {
 func ChangesFiles(name string) bool {
 	contract, ok := Lookup(strings.TrimSpace(strings.ToLower(name)))
 	return ok && contract.Supports(CapabilityFileChange)
-}
-
-// ContractNames returns every tool name with a compiled contract, sorted.
-func ContractNames() []string {
-	return slices.Sorted(maps.Keys(compiledContracts))
 }
 
 // InvocationClasses are the class facts published for one invoked tool. OAR

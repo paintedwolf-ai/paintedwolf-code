@@ -94,7 +94,7 @@ func (r *ProviderAdministration) updateOverlay(
 			if rollback == nil {
 				return nil
 			}
-			return rollback(lockedCtx)
+			return rollback(context.WithoutCancel(lockedCtx))
 		},
 		Committed: committed,
 	}); err != nil {
@@ -279,7 +279,7 @@ func (r *ProviderAdministration) persistNewOverlay(ctx context.Context, scope Ca
 			ovToSave = scrubOverlayCredentials(ov)
 		}
 		upsertProviderOverlayRow(cfg, ovToSave)
-		if err := tx.stage(*cfg, prevOv, hadPrevOv, func(_ StaticCredentialRecord, hadPrev bool) (StaticCredentialRecord, bool) {
+		if err := tx.stage(txCtx, *cfg, prevOv, hadPrevOv, func(_ StaticCredentialRecord, hadPrev bool) (StaticCredentialRecord, bool) {
 			return creds, creds.HasSecrets() || hadPrev
 		}); err != nil {
 			return err
@@ -294,7 +294,7 @@ func (r *ProviderAdministration) persistNewOverlay(ctx context.Context, scope Ca
 			}
 			return tx.onValidateReject(AdminErrID(reason, id))
 		}
-		if err := tx.commit(); err != nil {
+		if err := tx.commit(txCtx); err != nil {
 			return err
 		}
 		created = row
@@ -406,7 +406,7 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 			currentOv = scrubOverlayCredentials(currentOv)
 		}
 		upsertProviderOverlayRow(cfg, currentOv)
-		if err := tx.stage(*cfg, prevOv, hadPrevOv, func(prevCreds StaticCredentialRecord, hadPrev bool) (StaticCredentialRecord, bool) {
+		if err := tx.stage(txCtx, *cfg, prevOv, hadPrevOv, func(prevCreds StaticCredentialRecord, hadPrev bool) (StaticCredentialRecord, bool) {
 			baseCreds := prevCreds
 			if !hadPrev && hadInline {
 				baseCreds = inlineCreds
@@ -431,7 +431,7 @@ func (r *ProviderAdministration) UpdateProvider(ctx context.Context, scope CallS
 			}
 			return tx.onValidateReject(AdminErrID(reason, providerID))
 		}
-		if err := tx.commit(); err != nil {
+		if err := tx.commit(txCtx); err != nil {
 			return err
 		}
 		updated = row
@@ -567,14 +567,14 @@ func (r *ProviderAdministration) DeleteOverlay(ctx context.Context, providerID, 
 			return err
 		}
 		removeProviderOverlayRow(cfg, providerID)
-		if err := tx.stage(*cfg, prevOv, hadPrevOv, func(_ StaticCredentialRecord, _ bool) (StaticCredentialRecord, bool) {
+		if err := tx.stage(txCtx, *cfg, prevOv, hadPrevOv, func(_ StaticCredentialRecord, _ bool) (StaticCredentialRecord, bool) {
 			return StaticCredentialRecord{Migrated: true, Deleted: true}, true
 		}); err != nil {
 			return err
 		}
 		return tx.writeOrRemoveConfig(path, *cfg)
-	}, func(context.Context) error {
-		return tx.commit()
+	}, func(txCtx context.Context) error {
+		return tx.commit(txCtx)
 	}, tx.rollback, tx.isCommitted)
 	if err != nil {
 		return persistErr(err)

@@ -27,7 +27,7 @@ func TestDeclaredSharedTempRedirectIsReviewedBeforeWriting(t *testing.T) {
 			t.Setenv("TMPDIR", shared)
 			cards := runCommandWithApprovals(t, session, tc.answer)
 			plan := cards[0].ToolApproval.Plan
-			if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || !slices.Contains(plan.Reasons, wire.GateOutsideRootsWrite) {
+			if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || !slices.Contains(plan.Reasons, wire.GateOutsideRootsWrite) {
 				t.Fatalf("shared temp review = %+v", plan)
 			}
 			data, err := os.ReadFile(target)
@@ -59,7 +59,7 @@ func TestDeclaredSharedTempRedirectUsesTheRequestedNarrowGrant(t *testing.T) {
 	t.Setenv("TMPDIR", shared)
 	cards := runCommandWithApprovals(t, session, "recommended")
 	plan := cards[0].ToolApproval.Plan
-	if plan.Subject.Kind != wire.ApprovalSubjectKindWriteRootSet || len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != target {
+	if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != target {
 		t.Fatalf("exact target review = %+v", plan)
 	}
 	data, err := os.ReadFile(target)

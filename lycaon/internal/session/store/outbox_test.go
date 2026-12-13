@@ -25,7 +25,7 @@ func TestSQLMutationOutboxCommitsObserverEvents(t *testing.T) {
 	outbox.Start(t.Context())
 	defer outbox.Close()
 	store := NewSQL(database)
-	store.SetEventOutbox(outbox)
+	store.SetEventOutbox(outbox, &events.Publisher{})
 
 	sess, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

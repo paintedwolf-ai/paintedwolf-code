@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
-	"github.com/lycaon/lycaon/internal/sourcetree"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -110,16 +109,7 @@ func (view *sourceViewRead) searchTree(r *http.Request, query sourceViewSearchQu
 	if view.reviewing.reviewPreparing {
 		return nil, treeReviewPreparing()
 	}
-	var page sourcetree.SearchPage
-	var err error
-	if view.navigation.treeIntent.Filter != "" {
-		if view.filtering.filtered == nil {
-			return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source filter is being prepared."}
-		}
-		page, err = view.filtering.filtered.Find(r.Context(), cursor.Revision, query.query, cursor.Row, query.page.Limit, query.sensitive)
-	} else {
-		page, err = view.presentation.Find(r.Context(), cursor.Revision, query.query, cursor.Row, query.page.Limit, query.sensitive)
-	}
+	page, err := view.presentation.Find(r.Context(), cursor.Revision, query.query, cursor.Row, query.page.Limit, query.sensitive)
 	if err != nil {
 		return nil, err
 	}

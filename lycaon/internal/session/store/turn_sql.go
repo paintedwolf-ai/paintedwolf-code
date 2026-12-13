@@ -34,7 +34,7 @@ func beginTurnSQL(ctx context.Context, s *sqlCore, in TurnStart) (TurnExecution,
 	if in.SessionID == "" || in.ProjectID == "" || !validTurnOrigin(in.Origin) {
 		return TurnExecution{}, fmt.Errorf("turn session, project, and origin are required")
 	}
-	protected, err := s.protectJournal("turn", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
+	protected, err := s.protectJournal(ctx, "turn", in.ID, in.ProjectID, in.SessionID, in.InputJSON)
 	if err != nil {
 		return TurnExecution{}, err
 	}
@@ -147,7 +147,7 @@ func resumeTurnTx(
 	if err != nil {
 		return TurnExecution{}, err
 	}
-	turn, err := s.turnFromDB(turnRow)
+	turn, err := s.turnFromDB(ctx, turnRow)
 	if err != nil {
 		return TurnExecution{}, err
 	}

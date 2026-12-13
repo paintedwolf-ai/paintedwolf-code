@@ -21,6 +21,22 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
   setHiddenTabCount, setShowLeadingFade, setShowTrailingFade }: TabMeasurementDependencies) {
   let activeTabScrollFrame: number | undefined;
   let cancelTabGlide: (() => void) | undefined;
+  let expectedGlideScrollLeft: number | undefined;
+  let revealFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  const cancelPendingTabScroll = () => {
+    if (activeTabScrollFrame !== undefined) {
+      cancelAnimationFrame(activeTabScrollFrame);
+      activeTabScrollFrame = undefined;
+    }
+    if (cancelTabGlide) {
+      const cancel = cancelTabGlide;
+      cancelTabGlide = undefined;
+      cancel();
+    }
+    expectedGlideScrollLeft = undefined;
+    clearTimeout(revealFallbackTimer);
+    revealFallbackTimer = undefined;
+  };
   /** Defers tab-strip positioning until after the active-tab swap. */
   const scrollActiveTabIntoView = () => {
     if (activeTabScrollFrame !== undefined) {
@@ -41,24 +57,25 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
           : tabBox.right > box.right ? Math.min(tabBox.left - box.left, tabBox.right - box.right) : 0;
         if (delta === 0) break;
         cancelTabGlide?.();
-        cancelTabGlide = glideScrollLeft(scroller, scroller.scrollLeft + delta);
+        expectedGlideScrollLeft = scroller.scrollLeft;
+        const cancel = glideScrollLeft(scroller, scroller.scrollLeft + delta, (next) => {
+          scroller.scrollLeft = next;
+          expectedGlideScrollLeft = scroller.scrollLeft;
+        });
+        cancelTabGlide = () => {
+          cancel();
+          expectedGlideScrollLeft = undefined;
+        };
         break;
       }
     });
   };
-  let revealFallbackTimer: ReturnType<typeof setTimeout> | undefined;
   const syncScrollActiveTabIntoView = () => {
     clearTimeout(revealFallbackTimer);
     revealFallbackTimer = undefined;
     scrollActiveTabIntoView();
   };
-  onCleanup(() => {
-    if (activeTabScrollFrame !== undefined) {
-      cancelAnimationFrame(activeTabScrollFrame);
-    }
-    cancelTabGlide?.();
-    clearTimeout(revealFallbackTimer);
-  });
+  onCleanup(cancelPendingTabScroll);
 
   createEffect(() => ({ key: aimedKey(), deferReveal: editorRevealInTreePref() }), ({ key, deferReveal }) => {
     setRovingTabKey(key);
@@ -145,7 +162,18 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     tablist: tabsElement(),
   }), ({ scroller, tablist }) => {
     if (!scroller || !tablist) return;
-    scroller.addEventListener("scroll", scheduleRecount, { passive: true });
+    const onScrollerScroll = () => {
+      const hasPendingAutoScroll =
+        cancelTabGlide !== undefined || activeTabScrollFrame !== undefined || revealFallbackTimer !== undefined;
+      if (
+        hasPendingAutoScroll &&
+        (expectedGlideScrollLeft === undefined || Math.abs(scroller.scrollLeft - expectedGlideScrollLeft) > 1)
+      ) {
+        cancelPendingTabScroll();
+      }
+      scheduleRecount();
+    };
+    scroller.addEventListener("scroll", onScrollerScroll, { passive: true });
     const ro =
       typeof ResizeObserver === "undefined"
         ? null
@@ -160,7 +188,7 @@ export function createFilesTabMeasurements({ state, aimedKey, stripOrder, previo
     const stopLayoutSettle = onShellLayoutSettled(scheduleRecount);
     scheduleRecount();
     return () => {
-      scroller.removeEventListener("scroll", scheduleRecount);
+      scroller.removeEventListener("scroll", onScrollerScroll);
       ro?.disconnect();
       mo?.disconnect();
       stopLayoutSettle();

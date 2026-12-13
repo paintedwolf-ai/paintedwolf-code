@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/debugpaths"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type captureSession struct {
@@ -29,11 +30,14 @@ func Run(ctx context.Context, dataDir string, cfg Config) error {
 	}
 	ticker := time.NewTicker(cfg.SweepInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("debugretention.Run", cfg.SweepInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			if err := PruneSessions(ctx, dataDir, cfg); err != nil {
 				return err
 			}

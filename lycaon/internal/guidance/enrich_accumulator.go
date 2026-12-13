@@ -26,12 +26,17 @@ func (a *enrichAccumulator) raise(code policycode.Code, msg string) bool {
 	if a.facts.HasCode(code) {
 		return false
 	}
+	a.render(code, msg)
+	return true
+}
+
+// render appends code's banner and records it as rendered.
+func (a *enrichAccumulator) render(code policycode.Code, msg string) {
 	if strings.TrimSpace(msg) == "" {
 		msg = code.String()
 	}
 	a.body = AppendOutputBanner(a.body, code.String(), msg)
-	a.facts = a.facts.WithCode(code)
-	return true
+	a.facts = a.facts.WithRendered(code)
 }
 
 func (a *enrichAccumulator) raiseRejection(code policycode.Code, msg string) bool {

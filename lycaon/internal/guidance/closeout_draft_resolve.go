@@ -120,7 +120,7 @@ func ResolveDraftCitations(
 }
 
 // observedArtifactHandle resolves a presentable artifact directive to the
-// newest non-gate ledger record that produced it.
+// newest non-gate ledger record whose typed artifact ID names it.
 func observedArtifactHandle(artifactID string, ev evidence.Ledger) string {
 	artifactID = strings.ToLower(strings.TrimSpace(artifactID))
 	if artifactID == "" {
@@ -135,11 +135,6 @@ func observedArtifactHandle(artifactID string, ev evidence.Ledger) string {
 		}
 		if strings.EqualFold(strings.TrimSpace(rec.ArtifactID), artifactID) {
 			return handle
-		}
-		for _, line := range rec.Body {
-			if strings.Contains(strings.ToLower(line), artifactID) {
-				return handle
-			}
 		}
 	}
 	return ""

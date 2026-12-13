@@ -25,6 +25,7 @@ describe("client + store suite", () => {
         topic === "cli_open" ||
         topic === "source_changed" ||
         topic === "source_operation" ||
+        topic === "source_index" ||
         topic === "source_view" ||
         topic === "file_briefing" ||
         topic === "briefing" ||

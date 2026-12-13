@@ -4,6 +4,7 @@ import type { FileDocumentOpening } from "./file-document-opening.ts";
 type EditorIdentityId =
   | "editing"
   | "historical-version"
+  | "worker-workspace"
   | "worker-draft"
   | "read-only-file"
   | "preview"
@@ -34,6 +35,12 @@ const IDENTITIES: Record<EditorIdentityId, EditorIdentity> = {
     id: "historical-version",
     label: "Historical version",
     icon: "editor-version",
+    readOnly: true,
+  },
+  "worker-workspace": {
+    id: "worker-workspace",
+    label: "Worker · read-only",
+    icon: "editor-read-only",
     readOnly: true,
   },
   "worker-draft": {
@@ -81,6 +88,8 @@ const IDENTITIES: Record<EditorIdentityId, EditorIdentity> = {
 
 export function resolveEditorIdentity(args: {
   historical: boolean;
+  workerWorkspace?: boolean;
+  workerLabel?: string;
   workerDraft: boolean;
   deleted: boolean;
   /** The document holds a draft for a path whose file left the disk. */
@@ -96,6 +105,13 @@ export function resolveEditorIdentity(args: {
   documentPending?: boolean;
 }): EditorIdentity {
   if (args.historical) return IDENTITIES["historical-version"];
+  if (args.workerWorkspace) {
+    const label = args.workerLabel?.trim() || "Worker";
+    return {
+      ...IDENTITIES["worker-workspace"],
+      label: `${label} · read-only`,
+    };
+  }
   if (args.workerDraft) return IDENTITIES["worker-draft"];
   if (args.absentDraft && args.editable) return IDENTITIES["deleted-on-disk"];
   if (args.deleted && !args.absentDraft) return IDENTITIES.deleted;
@@ -160,6 +176,7 @@ export function editorStateAction(
     case "editing-error":
       return { id: "retry-editing", label: "Retry editing", tip: "Reconnect this file to its document without discarding edits", icon: "editor-editing" };
     case "editing":
+    case "worker-workspace":
     case "deleted-on-disk":
     case "preview":
     case "view-only":

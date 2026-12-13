@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/policytest"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -39,7 +40,10 @@ func TestAutoTitleSessionIdempotentOnReplay(t *testing.T) {
 	mgr := NewHost(store, Models{Client: mock, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 	hub := events.NewMemoryHub()
-	mgr.SetEventPublisher(&events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}})
+	publisher := &events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}}
+	mgr.SetEventPublisher(publisher)
+	outbox := eventoutbox.New(sessionFixture.DB(), hub)
+	store.SetEventOutbox(outbox, publisher)
 
 	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
@@ -52,6 +56,7 @@ func TestAutoTitleSessionIdempotentOnReplay(t *testing.T) {
 
 	mgr.Chats.Naming.SessionFromPrompt(ctx, sess, userText)
 	mgr.Chats.Naming.SessionFromPrompt(ctx, sess, userText)
+	testutil.FailErr(t, "deliver session events", outbox.Wait(ctx))
 	hub.FlushDebounced()
 
 	got, err := store.Sessions.Get(ctx, sess.ID)
@@ -84,10 +89,8 @@ func TestAutoTitleSessionIdempotentOnReplay(t *testing.T) {
 	}
 }
 
-func TestPublishSessionTitleUsesStoreStatus(t *testing.T) {
+func TestTitleEventStatesTheStoredStatus(t *testing.T) {
 	sessionFixture := storetest.New(t)
-
-	t.Setenv("LYCAON_LLM_MOCK", "1")
 	ctx := context.Background()
 
 	reg := project.NewSQLRegistry(sessionFixture.DB())
@@ -98,43 +101,30 @@ func TestPublishSessionTitleUsesStoreStatus(t *testing.T) {
 	mgr := NewHost(store, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetProjectRegistry(reg)
 	hub := events.NewMemoryHub()
-	mgr.SetEventPublisher(&events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}})
+	publisher := &events.Publisher{Hub: hub, Lookup: project.ScopeLookup{Registry: reg}}
+	mgr.SetEventPublisher(publisher)
+	outbox := eventoutbox.New(sessionFixture.DB(), hub)
+	store.SetEventOutbox(outbox, publisher)
 
 	sess, err := mgr.Chats.CreateForProject(ctx, p.ID, api.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
-	if err := store.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy); err != nil {
-		testutil.FailErr(t, "set session busy", err)
-	}
+	testutil.FailErr(t, "set session busy", store.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))
+	testutil.FailErr(t, "deliver earlier events", outbox.Wait(ctx))
 
 	eventsCh, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: p.ID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe", err)
 	defer unsubscribe()
 
-	stale := *sess
-	stale.Status = api.SessionStatusIdle
-	mgr.Chats.Naming.PublishSession(ctx, &stale, "Chess game")
+	_, err = mgr.Chats.Naming.SetTitle(ctx, sess.ID, "Chess game")
+	testutil.FailErr(t, "set title", err)
+	testutil.FailErr(t, "deliver title event", outbox.Wait(ctx))
 	hub.FlushDebounced()
 
-	for {
-		select {
-		case envelope := <-eventsCh:
-			if envelope.Topic != api.EventTopicSession {
-				continue
-			}
-			var ev api.SessionEvent
-			if err := json.Unmarshal(envelope.Data, &ev); err != nil {
-				testutil.FailErr(t, "decode session event", err)
-			}
-			if ev.Title != "Chess game" {
-				continue
-			}
-			if ev.Status != api.SessionStatusBusy {
-				t.Fatalf("title event status = %q want busy", ev.Status)
-			}
-			return
-		case <-t.Context().Done():
-			t.Fatal("timeout waiting for session title event")
-		}
+	envelope := testutil.Receive(t, "title event", eventsCh)
+	var ev api.SessionEvent
+	testutil.FailErr(t, "decode session event", json.Unmarshal(envelope.Data, &ev))
+	if envelope.Topic != api.EventTopicSession || ev.Title != "Chess game" || ev.Status != api.SessionStatusBusy || envelope.EntityRevision == 0 {
+		t.Fatalf("title event on %q at revision %d = %+v, want the title with the stored busy status", envelope.Topic, envelope.EntityRevision, ev)
 	}
 }
 

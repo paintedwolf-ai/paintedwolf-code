@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +73,7 @@ func WriteDaemonManifest(host string, port int, pid int) error {
 // WriteAPIToken persists the standalone daemon bearer token in the encrypted
 // credential vault under ("daemon-token", "bearer") and unlinks any legacy
 // plaintext api.token only after durable vault verification succeeds.
-func WriteAPIToken(token string) (string, error) {
+func WriteAPIToken(ctx context.Context, token string) (string, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return "", errors.New("empty api token")
@@ -89,7 +90,7 @@ func WriteAPIToken(token string) (string, error) {
 	if err := store.Set(DaemonTokenKey, token); err != nil {
 		return "", fmt.Errorf("write daemon token to vault: %w", err)
 	}
-	if err := credentialstore.VerifyDurable(slot, DaemonTokenKey, token); err != nil {
+	if err := credentialstore.VerifyDurable(ctx, slot, DaemonTokenKey, token); err != nil {
 		return "", fmt.Errorf("verify daemon token vault: %w", err)
 	}
 	legacyPath := filepath.Join(dir, LegacyTokenFileName)

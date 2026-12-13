@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
@@ -735,7 +736,7 @@ func runBoundedWorkerRejectionMatrix(
 					"can_preview_overlay": canPreview,
 					"paths_omitted":       omitted,
 				}
-				rendered, fErr := formatter.Format("OVERLAY_PROMOTE_SPILL", vars)
+				rendered, fErr := formatter.Format(compaction.OverlayPromoteSpillCode, vars)
 				if fErr != nil {
 					return fmt.Errorf("format OVERLAY_PROMOTE_SPILL: %w", fErr)
 				}

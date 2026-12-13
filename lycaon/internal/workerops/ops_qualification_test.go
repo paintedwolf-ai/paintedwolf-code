@@ -384,7 +384,7 @@ func TestAgentTransitionRefusalAndResolutionMatrix(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	_, err := f.svc.Instruct(t.Context(), f.coord, op("to-write"), workerops.Instruction{
-		Worker: "surveyor", Instructions: "implement fix", AgentType: "implementer", Brief: "Implement parser fix",
+		Worker: "surveyor", Instructions: "implement fix", AgentType: "implementer", Goal: "Implement parser fix",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "to write", err)
 	f.settle(t, "job-2", "", "cp-failed")

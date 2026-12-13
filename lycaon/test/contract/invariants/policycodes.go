@@ -11,7 +11,7 @@ const (
 
 // PolicyCodeID resolves expr to the code identifier it names: a string
 // literal, or a generated policycode variable or its String(), by the
-// identifier its declaration passes to the constructor.
+// identifier its generated declaration holds.
 func (r *Run) PolicyCodeID(f *GoFile, expr ast.Expr) (string, bool) {
 	if id, ok := StringLit(expr); ok {
 		return id, true
@@ -42,8 +42,8 @@ func (r *Run) policyCodeIDs() map[string]string {
 				if i >= len(spec.Values) {
 					break
 				}
-				if call, ok := spec.Values[i].(*ast.CallExpr); ok && len(call.Args) > 0 {
-					if id, ok := StringLit(call.Args[0]); ok {
+				if value, ok := spec.Values[i].(*ast.CompositeLit); ok && len(value.Elts) > 0 {
+					if id, ok := StringLit(value.Elts[0]); ok {
 						ids[name.Name] = id
 					}
 				}

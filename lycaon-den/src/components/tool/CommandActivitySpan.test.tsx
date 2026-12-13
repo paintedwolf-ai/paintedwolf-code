@@ -34,7 +34,7 @@ function entry(
 
 it("preserves group and row elements and expansion while later work arrives", async () => {
   const [entries, setEntries] = createSignal([entry("read", "Exploring project files")]);
-  const view = render(() => <CommandActivitySpan label="Running commands" entries={entries()} layout="chat" entryKey="command-groups-stability" renderToolEntry={part => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>} />);
+  const view = render(() => <CommandActivitySpan label="Running commands" entries={entries()} entryKey="command-groups-stability" renderToolEntry={part => <ToolPartShell part={part()}><span>Recorded detail</span></ToolPartShell>} />);
   const group = view.container.querySelector('[data-testid="activity-span-card"]')!;
   clickAndCommit(disclosureToggle(group));
   const row = group.querySelector('[data-testid="tool-part-card"]')!;
@@ -51,7 +51,7 @@ it("preserves group and row elements and expansion while later work arrives", as
 
 it("advances the span label only on a strict rank increase (AT-ACT-HEAD-01)", () => {
   const [entries, setEntries] = createSignal([entry("read", "Reading files", "completed", "inspect")]);
-  const view = render(() => <CommandActivitySpan label="Running commands" entries={entries()} layout="chat" entryKey="command-groups-rank" renderToolEntry={part => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>} />);
+  const view = render(() => <CommandActivitySpan label="Running commands" entries={entries()} entryKey="command-groups-rank" renderToolEntry={part => <ToolPartShell part={part()}><span>Recorded detail</span></ToolPartShell>} />);
   const label = () => view.container.querySelector(".den-activity-span-name")?.textContent;
   const sequence = () => view.container.querySelector(".den-activity-span-hint")?.textContent;
   expect(sequence()).toBe("");
@@ -74,7 +74,7 @@ it("takes its status from the settled receipt, not the program recorded while ru
   const settled = { ...(recorded.kind === "tool" ? recorded.part.commandProgram! : ({} as CommandProgramReceipt)), state: "completed" } as CommandProgramReceipt;
   const fact = { ...settled.activities![0]!, state: "completed", outcome: "Completed", steps: [] } as CommandActivity;
   vi.mocked(getLycaonClient).mockReturnValue(stubClient({ getCommandProgramReceipt: vi.fn().mockResolvedValue({ program: settled, activities: [fact], executions: [], nodes: [] }) }));
-  const view = render(() => <CommandActivitySpan label="Running commands" entries={[recorded]} sessionId="session" layout="chat" entryKey="command-groups-settled" renderToolEntry={part => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>} />);
+  const view = render(() => <CommandActivitySpan label="Running commands" entries={[recorded]} sessionId="session" entryKey="command-groups-settled" renderToolEntry={part => <ToolPartShell part={part()}><span>Recorded detail</span></ToolPartShell>} />);
   const group = () => view.container.querySelector('[data-testid="activity-span-card"]');
   await waitFor(() => expect(group()?.getAttribute("data-status")).toBe("done"));
 });
@@ -90,9 +90,8 @@ it.each([
   const { container } = render(() => (
     <CommandActivitySpan
       label="Running commands"
-      layout="chat"
       entries={entries()}
-      renderToolEntry={(part) => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>}
+      renderToolEntry={(part) => <ToolPartShell part={part()}><span>Recorded detail</span></ToolPartShell>}
     />
   ));
   const span = container.querySelector('[data-testid="activity-span-card"]')!;
@@ -148,9 +147,8 @@ it.each([true, false])("opens an attached decision and every folded program rece
   }) });
   try {
     const view = render(() => <CommandActivitySpan
-      label="Reading files" entries={[activityDecision("turn-decision"), read("first"), read("next")]}
-      layout="chat" entryKey={`command-record-links-${hostLink}`}
-      renderToolEntry={part => <ToolPartCard part={part()} layout="chat" projectId="project" slots={{}} />}
+      label="Reading files" entries={[activityDecision("turn-decision"), read("first"), read("next")]} entryKey={`command-record-links-${hostLink}`}
+      renderToolEntry={part => <ToolPartCard part={part()} projectId="project" slots={{}} />}
     />);
     const group = view.getByTestId("activity-span-card");
     clickAndCommit(disclosureToggle(group));
@@ -178,9 +176,9 @@ it("keeps independently visible rows when a session's span remounts under a new 
   const second = inspect("second");
   const pending = activityTool("first", "command", { status: "running" });
   const span = (entries: () => readonly ActivitySpanEntry[], key: string) => (
-    <CommandActivitySpan label="Reading files" entries={entries()} layout="chat"
+    <CommandActivitySpan label="Reading files" entries={entries()}
       sessionId="continuity-remount" entryKey={key}
-      renderToolEntry={part => <ToolPartShell part={part()} layout="chat"><span>Recorded detail</span></ToolPartShell>} />
+      renderToolEntry={part => <ToolPartShell part={part()}><span>Recorded detail</span></ToolPartShell>} />
   );
   const [entries, setEntries] = createSignal<readonly ActivitySpanEntry[]>([pending, second]);
   const original = render(() => span(entries, "original"));
@@ -248,14 +246,13 @@ it("maintains read-row continuity and per-member Files receipts across live hand
         <CommandActivitySpan
           label="Reading files"
           entries={entries()}
-          layout="chat"
           sessionId={sessionA}
           entryKey={key}
           renderToolEntry={part => {
             const id = untrack(() => part().id, false);
             if (id === "assistant:call-a") leadMountCount += 1;
             renderedAccessors.set(id, part);
-            return <ToolPartCard part={part()} layout="chat" projectId="project" slots={{}} />;
+            return <ToolPartCard part={part()} projectId="project" slots={{}} />;
           }}
         />
       ));
@@ -346,10 +343,9 @@ it("maintains read-row continuity and per-member Files receipts across live hand
         <CommandActivitySpan
           label="Reading files"
           entries={outEntries()}
-          layout="chat"
           sessionId={sessionOutOfOrder}
           entryKey={key}
-          renderToolEntry={part => <ToolPartCard part={part()} layout="chat" projectId="project" slots={{}} />}
+          renderToolEntry={part => <ToolPartCard part={part()} projectId="project" slots={{}} />}
         />
       ));
     const outView = mountOut("out-initial");

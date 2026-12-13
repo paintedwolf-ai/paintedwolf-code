@@ -3,6 +3,7 @@ package oar
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -12,8 +13,8 @@ func TestEvalSelectionUsesDeclaredPredicatesDespiteObservedRejection(t *testing.
 	loader, err := NewLoader(schemaDir(t))
 	testutil.FailErr(t, "load schema", err)
 	rules := NewRuleSet([]*Rule{
-		{ID: "APPROVAL_RULE_DENIED", Code: policycode.ApprovalRuleDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: EffectBlock, Enforcement: "enforce", When: "policy_denied"},
-		{ID: "WRITE_PATH_DENIED", Code: policycode.WritePathDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: EffectBlock, Enforcement: "enforce", When: "policy_denied"},
+		{ID: "APPROVAL_RULE_DENIED", Code: policycode.ApprovalRuleDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: "policy_denied"},
+		{ID: "WRITE_PATH_DENIED", Code: policycode.WritePathDenied, Kind: KindPolicy, Anchor: AnchorToolHandler, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: "policy_denied"},
 	})
 	pipeline := NewGuardPipeline(rules, loader, NewCounterStore())
 	pipeline.EnableAnchor(AnchorToolHandler)
@@ -50,7 +51,7 @@ func TestFact21RejectionMetadataCannotReplaceOccurrenceIdentity(t *testing.T) {
 	gc.PutRejectData(policycode.WritePathDenied.String(), map[string]any{
 		"tool": "spoofed", "principal": "spoofed", "profile": "spoofed", "rejection_code": "spoofed",
 	})
-	facts := activation(gc)
+	facts := mustActivation(t, gc)
 	for name, want := range map[string]string{
 		"tool": "mcp_provider_action", "paintedwolf.principal": "person", "paintedwolf.tool_profile": "restricted", "paintedwolf.rejection_code": "WRITE_PATH_DENIED",
 	} {

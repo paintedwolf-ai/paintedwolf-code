@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +18,18 @@ type clockState struct {
 	work clockSpan
 	// active counts executing prompts in the tree; waiting counts executions
 	// blocked on a person's decision.
-	active    int
-	waiting   int
+	active  int
+	waiting int
+	// leases holds host-owed waits by activity ID. An entry counts until its
+	// session begins a run or settles idle, even after its done edge.
+	leases    map[string]waitLease
 	opening   string
 	settledAt time.Time
+}
+
+type waitLease struct {
+	sessionID string
+	closed    bool
 }
 
 type clockSpan struct {
@@ -47,9 +56,31 @@ func (s *clockSpan) reset(now time.Time) {
 	}
 }
 
-// syncWork runs the work span only while something executes without waiting on a person.
+// running is the single definition of an advancing turn clock: a run
+// executes or the host owes the turn a wait.
+func (st *clockState) running() bool { return st.active > 0 || len(st.leases) > 0 }
+
+// transition applies change and moves the turn span across any running edge it
+// crossed, reporting that edge.
+func (st *clockState) transition(now time.Time, change func()) (started, stopped bool) {
+	was := st.running()
+	change()
+	switch is := st.running(); {
+	case !was && is:
+		st.turn.since = now
+		started = true
+	case was && !is:
+		st.turn.pause(now)
+		st.settledAt = now
+		stopped = true
+	}
+	st.syncWork(now)
+	return started, stopped
+}
+
+// syncWork runs the work span only while the clock runs and nobody waits on a person.
 func (st *clockState) syncWork(now time.Time) {
-	shouldRun := st.active > 0 && st.waiting == 0
+	shouldRun := st.running() && st.waiting == 0
 	running := !st.work.since.IsZero()
 	switch {
 	case shouldRun && !running:
@@ -64,8 +95,8 @@ type TurnClock struct {
 	// OpeningMessageID is the prompt that opened the visible turn; empty when
 	// the tree has run without one.
 	OpeningMessageID string
-	// ActiveMs is banked time while any prompt in the tree executed,
-	// including approval waits inside an execution.
+	// ActiveMs is banked time while any prompt in the tree executed or the
+	// host owed it a wait, including approval waits inside an execution.
 	ActiveMs int64
 	// WorkMs is the part of ActiveMs when no execution waited on a person.
 	WorkMs int64
@@ -121,12 +152,7 @@ func AnchorTurn(root, openingMessageID string) {
 // TurnStarted reports whether the clock crossed from idle to running.
 func TurnStarted(root string) (started bool) {
 	withClock(root, func(st *clockState, now time.Time) {
-		st.active++
-		if st.active == 1 {
-			st.turn.since = now
-			started = true
-		}
-		st.syncWork(now)
+		started, _ = st.transition(now, func() { st.active++ })
 	})
 	return started
 }
@@ -137,15 +163,65 @@ func TurnFinished(root string) (stopped bool) {
 		if st.active == 0 {
 			return
 		}
-		st.active--
-		if st.active == 0 {
-			st.turn.pause(now)
-			st.settledAt = now
-			stopped = true
-		}
-		st.syncWork(now)
+		_, stopped = st.transition(now, func() { st.active-- })
 	})
 	return stopped
+}
+
+// LeaseOpened counts a host-owed wait toward the clock. Repeated active edges
+// for one activity count once. It reports whether the clock started.
+func LeaseOpened(root, activityID, sessionID string) (started bool) {
+	activityID = strings.TrimSpace(activityID)
+	if activityID == "" {
+		return false
+	}
+	withClock(root, func(st *clockState, now time.Time) {
+		if _, ok := st.leases[activityID]; ok {
+			return
+		}
+		started, _ = st.transition(now, func() {
+			if st.leases == nil {
+				st.leases = make(map[string]waitLease)
+			}
+			st.leases[activityID] = waitLease{sessionID: strings.TrimSpace(sessionID)}
+		})
+	})
+	return started
+}
+
+// LeaseClosed records a wait's done edge. The wait keeps counting until its
+// session's next run or idle settlement releases it, because the done edge
+// usually precedes the successor run.
+func LeaseClosed(root, activityID string) {
+	activityID = strings.TrimSpace(activityID)
+	withClock(root, func(st *clockState, _ time.Time) {
+		if entry, ok := st.leases[activityID]; ok {
+			entry.closed = true
+			st.leases[activityID] = entry
+		}
+	})
+}
+
+// ReleaseSessionLeases stops counting a session's waits: only those whose done
+// edge arrived when closedOnly, otherwise all. It reports whether the clock
+// stopped and the activity IDs released without a done edge.
+func ReleaseSessionLeases(root, sessionID string, closedOnly bool) (stopped bool, unclosed []string) {
+	sessionID = strings.TrimSpace(sessionID)
+	withClock(root, func(st *clockState, now time.Time) {
+		_, stopped = st.transition(now, func() {
+			for id, entry := range st.leases {
+				if entry.sessionID != sessionID || (closedOnly && !entry.closed) {
+					continue
+				}
+				if !entry.closed {
+					unclosed = append(unclosed, id)
+				}
+				delete(st.leases, id)
+			}
+		})
+	})
+	slices.Sort(unclosed)
+	return stopped, unclosed
 }
 
 // WaitStarted records an execution blocking on a person's decision.
@@ -192,7 +268,7 @@ func Clock(root string) TurnClock {
 // clocked, such as after a restart. It reports whether the clock was installed.
 func RestoreTurnClock(root string, clock TurnClock) (restored bool) {
 	withClock(root, func(st *clockState, _ time.Time) {
-		if st.opening != "" || st.active > 0 || st.turn.accruedMs > 0 {
+		if st.opening != "" || st.running() || st.turn.accruedMs > 0 {
 			return
 		}
 		st.opening = strings.TrimSpace(clock.OpeningMessageID)

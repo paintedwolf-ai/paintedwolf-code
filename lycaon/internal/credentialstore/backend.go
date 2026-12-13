@@ -2,6 +2,7 @@ package credentialstore
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const fileMode = 0o600
@@ -72,7 +74,7 @@ func (b *namespaceBackend) Describe() string {
 
 func (b *namespaceBackend) Snapshot() (Snapshot, error) {
 	var snapshot Snapshot
-	err := b.vault.withExclusiveLock(func() error {
+	err := b.vault.withExclusiveLock(context.Background(), func() error {
 		doc, err := b.vault.read()
 		if err != nil {
 			return err
@@ -92,7 +94,7 @@ func (b *namespaceBackend) Delete(id string) error {
 }
 
 func (b *namespaceBackend) mutate(apply func(map[string]string)) error {
-	return b.vault.withExclusiveLock(func() error {
+	return b.vault.withExclusiveLock(context.Background(), func() error {
 		doc, err := b.vault.read()
 		if err != nil {
 			return err
@@ -210,8 +212,8 @@ func (v *vaultFile) commit(doc vaultDocument) error {
 	return err
 }
 
-func (v *vaultFile) purge() error {
-	return v.withExclusiveLock(func() error {
+func (v *vaultFile) purge(ctx context.Context) error {
+	return v.withExclusiveLock(ctx, func() error {
 		// The custodian confirms first: an identity it cannot be reached to
 		// forget would outlive the vault, and a vault whose custodian is merely
 		// unreachable is never destroyed.
@@ -229,7 +231,7 @@ func (v *vaultFile) purge() error {
 	})
 }
 
-func (v *vaultFile) withExclusiveLock(fn func() error) error {
+func (v *vaultFile) withExclusiveLock(ctx context.Context, fn func() error) error {
 	pathMu := vaultPathMutex(v.path)
 	pathMu.Lock()
 	defer pathMu.Unlock()
@@ -240,6 +242,9 @@ func (v *vaultFile) withExclusiveLock(fn func() error) error {
 	defer func() { _ = lock.Close() }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		locked, lockErr := filelock.TryExclusive(lock)
 		if lockErr != nil {
 			return fmt.Errorf("lock credential vault: %w", lockErr)
@@ -258,7 +263,12 @@ func (v *vaultFile) withExclusiveLock(fn func() error) error {
 		if time.Now().After(deadline) {
 			return errors.New("lock credential vault: timed out")
 		}
-		time.Sleep(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+			workcount.Polled(ctx, "credentialstore.vaultFile.withExclusiveLock")
+		}
 	}
 }
 

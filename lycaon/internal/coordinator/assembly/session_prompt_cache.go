@@ -39,6 +39,8 @@ type TurnAssemblyScratch struct {
 	WorkspaceRootsLoaded       bool
 	PromptSurface              prompts.AgentPromptSurface
 	PromptSurfaceLoaded        bool
+	// ProcessSteps is the process list of the worker persona rendered this turn.
+	ProcessSteps []string
 	// SourceBriefBlocks holds each turn's rendered source-change brief, keyed
 	// by the message that opened the turn.
 	SourceBriefBlocks  map[string]string

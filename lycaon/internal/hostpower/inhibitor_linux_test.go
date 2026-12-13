@@ -39,7 +39,7 @@ func (f *fixtureLogind) Inhibit(what, who, why, mode string) (dbus.UnixFD, *dbus
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, []string{what, who, why, mode})
 	if f.legacy && mode == "block-weak" {
-		return 0, dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", []any{"Invalid mode specification block-weak"})
+		return 0, dbus.NewError(linuxbus.ErrorInvalidArgs, []any{"Invalid mode specification block-weak"})
 	}
 	return dbus.UnixFD(f.writer.Fd()), nil
 }

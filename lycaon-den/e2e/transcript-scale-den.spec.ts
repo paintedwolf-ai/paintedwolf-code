@@ -17,6 +17,7 @@ import {
   transcriptMessages,
   webE2e,
 } from "./helpers.ts";
+import { startTranscriptScrollTrace, stopTranscriptScrollTrace, transcriptScrollSample } from "./fixtures/transcript-scroll-trace.ts";
 import { settleFrames, settleTranscriptLayout } from "./fixtures/settle.ts";
 import {
   forwardScrollReversal,
@@ -158,102 +159,6 @@ async function transcriptRowFlowStatus(page: Page): Promise<string> {
       }
     }
     return "separated";
-  });
-}
-
-async function transcriptScrollSample(page: Page): Promise<TranscriptScrollSample> {
-  return page.evaluate(() => {
-    const viewport = document.querySelector<HTMLElement>(
-      ".den-resident-surface:not([data-resident=idle]) .den-shell-stage--chat .den-chat-stream",
-    );
-    if (!viewport) throw new Error("transcript viewport is unavailable");
-    const viewportTop = viewport.getBoundingClientRect().top;
-    const row = [
-      ...viewport.querySelectorAll<HTMLElement>(
-        ".transcript-viewport-row[data-index]",
-      ),
-    ].find((candidate) => candidate.getBoundingClientRect().bottom > viewportTop);
-    const index = Number.parseInt(row?.dataset.index ?? "", 10);
-    return {
-      index: Number.isFinite(index) ? index : null,
-      scrollTop: viewport.scrollTop,
-      maxTop: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
-      viewportHeight: viewport.clientHeight,
-      firstVisibleKey: (row?.dataset.msgId || row?.dataset.timeRow) ?? null,
-      firstVisibleTop: row
-        ? row.getBoundingClientRect().top - viewportTop
-        : null,
-    };
-  });
-}
-
-async function startTranscriptScrollTrace(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    const viewport = document.querySelector<HTMLElement>(
-      ".den-resident-surface:not([data-resident=idle]) .den-shell-stage--chat .den-chat-stream",
-    );
-    if (!viewport) throw new Error("transcript viewport is unavailable");
-    const traceWindow = window as typeof window & {
-      __transcriptScrollTrace?: TranscriptScrollSample[];
-      __stopTranscriptScrollTrace?: () => void;
-    };
-    traceWindow.__stopTranscriptScrollTrace?.();
-    const samples: TranscriptScrollSample[] = [];
-    let sampleFrame: number | undefined;
-    let sampleTimer: ReturnType<typeof setTimeout> | undefined;
-    const sample = () => {
-      const viewportTop = viewport.getBoundingClientRect().top;
-      const row = [
-        ...viewport.querySelectorAll<HTMLElement>(
-          ".transcript-viewport-row[data-index]",
-        ),
-      ].find((candidate) => candidate.getBoundingClientRect().bottom > viewportTop);
-      const parsed = Number.parseInt(row?.dataset.index ?? "", 10);
-      samples.push({
-        index: Number.isFinite(parsed) ? parsed : null,
-        scrollTop: viewport.scrollTop,
-        maxTop: Math.max(0, viewport.scrollHeight - viewport.clientHeight),
-        viewportHeight: viewport.clientHeight,
-        firstVisibleKey: (row?.dataset.msgId || row?.dataset.timeRow) ?? null,
-        firstVisibleTop: row
-          ? row.getBoundingClientRect().top - viewportTop
-          : null,
-      });
-    };
-    const onScroll = () => {
-      if (sampleFrame !== undefined) return;
-      sampleFrame = requestAnimationFrame(() => {
-        sampleFrame = undefined;
-        // ResizeObserver applies virtual row compensation before paint.
-        // A frame callback sees the intermediate layout, not the painted position.
-        sampleTimer = setTimeout(() => { sampleTimer = undefined; sample(); }, 0);
-      });
-    };
-    viewport.addEventListener("scroll", onScroll, { passive: true });
-    sample();
-    traceWindow.__transcriptScrollTrace = samples;
-    traceWindow.__stopTranscriptScrollTrace = () => {
-      viewport.removeEventListener("scroll", onScroll);
-      if (sampleFrame !== undefined) cancelAnimationFrame(sampleFrame);
-      if (sampleTimer !== undefined) clearTimeout(sampleTimer);
-      sample();
-      delete traceWindow.__stopTranscriptScrollTrace;
-    };
-  });
-}
-
-async function stopTranscriptScrollTrace(
-  page: Page,
-): Promise<TranscriptScrollSample[]> {
-  return page.evaluate(() => {
-    const traceWindow = window as typeof window & {
-      __transcriptScrollTrace?: TranscriptScrollSample[];
-      __stopTranscriptScrollTrace?: () => void;
-    };
-    traceWindow.__stopTranscriptScrollTrace?.();
-    const samples = traceWindow.__transcriptScrollTrace ?? [];
-    delete traceWindow.__transcriptScrollTrace;
-    return samples;
   });
 }
 
@@ -730,7 +635,7 @@ webE2e.describe("transcript scale den", () => {
       await settleTranscriptLayout(page);
       const samples = await stopTranscriptScrollTrace(page);
 
-      expect(samples.length).toBeGreaterThan(5);
+      expect(new Set(samples.map(sample => sample.scrollTop)).size).toBeGreaterThan(5);
       expect(
         forwardScrollReversal(samples),
         JSON.stringify(samples),

@@ -2,6 +2,7 @@ package editordoc
 
 import (
 	"bytes"
+	"context"
 	"crypto/cipher"
 	"database/sql/driver"
 	"encoding/base64"
@@ -22,6 +23,7 @@ var ErrRecoveryUnavailable = errors.New("editor recovery data requires the origi
 // recoveryCell binds encrypted content to the record and column that own it.
 // The SQL id and revision are scanned before the content in a multi-column read.
 type recoveryCell struct {
+	ctx      context.Context
 	store    *Store
 	id       *string
 	revision *int64
@@ -32,12 +34,12 @@ type recoveryCell struct {
 	quarantined bool
 }
 
-func (s *Store) text(id *string, column string, val *string) recoveryCell {
-	return recoveryCell{store: s, id: id, column: column, text: val}
+func (s *Store) text(ctx context.Context, id *string, column string, val *string) recoveryCell {
+	return recoveryCell{ctx: ctx, store: s, id: id, column: column, text: val}
 }
 
-func (s *Store) bytes(id *string, revision *int64, column string, val *[]byte) recoveryCell {
-	return recoveryCell{store: s, id: id, revision: revision, column: column, blob: val}
+func (s *Store) bytes(ctx context.Context, id *string, revision *int64, column string, val *[]byte) recoveryCell {
+	return recoveryCell{ctx: ctx, store: s, id: id, revision: revision, column: column, blob: val}
 }
 
 func (cell recoveryCell) binding() []byte {
@@ -53,11 +55,11 @@ func (cell recoveryCell) binding() []byte {
 	return []byte(binding)
 }
 
-func (s *Store) recoveryCipher() (cipher.AEAD, error) {
+func (s *Store) recoveryCipher(ctx context.Context) (cipher.AEAD, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
 	if s.key == nil {
-		block, err := credentialstore.RecoveryCipher(s.dataDir, editorRecoveryNamespace)
+		block, err := credentialstore.RecoveryCipher(ctx, s.dataDir, editorRecoveryNamespace)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +81,7 @@ func (cell recoveryCell) Value() (driver.Value, error) {
 		}
 		return plain, nil
 	}
-	block, err := cell.store.recoveryCipher()
+	block, err := cell.store.recoveryCipher(cell.ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +166,7 @@ func (cell recoveryCell) open(value []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, err := cell.store.recoveryCipher()
+	block, err := cell.store.recoveryCipher(cell.ctx)
 	if err != nil {
 		return nil, err
 	}

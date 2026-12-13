@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from scripts.linux_release import nix_runner
+from scripts.linux_release.build_environment import ALLOWED
+from verification_tests.ci.workflows import credential_variables
 
 HOSTED = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted"}
 
@@ -34,14 +36,15 @@ class NixRunnerTests(unittest.TestCase):
             link.type, link.linkname = tarfile.SYMTYPE, f"/nix/store/{'0' * 32}-lib/lib/libgcc_s.so.1"
             archive.addfile(link)
         self.installer = buffer.getvalue()
-        self.commands = []
+        self.commands, self.environments = [], []
 
     def fetch(self, url, destination):
         self.fetched = url
         Path(destination).write_bytes(self.installer)
 
-    def run_installer(self, command, check):
+    def run_installer(self, command, check, env):
         self.assertTrue(check)
+        self.environments.append(env)
         self.assertTrue(Path(command[0]).is_file())
         self.configuration = (Path(command[-1])).read_text()
         self.commands.append(command)
@@ -56,7 +59,10 @@ class NixRunnerTests(unittest.TestCase):
 
     def test_hosted_runner_installs_the_verified_pinned_daemon_and_exports_its_profile(self):
         path = self.root / "github-path"
-        self.assertEqual(self.install({**HOSTED, "GITHUB_PATH": str(path)}), self.profile)
+        provided = {**HOSTED, "GITHUB_PATH": str(path), "PATH": "/usr/bin",
+                    **{name: "private" for name in credential_variables()}}
+        self.assertEqual(self.install(provided), self.profile)
+        self.assertEqual(self.environments, [{name: value for name, value in provided.items() if name in ALLOWED}])
         self.assertEqual(self.fetched, "https://releases.nixos.org/nix/nix-2.35.3/nix-2.35.3-x86_64-linux.tar.xz")
         self.assertEqual(self.commands[0][1:7], ["--daemon", "--yes", "--daemon-user-count", "4",
                                                  "--no-channel-add", "--no-modify-profile"])
@@ -94,7 +100,7 @@ class NixRunnerTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0)
 
         self.assertEqual(nix_runner.prepare(["nix"], self.root, {"PATH": "/usr/bin"}, run=run,
-                                            installer=lambda environment: self.profile), 0)
+                                            installer=lambda: self.profile), 0)
         self.assertEqual(seen[0][0], ["nix", "flake", "archive", "--no-write-lock-file", f"git+file://{self.root}"])
         self.assertIn(f"import {self.root}/packaging/nix/flake-compat.nix", seen[1][0][-1])
         self.assertTrue(all(first == str(self.profile) for _, first in seen))
@@ -106,7 +112,7 @@ class NixRunnerTests(unittest.TestCase):
             seen.append(command)
             return subprocess.CompletedProcess(command, 3)
 
-        self.assertEqual(nix_runner.prepare(["nix"], self.root, {}, run=run, installer=lambda e: self.profile), 3)
+        self.assertEqual(nix_runner.prepare(["nix"], self.root, {}, run=run, installer=lambda: self.profile), 3)
         self.assertEqual(len(seen), 1)
 
 

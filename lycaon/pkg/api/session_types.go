@@ -358,6 +358,67 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
+// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable.
+type NavigationUnavailableReason string
+
+const (
+	NavigationUnavailableReasonWorkspaceCleared  NavigationUnavailableReason = "workspace_cleared"
+	NavigationUnavailableReasonWorkspaceGone     NavigationUnavailableReason = "workspace_gone"
+	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
+)
+
+// WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.
+type WorkerWorkspaceState string
+
+const (
+	WorkerWorkspaceStatePreparing         WorkerWorkspaceState = "preparing"
+	WorkerWorkspaceStateRecovering        WorkerWorkspaceState = "recovering"
+	WorkerWorkspaceStateVolumeUnavailable WorkerWorkspaceState = "volume_unavailable"
+	WorkerWorkspaceStateReady             WorkerWorkspaceState = "ready"
+	WorkerWorkspaceStateCleared           WorkerWorkspaceState = "cleared"
+	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
+)
+
+// WorkerWorkspaceChangeKind classifies a changed file inside a worker workspace.
+type WorkerWorkspaceChangeKind string
+
+const (
+	WorkerWorkspaceChangeKindAdded   WorkerWorkspaceChangeKind = "added"
+	WorkerWorkspaceChangeKindChanged WorkerWorkspaceChangeKind = "changed"
+	WorkerWorkspaceChangeKindRenamed WorkerWorkspaceChangeKind = "renamed"
+)
+
+// SourceTreeSectionKind identifies one of the three static Files tree sections.
+type SourceTreeSectionKind string
+
+const (
+	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
+	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
+	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
+)
+
+// ContentAuthority is the instruction authority assigned by the host. It is
+// independent of both provider role and whether the content source is trusted.
+type ContentAuthority string
+
+const (
+	ContentAuthoritySystem    ContentAuthority = "system"
+	ContentAuthorityDeveloper ContentAuthority = "developer"
+	ContentAuthorityUser      ContentAuthority = "user"
+	ContentAuthorityNone      ContentAuthority = "none"
+	ContentAuthorityUnknown   ContentAuthority = "unknown"
+)
+
+// ContentTrustTier records whether the host trusts the content channel. Trust
+// never grants instruction authority.
+type ContentTrustTier string
+
+const (
+	ContentTrustTierTrusted   ContentTrustTier = "trusted"
+	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
+	ContentTrustTierUnknown   ContentTrustTier = "unknown"
+)
+
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
@@ -416,10 +477,10 @@ type Message struct {
 	ArtifactIDs []string `json:"artifact_ids,omitempty"`
 	// EvidenceHandles lists handles minted with this tool result.
 	EvidenceHandles []string `json:"evidence_handles,omitempty"`
-	// DietStamp is an optional host strategy override (e.g. preserve_structure).
-	DietStamp string `json:"diet_stamp,omitempty"`
-	// DietStampSource disambiguates preserve_structure producers.
-	DietStampSource string `json:"diet_stamp_source,omitempty"`
+	// Diet is an optional host strategy override stamped at commit.
+	Diet *MessageDiet `json:"diet,omitempty"`
+	// NoteCarrierID names the assistant message an agent note reads above.
+	NoteCarrierID string `json:"note_carrier_id,omitempty"`
 	// Ord is the immutable per-session creation ordinal.
 	Ord               int64       `json:"ord,omitempty"`
 	DraftVersionCount int         `json:"draft_version_count,omitempty"`
@@ -598,6 +659,17 @@ const (
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
 )
 
+// InvocationStatus is the durable state of one registered tool call.
+type InvocationStatus string
+
+const (
+	InvocationStatusRunning     InvocationStatus = "running"
+	InvocationStatusCompleted   InvocationStatus = "completed"
+	InvocationStatusRejected    InvocationStatus = "rejected"
+	InvocationStatusError       InvocationStatus = "error"
+	InvocationStatusInterrupted InvocationStatus = "interrupted"
+)
+
 // Failure classes say whose fault an invocation outcome was.
 const (
 	// FailureClassOwnerError reports failure during subsystem execution.
@@ -622,6 +694,13 @@ const (
 func (f *InvocationFailure) CallerFault() bool {
 	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
 }
+
+// SourceVerdict enumerates the terminal readings of a source run.
+const (
+	SourceVerdictPassed       = "passed"
+	SourceVerdictFailed       = "failed"
+	SourceVerdictUnverifiable = "unverifiable"
+)
 
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string

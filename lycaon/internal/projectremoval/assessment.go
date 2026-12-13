@@ -166,7 +166,7 @@ func (o *Owner) assess(ctx context.Context, projectID string) (wire.ProjectRemov
 	if o.Extensions == nil {
 		return wire.ProjectRemovalAssessment{}, fmt.Errorf("extension assessment unavailable")
 	}
-	state, err := o.Extensions.RemovalState()
+	state, err := o.Extensions.RemovalState(ctx)
 	if err != nil {
 		return wire.ProjectRemovalAssessment{}, err
 	}

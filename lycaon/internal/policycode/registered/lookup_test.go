@@ -6,17 +6,17 @@ import (
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Every row of the effective registry resolves to a code carrying the row's
 // visibility; an identifier with no row does not resolve.
 func TestLookupResolvesEveryEffectiveRow(t *testing.T) {
-	all, err := hintregistry.EffectiveProperties()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for id, props := range all {
+	entries, err := hintregistry.ListEffective()
+	testutil.FailErr(t, "hintregistry.ListEffective failed", err)
+	for _, entry := range entries {
+		id, props := entry.Code, entry.Properties
 		code, ok := registered.Lookup(id)
 		if !ok || code.String() != id || code.UIVisibility() != props.UIVisibility {
 			t.Errorf("%s = %+v, %v; row declares %q", id, code, ok, props.UIVisibility)

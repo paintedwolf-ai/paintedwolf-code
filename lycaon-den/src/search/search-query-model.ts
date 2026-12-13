@@ -183,10 +183,16 @@ export function segmentSearchQuery(query: string): QuerySegment[] {
   return segments;
 }
 
+/**
+ * Whether input at the cursor starts new text after a closed-vocabulary filter chip.
+ * Input that can still extend the chip's value, or any value of an open field, continues the chip.
+ * Without `text` (composition start), only a complete value closes the chip.
+ */
 export function isFilterBoundaryAtCursor(
   query: string,
   selectionStart: number,
   selectionEnd: number,
+  text?: string,
 ): boolean {
   if (
     selectionStart !== selectionEnd ||
@@ -199,12 +205,20 @@ export function isFilterBoundaryAtCursor(
   const before = query.slice(0, selectionStart);
   const segments = segmentSearchQuery(before);
   const last = segments[segments.length - 1];
-  return !!(
-    last &&
-    last.type === "filter" &&
-    last.value.trim() &&
-    last.start + last.raw.length === before.length
-  );
+  if (
+    !last ||
+    last.type !== "filter" ||
+    !last.value.trim() ||
+    last.start + last.raw.length !== before.length
+  ) {
+    return false;
+  }
+  const allowed = DSL_FIELD_VALUES[last.field];
+  if (!allowed) return false;
+  const values = allowed.map((entry) => entry.toLowerCase());
+  if (text === undefined) return values.includes(last.value.toLowerCase());
+  const typed = (last.value + text).toLowerCase();
+  return !values.some((entry) => entry.startsWith(typed));
 }
 
 export function insertTextAtFilterBoundary(
@@ -216,7 +230,7 @@ export function insertTextAtFilterBoundary(
   if (
     !text ||
     /^\s/u.test(text) ||
-    !isFilterBoundaryAtCursor(query, selectionStart, selectionEnd)
+    !isFilterBoundaryAtCursor(query, selectionStart, selectionEnd, text)
   ) {
     return null;
   }

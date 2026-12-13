@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -56,7 +57,7 @@ type WorkerSummaryEvalResult struct {
 	HintCode   policycode.Code
 	HintData   map[string]any
 	HintCopy   map[string]string
-	HintEffect oar.Effect
+	HintEffect oarcore.Effect
 	Grounding  api.CitationGrounding
 }
 
@@ -211,7 +212,7 @@ func decideWorkerSummary(
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
 	putWorkerRejectData(gc, obs, data)
 	var code policycode.Code
-	var effect oar.Effect
+	var effect oarcore.Effect
 	var copy map[string]string
 	res, err := in.Pipeline.EvaluateBlock(ctx, oar.AnchorWorkerReportCheck, gc)
 	if err != nil {
@@ -219,7 +220,7 @@ func decideWorkerSummary(
 	}
 	if res != nil && res.Decision != nil {
 		d := res.Decision
-		if d.Effect == oar.EffectBlock || d.Effect == oar.EffectNudge {
+		if d.Effect == oarcore.EffectBlock || d.Effect == oarcore.EffectNudge {
 			code, copy, effect = d.Code, d.Copy, d.Effect
 			if d.Data != nil {
 				data = d.Data

@@ -3,7 +3,7 @@ import { detectIndent, type IndentInfo } from "../../components/source/editor/in
 import { editorConfigPropsFromHost } from "../../components/source/editor/editorconfig.ts";
 import { editorConfigSettings, type FormatSources } from "../../components/source/editor/format-settings.ts";
 import { defaultEol, normalizeEolForEditor, type EolKind } from "../../components/source/editor/eol.ts";
-import { bufferKindFromSourceRead } from "./project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, bufferKindFromSourceRead } from "./project-files-buffer-kind.ts";
 import { fileBufferKey, type FileBufferKey } from "../components/project-files-model.ts";
 import type { FileDocumentOpening } from "./file-document-opening.ts";
 import { flushFilesDraftSyncFor, cancelFilesDraftSyncFor } from "./files-draft-sync.ts";
@@ -21,6 +21,7 @@ import {
   projectFilesState,
   setFilesStore,
   settleBufferPresentation,
+  type WorkerFault,
 } from "./files-buffer-state.ts";
 
 export { type LoadedDocumentText, markFilesDocumentUnavailable };
@@ -71,6 +72,46 @@ export function markFilesBufferLoading(projectId: string, key: FileBufferKey): v
   });
 }
 
+/** Records a worker workspace lifecycle fault while preserving last-loaded bytes. */
+export function applyFilesBufferWorkerFault(
+  projectId: string,
+  key: FileBufferKey,
+  fault: WorkerFault,
+  fallbackMessage: string,
+): void {
+  setFilesStore(projectId, (state) => {
+    const buf = state.byKey[key];
+    if (!buf) return;
+    buf.loading = false;
+    buf.workerFault = fault;
+    if (filesBufferNeedsBody(buf)) {
+      buf.loadError = fallbackMessage;
+    } else {
+      buf.loadError = null;
+    }
+    settleBufferPresentation(state, key);
+  });
+}
+
+/** Updates a worker buffer's expected incarnation and clears its fault before reloading. */
+export function setFilesBufferWorkerIncarnation(
+  projectId: string,
+  key: FileBufferKey,
+  incarnation: string | undefined,
+): void {
+  setFilesStore(projectId, (state) => {
+    const buf = state.byKey[key];
+    if (!buf) return;
+    buf.incarnation = incarnation?.trim() || undefined;
+    buf.workerFault = null;
+    buf.loadError = null;
+    buf.workerChange = undefined;
+    buf.workerRenamedFrom = undefined;
+    buf.workerChangesUnavailable = undefined;
+    buf.workerChangeKnown = undefined;
+  });
+}
+
 /** A superseded read settles without replacing the current draft. */
 export function finishFilesBufferLoad(projectId: string, key: FileBufferKey): void {
   setFilesStore(projectId, (state) => {
@@ -103,7 +144,8 @@ export function applyFilesBufferLoad(
   flushFilesDraftSyncFor(projectId, key);
   const held = projectFilesState(projectId).byKey[key];
   const fileId = res.file_id?.trim() ?? "";
-  const stableKey = held && fileId ? fileBufferKey(held.rootId, res.path, held.jobId, fileId) : key;
+  // Worker workspace buffers keep their workspaceKey identity so they never collide with project file IDs.
+  const stableKey = held && !held.workspaceKey && fileId ? fileBufferKey(held.rootId, res.path, held.jobId, fileId) : key;
   let reuseLoadedBuffer = false;
   if (stableKey !== key) {
     cancelFilesDraftSyncFor(projectId, key);
@@ -167,8 +209,12 @@ export function applyFilesBufferLoad(
     buf.mtime = res.modified_at?.trim() || null;
     buf.overLimit = res.over_limit;
     buf.encoding = res.encoding ?? null;
-    buf.writable = res.writable;
-    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.jobId && !res.deleted
+    buf.writable = isWorkerFileBuffer(buf) ? false : res.writable;
+    if (buf.workspaceKey && res.incarnation?.trim()) {
+      buf.incarnation = res.incarnation.trim();
+    }
+    buf.workerFault = null;
+    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !isWorkerFileBuffer(buf) && !res.deleted
       ? { status: "opening" } : undefined;
     buf.unsupportedEncodingDetected = null;
     buf.content = { state: "source", text, base: text };

@@ -2,7 +2,6 @@ import { fileEditsFromPart } from "./file-edit-model.ts";
 import { outsideHostPath } from "../../files/source/outside-namespace.ts";
 import type { FileEditPreview, NavigationTarget } from "../../api/types.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
-import type { RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { sourceChangeFromPresence, type SourceReaderChange } from "../../components/source/reader/source-reader-change.ts";
 
 /** One write in run order. */
@@ -140,55 +139,6 @@ export function fileEditStepsFromPart(part: ToolPartView): FileEditStep[] {
       tool: part.tool,
     };
   });
-}
-
-/** One turn's writes folded by file. */
-export type SegmentFolds = {
-  folds: FileEditFold[];
-  /** The folds each call anchors: the files it was first to write this turn. */
-  anchorFoldKeysByPartId: Map<string, string[]>;
-  /** Changes each call made past its result's bound. */
-  omittedByPartId: Map<string, number>;
-};
-
-/** Repeated writes to a file share the card anchored at its first write. */
-export function collectSegmentFolds(
-  items: readonly RawTranscriptItem[],
-): SegmentFolds[] {
-  const segments: SegmentFolds[] = [];
-  let steps: FileEditStep[] = [];
-  let anchorFoldKeysByPartId = new Map<string, string[]>();
-  let omittedByPartId = new Map<string, number>();
-  let seenFiles = new Set<string>();
-
-  const closeSegment = () => {
-    segments.push({ folds: foldFileEdits(steps), anchorFoldKeysByPartId, omittedByPartId });
-    steps = [];
-    anchorFoldKeysByPartId = new Map();
-    omittedByPartId = new Map();
-    seenFiles = new Set();
-  };
-
-  for (const item of items) {
-    if (item.kind === "user") {
-      closeSegment();
-      continue;
-    }
-    if (item.kind !== "tool") continue;
-    const omitted = item.part.fileEditsOmitted ?? 0;
-    if (omitted > 0) omittedByPartId.set(item.part.id, omitted);
-    for (const step of fileEditStepsFromPart(item.part)) {
-      steps.push(step);
-      const file = fileEditPathKey(step.snapshot, step.navigationTarget);
-      if (seenFiles.has(file)) continue;
-      seenFiles.add(file);
-      const anchored = anchorFoldKeysByPartId.get(item.part.id);
-      if (anchored) anchored.push(step.key);
-      else anchorFoldKeysByPartId.set(item.part.id, [step.key]);
-    }
-  }
-  closeSegment();
-  return segments;
 }
 
 export function fileEditFoldIsNoop(fold: FileEditFold): boolean {

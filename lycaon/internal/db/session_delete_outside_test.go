@@ -1,12 +1,9 @@
 package db
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -305,36 +302,6 @@ func TestMaintenancePassBoundsAndFairProgressWithPendingDeletedSession(t *testin
 	testutil.FailErr(t, "count pending", store.QueryRowContext(ctx, `SELECT count(*) FROM session_delete_reclamations`).Scan(&pending))
 	if remainingFiles != 0 || remainingJournals != 0 || pending != 0 {
 		t.Fatalf("after drain: files=%d journals=%d pending=%d, want 0/0/0", remainingFiles, remainingJournals, pending)
-	}
-}
-
-func TestFolderVariablesRegistryRefusesSessionDeleteReclamationsStore(t *testing.T) {
-	store := openTestDB(t)
-	ctx := t.Context()
-
-	var released []migrations.Baseline
-	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
-	resultPaths := migrations.ToolResultPaths()
-	steps := []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
-	}
-	baseRegistry, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
-	testutil.FailErr(t, "build base registry", err)
-
-	// 1.0.3-rc2 binary registry (terminated at WithFolderVariables).
-	rc2Target := migrations.Baseline{
-		Revision: 5,
-		Shape:    "6b0d35024bccede197c2eee6af08ac4a9addcda5b493769bc60f8501653e8691",
-	}
-	rc2Registry, err := baseRegistry.WithFolderVariables(rc2Target)
-	testutil.FailErr(t, "build 1.0.3-rc2 registry", err)
-
-	_, err = planUpgrade(ctx, store, rc2Registry)
-	var incompatible *StoreIncompatibleError
-	if !errors.As(err, &incompatible) || incompatible.Reason != RecoveryReasonSchemaMismatch {
-		t.Fatalf("1.0.3-rc2 registry opening session-delete-reclamations store = %v, want StoreIncompatibleError(%s)",
-			err, RecoveryReasonSchemaMismatch)
 	}
 }
 

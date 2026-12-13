@@ -4,7 +4,6 @@
 package privategit
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,9 +20,6 @@ var (
 	// ErrNativeToolGitMutationForbidden is returned when a native file-editing tool
 	// attempts to directly mutate .git metadata paths.
 	ErrNativeToolGitMutationForbidden = fmt.Errorf("%w: direct native file-tool mutation of .git is forbidden", fs.ErrPermission)
-
-	// ErrRemoteOperationRefused is returned when fetch or push is denied by RemotePolicy.
-	ErrRemoteOperationRefused = errors.New("privategit: remote operation refused by egress/approval policy")
 
 	// ErrIdentityMismatch is a worker that does not own the private worktree it names.
 	ErrIdentityMismatch = errors.New("privategit: worker or checkpoint identity mismatch")
@@ -115,25 +111,19 @@ const (
 	OriginNativeTool AccessOrigin = "native_tool"
 )
 
-// RemotePolicy governs egress, remote approval, and credential checks for fetch/push.
-type RemotePolicy struct {
-	AllowFetch      bool
-	AllowPush       bool
-	ApprovedRemotes map[string]bool
-	CredentialCheck func(ctx context.Context, op, remote, targetURL string) error
-}
-
 // MountedViewBinding records the adapter/supervisor-owned mount identity and lifecycle
 // facts that bind a worker view, root, and layeredfs.Core to a mounted workspace path.
 type MountedViewBinding struct {
 	ViewID string
 	// CoreViewID names the view whose Core serves a non-primary root; empty means ViewID.
-	CoreViewID   string
-	WorkerID     string
-	RootID       string
-	TrunkDir     string
-	MountPath    string
-	AdapterID    string
+	CoreViewID string
+	WorkerID   string
+	RootID     string
+	TrunkDir   string
+	MountPath  string
+	// Mounted is the binding adapter's declared preparation: true only for an adapter that mounts
+	// the workspace, never for one that copies it.
+	Mounted      bool
 	Core         *layeredfs.Core
 	MountID      string
 	ConnectionID string

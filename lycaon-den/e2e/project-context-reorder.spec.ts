@@ -101,5 +101,6 @@ modelIndependentWebE2e("reorders Context only from its grip and persists on drop
 
   await page.reload();
   await activateProject(page, project.id);
+  await expect(list).toBeVisible({ timeout: 60_000 });
   await expect.poll(order).toEqual(keyboardMoved);
 });

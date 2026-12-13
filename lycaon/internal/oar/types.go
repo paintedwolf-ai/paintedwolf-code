@@ -5,10 +5,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
-
-	"github.com/lycaon/lycaon/internal/guidance"
 )
 
 // Kind is the formal OAR rule tier.
@@ -28,16 +27,6 @@ var kindOrder = map[Kind]int{
 	KindInvariant: 2,
 	KindDetector:  3,
 }
-
-// Effect is the OAR Decision effect.
-type Effect string
-
-const (
-	EffectBlock Effect = "block"
-	EffectWarn  Effect = "warn"
-	EffectNudge Effect = "nudge"
-	EffectAllow Effect = "allow"
-)
 
 // OnFireAction is the closed declared-effect vocabulary (schema SSOT).
 type OnFireAction string
@@ -131,7 +120,7 @@ type Rule struct {
 	Selector    Selector
 	When        string
 	Flow        []string
-	Effect      Effect
+	Effect      oarcore.Effect
 	Enforcement string
 	Mandatory   bool
 	OnError     string
@@ -159,7 +148,7 @@ type Rule struct {
 
 // Decision is the engine outcome for one occurrence ([OAR-EVAL-6]).
 type Decision struct {
-	Effect Effect
+	Effect oarcore.Effect
 	Code   policycode.Code
 	// Rule is the qualified identifier ([OAR-DOC-22]): namespace/id, or the
 	// bare id when the document has no namespace.
@@ -178,7 +167,7 @@ type Decision struct {
 // whether or not its rule carries a code: one built outside the policy loader
 // may carry none, and it then raises the generic rule denial.
 func (d Decision) RaisedCode() policycode.Code {
-	if d.Code.IsZero() && d.Effect == EffectBlock {
+	if d.Code.IsZero() && d.Effect == oarcore.EffectBlock {
 		return policycode.ApprovalRuleDenied
 	}
 	return d.Code

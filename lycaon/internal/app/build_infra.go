@@ -70,7 +70,7 @@ func (b *serveBuilder) wireEvents() error {
 		return err
 	}
 
-	b.identity, err = deviceidentity.Load(b.startup.cfg.APIToken)
+	b.identity, err = deviceidentity.Load(b.startup.ctx, b.startup.cfg.APIToken)
 	if err != nil {
 		return err
 	}

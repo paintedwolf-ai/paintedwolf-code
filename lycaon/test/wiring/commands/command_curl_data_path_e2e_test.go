@@ -71,7 +71,7 @@ func TestCommandProgramCurlPreservesDataAndScreensModelDelivery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.program(t, tc.source, "")
-			if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-listener", "curl-fixture", nil) {
+			if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-listener") {
 				t.Fatal("listener grant failed")
 			}
 			testutil.FailErr(t, "seed expected", os.WriteFile(filepath.Join(s.dir, "expected.txt"), []byte(body), 0600))
@@ -251,7 +251,7 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.program(t, tc.source, approvals)
-			if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-proxy", "curl-fixture", nil) {
+			if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-proxy") {
 				t.Fatal("listener grant failed")
 			}
 			testutil.FailErr(t, "seed expected", os.WriteFile(filepath.Join(s.dir, "expected.txt"), []byte(body), 0o600))
@@ -289,7 +289,7 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 		approvalsWithWrite := approvals + "  - category: file\n    pattern: '*'\n    effect: allow\n"
 		s := p.withClient(t, mock, wire.CreateSessionRequest{}, approvalsWithWrite)
 		s.h.SeedProgress(t, t.Context(), s.session)
-		if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-proxy", "curl-fixture", nil) {
+		if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-proxy") {
 			t.Fatal("listener grant failed")
 		}
 
@@ -346,7 +346,7 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 		approvalsWithWrite := approvals + "  - category: file\n    pattern: '*'\n    effect: allow\n"
 		s := p.withClient(t, mock, wire.CreateSessionRequest{}, approvalsWithWrite)
 		s.h.SeedProgress(t, t.Context(), s.session)
-		if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-proxy", "curl-fixture", nil) {
+		if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-proxy") {
 			t.Fatal("listener grant failed")
 		}
 
@@ -399,7 +399,7 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 		}})
 		cleanSess := p.withClient(t, cleanMock, wire.CreateSessionRequest{}, balancedRules)
 		cleanSess.h.SeedProgress(t, t.Context(), cleanSess.session)
-		if !cleanSess.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(cleanSess.session, []uint16{uint16(port)}, "curl-proxy", "curl-fixture", nil) {
+		if !grantLoopbackConnect(cleanSess.h, cleanSess.session, []uint16{uint16(port)}, "curl-proxy") {
 			t.Fatal("listener grant failed")
 		}
 		promptAnsweringCards(t, cleanSess, "clean step 1")
@@ -431,7 +431,7 @@ func TestCommandProgramCurlResultIngestionAndFileCustody(t *testing.T) {
 		}})
 		ingestedSess := p.withClient(t, ingestedMock, wire.CreateSessionRequest{}, balancedRules)
 		ingestedSess.h.SeedProgress(t, t.Context(), ingestedSess.session)
-		if !ingestedSess.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(ingestedSess.session, []uint16{uint16(port)}, "curl-proxy", "curl-fixture", nil) {
+		if !grantLoopbackConnect(ingestedSess.h, ingestedSess.session, []uint16{uint16(port)}, "curl-proxy") {
 			t.Fatal("listener grant failed")
 		}
 		if cards := promptAnsweringCards(t, ingestedSess, "ingested step 1"); len(cards) != 0 {
@@ -530,7 +530,7 @@ func TestCommandProgramCurlRedirectDenialUnknownHopAndRecoveryRealAdapter(t *tes
 	approvals := "  - category: tool\n    pattern: http_request\n    effect: allow\n"
 	s := p.withClient(t, mock, wire.CreateSessionRequest{}, approvals)
 	s.h.SeedProgress(t, t.Context(), s.session)
-	if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-redirect-real", "curl-fixture", nil) {
+	if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-redirect-real") {
 		t.Fatal("listener grant failed")
 	}
 
@@ -728,7 +728,7 @@ func TestCommandProgramCurlCookieJarSecretAuthorityAndPersistentGrantRealAdapter
 	approvals := "  - category: tool\n    pattern: http_request\n    effect: allow\n  - category: network_recipient\n    pattern: '*'\n    effect: allow\n  - category: file\n    pattern: '*'\n    effect: allow\n"
 	s := p.withClient(t, mock, wire.CreateSessionRequest{}, approvals)
 	s.h.SeedProgress(t, t.Context(), s.session)
-	if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-cookie-real", "curl-fixture", nil) {
+	if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-cookie-real") {
 		t.Fatal("listener grant failed")
 	}
 
@@ -1051,7 +1051,7 @@ func TestCommandProgramCurlSecretDeliveryTimingAndUnlockLifecycle(t *testing.T) 
 	approvals := "  - category: tool\n    pattern: http_request\n    effect: allow\n  - category: network_recipient\n    pattern: '*'\n    effect: allow\n  - category: file\n    pattern: '*'\n    effect: allow\n"
 	s := p.withClient(t, mock, wire.CreateSessionRequest{}, approvals)
 	s.h.SeedProgress(t, t.Context(), s.session)
-	if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-timing-e2e", "curl-fixture", nil) {
+	if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-timing-e2e") {
 		t.Fatal("listener grant failed")
 	}
 

@@ -278,7 +278,7 @@ export function getLivePreviewsForSession(
     .sort((left, right) => left.revision - right.revision);
 }
 
-/** Parent task-card mirror for one worker-held page stream. */
+/** Parent tool-row mirror for one worker-held page stream. */
 export function getLatestPreviewForHolder(
   sessionId: string,
   holderSessionId: string,

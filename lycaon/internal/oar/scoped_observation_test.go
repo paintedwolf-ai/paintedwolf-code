@@ -8,13 +8,14 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
 
 func TestScopedRuleObservationKeepsConcurrentWitnessesSeparate(t *testing.T) {
 	rule := &Rule{
-		ID: "SCOPED", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce",
+		ID: "SCOPED", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce",
 		When: "tool == 'read' || tool == 'write'",
 		Copy: Copy{Title: "warning", Fix: "{{ " + NextStepsFact + " }}"},
 		NextSteps: &NextSteps{Steps: []NextStep{{

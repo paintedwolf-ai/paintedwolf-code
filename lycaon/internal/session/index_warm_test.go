@@ -324,7 +324,9 @@ func TestNavigationParsesWorktreeAbsolutePathsWithoutFilesystemValidation(t *tes
 	sessionFixture := storetest.New(t)
 
 	registry := project.NewSQLRegistry(sessionFixture.DB())
-	p, err := registry.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: t.TempDir()}}})
+	repo := t.TempDir()
+	testutil.FailErr(t, "mark the repository", os.Mkdir(filepath.Join(repo, ".git"), 0o755))
+	p, err := registry.Create(t.Context(), project.CreateParams{Roots: []project.AttachRootParams{{Path: repo}}})
 	testutil.FailErr(t, "project", err)
 	sessionStore := sessionFixture
 	sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, p.ID)

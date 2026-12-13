@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // chunkSpillDir retains completed chunks for resumption after a restart.
@@ -140,7 +140,7 @@ func saveChunk(dir string, index int, inputs []string, result *scanoutput.Result
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	raw, err := surveyjson.Marshal(chunkRecord{Paths: inputs, Result: result, SecretIdentities: result.SecretIdentities})
+	raw, err := literaljson.Marshal(chunkRecord{Paths: inputs, Result: result, SecretIdentities: result.SecretIdentities})
 	if err != nil {
 		return err
 	}

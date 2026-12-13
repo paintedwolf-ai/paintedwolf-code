@@ -154,7 +154,7 @@ export default [
     ignores: ["src/ui/height-toggle-motion.ts", "src/components/nav/TabBar.tsx"],
     syntax: ["CallExpression[callee.property.name='animate'] Property[key.name='height']"],
     seed: {
-      file: "src/components/TaskCard.tsx",
+      file: "src/components/tool/ToolPartCard.tsx",
       code: `export const open = (el: HTMLElement) => el.animate([{ height: "0px" }, { height: "40px" }], 120);`,
     },
   },

@@ -7,10 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -18,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
@@ -161,7 +160,7 @@ func TestFeedbackKickQueuedOnPhaseEntry(t *testing.T) {
 }
 
 func TestClarifyThenImplementTemplateOverridesPlanStub(t *testing.T) {
-	templates, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
+	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
 	testutil.FailErr(t, "load workflow templates", err)
 	tpl, ok := templates["clarify-then-implement-template"]
 	if !ok {

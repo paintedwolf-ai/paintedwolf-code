@@ -111,7 +111,7 @@ class RefusalTests(unittest.TestCase):
         self.assertIsNone(cancel.refusal(status, member, force=True))
 
     def test_an_adverse_health_observation_is_enough_on_its_own(self):
-        for state in sorted(cancel.ADVERSE_HEALTH):
+        for state in sorted(cancel.ADVERSE_STATES):
             with self.subTest(state=state):
                 stuck = entry(TICKET, "test:integration", "running", health={"state": state})
                 self.assertIsNone(cancel.refusal(self.status(stuck), stuck, force=False))

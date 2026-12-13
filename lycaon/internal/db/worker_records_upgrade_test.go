@@ -71,18 +71,18 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	workers := map[string]string{}
 	agents := map[string]string{}
 	func() {
-		rows, err := reader.QueryContext(t.Context(), `SELECT name, id, agent_type, COALESCE(child_session_id, ''), scope_mode, brief FROM workers WHERE session_id = 'parent' ORDER BY name`)
+		rows, err := reader.QueryContext(t.Context(), `SELECT name, id, agent_type, COALESCE(child_session_id, ''), scope_mode, json_extract(charter_json, '$.goal') FROM workers WHERE session_id = 'parent' ORDER BY name`)
 		testutil.FailErr(t, "read workers", err)
 		defer func() { testutil.FailErr(t, "close workers", rows.Close()) }()
 		for rows.Next() {
-			var name, id, agent, child, scope, brief string
-			testutil.FailErr(t, "scan worker", rows.Scan(&name, &id, &agent, &child, &scope, &brief))
+			var name, id, agent, child, scope, goal string
+			testutil.FailErr(t, "scan worker", rows.Scan(&name, &id, &agent, &child, &scope, &goal))
 			workers[name] = id
 			agents[name] = agent
 			switch name {
 			case "implementer-1":
-				if child != "child-1" || scope != "write" || brief != "brief of j3" {
-					t.Fatalf("implementer-1 = child %q scope %q brief %q", child, scope, brief)
+				if child != "child-1" || scope != "write" || goal != "brief of j3" {
+					t.Fatalf("implementer-1 = child %q scope %q goal %q", child, scope, goal)
 				}
 			case "repo-researcher-1":
 				if child != "" {

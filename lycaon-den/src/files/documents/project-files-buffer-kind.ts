@@ -11,6 +11,21 @@ export function isComposedBufferKind(kind: FileBufferKind): kind is "diff" | "di
   return kind === "diff" || kind === "diffs" || kind === "walk" || kind === "trust" || kind === "chat" || kind === "briefing";
 }
 
+type WorkerFileAddress = { kind?: FileBufferKind; workspaceKey?: string | null; jobId?: string | null };
+
+/** Private file scope, stable across job rebinding and distinct from a project file. */
+export function workerFileScope(address: WorkerFileAddress | null | undefined): string | undefined {
+  if (!address || (address.kind && isComposedBufferKind(address.kind))) return undefined;
+  const key = address.workspaceKey?.trim();
+  if (key) return `workspace\0${key}`;
+  const job = address.jobId?.trim();
+  return job ? `job\0${job}` : undefined;
+}
+
+export function isWorkerFileBuffer(buffer: WorkerFileAddress | null | undefined): boolean {
+  return workerFileScope(buffer) !== undefined;
+}
+
 /** Image MIME values accepted from host sniffing. */
 const LOCKED_IMAGE_MIMES = new Set([
   "image/png",

@@ -1,16 +1,17 @@
 package toolexecution
 
 import (
+	"github.com/lycaon/lycaon/internal/toolsecrets"
+
 	"context"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/toolsecrets"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // presenceAvailable reports whether this device can verify presence.
@@ -89,15 +90,11 @@ func (e *Secrets) ensureHeldUnlocked(
 	if err != nil {
 		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)
 	}
-	coalesceKey, err := identitykey.Of("vault-unlock", held.ChatSessionID)
-	if err != nil {
-		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)
-	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Title: hitl.TitleUnlockForThisChat,
 		ToolCallID: finding.ToolCallID, ProjectID: finding.ProjectID,
 		SecretScreen: screen, SecretScreenHit: true, SkipGrantOfferAutofill: true,
-		CoalesceKey: coalesceKey.String(),
+		CoalesceKey: "vault-unlock:" + held.ChatSessionID,
 	})
 	if err != nil {
 		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)
@@ -163,6 +160,8 @@ func (e *Secrets) awaitPendingUnlock(ctx context.Context, chatSessionID string) 
 	_, refusalsBefore := e.heldAsks.state(chatSessionID)
 	ticker := time.NewTicker(heldAskPoll)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "toolexecution.Secrets.awaitPendingUnlock", heldAskPoll)
+	defer tick.Stop()
 	for {
 		if _, open := e.vaultUnlocks.Active(chatSessionID); open {
 			return unlockWaitUnlocked
@@ -178,6 +177,7 @@ func (e *Secrets) awaitPendingUnlock(ctx context.Context, chatSessionID string) 
 		case <-ctx.Done():
 			return unlockWaitLocked
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

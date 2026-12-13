@@ -5,18 +5,8 @@ import (
 	"strings"
 )
 
-// DialedHostHandlePrefix keys mediated egress observations.
-const DialedHostHandlePrefix = "dialed_host#"
-
 // DialedHostSourceTool identifies the mediated egress plane.
 const DialedHostSourceTool = "network_egress"
-
-// RetrievedHostHandlePrefix keys hosts a retrieval capability reached.
-const RetrievedHostHandlePrefix = "retrieved_host#"
-
-// AuditedHostHandlePrefix keys hosts the chat's own dial reached while it had
-// read nothing untrusted.
-const AuditedHostHandlePrefix = "audited_host#"
 
 // Contact is how this chat reached a host.
 type Contact uint8
@@ -34,25 +24,20 @@ const (
 	ContactOwn
 )
 
-// DialedHostRecord records one allowed dial of the chat's own.
-func DialedHostRecord(host string) (Record, bool) {
-	return contactRecord(DialedHostHandlePrefix, host)
+// contactHandlePrefixes is the contact handle grammar: ContactRecord writes
+// these prefixes and contactOfHandle reads them. Ledgers persist the handles.
+var contactHandlePrefixes = map[Contact]string{
+	ContactRetrieval: "retrieved_host#",
+	ContactAudited:   "audited_host#",
+	ContactOwn:       "dialed_host#",
 }
 
-// AuditedHostRecord records a dial of the chat's own made while it had read
-// nothing untrusted.
-func AuditedHostRecord(host string) (Record, bool) {
-	return contactRecord(AuditedHostHandlePrefix, host)
-}
-
-// RetrievedHostRecord records a retrieval capability reaching a source.
-func RetrievedHostRecord(host string) (Record, bool) {
-	return contactRecord(RetrievedHostHandlePrefix, host)
-}
-
-func contactRecord(prefix, host string) (Record, bool) {
+// ContactRecord records how this chat reached host. There is no record for
+// ContactNone, an undeclared contact or a value that is not a plain host.
+func ContactRecord(contact Contact, host string) (Record, bool) {
+	prefix, ok := contactHandlePrefixes[contact]
 	host = strings.ToLower(strings.TrimSpace(host))
-	if host == "" || strings.ContainsAny(host, "/ \t") {
+	if !ok || host == "" || strings.ContainsAny(host, "/ \t") {
 		return Record{}, false
 	}
 	return Record{
@@ -63,4 +48,13 @@ func contactRecord(prefix, host string) (Record, bool) {
 		SourceTool: DialedHostSourceTool,
 		URL:        (&url.URL{Scheme: "https", Host: host}).String(),
 	}, true
+}
+
+func contactOfHandle(handle string) Contact {
+	for contact, prefix := range contactHandlePrefixes {
+		if strings.HasPrefix(handle, prefix) {
+			return contact
+		}
+	}
+	return ContactNone
 }

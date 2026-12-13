@@ -40,6 +40,22 @@ class QualificationSourceTests(unittest.TestCase):
         result = self.choose(ENVIRONMENT)
         self.assertEqual(result, selection())
 
+    def test_custody_only_executes_the_bound_main_tree(self):
+        for change, ancestor in [({}, 0), ({"source_tree": SOURCE}, 0), ({"controller_sha": SOURCE}, 0), ({}, 1)]:
+            env = dict(ENVIRONMENT, QUALIFICATION_RECORD=json.dumps(selection() | change))
+            with self.subTest(change=change, ancestor=ancestor), patch.object(source.subprocess, "run") as run, \
+                    patch.object(source.subprocess, "check_output", return_value=TREE):
+                run.return_value.returncode = ancestor
+                if change or ancestor:
+                    with self.assertRaises(ValueError):
+                        source.checkout_bound_source(env)
+                    self.assertFalse(any("checkout" in c.args[0] for c in run.call_args_list))
+                else:
+                    source.checkout_bound_source(env)
+                    run.assert_any_call(["git", "merge-base", "--is-ancestor", SOURCE, "refs/remotes/origin/main"],
+                                        cwd=source.ROOT)
+                    run.assert_called_with(["git", "checkout", "--detach", SOURCE], cwd=source.ROOT, check=True)
+
     def test_default_source_and_commit_identity(self):
         self.assertEqual(self.choose({**ENVIRONMENT, "QUALIFICATION_SOURCE": ""})["source_sha"], CONTROLLER)
         with patch.object(source.subprocess, "check_output", return_value=SOURCE + "\n") as git:

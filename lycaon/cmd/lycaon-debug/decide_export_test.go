@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -87,7 +88,7 @@ func (f exportFixture) receipt(t *testing.T, sessionID, opening, state, decision
 	t.Helper()
 	_, err := store.NewSQL(f.handle).Turns.PutTurnLoadReceipt(t.Context(), store.TurnLoadReceipt{
 		SessionID: sessionID, OpeningMessageID: opening, Trigger: store.TurnLoadTriggerTurn, SurfaceID: "implement_investigate",
-		StateJSON: state, Decisions: decisions, Standing: "{}", Abstained: true, Reason: "engine disabled", CreatedAt: time.Now().UTC(),
+		StateJSON: state, Decisions: decisions, Standing: "{}", Abstained: true, Reason: string(decide.AbstainEngineDisabled), CreatedAt: time.Now().UTC(),
 	})
 	testutil.FailErr(t, "put receipt", err)
 }

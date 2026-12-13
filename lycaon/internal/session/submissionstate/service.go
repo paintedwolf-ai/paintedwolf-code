@@ -80,16 +80,16 @@ func (m *Service) PromptPendingAmong(sessionID string, unsettled []string) bool 
 	return false
 }
 
-// SessionState reads the status and prompt_pending a session event carries.
-func (m *Service) SessionState(ctx context.Context, sessionID string) (api.SessionStatus, bool, error) {
+// SessionState reads the stored snapshot a session event carries.
+func (m *Service) SessionState(ctx context.Context, sessionID string) (events.SessionState, error) {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.submissionStore == nil) {
-		return "", false, fmt.Errorf("session manager unavailable")
+		return events.SessionState{}, fmt.Errorf("session manager unavailable")
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
 	if err != nil {
-		return "", false, err
+		return events.SessionState{}, err
 	}
-	return sess.Status, m.PromptPending(ctx, sessionID), nil
+	return events.SessionState{Status: sess.Status, PromptPending: m.PromptPending(ctx, sessionID), Title: sess.Title}, nil
 }
 
 // Publish republishes the session after a pending-prompt change

@@ -231,12 +231,11 @@ func TestSessionModeAskToAgentUpgradePersistsAcrossSQLReopenAndIgnoresPreStartSw
 		t.Fatalf("upgraded authority after reopen = %+v", reopenedAuth)
 	}
 	testutil.FailErr(t, "append agent_enabled notice", reopenedStore.Transcript.AppendMessages(ctx, startedAsk.ID, api.Message{
-		ID:           AgentEnabledMessageID(startedAsk.ID),
-		Role:         api.MessageRoleUser,
-		Origin:       api.MessageOriginHost,
-		Kind:         api.MessageKindHostNudge,
-		HostSignalID: agentModeEnabledSignalID,
-		Content:      "[host:session-agent-enabled]\nAgent mode is now active.",
+		ID:      AgentEnabledMessageID(startedAsk.ID),
+		Role:    api.MessageRoleUser,
+		Origin:  api.MessageOriginHost,
+		Kind:    api.MessageKindHostNudge,
+		Content: "[host:session-agent-enabled]\nAgent mode is now active.",
 	}))
 	deliveredAuth, err := reopenedStore.Sessions.ResolveEffectiveMode(ctx, startedAsk.ID)
 	testutil.FailErr(t, "read authority after notice delivery", err)

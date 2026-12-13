@@ -30,6 +30,10 @@ const (
 // Inspect reads the revision and exact physical schema from the provided connection.
 type Inspect func(context.Context, DBTX) (Baseline, error)
 
+// ErrLedgerMismatch means recorded migration history disagrees with the
+// registered steps, rather than an interrupted or failed ledger read.
+var ErrLedgerMismatch = errors.New("migration ledger differs from registered history")
+
 // CheckLedger verifies recorded migration identities and checksums.
 func (r *Registry) CheckLedger(ctx context.Context, database DBTX, revision int) error {
 	rows, err := database.QueryContext(ctx, `SELECT id, checksum, from_revision, to_revision FROM schema_migrations ORDER BY to_revision`)
@@ -41,34 +45,17 @@ func (r *Registry) CheckLedger(ctx context.Context, database DBTX, revision int)
 		var id, checksum string
 		var from, to int
 		if err := rows.Scan(&id, &checksum, &from, &to); err != nil {
-			return err
+			return fmt.Errorf("scan migration ledger: %w", err)
 		}
 		step, ok := r.byID[id]
-		if !ok || step.From.Revision != from || step.To.Revision != to || to > revision || !r.matchesLedgerChecksum(step, checksum) {
-			return fmt.Errorf("migration ledger entry %q differs from registered history", id)
+		if !ok || step.From.Revision != from || step.To.Revision != to || to > revision || (r.sealed(step) && checksum != step.Checksum) {
+			return fmt.Errorf("%w: entry %q", ErrLedgerMismatch, id)
 		}
 	}
-	return rows.Err()
-}
-
-func (r *Registry) matchesLedgerChecksum(step Step, checksum string) bool {
-	if checksum == step.Checksum {
-		return true
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate migration ledger: %w", err)
 	}
-	if len(r.formatSteps) == 0 || step.ID != "source-manifests-and-command-records" ||
-		step.From.Revision != 4 || step.To.Revision != 5 {
-		return false
-	}
-	// The shape gate independently proves the exact physical precursor or
-	// destination. Keep its recorded revision history through the format move.
-	switch checksum {
-	case "975a289c2ead3db716cea465c7c185ca9754e12dafb7dc1e5c73f7ec34f9fa1a",
-		"9610745efdb16f2ac4e052250ed0f5a578fb850ab2cecccf84885ad61c3a5631",
-		"0003f4e8975ec9e73682d7e7e886f9116d5c17e2d34309e12a9cb946a7281741":
-		return true
-	default:
-		return false
-	}
+	return nil
 }
 
 // Execute applies the whole route atomically inside one immediate transaction;

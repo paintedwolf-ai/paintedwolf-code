@@ -42,25 +42,22 @@ func promptTitle(text string) string {
 	return trimSessionTitle(strings.Join(strings.Fields(text), " "))
 }
 
-// Validate the whole response before trimming it to a display label.
+// usableTitle is the one acceptance rule for a model-proposed title, applied to
+// the whole response before trimming: one line, at most maxSessionTitleRunes,
+// and at least one letter or digit.
 func usableTitle(raw string) bool {
-	candidate := strings.Trim(strings.TrimSpace(raw), `"'`)
-	if strings.ContainsAny(candidate, "\r\n") || len([]rune(candidate)) > maxSessionTitleRunes ||
-		strings.IndexFunc(candidate, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
-		return false
-	}
-	folded := strings.ToLower(candidate)
-	for _, prefix := range []string{"i ", "i'm ", "i’m ", "sorry", "as an ai", "here is ", "here's ", "here’s ", "sure,", "certainly,"} {
-		if strings.HasPrefix(folded, prefix) {
-			return false
-		}
-	}
-	return true
+	candidate := titleCandidate(raw)
+	return !strings.ContainsAny(candidate, "\r\n") && len([]rune(candidate)) <= maxSessionTitleRunes &&
+		strings.IndexFunc(candidate, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0
+}
+
+// titleCandidate strips the space and quotes a model may wrap a title in.
+func titleCandidate(s string) string {
+	return strings.Trim(strings.TrimSpace(s), `"'`)
 }
 
 func trimSessionTitle(s string) string {
-	s = strings.TrimSpace(s)
-	s = strings.Trim(s, `"'`)
+	s = titleCandidate(s)
 	runes := []rune(s)
 	if len(runes) > maxSessionTitleRunes {
 		prefix := runes[:maxSessionTitleRunes]

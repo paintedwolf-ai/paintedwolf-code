@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -37,7 +38,7 @@ keeps only the vault identity in Keychain; packaged Linux installs keep it in
 the vault identity service. Other release platforms require a native credential
 custodian. Development builds use a private local identity file.`
 
-func runCredentials(args []string) error {
+func runCredentials(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%s", recoveryUsage)
 	}
@@ -68,7 +69,7 @@ func runCredentials(args []string) error {
 		}
 		return describeCustody(os.Stdout, slots[0].Path)
 	case "purge":
-		return purgeCredentials(args[1:], slots)
+		return purgeCredentials(ctx, args[1:], slots)
 	default:
 		return fmt.Errorf("unknown credentials command %q\n%s", args[0], recoveryUsage)
 	}
@@ -134,7 +135,7 @@ func runningEnginePID() int {
 	return manifest.PID
 }
 
-func purgeCredentials(args []string, slots []credentialstore.Slot) error {
+func purgeCredentials(ctx context.Context, args []string, slots []credentialstore.Slot) error {
 	fs := flag.NewFlagSet("credentials purge", flag.ContinueOnError)
 	confirm := fs.Bool("yes", false, "confirm removal of every stored credential")
 	if err := fs.Parse(args); err != nil {
@@ -151,7 +152,7 @@ func purgeCredentials(args []string, slots []credentialstore.Slot) error {
 	if len(slots) == 0 {
 		return nil
 	}
-	if err := credentialstore.PurgeVault(slots[0].Path); err != nil {
+	if err := credentialstore.PurgeVault(ctx, slots[0].Path); err != nil {
 		return err
 	}
 	fmt.Fprintln(os.Stderr, "purged encrypted credential vault and identity")

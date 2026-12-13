@@ -89,7 +89,7 @@ export function holdPresentedChat(
   return next;
 }
 
-/** One derived navigation tuple for Shell render gates — see docs/project-space.md. */
+/** One derived navigation tuple for Shell render gates — see docs/projects.md#project-space-in-den. */
 export function deriveStageScope(
   shell: Pick<ShellStoreState, "activeProjectId" | "foreground" | "opening">,
   appStore: Pick<AppState, "currentSession" | "chatHydrationLock">,

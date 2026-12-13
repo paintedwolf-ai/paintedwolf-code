@@ -7,8 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestAnthropicAdaptiveThinkingUsesEffortWithoutBudget(t *testing.T) {
@@ -133,7 +133,7 @@ func TestAnthropicOmittedThinkingContinuationPreservesWireField(t *testing.T) {
 			{Role: api.MessageRoleUser, Content: "continue"},
 		},
 	}, false)
-	wire, err := surveyjson.Marshal(req)
+	wire, err := literaljson.Marshal(req)
 	if err != nil {
 		t.Fatalf("marshal request: %v", err)
 	}

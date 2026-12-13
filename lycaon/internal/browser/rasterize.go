@@ -82,11 +82,11 @@ func (r *Rasterizer) Rasterize(ctx context.Context, req RasterizeRequest) (Raste
 			"render_kit_available": designkit.FontFamilies(),
 		})
 	}
-	if ire := designkit.ValidateIconRefs(req.Markup); ire != nil {
+	if unknown := designkit.UnknownIconRefs(req.Markup); unknown != nil {
 		return RasterizeResult{}, browserengine.Reject(policycode.RenderKitUnknown, map[string]any{
 			"render_kit_kind":        "icon",
-			"unknown":                ire.Unknown,
-			"render_kit_suggestions": ire.Suggestions,
+			"unknown":                unknown.Unknown,
+			"render_kit_suggestions": unknown.Suggestions,
 			"naming":                 designkit.IconNamingGuide(),
 		})
 	}

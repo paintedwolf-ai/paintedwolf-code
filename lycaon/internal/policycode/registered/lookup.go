@@ -42,5 +42,5 @@ func In(policy []hintregistry.Entry, id string) (policycode.Code, bool) {
 // Row returns the code a policy registry row declares, for a consumer that
 // compiles the row itself, such as a policy rule.
 func Row(entry hintregistry.Entry) policycode.Code {
-	return codevalue.New(entry.Code, entry.Properties.UIVisibility)
+	return policycode.New(entry.Code, entry.Properties.UIVisibility, codevalue.Key{})
 }

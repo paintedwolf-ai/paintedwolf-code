@@ -200,9 +200,13 @@ func (s *Mutations) admitSourceRequestBody(w http.ResponseWriter, r *http.Reques
 		return nil, "", false
 	}
 	var keyed struct {
-		OperationID string `json:"operation_id"`
+		OperationID  string `json:"operation_id"`
+		WorkspaceKey string `json:"workspace_key"`
 	}
 	_ = json.Unmarshal(body, &keyed)
+	if s.rejectWorkerMutation(w, keyed.WorkspaceKey) {
+		return nil, "", false
+	}
 	id, err := uuid.Parse(strings.TrimSpace(keyed.OperationID))
 	if err != nil {
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,

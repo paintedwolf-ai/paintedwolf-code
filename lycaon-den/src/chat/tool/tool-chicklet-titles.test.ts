@@ -48,10 +48,12 @@ const SAMPLE_ARGS: Record<string, Record<string, unknown>> = {
   reject_overlay: { overlay_id: "job-overlay-1", reason: "superseded" },
   preview_overlay: { overlay_id: "job-overlay-1", path: "main.go" },
   task: {
+    name: "login-builder",
     agent_type: "implementer",
     description: "Add login form",
   },
   delegate_dispatch: {
+    name: "auth-survey",
     subagent_type: "repo-researcher",
     description: "Survey auth flow",
   },
@@ -137,16 +139,21 @@ describe("tool-chicklet-titles", () => {
     expect(TOOL_CHICKLET_RUNNING_LABELS.task).toBeDefined();
     expect(
       resolveChickletTitle("task", {
+        name: "login-builder",
         agent_type: "implementer",
-        description: "Add login",
       }),
-    ).toBe("implementer · Add login");
+    ).toBe("login-builder");
+    expect(
+      resolveChickletTitle("task", {
+        agent_type: "implementer",
+      }),
+    ).toBe("Worker");
     expect(
       resolveChickletTitle("delegate_dispatch", {
+        name: "auth-survey",
         subagent_type: "repo-researcher",
-        description: "Survey auth",
       }),
-    ).toBe("repo-researcher · Survey auth");
+    ).toBe("auth-survey");
   });
 
   it("builds contextual chicklet subtitles for representative tools", () => {

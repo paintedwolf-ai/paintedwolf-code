@@ -20,17 +20,19 @@ import (
 // WorkCounters tracks ordinary product catalog work independently of any
 // opt-in diagnostic sampling.
 type WorkCounters struct {
-	DirReads         int64 `json:"dir_reads"`
-	MetadataReads    int64 `json:"metadata_reads"`
-	PublishedBatches int64 `json:"published_batches"`
-	RowsRead         int64 `json:"rows_read"`
+	DirReads                  int64 `json:"dir_reads"`
+	MembershipValidationReads int64 `json:"membership_validation_reads"`
+	MetadataReads             int64 `json:"metadata_reads"`
+	PublishedBatches          int64 `json:"published_batches"`
+	RowsRead                  int64 `json:"rows_read"`
 }
 
 type atomicWorkCounters struct {
-	dirReads         atomic.Int64
-	metadataReads    atomic.Int64
-	publishedBatches atomic.Int64
-	rowsRead         atomic.Int64
+	dirReads                  atomic.Int64
+	membershipValidationReads atomic.Int64
+	metadataReads             atomic.Int64
+	publishedBatches          atomic.Int64
+	rowsRead                  atomic.Int64
 }
 
 func (c *atomicWorkCounters) snapshot() WorkCounters {
@@ -38,10 +40,11 @@ func (c *atomicWorkCounters) snapshot() WorkCounters {
 		return WorkCounters{}
 	}
 	return WorkCounters{
-		DirReads:         c.dirReads.Load(),
-		MetadataReads:    c.metadataReads.Load(),
-		PublishedBatches: c.publishedBatches.Load(),
-		RowsRead:         c.rowsRead.Load(),
+		DirReads:                  c.dirReads.Load(),
+		MembershipValidationReads: c.membershipValidationReads.Load(),
+		MetadataReads:             c.metadataReads.Load(),
+		PublishedBatches:          c.publishedBatches.Load(),
+		RowsRead:                  c.rowsRead.Load(),
 	}
 }
 

@@ -103,6 +103,9 @@ func (s *CheckpointActions) HandleResolveCheckpoint(w http.ResponseWriter, r *ht
 				Signature: req.Presence.Signature,
 			})
 		}
+		if len(req.PathRungs) > 0 {
+			resolver = resolver.WithPathRungs(req.PathRungs)
+		}
 		resp, err := s.options.ResolveApprovalOptionBy(r.Context(), sessionID, checkpointID, req.OptionID, resolver)
 		if err != nil {
 			s.writeCheckpointResolveError(w, r, err)
@@ -176,6 +179,8 @@ func (s *CheckpointActions) writeCheckpointResolveError(w http.ResponseWriter, r
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "kind"}, "kind does not match the checkpoint")
 	case errors.Is(err, hitl.ErrApprovalOptionNotFound), errors.Is(err, hitl.ErrApprovalOptionUnavailable), errors.Is(err, hitl.ErrApprovalOptionRequired):
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "option_id"}, "option_id is not an available option for this approval")
+	case errors.Is(err, hitl.ErrPathRungsInvalid):
+		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "path_rungs"}, "path_rungs does not match this approval's path subjects")
 	case errors.Is(err, hitl.ErrContentApplyHunkNotFound), errors.Is(err, hitl.ErrContentApplySelectionInvalid):
 		s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": "approved_hunks"}, "approved_hunks does not match the proposed change")
 	default:
@@ -198,6 +203,9 @@ func resolveFromRequest(req wire.ResolveCheckpointRequest) (*hitl.DecisionResult
 	}
 	if req.Presence != nil && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
 		return nil, nil, &resolveFieldError{"presence", "presence accompanies an approving tool_approval resolution"}
+	}
+	if len(req.PathRungs) > 0 && (req.Kind != wire.CheckpointKindToolApproval || req.Action != wire.ApprovalActionApprove) {
+		return nil, nil, &resolveFieldError{"path_rungs", "path_rungs accompanies an approving tool_approval resolution"}
 	}
 	switch req.Kind {
 	case wire.CheckpointKindToolApproval:

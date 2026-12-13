@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // DensityDeps names the live resources one density pass reads.
@@ -27,11 +28,14 @@ func RunDensity(ctx context.Context, deps DensityDeps, cfg DensityConfig) error 
 	}
 	ticker := time.NewTicker(cfg.PollInterval())
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("contentblob.RunDensity", cfg.PollInterval())
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			if err := RunDensityPass(ctx, deps, cfg); err != nil {
 				return err
 			}

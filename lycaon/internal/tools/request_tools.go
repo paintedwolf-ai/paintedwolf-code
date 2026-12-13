@@ -17,9 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // RequestToolsBoundary is the profile-deferral view request_tools validates against.
@@ -153,7 +153,7 @@ func (t requestTools) run(ctx context.Context, args map[string]any, tctx ToolCon
 	if t.deps.Record != nil {
 		t.deps.Record(ctx, tctx, outcome, result, time.Since(started))
 	}
-	raw, err := surveyjson.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	return string(raw), err
 }
 

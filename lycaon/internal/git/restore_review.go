@@ -120,7 +120,7 @@ func prepareRestoreReview(ctx context.Context, dir, source string, staged, workt
 }
 
 func (r *restoreReview) prepareFiles(ctx context.Context, dir string, staged, worktree bool, paths []string) error {
-	top, ok := probeToplevel(ctx, dir)
+	top, ok, _ := probeToplevel(ctx, dir)
 	if !ok {
 		return fmt.Errorf("restore repository root is unavailable")
 	}

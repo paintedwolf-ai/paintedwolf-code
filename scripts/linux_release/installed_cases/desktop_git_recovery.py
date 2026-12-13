@@ -121,6 +121,9 @@ def _check_store_db_integrity(store_path: Path) -> str:
 
 
 def _run_interrupted_capture_and_restore(binding: dict) -> tuple[dict, dict[str, bytes]]:
+    if 'recovery' in binding.get('case_inputs', {}):
+        from .interrupted_recovery import run
+        return run(binding)
     with tempfile.TemporaryDirectory(prefix="pw-interrupted-restore-") as tmpdir:
         project_dir = (Path(tmpdir) / "restore-fixture").resolve()
         project_dir.mkdir(parents=True, exist_ok=True)

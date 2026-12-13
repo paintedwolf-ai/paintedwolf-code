@@ -118,9 +118,9 @@ func (r *registryRouting) modelSnapshot(ctx context.Context, providerID string) 
 	cacheKey := discoveryCacheKey(providerID, profile, entry.BaseURL, key)
 	var models []modelinfo.Entry
 	var lastErr error
-	fresh := false
+	valid := false
 	if r.discovery != nil {
-		models, _, fresh, lastErr = r.discovery.Snapshot(cacheKey)
+		models, _, valid, lastErr = r.discovery.Snapshot(cacheKey)
 	}
 	feed, status, usable := r.feedSnapshot()
 	// A transient refresh failure does not erase the last successful catalog.
@@ -130,7 +130,7 @@ func (r *registryRouting) modelSnapshot(ctx context.Context, providerID string) 
 		result.DiscoveryStatus = DiscoveryStatusError
 	}
 	r.publishHydratedProviders(snapshot, map[string][]modelinfo.Entry{providerID: result.Models})
-	if fresh || r.discovery == nil || profile.Discovery == providerprofile.DiscoveryNone {
+	if valid || r.discovery == nil || profile.Discovery == providerprofile.DiscoveryNone {
 		return result, noop
 	}
 	return result, func() {
@@ -197,20 +197,13 @@ func ReadyToAssignExistsSlot(configured bool, kind string, models []modelinfo.En
 }
 
 func (r *Registry) RequestBudget(ctx context.Context, providerID string, req modelcall.CompletionRequest) modelcall.RequestBudget {
-	var snapshot *providerRegistrySnapshot
-	if r != nil {
-		snapshot = r.snapshot.Load()
-	}
-	if err := snapshot.checkRecoveryTarget(req.RecoveryTarget, providerID, req.Model); err != nil {
-		return modelcall.RequestBudget{Err: err}
-	}
 	req.Messages = transcript.Project(req.Messages)
 	budget := modelcall.RequestBudget{Input: modelcall.EstimateRequestInput(req), Output: modelcall.CompletionTokenLimit(req, 0, modelcall.OrchestrationMaxTokens, req.Think, false), Headroom: 1024}
 	if r == nil {
 		return budget
 	}
 	// Planning reads the adapter without dispatch middleware.
-	if snapshot != nil {
+	if snapshot := r.snapshot.Load(); snapshot != nil {
 		provider := providerAdapter(snapshot.providers[providerID])
 		if provider != nil {
 			policy := thinkingPolicyProvider{Provider: provider, registry: r}

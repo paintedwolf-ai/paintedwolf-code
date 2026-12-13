@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // RecallProjection carries the visible parts of a recorded or search recall.
@@ -51,12 +51,12 @@ func ProjectRecall(content string) (RecallProjection, bool) {
 			entry["body_part"] = json.RawMessage(strconv.Itoa(len(sources)))
 			delete(entry, "content")
 		}
-		encoded, err := surveyjson.Marshal(entries)
+		encoded, err := literaljson.Marshal(entries)
 		if err != nil {
 			return RecallProjection{}, false
 		}
 		history["entries"] = encoded
-		if encoded, err = surveyjson.Marshal(history); err != nil {
+		if encoded, err = literaljson.Marshal(history); err != nil {
 			return RecallProjection{}, false
 		}
 		metadata["history"] = encoded
@@ -85,13 +85,13 @@ func ProjectRecall(content string) (RecallProjection, bool) {
 			hit["body_part"] = json.RawMessage(strconv.Itoa(len(sources)))
 			delete(hit, "body")
 		}
-		encoded, err := surveyjson.Marshal(hits)
+		encoded, err := literaljson.Marshal(hits)
 		if err != nil {
 			return RecallProjection{}, false
 		}
 		metadata["hits"] = encoded
 	}
-	encoded, err := surveyjson.Marshal(metadata)
+	encoded, err := literaljson.Marshal(metadata)
 	if err != nil {
 		return RecallProjection{}, false
 	}

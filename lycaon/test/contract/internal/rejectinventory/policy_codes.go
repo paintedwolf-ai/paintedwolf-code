@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	policyCodeValuePath = "github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
-	policyCodeTree      = "github.com/lycaon/lycaon/internal/policycode"
+	policyCodeTree = "github.com/lycaon/lycaon/internal/policycode"
 )
 
 // isPolicyCode reports whether t is the generated policy code value type.
@@ -23,7 +22,7 @@ func isPolicyCode(t types.Type) bool {
 		return false
 	}
 	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Name() == "Code" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == policyCodeValuePath
+	return ok && n.Obj().Name() == "Code" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == policyCodeTree
 }
 
 // policyCodeLookup reports a policycode function that resolves an identifier
@@ -43,7 +42,7 @@ func policyCodeLookup(fn *types.Func) bool {
 }
 
 // policyCodeValue resolves a generated policy code variable to the identifier
-// its declaration passes to the constructor, and the zero code to no code.
+// its generated declaration holds, and the zero code to no code.
 func policyCodeValue(p *packages.Package, expr ast.Expr) (resolution, bool) {
 	if lit, ok := expr.(*ast.CompositeLit); ok && len(lit.Elts) == 0 && isPolicyCode(p.TypesInfo.TypeOf(lit)) {
 		return resolution{}, true
@@ -117,11 +116,11 @@ func declaredCodeID(filename, name string) (string, bool) {
 					if i >= len(spec.Values) {
 						break
 					}
-					call, ok := spec.Values[i].(*ast.CallExpr)
-					if !ok || len(call.Args) == 0 {
+					value, ok := spec.Values[i].(*ast.CompositeLit)
+					if !ok || len(value.Elts) == 0 {
 						continue
 					}
-					if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if lit, ok := value.Elts[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
 						if id, err := strconv.Unquote(lit.Value); err == nil {
 							ids[name.Name] = id
 						}

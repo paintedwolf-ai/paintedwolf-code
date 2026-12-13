@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -105,7 +106,7 @@ func TestWorkerParentDeliveryPreservesFrozenDecision(t *testing.T) {
 	testutil.FailErr(t, "create parent", err)
 	child, err := sessionStore.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
-	rule := &oar.Rule{SpecVersion: "1.0", ID: "CHANGED_POLICY", Code: policycodetest.Declare(t, "CHANGED_POLICY"), Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oar.EffectBlock, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Changed after queue commit"}}
+	rule := &oar.Rule{SpecVersion: "1.0", ID: "CHANGED_POLICY", Code: policycodetest.Declare(t, "CHANGED_POLICY"), Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oarcore.EffectBlock, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Changed after queue commit"}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(nil, nil))
@@ -159,6 +160,7 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 		testutil.FailErr(t, "AppendMessages", err)
 	}
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "done",
 		JobID:          jobID,
 		ChildSessionID: child.ID,
@@ -218,6 +220,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	}
 	const finding = "urlscan API key is a test fixture, not a live secret"
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        finding,
 		JobID:          jobID,
 		ChildSessionID: child.ID,
@@ -295,7 +298,6 @@ func TestTwoUserStoppedBackgroundCommandsBetweenTurnsDeliverBothToNextTurn(t *te
 		"handle=bg-2",
 		"command=tail -f app.log",
 		"termination=stopped_by_user",
-		"do not restart a `stopped_by_user` command unless the user asks",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("next turn messages missing %q:\n%s", want, got)

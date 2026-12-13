@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { extractCssRuleBlock } from "./css-contract.ts";
-import { elementClassSites, extractClassHooksFromSource } from "../test/style-contracts/jsx-classes.ts";
+import { elementClassSites } from "../test/style-contracts/jsx-classes.ts";
 
 const denSrc = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -21,28 +21,6 @@ function classesBesideHook(source: string, hook: string): string[] {
 }
 
 describe("domain layout CSS contracts", () => {
-  describe("citation grounding chicklet", () => {
-    const citationCss = readText("citation-utilities.css");
-    const chicklet = readText("components/citation/CitationGroundingChicklet.tsx");
-
-    it("styles the traced pill with muted token colors", () => {
-      const base = extractCssRuleBlock(citationCss, ".den-citation-grounding-chicklet");
-      const traced = extractCssRuleBlock(citationCss, ".den-citation-grounding-chicklet--traced");
-      expect(base).toMatch(/display:\s*inline-flex/);
-      // The transparent button around it makes this the control's visible body.
-      expect(base).toMatch(/border-radius:\s*var\(--den-radius-pill\)/);
-      expect(traced).toMatch(/var\(--den-text-muted\)/);
-      expect(traced).toMatch(/var\(--den-line\)/);
-    });
-
-    it("component applies the den-* base hook matching domain CSS", () => {
-      const hooks = extractClassHooksFromSource(chicklet);
-      expect(hooks).toContain("den-citation-grounding-chicklet");
-      expect(hooks).toContain("den-citation-grounding-chicklet--traced");
-      expect(hooks).not.toContain("citation-grounding-chicklet");
-    });
-  });
-
   describe("chat composer send art", () => {
     const chatArt = readText("chat-art.css");
     const chatUtils = readText("chat-utilities.css");
@@ -99,26 +77,6 @@ describe("domain layout CSS contracts", () => {
       expect(stop).toMatch(/color:\s*var\(--den-status-running\)/);
       expect(stop).not.toMatch(/var\(--den-danger\)/);
       expect(chatArt).not.toMatch(/box-shadow/);
-    });
-  });
-
-  describe("task card running status", () => {
-    const toolDomain = readText("tool-domain.css");
-    const taskCard = readText("components/TaskCard.tsx");
-
-    it("paints the live running dot with accent in tool-domain.css", () => {
-      expect(extractCssRuleBlock(toolDomain, ".den-task-card-status--live::before")).toMatch(
-        /background:\s*var\(--den-accent-signal\)/,
-      );
-      expect(extractCssRuleBlock(toolDomain, ".den-task-card-status--running")).toMatch(
-        /color:\s*var\(--den-accent-text\)/,
-      );
-    });
-
-    it("TaskCard applies dynamic status hooks backed by tool-domain.css", () => {
-      expect(taskCard).toMatch(/den-task-card-status--\$\{/);
-      expect(toolDomain).toMatch(/\.den-task-card-status--running/);
-      expect(toolDomain).toMatch(/\.den-task-card-status--done/);
     });
   });
 

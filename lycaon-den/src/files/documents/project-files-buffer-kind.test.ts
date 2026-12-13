@@ -6,6 +6,8 @@ import {
   infoCardExplanation,
   infoCardVariant,
   isLockedImageMime,
+  isWorkerFileBuffer,
+  FILE_BUFFER_KINDS,
 } from "./project-files-buffer-kind.ts";
 
 function res(
@@ -108,4 +110,16 @@ describe("status chips", () => {
     expect(encodingChipLabel("utf-16be")).toBe("UTF-16 BE");
     expect(encodingChipLabel(null)).toBeNull();
   });
+});
+
+describe("worker file identity", () => {
+  for (const kind of FILE_BUFFER_KINDS) {
+    it(`classifies ${kind} with a workspace key, a job, both or neither`, () => {
+      const file = kind === "text" || kind === "image" || kind === "info";
+      expect(isWorkerFileBuffer({ kind })).toBe(false);
+      expect(isWorkerFileBuffer({ kind, workspaceKey: "workspace" })).toBe(file);
+      expect(isWorkerFileBuffer({ kind, jobId: "job" })).toBe(file);
+      expect(isWorkerFileBuffer({ kind, workspaceKey: "workspace", jobId: "job" })).toBe(file);
+    });
+  }
 });

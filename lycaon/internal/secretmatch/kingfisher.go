@@ -10,11 +10,9 @@ import (
 	"io/fs"
 	"maps"
 	"regexp"
-	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/config"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
@@ -109,6 +107,48 @@ func bundledKingfisherCatalog() (kingfisherCatalog, error) {
 	return kingfisherData, kingfisherErr
 }
 
+type kingfisherSourceDocument struct {
+	path config.Rel
+	raw  []byte
+	doc  kingfisherDocument
+}
+
+// readKingfisherDocuments reads and parses every vendored rule file in path order.
+func readKingfisherDocuments() ([]kingfisherSourceDocument, error) {
+	var files []config.Rel
+	err := config.Walk(config.KingfisherCatalogDir, func(path config.Rel, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yml") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("secretmatch: walk kingfisher rules: %w", err)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].String() < files[j].String() })
+
+	docs := make([]kingfisherSourceDocument, 0, len(files))
+	for _, path := range files {
+		raw, err := config.Read(path)
+		if err != nil {
+			return nil, fmt.Errorf("secretmatch: read %s: %w", path, err)
+		}
+		var doc kingfisherDocument
+		// Decode only the fields used by the matcher.
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			return nil, fmt.Errorf("secretmatch: parse %s: %w", path, err)
+		}
+		if len(doc.Rules) == 0 {
+			return nil, fmt.Errorf("secretmatch: %s: no rules", path)
+		}
+		docs = append(docs, kingfisherSourceDocument{path: path, raw: raw, doc: doc})
+	}
+	return docs, nil
+}
+
 func loadKingfisherCatalog() (kingfisherCatalog, error) {
 	manifestRaw, err := config.Read(config.KingfisherManifest)
 	if err != nil {
@@ -119,48 +159,27 @@ func loadKingfisherCatalog() (kingfisherCatalog, error) {
 		return kingfisherCatalog{}, fmt.Errorf("secretmatch: kingfisher manifest: %w", err)
 	}
 
-	var files []config.Rel
-	err = config.Walk(config.KingfisherCatalogDir, func(path config.Rel, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yml") {
-			files = append(files, path)
-		}
-		return nil
-	})
+	docs, err := readKingfisherDocuments()
 	if err != nil {
-		return kingfisherCatalog{}, fmt.Errorf("secretmatch: walk kingfisher rules: %w", err)
+		return kingfisherCatalog{}, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].String() < files[j].String() })
 
 	catalog := kingfisherCatalog{
 		requirements:       make(map[string]kingfisherRequirements),
 		outboundExclusions: manifest.Policy.OutboundExclusions,
 		inventory: kingfisherInventory{
-			Files: len(files), Skipped: map[string]int{}, ExcludedRules: map[string]string{},
+			Files: len(docs), Skipped: map[string]int{}, ExcludedRules: map[string]string{},
 		},
 	}
 	hash := sha256.New()
 	seen := make(map[string]string)
-	for _, path := range files {
-		raw, readErr := config.Read(path)
-		if readErr != nil {
-			return kingfisherCatalog{}, fmt.Errorf("secretmatch: read %s: %w", path, readErr)
-		}
+	for _, source := range docs {
+		path, doc := source.path, source.doc
 		rel := strings.TrimPrefix(path.String(), config.KingfisherCatalogDir.String()+"/")
 		_, _ = io.WriteString(hash, rel+"\n")
-		_, _ = hash.Write(raw)
+		_, _ = hash.Write(source.raw)
 		_, _ = io.WriteString(hash, "\n")
 
-		var doc kingfisherDocument
-		// Decode only the fields used by the matcher.
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			return kingfisherCatalog{}, fmt.Errorf("secretmatch: parse %s: %w", path, err)
-		}
-		if len(doc.Rules) == 0 {
-			return kingfisherCatalog{}, fmt.Errorf("secretmatch: %s: no rules", path)
-		}
 		catalog.inventory.UpstreamRules += len(doc.Rules)
 		for i := range doc.Rules {
 			sourceRule := &doc.Rules[i]
@@ -282,7 +301,7 @@ func compileKingfisherRule(source *kingfisherSourceRule) (kingfisherRule, string
 	}
 	rule := kingfisherRule{
 		id: source.ID, title: strings.TrimSpace(source.Name), regex: re, secretGroup: re.SubexpIndex("secret"),
-		keywords: requiredRegexKeywords(pattern), entropy: source.MinEntropy,
+		keywords: derivedKeywords(pattern), entropy: source.MinEntropy,
 		requirements: source.PatternRequirements,
 	}
 	if err := validateKingfisherExamples(rule, source.Examples, source.NegativeExamples); err != nil {
@@ -478,67 +497,4 @@ func compactExtendedRegex(pattern string) string {
 		}
 	}
 	return out.String()
-}
-
-func requiredRegexKeywords(pattern string) []string {
-	re, err := syntax.Parse(pattern, syntax.Perl)
-	if err != nil {
-		return nil
-	}
-	set := guaranteedLiterals(re)
-	out := make([]string, 0, len(set))
-	for literal := range set {
-		if utf8.RuneCountInString(literal) >= 3 {
-			out = append(out, strings.ToLower(literal))
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if len(out[i]) != len(out[j]) {
-			return len(out[i]) > len(out[j])
-		}
-		return out[i] < out[j]
-	})
-	if len(out) > 4 {
-		out = out[:4]
-	}
-	return out
-}
-
-func guaranteedLiterals(re *syntax.Regexp) map[string]struct{} {
-	switch re.Op {
-	case syntax.OpLiteral:
-		return map[string]struct{}{string(re.Rune): {}}
-	case syntax.OpCapture:
-		return guaranteedLiterals(re.Sub[0])
-	case syntax.OpConcat:
-		out := map[string]struct{}{}
-		for _, sub := range re.Sub {
-			for literal := range guaranteedLiterals(sub) {
-				out[literal] = struct{}{}
-			}
-		}
-		return out
-	case syntax.OpAlternate:
-		if len(re.Sub) == 0 {
-			return nil
-		}
-		out := guaranteedLiterals(re.Sub[0])
-		for _, sub := range re.Sub[1:] {
-			next := guaranteedLiterals(sub)
-			for literal := range out {
-				if _, ok := next[literal]; !ok {
-					delete(out, literal)
-				}
-			}
-		}
-		return out
-	case syntax.OpPlus:
-		return guaranteedLiterals(re.Sub[0])
-	case syntax.OpRepeat:
-		if re.Min > 0 {
-			return guaranteedLiterals(re.Sub[0])
-		}
-	default:
-	}
-	return nil
 }

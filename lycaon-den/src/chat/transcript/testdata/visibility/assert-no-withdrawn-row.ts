@@ -42,7 +42,6 @@ export function withdrawnRowsDuringReplay(
     );
     const items = createTranscriptDisplayProjector()([...store.values()], undefined, {
       verboseMode: opts.verboseMode ?? false,
-      layout: "chat",
     })[0]!;
     const current = visibleRowContinuity(items);
     // Replay never pages, so every key seen so far is still retained.

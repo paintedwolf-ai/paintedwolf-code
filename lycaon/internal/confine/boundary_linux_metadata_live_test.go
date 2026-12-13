@@ -287,7 +287,7 @@ with open(p,"rb") as f:
 		refusals, out := refusalsOf(t, self, liveBoundaryRoots(project), "/usr/bin/python3", "-I", "-c", probe, target)
 		got := map[string]bool{}
 		for _, r := range refusals.Refusals {
-			if r.Target == target && r.Layer == confine.FloorOutsideWriteRoots && r.Recovery == confine.RecoverWriteRoot && r.Grant == root {
+			if r.Target == target && r.Layer == confine.FloorOutsideWriteRoots && r.Recovery == confine.RecoverWriteRoot && r.Grant == target {
 				got[r.Operation] = true
 			}
 		}
@@ -326,10 +326,7 @@ func TestExternalCreationRefusalsKeepDirectoryAndFileGrantScopes(t *testing.T) {
 		} {
 			t.Run(root.name+"/"+tc.name, func(t *testing.T) {
 				target := filepath.Join(root.path, tc.name)
-				grant := root.path
-				if tc.directory {
-					grant = target
-				}
+				grant := target
 				refusals, out := refusalsOf(t, self, []string{project}, "/bin/sh", "-c", tc.script, "sh", target)
 				found := false
 				for _, r := range refusals.Refusals {

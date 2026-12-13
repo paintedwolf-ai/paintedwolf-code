@@ -1,5 +1,7 @@
 /** Native open/save panels through the `pick_path` bridge. */
 
+import { clientNoticeError } from "../../notices/client-notices.ts";
+
 export type NativePathTarget =
   | { kind: "folder" }
   | { kind: "file"; filter?: { name: string; extensions: string[] } }
@@ -31,6 +33,14 @@ export async function nativePathDialog(
     const path = typeof picked?.path === "string" ? picked.path.trim() : "";
     if (!path) return null;
     return { path, grant: picked?.grant ?? null };
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error) {
+      const code = error.code;
+      if (code === "file_chooser_denied" || code === "file_chooser_unavailable") {
+        throw clientNoticeError(code);
+      }
+    }
+    throw error;
   } finally {
     pickInFlight = false;
   }

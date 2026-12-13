@@ -6,6 +6,7 @@ import zipfile
 from unittest.mock import patch
 
 from ci_policy import budget_history as history
+from ci_policy.budget_snapshot import policy_inputs
 from ci_policy.budget_snapshot import validate
 from verification_tests.ci.test_budget_tracking_execution import report, row
 from verification_tests.ci.test_budget_reconciliation_execution import run
@@ -161,7 +162,7 @@ class MeasuredContentTests(unittest.TestCase):
         self.assertFalse(paths.changed({'category': 'go_struct_fields', 'id': 'pkg/nested/deeper/deeper.Server'}))
         self.assertTrue(self.changes({'pkg/server.go'}).changed(directory))
         self.assertFalse(self.changes({'pkg/nested/file.go'}).changed(directory))
-        self.assertTrue(self.changes({history.POLICY}).changed(directory))
+        self.assertTrue(self.changes(set(policy_inputs('source_directories'))).changed(directory))
         self.assertTrue(self.changes((), {key('source_directories', 'pkg')}).changed(directory))
         self.assertFalse(self.changes((), {key('source_files', 'pkg')}).changed(directory))
 

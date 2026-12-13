@@ -76,7 +76,9 @@ def capture_published(base: str, source: Path, destination: Path) -> dict:
         if compare(parse(snapshot["manifest"]["version"]), parse(newest["manifest"]["version"])) > 0:
             newest = snapshot
     candidate = newest["manifest"]
-    corpus = [path.name for path in (source / "lycaon/testdata/upgrade-corpus").iterdir() if path.is_dir()]
+    # Released fixtures are named by version; the unreleased revision's fixture is candidate/.
+    corpus = [path.name for path in (source / "lycaon/testdata/upgrade-corpus").iterdir()
+              if path.is_dir() and path.name != "candidate"]
     earlier = sorted((version for version in corpus if compare(parse(version), parse(candidate["version"])) < 0
                       and compare(parse(version), FIRST_RELEASE) >= 0 and client_protocol(version) == "native-v2"),
                      key=cmp_to_key(lambda left, right: compare(parse(left), parse(right))), reverse=True)

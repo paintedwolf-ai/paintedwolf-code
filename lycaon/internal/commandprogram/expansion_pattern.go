@@ -10,7 +10,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/pattern"
 )
 
@@ -26,7 +26,7 @@ type parameterMatcher struct {
 }
 
 func (r *expansionRun) patternOperation(value string, part commandsurface.ParameterPart, quoted bool) error {
-	if secretmatch.ContainsReferenceToken(value) {
+	if toolcontract.SecretReferenceTokenPattern.MatchString(value) {
 		op := "replace"
 		switch part.Operator {
 		case "#", "##", "%", "%%":

@@ -29,11 +29,6 @@ func queryTargetsRecall(in search.SearchInterpretation) bool {
 			return true
 		}
 	}
-	for _, term := range in.FTSTerms {
-		if strings.Contains(strings.ToLower(term), ToolName) {
-			return true
-		}
-	}
 	return false
 }
 

@@ -16,7 +16,9 @@ from verification_state import read_state, write_json
 SAMPLE_SECONDS = 30
 QUIET_SECONDS = 600
 MAX_SAMPLE_GAP = 90
-NOTICE_STATES = {"supervision_lost", "supervisor_stopped", "suspected_stall", "cleanup_blocked"}
+# Health states that let a requester cancel unshared work; every notice state includes them.
+ADVERSE_STATES = frozenset({"supervision_lost", "supervisor_stopped", "suspected_stall"})
+NOTICE_STATES = ADVERSE_STATES | {"cleanup_blocked"}
 _DARWIN_KINFO_PROC_SIZE = 648
 _DARWIN_PROC_TASKINFO_SIZE = 96
 _DARWIN_STATES = {1: "I", 2: "R", 3: "S", 4: "T", 5: "Z"}

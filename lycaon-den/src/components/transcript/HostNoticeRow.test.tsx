@@ -28,12 +28,9 @@ describe("host notice row", () => {
         {(entry) => (
           <TranscriptItemRow
             item={() => entry}
-            taskMatches={() => new Map()}
-            workers={[]}
             messages={messages}
             messageById={() => new Map(messages.map((m) => [m.id, m]))}
             reviewTurns={() => new Map()}
-            layout="chat"
             visibleTurnActive={false}
             sessionId="sess-1"
           />

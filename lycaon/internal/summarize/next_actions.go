@@ -172,7 +172,7 @@ func nextActionsFromRollupSkeleton(pack ContextPack) []NextAction {
 	var out []NextAction
 	seen := map[string]bool{}
 	for _, s := range pack.Skeleton {
-		if s.Kind != KindDirectoryRollup || s.Path == "" || strings.HasPrefix(s.Path, "+") {
+		if s.Kind != KindDirectoryRollup || s.Path == "" || s.Rollup {
 			continue
 		}
 		if seen[s.Path] {

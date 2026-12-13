@@ -156,7 +156,7 @@ func TestEveryDescriptorIsBounded(t *testing.T) {
 		}
 		checkBounded(t, ForActivity(p, a, randomResult(r, "command"), marks))
 		for _, tool := range tools {
-			d := ForResult(randomResult(r, tool), nil)
+			d := ForResult(ResultInput{Result: randomResult(r, tool)})
 			if d == nil {
 				t.Fatalf("%s: no card", tool)
 			}
@@ -176,7 +176,7 @@ func TestOutputTextNeverChangesACard(t *testing.T) {
 			result.Content = "first output"
 			other := result
 			other.Content = "entirely different output: FAILED exit 1 refused"
-			if a, b := ForResult(result, nil), ForResult(other, nil); !reflect.DeepEqual(a, b) {
+			if a, b := ForResult(ResultInput{Result: result}), ForResult(ResultInput{Result: other}); !reflect.DeepEqual(a, b) {
 				t.Fatalf("%s: output text changed the card:\n%+v\n%+v", tool, a, b)
 			}
 		}
@@ -188,7 +188,7 @@ func TestOutputTextNeverChangesACard(t *testing.T) {
 func TestEveryLabeledToolIsDescribed(t *testing.T) {
 	for _, tool := range labeledTools(t) {
 		result := api.ToolResult{Tool: tool, DisplaySubject: "screened target", Content: "x"}
-		d := ForResult(result, nil)
+		d := ForResult(ResultInput{Result: result})
 		if d == nil {
 			t.Fatalf("%s: no card", tool)
 		}
@@ -204,16 +204,26 @@ func TestEveryLabeledToolIsDescribed(t *testing.T) {
 	}
 }
 
-func TestWorkerToolsKeepTheirOwnCard(t *testing.T) {
+func TestWorkerToolsAreDescribedAsOrdinaryActions(t *testing.T) {
 	for _, tool := range []string{"task", "delegate_dispatch"} {
-		if ForCall(api.ToolCall{Name: tool}) != nil || ForResult(api.ToolResult{Tool: tool, Content: "x"}, nil) != nil {
-			t.Fatalf("%s was described", tool)
+		call := ForCall(api.ToolCall{Name: tool, Args: map[string]any{"name": "auditor"}})
+		if call == nil || call.Label != "Start worker" || call.RowTarget != "auditor" {
+			t.Fatalf("%s call descriptor = %+v, want Start worker / auditor", tool, call)
+		}
+		res := ForResult(ResultInput{Result: api.ToolResult{
+			Tool:     tool,
+			ToolArgs: map[string]any{"name": "auditor"},
+			Dispatch: &api.WorkerDispatch{WorkerID: "job-1", AgentType: "implementer"},
+			Content:  "x",
+		}})
+		if res == nil || res.Label != "Start worker" || res.RowTarget != "auditor" {
+			t.Fatalf("%s result descriptor = %+v, want Start worker / auditor", tool, res)
 		}
 	}
 }
 
 func TestMCPToolNamesItselfWhenItHasNoTarget(t *testing.T) {
-	d := ForResult(api.ToolResult{Tool: "mcp_github_create_issue", Content: "x"}, nil)
+	d := ForResult(ResultInput{Result: api.ToolResult{Tool: "mcp_github_create_issue", Content: "x"}})
 	if d == nil || d.Label != "Use MCP tool" || d.Ran.Text != "mcp_github_create_issue" {
 		t.Fatalf("mcp card %+v", d)
 	}

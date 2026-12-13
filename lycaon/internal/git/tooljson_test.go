@@ -2,7 +2,6 @@ package git_test
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -11,41 +10,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestNormalizeToolErrorFromError(t *testing.T) {
-	t.Parallel()
-	got := git.NormalizeToolError(
-		fmt.Errorf("git diff failed: %w", git.ErrNotRepository),
-	)
-	if got != "not a git repository" {
-		t.Fatalf("got %q", got)
-	}
-}
-
-func TestMarshalToolFailureJSON(t *testing.T) {
-	t.Parallel()
-	out, err := git.MarshalToolFailure(fmt.Errorf("git diff failed: %w", git.ErrNotRepository))
-	if !errors.Is(err, git.ErrNotRepository) {
-		t.Fatalf("serialized failure lost its cause: %v", err)
-	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(out), &obj); err != nil {
-		testutil.FailErr(t, "unmarshal JSON document", err)
-	}
-	if obj["available"] != false {
-		t.Fatalf("payload = %v", obj)
-	}
-	if obj["error"] != "not a git repository" {
-		t.Fatalf("error = %v", obj["error"])
-	}
-}
-
 func TestMarshalDiffToolResponseSuccess(t *testing.T) {
 	t.Parallel()
 	out, err := git.MarshalDiffToolResponse(git.DiffToolResponse{
 		Offset: 0, Limit: 80, MaxBytes: 5120,
 		Files:      []git.DiffToolEntry{{Path: "a.go", Insertions: 1, Diff: "diff --git a/a.go b/a.go\n"}},
 		FilesTotal: 1,
-	}, nil)
+	})
 	testutil.FailErr(t, "git.MarshalDiffToolResponse failed", err)
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(out), &obj); err != nil {
@@ -62,7 +33,7 @@ func TestMarshalDiffToolResponseSuccess(t *testing.T) {
 
 func TestMarshalDiffToolResponseEmptyPageKeepsFilesList(t *testing.T) {
 	t.Parallel()
-	out, err := git.MarshalDiffToolResponse(git.DiffToolResponse{Limit: 80}, nil)
+	out, err := git.MarshalDiffToolResponse(git.DiffToolResponse{Limit: 80})
 	testutil.FailErr(t, "git.MarshalDiffToolResponse failed", err)
 	var obj map[string]any
 	testutil.FailErr(t, "unmarshal JSON document", json.Unmarshal([]byte(out), &obj))

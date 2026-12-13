@@ -39,7 +39,6 @@ var authorities = []invariants.Invariant{{
 		classifiers := []string{
 			"github.com/lycaon/lycaon/internal/sensitivepath",
 			"github.com/lycaon/lycaon/internal/settingsoverlay",
-			"github.com/lycaon/lycaon/internal/grantedpath",
 		}
 		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			if invariants.Under(f, "internal/fspath") || !callsFilepath(f, f.Syntax(), "EvalSymlinks") || r.Exempt(f.Rel) {

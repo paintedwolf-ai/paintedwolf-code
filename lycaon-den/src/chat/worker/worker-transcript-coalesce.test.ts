@@ -17,6 +17,7 @@ describe("worker-transcript-coalesce", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -76,6 +77,7 @@ describe("worker-transcript-coalesce", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         child_session_id: "child-1",

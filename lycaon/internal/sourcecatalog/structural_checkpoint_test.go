@@ -340,12 +340,13 @@ func TestStructuralCheckpointCompactionPreservesPinnedGeneration(t *testing.T) {
 		testutil.FailErr(t, "seal incremental directory", err)
 		store.mu.Lock()
 		store.initializeStructureLocked()
-		store.installStructureLocked(next)
+		releases := store.installStructureLocked(next)
 		store.mu.Unlock()
+		releases.run()
 	}
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil
@@ -444,8 +445,9 @@ func installStructuralIncrement(t *testing.T, store *indexStore, id int64, names
 	testutil.FailErr(t, "seal incremental directory", err)
 	store.mu.Lock()
 	store.initializeStructureLocked()
-	store.installStructureLocked(next)
+	releases := store.installStructureLocked(next)
 	store.mu.Unlock()
+	releases.run()
 }
 
 func rootItemPaths(t *testing.T, generation *structuralGeneration) []string {
@@ -472,7 +474,7 @@ func TestStructuralCompactionAbsorbsHeadPublishedUnderTheCopy(t *testing.T) {
 	}
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil
@@ -531,7 +533,7 @@ func TestStructuralCheckpointSkipsUnchangedMembership(t *testing.T) {
 	installStructuralIncrement(t, store, 1, "a")
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil

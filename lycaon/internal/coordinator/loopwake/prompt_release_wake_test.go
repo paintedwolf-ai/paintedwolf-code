@@ -34,7 +34,7 @@ func TestWakeQueuedAfterExecutionReleaseStartsWithoutAnotherEvent(t *testing.T) 
 	engine.SetDeps(deps)
 	engine.Nudges.Nudge(t.Context(), id, anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{})
 	testutil.WaitFor(t, "the queued wake runs one prompt", func() bool { return prompts.Load() == 1 })
-	engine.Turns.asyncTurns.Wait()
+	engine.Turns.WaitForAsyncTurns(t.Context())
 	if engine.Nudges.HasPendingLoopWakes(id) || prompts.Load() != 1 {
 		t.Fatalf("wake settlement: pending=%v prompts=%d", engine.Nudges.HasPendingLoopWakes(id), prompts.Load())
 	}
@@ -82,7 +82,7 @@ func TestWorkerCycleTerminalDoesNotOccupyTheWorkerDuringHostPrompt(t *testing.T)
 	t.Cleanup(func() {
 		close(release)
 		<-returned
-		engine.Turns.asyncTurns.Wait()
+		engine.Turns.WaitForAsyncTurns(context.WithoutCancel(t.Context()))
 	})
 	select {
 	case <-returned:

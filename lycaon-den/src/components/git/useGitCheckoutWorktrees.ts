@@ -1,261 +1,106 @@
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import type { GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
+import { createEffect, createMemo, onCleanup, untrack } from "solid-js";
+import type { GitWorktreeEntry } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "../../chat/actions/git-workspace-status.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
+import { currentChatId } from "../../store/git-cache-actions.ts";
+import { CONTEXT_ACTIONS } from "../context-action-catalog.ts";
 import {
-  clearRepoWorktreePin,
-  computeCheckoutSelection,
-  formatCheckoutBranchLabel,
+  clearRepoWorktreePick,
   groupWorktreeEntries,
-  pinRepoWorktreeSelection,
-  readCheckoutInspectionState,
-  reconcileRepoWorktreeSelection,
-  type CheckoutPinSummary,
-  type ReconciledCheckoutSelection,
+  pickRepoWorktree,
+  repoWorktreeChoice,
+  showDefaultWorktreeAction,
+  WORKTREE_KIND_LABELS,
+  type RepoWorktreeChoice,
   type WorktreeRowView,
 } from "./git-worktree-inspection.ts";
+import { worktreeInventoryRecord } from "./worktree-inventory.ts";
 
 type UseGitCheckoutWorktreesOptions = {
   appStore?: AppStore;
   projectId: () => string | undefined;
-  sessionId: () => string | undefined;
   repoId: () => string;
   status: () => GitWorkspaceStatus | undefined;
   scopedWorktree: () => boolean;
   boundBranch: () => string | undefined;
   menuOpen: () => boolean;
-  onListWorktrees?: (repoId: string) => Promise<GitWorktreesView | undefined>;
-  onSelectWorktree?: (repoId: string, entry: GitWorktreeEntry) => void | Promise<void>;
-  onClearWorktreePin?: (repoId: string, nextWorktreeId?: string) => void | Promise<void>;
-  onInspectionUnavailableChange?: (unavailable: boolean) => void;
+  onLoadWorktrees?: (repoId: string) => Promise<void>;
   onInspectedTargetChange?: (
     target: { branchLabel: string; shortDir: string; isProjectCheckout: boolean } | undefined,
   ) => void;
 };
 
+/** The Git panel's view of the window's worktree inventory and the current chat's pick for one repository. */
 export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions) {
-  const [view, setView] = createSignal<GitWorktreesView>();
-  const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal<string>();
-  const [localPin, setLocalPin] = createSignal<CheckoutPinSummary>();
-  let version = 0;
-  let lastFollowedTarget = "";
-
-  const enabled = () => Boolean(options.onListWorktrees) && Boolean(options.repoId().trim());
-
-  const applyReconciliation = (
-    pid: string,
-    rid: string,
-    nextView: GitWorktreesView,
-  ): ReconciledCheckoutSelection => {
-    if (options.appStore && pid) {
-      return reconcileRepoWorktreeSelection(options.appStore, pid, rid, nextView);
-    }
-    const computed = computeCheckoutSelection(
-      nextView,
-      localPin(),
-      options.status()?.worktree_id?.trim(),
-    );
-    if (computed.pinned && !computed.unavailable && computed.summary) {
-      setLocalPin(computed.summary);
-    }
-    return computed;
-  };
+  const projectId = () => options.projectId()?.trim() ?? "";
+  const repoId = () => options.repoId().trim();
+  const chatId = () => (options.appStore ? currentChatId(options.appStore.state, projectId()) : "");
+  const enabled = () => Boolean(options.appStore && options.onLoadWorktrees && projectId() && repoId());
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
 
   const refreshList = async () => {
-    const listFn = options.onListWorktrees;
-    const rid = options.repoId().trim();
-    const pid = options.projectId()?.trim() ?? "";
-    if (!listFn || !rid) return;
-    const reqVersion = ++version;
-    setLoading(true);
-    setError(undefined);
-    try {
-      const loaded = await listFn(rid);
-      if (reqVersion !== version || !loaded) return;
-      setView(loaded);
-      const reconciled = applyReconciliation(pid, rid, loaded);
-      const statusWt = options.status()?.worktree_id?.trim();
-      const nextWt = reconciled.inspectedWorktreeId?.trim();
-      if (
-        !reconciled.pinned &&
-        !reconciled.unavailable &&
-        nextWt &&
-        statusWt &&
-        nextWt !== statusWt &&
-        lastFollowedTarget !== `${rid}\0${nextWt}`
-      ) {
-        lastFollowedTarget = `${rid}\0${nextWt}`;
-        const match = loaded.worktrees.find((w) => w.worktree_id === nextWt);
-        if (match) void options.onClearWorktreePin?.(rid, match.worktree_id);
-      }
-    } catch (err) {
-      if (reqVersion === version) {
-        setError(err instanceof Error ? err.message : "Could not load checkouts.");
-      }
-    } finally {
-      if (reqVersion === version) setLoading(false);
-    }
+    const load = options.onLoadWorktrees;
+    if (disposed || !enabled() || !load) return;
+    await load(repoId()).catch(() => undefined);
   };
 
-  const contextKey = createMemo(() =>
-    [options.projectId()?.trim() ?? "", options.sessionId()?.trim() ?? "", options.repoId().trim()].join("\0"),
-  );
-
   createEffect(
-    contextKey,
-    () => untrack(() => {
-      version++;
-      lastFollowedTarget = "";
-      setView(undefined);
-      setError(undefined);
-      setLoading(false);
-      if (!options.appStore) setLocalPin(undefined);
-      if (enabled()) void refreshList();
-    }),
+    () => [projectId(), chatId(), repoId(), enabled()].join("\0"),
+    () => untrack(() => void refreshList()),
   );
-
   createEffect(
     () => ({ status: options.status() }),
-    (_, previous) => {
-      if (previous) untrack(() => { if (enabled()) void refreshList(); });
-    },
+    (_, previous) => { if (previous) untrack(() => void refreshList()); },
   );
-
   createEffect(
     options.menuOpen,
-    (open, previous) => {
-      if (open && previous !== undefined) untrack(() => { if (enabled()) void refreshList(); });
-    },
+    (open, previous) => { if (open && previous !== undefined) untrack(() => void refreshList()); },
   );
 
-  onCleanup(() => {
-    version++;
-  });
+  const record = () => (enabled() ? worktreeInventoryRecord(projectId(), chatId(), repoId()) : undefined);
+  const choice = createMemo((): RepoWorktreeChoice =>
+    enabled() && options.appStore
+      ? repoWorktreeChoice(options.appStore, projectId(), repoId(), chatId())
+      : { picked: false });
+  const worktrees = () => record()?.view?.worktrees ?? [];
+  const loading = () => record()?.loading === true;
+  const error = () => {
+    const failure = record()?.error;
+    if (failure === undefined) return undefined;
+    return failure instanceof Error ? failure.message : "Could not load worktrees.";
+  };
+  const showDefaultLabel = () => CONTEXT_ACTIONS[showDefaultWorktreeAction(record()?.view)].label;
 
-  const selection = createMemo((): ReconciledCheckoutSelection => {
-    const pid = options.projectId()?.trim() ?? "";
-    const rid = options.repoId().trim();
-    const currentView = view();
-    if (options.appStore && pid && rid) {
-      const base = readCheckoutInspectionState(options.appStore, pid, rid);
-      if (!currentView) {
-        return {
-          ...base,
-          inspectedWorktreeId: base.inspectedWorktreeId ?? options.status()?.worktree_id,
-        };
-      }
-      const match = base.inspectedWorktreeId
-        ? currentView.worktrees.find((w) => w.worktree_id === base.inspectedWorktreeId)
-        : undefined;
-      const unavailable = base.pinned && (!match || !match.available);
-      const fallbackId = currentView.bound_worktree_id
-        || currentView.project_checkout_id
-        || currentView.worktrees[0]?.worktree_id;
-      return {
-        ...base,
-        inspectedWorktreeId: base.inspectedWorktreeId ?? options.status()?.worktree_id ?? fallbackId,
-        unavailable,
-      };
-    }
-    const pin = localPin();
-    if (currentView) {
-      return computeCheckoutSelection(
-        currentView,
-        pin,
-        options.status()?.worktree_id?.trim(),
-      );
-    }
-    if (pin?.pinned) {
-      return { inspectedWorktreeId: pin.worktreeId, pinned: true, unavailable: false, summary: pin };
-    }
-    return {
-      inspectedWorktreeId: options.status()?.worktree_id,
-      pinned: false,
-      unavailable: false,
-    };
-  });
-
-  const worktrees = () => view()?.worktrees ?? [];
-  const rowsByGroup = createMemo(() =>
-    groupWorktreeEntries(worktrees(), selection().inspectedWorktreeId),
-  );
-  const allRows = createMemo((): WorktreeRowView[] => {
+  const rowsByGroup = createMemo(() => groupWorktreeEntries(worktrees(), choice().shownWorktreeId));
+  const shownRow = createMemo((): WorktreeRowView | undefined => {
     const g = rowsByGroup();
-    return [...g.project, ...g.chat, ...g.other];
-  });
-  const inspectedRow = createMemo(() => {
-    const id = selection().inspectedWorktreeId;
-    return id ? allRows().find((r) => r.entry.worktree_id === id) : undefined;
+    return [...g.project, ...g.chat, ...g.other].find((row) => row.shown);
   });
 
   const selectWorktree = (entry: GitWorktreeEntry) => {
-    const pid = options.projectId()?.trim() ?? "";
-    const rid = options.repoId().trim();
-    if (!rid) return;
-    if (options.appStore && pid) {
-      pinRepoWorktreeSelection(options.appStore, pid, rid, entry);
-    } else {
-      setLocalPin({
-        worktreeId: entry.worktree_id,
-        pinned: true,
-        branch: entry.branch,
-        headShort: entry.head_short,
-        detached: entry.detached,
-        path: entry.path,
-        isProjectCheckout: entry.is_project_checkout,
-      });
-    }
-    void options.onSelectWorktree?.(rid, entry);
+    if (!options.appStore || !enabled()) return;
+    pickRepoWorktree(options.appStore, projectId(), chatId(), repoId(), entry.worktree_id);
   };
-
-  const clearPin = () => {
-    const pid = options.projectId()?.trim() ?? "";
-    const rid = options.repoId().trim();
-    if (!rid) return;
-    let nextId: string | undefined;
-    if (options.appStore && pid) {
-      nextId = clearRepoWorktreePin(options.appStore, pid, rid, view()).inspectedWorktreeId;
-    } else {
-      setLocalPin(undefined);
-      const currentView = view();
-      nextId = currentView ? applyReconciliation(pid, rid, currentView).inspectedWorktreeId : undefined;
-    }
-    void options.onClearWorktreePin?.(rid, nextId);
+  const showDefault = () => {
+    if (!options.appStore || !enabled()) return;
+    clearRepoWorktreePick(options.appStore, projectId(), chatId(), repoId());
   };
-
-  const unavailableBranchLabel = createMemo(() => {
-    const summary = selection().summary;
-    if (!summary) return "Unavailable checkout";
-    return formatCheckoutBranchLabel({
-      branch: summary.branch,
-      detached: summary.detached,
-      head_short: summary.headShort,
-    });
-  });
 
   const modeInfo = createMemo(() => {
-    if (selection().unavailable) {
-      return { label: "Unavailable checkout", testId: "git-checkout-mode-unavailable" };
-    }
-    const row = inspectedRow();
+    const row = shownRow();
     if (row) {
-      if (row.entry.is_project_checkout) {
-        return { label: "Project folder", testId: "git-checkout-mode-project" };
-      }
-      if (row.boundToChat) {
-        return { label: "Chat worktree", testId: "git-checkout-mode-worktree" };
-      }
+      if (row.entry.is_project_checkout) return { label: WORKTREE_KIND_LABELS.projectFolder, testId: "git-checkout-mode-project" };
+      if (row.chatWorktree) return { label: WORKTREE_KIND_LABELS.chatWorktree, testId: "git-checkout-mode-worktree" };
       return { label: "Linked worktree", testId: "git-checkout-mode-linked" };
     }
     return options.scopedWorktree()
-      ? { label: "Chat worktree", testId: "git-checkout-mode-worktree" }
-      : { label: "Project folder", testId: "git-checkout-mode-project" };
+      ? { label: WORKTREE_KIND_LABELS.chatWorktree, testId: "git-checkout-mode-worktree" }
+      : { label: WORKTREE_KIND_LABELS.projectFolder, testId: "git-checkout-mode-project" };
   });
 
   const displayBranch = createMemo(() => {
-    if (selection().unavailable) return unavailableBranchLabel();
-    const row = inspectedRow();
+    const row = shownRow();
     if (row) return row.branchLabel;
     const raw = options.scopedWorktree() ? options.boundBranch() : options.status()?.branch;
     if (raw) return raw;
@@ -266,30 +111,13 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
     return "No branch";
   });
 
-  const directoryLabel = createMemo(() => {
-    if (selection().unavailable) return selection().summary?.path;
-    return inspectedRow()?.shortDir;
-  });
-
-  createEffect(() => selection().unavailable, (unavailable) => {
-    untrack(() => options.onInspectionUnavailableChange?.(unavailable));
-  });
+  const directoryLabel = () => shownRow()?.shortDir;
 
   createEffect(() => {
-    if (selection().unavailable) {
-      const summary = selection().summary;
-      return summary ? {
-        branchLabel: unavailableBranchLabel(),
-        shortDir: summary.path ?? "unavailable",
-        isProjectCheckout: summary.isProjectCheckout === true,
-      } : undefined;
-    }
-    const row = inspectedRow();
-    return row ? {
-      branchLabel: row.branchLabel,
-      shortDir: row.shortDir,
-      isProjectCheckout: row.entry.is_project_checkout,
-    } : undefined;
+    const row = shownRow();
+    return row
+      ? { branchLabel: row.branchLabel, shortDir: row.shortDir, isProjectCheckout: row.entry.is_project_checkout }
+      : undefined;
   }, (target) => {
     untrack(() => options.onInspectedTargetChange?.(target));
   });
@@ -299,14 +127,14 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
     worktrees,
     loading,
     error,
-    selection,
-    inspectedRow,
-    unavailableBranchLabel,
+    choice,
+    shownRow,
+    showDefaultLabel,
     modeInfo,
     displayBranch,
     directoryLabel,
     refreshList,
     selectWorktree,
-    clearPin,
+    showDefault,
   };
 }

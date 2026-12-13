@@ -119,9 +119,6 @@
   .cm-agent--leaving,
   .cm-editor.cm-agent-file--leaving .cm-gutters::before { animation: none; opacity: 0; }
   .cm-agent-match.cm-agent--leaving { opacity: 1; background: transparent; box-shadow: none; }
-  .cm-agent-caret,
-  .cm-agent-insertion,
-  .cm-agent-label--line { transition: none; }
 }
 @media (forced-colors: active) {
   .cm-agent-caret { border-inline-start-style: dashed; }

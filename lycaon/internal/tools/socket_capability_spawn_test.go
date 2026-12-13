@@ -1,6 +1,9 @@
 package tools
 
 import (
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"net"
 	"os"
 	"path/filepath"
@@ -8,11 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -48,7 +48,7 @@ func TestSocketDayGrantOfferIdentity(t *testing.T) {
 		t.Fatalf("task-capped day rung expiry copy = %q", day.ExpiresWhen)
 	}
 	for _, offer := range []hitl.ApprovalGrantOffer{day, task} {
-		if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthoritySocketChat {
+		if len(offer.Authority) != 1 || offer.Authority[0].Kind != hitl.AuthorityGrant {
 			t.Fatalf("%s authority = %+v, want typed socket task authority", offer.Rung, offer.Authority)
 		}
 		if offer.Authority[0].Grant == nil || offer.Authority[0].Grant.ID != offer.ID {
@@ -100,7 +100,7 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 	if day.Grant.Witness != task.Grant.Witness {
 		t.Fatal("day rung dropped the boundary witness the task rung was reviewed under")
 	}
-	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGenericGrant {
+	if len(day.Authority) != 1 || day.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("project day authority = %+v, want durable socket grant", day.Authority)
 	}
 	durable := day.Authority[0].Grant
@@ -112,7 +112,7 @@ func TestSocketDayRungRidesProjectWhileDurableRungStaysTask(t *testing.T) {
 		day.Authority[0].TTLSeconds != hitl.DayRungTTLSeconds {
 		t.Fatalf("project day durable scope = %+v", day.Authority[0])
 	}
-	if len(task.Authority) != 1 || task.Authority[0].Kind != hitl.AuthoritySocketChat {
+	if len(task.Authority) != 1 || task.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("task authority = %+v, want task runtime", task.Authority)
 	}
 }
@@ -164,7 +164,7 @@ func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
-		key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+		key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 		if r.used[key] {
 			continue
 		}
@@ -189,12 +189,12 @@ func (r *memorySocketRuntime) IssuePermit(_ string, identity hitl.EffectPermitId
 	if r.permits == nil {
 		r.permits = map[string]confine.SocketGrant{}
 	}
-	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 	r.permits[key] = g
 }
 
 func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (bool, error) {
-	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}
@@ -211,6 +211,15 @@ func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, 
 // A resolved capability request without a host permit never reaches the
 // confine request: sockets and direct IP each refuse with their typed code,
 // and a request with neither carries no socket or direct-IP facts.
+type emptyDirectIPRuntime struct{}
+
+func (emptyDirectIPRuntime) IssuePermit(hitl.EffectPermitIdentity, string, string, string) {}
+func (emptyDirectIPRuntime) ConsumePermit(hitl.EffectPermitIdentity, string, string, string) (bool, error) {
+	return false, nil
+}
+func (emptyDirectIPRuntime) Authorized(hitl.EffectPermitIdentity, string) bool { return false }
+func (emptyDirectIPRuntime) LeaseCovers(string, hitl.DirectIPLease) bool       { return false }
+
 func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	dir := shortTempDir(t)
 	sock := filepath.Join(dir, "s.sock")
@@ -222,8 +231,7 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	g, err = confine.CaptureSocketGrant(ctx, g)
 	testutil.FailErr(t, "capture socket", err)
 	identity := InvocationIdentity{SessionID: "sess", ToolCallID: "call-1"}
-	sockets := approvalstate.NewSocketCapabilityRuntime()
-	t.Cleanup(sockets.Close)
+	sockets := &memorySocketRuntime{}
 
 	tctx := ToolContext{Identity: identity}
 	req, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir})
@@ -244,7 +252,7 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	tctx.Socket = InvocationSocket{}
 	tctx.Direct = InvocationDirect{
 		DirectIPRequested: true, DirectIPActionDigest: "action-digest", DirectIPRequestDigest: "request",
-		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: approvalstate.NewDirectIPCapabilityRuntime(),
+		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: emptyDirectIPRuntime{},
 	}
 	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
 		t.Fatalf("direct IP without a permit = %+v, want %s", reject, policycode.SandboxDirectIpAuthorizationChanged)

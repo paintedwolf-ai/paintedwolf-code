@@ -4,7 +4,8 @@ import type { SearchIssue, SearchIssueReason } from "../api/types.ts";
 import { createSearchRefresh, searchNeedsRefinement } from "./search-refresh.ts";
 import { searchIssueNotes } from "./search-status.ts";
 
-interface Vector extends SearchIssue { retry: boolean; refine: boolean }
+// index_event: source_index events, not retries, refresh surfaces that subscribe to them.
+interface Vector extends SearchIssue { retry: boolean; refine: boolean; index_event?: boolean }
 const vectors: Vector[] = JSON.parse(readFileSync(new URL("../../../lycaon/test/fixtures/search/coverage.json", import.meta.url), "utf8"));
 // A new wire reason requires an explicit refinement and retry expectation.
 const reasons: Record<SearchIssueReason, true> = {
@@ -34,6 +35,10 @@ for (const vector of vectors) {
     expect(rerun).toHaveBeenCalledTimes(vector.retry ? 1 : 0);
     refresh.schedule({ issues: [] }, rerun);
     expect(vi.getTimerCount()).toBe(0);
+    const evented = createSearchRefresh({ retryCatalog: false });
+    evented.schedule(response, rerun);
+    expect(vi.getTimerCount()).toBe(vector.retry && !vector.index_event ? 1 : 0);
+    evented.clear();
     expect(response).toEqual(original);
     expect(response.issues[0]?.count).toBe(vector.count);
     expect(response.issues[0]?.limit).toBe(vector.limit);

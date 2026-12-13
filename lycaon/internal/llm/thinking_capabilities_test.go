@@ -265,7 +265,7 @@ func TestOllamaDiscoveryToThinkingWireAndOverrideAdmission(t *testing.T) {
 	testutil.FailErr(t, "construct native adapter", err)
 	p = hydrateProviderModels(p, merged.Models)
 	reg := newTestRegistry()
-	reg.discovery = discovery.NewCache(nil)
+	reg.discovery = discovery.NewCache(nil, nil)
 	reg.discovery.Put(discoveryCacheKey(entry.ID, p.Profile(), entry.BaseURL, ""), discovered, nil)
 	snapshot := newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers: map[string]modelcall.Provider{entry.ID: p}, Entries: map[string]CatalogEntry{entry.ID: entry},

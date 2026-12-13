@@ -90,6 +90,19 @@ func TestProjectModelMessagesAuthorityNoticeIsIdempotent(t *testing.T) {
 	}
 }
 
+// The notice is recognised by its typed part, never by the text a row carries.
+func TestAuthorityNoticeIsTheTypedPart(t *testing.T) {
+	for _, audience := range []ContentAudience{AudienceUtility, AudiencePublisher, AudiencePrivate} {
+		text := api.Message{Role: api.MessageRoleSystem, Content: ContentAuthorityNotice(audience), Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem}
+		if HasAuthorityNotice(text) {
+			t.Errorf("%s: notice text without its part counted as the notice", audience)
+		}
+		if notice := contentAuthorityNoticeMessage(audience); !HasAuthorityNotice(notice) || notice.Content != ContentAuthorityNotice(audience) {
+			t.Errorf("%s: notice message %+v", audience, notice)
+		}
+	}
+}
+
 func TestProjectModelMessagesMergesNoticeIntoFirstHostSystemBlock(t *testing.T) {
 	out := Project([]api.Message{
 		{Role: api.MessageRoleSystem, Content: "coordinator policy"},

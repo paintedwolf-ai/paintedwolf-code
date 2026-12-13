@@ -103,8 +103,9 @@ def report(findings, untouched=None, notes=(), warnings=()):
 
 
 def finding(kind, artifact, measured, bound, **extra):
+    """A report finding as the Go suite writes it, which says whether its kind fails the suite."""
     return {"category": "files", "id": artifact, "kind": kind, "measured": measured, "bound": bound,
-            "sources": [artifact], **extra}
+            "sources": [artifact], "fails": kind in {"over_limit", "over_cap"}, **extra}
 
 
 class BudgetReportTests(unittest.TestCase):
@@ -201,7 +202,7 @@ class ChangedCoverageTests(unittest.TestCase):
         scope = change_report.Scope("main", "main", ["lycaon/a/a.go", "lycaon/p/p.go", "lycaon/q/q.go"])
         with patch.object(coverage_changes, "ROOT", root), \
                 patch.object(coverage_changes, "go_packages", return_value=packages), \
-                patch.object(coverage_changes, "module_path", return_value="m"), \
+                patch.object(coverage_changes.verification_plan, "module_path", return_value="m"), \
                 patch.object(coverage_changes, "exempt_packages", return_value=[]), \
                 patch.object(coverage_changes.verification_plan, "catalog",
                              return_value={"go": {"test:short": {"exclude": "^$"}}}), \

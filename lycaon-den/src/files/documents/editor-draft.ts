@@ -9,7 +9,8 @@ export type EditorDraft = {
   path: string;
   documentId: string | null;
   documentRevision: number | null;
-  kind: string;
+  kind: import("./project-files-buffer-kind.ts").FileBufferKind;
+  workspaceKey?: string;
   jobId?: string;
   deleted?: SourceDeletedFile;
   encoding: SourceEncoding | null;

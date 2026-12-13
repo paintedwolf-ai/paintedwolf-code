@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::driver::Driver;
 
 const PAGE: &str = include_str!("command_receipt_page.js");
-const RETURNING_PERSON: &str = r#"try {
+pub(crate) const RETURNING_PERSON: &str = r#"try {
   localStorage.setItem("paintedwolf.app-state.v1.onboarding", JSON.stringify({ completedSetupRevision: 2, completedLocalModelStepRevision: 2 }));
   localStorage.setItem("paintedwolf.app-state.v1.firstTimeTips", JSON.stringify({ enabled: false }));
 } catch {}"#;

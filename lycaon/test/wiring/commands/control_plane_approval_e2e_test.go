@@ -3,6 +3,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -44,8 +45,8 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 		t.Fatalf("expected one exact attachment review, got %d", len(cards))
 	}
 	plan := cards[0].ToolApproval.Plan
-	if plan.Subject.Kind != wire.ApprovalSubjectKindReadPathSet || len(plan.Subject.Targets) != 1 ||
-		plan.Subject.Targets[0].Label != target || !controlPlaneTargetKind(plan.Subject.Targets[0].Kind) ||
+	if plan.Subject.Kind != wire.ApprovalSubjectKindPathAccess || len(plan.Subject.Targets) != 1 ||
+		plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
 		len(plan.Options) != 1 || plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
 		t.Fatalf("unexpected attachment review: %+v", plan)
 	}
@@ -72,21 +73,21 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 	}{
 		{
 			name: "read", field: "read_path", script: "external -- /bin/cat '" + target + "'",
-			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindReadPathSet,
+			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
 		},
 		{
 			name: "native read", script: "cat '" + target + "'",
-			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindReadPathSet,
+			stdout: "original", contents: "original", kind: wire.ApprovalSubjectKindPathAccess,
 		},
 		{
 			name: "write", field: "write_root",
 			script:   `external -- /bin/sh -c 'printf reviewed > "$1"' fixture '` + target + "'",
-			contents: "reviewed", kind: wire.ApprovalSubjectKindWriteRootSet,
+			contents: "reviewed", kind: wire.ApprovalSubjectKindPathAccess,
 		},
 		{
 			name: "create", field: "write_root",
 			script:   `external -- /bin/sh -c 'printf created > "$1"' fixture '` + target + "'",
-			contents: "created", create: true, kind: wire.ApprovalSubjectKindWriteRootSet,
+			contents: "created", create: true, kind: wire.ApprovalSubjectKindPathAccess,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,7 +105,7 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			}
 			plan := cards[0].ToolApproval.Plan
 			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
-				plan.Subject.Targets[0].Label != target || !controlPlaneTargetKind(plan.Subject.Targets[0].Kind) ||
+				plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
 				plan.Subject.Targets[0].Details["create"] != tc.create ||
 				len(plan.Options) != 1 ||
 				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
@@ -121,8 +122,4 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			}
 		})
 	}
-}
-
-func controlPlaneTargetKind(kind wire.ApprovalTargetKind) bool {
-	return kind == wire.ApprovalTargetKindControlPlaneRead || kind == wire.ApprovalTargetKindControlPlaneWrite
 }

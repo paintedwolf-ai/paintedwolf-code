@@ -87,7 +87,7 @@ async function saveResidentDocument(args: SaveArguments): Promise<ProjectFileDoc
     return {
       status: "unavailable",
       message: buffer.checkoutUnavailable
-        ? "That checkout is no longer available on disk."
+        ? "That worktree is no longer on disk."
         : "This file cannot be saved from the in-app editor.",
     };
   }

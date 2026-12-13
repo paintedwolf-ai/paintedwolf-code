@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MaxAwait bounds how long held_result waits for a running call.
@@ -64,7 +64,7 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		payload.Codes = policycode.Strings(settled.Facts.Codes)
 		payload.Result = encodeResult(settled.Content)
 	}
-	encoded, err := surveyjson.Marshal(payload)
+	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("held_result encode: %w", err)
 	}
@@ -76,7 +76,7 @@ func encodeResult(content string) json.RawMessage {
 	if trimmed := strings.TrimSpace(content); trimmed != "" && json.Valid([]byte(trimmed)) {
 		return json.RawMessage(trimmed)
 	}
-	encoded, err := surveyjson.Marshal(content)
+	encoded, err := literaljson.Marshal(content)
 	if err != nil {
 		return json.RawMessage(`""`)
 	}
@@ -107,7 +107,7 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 	if tctx.Effects.Out != nil {
 		tctx.Effects.Out.OwnerRef = handle
 	}
-	encoded, err := surveyjson.Marshal(toolkit.ProcessStopResult{
+	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
 		Handle: result.Handle, StopRequested: result.Running, Running: result.Running,
 	})
 	if err != nil {

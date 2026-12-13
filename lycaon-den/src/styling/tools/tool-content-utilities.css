@@ -59,29 +59,6 @@
   color: var(--den-text-muted);
 }
 
-/* How the decision engine bore on this call: the card's closing line. */
-@utility den-tool-part-load {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  margin: 8px 0 0;
-  padding-top: 6px;
-  border-top: 1px solid color-mix(in srgb, var(--den-line) 40%, transparent);
-  font-size: var(--text-den-caption);
-  line-height: 1.45;
-  color: var(--den-text-muted);
-  font-variant-numeric: tabular-nums;
-  & q {
-    font-style: italic;
-    quotes: "\201C" "\201D";
-  }
-}
-
-@utility den-tool-part-load-sep {
-  color: color-mix(in srgb, var(--den-text-muted) 60%, transparent);
-}
-
 @utility den-chat-content-link {
 border: none;
   background: transparent;

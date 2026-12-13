@@ -222,10 +222,11 @@ type onReenterYAML struct {
 }
 
 type userFeedbackYAML struct {
-	Prompt       string   `yaml:"prompt"`
-	ResponseType string   `yaml:"response_type"`
-	Options      []string `yaml:"options"`
-	AllowOther   bool     `yaml:"allow_other"`
+	Prompt        string   `yaml:"prompt"`
+	ResponseType  string   `yaml:"response_type"`
+	Options       []string `yaml:"options"`
+	RejectOptions []string `yaml:"reject_options,omitempty" extension_api:"1.2.0"`
+	AllowOther    bool     `yaml:"allow_other"`
 }
 
 type phaseControlsYAML struct {

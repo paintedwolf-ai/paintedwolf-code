@@ -10,7 +10,7 @@ Static trees copied into temp project dirs for Den Playwright and Go security jo
 
 Teardown: `./task e2e:den` removes temp state, Playwright output, and compose volumes (`down -v`). After an interrupted run, `./task e2e:cleanup`.
 
-Go API E2E uses `lycaon/test/wiring/fixtures` and `t.TempDir()` — not this directory.
+Go API E2E uses the bundled config and `t.TempDir()` — not this directory.
 
 ## Usage (Den)
 

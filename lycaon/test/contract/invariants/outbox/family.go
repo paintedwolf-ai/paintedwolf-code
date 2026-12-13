@@ -27,7 +27,7 @@ var silentMutators = []invariants.Exemption{
 	// worker records on each request and no event payload carries one.
 	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
-	{Key: "internal/workerrecords/workers.go:SetBrief", Reason: "changes a worker's brief, which no event payload carries"},
+	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
 	{Key: "internal/workerrecords/workers.go:Close", Reason: "closes a worker; the roster drops it on the next request"},
 	{Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
@@ -77,8 +77,7 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/turn_closeout.go:checkpointTurnTx", Reason: "saves the attempt's recovery checkpoint and advances its turn's progress clock"},
 	{Key: "internal/session/store/turn_closeout.go:sealTurnCloseoutSQL", Reason: "points the session at the finalized closeout used for recovery"},
 	{Key: "internal/session/store/turn_sql.go:TouchTurnProgress", Reason: "refreshes the running turn's progress clock for the watchdog"},
-	{Key: "internal/session/store/turn_sql_recovery.go:LinkPortableReplacement", Reason: "links the model-selected action in a private reservation before dispatch; the invocation receipt owns observable execution"},
-	{Key: "internal/session/store/turn_sql_recovery.go:ClaimPortableRecovery", Reason: "reserves a private attempt while the same turn stays running; ordinary tool receipt and turn settlement announce its eventual result"},
+	{Key: "internal/session/store/turn_sql_recovery.go:finishTurnSQL", Reason: "settles the turn and its attempt. Session lifecycle events announce session status"},
 	{Key: "internal/session/store/turn_sql_recovery.go:interruptUnpublishedAttempts", Reason: "fences private execution receipts during recovery; the interrupted-idle session transition announces the recovery after commit"},
 
 	// Session and transcript rows written beside an announced transition.

@@ -86,6 +86,8 @@ class SessionEnvironmentTests(unittest.TestCase):
         self.assertEqual((result['XDG_SESSION_ID'], result['XDG_SESSION_TYPE'], result['XDG_CURRENT_DESKTOP']), ('3', 'x11', 'GNOME'))
         self.assertEqual((result['DISPLAY'], result['XAUTHORITY']), (':7', str(home / '.Xauthority')))
         self.assertEqual(result['LC_ALL'], 'C.UTF-8')
+        self.assertIn('/var/lib/flatpak/exports/share', result['XDG_DATA_DIRS'].split(':'))
+        self.assertIn(str(home / '.local/share/flatpak/exports/share'), result['XDG_DATA_DIRS'].split(':'))
         display.assert_called_once_with(SESSION)
         result, _, _, _ = self.environment(SESSION, authority=False)
         self.assertNotIn('XAUTHORITY', result)

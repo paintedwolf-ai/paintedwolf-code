@@ -47,7 +47,7 @@ func (h phaseHandler) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h phaseHandler) Handle(ctx context.Context, record slog.Record) error {
-	if record.Message == "wait delivery phase" && ctx.Value(phaseCaptureKey{}) == h.capture {
+	if record.Message == await.PhaseRecordMessage && ctx.Value(phaseCaptureKey{}) == h.capture {
 		fields := make(map[string]slog.Value, record.NumAttrs())
 		record.Attrs(func(attr slog.Attr) bool {
 			fields[attr.Key] = attr.Value

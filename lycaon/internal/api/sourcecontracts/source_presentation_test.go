@@ -108,6 +108,7 @@ func TestSourcePresentationsKeepCoordinatesAcrossDisclosureCommands(t *testing.T
 	if response := apply(first.ID, rejected); response.Code != http.StatusBadRequest {
 		t.Fatalf("invalid displayed-basis toggle: %d %s", response.Code, response.Body.String())
 	}
+	chat := contractfixture.CreateSessionForProject(t, server, project.ID)
 	var retry wire.SourceTreeViewUpdate
 	commands := []wire.SourceTreeCommand{
 		{Disclose: &wire.SourceTreeDisclose{Kind: "disclose", Disclosures: []wire.SourceTreeDisclosure{{Address: wire.SourceTreeAddress{RootID: project.Roots[0].ID, Path: "dir-0"}, Open: true}}}},
@@ -120,6 +121,15 @@ func TestSourcePresentationsKeepCoordinatesAcrossDisclosureCommands(t *testing.T
 		current = contractfixture.ReadSourceViewResponse(t, apply(first.ID, update), http.StatusOK).Tree
 		if index == 0 {
 			retry = update
+			// The user can still be looking at the same frame when chat and review facts refresh.
+			for _, refresh := range []wire.SourceTreeCommand{
+				{SelectChat: &wire.SourceTreeSelectChat{Kind: "select_chat", ChatID: chat.ID}},
+				{Review: &wire.SourceTreeReview{Kind: "review"}},
+			} {
+				change := wire.SourceTreeViewUpdate{Kind: "tree", OperationID: uuid.NewString(),
+					ExpectedIntentRevision: current.IntentRevision, Command: refresh}
+				current = contractfixture.ReadSourceViewResponse(t, apply(first.ID, change), http.StatusOK).Tree
+			}
 		}
 	}
 	current = ready()

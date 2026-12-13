@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,7 @@ type StaticCredentialStore struct {
 	slot          credentialstore.Slot
 	store         *credentialstore.Store
 	setEntry      func(string, string) error
-	verifyDurable func(credentialstore.Slot, string, string) error
+	verifyDurable func(context.Context, credentialstore.Slot, string, string) error
 }
 
 // DefaultCredentialsSlot returns the default vault slot for MCP static credentials.
@@ -85,7 +86,7 @@ func (s *StaticCredentialStore) Get(providerID string) (StaticCredentialRecord, 
 // and native-custodian round-trip. If durable verification fails after Set has
 // written to the vault, PutVerified attempts to restore the previous vault entry
 // and surfaces any restoration error alongside the verification failure.
-func (s *StaticCredentialStore) PutVerified(providerID string, rec StaticCredentialRecord) error {
+func (s *StaticCredentialStore) PutVerified(ctx context.Context, providerID string, rec StaticCredentialRecord) error {
 	if s == nil || s.store == nil {
 		return errors.New("mcp static credential store is not initialized")
 	}
@@ -115,13 +116,13 @@ func (s *StaticCredentialStore) PutVerified(providerID string, rec StaticCredent
 	if verifyFn == nil {
 		verifyFn = credentialstore.VerifyDurable
 	}
-	if err := verifyFn(s.slot, key, payload); err != nil {
+	if err := verifyFn(ctx, s.slot, key, payload); err != nil {
 		verifyErr := fmt.Errorf("verify mcp credential write: %w", err)
 		var restoreErr error
 		if hadPrevRaw {
 			if setErr := setFn(key, prevRaw.Value()); setErr != nil {
 				restoreErr = setErr
-			} else if durErr := verifyFn(s.slot, key, prevRaw.Value()); durErr != nil {
+			} else if durErr := verifyFn(context.WithoutCancel(ctx), s.slot, key, prevRaw.Value()); durErr != nil {
 				restoreErr = durErr
 			}
 		} else {
@@ -137,11 +138,11 @@ func (s *StaticCredentialStore) PutVerified(providerID string, rec StaticCredent
 
 // RestoreSnapshot restores providerID's vault state to prev (or deletes the
 // record when prev is nil).
-func (s *StaticCredentialStore) RestoreSnapshot(providerID string, prev *StaticCredentialSnapshot) error {
+func (s *StaticCredentialStore) RestoreSnapshot(ctx context.Context, providerID string, prev *StaticCredentialSnapshot) error {
 	if prev == nil {
 		return s.RemoveRecord(providerID)
 	}
-	return s.PutVerified(providerID, recordFromSnapshot(*prev))
+	return s.PutVerified(ctx, providerID, recordFromSnapshot(*prev))
 }
 
 // RemoveRecord deletes the raw entry for providerID when rolling back an uncommitted create.
@@ -158,6 +159,7 @@ func (s *StaticCredentialStore) RemoveRecord(providerID string) error {
 // user mcp.yaml (Vault-First, Scrub-Second), and hydrates stored credentials
 // into the returned in-memory UserMCPConfig.
 func migrateAndHydrateUserOverlay(
+	ctx context.Context,
 	statePath, globalPath string,
 	user *UserMCPConfig,
 	reconcilePending, rollingBack bool,
@@ -256,7 +258,7 @@ func migrateAndHydrateUserOverlay(
 			pending := rec.PendingCommit
 			if !pendingCommitNeedsRollback(pending, currentDigest) {
 				rec.PendingCommit = nil
-				if err := store.PutVerified(id, rec); err != nil {
+				if err := store.PutVerified(ctx, id, rec); err != nil {
 					return nil, fmt.Errorf("finalize mcp credential commit for %q: %w", id, err)
 				}
 				continue
@@ -266,7 +268,7 @@ func migrateAndHydrateUserOverlay(
 					return nil, err
 				}
 			}
-			if err := store.RestoreSnapshot(id, pending.Previous); err != nil {
+			if err := store.RestoreSnapshot(ctx, id, pending.Previous); err != nil {
 				return nil, fmt.Errorf("recover uncommitted mcp credential for %q: %w", id, err)
 			}
 		}
@@ -283,7 +285,7 @@ func migrateAndHydrateUserOverlay(
 					return nil, getErr
 				}
 				if !hasExisting {
-					if err := store.PutVerified(id, extractOverlayCredentials(ov)); err != nil {
+					if err := store.PutVerified(ctx, id, extractOverlayCredentials(ov)); err != nil {
 						return nil, fmt.Errorf("migrate mcp credentials for %q to vault: %w", id, err)
 					}
 				}

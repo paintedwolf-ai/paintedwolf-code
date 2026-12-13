@@ -1,3 +1,8 @@
+# WorkerSummaryStatus — the host's record of how a worker round settled. This
+# file is the only definition of the set: WorkerResult.status must name one of
+# these values at queue completion. Go constants, Den types and the OpenAPI
+# enum are generated from it; Go code checks membership through
+# api.ParseWorkerSummaryStatus rather than its own list.
 name: WorkerSummaryStatus
 go_const_prefix: WorkerSummaryStatus
 groups:

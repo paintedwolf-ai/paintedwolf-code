@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/installbinding"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"golang.org/x/sys/unix"
 )
 
@@ -295,6 +296,7 @@ func awaitSignalledGone(targets []osprocess.Incarnation, alive func(osprocess.In
 	deadline := time.Now().Add(within)
 	for _, target := range targets {
 		for alive(target) && time.Now().Before(deadline) {
+			workcount.Polled(context.Background(), "exec.awaitSignalledGone")
 			time.Sleep(20 * time.Millisecond)
 		}
 	}

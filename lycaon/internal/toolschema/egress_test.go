@@ -98,41 +98,38 @@ func TestEgressDeclarationGrammar(t *testing.T) {
 		}
 		return fields["sibling"] != nil
 	}
-	slotValues := []any{nil, true, false, "yes"}
 	for _, egress := range egressValues {
 		for _, part := range partValues {
 			for _, when := range whenValues {
-				for _, slot := range slotValues {
-					fields := map[string]any{}
-					for key, value := range map[string]any{toolschema.EgressKey: egress, toolschema.EgressPartKey: part, toolschema.EgressWhenKey: when, toolschema.EgressSecretSlotKey: slot} {
-						if value != nil {
-							fields[key] = value
-						}
+				fields := map[string]any{}
+				for key, value := range map[string]any{toolschema.EgressKey: egress, toolschema.EgressPartKey: part, toolschema.EgressWhenKey: when} {
+					if value != nil {
+						fields[key] = value
 					}
-					var valid bool
-					switch egress {
-					case nil:
-						valid = part == nil && when == nil && slot == nil
-					case false:
-						valid = part == nil && when == nil && slot == nil
-					case true:
-						valid = (part == toolschema.EgressPartHead || part == toolschema.EgressPartBody) && (when == nil || validWhen(when)) && (slot == nil || slot == true)
-					}
-					entry, err := parseSchema(t, map[string]any{"type": "object", "properties": map[string]any{"arg": egressProperty(fields)}})
-					if valid != (err == nil) {
-						t.Errorf("%v: valid = %v, err = %v", fields, valid, err)
-						continue
-					}
-					if !valid {
-						continue
-					}
-					decl, declared := entry.Egress["arg"]
-					if declared != (egress != nil) {
-						t.Errorf("%v: declared = %v", fields, declared)
-					}
-					if declared && (decl.Egress != egress || (decl.Egress && decl.Part != part) || (decl.When != nil) != (when != nil) || decl.SecretSlot != (slot == true)) {
-						t.Errorf("%v: declaration = %+v", fields, decl)
-					}
+				}
+				var valid bool
+				switch egress {
+				case nil:
+					valid = part == nil && when == nil
+				case false:
+					valid = part == nil && when == nil
+				case true:
+					valid = (part == toolschema.EgressPartHead || part == toolschema.EgressPartBody) && (when == nil || validWhen(when))
+				}
+				entry, err := parseSchema(t, map[string]any{"type": "object", "properties": map[string]any{"arg": egressProperty(fields)}})
+				if valid != (err == nil) {
+					t.Errorf("%v: valid = %v, err = %v", fields, valid, err)
+					continue
+				}
+				if !valid {
+					continue
+				}
+				decl, declared := entry.Egress["arg"]
+				if declared != (egress != nil) {
+					t.Errorf("%v: declared = %v", fields, declared)
+				}
+				if declared && (decl.Egress != egress || (decl.Egress && decl.Part != part) || (decl.When != nil) != (when != nil)) {
+					t.Errorf("%v: declaration = %+v", fields, decl)
 				}
 			}
 		}
@@ -170,7 +167,7 @@ func TestEgressDeclarationPlacement(t *testing.T) {
 		"beneath declared": object(map[string]any{"a": map[string]any{
 			toolschema.EgressKey: false, "type": "object", "properties": map[string]any{"b": egressProperty(declared)},
 		}}),
-		"part on root":  map[string]any{"type": "object", toolschema.EgressPartKey: toolschema.EgressPartHead},
+		"part on root": {"type": "object", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		"part on items": object(map[string]any{"a": map[string]any{
 			"type": "array", "items": map[string]any{"type": "string", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		}}),

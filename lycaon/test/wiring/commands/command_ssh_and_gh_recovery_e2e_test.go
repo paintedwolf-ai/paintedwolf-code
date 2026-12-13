@@ -89,7 +89,7 @@ func setupIsolatedSSHHome(t *testing.T, port uint16, trustedKey ssh.PublicKey) (
 
 func grantLoopbackPortsOnly(t *testing.T, s *commandProgramSession, ports ...uint16) {
 	t.Helper()
-	if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, ports, "ssh-recovery-fixture", "test-loopback", nil) {
+	if !grantLoopbackConnect(s.h, s.session, ports, "ssh-recovery-fixture") {
 		t.Fatal("loopback grant failed")
 	}
 }

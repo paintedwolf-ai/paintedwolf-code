@@ -362,10 +362,12 @@ func TestMaintenanceWaitsForQuietWritesWithoutAbandoningItsWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		store := &Store{writer: &sql.DB{}}
 		done := make(chan error, 1)
+		start := time.Now()
 		go func() { done <- waitForMaintenanceTurn(t.Context(), store) }()
 		synctest.Wait()
-		store.writeCount.Add(1)
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(maintenanceQuietPeriod / 2)
+		store.noteWrite()
+		time.Sleep(maintenanceQuietPeriod / 2)
 		synctest.Wait()
 		select {
 		case err := <-done:
@@ -373,6 +375,9 @@ func TestMaintenanceWaitsForQuietWritesWithoutAbandoningItsWake(t *testing.T) {
 		default:
 		}
 		testutil.FailErr(t, "resume pending maintenance after writes quiet", <-done)
+		if waited := time.Since(start); waited != maintenanceQuietPeriod*3/2 {
+			t.Fatalf("maintenance waited %v after the last write's quiet period", waited)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if err := waitForMaintenanceTurn(ctx, store); !errors.Is(err, context.Canceled) {

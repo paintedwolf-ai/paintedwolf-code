@@ -38,7 +38,11 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	jobID := jobIDForBranch(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
-		return EvictJobTree(ctx, branchRoot)
+		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
+			return evictErr
+		}
+		m.advanceIncarnation(branchRoot)
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
@@ -56,7 +60,11 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 		}
 		return err
 	}
-	return m.settleEvictedMaterializedView(ctx, branchRoot)
+	if err := m.settleEvictedMaterializedView(ctx, branchRoot); err != nil {
+		return err
+	}
+	m.advanceIncarnation(branchRoot)
+	return nil
 }
 
 // EvictVerifiedCheckpointBranch evicts a worker branch tree and disposable working material only

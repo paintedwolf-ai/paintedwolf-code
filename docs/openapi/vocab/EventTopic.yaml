@@ -83,6 +83,12 @@ values:
     comment: >-
       Project-scoped file operation status. Every persisted transition or
       progress save publishes the operation as the operation list would return it.
+  - id: source_index
+    payload: project/source-index.yaml#/components/schemas/SourceIndexCoverageEvent
+    comment: >-
+      Project-scoped file index coverage for one root. Published when a pass
+      starts, its first readable or final generation publishes, or it fails;
+      never per batch.
   - id: file_briefing
     payload: project/file-briefings.yaml#/components/schemas/FileBriefingEvent
     comment: Project file briefing progress.

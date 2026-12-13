@@ -146,7 +146,7 @@ func TestForgetSessionCancelsAndDrainsInFlightAsyncTurn(t *testing.T) {
 	}
 }
 
-func TestSpawnAsyncTurnPanicDoesNotLeakRegistryOrWaitGroup(t *testing.T) {
+func TestSpawnAsyncTurnPanicDrainsTheRegistry(t *testing.T) {
 	engine := NewLoopEngine()
 	ws := t.TempDir()
 	started := make(chan struct{})
@@ -176,7 +176,7 @@ func TestSpawnAsyncTurnPanicDoesNotLeakRegistryOrWaitGroup(t *testing.T) {
 	ctx := t.Context()
 	engine.Turns.WaitForAsyncTurns(ctx)
 	if ctx.Err() != nil {
-		t.Fatal("WaitForAsyncTurns timed out — a panicking turn leaked its WaitGroup slot")
+		t.Fatal("WaitForAsyncTurns timed out — a panicking turn failed to drain")
 	}
 
 	engine.Turns.asyncTurnsMu.Lock()

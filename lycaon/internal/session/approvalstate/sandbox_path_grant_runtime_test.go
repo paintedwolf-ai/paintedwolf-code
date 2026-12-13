@@ -1,8 +1,6 @@
 package approvalstate_test
 
 import (
-	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -44,138 +42,27 @@ func TestSandboxPathGrantRuntimePerToolCall(t *testing.T) {
 	}
 }
 
-func TestSandboxWriteRootSessionOverlayKeepsMissingPath(t *testing.T) {
+func TestSandboxWriteRootSessionOverlayKeepsMissingPathAndDedupes(t *testing.T) {
 	t.Parallel()
 	rt := approvalstate.NewSandboxPathGrantRuntime()
 	root := "coord-sess"
-	live := t.TempDir()
-	missing := filepath.Join(t.TempDir(), "not-yet-created")
+	live := pathgrant.Canonical(t.TempDir())
+	missing := pathgrant.Canonical(filepath.Join(t.TempDir(), "not-yet-created"))
 
-	rt.GrantSessionWriteRoot(root, live)
-	rt.GrantSessionWriteRoot(root, missing)
-	got := rt.SessionWriteRoots(root)
-	if len(got) != 2 {
-		t.Fatalf("want both overlay roots, including a path that does not exist yet, got %v", got)
-	}
-	foundMissing := false
-	for _, gotRoot := range got {
-		if gotRoot == pathgrant.Canonical(missing) {
-			foundMissing = true
+	rt.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != root {
+			return nil
 		}
-	}
-	if !foundMissing {
-		t.Fatalf("missing path dropped from overlay: %v", got)
-	}
-}
-
-func TestSandboxWriteRootSessionOverlayCapFIFO(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	root := "coord-sess"
-	base := t.TempDir()
-	dirs := make([]string, 0, 40)
-	for i := 0; i < 40; i++ {
-		d := filepath.Join(base, fmt.Sprintf("r%02d", i))
-		if err := os.Mkdir(d, 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
+		return []pathgrant.Path{
+			{Path: live, Access: pathgrant.AccessWrite, Tree: true},
+			{Path: missing, Access: pathgrant.AccessWrite, Tree: true},
+			{Path: live, Access: pathgrant.AccessWrite, Tree: false},
+			{Path: "/read/only", Access: pathgrant.AccessRead, Tree: true},
 		}
-		dirs = append(dirs, d)
-		rt.GrantSessionWriteRoot(root, d)
-	}
-	got := rt.SessionWriteRoots(root)
-	if len(got) != 32 {
-		t.Fatalf("overlay must cap at 32, got %d", len(got))
-	}
-	// FIFO: the 8 oldest are evicted; the newest survive.
-	set := map[string]bool{}
-	for _, g := range got {
-		set[g] = true
-	}
-	if set[pathgrant.Canonical(dirs[0])] {
-		t.Fatal("oldest entry should be evicted first (FIFO)")
-	}
-	if !set[pathgrant.Canonical(dirs[39])] {
-		t.Fatal("newest entry must survive")
-	}
-}
+	}, pathgrant.AccessWrite)
 
-func TestSandboxWriteRootSessionOverlayRegrantPreservesFIFO(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	root := "coord-sess"
-	a, b := t.TempDir(), t.TempDir()
-	rt.GrantSessionWriteRoot(root, a)
-	rt.GrantSessionWriteRoot(root, b)
-	rt.GrantSessionWriteRoot(root, a)
-	got := rt.SessionWriteRoots(root)
-	if len(got) != 2 {
-		t.Fatalf("re-grant must not duplicate, got %v", got)
-	}
-	if got[0] != pathgrant.Canonical(a) {
-		t.Fatalf("re-granted root moved in FIFO: %v", got)
-	}
-}
-
-func TestSandboxWriteRootTaskGrantInventoryAndRevoke(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	rootSession, writeRoot := "coord-sess", t.TempDir()
-	rt.GrantChat(rootSession, writeRoot, "grant_write_root", "checkpoint-1", nil)
-
-	grants := rt.ListChatGrants(rootSession)
-	if len(grants) != 1 || grants[0].ID != "grant_write_root" || grants[0].Root != pathgrant.Canonical(writeRoot) {
-		t.Fatalf("task grants = %+v", grants)
-	}
-	if found, sessionID, ok := rt.FindByID("grant_write_root"); !ok || sessionID != rootSession || found.Root != pathgrant.Canonical(writeRoot) {
-		t.Fatalf("FindByID = %+v, %q, %t", found, sessionID, ok)
-	}
-	if _, ok := rt.RevokeByID("grant_write_root"); !ok {
-		t.Fatal("RevokeByID did not find task grant")
-	}
-	if roots := rt.SessionWriteRoots(rootSession); len(roots) != 0 {
-		t.Fatalf("roots after revoke = %v", roots)
-	}
-}
-
-func TestSandboxWriteRootTaskGrantKeepsSeparateInstallers(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	rootSession, writeRoot := "coord-sess", t.TempDir()
-	if !rt.GrantChat(rootSession, writeRoot, "grant_a", "checkpoint-1", nil) {
-		t.Fatal("initial grant was not stored")
-	}
-	if !rt.GrantChat(rootSession, writeRoot, "grant_b", "checkpoint-2", nil) {
-		t.Fatal("second approval was not recorded")
-	}
-	if _, ok := rt.RevokeByIDInstalledBy("grant_b", "checkpoint-2"); !ok {
-		t.Fatal("second installer could not revoke its grant")
-	}
-	grants := rt.ListChatGrants(rootSession)
-	if len(grants) != 1 || grants[0].ID != "grant_a" || grants[0].SourceCheckpointID != "checkpoint-1" {
-		t.Fatalf("first approval changed after rollback: %+v", grants)
-	}
-}
-
-func TestSandboxWriteRootAdvancedOffAuthorityIsNotListed(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	rt.GrantSessionWriteRoot("coord-sess", t.TempDir())
-	if grants := rt.ListChatGrants("coord-sess"); len(grants) != 0 {
-		t.Fatalf("implicit Advanced Off authority listed as approval: %+v", grants)
-	}
-}
-
-func TestSandboxPathGrantRuntimeAbortMint(t *testing.T) {
-	t.Parallel()
-	rt := approvalstate.NewSandboxPathGrantRuntime()
-	root := "coord-sess"
-	action, _ := rt.Begin(root, "/opt/a", "tc-abort")
-	if action != approvalstate.SandboxAskMint {
-		t.Fatalf("Begin: %v", action)
-	}
-	rt.AbortMint(root, "tc-abort")
-	action, _ = rt.Begin(root, "/opt/a", "tc-abort")
-	if action != approvalstate.SandboxAskMint {
-		t.Fatalf("after AbortMint want Mint, got %v", action)
+	got := rt.SessionWriteRoots(root, "")
+	if len(got) != 2 || got[0] != live || got[1] != missing {
+		t.Fatalf("want deduplicated live+missing write roots, got %v", got)
 	}
 }

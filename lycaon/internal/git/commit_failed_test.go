@@ -22,9 +22,6 @@ func TestCommitFailedKeepsOutputTail(t *testing.T) {
 	if hint := cf.Hint(); !strings.Contains(hint, "output_tail") {
 		t.Fatalf("hint = %q", hint)
 	}
-	if git.NormalizeToolError(cf) != "git commit failed" {
-		t.Fatalf("NormalizeToolError = %q", git.NormalizeToolError(cf))
-	}
 	if cf.ExitCode != 1 {
 		t.Fatalf("ExitCode = %d", cf.ExitCode)
 	}

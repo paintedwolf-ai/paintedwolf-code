@@ -180,11 +180,7 @@ describe("resolveFilesContextTarget", () => {
     });
   });
 
-  it("returns no-menu for filter and rename inputs", () => {
-    const filter = document.createElement("input");
-    filter.dataset.testid = "files-tree-filter";
-    expect(resolveFilesContextTarget(filter)).toEqual({ surface: "no-menu" });
-
+  it("returns no-menu for rename input", () => {
     const rename = document.createElement("input");
     rename.dataset.testid = "files-tree-rename-input";
     expect(resolveFilesContextTarget(rename)).toEqual({ surface: "no-menu" });

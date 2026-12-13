@@ -18,8 +18,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
     "workspaceId" | "roots" | "sessionId" | "worktreeIds" | "retainPresentation" |
     "navigationRevision" | "navigationOrigin" | "onRevealMotionStart" |
     "selectedEntry" | "onSelectEntry" | "agentPresenceForPath" | "onOpenFile" |
-    "onRevertFile" | "createEntry" | "filterQuery" | "onFilterQueryChange" |
-    "filterOpen" | "onFilterClose" | "renaming" | "onCommitRename" |
+    "onRevertFile" | "createEntry" | "renaming" | "onCommitRename" |
     "onCancelRename" | "onMovePath" | "onReady" | "onRowMenu" |
     "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled"> & {
       navigationRevision: number;
@@ -34,8 +33,9 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
 
 export function FilesNavigationPane(props: Props) {
   const toLedger = (rootId: string, path: string) => ledgerAddress(props.projectId, outsideRootId(props.projectId), rootId, path);
-  const toTree = <T extends { rootId: string; path: string }>(value: T | null | undefined): T | null => {
+  const toTree = <T extends { rootId: string; path: string; workspaceKey?: string }>(value: T | null | undefined): T | null => {
     if (!value) return null;
+    if (value.workspaceKey) return value;
     const address = treeAddress(props.projectId, outsideRootId(props.projectId), value.rootId, value.path);
     if (!address) return null;
     return address.rootId === value.rootId && address.path === value.path ? value : { ...value, ...address };
@@ -116,7 +116,7 @@ export function FilesNavigationPane(props: Props) {
             activeFile={editorRevealInTreePref() ? toTree(props.publishedTreeFile) : null}
             onRevealMotionStart={props.onRevealMotionStart}
             selectedEntry={toTree(selectedTreeEntry())}
-            onSelectEntry={(entry) => props.onSelectEntry({ ...entry, ...toLedger(entry.rootId, entry.path) })}
+            onSelectEntry={(entry) => props.onSelectEntry(entry.workspaceKey ? entry : { ...entry, ...toLedger(entry.rootId, entry.path) })}
             agentPresenceForPath={(rootId, path) => {
               const address = toLedger(rootId, path);
               return props.agentPresenceForPath?.(address.rootId, address.path) ?? null;
@@ -132,6 +132,10 @@ export function FilesNavigationPane(props: Props) {
               return isAddedInScope(props.projectId, address.rootId, address.path);
             }}
             onOpenFile={(selection, intent) => {
+              if (selection.workspaceKey) {
+                props.onOpenFile(selection, intent);
+                return;
+              }
               const outside = chatLocation(props.projectId, selection.rootId);
               props.onOpenFile({ ...selection, ...toLedger(selection.rootId, selection.path), ...(outside ? { rootLabel: OUTSIDE_ROOT_LABEL, locationId: outside.id } : {}) }, intent);
             }}
@@ -140,17 +144,13 @@ export function FilesNavigationPane(props: Props) {
               props.onRevertFile?.(address.rootId, address.path);
             } : undefined}
             createEntry={props.createEntry}
-            filterQuery={props.filterQuery}
-            onFilterQueryChange={props.onFilterQueryChange}
-            filterOpen={props.filterOpen}
-            onFilterClose={props.onFilterClose}
             renaming={props.renaming}
             onCommitRename={props.onCommitRename}
             onCancelRename={props.onCancelRename}
             onMovePath={props.onMovePath}
             onReady={props.onReady}
             onRowMenu={props.onRowMenu ? (anchor, target) => {
-              if (target.surface !== "tree-row") return props.onRowMenu?.(anchor, target);
+              if (target.surface !== "tree-row" || target.workspaceKey) return props.onRowMenu?.(anchor, target);
               const location = chatLocation(props.projectId, target.rootId);
               if (!location) return props.onRowMenu?.(anchor, target);
               props.onRowMenu?.(anchor, { ...target, ...toLedger(target.rootId, target.path), outsideLocation: location.id });

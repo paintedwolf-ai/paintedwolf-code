@@ -3,6 +3,8 @@ package oar
 import (
 	"context"
 	"fmt"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // TraceOutcome is one applied-rules trace row.
@@ -24,7 +26,7 @@ type TraceEntry struct {
 	Rule    string
 	Stage   Stage
 	Outcome TraceOutcome
-	Effect  Effect
+	Effect  oarcore.Effect
 	Error   string
 }
 
@@ -46,7 +48,7 @@ type OnFireEvent struct {
 	SessionID string
 	Rule      string
 	Anchor    string
-	Effect    Effect
+	Effect    oarcore.Effect
 }
 
 type EventPublisher interface {

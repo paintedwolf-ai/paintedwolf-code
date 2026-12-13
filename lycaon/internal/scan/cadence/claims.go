@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -122,6 +123,8 @@ func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.Serie
 		defer close(stopped)
 		ticker := time.NewTicker(dispatchHeartbeatEvery)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("scan/cadence.claimBook.heartbeatClaims", dispatchHeartbeatEvery)
+		defer tick.Stop()
 		for {
 			select {
 			case <-done:
@@ -129,6 +132,7 @@ func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.Serie
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				now := nowUTC(b.c)
 				for _, row := range claimed {
 					if err := b.c.series.HeartbeatClaim(ctx, row, now); err != nil {

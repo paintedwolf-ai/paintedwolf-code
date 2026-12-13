@@ -42,21 +42,17 @@
   "GHSA-mh7x-f8wq-4jhx"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6789"
  },
- "details": "kin-openapi spec loader panics on a self-referential additionalProperties $ref (nil-pointer DoS) in github.com/getkin/kin-openapi",
+ "details": "Spec loader panics on self-referential additionalProperties $ref in github.com/getkin/kin-openapi",
  "id": "GO-2026-6789",
- "modified": "2026-11-05T22:53:53Z",
+ "modified": "2026-12-09T23:02:18Z",
  "published": "2026-11-05T22:53:53Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/getkin/kin-openapi/security/advisories/GHSA-mh7x-f8wq-4jhx"
-  },
-  {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-100348"
   },
   {
    "type": "FIX",
@@ -68,5 +64,5 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "kin-openapi spec loader panics on a self-referential additionalProperties $ref (nil-pointer DoS) in github.com/getkin/kin-openapi"
+ "summary": "Spec loader panics on self-referential additionalProperties $ref in github.com/getkin/kin-openapi"
 }

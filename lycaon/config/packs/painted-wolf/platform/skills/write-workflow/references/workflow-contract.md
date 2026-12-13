@@ -1,6 +1,6 @@
 # Project workflow contract
 
-Maintained source of truth: `docs/workflows.md`. Do not treat bundled workflow prompt bodies as a public template.
+Maintained source of truth: the SDK Workflows page, <https://paintedwolf.ai/sdk/workflows/>. Do not treat bundled workflow prompt bodies as a public template.
 
 ## Path
 

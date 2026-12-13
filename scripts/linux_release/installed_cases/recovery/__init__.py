@@ -1,0 +1,1 @@
+"""Installed credential recovery scenarios."""

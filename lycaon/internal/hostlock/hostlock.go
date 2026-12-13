@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // ErrStoreInstanceLocked reports that another engine already serves this store.
@@ -178,11 +179,14 @@ func (c *Claim) verifyFile(path string, held os.FileInfo, what string) error {
 func (c *Claim) Lost(ctx context.Context, interval time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("hostlock.Claim.Lost", interval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			var lost *ClaimLostError
 			if err := c.Verify(); errors.As(err, &lost) {
 				return lost

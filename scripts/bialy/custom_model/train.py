@@ -1,4 +1,4 @@
-"""Offline SFT/LoRA or sequence-DPO over materialized local checkpoints."""
+"""Offline LoRA SFT over materialized local checkpoints."""
 import argparse
 import importlib.metadata
 import json
@@ -10,7 +10,7 @@ import os
 
 from common import digest, file_digest, inventory
 from data import assert_disjoint, encode, load_split
-from checkpoint import atomic_json, ReferenceCache, sync_directory, exclusive_run
+from checkpoint import atomic_json, sync_directory, exclusive_run
 from training_loop import run_loop
 from terminal import execute
 from rendering import configure_training_renderer, template_sha256
@@ -52,7 +52,7 @@ def train_owned(args):
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from peft import LoraConfig, get_peft_model
     from peft.tuners.lora import LoraLayer
-    from objective import dpo, scores
+    from objective import scores
 
     if args.checkpoint_every < 1 or args.max_updates < 0 or args.max_seconds < 0 or args.keep_checkpoints < 2:
         raise ValueError("invalid recovery or budget settings")
@@ -61,21 +61,13 @@ def train_owned(args):
             or not 0 <= args.final_learning_rate_ratio <= 1 or args.weight_decay < 0 or args.max_grad_norm <= 0
             or args.adapted_modules < 1):
         raise ValueError("invalid training parameters")
-    if args.mode == "dpo" and args.reference is None:
-        raise ValueError("DPO requires the frozen, merged SFT reference checkpoint")
-    if args.mode == "sft" and args.reference is not None:
-        raise ValueError("SFT does not use a reference")
     source = inventory(args.model)
-    reference_source = inventory(args.reference) if args.reference else None
-    if reference_source is not None and source != reference_source:
-        raise ValueError("DPO policy must start from the frozen SFT reference")
     train_rows, validation_rows = load_split(args.train, "train"), load_split(args.validation, "validation")
     holdout_rows = load_split(args.holdout, "system_test")
     assert_disjoint(train_rows, validation_rows)
     assert_disjoint(train_rows, holdout_rows)
     assert_disjoint(validation_rows, holdout_rows)
-    wanted = {"sft": "pw-training-row/1", "dpo": "pw-custom-dpo/1"}[args.mode]
-    if any(r["schema"] != wanted for r in train_rows + validation_rows):
+    if any(r["schema"] != "pw-training-row/1" for r in train_rows + validation_rows):
         raise ValueError("split schema does not match objective")
     random.seed(args.seed)
     torch.manual_seed(args.seed)
@@ -84,13 +76,12 @@ def train_owned(args):
     if not tokenizer.chat_template:
         raise ValueError("checkpoint has no pinned chat template")
     def prepare(rows):
-        return [[encode(tokenizer, row, row[k], args.max_length) for k in
-                 (("target",) if args.mode == "sft" else ("chosen", "rejected"))] for row in rows]
+        return [encode(tokenizer, row, row["target"], args.max_length) for row in rows]
     training, validation = prepare(train_rows), prepare(validation_rows)
     config = {k:v for k,v in vars(args).items() if k not in {"resume","max_seconds","max_updates","checkpoint_every","keep_checkpoints","checkpoint_mirror"}}
     config = {k:str(v) if isinstance(v, Path) else v for k,v in config.items()}
     manifest = {"schema":"pw-custom-training/1", "config":config, "model":source,
-                "reference":reference_source, "template_sha256":template_sha256(tokenizer.chat_template),
+                "template_sha256":template_sha256(tokenizer.chat_template),
                 "rendering_profile":rendering_profile,
                 "train_sha256":file_digest(args.train), "validation_sha256":file_digest(args.validation),
                 "holdout_sha256":file_digest(args.holdout),
@@ -109,45 +100,6 @@ def train_owned(args):
             raise ValueError("run artifacts have no input manifest")
         atomic_json(args.out / "inputs.json", manifest)
     dtype = torch.float32 if args.device == "cpu" else torch.bfloat16
-    reference = None
-    if args.reference:
-        reference = AutoModelForCausalLM.from_pretrained(args.reference, local_files_only=True, trust_remote_code=False, dtype=dtype).to(args.device)
-        reference.eval()
-        reference.requires_grad_(False)
-    cache = {}
-    if reference is not None:
-        durable = ReferenceCache(args.out / "reference.sqlite", digest(manifest))
-        samples = [sample for pair in training + validation for sample in pair]
-        reference_started = time.monotonic()
-        computed = 0
-        try:
-            with torch.no_grad():
-                for index, sample in enumerate(samples):
-                    key = digest({"sample":sample,"reference":reference_source,"template":manifest["template_sha256"]})
-                    value = durable.get(key)
-                    if value is None:
-                        if args.max_seconds and time.monotonic()-started >= args.max_seconds:
-                            progress = {"status":"paused_reference","completed_samples":index,"total_samples":len(samples)}
-                            atomic_json(args.out / "progress.json", progress)
-                            return progress
-                        value = float(scores(reference, sample, args.device)[0])
-                        durable.put(key, value)
-                        computed += 1
-                    cache[key] = value
-                    elapsed = time.monotonic()-reference_started
-                    atomic_json(args.out / "progress.json", {"status":"reference","completed_samples":index+1,
-                         "total_samples":len(samples),"computed_samples":computed,"elapsed_seconds":elapsed,
-                         "estimated_reference_seconds_remaining":elapsed/computed*(len(samples)-index-1) if computed else None})
-            probe = samples[0]
-            key = digest({"sample":probe,"reference":reference_source,"template":manifest["template_sha256"]})
-            with torch.no_grad():
-                if abs(cache[key]-float(scores(reference, probe, args.device)[0])) > 1e-5:
-                    raise ValueError("reference cache verification failed")
-        finally:
-            durable.close()
-        del reference
-        if args.device.startswith("cuda"):
-            torch.cuda.empty_cache()
     model = AutoModelForCausalLM.from_pretrained(args.model, local_files_only=True, trust_remote_code=False, dtype=dtype).to(args.device)
     # A regex (re:...) matches full module paths and confines LoRA to the language
     # model of a multimodal checkpoint; a list matches module names anywhere.
@@ -164,18 +116,13 @@ def train_owned(args):
     model.enable_input_require_grads()
     optimizer = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.learning_rate,
                                   weight_decay=args.weight_decay)
-    def loss(pair):
-        chosen, nll = scores(model, pair[0], args.device)
-        if args.mode == "sft":
-            return nll
-        rejected, _ = scores(model, pair[1], args.device)
-        ref = [torch.tensor(cache[digest({"sample":s,"reference":reference_source,"template":manifest["template_sha256"]})], device=args.device) for s in pair]
-        return dpo(chosen, rejected, *ref, nll, args.beta, args.anchor)
+    def loss(sample):
+        return scores(model, sample, args.device)[1]
     with attention_kernels(args.device):
         progress = run_loop(model, optimizer, training, validation, loss, args, manifest, started)
     if progress["status"] != "complete":
         return progress
-    if source != inventory(args.model) or reference_source != (inventory(args.reference) if args.reference else None):
+    if source != inventory(args.model):
         raise ValueError("checkpoint changed during training")
     if manifest["train_sha256"] != file_digest(args.train) or manifest["validation_sha256"] != file_digest(args.validation) or manifest["holdout_sha256"] != file_digest(args.holdout):
         raise ValueError("dataset changed during training")
@@ -201,8 +148,7 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("model", "train", "validation", "holdout", "out"):
         p.add_argument("--"+name, type=Path, required=True)
-    p.add_argument("--reference", type=Path)
-    p.add_argument("--mode", choices=("sft", "dpo"), required=True)
+    p.add_argument("--mode", choices=("sft",), required=True)
     p.add_argument("--device", default="cpu")
     p.add_argument("--targets", required=True, help="Comma-separated LoRA module names, or re:<regex> over full module paths")
     p.add_argument("--adapted-modules", type=int, required=True, help="Exact number of modules the targets adapt")
@@ -219,8 +165,6 @@ def parser():
     p.add_argument("--accumulation", type=int, required=True, help="Rows whose mean gradient makes one update")
     p.add_argument("--weight-decay", type=float, required=True)
     p.add_argument("--max-grad-norm", type=float, required=True)
-    p.add_argument("--beta", type=float, default=0.1)
-    p.add_argument("--anchor", type=float, default=0.0)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--max-seconds", type=float, default=0, help="Pause between operations after this wall-time budget; zero disables")
     p.add_argument("--max-updates", type=int, default=0, help="Bounded pilot updates per invocation; resume continues")

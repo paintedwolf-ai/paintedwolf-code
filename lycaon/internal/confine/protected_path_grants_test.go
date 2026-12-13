@@ -97,9 +97,12 @@ func TestProtectedGrantIsDroppedWhenTheTargetBecomesASymlink(t *testing.T) {
 func TestProtectedGrantDirectorySemantics(t *testing.T) {
 	dir, target := credentialStoreFixture(t)
 
-	subtree := NewProtectedPathGrant(dir)
+	subtree := NewProtectedPathGrant(dir + string(filepath.Separator))
 	if !subtree.Subtree {
 		t.Fatalf("directory approval %q did not resolve to a subtree grant", dir)
+	}
+	if fileStyle := NewProtectedPathGrant(dir); fileStyle.Subtree {
+		t.Fatalf("path %q without trailing separator must not infer subtree via Lstat", dir)
 	}
 	applied, dropped, err := validateProtectedPathGrants([]ProtectedPathGrant{subtree})
 	if err != nil {
@@ -172,7 +175,7 @@ func TestProtectedGrantAppliesToApprovedKeyMaterial(t *testing.T) {
 func TestProfileEmitsProtectedGrantsAfterTheDenies(t *testing.T) {
 	dir, target := credentialStoreFixture(t)
 	fileGrant := NewProtectedPathGrant(target)
-	dirGrant := NewProtectedPathGrant(dir)
+	dirGrant := NewProtectedPathGrant(dir + string(filepath.Separator))
 
 	var b strings.Builder
 	FilesystemRules{rules: []fsRule{protectedGrantRule([]ProtectedPathGrant{fileGrant, dirGrant})}}.render(&b, "", "")

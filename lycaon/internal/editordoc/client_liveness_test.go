@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,7 +18,7 @@ const quietFor = 250 * time.Millisecond
 func TestClientLivenessRepresencePresenceOnceTheLastStreamIsGone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		represenced := make(chan string, 1)
-		clients := NewClientLiveness(10*time.Millisecond, func(clientID string) { represenced <- clientID })
+		clients := NewClientLiveness(10*time.Millisecond, commandprogram.SystemClock(), func(clientID string) { represenced <- clientID })
 
 		clients.Connected("window-a")()
 		time.Sleep(10 * time.Millisecond)
@@ -33,10 +35,25 @@ func TestClientLivenessRepresencePresenceOnceTheLastStreamIsGone(t *testing.T) {
 	})
 }
 
+func TestClientLivenessReleasesOnItsClock(t *testing.T) {
+	clock := programtest.NewManualClock()
+	released := make(chan string, 1)
+	clients := NewClientLiveness(PresenceGrace, clock, func(clientID string) { released <- clientID })
+	clients.Connected("window-a")()
+	clock.Advance(PresenceGrace - time.Nanosecond)
+	if len(released) != 0 {
+		t.Fatal("released presence before the grace passed on the clock")
+	}
+	clock.Advance(time.Nanosecond)
+	if len(released) != 1 || <-released != "window-a" {
+		t.Fatal("kept presence after the grace passed on the clock")
+	}
+}
+
 func TestClientLivenessKeepsPresenceWhileAnotherStreamRemains(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		represenced := make(chan string, 1)
-		clients := NewClientLiveness(10*time.Millisecond, func(clientID string) { represenced <- clientID })
+		clients := NewClientLiveness(10*time.Millisecond, commandprogram.SystemClock(), func(clientID string) { represenced <- clientID })
 
 		disconnectFirst := clients.Connected("window-a")
 		clients.Connected("window-a")
@@ -58,7 +75,7 @@ func TestClientLivenessKeepsPresenceWhileAnotherStreamRemains(t *testing.T) {
 func TestClientLivenessReconnectInsideTheGraceKeepsPresence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		represenced := make(chan string, 1)
-		clients := NewClientLiveness(quietFor, func(clientID string) { represenced <- clientID })
+		clients := NewClientLiveness(quietFor, commandprogram.SystemClock(), func(clientID string) { represenced <- clientID })
 
 		clients.Connected("window-a")()
 		clients.Connected("window-a")
@@ -76,7 +93,7 @@ func TestClientLivenessReconnectInsideTheGraceKeepsPresence(t *testing.T) {
 func TestClientLivenessIgnoresSupersededExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		represenced := make(chan struct{}, 2)
-		clients := NewClientLiveness(time.Second, func(string) { represenced <- struct{}{} })
+		clients := NewClientLiveness(time.Second, commandprogram.SystemClock(), func(string) { represenced <- struct{}{} })
 		clients.Connected("window")()
 		clients.mu.Lock()
 		first := clients.expiry["window"]
@@ -100,7 +117,7 @@ func TestClientLivenessIgnoresSupersededExpiry(t *testing.T) {
 
 func TestClientLivenessReconnectWaitsForPresenceRepresence(t *testing.T) {
 	releasing, finish := make(chan struct{}), make(chan struct{})
-	clients := NewClientLiveness(0, func(string) {
+	clients := NewClientLiveness(0, commandprogram.SystemClock(), func(string) {
 		close(releasing)
 		<-finish
 	})

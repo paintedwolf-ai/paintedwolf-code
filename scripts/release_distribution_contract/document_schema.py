@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import urlsplit
 
+from linux_release.nix_closure_notices import SYSTEMS
 from release_semver import parse
 
 PLATFORMS = {"darwin-aarch64": ("darwin", "aarch64", {"dmg"}),
@@ -117,7 +118,7 @@ def nix(value, origin, commit):
     systems = set()
     for closure in cache["closures"]:
         exact(closure, {"system", "store_path", "nar_sha256"})
-        require(closure["system"] in {"x86_64-linux", "aarch64-linux"} and closure["system"] not in systems
+        require(closure["system"] in SYSTEMS.values() and closure["system"] not in systems
                 and isinstance(closure["store_path"], str)
                 and re.fullmatch(r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+", closure["store_path"]),
                 "invalid Nix cache closure identity")

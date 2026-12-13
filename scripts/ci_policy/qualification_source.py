@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from ci_policy.github import api
+from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,17 +18,35 @@ def commit(value):
     return subprocess.check_output(["git", "rev-parse", "--verify", value + "^{commit}"], cwd=ROOT, text=True).strip()
 
 
-# Reusable workflow interfaces and checked-out execution tooling must agree.
-EXECUTION_PATHS = (".github", "scripts", "task", "Taskfile.yml")
-
-
 def require_compatible_tooling(source, controller):
+    """Reusable workflow interfaces and checked-out execution tooling, as the plan declares them, must agree."""
     if source == controller:
         return
-    result = subprocess.run(["git", "diff", "--quiet", source, controller, "--", *EXECUTION_PATHS], cwd=ROOT)
+    paths = catalog()["impact"]["controller"]
+    result = subprocess.run(["git", "diff", "--quiet", source, controller, "--", *paths], cwd=ROOT)
     if result.returncode == 1:
-        raise ValueError("qualification source has different CI tooling; select a main commit with the controller's .github, scripts, task, and Taskfile.yml")
+        raise ValueError("qualification source has different CI tooling; select a main commit with the "
+                         f"controller's {', '.join(paths)}")
     result.check_returncode()
+
+
+def verified_tree(source, controller, tip):
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", source, tip], cwd=ROOT)
+    if ancestor.returncode:
+        raise ValueError("qualification source is not an ancestor of current main")
+    require_compatible_tooling(source, controller)
+    return subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
+
+
+def checkout_bound_source(environment):
+    from ci_policy.qualification_receipt import require_binding
+    record = json.loads(environment["QUALIFICATION_RECORD"])
+    require_binding(record, environment)
+    source = record["source_sha"]
+    tree = verified_tree(source, record["controller_sha"], "refs/remotes/origin/main")
+    if tree != record["source_tree"]:
+        raise ValueError("qualification source tree differs from the bound record")
+    subprocess.run(["git", "checkout", "--detach", source], cwd=ROOT, check=True)
 
 
 def select(environment):
@@ -42,12 +61,8 @@ def select(environment):
     source = commit(environment.get("QUALIFICATION_SOURCE") or environment["GITHUB_SHA"])
     tip = api(f"repos/{repository}/git/ref/heads/main")["object"]["sha"]
     subprocess.run(["git", "fetch", "--no-tags", "origin", tip], cwd=ROOT, check=True)
-    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", source, tip], cwd=ROOT)
-    if ancestor.returncode:
-        raise ValueError("qualification source is not an ancestor of current main")
+    tree = verified_tree(source, controller, tip)
     run_id = int(environment["GITHUB_RUN_ID"])
-    require_compatible_tooling(source, controller)
-    tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
     return {"version": 1, "repository": repository, "run_id": run_id,
             "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "event": event,
             "source_sha": source, "source_tree": tree, "controller_sha": controller}
@@ -64,4 +79,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(checkout_bound_source(os.environ) if sys.argv[1:] == ["checkout"] else main())

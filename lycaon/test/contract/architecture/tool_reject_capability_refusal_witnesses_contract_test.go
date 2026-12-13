@@ -94,7 +94,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		tools.FinalizeDirectIPForSpawn(deniedDirect))
 
 	// 3. capabilityrequest.ParseCapabilityRequest / ParseSocksProxyArg / SocketResolveReject
-	//    (internal/capabilityrequest/capability_request.go — all 28 sites).
+	//    (internal/capabilityrequest/capability_request.go — every site).
 	_, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": "not-an-object"})
 	add("capreq_non_object", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args",
@@ -107,7 +107,12 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"process_control": "yes"}})
 	add("capreq_process_control_bad_type", "command",
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseTrueOrEmpty.target",
+		policycode.SandboxCapabilityRequestInvalid.String(), rej)
+
+	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"credential_store": "yes"}})
+	add("capreq_credential_store_bad_type", "command",
+		"param (*github.com/lycaon/lycaon/internal/capabilityrequest.fieldParser).CredentialStore.raw",
 		policycode.SandboxCapabilityRequestInvalid.String(), rej)
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{
@@ -196,7 +201,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 }
 
 // TestExpandedCapabilityRefusalSitesHaveExecutableWitnesses enforces executable
-// production occurrence witnesses across all 32 structured authority refusal
+// production occurrence witnesses across every structured authority refusal
 // sites in capabilityrequest, direct_ip_spawn, and toolprofiles.
 func TestExpandedCapabilityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	t.Parallel()
