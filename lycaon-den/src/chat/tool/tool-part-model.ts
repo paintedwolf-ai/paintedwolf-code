@@ -33,7 +33,7 @@ import {
   TOOL_CARD_KINDS,
   type ToolCardKind,
 } from "./tool-presentation.generated.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
@@ -130,7 +130,7 @@ const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  return TOOL_CARD_KINDS[presentedToolName(toolName)] ?? "generic";
+  return catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName)) ?? "generic";
 }
 
 function toolOutputText(msg?: Message): string | null {

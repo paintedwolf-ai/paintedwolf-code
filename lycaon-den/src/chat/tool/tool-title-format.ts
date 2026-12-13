@@ -1,4 +1,4 @@
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FORMATS,
@@ -48,11 +48,11 @@ export function truncateTitle(text: string, max = 96): string {
 
 export function compositeToolTitle(tool: string, args: Record<string, unknown>): string | null {
   const presented = presentedToolName(tool);
-  const format = TOOL_TITLE_FORMATS[presented];
+  const format = catalogOwn(TOOL_TITLE_FORMATS, presented);
   const text = (key: string) => titleArgument(args[key]) ?? "";
   switch (format) {
     case "pair": {
-      const keys = TOOL_CHICKLET_TITLE_KEYS[presented];
+      const keys = catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presented);
       const a = keys?.[0] ? text(keys[0]) : "";
       const b = keys?.[1] ? text(keys[1]) : "";
       return a && b ? pairTitle(a, " → ", b) : a || b;

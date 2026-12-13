@@ -2,7 +2,7 @@
 
 import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { titleArgument, truncateTitle, compositeToolTitle } from "./tool-title-format.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TOOL_CHICKLET_TITLE_KEYS,
@@ -15,7 +15,7 @@ function chickletKeysForTool(tool: string): {
   keys: readonly string[];
   declared: boolean;
 } {
-  const mapped = TOOL_CHICKLET_TITLE_KEYS[presentedToolName(tool)];
+  const mapped = catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presentedToolName(tool));
   if (mapped) return { keys: mapped, declared: true };
   return { keys: FALLBACK_CHICKLET_TITLE_KEYS, declared: false };
 }
@@ -180,7 +180,7 @@ export function resolveChickletTitle(
 ): string | undefined {
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
-  const format = TOOL_TITLE_FORMATS[presentedToolName(tool)];
+  const format = catalogOwn(TOOL_TITLE_FORMATS, presentedToolName(tool));
   if (format === "recall") {
     return recallToolChickletTitle(args);
   }
@@ -196,7 +196,7 @@ export function resolveChickletTitle(
   const primary = firstStringArg(args, keys);
   if (primary) return truncateTitle(primary);
   // Declared tools use only their named title arguments.
-  if (declared) return TOOL_TITLE_FALLBACKS[presentedToolName(tool)];
+  if (declared) return catalogOwn(TOOL_TITLE_FALLBACKS, presentedToolName(tool));
   const loose = titleArgument(args.description);
   return loose ? truncateTitle(loose) : undefined;
 }

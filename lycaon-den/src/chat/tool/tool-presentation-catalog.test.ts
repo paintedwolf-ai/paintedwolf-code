@@ -8,6 +8,7 @@ import { activityCandidate } from "./activity-span-model.ts";
 import { isOutputReadTool } from "./command-activity-facts.ts";
 import { presentedToolName } from "./presented-tool-name.ts";
 import { isDiscoveryRequest } from "./structured/discovery.ts";
+import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { classifyToolKind, type ToolPartView } from "./tool-part-model.ts";
 import {
   DISCOVERY_TOOLS,
@@ -161,4 +162,26 @@ describe("presentation catalog enumeration", () => {
     expect(successorBackedCount).toBeGreaterThan(0);
     expect(ownEntryCount).toBeGreaterThan(0);
   });
+
+  it.each(["constructor", "__proto__", "unknown_custom_tool"])(
+    "treats unknown tool %s as unknown across presentation consumers",
+    (name) => {
+      expect(presentedToolName(name)).toBe(name);
+      expect(classifyToolKind(name)).toBe("generic");
+      expect(pendingAction(samplePart(name)).label).toBe(name);
+      expect(resolveChickletTitle(name, { path: "src/app.ts" })).toBe("src/app.ts");
+      expect(resolveChickletTitle(name, {})).toBeUndefined();
+      expect(sampleActivity(name)).toEqual({
+        headline: name,
+        weight: 1,
+        role: undefined,
+      });
+      expect(isFormProgramTool(name)).toBe(false);
+      expect(PROGRAM_ACTIVITY_TOOLS.has(name)).toBe(false);
+      expect(isDiscoveryRequest(name, { need: "discovery:catalog" })).toBe(false);
+      expect(isWorkerDispatchTool(name)).toBe(false);
+      expect(isOutputReadTool(name)).toBe(false);
+      expect(isWaitTool(name)).toBe(false);
+    },
+  );
 });

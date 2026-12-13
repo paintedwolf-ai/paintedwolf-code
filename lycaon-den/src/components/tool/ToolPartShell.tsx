@@ -32,7 +32,7 @@ import {
 } from "../../find/use-findable-view.ts";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
-import { presentedToolName } from "../../chat/tool/presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
 import { TOOL_ACTION_LABELS } from "../../chat/tool/tool-presentation.generated.ts";
 
 import { TranscriptChickletSummary } from "../transcript/TranscriptChickletSummary.tsx";
@@ -60,7 +60,7 @@ type Props = {
 };
 
 function formatToolLabel(name: string): string {
-  return TOOL_ACTION_LABELS[presentedToolName(name)] ?? formatSentenceCase(name);
+  return catalogOwn(TOOL_ACTION_LABELS, presentedToolName(name)) ?? formatSentenceCase(name);
 }
 
 /** The status used by the row and its accessible label. */

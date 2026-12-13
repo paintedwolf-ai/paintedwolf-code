@@ -2,7 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, untrack } from "soli
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import { presentedToolName } from "../../chat/tool/presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "../../chat/tool/presented-tool-name.ts";
 import { TOOL_WATCH_ROLES } from "../../chat/tool/tool-presentation.generated.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
@@ -28,7 +28,7 @@ type Props = {
 
 function parseWatchHandlesFromPart(part: ToolPartView): string[] {
   const handles: string[] = [];
-  const watchRole = TOOL_WATCH_ROLES[presentedToolName(part.tool)];
+  const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(part.tool));
   if (watchRole === "control" && typeof part.args?.handle === "string") {
     const h = part.args.handle.trim();
     if (h) handles.push(h);
@@ -82,7 +82,7 @@ export function ActionWatchControls(props: Props) {
 
   const explicitHandles = createMemo(() => parseWatchHandlesFromPart(props.part));
   const isRelevantTool = createMemo(() => {
-    const watchRole = TOOL_WATCH_ROLES[presentedToolName(props.part.tool)];
+    const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(props.part.tool));
     return Boolean(watchRole || props.processId);
   });
 

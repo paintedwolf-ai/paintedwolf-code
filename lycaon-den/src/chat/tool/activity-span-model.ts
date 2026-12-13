@@ -1,5 +1,5 @@
 import { classifyToolKind, isLoopbackTarget } from "./tool-part-model.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import { ACTIVITY_ROLE_TIERS, TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
 import type { ToolActivityRole } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
@@ -69,7 +69,7 @@ export function activityCandidate(
     batchOrder: item.batchOrder,
   };
   const toolName = presentedToolName(item.part.tool);
-  const presentation = TOOL_ACTIVITY_PRESENTATION[toolName];
+  const presentation = catalogOwn(TOOL_ACTIVITY_PRESENTATION, toolName);
 
   let headline = presentation?.headline ?? entryCommandLabel(entry);
   const weight = presentation?.weight ?? UNKNOWN_TOOL_WEIGHT;

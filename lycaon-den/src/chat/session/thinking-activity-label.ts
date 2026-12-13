@@ -13,7 +13,7 @@ import type {
 } from "../../api/types.ts";
 import { providerLabelForId } from "../../settings/providers/models-editor-model.ts";
 import type { LlmTurnActivity } from "../../store/app-state-model.ts";
-import { presentedToolName } from "../tool/presented-tool-name.ts";
+import { catalogOwn, presentedToolName } from "../tool/presented-tool-name.ts";
 import { resolveChickletTitle } from "../tool/tool-chicklet-titles.ts";
 import {
   TOOL_ACTIVITY_PRESENTATION,
@@ -206,10 +206,10 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
     return THINKING_BACKGROUND_COMMAND_LABEL;
   }
   const tool = presentedToolName(part.tool);
-  if (TOOL_ACTIVITY_PRESENTATION[tool]?.role === "endpoint" && isLoopbackTarget(part.args)) {
+  if (catalogOwn(TOOL_ACTIVITY_PRESENTATION, tool)?.role === "endpoint" && isLoopbackTarget(part.args)) {
     return "Testing endpoint";
   }
-  const mapped = TOOL_CHICKLET_RUNNING_LABELS[tool];
+  const mapped = catalogOwn(TOOL_CHICKLET_RUNNING_LABELS, tool);
   if (mapped) return packRunningVerb(mapped);
   const verbs = KIND_RUNNING_VERBS[part.kind];
   if (!verbs) return THINKING_GENERIC_TOOL_LABEL;
