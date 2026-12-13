@@ -32,8 +32,10 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 			View:            "workspace",
 			Mode:            pythonruntime.ModeCode,
 			Code:            "print('should-not-run')",
-			AllowSharedTemp: true,
-			SharedTempDir:   filepath.ToSlash(filepath.Join(scratchDir, ".tmp")),
+			TempLayout: portablepython.TempLayoutConfig{
+				AllowSharedTemp: true,
+				SharedTempDir:   filepath.ToSlash(filepath.Join(scratchDir, ".tmp")),
+			},
 		})
 		if err == nil {
 			t.Fatal("expected preexisting .tmp symlink to fail closed")
@@ -53,8 +55,10 @@ func TestSharedTempRejectsSymlinkAndReadOnlyParentCannotWriteSharedTemp(t *testi
 			View:            "workspace",
 			Mode:            pythonruntime.ModeCode,
 			ReadOnly:        true,
-			AllowSharedTemp: true,
-			SharedTempDir:   filepath.ToSlash(sharedTmp),
+			TempLayout: portablepython.TempLayoutConfig{
+				AllowSharedTemp: true,
+				SharedTempDir:   filepath.ToSlash(sharedTmp),
+			},
 			Roots: []pythondocuments.HostRootConfig{{
 				ID:       "scratch",
 				Dir:      scratchDir,

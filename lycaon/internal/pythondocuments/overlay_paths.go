@@ -22,7 +22,7 @@ func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget,
 	// Host-spelled absolute paths match the most specific mounted RootSpec
 	// (rejecting reserved subtrees, blocked collisions, and shared temp).
 	if strings.HasPrefix(raw, "/") {
-		if target, root, matched, errno := a.matchAbsoluteGuestPath(raw); matched {
+		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, raw); matched {
 			return target, root, errno
 		}
 		return pythonruntime.CanonicalTarget{}, RootSpec{}, pythonruntime.ErrnoEACCES
@@ -43,7 +43,7 @@ func (a *OverlayAdapter) resolvePath(raw string) (pythonruntime.CanonicalTarget,
 				joined = joined + "/" + cleaned
 			}
 		}
-		if target, root, matched, errno := a.matchAbsoluteGuestPath(joined); matched {
+		if target, root, matched, errno := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, joined); matched {
 			return target, root, errno
 		}
 	}
@@ -108,7 +108,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 					remaining := strings.Join(parts[i+1:], "/")
 					full = path.Join(full, remaining)
 				}
-				nextTarget, _, matched, matchErr := a.matchAbsoluteGuestPath(full)
+				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, full)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}
@@ -143,7 +143,7 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 			// so nested read-only outputs, restricted children, blocked paths,
 			// or shared temp directories cannot be bypassed via a parent root.
 			if fullGuest, hasGuest := a.guestPathForTarget(cur); hasGuest {
-				nextTarget, _, matched, matchErr := a.matchAbsoluteGuestPath(fullGuest)
+				nextTarget, _, matched, matchErr := matchAbsoluteGuestPath(a.mountList, a.blockedPaths, a.sharedTempPath, fullGuest)
 				if !matched {
 					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 				}

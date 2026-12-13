@@ -406,9 +406,11 @@ func buildPortablePythonRequest(
 		Policy:             buildPythonSessionPolicy(tc, readOnly),
 		Roots:              roots,
 		RootSpecs:          rootSpecs,
-		BlockedPaths:       layout.BlockedPaths,
-		SharedTempDir:      layout.SharedTempDir,
-		AllowSharedTemp:    !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
+		TempLayout: portablepython.TempLayoutConfig{
+			BlockedPaths:    layout.BlockedPaths,
+			SharedTempDir:   layout.SharedTempDir,
+			AllowSharedTemp: !readOnly && runnerEffects.AllowMutation && layout.SharedTempDir != "",
+		},
 		Editor:             editorBridge,
 		MutationDoor:       mutationDoor,
 	}, layout
