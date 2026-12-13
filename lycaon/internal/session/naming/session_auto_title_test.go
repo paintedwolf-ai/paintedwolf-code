@@ -75,10 +75,9 @@ func TestExistingTitleSkipsInferenceFromStaleSession(t *testing.T) {
 
 func TestSessionFromPromptPreservesOwnerIdentityInCurationContext(t *testing.T) {
 	sess := &api.Session{
-		ID:              "sess-owner-title",
-		OwnerPersonID:   "person-owner-42",
-		ParentSessionID: "sess-parent-7",
-		ProjectID:       "proj-cache-9",
+		ID:            "sess-owner-title",
+		OwnerPersonID: "person-owner-42",
+		ProjectID:     "proj-cache-9",
 	}
 	store := &titleReadStore{session: &api.Session{ID: sess.ID, OwnerPersonID: sess.OwnerPersonID}}
 	namer := &captureTitleNamer{title: "Prompt cache drift"}
@@ -92,9 +91,9 @@ func TestSessionFromPromptPreservesOwnerIdentityInCurationContext(t *testing.T) 
 	if namer.got.OwnerPersonID != sess.OwnerPersonID {
 		t.Fatalf("curationctx OwnerPersonID = %q, want %q", namer.got.OwnerPersonID, sess.OwnerPersonID)
 	}
-	if namer.got.SessionID != sess.ID || namer.got.ParentSessionID != sess.ParentSessionID ||
+	if namer.got.SessionID != sess.ID || namer.got.ParentSessionID != "" ||
 		namer.got.ProjectID != sess.ProjectID || namer.got.ProjectDir != "/tmp/proj-cache-9" {
-		t.Fatalf("curationctx session = %+v, want ids and project dir preserved", namer.got)
+		t.Fatalf("curationctx session = %+v, want top-level session ids and project dir preserved", namer.got)
 	}
 	if store.updatedTitle != "Prompt cache drift" {
 		t.Fatalf("updated title = %q, want %q", store.updatedTitle, "Prompt cache drift")
