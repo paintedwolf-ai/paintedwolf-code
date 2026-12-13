@@ -316,14 +316,62 @@ func TestFilterProviderPromptHistoryPreservesFirstUseKickBeforeTriggeringUserInt
 		t.Fatalf("consumed kick was not expired on later unrelated user turn: %+v", gotAfterUse)
 	}
 
-	// 4. Two consecutive user intents without an assistant reply expire kicks preceding the earlier user intent.
+	// 4. Two consecutive user intents without an assistant reply expire kicks preceding the earlier user intent,
+	//    even when followed by trailing non-decision host guidance.
 	twoUserTurns := []Message{
 		freshKick,
 		{ID: "u-1", Role: MessageRoleUser, Content: "first"},
 		{ID: "u-2", Role: MessageRoleUser, Content: "second"},
+		{
+			ID:           "guidance-after-u2",
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         MessageKindCoordinatorGuidance,
+			HostSignalID: "host.guidance",
+			Visibility:   MessageVisibilityInternal,
+			Content:      "guidance note",
+		},
 	}
 	gotTwoUser := FilterProviderPromptHistory(twoUserTurns)
-	if len(gotTwoUser) != 2 || gotTwoUser[0].ID != "u-1" || gotTwoUser[1].ID != "u-2" {
+	if len(gotTwoUser) != 3 || gotTwoUser[0].ID != "u-1" || gotTwoUser[1].ID != "u-2" || gotTwoUser[2].ID != "guidance-after-u2" {
 		t.Fatalf("kick before earlier user intent stayed live across a second user turn: %+v", gotTwoUser)
+	}
+
+	// 5. Trailing non-decision host guidance after the triggering user intent must not expire the fresh kick.
+	trailingGuidance := []Message{
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
+		{
+			ID:           "guidance-1",
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         MessageKindCoordinatorGuidance,
+			HostSignalID: "host.guidance",
+			Visibility:   MessageVisibilityInternal,
+			Content:      "host guidance",
+		},
+	}
+	gotTrailingGuidance := FilterProviderPromptHistory(trailingGuidance)
+	if len(gotTrailingGuidance) != 3 || gotTrailingGuidance[0].ID != "kick-fresh" || gotTrailingGuidance[0].Authority != ContentAuthoritySystem {
+		t.Fatalf("trailing host guidance expired fresh kick before first assistant decision: %+v", gotTrailingGuidance)
+	}
+
+	// 6. Another fresh kick arriving after the triggering user intent before the first assistant decision
+	//    must preserve both kicks live.
+	secondFreshKick := makeInstKick("kick-fresh-2", "second fresh process kick handle=bg-10")
+	trailingFreshKick := []Message{
+		freshKick,
+		{ID: "u-1", Role: MessageRoleUser, Content: "continue"},
+		secondFreshKick,
+	}
+	gotTrailingKick := FilterProviderPromptHistory(trailingFreshKick)
+	if len(gotTrailingKick) != 3 ||
+		gotTrailingKick[0].ID != "kick-fresh" || gotTrailingKick[0].Authority != ContentAuthoritySystem ||
+		gotTrailingKick[2].ID != "kick-fresh-2" || gotTrailingKick[2].Authority != ContentAuthoritySystem {
+		t.Fatalf("trailing fresh kick expired first fresh kick before assistant decision: %+v", gotTrailingKick)
 	}
 }
