@@ -77,8 +77,8 @@ func TestSummarizeRelationsPatternsAndTreesBoundary(t *testing.T) {
 		roots:        tctx.Source.Roots,
 		activeRootID: "r1",
 	}
-	sources := &summarySources{access: access}
 	caps := summarize.DefaultCaps()
+	sources := &summarySources{access: access, caps: caps}
 	relations := &summaryRelations{access: access, sources: sources, caps: caps}
 	trees := &summaryTrees{access: access, sources: sources, caps: caps}
 	patterns := &summaryPatterns{access: access, sources: sources, trees: trees, caps: caps}
