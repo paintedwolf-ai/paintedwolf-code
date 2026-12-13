@@ -524,73 +524,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 		return nil
 	}
 
-	screeningUnavailable := !projection.Screened && !projection.Empty
-	r.jobs.mu.Lock()
-	projector := r.projector
-	r.jobs.mu.Unlock()
-	var dataFiles []LiveEndedFile
-	subdir := scratch.JobOutputsSubdir
-	kindName := "job"
-	if isPTY {
-		subdir = scratch.TerminalOutputsSubdir
-		kindName = "terminal"
-		var termBytes []byte
-		if !screeningUnavailable && !projection.Empty {
-			stripped, strippedAny := StripVTFrom(entryVT, projection.Text, finalize)
-			uncertain := projection.UncertainSuffixBytes
-			if strippedAny {
-				if projector == nil {
-					screeningUnavailable = true
-				} else {
-					rescreened, _, u, release, err := r.screenWindow(ctx, proc, projector, stripped, !finalize)
-					release()
-					if err != nil {
-						screeningUnavailable = true
-					} else {
-						termBytes = []byte(rescreened)
-						uncertain = u
-					}
-				}
-			} else {
-				termBytes = []byte(stripped)
-			}
-			if !finalize && !screeningUnavailable && uncertain > 0 && uncertain <= len(termBytes) {
-				termBytes = termBytes[:len(termBytes)-uncertain]
-			}
-		}
-		dataFiles = append(dataFiles, LiveEndedFile{
-			Leaf:           "terminal.txt",
-			Representation: "text",
-			Content:        termBytes,
-			SHA256:         sha256Hex(termBytes),
-			Complete:       !projection.Truncated && !screeningUnavailable,
-		})
-	} else {
-		var outBytes []byte
-		if !screeningUnavailable && !projection.Empty {
-			outBytes = []byte(joinOutputChunks(projection.Chunks))
-			if !finalize && projection.UncertainSuffixBytes > 0 && projection.UncertainSuffixBytes <= len(outBytes) {
-				outBytes = outBytes[:len(outBytes)-projection.UncertainSuffixBytes]
-			}
-		}
-		netBytes := encodeNetworkJSONL(confinement.Network())
-		dataFiles = append(dataFiles,
-			LiveEndedFile{
-				Leaf:           "output.txt",
-				Representation: "text",
-				Content:        outBytes,
-				SHA256:         sha256Hex(outBytes),
-				Complete:       !projection.Truncated && !screeningUnavailable,
-			},
-			LiveEndedFile{
-				Leaf:           "network.jsonl",
-				Representation: "text",
-				Content:        netBytes,
-				SHA256:         sha256Hex(netBytes),
-				Complete:       true,
-			},
-		)
-	}
+	subdir, kindName, dataFiles, screeningUnavailable := r.buildLiveDataFiles(ctx, proc, isPTY, finalize, entryVT, projection, confinement)
 
 	// Atomically reserve peak aggregate session byte budget BEFORE writing any
 	// file so competing handles cannot concurrently overcommit MaxSessionBytes,
@@ -765,6 +699,83 @@ func cutTailJSONL(data []byte, maxBytes int) []byte {
 		out.WriteByte('\n')
 	}
 	return out.Bytes()
+}
+
+func (r *Output) buildLiveDataFiles(
+	ctx context.Context,
+	proc *Process,
+	isPTY, finalize bool,
+	entryVT VTSnapshot,
+	projection safeProjection,
+	confinement JobConfinement,
+) (subdir, kindName string, dataFiles []LiveEndedFile, screeningUnavailable bool) {
+	screeningUnavailable = !projection.Screened && !projection.Empty
+	r.jobs.mu.Lock()
+	projector := r.projector
+	r.jobs.mu.Unlock()
+	if isPTY {
+		subdir = scratch.TerminalOutputsSubdir
+		kindName = "terminal"
+		var termBytes []byte
+		if !screeningUnavailable && !projection.Empty {
+			stripped, strippedAny := StripVTFrom(entryVT, projection.Text, finalize)
+			uncertain := projection.UncertainSuffixBytes
+			if strippedAny {
+				if projector == nil {
+					screeningUnavailable = true
+				} else {
+					rescreened, _, u, release, err := r.screenWindow(ctx, proc, projector, stripped, !finalize)
+					release()
+					if err != nil {
+						screeningUnavailable = true
+					} else {
+						termBytes = []byte(rescreened)
+						uncertain = u
+					}
+				}
+			} else {
+				termBytes = []byte(stripped)
+			}
+			if !finalize && !screeningUnavailable && uncertain > 0 && uncertain <= len(termBytes) {
+				termBytes = termBytes[:len(termBytes)-uncertain]
+			}
+		}
+		dataFiles = []LiveEndedFile{{
+			Leaf:           "terminal.txt",
+			Representation: "text",
+			Content:        termBytes,
+			SHA256:         sha256Hex(termBytes),
+			Complete:       !projection.Truncated && !screeningUnavailable,
+		}}
+		return subdir, kindName, dataFiles, screeningUnavailable
+	}
+	subdir = scratch.JobOutputsSubdir
+	kindName = "job"
+	var outBytes []byte
+	if !screeningUnavailable && !projection.Empty {
+		outBytes = []byte(joinOutputChunks(projection.Chunks))
+		if !finalize && projection.UncertainSuffixBytes > 0 && projection.UncertainSuffixBytes <= len(outBytes) {
+			outBytes = outBytes[:len(outBytes)-projection.UncertainSuffixBytes]
+		}
+	}
+	netBytes := encodeNetworkJSONL(confinement.Network())
+	dataFiles = []LiveEndedFile{
+		{
+			Leaf:           "output.txt",
+			Representation: "text",
+			Content:        outBytes,
+			SHA256:         sha256Hex(outBytes),
+			Complete:       !projection.Truncated && !screeningUnavailable,
+		},
+		{
+			Leaf:           "network.jsonl",
+			Representation: "text",
+			Content:        netBytes,
+			SHA256:         sha256Hex(netBytes),
+			Complete:       true,
+		},
+	}
+	return subdir, kindName, dataFiles, screeningUnavailable
 }
 
 func buildLiveOutputStatus(
