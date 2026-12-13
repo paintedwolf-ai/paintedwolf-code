@@ -307,7 +307,7 @@ func (f *refusingRootFS) Stat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if !f.isStrictMountAncestorStat(p) {
 		f.record(p)
 	}
-	return sys.Stat_t{}, experimentalsys.EACCES
+	return sys.Stat_t{}, experimentalsys.ENOENT
 }
 
 func (f *refusingRootFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
@@ -320,7 +320,7 @@ func (f *refusingRootFS) Lstat(p string) (sys.Stat_t, experimentalsys.Errno) {
 	if !f.isStrictMountAncestorStat(p) {
 		f.record(p)
 	}
-	return sys.Stat_t{}, experimentalsys.EACCES
+	return sys.Stat_t{}, experimentalsys.ENOENT
 }
 
 func (f *refusingRootFS) Mkdir(p string, _ fs.FileMode) experimentalsys.Errno {

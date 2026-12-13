@@ -58,56 +58,95 @@ func TestManagedCommandPropagatesOrderedOutsidePathsAcrossFailedLaterStage(t *te
     assert False, "stage2_intentional_failure"
 `
 	testutil.FailErr(t, "write pytest.ini", os.WriteFile(filepath.Join(apiDir, "pytest.ini"), []byte("[pytest]\n"), 0o644))
+	testutil.FailErr(t, "write test_clean.py", os.WriteFile(filepath.Join(apiDir, "test_clean.py"), []byte("def test_ok():\n    assert 1 + 1 == 2\n"), 0o644))
 	testutil.FailErr(t, "write test_stage1.py", os.WriteFile(filepath.Join(apiDir, "test_stage1.py"), []byte(stage1Py), 0o644))
 	testutil.FailErr(t, "write test_stage2_fail.py", os.WriteFile(filepath.Join(apiDir, "test_stage2_fail.py"), []byte(stage2FailPy), 0o644))
 
-	callOut := &tools.ToolInvocationOut{}
-	raw, err := fixture.Invoke(t, context.Background(), "command", map[string]any{
-		"command": "pytest -q test_stage1.py && pytest -q test_stage2_fail.py",
-	}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-		tc.Identity.Agent = "implement"
-		tc.Source.ActiveRootID = "r-api"
-		tc.Source.Roots = []projectroot.RootRef{
-			{ID: "r-repo", Label: "repo", Variable: "repo", Path: repoDir, IsPrimary: true},
-			{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
+	invokeCmd := func(t *testing.T, cmd string) (string, *tools.ToolInvocationOut) {
+		t.Helper()
+		callOut := &tools.ToolInvocationOut{}
+		raw, err := fixture.Invoke(t, context.Background(), "command", map[string]any{
+			"command": cmd,
+		}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			tc.Identity.Agent = "implement"
+			tc.Source.ActiveRootID = "r-api"
+			tc.Source.Roots = []projectroot.RootRef{
+				{ID: "r-repo", Label: "repo", Variable: "repo", Path: repoDir, IsPrimary: true},
+				{ID: "r-api", Label: "api", Variable: "api", Path: apiDir},
+			}
+			tc.Effects.Out = callOut
+			return rt.Registry.Run(ctx, "command", args, tc)
+		})
+		testutil.FailErr(t, "run managed command: "+cmd, err)
+		return raw, callOut
+	}
+
+	t.Run("controlled locale aggregates ordered outside paths across failed later stage", func(t *testing.T) {
+		raw, callOut := invokeCmd(t, "LANG=C LC_ALL=C pytest -q test_stage1.py && LANG=C LC_ALL=C pytest -q test_stage2_fail.py")
+		var cmdResult struct {
+			Status            int               `json:"status"`
+			NonzeroExecutions []json.RawMessage `json:"nonzero_executions"`
 		}
-		tc.Effects.Out = callOut
-		return rt.Registry.Run(ctx, "command", args, tc)
-	})
-	testutil.FailErr(t, "run real two-stage managed command", err)
+		testutil.FailErr(t, "decode command result", json.Unmarshal([]byte(raw), &cmdResult))
+		if cmdResult.Status == 0 || len(cmdResult.NonzeroExecutions) == 0 {
+			t.Fatalf("expected non-zero failure from second stage, got status=%d nonzero=%d raw=%s",
+				cmdResult.Status, len(cmdResult.NonzeroExecutions), raw)
+		}
 
-	var cmdResult struct {
-		Status            int               `json:"status"`
-		NonzeroExecutions []json.RawMessage `json:"nonzero_executions"`
-	}
-	testutil.FailErr(t, "decode command result", json.Unmarshal([]byte(raw), &cmdResult))
-	if cmdResult.Status == 0 || len(cmdResult.NonzeroExecutions) == 0 {
-		t.Fatalf("expected non-zero failure from second stage, got status=%d nonzero=%d raw=%s",
-			cmdResult.Status, len(cmdResult.NonzeroExecutions), raw)
-	}
-
-	got := callOut.Facts.PythonOutsidePaths
-	if got.Empty() || got.Summary.Attempts < 4 || len(got.Summary.Samples) != 3 {
-		var (
-			summary    any
-			folderVars []string
-		)
-		if got != nil {
-			folderVars = got.FolderVars
-			if got.Summary != nil {
-				summary = *got.Summary
+		got := callOut.Facts.PythonOutsidePaths
+		if got.Empty() || got.Summary.Attempts < 4 || len(got.Summary.Samples) != 3 {
+			var (
+				summary    any
+				folderVars []string
+			)
+			if got != nil {
+				folderVars = got.FolderVars
+				if got.Summary != nil {
+					summary = *got.Summary
+				}
+			}
+			t.Fatalf("real command outside paths = %+v (folderVars=%v), want attempts>=4 and 3 ordered samples", summary, folderVars)
+		}
+		wantSamples := []string{"/opt/stage1_only.txt", "/etc/hosts", "/opt/stage2_only.txt"}
+		for i, want := range wantSamples {
+			if got.Summary.Samples[i].Path != want {
+				t.Fatalf("real command sample[%d] = %q, want %q (all=%+v)", i, got.Summary.Samples[i].Path, want, got.Summary.Samples)
 			}
 		}
-		t.Fatalf("real command outside paths = %+v (folderVars=%v), want attempts>=4 and 3 ordered samples", summary, folderVars)
-	}
-	wantSamples := []string{"/opt/stage1_only.txt", "/etc/hosts", "/opt/stage2_only.txt"}
-	for i, want := range wantSamples {
-		if got.Summary.Samples[i].Path != want {
-			t.Fatalf("real command sample[%d] = %q, want %q (all=%+v)", i, got.Summary.Samples[i].Path, want, got.Summary.Samples)
+		wantVars := []string{"api", "repo", "scratch", "output"}
+		if !reflect.DeepEqual(got.FolderVars, wantVars) {
+			t.Fatalf("real command FolderVars = %v, want %v", got.FolderVars, wantVars)
 		}
-	}
-	wantVars := []string{"api", "repo", "scratch", "output"}
-	if !reflect.DeepEqual(got.FolderVars, wantVars) {
-		t.Fatalf("real command FolderVars = %v, want %v", got.FolderVars, wantVars)
-	}
+	})
+
+	t.Run("normal inherited locale succeeds on clean pytest with and without pytest.ini", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			withIni bool
+		}{
+			{"with_ini", true},
+			{"without_ini", false},
+		} {
+			iniPath := filepath.Join(apiDir, "pytest.ini")
+			if tc.withIni {
+				testutil.FailErr(t, "write pytest.ini", os.WriteFile(iniPath, []byte("[pytest]\n"), 0o644))
+			} else {
+				_ = os.Remove(iniPath)
+			}
+			raw, callOut := invokeCmd(t, "pytest -q test_clean.py")
+			var cmdResult struct {
+				Status int `json:"status"`
+			}
+			testutil.FailErr(t, "decode clean pytest result", json.Unmarshal([]byte(raw), &cmdResult))
+			if cmdResult.Status != 0 {
+				t.Fatalf("clean pytest (%s) failed: status=%d raw=%s", tc.name, cmdResult.Status, raw)
+			}
+			if callOut.Facts.PythonOutsidePaths != nil && callOut.Facts.PythonOutsidePaths.Summary != nil {
+				t.Logf("clean pytest (%s) inherited-locale observations: attempts=%d samples=%+v",
+					tc.name, callOut.Facts.PythonOutsidePaths.Summary.Attempts, callOut.Facts.PythonOutsidePaths.Summary.Samples)
+			} else {
+				t.Logf("clean pytest (%s) inherited-locale observations: none", tc.name)
+			}
+		}
+	})
 }

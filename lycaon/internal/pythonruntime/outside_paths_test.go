@@ -66,15 +66,15 @@ func TestRefusingRootFSPreAndPostActivation(t *testing.T) {
 		t.Fatal("first ViewGate.Activate must succeed")
 	}
 
-	// Every post-activation operation is refused with EACCES and recorded once.
+	// Post-activation metadata misses return ENOENT and record; open/enum/readlink/mutations return EACCES and record.
 	if _, errno := root.OpenFile("etc/passwd", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("post-activation OpenFile: got %v, want EACCES", errno)
 	}
-	if _, errno := root.Stat("var/log/app.log"); errno != experimentalsys.EACCES {
-		t.Fatalf("post-activation Stat: got %v, want EACCES", errno)
+	if _, errno := root.Stat("var/log/app.log"); errno != experimentalsys.ENOENT {
+		t.Fatalf("post-activation Stat: got %v, want ENOENT", errno)
 	}
-	if _, errno := root.Lstat("opt/link"); errno != experimentalsys.EACCES {
-		t.Fatalf("post-activation Lstat: got %v, want EACCES", errno)
+	if _, errno := root.Lstat("opt/link"); errno != experimentalsys.ENOENT {
+		t.Fatalf("post-activation Lstat: got %v, want ENOENT", errno)
 	}
 	if errno := root.Mkdir("srv/new", 0o755); errno != experimentalsys.EACCES {
 		t.Fatalf("post-activation Mkdir: got %v, want EACCES", errno)
@@ -546,7 +546,7 @@ for anc in ("/work", "/work/team"):
     try:
         os.stat(anc)
         raise AssertionError("ancestor stat unexpectedly succeeded: " + anc)
-    except PermissionError:
+    except FileNotFoundError:
         pass
 `,
 					CWD:    "/work/team/app",
@@ -560,21 +560,24 @@ for anc in ("/work", "/work/team"):
 					t.Fatalf("Path.resolve + ancestor stat must record zero outside paths, got %+v", resQuiet.OutsidePaths)
 				}
 
-				// 2. Open on ancestor + stat on outside sibling + stat on root / -> all refused and recorded.
+				// 2. Open/listdir on ancestor -> PermissionError; stat/lstat on non-ancestors -> FileNotFoundError; all recorded.
 				resRec, err := entry.rt.Execute(ctx, Invocation{
 					ExecutionID: "anc-rec-" + entry.name,
 					Mode:        ModeCode,
 					Code: `
 import os
-for fn in (
-    lambda: os.listdir("/work/team"),
-    lambda: os.stat("/work/team/sibling"),
-    lambda: os.stat("/work2"),
+for fn, want_exc in (
+    (lambda: os.listdir("/work/team"), PermissionError),
+    (lambda: open("/etc/hosts"), PermissionError),
+    (lambda: os.stat("/work/team/sibling"), FileNotFoundError),
+    (lambda: os.lstat("/work2"), FileNotFoundError),
 ):
     try:
         fn()
-    except OSError:
+    except want_exc:
         pass
+    else:
+        raise AssertionError("expected exception")
 `,
 					CWD:    "/work/team/app",
 					Mounts: []MountSpec{{GuestPath: "/work/team/app", Namespace: NamespaceWorkspace, RootID: "r1", Adapter: adapter}},
@@ -583,10 +586,10 @@ for fn in (
 				if resRec.ExitCode != 0 {
 					t.Fatalf("ancestor record exit=%d stderr=%q", resRec.ExitCode, resRec.GuestStderr)
 				}
-				if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 3 {
-					t.Fatalf("expected 3 recorded samples for ancestor open + sibling + lookalike, got %+v", resRec.OutsidePaths)
+				if resRec.OutsidePaths.Empty() || len(resRec.OutsidePaths.Samples) != 4 {
+					t.Fatalf("expected 4 recorded samples for ancestor open + open + stat + lstat, got %+v", resRec.OutsidePaths)
 				}
-				want := []string{"/work/team", "/work/team/sibling", "/work2"}
+				want := []string{"/work/team", "/etc/hosts", "/work/team/sibling", "/work2"}
 				for i, w := range want {
 					if resRec.OutsidePaths.Samples[i].Path != w {
 						t.Fatalf("sample[%d] = %q, want %q (all=%+v)", i, resRec.OutsidePaths.Samples[i].Path, w, resRec.OutsidePaths.Samples)
@@ -604,31 +607,31 @@ func TestRefusingRootFSMountAncestorStatException(t *testing.T) {
 	rec := NewOutsidePathRecorder(gate)
 	root := newRefusingRootFS(rec, "/work/team/app", "/usr/local/lib")
 
-	// Strict non-root ancestors: Stat/Lstat still return EACCES and record nothing.
+	// Strict non-root ancestors: Stat/Lstat return ENOENT and record nothing.
 	for _, anc := range []string{"work", "work/team", "usr", "usr/local"} {
-		if _, errno := root.Stat(anc); errno != experimentalsys.EACCES {
-			t.Fatalf("Stat(%q) errno = %v, want EACCES", anc, errno)
+		if _, errno := root.Stat(anc); errno != experimentalsys.ENOENT {
+			t.Fatalf("Stat(%q) errno = %v, want ENOENT", anc, errno)
 		}
-		if _, errno := root.Lstat(anc); errno != experimentalsys.EACCES {
-			t.Fatalf("Lstat(%q) errno = %v, want EACCES", anc, errno)
+		if _, errno := root.Lstat(anc); errno != experimentalsys.ENOENT {
+			t.Fatalf("Lstat(%q) errno = %v, want ENOENT", anc, errno)
 		}
 	}
 	if !rec.Summary().Empty() {
 		t.Fatalf("strict ancestor Stat/Lstat must not record, got %+v", rec.Summary())
 	}
 
-	// Never suppress: root "/", traversal "..", prefix lookalike, descendant, OpenFile, Readlink, Mkdir.
-	if _, errno := root.Stat("/"); errno != experimentalsys.EACCES {
-		t.Fatalf("Stat(/) errno = %v, want EACCES", errno)
+	// Never suppress: root "/", traversal "..", prefix lookalike, descendant (ENOENT on Stat), OpenFile/Readlink/Mkdir (EACCES).
+	if _, errno := root.Stat("/"); errno != experimentalsys.ENOENT {
+		t.Fatalf("Stat(/) errno = %v, want ENOENT", errno)
 	}
-	if _, errno := root.Stat("work/team/../team"); errno != experimentalsys.EACCES {
-		t.Fatalf("Stat(traversal) errno = %v, want EACCES", errno)
+	if _, errno := root.Stat("work/team/../team"); errno != experimentalsys.ENOENT {
+		t.Fatalf("Stat(traversal) errno = %v, want ENOENT", errno)
 	}
-	if _, errno := root.Stat("work2"); errno != experimentalsys.EACCES {
-		t.Fatalf("Stat(lookalike) errno = %v, want EACCES", errno)
+	if _, errno := root.Stat("work2"); errno != experimentalsys.ENOENT {
+		t.Fatalf("Stat(lookalike) errno = %v, want ENOENT", errno)
 	}
-	if _, errno := root.Stat("work/team/other"); errno != experimentalsys.EACCES {
-		t.Fatalf("Stat(descendant) errno = %v, want EACCES", errno)
+	if _, errno := root.Stat("work/team/other"); errno != experimentalsys.ENOENT {
+		t.Fatalf("Stat(descendant) errno = %v, want ENOENT", errno)
 	}
 	if _, errno := root.OpenFile("work/team", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("OpenFile(ancestor) errno = %v, want EACCES", errno)
