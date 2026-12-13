@@ -34,8 +34,18 @@ type Service struct {
 	// Refusals records pairs a host declined to serve.
 	Refusals *providerretry.ModelRefusalGate
 	// Lifecycle publishes occupied utility calls onto the session llm topic.
-	Lifecycle   CallLifecycle
-	Preparation ConversationPreparation
+	Lifecycle          CallLifecycle
+	Preparation        ConversationPreparation
+	utilityCallsPolicy UtilityCallsPolicy
+}
+
+// UtilityCallsEnabled reports whether background utility calls may dispatch to
+// configured providers on this host.
+func (s *Service) UtilityCallsEnabled() bool {
+	if s == nil {
+		return ProviderUtilityCallsEnabled()
+	}
+	return s.utilityCallsPolicy.Enabled()
 }
 
 type PolicyValidationError struct{ Err error }

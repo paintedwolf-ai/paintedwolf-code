@@ -52,7 +52,7 @@ func (b *Runtime) Build(ctx context.Context, options Options, database *db.Store
 		b.Client = llm.WrapLLMClientIfDebug(b.Client, "mock")
 	}
 
-	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime)
+	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime, options.UtilityCalls)
 	if err != nil {
 		return fmt.Errorf("llm service: %w", err)
 	}
@@ -132,7 +132,7 @@ func (b *Runtime) RegistryPolicy() (*llm.Registry, *llm.PolicyStore) {
 }
 
 func (b *Runtime) BindCurator() {
-	if b.Service != nil && b.Service.Registry != nil && b.Service.Policy != nil && llm.ProviderUtilityCallsEnabled() {
+	if b.Service != nil && b.Service.Registry != nil && b.Service.Policy != nil && b.Service.UtilityCallsEnabled() {
 		curator := b.Service.BindSummarizer(&llm.RegistrySummarizer{
 			Fallback:     compaction.TruncateSummarizer{},
 			Cost:         b.Costs,
@@ -151,6 +151,9 @@ type Options struct {
 	// ModelFeedDocument is a models.dev document the shared model feed serves
 	// in place of fetching it.
 	ModelFeedDocument string
+	// UtilityCalls overrides the process utility-call dispatch policy at startup
+	// when non-zero; UtilityCallsDefault preserves default env-driven behavior.
+	UtilityCalls llm.UtilityCallsPolicy
 }
 
 func fixtureModelFeed(document, dataDir string) (*modelfeed.Feed, error) {
