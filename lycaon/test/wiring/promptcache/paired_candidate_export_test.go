@@ -821,6 +821,36 @@ func buildReplaySideReport(s PairedCaptureSummary, m PairedSideMetrics) *PairedR
 	}
 }
 
+func validateReplaySummaryAgainstExpectedCell(
+	side string,
+	s PairedCaptureSummary,
+	expectedCellID, workload string,
+	winSpec host48WindowSpec,
+	routeKind string,
+	requireExplicitCap bool,
+) []string {
+	var reasons []string
+	checkStr := func(field, got, want string) {
+		if got != want {
+			reasons = append(reasons, fmt.Sprintf("%s:cell_mismatch:%s(got=%q,want=%q)", side, field, got, want))
+		}
+	}
+	checkStr("cell_id", s.CellID, expectedCellID)
+	checkStr("workload", s.Workload, workload)
+	checkStr("window_mode", s.WindowMode, winSpec.ID)
+	if s.WindowTokens != winSpec.WindowTokens {
+		reasons = append(reasons, fmt.Sprintf("%s:cell_mismatch:window_tokens(got=%d,want=%d)",
+			side, s.WindowTokens, winSpec.WindowTokens))
+	}
+	checkStr("window_source", s.WindowSource, winSpec.WindowSource)
+	checkStr("route", s.Route, routeKind)
+	checkStr("decider_mode", s.DeciderMode, candidatePairedDeciderMode)
+	if requireExplicitCap && !s.ExplicitCapProven {
+		reasons = append(reasons, fmt.Sprintf("%s:missing_1m_explicit_cap_proven", side))
+	}
+	return reasons
+}
+
 func replayOnePairedCell(
 	baseDir, candDir, workload string,
 	winSpec host48WindowSpec,
@@ -853,6 +883,14 @@ func replayOnePairedCell(
 		}
 	}
 
+	requireExplicitCap := workload == "implementation_long" && winSpec.ID == "1m_explicit"
+	cellMismatchReasons := validateReplaySummaryAgainstExpectedCell(
+		"base", baseReceipt.Summary, cellID, workload, winSpec, routeKind, false,
+	)
+	cellMismatchReasons = append(cellMismatchReasons, validateReplaySummaryAgainstExpectedCell(
+		"candidate", candReceipt.Summary, cellID, workload, winSpec, routeKind, requireExplicitCap,
+	)...)
+
 	modelID := strings.TrimSpace(candReceipt.Summary.Model)
 	if modelID == "" {
 		modelID = strings.TrimSpace(baseReceipt.Summary.Model)
@@ -868,12 +906,17 @@ func replayOnePairedCell(
 			Model:                      modelID,
 			Status:                     "failed_or_unmatched",
 			UnexpectedFailure:          true,
-			IncomparableOrErrorReasons: []string{"compare_error:" + err.Error()},
+			IncomparableOrErrorReasons: append(cellMismatchReasons, "compare_error:"+err.Error()),
 		}
 	}
 
 	contaminated := isSummaryContaminated(baseReceipt.Summary) || isSummaryContaminated(candReceipt.Summary)
-	unexpectedFail := candReceipt.Summary.Outcome != "complete" ||
+	candSemFail := !rep.Candidate.SemanticCorrectnessOK
+	baseClaimedCompleteButSemFail := baseReceipt.Summary.Outcome == "complete" && !rep.Base.SemanticCorrectnessOK
+	unexpectedFail := len(cellMismatchReasons) > 0 ||
+		candReceipt.Summary.Outcome != "complete" ||
+		candSemFail ||
+		baseClaimedCompleteButSemFail ||
 		len(rep.Base.IntegrityReasons) > 0 ||
 		len(rep.Candidate.IntegrityReasons) > 0
 	cell := PairedReplayCellResult{
@@ -882,7 +925,7 @@ func replayOnePairedCell(
 		WindowMode:        winSpec.ID,
 		Route:             routeKind,
 		Model:             modelID,
-		Comparable:        rep.Comparable && !contaminated,
+		Comparable:        rep.Comparable && !contaminated && len(cellMismatchReasons) == 0,
 		EquivalentWork:    rep.EquivalentWork,
 		Contaminated:      contaminated,
 		UnexpectedFailure: unexpectedFail,
@@ -892,6 +935,9 @@ func replayOnePairedCell(
 		Unknowns:          rep.Unknowns,
 	}
 	switch {
+	case len(cellMismatchReasons) > 0:
+		cell.Status = "failed_or_unmatched"
+		cell.IncomparableOrErrorReasons = append(cellMismatchReasons, rep.IncomparableReasons...)
 	case cell.Comparable && rep.ModeledCostDelta != nil:
 		cell.Status = "comparable_priced"
 		cell.ModeledCostDelta = encodeReplayRational(rep.ModeledCostDelta, 4)
@@ -1331,4 +1377,157 @@ func buildAnthropicWireJSONForModel(
 	out, err := json.Marshal(m)
 	testutil.FailErr(t, "marshal anthropic wire fixture", err)
 	return out
+}
+
+func makeValidReplayReceiptPair(
+	t *testing.T,
+	workload string,
+	winSpec host48WindowSpec,
+	routeKind string,
+) (PairedCaptureReceipt, PairedCaptureReceipt) {
+	t.Helper()
+	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
+	routeID := fmt.Sprintf("pc03-h48-%s-%s-%s", workload, winSpec.ID, routeKind)
+	modelID := "claude-sonnet-4-6"
+	standing := strings.Repeat("standing ", 1100)
+	h1 := strings.Repeat("turn1 ", 120)
+	baseBody := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", true)
+	candBody := buildAnthropicWireJSONForModel(t, modelID, standing, []string{h1}, "tail1", false)
+
+	comp := PairedCompletionEvidence{
+		FilesRead:            37,
+		WriteVerified:        workload == "implementation_long",
+		RecallStep1IndexOK:   true,
+		RecallStep2RecordOK:  true,
+		RecallSentinelOnWire: true,
+		RecallSourceVerified: true,
+	}
+	baseSummary := PairedCaptureSummary{
+		CellID:           cellID,
+		Workload:         workload,
+		WindowMode:       winSpec.ID,
+		WindowTokens:     winSpec.WindowTokens,
+		WindowSource:     winSpec.WindowSource,
+		Route:            routeKind,
+		RouteID:          routeID,
+		Model:            modelID,
+		DeciderMode:      candidatePairedDeciderMode,
+		Outcome:          "complete",
+		TotalExchanges:   1,
+		CoordinatorCalls: 1,
+		Completion:       comp,
+	}
+	candSummary := baseSummary
+	if workload == "implementation_long" && winSpec.ID == "1m_explicit" {
+		candSummary.ExplicitCapProven = true
+	}
+	base := PairedCaptureReceipt{
+		Summary: baseSummary,
+		Exchanges: []PairedCapturedExchange{{
+			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+			Route: "POST /v1/messages", RouteID: routeID, Model: modelID, Producer: "coordinator",
+			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, RawBody: baseBody,
+		}},
+	}
+	cand := PairedCaptureReceipt{
+		Summary: candSummary,
+		Exchanges: []PairedCapturedExchange{{
+			Sequence: 1, Timestamp: "2026-12-13T12:00:00Z", Method: http.MethodPost, Path: "/v1/messages",
+			Route: "POST /v1/messages", RouteID: routeID, Model: modelID, Producer: "coordinator",
+			Host: "127.0.0.1:1", StatusCode: 200, HasVolatileTail: true, RawBody: candBody,
+		}},
+	}
+	return base, cand
+}
+
+// TestPC11ReplayRejectsRenamedPairAndMissingEvidence verifies strict replay
+// rejects renamed cell captures, missing 1m_explicit cap evidence, and
+// semantically broken "complete" captures while preserving documented
+// baseline incomparable outcomes without savings claims.
+func TestPC11ReplayRejectsRenamedPairAndMissingEvidence(t *testing.T) {
+	sched := mustSyntheticTariff(t)
+	counter := promptcachesim.NewFixtureCounter("pc11-replay-val-word", func(s string) int {
+		return len(strings.Fields(s))
+	})
+	win32k := host48WindowSpec{ID: "32k_auto", WindowTokens: 32768, WindowSource: compaction.WindowSourceAuto}
+	win131k := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto}
+	win1m := host48WindowSpec{ID: "1m_explicit", WindowTokens: 1048576, WindowSource: compaction.WindowSourceExplicit}
+
+	t.Run("RenamedPairFailsStrictReplay", func(t *testing.T) {
+		baseDir, candDir := t.TempDir(), t.TempDir()
+		base32, cand32 := makeValidReplayReceiptPair(t, "review_short", win32k, "direct_claude")
+		renamed := pairedCaptureFileName("review_short", win131k.ID, "direct_claude")
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, renamed), base32)
+		writeCandidateCaptureJSONL(t, filepath.Join(candDir, renamed), cand32)
+
+		cell := replayOnePairedCell(baseDir, candDir, "review_short", win131k, "direct_claude", sched, counter)
+		if cell.Status != "failed_or_unmatched" || cell.Comparable || !cell.UnexpectedFailure ||
+			cell.ModeledCostDelta != nil || cell.SavingsPct != nil {
+			t.Fatalf("expected renamed pair failure with withheld deltas, got %+v", cell)
+		}
+		if !slices.ContainsFunc(cell.IncomparableOrErrorReasons, func(r string) bool {
+			return strings.Contains(r, "cell_mismatch:window_mode")
+		}) {
+			t.Fatalf("expected window_mode cell_mismatch reason, got %v", cell.IncomparableOrErrorReasons)
+		}
+	})
+
+	t.Run("Implementation1MExplicitMissingCapProvenFails", func(t *testing.T) {
+		baseDir, candDir := t.TempDir(), t.TempDir()
+		base1m, cand1m := makeValidReplayReceiptPair(t, "implementation_long", win1m, "direct_claude")
+		cand1m.Summary.ExplicitCapProven = false
+		fn := pairedCaptureFileName("implementation_long", win1m.ID, "direct_claude")
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, fn), base1m)
+		writeCandidateCaptureJSONL(t, filepath.Join(candDir, fn), cand1m)
+
+		cell := replayOnePairedCell(baseDir, candDir, "implementation_long", win1m, "direct_claude", sched, counter)
+		if cell.Status != "failed_or_unmatched" || cell.Comparable || !cell.UnexpectedFailure ||
+			cell.ModeledCostDelta != nil || cell.SavingsPct != nil {
+			t.Fatalf("expected missing 1m_explicit cap failure, got %+v", cell)
+		}
+		if !slices.Contains(cell.IncomparableOrErrorReasons, "candidate:missing_1m_explicit_cap_proven") {
+			t.Fatalf("expected missing_1m_explicit_cap_proven reason, got %v", cell.IncomparableOrErrorReasons)
+		}
+	})
+
+	t.Run("CandidateCompleteButSemanticallyInvalidFails", func(t *testing.T) {
+		baseDir, candDir := t.TempDir(), t.TempDir()
+		base, cand := makeValidReplayReceiptPair(t, "review_short", win131k, "direct_claude")
+		cand.Summary.Completion.RecallSentinelOnWire = false
+		fn := pairedCaptureFileName("review_short", win131k.ID, "direct_claude")
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, fn), base)
+		writeCandidateCaptureJSONL(t, filepath.Join(candDir, fn), cand)
+
+		cell := replayOnePairedCell(baseDir, candDir, "review_short", win131k, "direct_claude", sched, counter)
+		if cell.Comparable || !cell.UnexpectedFailure || cell.ModeledCostDelta != nil || cell.SavingsPct != nil {
+			t.Fatalf("expected strict failure on semantically invalid complete candidate, got %+v", cell)
+		}
+		if cell.Candidate == nil || cell.Candidate.SemanticCorrectnessOK || len(cell.Candidate.IntegrityReasons) != 0 {
+			t.Fatalf("expected candidate SemanticCorrectnessOK=false with empty IntegrityReasons, got %+v", cell.Candidate)
+		}
+	})
+
+	t.Run("BaseCompleteSemanticallyInvalidFails_DocumentedIncomparablePreserved", func(t *testing.T) {
+		baseDir, candDir := t.TempDir(), t.TempDir()
+		base, cand := makeValidReplayReceiptPair(t, "review_short", win131k, "direct_claude")
+		base.Summary.Completion.FilesRead = 0
+		fn := pairedCaptureFileName("review_short", win131k.ID, "direct_claude")
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, fn), base)
+		writeCandidateCaptureJSONL(t, filepath.Join(candDir, fn), cand)
+
+		badBaseCell := replayOnePairedCell(baseDir, candDir, "review_short", win131k, "direct_claude", sched, counter)
+		if badBaseCell.Comparable || !badBaseCell.UnexpectedFailure || badBaseCell.ModeledCostDelta != nil {
+			t.Fatalf("expected strict failure on semantically invalid complete baseline, got %+v", badBaseCell)
+		}
+
+		base.Summary.Outcome = "incomparable"
+		base.Summary.IncomparableReason = "baseline_prompt_limit_exceeded"
+		writeCandidateCaptureJSONL(t, filepath.Join(baseDir, fn), base)
+
+		docCell := replayOnePairedCell(baseDir, candDir, "review_short", win131k, "direct_claude", sched, counter)
+		if docCell.Status != "incomparable" || docCell.Comparable || docCell.UnexpectedFailure ||
+			docCell.ModeledCostDelta != nil || docCell.SavingsPct != nil {
+			t.Fatalf("expected documented incomparable baseline without unexpected failure or cost deltas, got %+v", docCell)
+		}
+	})
 }
