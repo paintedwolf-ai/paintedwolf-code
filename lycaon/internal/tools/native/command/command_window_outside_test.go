@@ -213,7 +213,7 @@ func TestConfinedPromotedCommandSettlesOutsideWriteOnNormalExit(t *testing.T) {
 		t.Fatalf("locations after retry = %+v, want single original location %+v", afterRetry, originalLoc)
 	}
 
-	// 3. After DB/store restart (reopen SQLite), the location and source_chat_files persist with the same owner identity and Available=true.
+	// 3. Reopen SQLite and verify the location and file registration persist with Available=true.
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
 	reopenedStore := sourceledger.New(reopenedDB, blobDir, sourceledger.Timing{})
 	persisted, err := reopenedStore.ChatLocations(ctx, "chat-1")

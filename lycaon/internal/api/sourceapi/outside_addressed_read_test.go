@@ -142,7 +142,7 @@ func TestOutsideReadErrorContractsAndUnavailableLocationPreservation(t *testing.
 	assertStructuredReadError(t, "symlink read", read("", idQuery), wire.ApiErrorCodeSourcePathDenied)
 	testutil.FailErr(t, "remove symlink", os.Remove(note))
 
-	// 4. Deleted on disk: live read returns 404 source_not_found, historical include_deleted=true still serves retained content.
+	// 4. Deleted on disk: live read returns 404; include_deleted=true serves retained content.
 	testutil.FailErr(t, "record deletion in ledger", server.Workspace.SourceLedger.Record(ctx, sourceledger.RecordInput{
 		RecordLocation: sourceledger.RecordLocation{RootID: opened.RootID, Path: opened.Path},
 		ProjectID:      p.ID, SessionID: chat.ID, FileID: opened.FileID,
