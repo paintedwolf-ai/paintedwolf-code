@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -116,7 +117,10 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	if grantKey == "" {
 		grantKey = actionKey
 	}
-	chat := in.Action.ChatSession()
+	chat := strings.TrimSpace(in.Action.ChatSession())
+	if chat == "" {
+		return nil, approvalstate.ErrNoChatSession
+	}
 	toolCallID := strings.TrimSpace(in.ToolCallID)
 
 	// A quiet never answers for a person who must confirm a held release.
