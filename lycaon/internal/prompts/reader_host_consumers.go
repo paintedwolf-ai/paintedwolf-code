@@ -8,8 +8,9 @@ import (
 
 // ReaderHostConsumer structurally declares a compiled Go host projection that
 // directly consumes one or more typed Reader scalar facts outside pongo templates.
-// Reference generation (HF04) and contract tests inspect this registration and
-// exercise Project against independent fixtures to prove live consumption.
+// Contract tests inspect this registration and exercise Project against
+// independent fixtures to prove live consumption; it also provides structured
+// host-consumer metadata ready for future HF04 reference generation.
 type ReaderHostConsumer struct {
 	Symbol      string
 	Adapter     string

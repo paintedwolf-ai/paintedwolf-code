@@ -369,54 +369,74 @@ func verifyHostConsumerBehavioralContract(
 				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
 				testutil.FailErr(t, "NewReader fixture B", err)
 
+				// Hold Runtime: true and ImageID fixed while varying PublicImports nil vs explicit empty [].
+				rNilImports, err := prompts.NewReader(prompts.HostFacts{
+					Catalog:   eff,
+					Profiles:  profiles,
+					RootCount: 1,
+					PythonServices: toolcontract.PythonServices{
+						Runtime:       true,
+						ImageID:       "fixture-fixed",
+						PublicImports: nil,
+					},
+				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
+				testutil.FailErr(t, "NewReader fixture nil imports", err)
+
 				rEmpty, err := prompts.NewReader(prompts.HostFacts{
 					Catalog:   eff,
 					Profiles:  profiles,
 					RootCount: 1,
 					PythonServices: toolcontract.PythonServices{
 						Runtime:       true,
-						ImageID:       "fixture-empty",
+						ImageID:       "fixture-fixed",
 						PublicImports: []string{},
 					},
 				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
-				testutil.FailErr(t, "NewReader fixture empty", err)
+				testutil.FailErr(t, "NewReader fixture empty imports", err)
 
-				rAbsent, err := prompts.NewReader(prompts.HostFacts{
+				// Separately test runtime unavailable (Runtime: false).
+				rUnavailable, err := prompts.NewReader(prompts.HostFacts{
 					Catalog:        eff,
 					Profiles:       profiles,
 					RootCount:      1,
 					PythonServices: toolcontract.PythonServices{Runtime: false},
 				}, prompts.TurnProjection{ProfileID: profileID, Declared: true})
-				testutil.FailErr(t, "NewReader fixture absent", err)
+				testutil.FailErr(t, "NewReader fixture unavailable", err)
 
 				projA := c.Project(rA)
 				projB := c.Project(rB)
+				projNil := c.Project(rNilImports)
 				projEmpty := c.Project(rEmpty)
-				projAbsent := c.Project(rAbsent)
+				projUnavailable := c.Project(rUnavailable)
 				projRestricted := c.Project(rRestricted)
 				if reflect.DeepEqual(projA, projB) {
 					t.Fatalf("host consumer %s (%s) ignored %s change between independent fixtures: %+v", c.Symbol, profileID, scalarName, projA)
 				}
-				if reflect.DeepEqual(projEmpty, projAbsent) {
-					t.Fatalf("host consumer %s (%s) conflated empty and absent %s: %+v", c.Symbol, profileID, scalarName, projEmpty)
+				if reflect.DeepEqual(projNil, projEmpty) {
+					t.Fatalf("host consumer %s (%s) conflated nil and explicit empty %s at fixed Runtime=true/ImageID: %+v", c.Symbol, profileID, scalarName, projNil)
 				}
-				if !reflect.DeepEqual(projRestricted, projAbsent) {
+				if reflect.DeepEqual(projNil, projUnavailable) || reflect.DeepEqual(projEmpty, projUnavailable) {
+					t.Fatalf("host consumer %s (%s) conflated Runtime=true with Runtime=false: nil=%+v empty=%+v unavail=%+v", c.Symbol, profileID, projNil, projEmpty, projUnavailable)
+				}
+				if !reflect.DeepEqual(projRestricted, projUnavailable) {
 					t.Fatalf("host consumer %s (%s) retained %s on Restricted Reader without command: %+v", c.Symbol, profileID, scalarName, projRestricted)
 				}
 
 				offerA, okA := projA.(toolcontract.CommandPythonOfferView)
 				offerB, okB := projB.(toolcontract.CommandPythonOfferView)
+				offerNil, okNil := projNil.(toolcontract.CommandPythonOfferView)
 				offerEmpty, okEmpty := projEmpty.(toolcontract.CommandPythonOfferView)
-				offerAbsent, okAbsent := projAbsent.(toolcontract.CommandPythonOfferView)
+				offerUnavailable, okUnavailable := projUnavailable.(toolcontract.CommandPythonOfferView)
 				offerRestricted, okRestricted := projRestricted.(toolcontract.CommandPythonOfferView)
-				if !okA || !okB || !okEmpty || !okAbsent || !okRestricted {
+				if !okA || !okB || !okNil || !okEmpty || !okUnavailable || !okRestricted {
 					t.Fatalf("host consumer %s returned unexpected projection type %T", c.Symbol, projA)
 				}
 
 				oaiA, antA := marshalOffers(offerA)
 				oaiB, antB := marshalOffers(offerB)
+				oaiNil, antNil := marshalOffers(offerNil)
 				oaiEmpty, antEmpty := marshalOffers(offerEmpty)
-				oaiAbsent, antAbsent := marshalOffers(offerAbsent)
+				oaiUnavailable, antUnavailable := marshalOffers(offerUnavailable)
 				oaiRestricted, antRestricted := marshalOffers(offerRestricted)
 
 				if bytes.Equal(oaiA, oaiB) || !bytes.Contains(oaiA, []byte("alpha_pkg")) || !bytes.Contains(oaiA, []byte("beta.sub")) || !bytes.Contains(oaiB, []byte("gamma_pkg")) {
@@ -425,11 +445,11 @@ func verifyHostConsumerBehavioralContract(
 				if bytes.Equal(antA, antB) || !bytes.Contains(antA, []byte("alpha_pkg")) || !bytes.Contains(antA, []byte("beta.sub")) || !bytes.Contains(antB, []byte("gamma_pkg")) {
 					t.Fatalf("anthropic wire offer (%s) failed to reflect %s: A=%s B=%s", profileID, scalarName, antA, antB)
 				}
-				if bytes.Equal(oaiEmpty, oaiAbsent) || !bytes.Equal(oaiAbsent, baseOAI) || !bytes.Equal(oaiRestricted, baseOAI) {
-					t.Fatalf("openaicompat wire offer (%s) failed empty/absent/restricted distinction: empty=%s absent=%s restricted=%s", profileID, oaiEmpty, oaiAbsent, oaiRestricted)
+				if bytes.Equal(oaiEmpty, oaiNil) || !bytes.Equal(oaiNil, baseOAI) || !bytes.Equal(oaiUnavailable, baseOAI) || !bytes.Equal(oaiRestricted, baseOAI) {
+					t.Fatalf("openaicompat wire offer (%s) failed nil/empty/unavailable/restricted distinction: nil=%s empty=%s unavail=%s restricted=%s", profileID, oaiNil, oaiEmpty, oaiUnavailable, oaiRestricted)
 				}
-				if bytes.Equal(antEmpty, antAbsent) || !bytes.Equal(antAbsent, baseAnt) || !bytes.Equal(antRestricted, baseAnt) {
-					t.Fatalf("anthropic wire offer (%s) failed empty/absent/restricted distinction: empty=%s absent=%s restricted=%s", profileID, antEmpty, antAbsent, antRestricted)
+				if bytes.Equal(antEmpty, antNil) || !bytes.Equal(antNil, baseAnt) || !bytes.Equal(antUnavailable, baseAnt) || !bytes.Equal(antRestricted, baseAnt) {
+					t.Fatalf("anthropic wire offer (%s) failed nil/empty/unavailable/restricted distinction: nil=%s empty=%s unavail=%s restricted=%s", profileID, antNil, antEmpty, antUnavailable, antRestricted)
 				}
 			}
 		}

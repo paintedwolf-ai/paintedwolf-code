@@ -112,7 +112,6 @@ type ToolFilter struct {
 	Namespace         string
 	ProjectRootCount  int
 	PythonSession     toolcontract.PythonSession
-	PythonOffer       *toolcontract.CommandPythonOfferView
 	Rootless          bool
 	OmitStandingDraft bool
 }
