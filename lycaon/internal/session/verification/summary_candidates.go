@@ -120,6 +120,7 @@ func (c *candidateCollector) addSettlements() {
 		disp := normalizeRunDisposition(s.RunDisposition)
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:           checkRef,
+			ToolCallID:         strings.TrimSpace(s.ToolCallID),
 			DisplayName:        display,
 			ObjectiveID:        s.ObjectiveID,
 			Subject:            subject,
@@ -182,6 +183,7 @@ func (c *candidateCollector) addRunningBindings() {
 			timestamp: b.AdmittedAt,
 			attempt: api.CompletionReportVerificationAttempt{
 				CheckRef:        checkRef,
+				ToolCallID:      strings.TrimSpace(b.ToolCallID),
 				DisplayName:     display,
 				ObjectiveID:     b.Objective.ItemID,
 				Subject:         subject,
@@ -339,6 +341,7 @@ func (c *candidateCollector) addEvidenceRecords() {
 		}
 		att := api.CompletionReportVerificationAttempt{
 			CheckRef:        checkRef,
+			ToolCallID:      strings.TrimSpace(checkID),
 			DisplayName:     display,
 			ObservedVersion: rev,
 			RunDisposition:  disp,

@@ -493,6 +493,9 @@ components:
       properties:
         check_ref:
           type: string
+        tool_call_id:
+          type: string
+          description: Host tool-call identifier in the session transcript when this attempt originated from an inspectable tool call; absent otherwise.
         display_name:
           type: string
         objective_id:
