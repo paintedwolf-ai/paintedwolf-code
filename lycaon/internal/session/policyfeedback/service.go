@@ -105,13 +105,14 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 		meta := AdvisoryDeliveryMetaFromContext(ctx)
 		needsSep := output != ""
 		bounded := m.boundOptionalPostInvokeWarn(ctx, decision, banner.Body, needsSep, meta)
+		nextFacts := facts.WithFeedback(decision.Code, bounded.details, bounded.subject).WithReplacedFeedback(decision.Code, bounded.origSubject)
 		if bounded.omitted || strings.TrimSpace(bounded.text) == "" {
-			return output, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data))
+			return output, nextFacts
 		}
 		if needsSep {
-			return output + "\n" + bounded.text, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data)).WithRendered(decision.Code)
+			return output + "\n" + bounded.text, nextFacts.WithRendered(decision.Code)
 		}
-		return bounded.text, facts.WithFeedback(decision.Code, bounded.details, Subject("", decision.Data)).WithRendered(decision.Code)
+		return bounded.text, nextFacts.WithRendered(decision.Code)
 	}
 	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithRendered(decision.Code)
 }

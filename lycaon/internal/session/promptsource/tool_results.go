@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator"
@@ -120,25 +121,44 @@ func (m *ToolResults) EnrichTool(
 }
 
 // mergePostToolFacts merges post-tool policy facts into raised tool facts,
-// replacing any raw producer feedback entry whose code was bounded and screened
-// by optional post-invoke advisory delivery so callers observe the screened
-// details and overflow retention metadata.
+// replacing matching raw producer feedback entries in place using the trusted
+// ReplacedFeedback delivery identity so screened/bounded post-tool observations
+// supersede raw raised entries while preserving unaffected same-code
+// occurrences, subjects, and original order.
 func mergePostToolFacts(raised, post guidance.ToolResultFacts) guidance.ToolResultFacts {
-	replaced := map[string]bool{}
-	for _, item := range post.Feedback {
-		if _, ok := item.Details["advisory_detail_complete"]; ok {
-			replaced[item.Code] = true
-		}
-	}
-	if len(replaced) == 0 {
+	if len(post.ReplacedFeedback) == 0 {
 		return raised.Merge(post)
 	}
-	filtered := raised
-	filtered.Feedback = make([]api.ToolFeedback, 0, len(raised.Feedback))
-	for _, item := range raised.Feedback {
-		if !replaced[item.Code] {
-			filtered.Feedback = append(filtered.Feedback, item)
+	mergedFeedback := append([]api.ToolFeedback(nil), raised.Feedback...)
+	consumedPost := make([]bool, len(post.Feedback))
+	for _, rep := range post.ReplacedFeedback {
+		postIdx := -1
+		for i, pf := range post.Feedback {
+			if !consumedPost[i] && pf.Code == rep.Code {
+				postIdx = i
+				break
+			}
+		}
+		if postIdx < 0 {
+			continue
+		}
+		for i, rf := range mergedFeedback {
+			if rf.Code == rep.Code && reflect.DeepEqual(rf.Subject, rep.Subject) {
+				mergedFeedback[i] = post.Feedback[postIdx]
+				consumedPost[postIdx] = true
+				break
+			}
 		}
 	}
-	return filtered.Merge(post)
+	base := raised
+	base.Feedback = mergedFeedback
+	remainingPost := post
+	remainingPost.ReplacedFeedback = nil
+	remainingPost.Feedback = make([]api.ToolFeedback, 0, len(post.Feedback))
+	for i, pf := range post.Feedback {
+		if !consumedPost[i] {
+			remainingPost.Feedback = append(remainingPost.Feedback, pf)
+		}
+	}
+	return base.Merge(remainingPost)
 }
