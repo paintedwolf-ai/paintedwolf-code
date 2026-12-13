@@ -10,9 +10,9 @@ import struct
 import sys
 import tempfile
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_BENCH_DIR = str(Path(__file__).resolve().parent / "coordinator-benchmark")
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
 import vocab_catalog
 
 REQUIRED = set(vocab_catalog.decision_head_names())

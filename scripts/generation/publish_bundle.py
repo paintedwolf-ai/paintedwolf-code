@@ -16,8 +16,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+if str(ROOT / "scripts" / "coordinator-benchmark") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts" / "coordinator-benchmark"))
 import vocab_catalog
 
 MODELS = vocab_catalog.nativegen_tier_ids()

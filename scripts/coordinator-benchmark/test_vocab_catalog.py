@@ -7,9 +7,9 @@ import sqlite3
 import sys
 import unittest
 
-SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent.parent
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
+BENCH_DIR = pathlib.Path(__file__).resolve().parent
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
 
 import vocab_catalog as vc
 

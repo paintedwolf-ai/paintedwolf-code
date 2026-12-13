@@ -28,15 +28,8 @@ import secrets
 import socket
 import sqlite3
 import string
-import sys
-
-_SCRIPTS_DIR = str(pathlib.Path(__file__).resolve().parents[2])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-import vocab_catalog
-
-SESSION_ACTIVE_STATUSES = vocab_catalog.session_active_statuses()
-SESSION_SETTLED_STATUSES = vocab_catalog.session_settled_statuses()
+from vocab_catalog import session_active_statuses, session_settled_statuses
+SESSION_ACTIVE_STATUSES, SESSION_SETTLED_STATUSES = session_active_statuses(), session_settled_statuses()
 import subprocess
 import sys
 import threading

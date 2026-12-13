@@ -16,7 +16,7 @@ from typing import Iterable
 
 
 def repo_root() -> Path:
-    return Path(__file__).resolve().parent.parent
+    return Path(__file__).resolve().parents[2]
 
 
 def _strip_yaml_scalar(raw: str) -> str:
@@ -423,3 +423,30 @@ def require_sqlite_columns(
             f"SQLite table {table!r} is missing required column(s): {', '.join(missing)}"
         )
     return present
+
+
+def load_tool_schema_properties(path: Path) -> dict:
+    """Load the ``schema.properties`` mapping from a shipped tool YAML file."""
+    import yaml
+
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return (doc.get("schema") or doc.get("parameters") or doc).get("properties") or {}
+
+
+def watch_capacity_code(codes: Iterable[object]) -> str:
+    """Return the first declared WATCH_* guidance code in ``codes``, or empty string."""
+    declared = guidance_codes_with_prefix("WATCH_")
+    return next((c for c in codes if isinstance(c, str) and c in declared), "")
+
+
+def shipped_watch_contract(watch_yaml: Path) -> tuple[set[str], set[str], set[str]]:
+    """Return ``(prop_names, delivery_enum, condition_kinds)`` from shipped ``watch.yaml``."""
+    props = load_tool_schema_properties(watch_yaml)
+    delivery = set(((props.get("delivery") or {}).get("enum")) or ())
+    kinds = set(
+        (((props.get("conditions") or {}).get("items") or {}).get("properties") or {})
+        .get("kind", {})
+        .get("enum")
+        or ()
+    )
+    return set(props.keys()), delivery, kinds

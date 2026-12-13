@@ -12,9 +12,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parent.parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_BENCH_DIR = str(Path(__file__).resolve().parent.parent / "coordinator-benchmark")
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
 import vocab_catalog
 
 SETTLED_SESSION_STATUSES = vocab_catalog.session_settled_statuses()

@@ -29,12 +29,8 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
-_SCRIPTS_DIR = str(BENCHMARK_DIR.parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
-import vocab_catalog
-
-SETTLED_SESSION_STATUSES = vocab_catalog.session_settled_statuses()
+from vocab_catalog import session_settled_statuses
+SETTLED_SESSION_STATUSES = session_settled_statuses()
 
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture

@@ -57,7 +57,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "coordinator-benchmark"))
 import rows as rowfile  # noqa: E402
 from corpus import Corpus  # noqa: E402
 import vocab_catalog  # noqa: E402

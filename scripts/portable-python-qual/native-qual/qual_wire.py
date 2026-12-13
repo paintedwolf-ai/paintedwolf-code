@@ -7,9 +7,9 @@ import re
 import sys
 from pathlib import Path
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[2])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_BENCH_DIR = str(Path(__file__).resolve().parents[2] / "coordinator-benchmark")
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
 import vocab_catalog
 
 SESSION_PREPARING_CODE = next(

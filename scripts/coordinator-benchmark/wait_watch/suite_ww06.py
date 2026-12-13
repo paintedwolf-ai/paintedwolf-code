@@ -254,16 +254,10 @@ def _extract_watch_receipt_ids(messages: list[dict[str, Any]]) -> list[str]:
 
 
 def _watch_capacity_code(result: dict[str, Any] | None) -> str:
-    if not result or result.get("outcome") != "rejected":
+    if not result or result.get("outcome") != "rejected" or not isinstance(result.get("codes"), list):
         return ""
-    codes = result.get("codes")
-    if not isinstance(codes, list):
-        return ""
-    if str(pathlib.Path(__file__).resolve().parents[2]) not in sys.path:
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-    import vocab_catalog
-    declared_watch_codes = vocab_catalog.guidance_codes_with_prefix("WATCH_")
-    return next((code for code in codes if isinstance(code, str) and code in declared_watch_codes), "")
+    from vocab_catalog import watch_capacity_code
+    return watch_capacity_code(result["codes"])
 
 
 def _confirmed_cold_restart(restart_info: dict[str, Any]) -> bool:
