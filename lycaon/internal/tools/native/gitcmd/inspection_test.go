@@ -75,7 +75,6 @@ func newLogInspectionHarness(t *testing.T) *harness {
 }
 
 func TestLogInspectionMatchesBundledGit(t *testing.T) {
-	t.Parallel()
 	h := newLogInspectionHarness(t)
 
 	cases := [][]string{
@@ -163,7 +162,6 @@ func newDiffInspectionHarness(t *testing.T) *harness {
 }
 
 func TestDiffFilterAndRenameCopyMatchBundledGit(t *testing.T) {
-	t.Parallel()
 	h := newDiffInspectionHarness(t)
 
 	cases := [][]string{
@@ -254,7 +252,6 @@ func newConflictInspectionHarness(t *testing.T) *harness {
 }
 
 func TestConflictInspectionLsFilesStatusShowMatchBundledGit(t *testing.T) {
-	t.Parallel()
 	h := newConflictInspectionHarness(t)
 
 	cases := [][]string{
