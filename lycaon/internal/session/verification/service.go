@@ -72,11 +72,11 @@ func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionsc
 	s.svc = s
 	return s
 }
-func (m *Service) SetDataDir(dir string)                      { m.dataDir = strings.TrimSpace(dir) }
-func (m *Service) SetProgressStore(store progress.Store)      { m.progressStore = store }
+func (m *Service) SetDataDir(dir string)                       { m.dataDir = strings.TrimSpace(dir) }
+func (m *Service) SetProgressStore(store progress.Store)       { m.progressStore = store }
 func (m *Service) SetSettlementReader(reader SettlementReader) { m.settlements = reader }
-func (m *Service) SetWorkers(workers Workers)    { m.workerQueue = workers }
-func (m *Service) SetWorkflow(workflow Workflow) { m.workflows = workflow }
+func (m *Service) SetWorkers(workers Workers)                  { m.workerQueue = workers }
+func (m *Service) SetWorkflow(workflow Workflow)               { m.workflows = workflow }
 func (m *Service) SetSourceObservations(source *sourceledger.Inventory) {
 	m.sourceObservations = source
 }

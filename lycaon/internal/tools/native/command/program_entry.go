@@ -44,11 +44,11 @@ import (
 // ProgramRuntime holds the host services every command program composes.
 // It is wired once; per-call state lives in programRun.
 type ProgramRuntime struct {
-	Executor   *toolexecution.Executor
-	Registry   *tools.DefaultRegistry
-	Recorder   *invocation.SQLRecorder
-	Blobs      blobstore.Store
-	Projector  *captureprojection.Projector
+	Executor      *toolexecution.Executor
+	Registry      *tools.DefaultRegistry
+	Recorder      *invocation.SQLRecorder
+	Blobs         blobstore.Store
+	Projector     *captureprojection.Projector
 	Progress      toolexecution.ProgramProgressFacts
 	ProgressStore progress.Store
 	RootSession   func(context.Context, string) string
@@ -249,7 +249,9 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		if pendingBinding != nil {
 			if reject := toolrejection.AsToolReject(err); reject != nil {
-				_ = r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code)
+				if refErr := r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code); refErr != nil {
+					return "", errors.Join(err, refErr)
+				}
 			}
 		}
 		return "", err

@@ -391,8 +391,41 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	settled := make(chan error, 1)
 	lifetime := &programLifetime{release: e.release}
 	defer lifetime.callerDone()
+	var (
+		delayedMu      sync.Mutex
+		delayedOutcome *ProgramOutcome
+		afterJobsDone  bool
+		afterJobsStop  bool
+	)
+	settleDelayedVerification := func(out ProgramOutcome, stopped bool) {
+		if stopped {
+			out.State = "interrupted"
+			out.Status = 130
+		}
+		settleCtx := context.WithoutCancel(ctx)
+		delayedRun := *run
+		delayedRun.tc.Effects.Out = &tools.ToolInvocationOut{}
+		stampProgramRun(delayedRun.tc, delayedRun.source, e.paths.Cwd(), out, e.verification)
+		if err := r.settleProgramVerification(settleCtx, &delayedRun, out); err != nil {
+			slog.WarnContext(settleCtx, "delayed verification objective settlement failed", "program_id", out.ProgramID, "error", err)
+		}
+		if r.SourceRuns != nil && delayedRun.tc.Effects.Out.SourceRun != nil && r.Sessions != nil {
+			if sess, err := r.Sessions.Get(settleCtx, delayedRun.tc.Identity.SessionID); err == nil && sess != nil {
+				r.SourceRuns.RecordSourceRunEvidence(settleCtx, sess.ID, sess, delayedRun.tool, *delayedRun.tc.Effects.Out.SourceRun)
+			}
+		}
+	}
 	r.Supervisor.AfterJobs(run.root.Identity.ProgramID, func(stopped bool) {
 		settled <- r.settleProgram(ctx, run, result, evaluated, stopped)
+		delayedMu.Lock()
+		afterJobsDone = true
+		afterJobsStop = stopped
+		out := delayedOutcome
+		delayedOutcome = nil
+		delayedMu.Unlock()
+		if out != nil {
+			settleDelayedVerification(*out, stopped)
+		}
 		lifetime.settled()
 	})
 	var settleErr error
@@ -434,11 +467,23 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
 		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
 		if err := r.settleProgramVerification(ctx, run, outcome); err != nil {
-			slog.WarnContext(ctx, "verification objective settlement failed", "program_id", outcome.ProgramID, "error", err)
+			releaseFeedback()
+			return programSettlement{}, err
 		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
+		}
+	} else {
+		delayedMu.Lock()
+		if afterJobsDone {
+			stopped := afterJobsStop
+			delayedMu.Unlock()
+			settleDelayedVerification(outcome, stopped)
+		} else {
+			outCopy := outcome
+			delayedOutcome = &outCopy
+			delayedMu.Unlock()
 		}
 	}
 	if run.tool == "verify" {

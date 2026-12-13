@@ -138,7 +138,11 @@ func (r *ProgramRuntime) settleProgramVerification(
 	}
 	binding := run.objectiveBinding
 	if binding == nil && r.Recorder != nil {
-		if loaded, ok, err := r.Recorder.ReadProgramObjective(ctx, run.tc.Identity.SessionID, outcome.ProgramID); err == nil && ok {
+		loaded, ok, err := r.Recorder.ReadProgramObjective(ctx, run.tc.Identity.SessionID, outcome.ProgramID)
+		if err != nil {
+			return err
+		}
+		if ok {
 			binding = &loaded
 		}
 	}
