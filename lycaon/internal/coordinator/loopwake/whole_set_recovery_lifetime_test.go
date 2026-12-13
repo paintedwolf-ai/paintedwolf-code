@@ -2,6 +2,7 @@ package loopwake
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,20 +70,26 @@ func TestRecoveredWholeSetRecheckCancelDuringBlockedReadNeverSettlesOrDispatches
 
 func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-deadline")
-	h.loop.Subscriptions.recoveredRecheckBaseDelay = 5 * time.Millisecond
+	clock := newWW03ManualClock(time.Now().UTC())
+	h.loop.Subscriptions.SetClock(clock)
+	h.loop.Subscriptions.recoveredRecheckBaseDelay = 10 * time.Millisecond
 	gen := h.bumpGen()
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 
-	deadline := time.Now().UTC().Add(40 * time.Millisecond)
+	deadline := clock.Now().Add(10 * time.Second)
+	attempt2Entered := make(chan struct{})
+	releaseAttempt2 := make(chan struct{})
+	var enteredBeforeExpiry atomic.Bool
+	var completedAfterExpiry atomic.Bool
 	h.mu.Lock()
 	h.readCount = 0
 	h.onRead = func(attempt int) {
 		if attempt == 2 {
-			// Block until after the lease deadline has crossed.
-			for time.Now().UTC().Before(deadline.Add(15 * time.Millisecond)) {
-				time.Sleep(5 * time.Millisecond)
-			}
+			enteredBeforeExpiry.Store(clock.Now().Before(deadline))
+			close(attempt2Entered)
+			<-releaseAttempt2
+			completedAfterExpiry.Store(!clock.Now().Before(deadline))
 			h.setReading(workeroutcomes.ParentReading{
 				ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Generation: gen, Known: true,
 				Workers: []workeroutcomes.WorkerReading{idleWorkerReading(h.sessionID, "rev-1", "job-1", "complete")},
@@ -100,10 +107,21 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 	testutil.FailErr(t, "Arm", err)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
-	// Wait past deadline + blocked read completion.
-	time.Sleep(120 * time.Millisecond)
-	h.loop.Waits.StopSleepTimers()
+	testutil.WaitFor(t, "recovered recheck timer armed", func() bool {
+		return clock.Pending() > 0
+	})
+	clock.Advance(10 * time.Millisecond)
+	testutil.AwaitClosed(t, "attempt 2 enters before expiry", attempt2Entered)
+	if !enteredBeforeExpiry.Load() {
+		t.Fatal("attempt 2 must enter before lease deadline")
+	}
+	clock.Advance(15 * time.Second)
+	close(releaseAttempt2)
+	// Recheck observes expiry and exits cleanly without shutdown cancellation.
 	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+	if !completedAfterExpiry.Load() {
+		t.Fatal("attempt 2 must complete after lease deadline")
+	}
 
 	// Verify no all_workers_idle satisfied winner was committed.
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
@@ -124,21 +142,26 @@ func TestRecoveredWholeSetRecheckDeadlineCrossedDuringBlockedReadNeverSatisfies(
 
 func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	h := newWholeSetHarness(t, "parent-rec-otherwin")
+	clock := newWW03ManualClock(time.Now().UTC())
+	h.loop.Subscriptions.SetClock(clock)
 	h.loop.Subscriptions.recoveredRecheckBaseDelay = 25 * time.Millisecond
 	unk := &workeroutcomes.ReadUnknownError{Kind: workeroutcomes.ReadUnknownReadFailed, SessionID: h.sessionID, Detail: "transient"}
 	h.setReading(workeroutcomes.ParentReading{Known: false, Unknown: unk}, unk)
 
 	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
-		Deadline:   time.Now().UTC().Add(10 * time.Minute),
+		Deadline:   clock.Now().Add(10 * time.Minute),
 		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "process_done", Handles: []string{"cmd-1"}}},
 		Reason:     "wait",
 	})
 	testutil.FailErr(t, "Arm", err)
 
 	testutil.FailErr(t, "RecoverWaitLeases", RecoverWaitLeases(t.Context(), h.loop.Subscriptions, h.awaitDB))
+	testutil.WaitFor(t, "recovered recheck timer armed", func() bool {
+		return clock.Pending() > 0
+	})
 
-	// Another winning condition settles the lease before recheck exhausts.
+	// Another winning condition settles the lease before recheck fires.
 	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
 		Kind: "process_done", Outcome: "satisfied", Handles: []string{"cmd-1"},
 	})
@@ -147,10 +170,18 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 		t.Fatal("expected process_done to settle lease")
 	}
 
-	// Wait for recheck goroutine to observe settled lease and exit cleanly.
-	time.Sleep(80 * time.Millisecond)
-	h.loop.Waits.StopSleepTimers()
+	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation.
+	clock.Advance(25 * time.Millisecond)
 	testutil.FailErr(t, "WaitSleepTimers", h.loop.Waits.WaitSleepTimers(t.Context()))
+	if pending := clock.Pending(); pending != 0 {
+		t.Fatalf("pending recheck timers = %d, want 0 after observing settled lease", pending)
+	}
+	h.mu.Lock()
+	reads := h.readCount
+	h.mu.Unlock()
+	if reads != 1 {
+		t.Fatalf("worker reads = %d, want 1 (recheck should exit on observing settled lease)", reads)
+	}
 
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
 	testutil.FailErr(t, "PendingAgentResumes", err)
