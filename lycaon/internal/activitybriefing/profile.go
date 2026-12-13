@@ -182,9 +182,7 @@ func settled(ev evidence) bool {
 		return ev.cause.Call.Result != nil
 	}
 	for _, activity := range ev.facts.activities {
-		switch activity.State {
-		case "completed", "failed", "refused", "interrupted":
-		default:
+		if !activity.State.IsSettled() {
 			return false
 		}
 	}

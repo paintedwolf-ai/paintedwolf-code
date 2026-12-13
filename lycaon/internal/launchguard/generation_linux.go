@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/launchverify"
 	"github.com/lycaon/lycaon/internal/pkgmanifest"
 )
 
@@ -154,7 +155,7 @@ func CaptureGeneration() (*Generation, error) {
 	if generation.Manifest.InstallRoot != policy.LogicalInstallRoot {
 		return nil, errors.New("generation logical root differs from installed policy")
 	}
-	generation.Desktop, generation.DesktopImage, err = generation.openRole("bin/painted-wolf-code")
+	generation.Desktop, generation.DesktopImage, err = generation.openRole(launchverify.RoleRelativePath(launchverify.RoleDesktopApp))
 	if err != nil {
 		return nil, err
 	}

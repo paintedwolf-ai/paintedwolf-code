@@ -72,7 +72,7 @@ func LoadPostureRegistry() (*PostureRegistry, error) {
 			Label:          strings.TrimSpace(entry.Label),
 		}
 	}
-	for _, p := range sessionposture.AllSessionPostures() {
+	for _, p := range api.AllSessionPostureValues() {
 		if _, ok := entries[p]; !ok {
 			return nil, fmt.Errorf("session-postures: missing posture %q", p)
 		}
@@ -193,7 +193,3 @@ func (r *PostureRegistry) List() []PostureSpec {
 	}
 	return out
 }
-
-// AllSessionPostures is the closed posture enum.
-
-// ValidSessionPosture reports whether s is a known SessionPosture value.

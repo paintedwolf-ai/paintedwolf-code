@@ -9,7 +9,6 @@ import { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { createProjectRemoval } from "./project-removal.ts";
-import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { recordCreatedSessionInRecents } from "../../chat/session/session-lifecycle.ts";
 import {
   deleteSession,
@@ -47,6 +46,7 @@ import { ProjectChatsView } from "../project/ProjectChatsView.tsx";
 import { ProjectContextView } from "../project/ProjectContextView.tsx";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { stageDefinition } from "../stage/stage-registry.tsx";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "activeChat"> & {
   surfaceKey: string;

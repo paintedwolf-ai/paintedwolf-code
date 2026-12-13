@@ -90,7 +90,7 @@ func TestDecisionParsedReasonsAndLeadFactKeys(t *testing.T) {
 	if (&Decision{Cited: []Fact{{Key: FactKeyFileExists}}}).IsExecutionBoundary() {
 		t.Error("non-boundary fact reported IsExecutionBoundary")
 	}
-	if !(&Decision{Cited: []Fact{{Key: FactKeyBoundaryExecution}}}).IsExecutionBoundary() {
+	if !(&Decision{Cited: []Fact{{Key: FactBoundaryExecution}}}).IsExecutionBoundary() {
 		t.Error("boundary.execution fact did not report IsExecutionBoundary")
 	}
 	if _, ok := ParseReasonSegment("no_colon"); ok {

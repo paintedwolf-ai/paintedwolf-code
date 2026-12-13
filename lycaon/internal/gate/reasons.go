@@ -34,12 +34,10 @@ func ParseProcessAccess(raw string) (ProcessAccess, bool) {
 
 // Declared gate fact keys shared by producers and card/review consumers.
 const (
-	FactKeyBoundaryExecution       = "boundary.execution"
-	FactKeyFileExists              = "file.exists"
-	FactKeyDestinationState        = "destination.state"
-	FactKeySessionState            = "session.state"
-	FactKeyEffectClass             = "effect.class"
-	FactKeySecretIssuerUnverified  = "secret.issuer_unverified"
+	FactKeyFileExists       = "file.exists"
+	FactKeyDestinationState = "destination.state"
+	FactKeySessionState     = "session.state"
+	FactKeyEffectClass      = "effect.class"
 )
 
 var leadFactKeys = []string{
@@ -56,7 +54,7 @@ func LeadFactKeys() []string {
 
 // IsExecutionBoundary reports whether this cited fact represents an execution-boundary gate.
 func (f Fact) IsExecutionBoundary() bool {
-	return f.Key == FactKeyBoundaryExecution
+	return f.Key == FactBoundaryExecution
 }
 
 // IsExecutionBoundary reports whether the decision cites an execution-boundary fact.

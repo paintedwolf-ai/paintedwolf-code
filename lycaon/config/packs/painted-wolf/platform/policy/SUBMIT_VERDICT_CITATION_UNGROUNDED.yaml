@@ -7,6 +7,7 @@ requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rej
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATION_UNGROUNDED"
 effect: block
 x-paintedwolf-category: recoverable
+x-paintedwolf-review-identity: [ungrounded_sample]
 x-paintedwolf-emit: guard:workflow
 message: One or more verdict citations were not observed in the session evidence ledger.
 what: "Some submitted citations do not resolve to the active review evidence union."

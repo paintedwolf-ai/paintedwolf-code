@@ -143,6 +143,10 @@ func (m *catalogMerger) mergeUserLayer(rows []ScannerEntry) {
 		if !m.userFullRowAllowed(e) {
 			continue
 		}
+		if e.ClaimLast {
+			m.reject(id, RejectInvalidEntry, "claim_last is set only by the bundled catalog")
+			continue
+		}
 		if err := validateScannerEntry(e); err != nil {
 			m.reject(id, RejectInvalidEntry, err.Error())
 			continue
