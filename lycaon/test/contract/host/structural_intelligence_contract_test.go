@@ -33,7 +33,7 @@ func TestStructuralIntelligenceStructuralHintsPointAtStructuralTools(t *testing.
 			t.Fatalf("reject %q renders bare copy: %+v", reject.Code, view)
 		}
 		for _, tool := range []string{"grep", "code_rewrite"} {
-			if err := entry.Selects(reject.Code, tool, ""); err != nil {
+			if err := entry.Selects(reject.Code.String(), tool, ""); err != nil {
 				t.Errorf("reject %q copy is not selectable for %s: %v", reject.Code, tool, err)
 			}
 		}
