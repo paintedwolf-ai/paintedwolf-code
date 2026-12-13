@@ -9,6 +9,13 @@ import (
 	"strings"
 )
 
+// maxBoundedSuffixRows caps how many rows with seq > SinceSeq (or
+// secret_screen_generation > SinceScreenGen) PrefixRevision will inspect.
+// A parked host-wait only expects a small number of authorized suffix appends
+// (e.g., the assistant tool-call row); exceeding this cap fails closed instead
+// of doing O(N) work over unbounded later appends.
+const maxBoundedSuffixRows = 16
+
 // PrefixRevisionQuery specifies the origin prefix boundary and baseline
 // mutation watermarks captured at foreground completion.
 type PrefixRevisionQuery struct {
@@ -21,8 +28,9 @@ type PrefixRevisionQuery struct {
 
 // PrefixRevisionProof is a durable, transactional O(log N) lineage proof for
 // persisted transcript rows up through BoundOrd. All reads execute in a single
-// SQLite read transaction using indexed LIMIT 1 seeks (never scanning O(N) rows
-// or relying on post-commit in-memory maps).
+// SQLite read transaction using indexed LIMIT seeks (never scanning O(N) rows,
+// never triggering TEMP B-TREE sorts, and never relying on post-commit
+// in-memory maps).
 type PrefixRevisionProof struct {
 	BoundOrd       int64
 	MinOrd         int64
@@ -39,10 +47,40 @@ const (
 	prefixBoundRowSQL = `SELECT id, seq, secret_screen_generation, content, COALESCE(tool_calls_json, '')
 FROM messages WHERE session_id = ? AND ord = ? LIMIT 1`
 	prefixMaxSeqSQL = `SELECT seq FROM messages WHERE session_id = ? AND seq > 0 ORDER BY seq DESC LIMIT 1`
-	prefixMutSeqSQL = `SELECT ord FROM messages WHERE session_id = ? AND seq > ? AND ord <= ? ORDER BY seq ASC LIMIT 1`
-	prefixMaxScgSQL = `SELECT secret_screen_generation FROM messages WHERE session_id = ? ORDER BY secret_screen_generation DESC LIMIT 1`
-	prefixMutScgSQL = `SELECT ord FROM messages WHERE session_id = ? AND secret_screen_generation > ? AND ord <= ? ORDER BY secret_screen_generation ASC LIMIT 1`
+	// Explicit "seq > 0" matches partial index idx_messages_session_seq
+	// (messages(session_id, seq) WHERE seq > 0) so SQLite uses an indexed range
+	// seek in ORDER BY seq ASC order without TEMP B-TREE sorting.
+	// Omitting "ord <= ?" from SQL and capping at LIMIT 16 bounds work strictly
+	// to at most 16 index entries even when thousands of later appends exist.
+	prefixSinceSeqRowsSQL = `SELECT ord FROM messages WHERE session_id = ? AND seq > 0 AND seq > ? ORDER BY seq ASC LIMIT 16`
+	prefixMaxScgSQL       = `SELECT secret_screen_generation FROM messages WHERE session_id = ? ORDER BY secret_screen_generation DESC LIMIT 1`
+	prefixSinceScgRowsSQL = `SELECT ord FROM messages WHERE session_id = ? AND secret_screen_generation > ? ORDER BY secret_screen_generation ASC LIMIT 16`
 )
+
+func hasOriginMutationInBoundedIndexScan(ctx context.Context, tx *sql.Tx, query string, sessionID string, since, boundOrd int64) (bool, error) {
+	rows, err := tx.QueryContext(ctx, query, sessionID, since)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		var ord int64
+		if err := rows.Scan(&ord); err != nil {
+			return false, err
+		}
+		count++
+		if ord <= boundOrd {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	// Fail closed if the bounded cap was reached (many later writes since capture)
+	// so we never scan O(N) suffix rows.
+	return count >= maxBoundedSuffixRows, nil
+}
 
 // PrefixRevision verifies persisted origin-prefix integrity in one SQLite read
 // transaction using indexed boundary and mutation-clock seeks.
@@ -97,7 +135,7 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 		}
 	}
 
-	// 4. Capture or verify seq / secret_screen_generation via indexed O(log N) seeks.
+	// 4. Capture or verify seq / secret_screen_generation via bounded indexed seeks.
 	if !q.VerifySince {
 		if err := tx.QueryRowContext(ctx, prefixMaxSeqSQL, id).Scan(&out.CaptureSeq); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return PrefixRevisionProof{}, err
@@ -111,18 +149,17 @@ func (s *sqlTranscript) PrefixRevision(ctx context.Context, sessionID string, q 
 	out.CaptureSeq = q.SinceSeq
 	out.CaptureScreenG = q.SinceScreenGen
 	if boundOrd > 0 {
-		var mutatedOrd int64
-		if err := tx.QueryRowContext(ctx, prefixMutSeqSQL, id, q.SinceSeq, boundOrd).Scan(&mutatedOrd); err == nil {
-			out.OriginMutated = true
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		mutated, err := hasOriginMutationInBoundedIndexScan(ctx, tx, prefixSinceSeqRowsSQL, id, q.SinceSeq, boundOrd)
+		if err != nil {
 			return PrefixRevisionProof{}, err
 		}
+		out.OriginMutated = mutated
 		if !out.OriginMutated {
-			if err := tx.QueryRowContext(ctx, prefixMutScgSQL, id, q.SinceScreenGen, boundOrd).Scan(&mutatedOrd); err == nil {
-				out.OriginMutated = true
-			} else if !errors.Is(err, sql.ErrNoRows) {
+			mutatedScg, err := hasOriginMutationInBoundedIndexScan(ctx, tx, prefixSinceScgRowsSQL, id, q.SinceScreenGen, boundOrd)
+			if err != nil {
 				return PrefixRevisionProof{}, err
 			}
+			out.OriginMutated = mutatedScg
 		}
 	}
 	return out, nil

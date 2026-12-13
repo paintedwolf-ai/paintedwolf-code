@@ -53,14 +53,38 @@ func (sg *sqlTranscript) MaxMessageScreenGenerationInTree(ctx context.Context, r
 	return uint64(stamped), nil
 }
 
-// StampMessageScreenGeneration records the revision a row was screened at.
+// StampMessageScreenGeneration records the revision a row was screened at and
+// advances the row's transcript mutation clock transactionally so lower-generation
+// updates on earlier rows are never masked by a higher session-wide MAX generation.
 func (sg *sqlTranscript) StampMessageScreenGeneration(ctx context.Context, sessionID, messageID string, generation uint64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return sg.core.queries.StampMessageScreenGeneration(ctx, db.StampMessageScreenGenerationParams{
+	core := sg.core
+	unlock := core.lockMutation(sessionID)
+	defer unlock()
+	tx, err := core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := core.queries.WithTx(tx)
+	if err := qtx.StampMessageScreenGeneration(ctx, db.StampMessageScreenGenerationParams{
 		SecretScreenGeneration: storedGeneration(generation),
 		SessionID:              sessionID,
 		ID:                     messageID,
-	})
+	}); err != nil {
+		return err
+	}
+	seq, err := nextTranscriptSeq(ctx, qtx, sessionID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE messages SET seq = ? WHERE session_id = ? AND id = ?`,
+		seq, sessionID, messageID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
