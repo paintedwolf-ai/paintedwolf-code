@@ -77,6 +77,159 @@ func (q *Queries) GetInvocationOutcomeByHeldHandle(ctx context.Context, arg GetI
 	return i, err
 }
 
+const getInvocationOutcomeByOccurrence = `-- name: GetInvocationOutcomeByOccurrence :one
+SELECT
+    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
+    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
+    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
+    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
+    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
+    receipt.isolation_disposition, receipt.failure_code,
+    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
+    receipt.started_at, receipt.settled_at,
+    outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
+    outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
+    outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
+    outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+FROM invocation_outcomes outcome
+JOIN invocation_receipts receipt
+  ON receipt.id = outcome.receipt_id
+ AND receipt.session_id = outcome.session_id
+ AND receipt.project_id = outcome.project_id
+ AND receipt.assistant_message_id = outcome.assistant_message_id
+ AND receipt.tool_call_id = outcome.tool_call_id
+ AND receipt.tool_name = outcome.tool_name
+ AND receipt.args_digest = outcome.args_digest
+WHERE outcome.session_id = ?
+  AND outcome.project_id = ?
+  AND outcome.assistant_message_id = ?
+  AND outcome.tool_call_id = ?
+  AND outcome.tool_name = ?
+  AND outcome.view_name = ?
+  AND outcome.args_digest = ?
+`
+
+type GetInvocationOutcomeByOccurrenceParams struct {
+	SessionID          string `json:"session_id"`
+	ProjectID          string `json:"project_id"`
+	AssistantMessageID string `json:"assistant_message_id"`
+	ToolCallID         string `json:"tool_call_id"`
+	ToolName           string `json:"tool_name"`
+	ViewName           string `json:"view_name"`
+	ArgsDigest         string `json:"args_digest"`
+}
+
+type GetInvocationOutcomeByOccurrenceRow struct {
+	ID                   string         `json:"id"`
+	ProjectID            string         `json:"project_id"`
+	SessionID            string         `json:"session_id"`
+	AssistantMessageID   sql.NullString `json:"assistant_message_id"`
+	ToolCallID           string         `json:"tool_call_id"`
+	ToolName             string         `json:"tool_name"`
+	ContractDigest       string         `json:"contract_digest"`
+	ArgsDigest           string         `json:"args_digest"`
+	Owner                string         `json:"owner"`
+	Lifecycle            string         `json:"lifecycle"`
+	Reversibility        string         `json:"reversibility"`
+	EvidencePolicy       string         `json:"evidence_policy"`
+	RecoveryPolicy       string         `json:"recovery_policy"`
+	Status               string         `json:"status"`
+	Invoked              int64          `json:"invoked"`
+	EvidenceKind         string         `json:"evidence_kind"`
+	EvidenceRef          string         `json:"evidence_ref"`
+	OwnerRef             string         `json:"owner_ref"`
+	SourceRevision       string         `json:"source_revision"`
+	SourceRootDigest     string         `json:"source_root_digest"`
+	SourceVerdict        string         `json:"source_verdict"`
+	IsolationCode        string         `json:"isolation_code"`
+	IsolationDisposition string         `json:"isolation_disposition"`
+	FailureCode          string         `json:"failure_code"`
+	FailureClass         string         `json:"failure_class"`
+	FailureRetryable     int64          `json:"failure_retryable"`
+	FailureOwnerRef      string         `json:"failure_owner_ref"`
+	StartedAt            string         `json:"started_at"`
+	SettledAt            sql.NullString `json:"settled_at"`
+	ViewName             string         `json:"view_name"`
+	HeldHandle           string         `json:"held_handle"`
+	HeldState            string         `json:"held_state"`
+	OutcomeKind          string         `json:"outcome_kind"`
+	BlobRelPath          string         `json:"blob_rel_path"`
+	BlobSha256           string         `json:"blob_sha256"`
+	RetainedBytes        int64          `json:"retained_bytes"`
+	FactsJson            string         `json:"facts_json"`
+	AttributionJson      string         `json:"attribution_json"`
+	ContinuationJson     string         `json:"continuation_json"`
+	ExportStatus         string         `json:"export_status"`
+	ExportRelPath        string         `json:"export_rel_path"`
+	ExportSha256         string         `json:"export_sha256"`
+	ExportBytes          int64          `json:"export_bytes"`
+	ExportErrorCode      string         `json:"export_error_code"`
+	ExportMetaJson       string         `json:"export_meta_json"`
+}
+
+func (q *Queries) GetInvocationOutcomeByOccurrence(ctx context.Context, arg GetInvocationOutcomeByOccurrenceParams) (GetInvocationOutcomeByOccurrenceRow, error) {
+	row := q.db.QueryRowContext(ctx, getInvocationOutcomeByOccurrence,
+		arg.SessionID,
+		arg.ProjectID,
+		arg.AssistantMessageID,
+		arg.ToolCallID,
+		arg.ToolName,
+		arg.ViewName,
+		arg.ArgsDigest,
+	)
+	var i GetInvocationOutcomeByOccurrenceRow
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.SessionID,
+		&i.AssistantMessageID,
+		&i.ToolCallID,
+		&i.ToolName,
+		&i.ContractDigest,
+		&i.ArgsDigest,
+		&i.Owner,
+		&i.Lifecycle,
+		&i.Reversibility,
+		&i.EvidencePolicy,
+		&i.RecoveryPolicy,
+		&i.Status,
+		&i.Invoked,
+		&i.EvidenceKind,
+		&i.EvidenceRef,
+		&i.OwnerRef,
+		&i.SourceRevision,
+		&i.SourceRootDigest,
+		&i.SourceVerdict,
+		&i.IsolationCode,
+		&i.IsolationDisposition,
+		&i.FailureCode,
+		&i.FailureClass,
+		&i.FailureRetryable,
+		&i.FailureOwnerRef,
+		&i.StartedAt,
+		&i.SettledAt,
+		&i.ViewName,
+		&i.HeldHandle,
+		&i.HeldState,
+		&i.OutcomeKind,
+		&i.BlobRelPath,
+		&i.BlobSha256,
+		&i.RetainedBytes,
+		&i.FactsJson,
+		&i.AttributionJson,
+		&i.ContinuationJson,
+		&i.ExportStatus,
+		&i.ExportRelPath,
+		&i.ExportSha256,
+		&i.ExportBytes,
+		&i.ExportErrorCode,
+		&i.ExportMetaJson,
+	)
+	return i, err
+}
+
 const getInvocationOutcomeByTuple = `-- name: GetInvocationOutcomeByTuple :one
 SELECT
     receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
@@ -544,6 +697,54 @@ func (q *Queries) ListSessionInvocationOutcomesOldest(ctx context.Context, sessi
 	return items, nil
 }
 
+const markInvocationOutcomeHeldPending = `-- name: MarkInvocationOutcomeHeldPending :exec
+INSERT INTO invocation_outcomes (
+    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
+    tool_name, view_name, args_digest, held_handle, held_state, outcome,
+    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
+    continuation_json, export_status, export_rel_path, export_sha256,
+    export_bytes, export_error_code, export_meta_json, created_at, updated_at
+) VALUES (
+    ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, 'pending', 'completed',
+    '', '', 0, '', '',
+    '', '', '', '',
+    0, '', '', ?, ?
+)
+ON CONFLICT(receipt_id) DO NOTHING
+`
+
+type MarkInvocationOutcomeHeldPendingParams struct {
+	ReceiptID          string `json:"receipt_id"`
+	SessionID          string `json:"session_id"`
+	ProjectID          string `json:"project_id"`
+	AssistantMessageID string `json:"assistant_message_id"`
+	ToolCallID         string `json:"tool_call_id"`
+	ToolName           string `json:"tool_name"`
+	ViewName           string `json:"view_name"`
+	ArgsDigest         string `json:"args_digest"`
+	HeldHandle         string `json:"held_handle"`
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
+}
+
+func (q *Queries) MarkInvocationOutcomeHeldPending(ctx context.Context, arg MarkInvocationOutcomeHeldPendingParams) error {
+	_, err := q.db.ExecContext(ctx, markInvocationOutcomeHeldPending,
+		arg.ReceiptID,
+		arg.SessionID,
+		arg.ProjectID,
+		arg.AssistantMessageID,
+		arg.ToolCallID,
+		arg.ToolName,
+		arg.ViewName,
+		arg.ArgsDigest,
+		arg.HeldHandle,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
 const updateInvocationOutcomeExport = `-- name: UpdateInvocationOutcomeExport :execrows
 UPDATE invocation_outcomes
 SET export_status = ?,
@@ -633,6 +834,7 @@ ON CONFLICT(receipt_id) DO UPDATE SET
     export_error_code = excluded.export_error_code,
     export_meta_json = excluded.export_meta_json,
     updated_at = excluded.updated_at
+WHERE invocation_outcomes.held_state <> 'settled'
 `
 
 type UpsertInvocationOutcomeParams struct {

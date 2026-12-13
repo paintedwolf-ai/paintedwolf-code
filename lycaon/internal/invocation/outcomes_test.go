@@ -126,6 +126,13 @@ func TestOutcomeStoreTupleIdentityAuthorityHeldExportAndIntegrity(t *testing.T) 
 	if string(gotHeld.Body) != string(heldBody) {
 		t.Fatalf("held body = %q, want %q", gotHeld.Body, heldBody)
 	}
+	// Monotonic held_state: a late MarkHeldPending after settlement must NEVER overwrite settled blob or state.
+	testutil.FailErr(t, "late MarkHeldPending after settlement", store.MarkHeldPending(ctx, tupleHeld, "held-1"))
+	gotHeldAfterLatePending, err := freshStore.LoadByHeldHandle(ctx, "s1", testdbseed.DefaultProjectID, "held-1", allowOutcomeAuth)
+	testutil.FailErr(t, "LoadByHeldHandle after late pending", err)
+	if string(gotHeldAfterLatePending.Body) != string(heldBody) {
+		t.Fatalf("late pending overwrote settled held body: got=%q want=%q", gotHeldAfterLatePending.Body, heldBody)
+	}
 
 	// CT07 export contract: failed export preserves original body; succeeded export omits inline body.
 	testutil.FailErr(t, "RecordExportResult failed", store.RecordExportResult(ctx, tuple1, invocation.OutcomeExport{

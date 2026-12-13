@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -21,7 +23,9 @@ const MaxAwait = 30 * time.Second
 
 // ResultTool reports a held call's state and, once settled, its result.
 type ResultTool struct {
-	Registry *heldcall.Registry
+	Registry    *heldcall.Registry
+	Outcomes    *invocation.OutcomeStore
+	OutcomeAuth invocation.OutcomeAuthorizer
 }
 
 type resultPayload struct {
@@ -44,6 +48,9 @@ func (t *ResultTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 	wait := time.Duration(toolkit.ClampIntArg(args, "wait_ms", 0, 0, int(MaxAwait/time.Millisecond))) * time.Millisecond
 	status, err := t.Registry.Await(ctx, tctx.Identity.SessionID, handle, wait)
 	if errors.Is(err, heldcall.ErrNotFound) {
+		if t.Outcomes != nil {
+			return t.loadDurableHeldOutcome(ctx, handle, tctx)
+		}
 		return "", notFound(handle)
 	}
 	if err != nil {
@@ -117,6 +124,57 @@ func (t *StopTool) Run(_ context.Context, args map[string]any, tctx tools.ToolCo
 
 func notFound(handle string) error {
 	return &toolrejection.ToolReject{Code: "HELD_CALL_NOT_FOUND", Data: map[string]any{"handle": handle}}
+}
+
+func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, tctx tools.ToolContext) (string, error) {
+	loaded, err := t.Outcomes.LoadByHeldHandle(ctx, tctx.Identity.SessionID, tctx.Identity.ProjectID, handle, t.OutcomeAuth)
+	if errors.Is(err, invocation.ErrOutcomeNotFound) {
+		return "", notFound(handle)
+	}
+	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		return "", &toolrejection.ToolReject{Code: "RECALL_RECORD_FORBIDDEN", Data: map[string]any{"handle": handle}}
+	}
+	if errors.Is(err, invocation.ErrOutcomePending) {
+		payload := resultPayload{Handle: handle, Tool: "recall", State: "running"}
+		encoded, encErr := literaljson.Marshal(payload)
+		if encErr != nil {
+			return "", fmt.Errorf("held_result encode pending: %w", encErr)
+		}
+		return string(encoded), nil
+	}
+	if err != nil {
+		return "", &toolrejection.ToolReject{Code: invocation.OutcomeUnavailableCode, Data: map[string]any{"handle": handle}}
+	}
+	var facts guidance.ToolResultFacts
+	if loaded.Record.FactsJSON != "" {
+		_ = json.Unmarshal([]byte(loaded.Record.FactsJSON), &facts)
+	}
+	payload := resultPayload{
+		Handle:  handle,
+		Tool:    loaded.Record.Tuple.ToolName,
+		State:   "settled",
+		Outcome: string(loaded.Record.Outcome),
+		Codes:   facts.Codes,
+	}
+	if loaded.Record.Export.Status == "succeeded" {
+		expJSON, encErr := literaljson.Marshal(map[string]any{
+			"export_status":   loaded.Record.Export.Status,
+			"export_rel_path": loaded.Record.Export.RelPath,
+			"export_sha256":   loaded.Record.Export.SHA256,
+			"export_bytes":    loaded.Record.Export.Bytes,
+		})
+		if encErr != nil {
+			return "", fmt.Errorf("held_result encode export: %w", encErr)
+		}
+		payload.Result = expJSON
+	} else {
+		payload.Result = encodeResult(string(loaded.Body))
+	}
+	encoded, encErr := literaljson.Marshal(payload)
+	if encErr != nil {
+		return "", fmt.Errorf("held_result encode durable: %w", encErr)
+	}
+	return string(encoded), nil
 }
 
 // Register adds the held-call tools to a registry.

@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -99,6 +100,8 @@ type toolInvocation struct {
 	failure          *api.InvocationFailure
 	sourceRevision   string
 	sourceRootDigest string
+	replayed         bool
+	releaseInflight  func(*invocation.LoadedOutcome, *api.InvocationReceipt, error)
 }
 
 // [OAR-OPS-6] Parallel captures cannot deliver content withheld by policy.
@@ -281,6 +284,47 @@ func (l *toolInvocations) executeToolCall(
 	if err != nil {
 		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(toolrejection.ToolOwnerFailedCode)}
 	}
+	viewName := recallOutputViewName(tc)
+	var finishInflight func(*invocation.LoadedOutcome, *api.InvocationReceipt, error)
+	if l.Deps.InvocationOutcomes != nil && viewName != "" && assistantMessageID != "" {
+		occKey := invocation.OccurrenceKey{
+			SessionID: sessionID, ProjectID: sess.ProjectID, AssistantMessageID: assistantMessageID,
+			ToolCallID: tc.ID, ToolName: tc.Name, ViewName: viewName, ArgsDigest: argsDigest,
+		}
+		auth := recallOutputOutcomeAuthorizer(ctx, sessionID, sess.ProjectID, toolCtx)
+		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
+			return replayed
+		}
+		var waited *invocation.LoadedOutcome
+		var waitedRec *api.InvocationReceipt
+		var waitErr error
+		finishInflight, waited, waitedRec, waitErr = l.Deps.InvocationOutcomes.AcquireOccurrenceInflight(ctx, occKey)
+		if finishInflight == nil {
+			if waitErr != nil {
+				return outcomeErrorInvocation(waitErr, waitedRec, def.Contract)
+			}
+			if waited != nil {
+				if authErr := auth(ctx, waited.Record.Tuple); authErr != nil {
+					return outcomeErrorInvocation(authErr, waitedRec, def.Contract)
+				}
+				return replayedToolInvocation(waited, waitedRec, def.Contract)
+			}
+			if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
+				return replayed
+			}
+		}
+		// Re-check durable store after acquiring the in-flight slot.
+		if replayed, handled := l.lookupExistingRecallOutcome(ctx, occKey, auth, def.Contract); handled {
+			finishInflight(nil, replayed.receipt, nil)
+			return replayed
+		}
+	}
+	handedOffInflight := false
+	defer func() {
+		if finishInflight != nil && !handedOffInflight {
+			finishInflight(nil, nil, nil)
+		}
+	}()
 	// Open the ledger row before any pre-invoke outcome.
 	invocationID := uuid.NewString()
 	var receipt *api.InvocationReceipt
@@ -346,58 +390,116 @@ func (l *toolInvocations) executeToolCall(
 			startedAt: start, doomPreCount: doomPreCount,
 		})
 	}
-	if def.Contract.DetachAfterBudget && l.Deps.HeldCalls != nil {
-		return l.Batch.runHeldToolCall(ctx, sess, tc, toolCtx, heldToolCall{
+	canDetach := def.Contract.DetachAfterBudget || (viewName == "terminal.output" && l.Deps.InvocationOutcomes != nil)
+	if canDetach && l.Deps.HeldCalls != nil {
+		res := l.Batch.runHeldToolCall(ctx, sess, tc, toolCtx, heldToolCall{
 			receipt: receipt, contract: def.Contract, argsDigest: argsDigest, run: runTool,
 		})
+		res.releaseInflight = finishInflight
+		handedOffInflight = true
+		return res
 	}
-	if l.Deps.InvocationOutcomes != nil && receipt != nil {
-		if viewName := recallOutputViewName(tc); viewName != "" {
-			tuple := invocation.OutcomeTuple{
-				ReceiptID:          receipt.ID,
-				SessionID:          receipt.SessionID,
-				ProjectID:          receipt.ProjectID,
-				AssistantMessageID: assistantMessageID,
-				ToolCallID:         receipt.ToolCallID,
-				ToolName:           receipt.Tool,
-				ViewName:           viewName,
-				ArgsDigest:         receipt.ArgsDigest,
-			}
-			var executed toolInvocation
-			var didExecute bool
-			loaded, err := l.Deps.InvocationOutcomes.RunOnce(ctx, tuple, func(_ context.Context, got invocation.OutcomeTuple) error {
-				if got.SessionID != sessionID || got.ProjectID != sess.ProjectID {
-					return invocation.ErrOutcomeUnauthorized
-				}
-				return nil
-			}, func(runCtx context.Context) (*invocation.LoadedOutcome, error) {
-				executed = runTool(runCtx)
-				didExecute = true
-				return &invocation.LoadedOutcome{
-					Record: invocation.OutcomeRecord{Tuple: tuple, Outcome: executed.facts.Resolution()},
-					Body:   []byte(executed.content),
-				}, nil
-			})
-			if didExecute {
-				return executed
-			}
-			if err != nil {
-				return toolInvocation{
-					content: err.Error(),
-					facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(invocation.OutcomeUnavailableCode),
-					receipt: receipt, contract: def.Contract,
-				}
-			}
-			if loaded != nil {
-				return toolInvocation{
-					content: string(loaded.Body),
-					facts:   guidance.ToolResultFacts{Outcome: loaded.Record.Outcome},
-					invoked: true, receipt: receipt, contract: def.Contract,
-				}
-			}
+	res := runTool(ctx)
+	res.releaseInflight = finishInflight
+	handedOffInflight = true
+	return res
+}
+
+func recallOutputOutcomeAuthorizer(ctx context.Context, sessionID, projectID string, toolCtx tools.ToolContext) invocation.OutcomeAuthorizer {
+	return func(_ context.Context, tuple invocation.OutcomeTuple) error {
+		if tuple.SessionID != sessionID || tuple.ProjectID != projectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		op := recallOutputOperation(tuple.ViewName)
+		if op == "" {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		reach := toolreach.FromContext(ctx)
+		if !reach.Known() && (len(toolCtx.Turn.TurnOfferedToolNames) > 0 || toolCtx.Turn.TurnToolPlan.Compiled() || len(toolCtx.Turn.TurnOfferedToolSchemas) > 0) {
+			reach = tools.TurnReach(toolCtx)
+		}
+		if !reach.Known() || reach.Status(op) != toolreach.Callable {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	}
+}
+
+func recallOutputOperation(viewName string) string {
+	switch viewName {
+	case "job.output":
+		return "command_output"
+	case "terminal.output":
+		return "terminal_read"
+	default:
+		return ""
+	}
+}
+
+func (l *toolInvocations) lookupExistingRecallOutcome(
+	ctx context.Context,
+	key invocation.OccurrenceKey,
+	auth invocation.OutcomeAuthorizer,
+	contract toolcontract.Contract,
+) (toolInvocation, bool) {
+	loaded, rec, err := l.Deps.InvocationOutcomes.LookupByOccurrence(ctx, key, auth)
+	if errors.Is(err, invocation.ErrOutcomeNotFound) {
+		return toolInvocation{}, false
+	}
+	if err != nil {
+		return outcomeErrorInvocation(err, rec, contract), true
+	}
+	return replayedToolInvocation(loaded, rec, contract), true
+}
+
+func outcomeErrorInvocation(err error, rec *api.InvocationReceipt, contract toolcontract.Contract) toolInvocation {
+	code := invocation.OutcomeUnavailableCode
+	outcome := api.ToolResultOutcomeError
+	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		code = "RECALL_RECORD_FORBIDDEN"
+		outcome = api.ToolResultOutcomeRejected
+	}
+	return toolInvocation{
+		content:  toolrejection.RenderRejectBlock(code, nil, nil, nil).Error(),
+		facts:    guidance.ToolResultFacts{Outcome: outcome}.WithCode(code),
+		receipt:  rec,
+		contract: contract,
+		replayed: true,
+	}
+}
+
+func replayedToolInvocation(loaded *invocation.LoadedOutcome, rec *api.InvocationReceipt, contract toolcontract.Contract) toolInvocation {
+	var facts guidance.ToolResultFacts
+	if loaded.Record.FactsJSON != "" {
+		_ = json.Unmarshal([]byte(loaded.Record.FactsJSON), &facts)
+	}
+	if facts.Outcome == "" {
+		facts.Outcome = loaded.Record.Outcome
+		if facts.Outcome == "" {
+			facts.Outcome = api.ToolResultOutcomeCompleted
 		}
 	}
-	return runTool(ctx)
+	content := string(loaded.Body)
+	if loaded.Record.Export.Status == "succeeded" {
+		if raw, err := json.Marshal(map[string]any{
+			"export_status":   loaded.Record.Export.Status,
+			"export_rel_path": loaded.Record.Export.RelPath,
+			"export_sha256":   loaded.Record.Export.SHA256,
+			"export_bytes":    loaded.Record.Export.Bytes,
+		}); err == nil {
+			content = string(raw)
+		} else {
+			content = `{"export_status":"succeeded"}`
+		}
+	}
+	return toolInvocation{
+		content:  content,
+		facts:    facts,
+		invoked:  true,
+		receipt:  rec,
+		contract: contract,
+		replayed: true,
+	}
 }
 
 func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session, run completedToolRun) (result toolInvocation) {

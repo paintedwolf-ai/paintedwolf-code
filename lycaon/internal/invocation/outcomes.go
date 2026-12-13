@@ -111,6 +111,7 @@ type LoadedOutcome struct {
 // private bound outcome for scoped transcript recovery.
 type UnansweredBoundOutcome struct {
 	SessionID          string
+	ProjectID          string
 	AssistantMessageID string
 	Receipt            api.InvocationReceipt
 	Outcome            OutcomeRecord
@@ -119,14 +120,40 @@ type UnansweredBoundOutcome struct {
 	RetainedBytes      int64
 }
 
+// OccurrenceKey identifies one specific model tool-call occurrence before or
+// across receipt creation (full trusted tuple minus receipt_id).
+type OccurrenceKey struct {
+	SessionID          string
+	ProjectID          string
+	AssistantMessageID string
+	ToolCallID         string
+	ToolName           string
+	ViewName           string
+	ArgsDigest         string
+}
+
+// Validate checks that every required occurrence field is present.
+func (k OccurrenceKey) Validate() error {
+	if strings.TrimSpace(k.SessionID) == "" ||
+		strings.TrimSpace(k.ProjectID) == "" ||
+		strings.TrimSpace(k.AssistantMessageID) == "" ||
+		strings.TrimSpace(k.ToolCallID) == "" ||
+		strings.TrimSpace(k.ToolName) == "" ||
+		strings.TrimSpace(k.ArgsDigest) == "" {
+		return fmt.Errorf("incomplete invocation occurrence key")
+	}
+	return nil
+}
+
 // OutcomeAuthorizer checks current session, project, worker, and turn reach
 // authority before any private invocation outcome is returned.
 type OutcomeAuthorizer func(ctx context.Context, tuple OutcomeTuple) error
 
 type inflightOutcome struct {
-	done chan struct{}
-	res  *LoadedOutcome
-	err  error
+	done    chan struct{}
+	res     *LoadedOutcome
+	receipt *api.InvocationReceipt
+	err     error
 }
 
 // OutcomeStore manages private durable screened invocation outcomes in SQLite
@@ -148,8 +175,9 @@ type OutcomeStore struct {
 	maxSessionBytes int64
 	beforeCommit    func()
 
-	inflightMu sync.Mutex
-	inflight   map[OutcomeTuple]*inflightOutcome
+	inflightMu   sync.Mutex
+	inflight     map[OutcomeTuple]*inflightOutcome
+	inflightOccs map[OccurrenceKey]*inflightOutcome
 }
 
 // SetBeforeCommitHook installs a test-only synchronization hook invoked after
@@ -172,6 +200,7 @@ func NewOutcomeStore(database db.Handle, dataDir string) *OutcomeStore {
 		maxRecordBytes:  DefaultMaxOutcomeRecordBytes,
 		maxSessionBytes: DefaultMaxOutcomeSessionBytes,
 		inflight:        make(map[OutcomeTuple]*inflightOutcome),
+		inflightOccs:    make(map[OccurrenceKey]*inflightOutcome),
 	}
 }
 
@@ -286,6 +315,8 @@ func (s *OutcomeStore) SettleWithOutcome(
 }
 
 // MarkHeldPending records a held invocation handle as pending (not final delivery).
+// Monotonic: ON CONFLICT(receipt_id) DO NOTHING ensures a late pending mark can
+// never overwrite an already-settled outcome row or blob reference.
 func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, heldHandle string) error {
 	if s == nil || s.queries == nil {
 		return fmt.Errorf("invocation outcome store is not configured")
@@ -297,13 +328,118 @@ func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, 
 		return fmt.Errorf("held handle is required")
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	rec := OutcomeRecord{
-		Tuple:      tuple,
-		HeldHandle: heldHandle,
-		HeldState:  "pending",
-		Outcome:    api.ToolResultOutcomeCompleted,
+	return s.queries.MarkInvocationOutcomeHeldPending(ctx, db.MarkInvocationOutcomeHeldPendingParams{
+		ReceiptID:          tuple.ReceiptID,
+		SessionID:          tuple.SessionID,
+		ProjectID:          tuple.ProjectID,
+		AssistantMessageID: tuple.AssistantMessageID,
+		ToolCallID:         tuple.ToolCallID,
+		ToolName:           tuple.ToolName,
+		ViewName:           tuple.ViewName,
+		ArgsDigest:         tuple.ArgsDigest,
+		HeldHandle:         heldHandle,
+		CreatedAt:          nowStr,
+		UpdatedAt:          nowStr,
+	})
+}
+
+// LookupByOccurrence resolves an already-persisted outcome and receipt for one
+// exact occurrence BEFORE issuing a new SQLRecorder.Begin, enforcing current
+// authority on the stored full tuple.
+func (s *OutcomeStore) LookupByOccurrence(ctx context.Context, key OccurrenceKey, auth OutcomeAuthorizer) (*LoadedOutcome, *api.InvocationReceipt, error) {
+	if s == nil || s.queries == nil {
+		return nil, nil, fmt.Errorf("invocation outcome store is not configured")
 	}
-	return upsertOutcomeRow(ctx, s.queries, rec, "", "", 0, nowStr)
+	if err := key.Validate(); err != nil {
+		return nil, nil, err
+	}
+	if auth == nil {
+		return nil, nil, fmt.Errorf("%w: authorizer required", ErrOutcomeUnauthorized)
+	}
+	row, err := s.queries.GetInvocationOutcomeByOccurrence(ctx, db.GetInvocationOutcomeByOccurrenceParams{
+		SessionID:          key.SessionID,
+		ProjectID:          key.ProjectID,
+		AssistantMessageID: key.AssistantMessageID,
+		ToolCallID:         key.ToolCallID,
+		ToolName:           key.ToolName,
+		ViewName:           key.ViewName,
+		ArgsDigest:         key.ArgsDigest,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrOutcomeNotFound
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("lookup invocation outcome by occurrence: %w", err)
+	}
+	rec, err := receiptFromRow(db.InvocationReceipts{
+		ID: row.ID, ProjectID: row.ProjectID, SessionID: row.SessionID,
+		AssistantMessageID: row.AssistantMessageID, ToolCallID: row.ToolCallID, ToolName: row.ToolName,
+		ContractDigest: row.ContractDigest, ArgsDigest: row.ArgsDigest, Owner: row.Owner,
+		Lifecycle: row.Lifecycle, Reversibility: row.Reversibility, EvidencePolicy: row.EvidencePolicy,
+		RecoveryPolicy: row.RecoveryPolicy, Status: row.Status, Invoked: row.Invoked,
+		EvidenceKind: row.EvidenceKind, EvidenceRef: row.EvidenceRef, OwnerRef: row.OwnerRef,
+		SourceRevision: row.SourceRevision, SourceRootDigest: row.SourceRootDigest, SourceVerdict: row.SourceVerdict,
+		IsolationCode: row.IsolationCode, IsolationDisposition: row.IsolationDisposition,
+		FailureCode: row.FailureCode, FailureClass: row.FailureClass, FailureRetryable: row.FailureRetryable,
+		FailureOwnerRef: row.FailureOwnerRef, StartedAt: row.StartedAt, SettledAt: row.SettledAt,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	tuple := OutcomeTuple{
+		ReceiptID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
+		AssistantMessageID: row.AssistantMessageID.String, ToolCallID: row.ToolCallID,
+		ToolName: row.ToolName, ViewName: row.ViewName, ArgsDigest: row.ArgsDigest,
+	}
+	if err := auth(ctx, tuple); err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+	}
+	if row.HeldState == "pending" {
+		return nil, rec, ErrOutcomePending
+	}
+	loaded, err := s.hydrateRow(ctx, db.InvocationOutcomes{
+		ReceiptID: row.ID, SessionID: row.SessionID, ProjectID: row.ProjectID,
+		AssistantMessageID: row.AssistantMessageID.String, ToolCallID: row.ToolCallID,
+		ToolName: row.ToolName, ViewName: row.ViewName, ArgsDigest: row.ArgsDigest,
+		HeldHandle: row.HeldHandle, HeldState: row.HeldState, Outcome: row.OutcomeKind,
+		BlobRelPath: row.BlobRelPath, BlobSha256: row.BlobSha256, RetainedBytes: row.RetainedBytes,
+		FactsJson: row.FactsJson, AttributionJson: row.AttributionJson, ContinuationJson: row.ContinuationJson,
+		ExportStatus: row.ExportStatus, ExportRelPath: row.ExportRelPath, ExportSha256: row.ExportSha256,
+		ExportBytes: row.ExportBytes, ExportErrorCode: row.ExportErrorCode, ExportMetaJson: row.ExportMetaJson,
+	})
+	return loaded, rec, err
+}
+
+// AcquireOccurrenceInflight serializes concurrent duplicate requests for one
+// exact occurrence BEFORE Begin through durable settlement.
+func (s *OutcomeStore) AcquireOccurrenceInflight(ctx context.Context, key OccurrenceKey) (finish func(*LoadedOutcome, *api.InvocationReceipt, error), waited *LoadedOutcome, receipt *api.InvocationReceipt, err error) {
+	if s == nil {
+		return func(*LoadedOutcome, *api.InvocationReceipt, error) {}, nil, nil, nil
+	}
+	s.inflightMu.Lock()
+	if active, ok := s.inflightOccs[key]; ok {
+		s.inflightMu.Unlock()
+		select {
+		case <-active.done:
+			return nil, active.res, active.receipt, active.err
+		case <-ctx.Done():
+			return nil, nil, nil, ctx.Err()
+		}
+	}
+	entry := &inflightOutcome{done: make(chan struct{})}
+	s.inflightOccs[key] = entry
+	s.inflightMu.Unlock()
+
+	var once sync.Once
+	return func(res *LoadedOutcome, rec *api.InvocationReceipt, runErr error) {
+		once.Do(func() {
+			entry.res, entry.receipt, entry.err = res, rec, runErr
+			s.inflightMu.Lock()
+			delete(s.inflightOccs, key)
+			s.inflightMu.Unlock()
+			close(entry.done)
+		})
+	}, nil, nil, nil
 }
 
 // CompleteHeldOutcome persists the screened result of an asynchronously settled
@@ -554,8 +690,8 @@ func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBo
 	stored := item.Outcome.Tuple
 	receiptTuple := OutcomeTuple{
 		ReceiptID:          item.Receipt.ID,
-		SessionID:          item.Receipt.SessionID,
-		ProjectID:          item.Receipt.ProjectID,
+		SessionID:          item.SessionID,
+		ProjectID:          item.ProjectID,
 		AssistantMessageID: item.AssistantMessageID,
 		ToolCallID:         item.Receipt.ToolCallID,
 		ToolName:           item.Receipt.Tool,
@@ -863,6 +999,7 @@ func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRo
 	}
 	return UnansweredBoundOutcome{
 		SessionID:          r.SessionID,
+		ProjectID:          r.ProjectID,
 		AssistantMessageID: r.AssistantMessageID.String,
 		Receipt:            *rec,
 		BlobRelPath:        r.BlobRelPath,

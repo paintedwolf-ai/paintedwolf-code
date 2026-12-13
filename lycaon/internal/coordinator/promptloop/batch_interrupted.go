@@ -71,6 +71,12 @@ func (l *toolBatch) settleToolResult(
 	toolMsg api.Message,
 	run toolInvocation,
 ) (toolInvocation, error) {
+	if run.replayed {
+		if run.releaseInflight != nil {
+			run.releaseInflight(nil, run.receipt, nil)
+		}
+		return run, nil
+	}
 	status := api.InvocationStatusCompleted
 	evidenceKind := string(run.contract.Evidence())
 	if run.hostAnswered {
@@ -106,14 +112,22 @@ func (l *toolBatch) settleToolResult(
 	if status == api.InvocationStatusCompleted && l.Tools.Deps.InvocationOutcomes != nil {
 		if viewName := recallOutputViewName(tc); viewName != "" {
 			if sqlRec, ok := l.Tools.Deps.Invocations.(*invocation.SQLRecorder); ok && run.receipt != nil {
-				assistantID := ""
-				if toolMsg.ToolResult != nil {
+				assistantID := toolCtx.Invocation.MessageID
+				if assistantID == "" && toolMsg.ToolResult != nil {
 					assistantID = toolMsg.ToolResult.AssistantMessageID
+				}
+				sessionID := toolCtx.Invocation.SessionID
+				if sessionID == "" {
+					sessionID = toolCtx.Identity.SessionID
+				}
+				projectID := toolCtx.Invocation.ProjectID
+				if projectID == "" {
+					projectID = toolCtx.Identity.ProjectID
 				}
 				tuple := invocation.OutcomeTuple{
 					ReceiptID:          run.receipt.ID,
-					SessionID:          run.receipt.SessionID,
-					ProjectID:          run.receipt.ProjectID,
+					SessionID:          sessionID,
+					ProjectID:          projectID,
 					AssistantMessageID: assistantID,
 					ToolCallID:         run.receipt.ToolCallID,
 					ToolName:           run.receipt.Tool,
@@ -122,8 +136,14 @@ func (l *toolBatch) settleToolResult(
 				}
 				// A held-handle acknowledgment in the transcript is NOT final delivery.
 				if run.captures.process != nil && run.captures.process.Running && run.captures.ownerRef != "" {
-					_ = l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, run.captures.ownerRef)
-					return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+					if markErr := l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, run.captures.ownerRef); markErr != nil {
+						ownerFailureLog.Warn("mark durable held outcome pending on ack failed", "receipt_id", run.receipt.ID, "handle", run.captures.ownerRef, "err", markErr)
+					}
+					settledRun, settleErr := l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+					if run.releaseInflight != nil {
+						run.releaseInflight(nil, settledRun.receipt, settleErr)
+					}
+					return settledRun, settleErr
 				}
 				recOutcome := buildInvocationOutcomeRecord(tuple, run, ownerRef)
 				settledReceipt, err := l.Tools.Deps.InvocationOutcomes.SettleWithOutcome(
@@ -142,11 +162,22 @@ func (l *toolBatch) settleToolResult(
 				if settledReceipt != nil {
 					run.receipt = settledReceipt
 				}
+				if run.releaseInflight != nil {
+					var loaded *invocation.LoadedOutcome
+					if err == nil {
+						loaded = &invocation.LoadedOutcome{Record: recOutcome, Body: []byte(run.content), RetainedBytes: int64(len(run.content))}
+					}
+					run.releaseInflight(loaded, run.receipt, err)
+				}
 				return run, err
 			}
 		}
 	}
-	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	settledRun, settleErr := l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+	if run.releaseInflight != nil {
+		run.releaseInflight(nil, settledRun.receipt, settleErr)
+	}
+	return settledRun, settleErr
 }
 
 func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocation, ownerRef string) invocation.OutcomeRecord {

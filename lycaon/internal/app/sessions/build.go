@@ -79,7 +79,16 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
 			return invocation.ErrOutcomeUnauthorized
 		}
-		if tuple.ViewName != "job.output" && tuple.ViewName != "terminal.output" {
+		op := ""
+		switch tuple.ViewName {
+		case "job.output":
+			op = "command_output"
+		case "terminal.output":
+			op = "terminal_read"
+		default:
+			return invocation.ErrOutcomeUnauthorized
+		}
+		if err := mgr.ToolPolicy.EvaluateInvoke(c, sess, op, nil); err != nil {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil

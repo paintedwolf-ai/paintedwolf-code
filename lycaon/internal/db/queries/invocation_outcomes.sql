@@ -1,3 +1,19 @@
+-- name: MarkInvocationOutcomeHeldPending :exec
+INSERT INTO invocation_outcomes (
+    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
+    tool_name, view_name, args_digest, held_handle, held_state, outcome,
+    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
+    continuation_json, export_status, export_rel_path, export_sha256,
+    export_bytes, export_error_code, export_meta_json, created_at, updated_at
+) VALUES (
+    ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, 'pending', 'completed',
+    '', '', 0, '', '',
+    '', '', '', '',
+    0, '', '', ?, ?
+)
+ON CONFLICT(receipt_id) DO NOTHING;
+
 -- name: UpsertInvocationOutcome :exec
 INSERT INTO invocation_outcomes (
     receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
@@ -28,7 +44,41 @@ ON CONFLICT(receipt_id) DO UPDATE SET
     export_bytes = excluded.export_bytes,
     export_error_code = excluded.export_error_code,
     export_meta_json = excluded.export_meta_json,
-    updated_at = excluded.updated_at;
+    updated_at = excluded.updated_at
+WHERE invocation_outcomes.held_state <> 'settled';
+
+-- name: GetInvocationOutcomeByOccurrence :one
+SELECT
+    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
+    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
+    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
+    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
+    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
+    receipt.isolation_disposition, receipt.failure_code,
+    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
+    receipt.started_at, receipt.settled_at,
+    outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
+    outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
+    outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
+    outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+FROM invocation_outcomes outcome
+JOIN invocation_receipts receipt
+  ON receipt.id = outcome.receipt_id
+ AND receipt.session_id = outcome.session_id
+ AND receipt.project_id = outcome.project_id
+ AND receipt.assistant_message_id = outcome.assistant_message_id
+ AND receipt.tool_call_id = outcome.tool_call_id
+ AND receipt.tool_name = outcome.tool_name
+ AND receipt.args_digest = outcome.args_digest
+WHERE outcome.session_id = ?
+  AND outcome.project_id = ?
+  AND outcome.assistant_message_id = ?
+  AND outcome.tool_call_id = ?
+  AND outcome.tool_name = ?
+  AND outcome.view_name = ?
+  AND outcome.args_digest = ?;
 
 -- name: GetInvocationOutcomeByTuple :one
 SELECT

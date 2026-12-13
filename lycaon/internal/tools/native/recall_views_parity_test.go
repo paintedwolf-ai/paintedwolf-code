@@ -1171,7 +1171,7 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	exitObs := map[string]*bgprocess.ExitObservation{}
 	completedCh := make(chan string, 8)
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Completed: func(_ context.Context, comp bgprocess.Completion) {
+		Complete: func(_ context.Context, comp bgprocess.Completion) {
 			obsMu.Lock()
 			exitObs[comp.Handle] = comp.ExitObservation
 			obsMu.Unlock()
@@ -1322,7 +1322,7 @@ func runRealJobAsyncSettlementAndClaimsA7(
 				return bgprocess.ProgramJobResult{
 					ExitCode: 0,
 					Observation: &confine.Observation{
-						Boundary: confine.Boundary{Applied: true},
+						Applied: true,
 						Refusals: confine.SandboxRefusals{
 							Witness: confine.WitnessKernel,
 							Refusals: []confine.SandboxRefusal{{

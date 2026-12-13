@@ -57,8 +57,8 @@ func (l *toolBatch) runHeldToolCall(
 		}
 		tuple := invocation.OutcomeTuple{
 			ReceiptID:          held.receipt.ID,
-			SessionID:          held.receipt.SessionID,
-			ProjectID:          held.receipt.ProjectID,
+			SessionID:          sess.ID,
+			ProjectID:          sess.ProjectID,
 			AssistantMessageID: toolCtx.Invocation.MessageID,
 			ToolCallID:         held.receipt.ToolCallID,
 			ToolName:           held.receipt.Tool,
@@ -67,7 +67,9 @@ func (l *toolBatch) runHeldToolCall(
 		}
 		rec := buildInvocationOutcomeRecord(tuple, run, handle)
 		rec.HeldHandle = handle
-		_ = l.Tools.Deps.InvocationOutcomes.CompleteHeldOutcome(context.WithoutCancel(ctx), rec, []byte(run.content))
+		if err := l.Tools.Deps.InvocationOutcomes.CompleteHeldOutcome(context.WithoutCancel(ctx), rec, []byte(run.content)); err != nil {
+			ownerFailureLog.Warn("complete durable held outcome failed", "receipt_id", held.receipt.ID, "handle", handle, "err", err)
+		}
 	}
 
 	screened, _ := l.Projection.storageSafeMessage(ctx, api.Message{ToolCalls: []api.ToolCall{tc}})
@@ -103,15 +105,17 @@ func (l *toolBatch) runHeldToolCall(
 	if viewName != "" && l.Tools.Deps.InvocationOutcomes != nil && held.receipt != nil && outcome.Handle != "" {
 		tuple := invocation.OutcomeTuple{
 			ReceiptID:          held.receipt.ID,
-			SessionID:          held.receipt.SessionID,
-			ProjectID:          held.receipt.ProjectID,
+			SessionID:          sess.ID,
+			ProjectID:          sess.ProjectID,
 			AssistantMessageID: toolCtx.Invocation.MessageID,
 			ToolCallID:         held.receipt.ToolCallID,
 			ToolName:           held.receipt.Tool,
 			ViewName:           viewName,
 			ArgsDigest:         held.receipt.ArgsDigest,
 		}
-		_ = l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, outcome.Handle)
+		if err := l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, outcome.Handle); err != nil {
+			ownerFailureLog.Warn("mark durable held outcome pending failed", "receipt_id", held.receipt.ID, "handle", outcome.Handle, "err", err)
+		}
 		heldMu.Lock()
 		heldHandle = outcome.Handle
 		alreadyDone := asyncDone

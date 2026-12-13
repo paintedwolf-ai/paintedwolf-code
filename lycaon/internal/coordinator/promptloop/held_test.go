@@ -202,7 +202,7 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 	exitObs := map[string]*bgprocess.ExitObservation{}
 	completedCh := make(chan string, 4)
 	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
-		Completed: func(_ context.Context, comp bgprocess.Completion) {
+		Complete: func(_ context.Context, comp bgprocess.Completion) {
 			obsMu.Lock()
 			exitObs[comp.Handle] = comp.ExitObservation
 			obsMu.Unlock()
@@ -283,7 +283,7 @@ func runJobOutputSettlementRecoveryA7(
 			return bgprocess.ProgramJobResult{
 				ExitCode: 0,
 				Observation: &confine.Observation{
-					Boundary: confine.Boundary{Applied: true},
+					Applied: true,
 					Refusals: confine.SandboxRefusals{
 						Witness:  confine.WitnessKernel,
 						Refusals: []confine.SandboxRefusal{{Operation: "network-bind", Target: "/tmp/rec.sock", Count: 1, Recovery: confine.RecoverHostExecution}},
@@ -340,8 +340,36 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("recovery altered job reader effects: dispatches=%d unshown=%d observed=%v", jobDispatches.Load(), bg.Output.UnshownRefusals(sessionID, hJob), obs.Observed())
 	}
 
+	// Same-occurrence retry through production executeToolCall + settleToolResult:
+	// replays existing verified binding without issuing a new Begin or settling twice.
+	retryRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall job.output retry", nil,
+		tc, baseTC, nil, 0, "asst-job-rec", api.CoordinatorRunContext{})
+	if !retryRun.replayed || retryRun.receipt == nil || retryRun.receipt.ID != settled.receipt.ID || retryRun.content != run.content {
+		t.Fatalf("same-occurrence retry failed: replayed=%v receipt=%+v content=%q", retryRun.replayed, retryRun.receipt, retryRun.content)
+	}
+	_, err = loop.Batch.settleToolResult(ctx, tc, baseTC, toolMsg, retryRun)
+	testutil.FailErr(t, "settleToolResult replayed", err)
+	if jobDispatches.Load() != 1 {
+		t.Fatalf("same-occurrence retry redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
+	}
+
+	// Revoked reach at the SAME session/project denies replay fail-closed.
+	revokedTC := baseTC
+	revokedTC.Turn = tools.InvocationTurn{
+		TurnOfferedToolNames: []string{"recall"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+	}
+	revokedRun := loop.Tools.executeToolCall(ctx, sess, sessionID, "recall job.output revoked", nil,
+		tc, revokedTC, nil, 0, "asst-job-rec", api.CoordinatorRunContext{})
+	if revokedRun.facts.Outcome != api.ToolResultOutcomeRejected || !revokedRun.facts.HasCode("RECALL_RECORD_FORBIDDEN") {
+		t.Fatalf("revoked reach must fail closed with RECALL_RECORD_FORBIDDEN, got facts=%+v content=%q", revokedRun.facts, revokedRun.content)
+	}
+	if jobDispatches.Load() != 1 {
+		t.Fatalf("revoked replay redispatched reader: dispatches=%d, want 1", jobDispatches.Load())
+	}
+
 	// Settled rejection path: a missing-handle recall(job.output) settles as
-	// rejected via production settleToolResult and recovers once by identity.
+	// rejected via production settleRejectedInvocation and recovers once by identity.
 	badArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "missing-handle", "cursor": "0"}}}
 	testutil.FailErr(t, "append assistant bad job call", st.Transcript.AppendMessages(ctx, sessionID, api.Message{
 		ID: "asst-job-bad", Role: api.MessageRoleAssistant,
@@ -353,13 +381,15 @@ func runJobOutputSettlementRecoveryA7(
 	if badRun.receipt == nil || badRun.reject == nil {
 		t.Fatalf("expected rejected recall job.output with receipt, got receipt=%+v reject=%+v", badRun.receipt, badRun.reject)
 	}
-	badSettled, err := loop.Batch.settleRejectedInvocation(ctx, badRun)
-	testutil.FailErr(t, "settleRejectedInvocation job.output", err)
+	badSettled := loop.Batch.settleRejectedInvocation(ctx, sess, sessionID, badTC, "asst-job-bad", badRun)
+	if badSettled.toolMsg.ToolResult == nil || badSettled.toolMsg.ToolResult.Invocation == nil {
+		t.Fatalf("settleRejectedInvocation missing receipt: %+v", badSettled.toolMsg)
+	}
 	testutil.FailErr(t, "ReconcileToolResults bad 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults bad 2", recovery.RecoverSettledToolResults(ctx))
 	msgs, err = st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages bad", err)
-	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.receipt.ID, badRun.reject.Code())
+	assertRecoveredRejectedRecall(t, msgs, badTC.ID, "asst-job-bad", badSettled.toolMsg.ToolResult.Invocation.ID, badRun.reject.Code())
 	if jobDispatches.Load() != 2 {
 		t.Fatalf("recovery redispatched job.output: dispatches=%d, want 2 (1 ok + 1 rejected)", jobDispatches.Load())
 	}
