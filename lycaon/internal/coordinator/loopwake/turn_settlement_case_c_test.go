@@ -767,8 +767,11 @@ func TestCaseC_RestartRecoveryRetriesTransientReadAndRespectsStop(t *testing.T) 
 // Case C6c: Unknown state uses bounded recovery and surfaces host failure on exhaustion.
 func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 	h := newWholeSetHarness(t, "sess-unknown-exhaust")
+	var readCalls atomic.Int32
 	var exhaustedCount atomic.Int32
 	var exhaustedErr atomic.Value
+	exhaustedDone := make(chan struct{})
+	var exhaustedOnce sync.Once
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},
@@ -777,13 +780,15 @@ func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 		return &api.Session{ID: id, ProjectID: h.projectID, Status: api.SessionStatusIdle}, nil
 	}
 	deps.CompletionOwed = func(context.Context, string, string) (bool, error) {
+		readCalls.Add(1)
 		return true, errors.New("worker store temporarily unavailable")
 	}
 	deps.OnReadRecoveryExhausted = func(_ context.Context, _ string, err error) {
-		exhaustedCount.Add(1)
 		if err != nil {
 			exhaustedErr.Store(err.Error())
 		}
+		exhaustedCount.Add(1)
+		exhaustedOnce.Do(func() { close(exhaustedDone) })
 	}
 	deps.RunPrompt = func(context.Context, HostWakeActionableInput) (*promptresult.Result, error) {
 		h.promptCount.Add(1)
@@ -797,10 +802,28 @@ func TestCaseC_UnknownStateUsesBoundedRecoveryAndSurfacesFailure(t *testing.T) {
 		t.Context(), h.sessionID, "job-unknown",
 		anchor.WorkerTaskFinished, anchor.WorkerTaskFinished, "", anchor.Envelope{},
 	)
-	testutil.WaitFor(t, "bounded read recovery exhausts and surfaces failure", func() bool {
-		return exhaustedCount.Load() == 1
+	testutil.AwaitClosed(t, "bounded read recovery exhausts and surfaces failure", exhaustedDone)
+	testutil.WaitFor(t, "read retry ownership drains after exhaustion", func() bool {
+		return !h.loop.Nudges.hasReadRetryPending(h.sessionID)
 	})
-	time.Sleep(40 * time.Millisecond)
+	if h.loop.Nudges.readRetryArmed(h.sessionID) {
+		t.Fatal("read retry must not remain armed after exhaustion")
+	}
+	q := h.loop.Nudges.sessionPendingQueue(h.sessionID)
+	q.retry.mu.Lock()
+	timerScheduled := q.retry.timer != nil
+	inFlight := q.retry.inFlight
+	pendingLen := len(q.retry.pending)
+	episode := q.retry.episode
+	exhaustedEpisode := q.retry.exhaustedEpisode
+	q.retry.mu.Unlock()
+	if timerScheduled || inFlight != 0 || pendingLen != 0 || episode == 0 || exhaustedEpisode != episode {
+		t.Fatalf("retry state not cleanly drained after exhaustion: timer=%v inFlight=%d pending=%d episode=%d exhausted=%d",
+			timerScheduled, inFlight, pendingLen, episode, exhaustedEpisode)
+	}
+	if got := readCalls.Load(); got != 4 {
+		t.Fatalf("CompletionOwed calls = %d, want 4 (1 initial + 3 retries)", got)
+	}
 	if exhaustedCount.Load() != 1 {
 		t.Fatalf("exhausted callbacks = %d, want 1 (no blind polling)", exhaustedCount.Load())
 	}
