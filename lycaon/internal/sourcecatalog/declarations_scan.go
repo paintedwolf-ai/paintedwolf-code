@@ -33,6 +33,12 @@ type declDiscoveredFile struct {
 	size            int64
 }
 
+// FileRevisionKey returns the canonical revision key (size:mtime:ctime:mode)
+// for a live os.FileInfo so callers can verify cached declaration freshness.
+func FileRevisionKey(info os.FileInfo) string {
+	return makeDeclRevisionKeyFromInfo(info)
+}
+
 func makeDeclRevisionKeyFromInfo(info os.FileInfo) string {
 	stamp := directoryStampOf(info)
 	return fmt.Sprintf("%d:%d:%d:%x", info.Size(), stamp.Modified, stamp.Changed, uint32(info.Mode()))
@@ -664,6 +670,11 @@ func overlayDeclarationDrafts(
 				FromDraft:   true,
 			}
 			if declarationMatchesFilter(row, req) {
+				if req.RowBudget != nil {
+					if err := req.RowBudget(DeclarationRowBytes(row)); err != nil {
+						return nil, err
+					}
+				}
 				rows = append(rows, row)
 			}
 		}

@@ -161,6 +161,14 @@ type DeclarationQuery struct {
 	// Limit optionally caps returned rows when positive; zero means complete
 	// unbounded enumeration (used by readtags --project-tags).
 	Limit int
+	// RowBudget optionally charges caller memory (e.g. ProgramMemory) before
+	// retaining each matched DeclarationRow (both persisted and draft-overlaid).
+	RowBudget func(rowBytes int64) error
+}
+
+// DeclarationRowBytes estimates the working-memory footprint of one DeclarationRow.
+func DeclarationRowBytes(r DeclarationRow) int64 {
+	return 96 + int64(len(r.Name)+len(r.FoldKey)+len(r.Kind)+len(r.Path)+len(r.RevisionKey))
 }
 
 // DeclarationResult is the output of EnumerateDeclarations.
@@ -806,6 +814,11 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 		}
 		if !declarationCallerAdmitsFile(r.Path, req.Scope, policy, req.Admits, req.AdmitsDir) {
 			continue
+		}
+		if req.RowBudget != nil {
+			if err := req.RowBudget(DeclarationRowBytes(r)); err != nil {
+				return nil, examined, err
+			}
 		}
 		out = append(out, r)
 	}

@@ -32,11 +32,12 @@ const (
 // IndexedDeclaration is one verified declaration candidate supplied by the
 // persistent declaration inventory.
 type IndexedDeclaration struct {
-	RootID string
-	Path   string
-	Line   int
-	Name   string
-	Kind   projectsource.SourceSymbolKind
+	RootID      string
+	Path        string
+	Line        int
+	Name        string
+	Kind        projectsource.SourceSymbolKind
+	RevisionKey string
 }
 
 // IndexedDeclarationLookup queries verified persisted declarations for the
@@ -69,6 +70,9 @@ type Request struct {
 	// persistent declaration inventory. When nil or incomplete, Run falls back
 	// to the live content-discovery + outline pipeline.
 	IndexedDeclarations IndexedDeclarationLookup
+	// VerifyIndexedRevision optionally verifies that a cached declaration's
+	// RevisionKey still matches the live file on disk before hydrating it.
+	VerifyIndexedRevision func(rootPath, relPath, revisionKey string) bool
 }
 
 // Match is one declaration whose name matches the query.
@@ -172,7 +176,11 @@ func Run(
 		outlineWall = wall
 	}
 	if req.IndexedDeclarations != nil && progress.phase == 0 && len(progress.pending) == 0 && !progress.discoveryDone {
-		if res, used := run.tryIndexedDeclarations(ctx, query, limit, req.IndexedDeclarations); used {
+		res, used, idxErr := run.tryIndexedDeclarations(ctx, query, limit, wall, outlineWall, req.IndexedDeclarations, req.VerifyIndexedRevision)
+		if idxErr != nil {
+			return Result{}, idxErr
+		}
+		if used {
 			return res, nil
 		}
 	}
@@ -351,19 +359,45 @@ func symbolSignature(content string, line int) string {
 }
 
 // tryIndexedDeclarations serves verified declarations from the persistent
-// inventory while preserving symbolsearch's exact UI ranking, MaxLimit, and
-// OutlineFileCap signature-read budget. Returns (res, true) only when the
-// inventory proves complete coverage for all requested roots.
+// inventory while preserving symbolsearch's exact UI ranking, MaxLimit, wall
+// allocations, cancellation propagation, and OutlineFileCap signature-read budget.
 func (r *symbolSearchRun) tryIndexedDeclarations(
 	ctx context.Context,
 	query string,
 	limit int,
+	wall time.Duration,
+	outlineWall time.Duration,
 	lookup IndexedDeclarationLookup,
-) (Result, bool) {
+	verifyRevision func(rootPath, relPath, revisionKey string) bool,
+) (Result, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, false, err
+	}
 	started := time.Now()
-	rows, complete, err := lookup(ctx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
-	if err != nil || !complete || ctx.Err() != nil {
-		return Result{}, false
+	lookupCtx, lookupCancel := context.WithTimeout(ctx, wall)
+	rows, complete, err := lookup(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
+	lookupErr := lookupCtx.Err()
+	lookupCancel()
+	if ctx.Err() != nil {
+		return Result{}, false, ctx.Err()
+	}
+	passMatch := projectsource.DeclarationMatchSubstring
+	if r.exact {
+		passMatch = projectsource.DeclarationMatchWholeWord
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(lookupErr, context.DeadlineExceeded) {
+		return Result{
+			Symbols:    []Match{},
+			Incomplete: true,
+			Passes: []Pass{{
+				Match:     passMatch,
+				Discovery: time.Since(started),
+				Partial:   true,
+			}},
+		}, true, nil
+	}
+	if err != nil || !complete {
+		return Result{}, false, nil //nolint:nilerr // fall back to live discovery on lookup failure
 	}
 
 	type dedupKey struct {
@@ -373,9 +407,18 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		name   string
 		kind   projectsource.SourceSymbolKind
 	}
+	type indexedMatch struct {
+		match       Match
+		revisionKey string
+	}
 	seen := make(map[dedupKey]struct{}, len(rows))
-	matches := make([]Match, 0, min(len(rows), limit+1))
-	for _, row := range rows {
+	candidates := make([]indexedMatch, 0, min(len(rows), limit+1))
+	for i, row := range rows {
+		if i&255 == 0 {
+			if err := ctx.Err(); err != nil {
+				return Result{}, false, err
+			}
+		}
 		if row.Kind == projectsource.SourceSymbolKindHeading || row.Name == "" || row.Line < 1 {
 			continue
 		}
@@ -391,35 +434,90 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		if r.admits != nil && !r.admits(row.RootID, row.Path, row.Name) {
 			continue
 		}
-		matches = append(matches, Match{
-			RootID:     row.RootID,
-			Path:       row.Path,
-			Line:       row.Line,
-			Name:       row.Name,
-			Kind:       row.Kind,
-			Highlights: highlights,
-			tier:       tier,
-			rootOrder:  r.rootOrder(row.RootID),
+		candidates = append(candidates, indexedMatch{
+			match: Match{
+				RootID:     row.RootID,
+				Path:       row.Path,
+				Line:       row.Line,
+				Name:       row.Name,
+				Kind:       row.Kind,
+				Highlights: highlights,
+				tier:       tier,
+				rootOrder:  r.rootOrder(row.RootID),
+			},
+			revisionKey: row.RevisionKey,
 		})
 	}
-
-	sort.SliceStable(matches, func(i, j int) bool { return symbolMatchLess(matches[i], matches[j]) })
-	limited := len(matches) > limit
-	if len(matches) > limit {
-		matches = matches[:limit]
+	if err := ctx.Err(); err != nil {
+		return Result{}, false, err
 	}
 
-	// Hydrate declaration signatures for the top-ranked matches, bounded by OutlineFileCap.
+	sort.SliceStable(candidates, func(i, j int) bool { return symbolMatchLess(candidates[i].match, candidates[j].match) })
+	limited := len(candidates) > limit
+	if len(candidates) > limit {
+		candidates = candidates[:limit]
+	}
+
+	matches := make([]Match, len(candidates))
+	revisions := make([]string, len(candidates))
+	for i := range candidates {
+		matches[i] = candidates[i].match
+		revisions[i] = candidates[i].revisionKey
+	}
+
+	incomplete, fresh, hydrateErr := r.hydrateIndexedMatches(ctx, matches, revisions, outlineWall, verifyRevision)
+	if hydrateErr != nil {
+		return Result{}, false, hydrateErr
+	}
+	if !fresh {
+		return Result{}, false, nil
+	}
+	return Result{
+		Symbols:    matches,
+		Limited:    limited,
+		Incomplete: incomplete,
+		Passes: []Pass{{
+			Match:     passMatch,
+			Hits:      len(rows),
+			Files:     0,
+			Discovery: time.Since(started),
+			Partial:   incomplete,
+		}},
+	}, true, nil
+}
+
+func (r *symbolSearchRun) hydrateIndexedMatches(
+	ctx context.Context,
+	matches []Match,
+	revisions []string,
+	outlineWall time.Duration,
+	verifyRevision func(rootPath, relPath, revisionKey string) bool,
+) (incomplete bool, fresh bool, err error) {
+	rootPaths := make(map[string]string, len(r.roots))
+	for _, root := range r.roots {
+		rootPaths[root.ID] = root.Path
+	}
+	deadline := time.Now().Add(outlineWall)
 	contentCache := make(map[projectsource.DeclarationFileKey]string, min(len(matches), OutlineFileCap))
 	filesRead := 0
+
 	for i := range matches {
-		if ctx.Err() != nil {
-			break
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return true, false, ctxErr
+		}
+		if outlineWall > 0 && time.Now().After(deadline) {
+			return true, true, nil
 		}
 		key := projectsource.DeclarationFileKey{RootID: matches[i].RootID, Path: matches[i].Path}
+		if verifyRevision != nil && revisions[i] != "" && revisions[i] != "draft" {
+			if !verifyRevision(rootPaths[key.RootID], key.Path, revisions[i]) {
+				return false, false, nil
+			}
+		}
 		content, ok := contentCache[key]
 		if !ok {
 			if filesRead >= OutlineFileCap {
+				incomplete = true
 				continue
 			}
 			read, readErr := projectsource.ReadProjectSource(r.p, projectsource.SourceReadRequest{
@@ -428,38 +526,47 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 			})
 			filesRead++
 			if readErr != nil {
-				// File vanished or became unreadable after indexed snapshot: fall back to live discovery.
-				return Result{}, false
+				return false, false, nil //nolint:nilerr // fall back to live outline when file read fails
 			}
 			content = read.Content
 			contentCache[key] = content
 		}
-		if content != "" {
-			sig := symbolSignature(content, matches[i].Line)
-			if !strings.Contains(sig, matches[i].Name) {
-				// Live file content diverged from cached declaration before watcher settled: fall back to live outline.
-				return Result{}, false
-			}
-			matches[i].Signature = sig
+		if content == "" {
+			return false, false, nil
+		}
+		sig := symbolSignature(content, matches[i].Line)
+		if !containsWholeIdentifier(sig, matches[i].Name) {
+			return false, false, nil
+		}
+		matches[i].Signature = sig
+	}
+	return incomplete, true, nil
+}
+
+func containsWholeIdentifier(line, name string) bool {
+	if line == "" || name == "" {
+		return false
+	}
+	offset := 0
+	for {
+		idx := strings.Index(line[offset:], name)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(name)
+		leftOK := start == 0 || !isIdentByte(line[start-1])
+		rightOK := end == len(line) || !isIdentByte(line[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = start + 1
+		if offset >= len(line) {
+			return false
 		}
 	}
+}
 
-	if matches == nil {
-		matches = []Match{}
-	}
-	passMatch := projectsource.DeclarationMatchSubstring
-	if r.exact {
-		passMatch = projectsource.DeclarationMatchWholeWord
-	}
-	return Result{
-		Symbols:    matches,
-		Limited:    limited,
-		Incomplete: false,
-		Passes: []Pass{{
-			Match:     passMatch,
-			Hits:      len(rows),
-			Files:     0,
-			Discovery: time.Since(started),
-		}},
-	}, true
+func isIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }

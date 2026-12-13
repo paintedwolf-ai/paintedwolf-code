@@ -3,6 +3,8 @@ package sourceapi
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -197,6 +199,21 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		OutlineWall:         outlineLeft,
 		Progress:            &entry.state,
 		IndexedDeclarations: indexedLookup,
+		VerifyIndexedRevision: func(rootPath, relPath, revisionKey string) bool {
+			if rootPath == "" || relPath == "" || revisionKey == "" {
+				return false
+			}
+			r, err := os.OpenRoot(rootPath)
+			if err != nil {
+				return false
+			}
+			defer func() { _ = r.Close() }()
+			info, err := r.Lstat(filepath.FromSlash(relPath))
+			if err != nil {
+				return false
+			}
+			return sourcecatalog.FileRevisionKey(info) == revisionKey
+		},
 	}, entry.discovery)
 	if err != nil {
 		return symbolProjectResult{err: err}
@@ -354,11 +371,12 @@ func indexedDeclarationsForProject(projectID string, excludeDirs []string, onCol
 			}
 			for _, row := range res.Rows {
 				out = append(out, symbolsearch.IndexedDeclaration{
-					RootID: root.ID,
-					Path:   row.Path,
-					Line:   row.Line,
-					Name:   row.Name,
-					Kind:   projectsource.SourceSymbolKind(row.Kind),
+					RootID:      root.ID,
+					Path:        row.Path,
+					Line:        row.Line,
+					Name:        row.Name,
+					Kind:        projectsource.SourceSymbolKind(row.Kind),
+					RevisionKey: row.RevisionKey,
 				})
 			}
 		}

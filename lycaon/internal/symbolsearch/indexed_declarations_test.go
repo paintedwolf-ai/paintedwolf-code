@@ -2,10 +2,14 @@ package symbolsearch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -186,5 +190,86 @@ func TestSymbolSearchIndexedRankingMatchesLiveAndFallsBackWhenCold(t *testing.T)
 		if indexedRes.Symbols[i].Signature != coldRes.Symbols[i].Signature {
 			t.Fatalf("signature mismatch at %d: %q vs %q", i, indexedRes.Symbols[i].Signature, coldRes.Symbols[i].Signature)
 		}
+	}
+}
+
+func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testing.T) {
+	p := symbolSearchFixture(t, map[string]string{
+		"a.go": "package main\n\nfunc Foo() {}\nfunc FooTwo() {}\nfunc FooThree() {}\n",
+	})
+	root := p.SourceRoots()[0]
+	liveLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+		return []IndexedDeclaration{
+			{RootID: root.ID, Path: "a.go", Line: 3, Name: "Foo", Kind: projectsource.SourceSymbolKindFunction},
+			{RootID: root.ID, Path: "a.go", Line: 4, Name: "FooTwo", Kind: projectsource.SourceSymbolKindFunction},
+			{RootID: root.ID, Path: "a.go", Line: 5, Name: "FooThree", Kind: projectsource.SourceSymbolKindFunction},
+		}, true, nil
+	}
+
+	// 1. Truncation: Limit=1 must return Limited=true and 1 symbol.
+	truncRes, err := Run(context.Background(), p, Request{
+		Query:               "Foo",
+		Limit:               1,
+		IndexedDeclarations: liveLookup,
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "truncation run", err)
+	if !truncRes.Limited || len(truncRes.Symbols) != 1 || truncRes.Incomplete {
+		t.Fatalf("truncation = limited=%v len=%d incomplete=%v, want limited=true len=1 incomplete=false",
+			truncRes.Limited, len(truncRes.Symbols), truncRes.Incomplete)
+	}
+
+	// 2. Cancellation after lookup during hydration must propagate context.Canceled (never Incomplete=false).
+	ctxCancel, cancel := context.WithCancel(context.Background())
+	_, cancelErr := Run(ctxCancel, p, Request{
+		Query: "Foo",
+		IndexedDeclarations: func(lCtx context.Context, roots []projectsource.DeclarationSearchRoot, q string, exact, cs bool) ([]IndexedDeclaration, bool, error) {
+			rows, ok, lErr := liveLookup(lCtx, roots, q, exact, cs)
+			cancel()
+			return rows, ok, lErr
+		},
+	}, testDeclarationSearch)
+	if !errors.Is(cancelErr, context.Canceled) {
+		t.Fatalf("post-lookup cancel err = %v, want context.Canceled", cancelErr)
+	}
+
+	// 3. Actual wall exhaustion during lookup must return Incomplete=true.
+	wallRes, err := Run(context.Background(), p, Request{
+		Query: "Foo",
+		Wall:  10 * time.Millisecond,
+		IndexedDeclarations: func(lCtx context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+			<-lCtx.Done()
+			return nil, false, lCtx.Err()
+		},
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "wall exhaustion run", err)
+	if !wallRes.Incomplete || len(wallRes.Symbols) != 0 {
+		t.Fatalf("wall exhaustion = incomplete=%v len=%d, want incomplete=true len=0", wallRes.Incomplete, len(wallRes.Symbols))
+	}
+
+	// 4. Same-line rename Foo -> FooBar before watcher delivery: whole-identifier
+	// check must reject cached "Foo" and fall back to live outline ("FooBar").
+	testutil.FailErr(t, "rename Foo->FooBar", os.WriteFile(filepath.Join(root.Path, "a.go"), []byte("package main\n\nfunc FooBar() {}\n"), 0o600))
+	renameRes, err := Run(context.Background(), p, Request{
+		Query:               "Foo",
+		Exact:               true,
+		IndexedDeclarations: liveLookup,
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "same-line rename fallback", err)
+	for _, s := range renameRes.Symbols {
+		if s.Name == "Foo" {
+			t.Fatalf("stale Foo served after same-line rename to FooBar: %+v", renameRes.Symbols)
+		}
+	}
+
+	// 5. Zero-byte live overwrite before watcher delivery: must NOT bypass
+	// validation via content != "" and must fall back cleanly (0 symbols).
+	testutil.FailErr(t, "zero-byte overwrite", os.WriteFile(filepath.Join(root.Path, "a.go"), []byte{}, 0o600))
+	zeroRes, err := Run(context.Background(), p, Request{
+		Query:               "Foo",
+		IndexedDeclarations: liveLookup,
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "zero-byte overwrite fallback", err)
+	if len(zeroRes.Symbols) != 0 {
+		t.Fatalf("stale symbols served after zero-byte overwrite: %+v", zeroRes.Symbols)
 	}
 }
