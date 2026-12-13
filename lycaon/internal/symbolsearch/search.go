@@ -176,6 +176,7 @@ func Run(
 		outlineWall = wall
 	}
 	if req.IndexedDeclarations != nil && progress.phase == 0 && len(progress.pending) == 0 && !progress.discoveryDone {
+		idxStart := time.Now()
 		res, used, idxErr := run.tryIndexedDeclarations(ctx, query, limit, wall, outlineWall, req.IndexedDeclarations, req.VerifyIndexedRevision)
 		if idxErr != nil {
 			return Result{}, idxErr
@@ -183,6 +184,11 @@ func Run(
 		if used {
 			return res, nil
 		}
+		// Account for elapsed time on fallback so the live pass never restarts
+		// a full wall budget after an expensive indexed miss.
+		elapsed := time.Since(idxStart)
+		wall = max(time.Nanosecond, wall-elapsed)
+		outlineWall = max(time.Nanosecond, outlineWall-elapsed)
 	}
 	fullPage, err := run.advance(ctx, query, limit, wall, abbreviationWall, outlineWall, progress, req.Progress != nil)
 	if err != nil {
@@ -374,7 +380,8 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		return Result{}, false, err
 	}
 	started := time.Now()
-	lookupCtx, lookupCancel := context.WithTimeout(ctx, wall)
+	discoveryDeadline := started.Add(wall)
+	lookupCtx, lookupCancel := context.WithDeadline(ctx, discoveryDeadline)
 	rows, complete, err := lookup(lookupCtx, r.discoveryRoots(), query, r.exact, r.caseSensitive)
 	lookupErr := lookupCtx.Err()
 	lookupCancel()
@@ -417,6 +424,18 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		if i&255 == 0 {
 			if err := ctx.Err(); err != nil {
 				return Result{}, false, err
+			}
+			if wall > 0 && time.Now().After(discoveryDeadline) {
+				return Result{
+					Symbols:    []Match{},
+					Incomplete: true,
+					Passes: []Pass{{
+						Match:     passMatch,
+						Hits:      len(rows),
+						Discovery: time.Since(started),
+						Partial:   true,
+					}},
+				}, true, nil
 			}
 		}
 		if row.Kind == projectsource.SourceSymbolKindHeading || row.Name == "" || row.Line < 1 {
@@ -465,16 +484,18 @@ func (r *symbolSearchRun) tryIndexedDeclarations(
 		revisions[i] = candidates[i].revisionKey
 	}
 
-	incomplete, fresh, hydrateErr := r.hydrateIndexedMatches(ctx, matches, revisions, outlineWall, verifyRevision)
+	verified, incomplete, fresh, hydrateErr := r.hydrateIndexedMatches(ctx, matches, revisions, outlineWall, verifyRevision)
 	if hydrateErr != nil {
 		return Result{}, false, hydrateErr
 	}
 	if !fresh {
 		return Result{}, false, nil
 	}
+	// Retain only verified hits; never publish an unverified suffix after wall/cap stop.
+	matches = matches[:verified]
 	return Result{
 		Symbols:    matches,
-		Limited:    limited,
+		Limited:    limited && !incomplete,
 		Incomplete: incomplete,
 		Passes: []Pass{{
 			Match:     passMatch,
@@ -492,7 +513,7 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 	revisions []string,
 	outlineWall time.Duration,
 	verifyRevision func(rootPath, relPath, revisionKey string) bool,
-) (incomplete bool, fresh bool, err error) {
+) (verified int, incomplete bool, fresh bool, err error) {
 	rootPaths := make(map[string]string, len(r.roots))
 	for _, root := range r.roots {
 		rootPaths[root.ID] = root.Path
@@ -503,44 +524,48 @@ func (r *symbolSearchRun) hydrateIndexedMatches(
 
 	for i := range matches {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return true, false, ctxErr
+			return verified, true, false, ctxErr
 		}
 		if outlineWall > 0 && time.Now().After(deadline) {
-			return true, true, nil
+			return verified, true, true, nil
 		}
 		key := projectsource.DeclarationFileKey{RootID: matches[i].RootID, Path: matches[i].Path}
 		if verifyRevision != nil && revisions[i] != "" && revisions[i] != "draft" {
 			if !verifyRevision(rootPaths[key.RootID], key.Path, revisions[i]) {
-				return false, false, nil
+				return 0, false, false, nil
 			}
 		}
 		content, ok := contentCache[key]
 		if !ok {
 			if filesRead >= OutlineFileCap {
-				incomplete = true
+				verified = i + 1
 				continue
 			}
 			read, readErr := projectsource.ReadProjectSource(r.p, projectsource.SourceReadRequest{
 				RootID: key.RootID,
 				Path:   key.Path,
 			})
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return verified, true, false, ctxErr
+			}
 			filesRead++
 			if readErr != nil {
-				return false, false, nil //nolint:nilerr // fall back to live outline when file read fails
+				return 0, false, false, nil //nolint:nilerr // fall back to live outline when file read fails
 			}
 			content = read.Content
 			contentCache[key] = content
 		}
 		if content == "" {
-			return false, false, nil
+			return 0, false, false, nil
 		}
 		sig := symbolSignature(content, matches[i].Line)
 		if !containsWholeIdentifier(sig, matches[i].Name) {
-			return false, false, nil
+			return 0, false, false, nil
 		}
 		matches[i].Signature = sig
+		verified = i + 1
 	}
-	return incomplete, true, nil
+	return verified, incomplete, true, nil
 }
 
 func containsWholeIdentifier(line, name string) bool {

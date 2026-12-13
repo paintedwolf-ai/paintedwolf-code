@@ -272,4 +272,51 @@ func TestSymbolSearchIndexedCancellationWallTruncationAndStaleFallback(t *testin
 	if len(zeroRes.Symbols) != 0 {
 		t.Fatalf("stale symbols served after zero-byte overwrite: %+v", zeroRes.Symbols)
 	}
+
+	// 6. Outline wall exhaustion BEFORE a stale second hit must NOT publish the
+	// unverified stale second hit — only verified hits are retained with Incomplete=true.
+	p2 := symbolSearchFixture(t, map[string]string{
+		"a.go": "package main\n\nfunc WallHitOne() {}\n",
+		"b.go": "package main\n\nfunc RenamedOnDisk() {}\n",
+	})
+	root2 := p2.SourceRoots()[0]
+	var verifyCalls int
+	wallTwoLookup := func(_ context.Context, _ []projectsource.DeclarationSearchRoot, _ string, _, _ bool) ([]IndexedDeclaration, bool, error) {
+		return []IndexedDeclaration{
+			{RootID: root2.ID, Path: "a.go", Line: 3, Name: "WallHitOne", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-a"},
+			{RootID: root2.ID, Path: "b.go", Line: 3, Name: "WallHitStaleTwo", Kind: projectsource.SourceSymbolKindFunction, RevisionKey: "rev-b-stale"},
+		}, true, nil
+	}
+	exhaustRes, err := Run(context.Background(), p2, Request{
+		Query:               "WallHit",
+		OutlineWall:         25 * time.Millisecond,
+		IndexedDeclarations: wallTwoLookup,
+		VerifyIndexedRevision: func(_, rel, _ string) bool {
+			verifyCalls++
+			if rel == "a.go" {
+				time.Sleep(40 * time.Millisecond) // exhaust OutlineWall before second hit
+				return true
+			}
+			return false
+		},
+	}, testDeclarationSearch)
+	testutil.FailErr(t, "outline wall exhaustion before stale second hit", err)
+	if !exhaustRes.Incomplete || len(exhaustRes.Symbols) != 1 || exhaustRes.Symbols[0].Name != "WallHitOne" {
+		t.Fatalf("outline wall exhaustion = incomplete=%v syms=%+v, want incomplete=true with only WallHitOne",
+			exhaustRes.Incomplete, exhaustRes.Symbols)
+	}
+
+	// 7. Cancellation during the last file read must propagate context.Canceled.
+	ctxLast, cancelLast := context.WithCancel(context.Background())
+	_, lastCancelErr := Run(ctxLast, p2, Request{
+		Query:               "WallHitOne",
+		IndexedDeclarations: wallTwoLookup,
+		VerifyIndexedRevision: func(_, _, _ string) bool {
+			cancelLast()
+			return true
+		},
+	}, testDeclarationSearch)
+	if !errors.Is(lastCancelErr, context.Canceled) {
+		t.Fatalf("cancel during last read err = %v, want context.Canceled", lastCancelErr)
+	}
 }
