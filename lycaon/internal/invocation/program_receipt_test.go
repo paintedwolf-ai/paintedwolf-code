@@ -238,8 +238,8 @@ func TestStoredPendingAuthorizationCheckpointBindsToAdmittingCatalogVersion(t *t
 		}
 		page, err := f.recorder.ReadProgramPage(t.Context(), f.session, f.program, "", 20)
 		testutil.FailErr(t, "read interrupted v1 program", err)
-		if page.Program.LanguageVersion != 1 || page.Program.State != "interrupted" || len(page.Executions) != 1 || page.Executions[0].OwnerInvoked || page.Executions[0].EffectCertainty != "none" {
-			t.Fatalf("interrupted v1 checkpoint must preserve v1 identity with zero effects: program=%+v execs=%+v", page.Program, page.Executions)
+		if page.Program.LanguageVersion != 1 || page.Program.State != "interrupted" || len(page.Executions) != 1 || page.Executions[0].OwnerStarted || page.Executions[0].OwnerInvoked || page.Executions[0].StatusCode != nil {
+			t.Fatalf("interrupted v1 checkpoint must preserve v1 identity with zero owner execution: program=%+v execs=%+v", page.Program, page.Executions)
 		}
 	})
 }
