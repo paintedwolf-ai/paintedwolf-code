@@ -26,38 +26,10 @@ var ErrResponseHeaderTimeout = errors.New("provider response header timeout")
 
 type responseHeaderTimeoutKey struct{}
 
-// RoundTripWaitHooks observe the transport-level request-write and final
-// response-header boundaries for one HTTP attempt.
-type RoundTripWaitHooks struct {
-	OnWroteRequest func()
-	OnFinalHeaders func()
-}
-
-type roundTripWaitHooksKey struct{}
-
-// WithRoundTripWaitHooks attaches transport-level wait hooks to ctx.
-func WithRoundTripWaitHooks(ctx context.Context, onWroteRequest, onFinalHeaders func()) context.Context {
-	if onWroteRequest == nil && onFinalHeaders == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, roundTripWaitHooksKey{}, RoundTripWaitHooks{
-		OnWroteRequest: onWroteRequest,
-		OnFinalHeaders: onFinalHeaders,
-	})
-}
-
-func roundTripWaitHooksFromContext(ctx context.Context) (RoundTripWaitHooks, bool) {
-	if ctx == nil {
-		return RoundTripWaitHooks{}, false
-	}
-	h, ok := ctx.Value(roundTripWaitHooksKey{}).(RoundTripWaitHooks)
-	return h, ok && (h.OnWroteRequest != nil || h.OnFinalHeaders != nil)
-}
-
 type roundTripPhaseGate struct {
 	mu    sync.Mutex
 	done  bool
-	hooks RoundTripWaitHooks
+	hooks httpclient.RoundTripWaitHooks
 }
 
 func (g *roundTripPhaseGate) notifyWrote() {
@@ -211,7 +183,7 @@ func (t *Transport) startTimer(d time.Duration, fn func()) func() bool {
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var gate *roundTripPhaseGate
-	if hooks, ok := roundTripWaitHooksFromContext(req.Context()); ok {
+	if hooks, ok := httpclient.RoundTripWaitHooksFromContext(req.Context()); ok {
 		gate = &roundTripPhaseGate{hooks: hooks}
 	}
 

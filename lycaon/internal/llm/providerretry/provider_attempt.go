@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
-	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 )
 
 const providerErrorBodyLimit = 1 << 20
@@ -53,7 +52,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
 		var wroteThisAttempt atomic.Bool
-		obsCtx = providerhttp.WithRoundTripWaitHooks(
+		obsCtx = httpclient.WithRoundTripWaitHooks(
 			obsCtx,
 			func() {
 				wroteThisAttempt.Store(true)

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 )
@@ -458,7 +459,7 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 		wroteCh := make(chan struct{}, 1)
 		clearedCh := make(chan struct{}, 1)
 		ctx := WithResponseHeaderTimeout(t.Context(), 5*time.Minute)
-		ctx = WithRoundTripWaitHooks(
+		ctx = httpclient.WithRoundTripWaitHooks(
 			ctx,
 			func() {
 				wroteCount.Add(1)
@@ -532,7 +533,7 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 		defer Retire(client)
 
 		var wroteCount, clearedCount atomic.Int32
-		ctx := WithRoundTripWaitHooks(
+		ctx := httpclient.WithRoundTripWaitHooks(
 			t.Context(),
 			func() { wroteCount.Add(1) },
 			func() { clearedCount.Add(1) },
@@ -554,7 +555,7 @@ func TestRoundTripWaitHooksFinalHeadersBoundary(t *testing.T) {
 	t.Run("late WroteRequest after final headers cannot restore awaiting_response", func(t *testing.T) {
 		var wroteCount, clearedCount atomic.Int32
 		gate := &roundTripPhaseGate{
-			hooks: RoundTripWaitHooks{
+			hooks: httpclient.RoundTripWaitHooks{
 				OnWroteRequest: func() { wroteCount.Add(1) },
 				OnFinalHeaders: func() { clearedCount.Add(1) },
 			},

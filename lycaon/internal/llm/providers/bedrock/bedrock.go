@@ -175,7 +175,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
 		var wroteThisAttempt atomic.Bool
-		obsCtx = providerhttp.WithRoundTripWaitHooks(
+		obsCtx = httpclient.WithRoundTripWaitHooks(
 			obsCtx,
 			func() {
 				wroteThisAttempt.Store(true)
