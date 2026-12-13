@@ -157,11 +157,57 @@ func TestRecallSchemaKeepsBothRecoveryModes(t *testing.T) {
 		{"index", map[string]any{"history": map[string]any{"through_ord": 3, "search": "observations.txt"}}, true},
 		{"empty", map[string]any{"history": map[string]any{}}, false},
 		{"mixed", map[string]any{"query": "tool:read", "history": map[string]any{"message_id": "original"}}, false},
+		{"record help", map[string]any{"record": map[string]any{"view": "help"}}, true},
+		{"record scoped help", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "source.history"}}}, true},
+		{"record missing view", map[string]any{"record": map[string]any{}}, false},
+		{"record unknown key", map[string]any{"record": map[string]any{"view": "help", "extra": true}}, false},
+		{"record mixed query", map[string]any{"query": "handle:read#1", "record": map[string]any{"view": "help"}}, false},
+		{"query with window", map[string]any{"query": "handle:read#1", "window": map[string]any{"start_line": 1, "end_line": 20, "terms": []any{"needle"}, "context": 2}}, true},
+		{"window without query", map[string]any{"window": map[string]any{"start_line": 1}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tools.ValidateToolArgs(meta.ArgsSchema, tc.args); (err == nil) != tc.valid {
 				t.Fatalf("schema validity=%v, want %v: %v", err == nil, tc.valid, err)
 			}
 		})
+	}
+}
+
+func TestRecallToolRecordHelpAndWindowRejects(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.OpenPath(t, filepath.Join(dir, "store.db"))
+	sessionID := "coord-recall-record-1"
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, testdbseed.DefaultProjectID, dir)
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall tool", RegisterRecallTool(reg, recall.NewService(sqlDB, dir)))
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	}
+
+	out, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "help"},
+	}, tctx)
+	testutil.FailErr(t, "run recall record help", err)
+	if !strings.Contains(out, `"source.history"`) || !strings.Contains(out, `"held.call"`) {
+		t.Fatalf("unexpected help output: %s", out)
+	}
+
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"record": map[string]any{"view": "help"},
+		"widen":  "project",
+	}, tctx)
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != recallRecordInvalid {
+		t.Fatalf("expected %s for mixed record+widen, got %v", recallRecordInvalid, err)
+	}
+
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{
+		"query":  "handle:read#1",
+		"window": map[string]any{"start_line": 1, "start_rune": 5},
+	}, tctx)
+	if !errors.As(err, &rej) || rej.Code != recallWindowInvalid {
+		t.Fatalf("expected %s for nonzero start_rune without body_digest, got %v", recallWindowInvalid, err)
 	}
 }

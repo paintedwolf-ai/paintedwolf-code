@@ -85,10 +85,62 @@ func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[stri
 		}
 		return nil, false, false, ToolArgsOutcomeNull
 	}
+	if done && jsonHasDuplicateKeys([]byte(trimmed)) {
+		return nil, false, true, ToolArgsOutcomeMalformed
+	}
 	if len(args) == 0 {
 		return args, false, false, ToolArgsOutcomeEmptyObject
 	}
 	return args, false, false, ToolArgsOutcomeObject
+}
+
+func jsonHasDuplicateKeys(raw []byte) bool {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	return scanDuplicateKeys(dec)
+}
+
+func scanDuplicateKeys(dec *json.Decoder) bool {
+	tok, err := dec.Token()
+	if err != nil {
+		return true
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok {
+		return false
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for dec.More() {
+			keyTok, err := dec.Token()
+			if err != nil {
+				return true
+			}
+			key, ok := keyTok.(string)
+			if !ok {
+				return true
+			}
+			if _, dup := seen[key]; dup {
+				return true
+			}
+			seen[key] = struct{}{}
+			if scanDuplicateKeys(dec) {
+				return true
+			}
+		}
+		_, err := dec.Token()
+		return err != nil
+	case '[':
+		for dec.More() {
+			if scanDuplicateKeys(dec) {
+				return true
+			}
+		}
+		_, err := dec.Token()
+		return err != nil
+	default:
+		return false
+	}
 }
 
 // RawArgumentsDigest returns a bounded SHA-256 hex digest of raw argument text.

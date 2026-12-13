@@ -1,0 +1,277 @@
+package recall_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestRecordSelectorNegativeMatrix(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	dispatched := 0
+	for _, view := range []string{"held.call", "source.history", "worker.history", "shared.findings", "workflow.review"} {
+		testutil.FailErr(t, "bind "+view, reg.BindHandler(view, func(ctx context.Context, caller recall.Caller, params map[string]any) (*recall.RecordResult, error) {
+			dispatched++
+			return &recall.RecordResult{View: view, Status: "ok", Data: params}, nil
+		}))
+	}
+
+	rawInvalidCases := []struct {
+		name string
+		raw  string
+	}{
+		{"duplicate top-level key", `{"record":{"view":"help"},"record":{"view":"source.history"}}`},
+		{"duplicate record key", `{"record":{"view":"help","view":"source.history"}}`},
+		{"duplicate params key", `{"record":{"view":"source.history","params":{"mode":"lines","mode":"diff"}}}`},
+		{"duplicate nested key", `{"record":{"view":"source.history","params":{"mode":"lines","extra":{"a":1,"a":2}}}}`},
+		{"trailing token", `{"record":{"view":"help"}} {}`},
+		{"non-object root", `["record"]`},
+		{"payload over 16KiB", `{"record":{"view":"source.history","params":{"mode":"lines","path":"` + strings.Repeat("a", recall.MaxRecordPayloadBytes) + `"}}}`},
+	}
+
+	for _, tc := range rawInvalidCases {
+		t.Run("raw/"+tc.name, func(t *testing.T) {
+			args, err := recall.DecodeRawRecallJSON([]byte(tc.raw))
+			if err == nil {
+				req, parseErr := recall.ParseAndValidateRecordArgs(args)
+				if parseErr == nil {
+					_, dispatchErr := reg.Dispatch(t.Context(), coordinator(), nil, *req)
+					if dispatchErr == nil {
+						t.Fatalf("expected raw invalid case %q to fail", tc.name)
+					}
+				}
+			}
+			if dispatched != 0 {
+				t.Fatalf("handler was dispatched for invalid case %q", tc.name)
+			}
+		})
+	}
+
+	// Build a 9-level nested structure inside record (exceeds MaxRecordNestingDepth = 8).
+	deep9 := map[string]any{"leaf": "x"}
+	for range 7 {
+		deep9 = map[string]any{"nest": deep9}
+	}
+	// record (1) -> params (2) -> nest (3..9) -> depth 9 > 8.
+
+	argInvalidCases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"mixed record and query", map[string]any{"record": map[string]any{"view": "help"}, "query": "handle:read#1"}},
+		{"mixed record and history", map[string]any{"record": map[string]any{"view": "help"}, "history": map[string]any{"through_ord": 1}}},
+		{"mixed record and widen", map[string]any{"record": map[string]any{"view": "help"}, "widen": "project"}},
+		{"mixed record and limit", map[string]any{"record": map[string]any{"view": "help"}, "limit": 5}},
+		{"mixed record and window", map[string]any{"record": map[string]any{"view": "help"}, "window": map[string]any{"start_line": 1}}},
+		{"mixed history and window", map[string]any{"history": map[string]any{"through_ord": 1}, "window": map[string]any{"start_line": 1}}},
+		{"window without query", map[string]any{"window": map[string]any{"start_line": 1}}},
+		{"unknown top-level key", map[string]any{"record": map[string]any{"view": "help"}, "bogus": true}},
+		{"record not object", map[string]any{"record": "source.history"}},
+		{"record null", map[string]any{"record": nil}},
+		{"record unknown field", map[string]any{"record": map[string]any{"view": "help", "extra": 1}}},
+		{"missing view", map[string]any{"record": map[string]any{}}},
+		{"empty view", map[string]any{"record": map[string]any{"view": "   "}}},
+		{"non-string view", map[string]any{"record": map[string]any{"view": 42}}},
+		{"params array", map[string]any{"record": map[string]any{"view": "help", "params": []any{"source.history"}}}},
+		{"params null", map[string]any{"record": map[string]any{"view": "help", "params": nil}}},
+		{"params scalar", map[string]any{"record": map[string]any{"view": "help", "params": "overview"}}},
+		{"nesting over 8 levels", map[string]any{"record": map[string]any{"view": "source.history", "params": deep9}}},
+		{"unknown view", map[string]any{"record": map[string]any{"view": "does.not.exist"}}},
+		{"help unknown param", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "source.history", "extra": true}}}},
+		{"help unknown target view", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "nope"}}}},
+		{"held.call missing handle", map[string]any{"record": map[string]any{"view": "held.call", "params": map[string]any{}}}},
+		{"held.call unknown field", map[string]any{"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h1", "bogus": 1}}}},
+		{"held.call wait_ms wrong type", map[string]any{"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h1", "wait_ms": "100"}}}},
+		{"held.call wait_ms out of range", map[string]any{"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h1", "wait_ms": 99999}}}},
+		{"source.history bad mode", map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "blame"}}}},
+		{"source.history version missing version_id", map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "version", "path": "a.go"}}}},
+		{"source.history base_version_id without version_id", map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "diff", "path": "a.go", "base_version_id": "v1"}}}},
+		{"source.history lines missing path", map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "lines"}}}},
+		{"source.history reversed lines", map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "lines", "path": "a.go", "start_line": 20, "end_line": 10}}}},
+		{"worker.history missing worker", map[string]any{"record": map[string]any{"view": "worker.history", "params": map[string]any{"limit": 10}}}},
+		{"worker.history limit over 63", map[string]any{"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "w1", "limit": 64}}}},
+		{"shared.findings neither field", map[string]any{"record": map[string]any{"view": "shared.findings", "params": map[string]any{}}}},
+		{"shared.findings both fields", map[string]any{"record": map[string]any{"view": "shared.findings", "params": map[string]any{"finding_id": 1, "findings_after": 0}}}},
+		{"workflow.review bad subview", map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "all"}}}},
+		{"workflow.review subject missing assignment_id", map[string]any{"record": map[string]any{"view": "workflow.review", "params": map[string]any{"view": "subject"}}}},
+	}
+
+	for _, tc := range argInvalidCases {
+		t.Run("args/"+tc.name, func(t *testing.T) {
+			req, err := recall.ParseAndValidateRecordArgs(tc.args)
+			if err == nil && req != nil {
+				_, err = reg.Dispatch(t.Context(), coordinator(), nil, *req)
+			}
+			if err == nil {
+				t.Fatalf("expected invalid case %q to fail", tc.name)
+			}
+			if dispatched != 0 {
+				t.Fatalf("handler was dispatched for invalid case %q", tc.name)
+			}
+		})
+	}
+}
+
+func TestRecordHelpAuthorizationAndSideEffectFree(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	sideEffects := 0
+	for _, view := range []string{"held.call", "source.history", "worker.history", "shared.findings", "workflow.review"} {
+		testutil.FailErr(t, "bind "+view, reg.BindHandler(view, func(ctx context.Context, caller recall.Caller, params map[string]any) (*recall.RecordResult, error) {
+			sideEffects++
+			return &recall.RecordResult{View: view, Status: "ok"}, nil
+		}))
+	}
+
+	auth := func(ctx context.Context, caller recall.Caller, view string) bool {
+		return view == "source.history" || view == "shared.findings"
+	}
+
+	// List authorized views via help.
+	res, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{View: recall.RecordViewHelp})
+	testutil.FailErr(t, "help list", err)
+	if sideEffects != 0 {
+		t.Fatalf("help list caused %d side effects", sideEffects)
+	}
+	encoded, err := json.Marshal(res.Data)
+	testutil.FailErr(t, "marshal help list", err)
+	if !strings.Contains(string(encoded), "source.history") || !strings.Contains(string(encoded), "shared.findings") {
+		t.Fatalf("authorized views missing from help list: %s", encoded)
+	}
+	if strings.Contains(string(encoded), "held.call") || strings.Contains(string(encoded), "worker.history") || strings.Contains(string(encoded), "workflow.review") {
+		t.Fatalf("unauthorized views leaked in help list: %s", encoded)
+	}
+
+	// Scoped help for authorized view returns schema, modes, and canonical call.
+	detailRes, err := reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+		View:   recall.RecordViewHelp,
+		Params: map[string]any{"view": "source.history"},
+	})
+	testutil.FailErr(t, "help detail", err)
+	if sideEffects != 0 {
+		t.Fatalf("scoped help caused %d side effects", sideEffects)
+	}
+	detail, ok := detailRes.Data.(recall.HelpViewDetail)
+	if !ok || detail.View != "source.history" || len(detail.Modes) != 6 || detail.CanonicalCall == nil {
+		t.Fatalf("unexpected help detail: %+v", detailRes.Data)
+	}
+	testutil.FailErr(t, "canonical call validates", reg.ValidateRequest(detail.CanonicalCall.Record))
+
+	// Scoped help for unauthorized view denies without leaking schema.
+	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+		View:   recall.RecordViewHelp,
+		Params: map[string]any{"view": "held.call"},
+	})
+	var denied *recall.ErrRecordDenied
+	if !errors.As(err, &denied) || denied.View != "held.call" {
+		t.Fatalf("expected ErrRecordDenied for unauthorized help view, got %v", err)
+	}
+
+	// Direct call to unauthorized view denies before handler.
+	_, err = reg.Dispatch(t.Context(), coordinator(), auth, recall.RecordRequest{
+		View:   "held.call",
+		Params: map[string]any{"handle": "h1"},
+	})
+	if !errors.As(err, &denied) || denied.View != "held.call" {
+		t.Fatalf("expected ErrRecordDenied for direct call, got %v", err)
+	}
+	if sideEffects != 0 {
+		t.Fatalf("denied call invoked handler")
+	}
+}
+
+func TestRecordRegistryExtensibilityAndCanonicalNextRequest(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+
+	// Register extensible CT06 + CT10-shaped views through the same declarative contract.
+	testutil.FailErr(t, "register job.output", reg.Register(recall.ViewSpec{
+		Name:        "job.output",
+		Description: "Read retained job output by cursor.",
+		ParamsSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"job_id": map[string]any{"type": "string", "minLength": 1},
+				"cursor": map[string]any{"type": "integer", "minimum": 0},
+				"stream": map[string]any{"type": "string", "enum": []any{"stdout", "stderr", "combined"}},
+			},
+			"required":             []any{"job_id"},
+			"additionalProperties": false,
+		},
+		CanonicalExample: map[string]any{"job_id": "job-1", "cursor": 0},
+	}))
+
+	testutil.FailErr(t, "register scan.findings", reg.Register(recall.ViewSpec{
+		Name:        "scan.findings",
+		Description: "Filter and page scan findings with nested filters, arrays, numbers, and booleans.",
+		ParamsSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"run_id":     map[string]any{"type": "string", "minLength": 1},
+				"severities": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"open_only":  map[string]any{"type": "boolean"},
+				"limit":      map[string]any{"type": "integer", "minimum": 1, "maximum": 100},
+				"filter": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"paths":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+						"verified": map[string]any{"type": "boolean"},
+						"min_rank": map[string]any{"type": "number"},
+					},
+					"additionalProperties": false,
+				},
+			},
+			"required":             []any{"run_id"},
+			"additionalProperties": false,
+		},
+		CanonicalExample: map[string]any{"run_id": "scan-1", "open_only": true},
+	}))
+
+	// Valid compound scan filter passes and produces a valid canonical next_request.
+	next, err := reg.CanonicalNextRequest("scan.findings", map[string]any{
+		"run_id":     "scan-1",
+		"severities": []any{"high", "critical"},
+		"open_only":  true,
+		"limit":      25,
+		"filter": map[string]any{
+			"paths":    []any{"internal/auth/**"},
+			"verified": false,
+			"min_rank": 7.5,
+		},
+	})
+	testutil.FailErr(t, "canonical next request", err)
+	if next.Record.View != "scan.findings" {
+		t.Fatalf("unexpected next request: %+v", next)
+	}
+
+	// Exact depth 8 is accepted: record(1) -> params(2) -> filter(3) -> paths(4) <= 8.
+	raw, err := json.Marshal(next)
+	testutil.FailErr(t, "marshal canonical next request", err)
+	decoded, err := recall.DecodeRawRecallJSON(raw)
+	testutil.FailErr(t, "decode canonical next request", err)
+	parsed, err := recall.ParseAndValidateRecordArgs(decoded)
+	testutil.FailErr(t, "parse canonical next request", err)
+	testutil.FailErr(t, "validate canonical next request", reg.ValidateRequest(*parsed))
+
+	// Wrong type (string "true" instead of JSON boolean) is rejected by closed host validator.
+	if err := reg.ValidateRequest(recall.RecordRequest{
+		View:   "scan.findings",
+		Params: map[string]any{"run_id": "scan-1", "open_only": "true"},
+	}); err == nil {
+		t.Fatal("expected string boolean to be rejected by closed host validator")
+	}
+
+	// Unknown nested filter field is rejected.
+	if err := reg.ValidateRequest(recall.RecordRequest{
+		View: "scan.findings",
+		Params: map[string]any{
+			"run_id": "scan-1",
+			"filter": map[string]any{"unknown_nested": 1},
+		},
+	}); err == nil {
+		t.Fatal("expected unknown nested filter field to be rejected")
+	}
+}

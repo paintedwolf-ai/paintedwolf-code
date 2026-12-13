@@ -1,0 +1,499 @@
+package recall
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// RecordViewHelp is the built-in side-effect-free discovery view.
+const RecordViewHelp = "help"
+
+// RecordRequest selects one typed record view and its parameters.
+type RecordRequest struct {
+	View   string         `json:"view"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+// RecordContinuation is a canonical recall call for a record view.
+type RecordContinuation struct {
+	Record RecordRequest `json:"record"`
+}
+
+// RecordResult carries a dispatched record view response or help payload.
+type RecordResult struct {
+	View        string              `json:"view"`
+	Status      string              `json:"status,omitempty"`
+	Data        any                 `json:"data,omitempty"`
+	NextRequest *RecordContinuation `json:"next_request,omitempty"`
+}
+
+// RecordAuthorizer decides whether caller may discover or invoke a record view.
+type RecordAuthorizer func(ctx context.Context, caller Caller, view string) bool
+
+// ViewHandler executes a validated and authorized record view request.
+type ViewHandler func(ctx context.Context, caller Caller, params map[string]any) (*RecordResult, error)
+
+// ViewSpec declaratively defines one recall record view: its closed parameter
+// schema, optional semantic validation, help metadata, and execution handler.
+type ViewSpec struct {
+	Name             string
+	Description      string
+	Modes            []string
+	ParamsSchema     map[string]any
+	CanonicalExample map[string]any
+	Validate         func(params map[string]any) error
+	Handler          ViewHandler
+}
+
+// HelpViewSummary summarizes one authorized view in {"record":{"view":"help"}}.
+type HelpViewSummary struct {
+	View        string   `json:"view"`
+	Description string   `json:"description"`
+	Modes       []string `json:"modes,omitempty"`
+}
+
+// HelpViewDetail describes one authorized view in {"record":{"view":"help","params":{"view":"..."}}}.
+type HelpViewDetail struct {
+	View          string              `json:"view"`
+	Description   string              `json:"description"`
+	Modes         []string            `json:"modes,omitempty"`
+	Schema        map[string]any      `json:"schema"`
+	CanonicalCall *RecordContinuation `json:"canonical_call"`
+}
+
+type registeredView struct {
+	spec        ViewSpec
+	schemaBytes []byte
+}
+
+// RecordRegistry holds declarative typed record view definitions and powers
+// listing, side-effect-free help, canonical next requests, and validated dispatch.
+type RecordRegistry struct {
+	mu    sync.RWMutex
+	views map[string]*registeredView
+	order []string
+}
+
+var helpParamsSchemaBytes = mustMarshalSchema(map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"view": map[string]any{
+			"type":        "string",
+			"minLength":   1,
+			"description": "Authorized view name to inspect.",
+		},
+	},
+	"additionalProperties": false,
+})
+
+// NewRecordRegistry creates an empty record view registry.
+func NewRecordRegistry() *RecordRegistry {
+	return &RecordRegistry{views: make(map[string]*registeredView)}
+}
+
+// NewStockRecordRegistry builds a registry pre-populated with the five CT09
+// stock record view specifications compiled from their reader schemas.
+func NewStockRecordRegistry() *RecordRegistry {
+	reg := NewRecordRegistry()
+	for _, spec := range stockViewSpecs() {
+		if err := reg.Register(spec); err != nil {
+			panic(fmt.Sprintf("recall: invalid stock view spec %q: %v", spec.Name, err))
+		}
+	}
+	return reg
+}
+
+// Register adds a declarative view spec with a closed JSON Schema validator.
+func (r *RecordRegistry) Register(spec ViewSpec) error {
+	name := strings.TrimSpace(spec.Name)
+	if name == "" {
+		return fmt.Errorf("recall record registry: view name is required")
+	}
+	if name == RecordViewHelp {
+		return fmt.Errorf("recall record registry: %q is reserved", RecordViewHelp)
+	}
+	if spec.ParamsSchema == nil {
+		return fmt.Errorf("recall record registry: view %q requires a closed ParamsSchema", name)
+	}
+	if typ, _ := spec.ParamsSchema["type"].(string); typ != "object" {
+		return fmt.Errorf("recall record registry: view %q ParamsSchema must have type=object", name)
+	}
+	if addl, ok := spec.ParamsSchema["additionalProperties"].(bool); !ok || addl {
+		return fmt.Errorf("recall record registry: view %q ParamsSchema must set additionalProperties=false", name)
+	}
+	schemaBytes, err := json.Marshal(spec.ParamsSchema)
+	if err != nil {
+		return fmt.Errorf("recall record registry: marshal schema for %q: %w", name, err)
+	}
+	// Verify schema compiles at registration time.
+	if err := toolcontract.ValidateArgumentInstance(schemaBytes, []byte(`{}`)); err != nil {
+		// An empty object may fail required-property validation, which is expected;
+		// only schema compilation errors are fatal here. Re-check by compiling via
+		// a dummy check only if not a jsonschema validation error.
+		if !isSchemaValidationError(err) {
+			return fmt.Errorf("recall record registry: compile schema for %q: %w", name, err)
+		}
+	}
+
+	spec.Name = name
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.views[name]; exists {
+		return fmt.Errorf("recall record registry: duplicate view %q", name)
+	}
+	r.views[name] = &registeredView{spec: spec, schemaBytes: schemaBytes}
+	r.order = append(r.order, name)
+	slices.Sort(r.order)
+	return nil
+}
+
+// BindHandler attaches or replaces the execution handler for a registered view.
+func (r *RecordRegistry) BindHandler(view string, handler ViewHandler) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.views[strings.TrimSpace(view)]
+	if !ok {
+		return fmt.Errorf("recall record registry: unknown view %q", view)
+	}
+	entry.spec.Handler = handler
+	return nil
+}
+
+// ValidateRequest validates a record request against the closed host schema
+// and semantic validator for the selected view without dispatching.
+func (r *RecordRegistry) ValidateRequest(req RecordRequest) error {
+	view := strings.TrimSpace(req.View)
+	if view == "" {
+		return &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
+	}
+	recMap := map[string]any{"view": view}
+	if req.Params != nil {
+		recMap["params"] = req.Params
+	}
+	if err := checkRecordBounds(recMap, view); err != nil {
+		return err
+	}
+	if view == RecordViewHelp {
+		return validateParamsAgainstSchema(RecordViewHelp, helpParamsSchemaBytes, req.Params)
+	}
+	r.mu.RLock()
+	entry, ok := r.views[view]
+	r.mu.RUnlock()
+	if !ok {
+		return &ErrRecordInvalid{Field: "record.view", View: view, Reason: fmt.Sprintf("unknown record view %q", view)}
+	}
+	return validateViewParams(entry, req.Params)
+}
+
+// CanonicalNextRequest constructs a canonical recall record continuation and
+// verifies it passes the view's closed host validator.
+func (r *RecordRegistry) CanonicalNextRequest(view string, params map[string]any) (*RecordContinuation, error) {
+	req := RecordRequest{View: strings.TrimSpace(view), Params: params}
+	if err := r.ValidateRequest(req); err != nil {
+		return nil, err
+	}
+	return &RecordContinuation{Record: req}, nil
+}
+
+// Dispatch validates authorization and closed parameter schemas before invoking
+// the registered view handler. Help requests are always side-effect-free.
+func (r *RecordRegistry) Dispatch(ctx context.Context, caller Caller, auth RecordAuthorizer, req RecordRequest) (*RecordResult, error) {
+	view := strings.TrimSpace(req.View)
+	if view == "" {
+		return nil, &ErrRecordInvalid{Field: "record.view", Reason: "view is required"}
+	}
+	recMap := map[string]any{"view": view}
+	if req.Params != nil {
+		recMap["params"] = req.Params
+	}
+	if err := checkRecordBounds(recMap, view); err != nil {
+		return nil, err
+	}
+	if view == RecordViewHelp {
+		return r.dispatchHelp(ctx, caller, auth, req.Params)
+	}
+
+	r.mu.RLock()
+	entry, ok := r.views[view]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, &ErrRecordInvalid{Field: "record.view", View: view, Reason: fmt.Sprintf("unknown record view %q", view)}
+	}
+	if auth != nil && !auth(ctx, caller, view) {
+		return nil, &ErrRecordDenied{View: view, Reason: "view is not authorized for this caller"}
+	}
+	if err := validateViewParams(entry, req.Params); err != nil {
+		return nil, err
+	}
+	if entry.spec.Handler == nil {
+		return nil, &ErrRecordUnavailable{View: view, Reason: "view handler is not bound"}
+	}
+	params := req.Params
+	if params == nil {
+		params = map[string]any{}
+	}
+	return entry.spec.Handler(ctx, caller, params)
+}
+
+func (r *RecordRegistry) dispatchHelp(ctx context.Context, caller Caller, auth RecordAuthorizer, params map[string]any) (*RecordResult, error) {
+	if err := validateParamsAgainstSchema(RecordViewHelp, helpParamsSchemaBytes, params); err != nil {
+		return nil, err
+	}
+	targetView, _ := params["view"].(string)
+	targetView = strings.TrimSpace(targetView)
+
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if targetView == "" {
+		summaries := make([]HelpViewSummary, 0, len(r.order))
+		for _, name := range r.order {
+			if auth != nil && !auth(ctx, caller, name) {
+				continue
+			}
+			spec := r.views[name].spec
+			summaries = append(summaries, HelpViewSummary{
+				View:        spec.Name,
+				Description: spec.Description,
+				Modes:       slices.Clone(spec.Modes),
+			})
+		}
+		return &RecordResult{
+			View:   RecordViewHelp,
+			Status: "ok",
+			Data:   map[string]any{"views": summaries},
+		}, nil
+	}
+
+	entry, ok := r.views[targetView]
+	if !ok {
+		return nil, &ErrRecordInvalid{Field: "record.params.view", View: RecordViewHelp, Reason: fmt.Sprintf("unknown record view %q", targetView)}
+	}
+	if auth != nil && !auth(ctx, caller, targetView) {
+		return nil, &ErrRecordDenied{View: targetView, Reason: "view is not authorized for this caller"}
+	}
+	example := entry.spec.CanonicalExample
+	canonical := &RecordContinuation{
+		Record: RecordRequest{View: entry.spec.Name, Params: example},
+	}
+	return &RecordResult{
+		View:   RecordViewHelp,
+		Status: "ok",
+		Data: HelpViewDetail{
+			View:          entry.spec.Name,
+			Description:   entry.spec.Description,
+			Modes:         slices.Clone(entry.spec.Modes),
+			Schema:        entry.spec.ParamsSchema,
+			CanonicalCall: canonical,
+		},
+	}, nil
+}
+
+func validateViewParams(entry *registeredView, params map[string]any) error {
+	if err := validateParamsAgainstSchema(entry.spec.Name, entry.schemaBytes, params); err != nil {
+		return err
+	}
+	if entry.spec.Validate != nil {
+		effective := params
+		if effective == nil {
+			effective = map[string]any{}
+		}
+		if err := entry.spec.Validate(effective); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateParamsAgainstSchema(view string, schemaBytes []byte, params map[string]any) error {
+	if params == nil {
+		params = map[string]any{}
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return &ErrRecordInvalid{Field: "record.params", View: view, Reason: fmt.Sprintf("encode params: %v", err)}
+	}
+	if err := toolcontract.ValidateArgumentInstance(schemaBytes, encoded); err != nil {
+		return &ErrRecordInvalid{Field: "record.params", View: view, Reason: err.Error()}
+	}
+	return nil
+}
+
+func isSchemaValidationError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(err.Error(), "jsonschema validation failed")
+}
+
+func mustMarshalSchema(schema map[string]any) []byte {
+	b, err := json.Marshal(schema)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func stockViewSpecs() []ViewSpec {
+	return []ViewSpec{
+		{
+			Name:        "held.call",
+			Description: "Read a held call by its exact handle in this session (running, stopped, or settled).",
+			ParamsSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"handle": map[string]any{"type": "string", "minLength": 1, "description": "Held call handle issued by this session."},
+					"wait_ms": map[string]any{
+						"type":        "integer",
+						"minimum":     0,
+						"maximum":     30000,
+						"description": "Optional bounded wait in milliseconds.",
+					},
+				},
+				"required":             []any{"handle"},
+				"additionalProperties": false,
+			},
+			CanonicalExample: map[string]any{"handle": "<held-handle>"},
+		},
+		{
+			Name:        "source.history",
+			Description: "Query the source ledger for file effects, line attribution, session paths, historical version content, diffs, or session overview.",
+			Modes:       []string{"effects", "lines", "mine", "version", "diff", "overview"},
+			ParamsSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mode":            map[string]any{"type": "string", "enum": []any{"effects", "lines", "mine", "version", "diff", "overview"}},
+					"path":            map[string]any{"type": "string", "minLength": 1},
+					"version_id":      map[string]any{"type": "string", "minLength": 1},
+					"base_version_id": map[string]any{"type": "string", "minLength": 1},
+					"offset":          map[string]any{"type": "integer", "minimum": 1},
+					"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 2000},
+					"start_line":      map[string]any{"type": "integer", "minimum": 1},
+					"end_line":        map[string]any{"type": "integer", "minimum": 1},
+					"before_ordinal":  map[string]any{"type": "integer", "minimum": 1},
+				},
+				"additionalProperties": false,
+			},
+			CanonicalExample: map[string]any{"mode": "overview"},
+			Validate:         validateSourceHistoryParams,
+		},
+		{
+			Name:        "worker.history",
+			Description: "Read one worker's rounds, result handles, and messages newest first.",
+			ParamsSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"worker":       map[string]any{"type": "string", "minLength": 1},
+					"before":       map[string]any{"type": "integer", "minimum": 1},
+					"before_round": map[string]any{"type": "integer", "minimum": 1},
+					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 63},
+				},
+				"required":             []any{"worker"},
+				"additionalProperties": false,
+			},
+			CanonicalExample: map[string]any{"worker": "<worker-name>"},
+		},
+		{
+			Name:        "shared.findings",
+			Description: "Read one shared finding's retained body by finding_id, or page ordered finding summaries via findings_after.",
+			ParamsSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"finding_id":     map[string]any{"type": "integer", "minimum": 1},
+					"findings_after": map[string]any{"type": "integer", "minimum": 0},
+				},
+				"additionalProperties": false,
+			},
+			CanonicalExample: map[string]any{"findings_after": 0},
+			Validate:         validateSharedFindingsParams,
+		},
+		{
+			Name:        "workflow.review",
+			Description: "Read workflow review summary, sealed assignments, or a reviewer's assigned subject page.",
+			Modes:       []string{"summary", "assignments", "subject"},
+			ParamsSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"view":          map[string]any{"type": "string", "enum": []any{"summary", "assignments", "subject"}},
+					"assignment_id": map[string]any{"type": "string", "minLength": 1},
+					"cursor":        map[string]any{"type": "string", "minLength": 1},
+				},
+				"required":             []any{"view"},
+				"additionalProperties": false,
+			},
+			CanonicalExample: map[string]any{"view": "summary"},
+			Validate:         validateWorkflowReviewParams,
+		},
+	}
+}
+
+func validateSourceHistoryParams(params map[string]any) error {
+	mode, _ := params["mode"].(string)
+	path, _ := params["path"].(string)
+	versionID, _ := params["version_id"].(string)
+	baseVersionID, _ := params["base_version_id"].(string)
+
+	if mode == "" {
+		if path != "" {
+			mode = "effects"
+		} else {
+			mode = "overview"
+		}
+	}
+	if baseVersionID != "" && versionID == "" {
+		return &ErrRecordInvalid{Field: "record.params.base_version_id", View: "source.history", Reason: "base_version_id requires version_id"}
+	}
+	if mode == "version" && versionID == "" {
+		return &ErrRecordInvalid{Field: "record.params.version_id", View: "source.history", Reason: "version mode requires version_id"}
+	}
+	if mode != "mine" && mode != "overview" && path == "" {
+		return &ErrRecordInvalid{Field: "record.params.path", View: "source.history", Reason: fmt.Sprintf("%s mode requires path", mode)}
+	}
+	startLine, hasStart := intFromAny(params["start_line"])
+	endLine, hasEnd := intFromAny(params["end_line"])
+	if hasStart && hasEnd && endLine < startLine {
+		return &ErrRecordInvalid{Field: "record.params.end_line", View: "source.history", Reason: "end_line must be >= start_line"}
+	}
+	return nil
+}
+
+func validateSharedFindingsParams(params map[string]any) error {
+	_, hasID := params["finding_id"]
+	_, hasAfter := params["findings_after"]
+	if hasID && hasAfter {
+		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "finding_id and findings_after are mutually exclusive"}
+	}
+	if !hasID && !hasAfter {
+		return &ErrRecordInvalid{Field: "record.params", View: "shared.findings", Reason: "either finding_id or findings_after is required"}
+	}
+	return nil
+}
+
+func validateWorkflowReviewParams(params map[string]any) error {
+	subview, _ := params["view"].(string)
+	assignmentID, _ := params["assignment_id"].(string)
+	if subview == "subject" && strings.TrimSpace(assignmentID) == "" {
+		return &ErrRecordInvalid{Field: "record.params.assignment_id", View: "workflow.review", Reason: "subject view requires assignment_id"}
+	}
+	return nil
+}
+
+func intFromAny(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		if float64(int(n)) == n {
+			return int(n), true
+		}
+	}
+	return 0, false
+}

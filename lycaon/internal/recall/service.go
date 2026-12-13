@@ -32,9 +32,11 @@ const ToolName = "recall"
 
 // Service answers recall requests over the store projection.
 type Service struct {
-	db      db.Handle
-	router  *search.Router
-	dataDir string
+	db         db.Handle
+	router     *search.Router
+	dataDir    string
+	records    *RecordRegistry
+	recordAuth RecordAuthorizer
 }
 
 // NewService builds a store-only recall service. The nil code and symbol
@@ -45,12 +47,29 @@ func NewService(database db.Handle, dataDir string) *Service {
 		db:      database,
 		router:  search.NewRouter(search.NewStoreExecutor(database), nil, nil),
 		dataDir: dataDir,
+		records: NewStockRecordRegistry(),
 	}
+}
+
+// RecordRegistry returns the service's declarative typed record view registry.
+func (s *Service) RecordRegistry() *RecordRegistry {
+	if s.records == nil {
+		s.records = NewStockRecordRegistry()
+	}
+	return s.records
+}
+
+// SetRecordAuthorizer configures the per-view authorization predicate consulted
+// for record listing, scoped help, and view dispatch.
+func (s *Service) SetRecordAuthorizer(auth RecordAuthorizer) {
+	s.recordAuth = auth
 }
 
 // Request is one recall call.
 type Request struct {
 	History *HistoryRequest
+	Record  *RecordRequest
+	Window  *WindowRequest
 	Query   string
 	Widen   Widen
 	Limit   int
@@ -62,8 +81,36 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("recall: service unavailable")
 	}
+	if req.Record != nil {
+		if req.History != nil || strings.TrimSpace(req.Query) != "" || req.Widen != WidenDefault || req.Limit != 0 || req.Window != nil {
+			return nil, &ErrRecordInvalid{
+				Field:  "record",
+				View:   req.Record.View,
+				Reason: "record cannot be combined with query, history, window, widen, or limit",
+			}
+		}
+		recRes, err := s.RecordRegistry().Dispatch(ctx, req.Caller, s.recordAuth, *req.Record)
+		if err != nil {
+			return nil, err
+		}
+		return &Result{
+			Record:      recRes,
+			Resolution:  ResolutionMatched,
+			ScopeStated: "record view " + recRes.View,
+			Count:       Count{Value: 1, Relation: RelationExact},
+			Receipt:     Receipt{Tool: ToolName},
+		}, nil
+	}
 	if req.History != nil {
+		if req.Window != nil {
+			return nil, &ErrWindowInvalid{Field: "window", Reason: "window cannot be combined with history"}
+		}
 		return s.history(ctx, req)
+	}
+	if req.Window != nil {
+		if err := ValidateWindowRequest(req); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateQuery(req.Query); err != nil {
 		return nil, err
@@ -128,6 +175,9 @@ func (s *Service) Answer(ctx context.Context, req Request) (*Result, error) {
 		} else if len(ledgerHits) > 0 {
 			live = ledgerHits
 		}
+	}
+	if req.Window != nil {
+		return s.executeWindow(ctx, req, scope, out, live, removed)
 	}
 	if len(live) == 0 {
 		return s.emptyResult(ctx, req, scope, out, removed)
