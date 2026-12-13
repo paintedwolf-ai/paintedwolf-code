@@ -221,6 +221,7 @@ func standingTriggerPeriod(conds []awaitstore.Condition, tz string, anchor, occu
 }
 
 type coalescedStandingChange struct {
+	Alternative  int            `json:"alternative"`
 	OccurrenceID string         `json:"occurrence_id"`
 	SourceKind   string         `json:"source_kind"`
 	Evidence     map[string]any `json:"evidence"`
