@@ -41,12 +41,8 @@ func TestManagedPytestAndMarkdownItFromSiblingAfterCD(t *testing.T) {
 	mainDir := filepath.Join(base, "main")
 	sibDir := filepath.Join(base, "sib")
 	sibSubDir := filepath.Join(sibDir, "sub")
-	scratchDir := filepath.Join(base, "scratch")
-	outputDir := filepath.Join(base, "output")
 	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
 	testutil.FailErr(t, "mkdir sib/sub", os.MkdirAll(sibSubDir, 0o755))
-	testutil.FailErr(t, "mkdir scratch", os.MkdirAll(scratchDir, 0o755))
-	testutil.FailErr(t, "mkdir output", os.MkdirAll(outputDir, 0o755))
 
 	wantSubPath := filepath.ToSlash(sibSubDir)
 	encodedWantSubPath, err := json.Marshal(wantSubPath)
@@ -69,13 +65,13 @@ def test_sibling_subdir_env_and_relative_input():
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
 			ProjectID:  "proj-managed-sib",
-			SessionID:  "sess-managed-sib",
+			SessionID:  fixture.Session,
 			Agent:      "implement",
 			ToolCallID: "call-managed-sib",
 		},
 		Host: tools.InvocationHost{
-			SessionScratchDir: scratchDir,
-			SessionOutputDir:  outputDir,
+			SessionScratchDir: fixture.ScratchDir,
+			SessionOutputDir:  fixture.OutputDir,
 		},
 		Source: tools.InvocationSource{
 			ActiveRootID: "root-main",
