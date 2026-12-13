@@ -27,11 +27,5 @@ func capturePathIdentity(info fs.FileInfo) (workspacePathIdentity, bool) {
 }
 
 func darwinDeviceID(dev int32) uint64 {
-	if dev >= 0 {
-		return uint64(dev)
-	}
-	if mag := -(int64(dev) + 1); mag >= 0 {
-		return ^uint64(0) - uint64(mag)
-	}
-	return 0
+	return uint64((dev>>31)&1)<<31 | uint64(dev&0x7fffffff)
 }
