@@ -25,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
-	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/promptcachesim"
@@ -83,73 +83,92 @@ func formatSanitizedWireViolations(res *promptcachesim.SimResult) string {
 	return strings.Join(parts, ",")
 }
 
-func onlyPrePC07TopLevelTailViolation(res *promptcachesim.SimResult) bool {
-	if res == nil || len(res.Violations) == 0 {
-		return false
-	}
-	sawBlocking := false
-	for _, v := range res.Violations {
-		if !v.Blocking {
-			continue
-		}
-		sawBlocking = true
-		if v.Code != "top_level_marker_covers_volatile_tail" {
-			return false
-		}
-	}
-	return sawBlocking
-}
-
-// baseExplicitPolicyEmitsRequestMarker inspects providerwire.ProjectPromptCache
-// so pre-PC07 heads (where providerwire/prompt_cache.go still sets
-// RequestMarker:true) can explicitly distinguish the expected base
-// top_level_marker_covers_volatile_tail violation from a post-PC07 pass while
-// keeping promptcachesim strictly enforcing AllowTopLevelVolatileTail=false.
-func baseExplicitPolicyEmitsRequestMarker(policy providerprofile.PromptCachePolicy) bool {
-	proj := providerwire.ProjectPromptCache(modelcall.CompletionRequest{Model: "claude-sonnet-4-6"}, policy, modelinfo.ModelCapabilities{})
-	return proj.RequestMarker
-}
-
+// simulateAnthropicWireStrict enforces the simulator's blocking wire rules
+// unconditionally (AllowTopLevelVolatileTail=false), never waiving violations
+// or writing into the simulator on a blocking error.
 func simulateAnthropicWireStrict(
 	sim *promptcachesim.Simulator,
 	raw []byte,
 	claudeProf promptcachesim.ResolvedProfile,
 	counter promptcachesim.UnitCounter,
-	baseEmitsRequestMarker bool,
-) (res *promptcachesim.SimResult, prePC07BaseViolation string, err error) {
+) (*promptcachesim.SimResult, error) {
 	parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{})
 	if pErr != nil {
-		return nil, "", fmt.Errorf("parse anthropic: %w", pErr)
+		return nil, fmt.Errorf("parse anthropic: %w", pErr)
 	}
-	res, err = sim.Simulate(promptcachesim.SimRequest{
+	res, err := sim.Simulate(promptcachesim.SimRequest{
 		Profile:   claudeProf,
 		Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: parsed.Model},
 		Counter:   counter,
 		Parsed:    parsed,
 	})
-	if err == nil {
-		return res, "", nil
+	if err != nil {
+		return res, fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(res), err)
 	}
-	sanitized := formatSanitizedWireViolations(res)
-	if errors.Is(err, promptcachesim.ErrWireViolation) && baseEmitsRequestMarker && onlyPrePC07TopLevelTailViolation(res) {
-		diagProf := claudeProf
-		diagProf.AllowTopLevelVolatileTail = true
-		diagParsed, dErr := promptcachesim.ParseAnthropicRequest(raw, diagProf, counter, promptcachesim.ParseOptions{})
-		if dErr != nil {
-			return res, sanitized, fmt.Errorf("sim wire violation [%s] (diagnostic reparse failed: %w)", sanitized, dErr)
-		}
-		diagRes, sErr := sim.Simulate(promptcachesim.SimRequest{
-			Profile:   diagProf,
-			Namespace: promptcachesim.Namespace{RouteID: "anthropic", Model: diagParsed.Model},
-			Counter:   counter,
-			Parsed:    diagParsed,
-		})
-		if sErr != nil {
-			return diagRes, sanitized, fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(diagRes), sErr)
-		}
-		return diagRes, sanitized, nil
+	return res, nil
+}
+
+func simulateOpenAIWireStrict(
+	sim *promptcachesim.Simulator,
+	raw []byte,
+	headers http.Header,
+	oaiProf promptcachesim.ResolvedProfile,
+	counter promptcachesim.UnitCounter,
+) (*promptcachesim.SimResult, error) {
+	cleanHeaders := headers.Clone()
+	cleanHeaders.Del(hdrLogicalID)
+	cleanHeaders.Del(hdrProducer)
+	cleanHeaders.Del(hdrStepIndex)
+	parsed, pErr := promptcachesim.ParseOpenAIRequest(raw, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
+	if pErr != nil {
+		return nil, fmt.Errorf("parse openai: %w", pErr)
 	}
-	return res, sanitized, fmt.Errorf("sim error [%s]: %w", sanitized, err)
+	res, err := sim.Simulate(promptcachesim.SimRequest{
+		Profile:   oaiProf,
+		Namespace: promptcachesim.Namespace{RouteID: "openai", Model: parsed.Model},
+		Counter:   counter,
+		Parsed:    parsed,
+	})
+	if err != nil {
+		return res, fmt.Errorf("sim error [%s]: %w", formatSanitizedWireViolations(res), err)
+	}
+	return res, nil
+}
+
+func writeOpenAIToolOrTextResponse(w http.ResponseWriter, id string, res *promptcachesim.SimResult, toolID, toolName string, toolArgs map[string]any, text string) {
+	w.Header().Set("content-type", "application/json")
+	msg := map[string]any{"role": "assistant"}
+	finishReason := "stop"
+	if toolName != "" {
+		rawArgs, _ := json.Marshal(toolArgs)
+		msg["content"] = ""
+		msg["tool_calls"] = []map[string]any{{
+			"id":   toolID,
+			"type": "function",
+			"function": map[string]any{
+				"name":      toolName,
+				"arguments": string(rawArgs),
+			},
+		}}
+		finishReason = "tool_calls"
+	} else {
+		msg["content"] = text
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id": id,
+		"choices": []map[string]any{{
+			"index":         0,
+			"message":       msg,
+			"finish_reason": finishReason,
+		}},
+		"usage": map[string]any{
+			"prompt_tokens":     res.Bins.TotalInput,
+			"completion_tokens": 24,
+			"prompt_tokens_details": map[string]any{
+				"cached_tokens": res.Bins.Read,
+			},
+		},
+	})
 }
 
 // re04ScreenedLoopbackClient routes real RE04 ServeApp model requests through
@@ -186,7 +205,7 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 	if reg == nil {
 		return nil, fmt.Errorf("fail-closed: RE04 llm.Registry unavailable")
 	}
-	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: "anthropic", ProviderID: "anthropic"}, req)
+	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: "openai", ProviderID: "openai"}, req)
 	if err != nil {
 		return nil, err
 	}
@@ -237,13 +256,11 @@ func (c *re04ScreenedLoopbackClient) Complete(ctx context.Context, req modelcall
 	}))
 	defer fwd.Close()
 
-	ap := anthropic.New("anthropic", fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(c.policy)
-	defer ap.CloseIdleConnections()
+	op := openaicompat.New("openai", fwd.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4"}}).WithPromptCache(c.policy)
+	defer op.CloseIdleConnections()
 
-	thinkOff := false
-	screened.Model = "claude-sonnet-4-6"
-	screened.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
-	return ap.Complete(ctx, screened)
+	screened.Model = "gpt-5.4"
+	return op.Complete(ctx, screened)
 }
 
 func (c *re04ScreenedLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
@@ -363,22 +380,15 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 		clk := promptcachesim.NewFakeClock(t0)
 		sim := promptcachesim.NewSimulator(clk)
 		counter := promptcachesim.NewFixtureCounter("pc03-re04-smoke", func(s string) int { return max(1, len(s)/4) })
-		claudePolicy := providerprofile.PromptCachePolicy{
-			Profile: "anthropic",
-			Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-			Lifetime: providerprofile.PromptCacheLifetime{
-				Standing: providerprofile.CacheDuration(time.Hour),
-				History:  providerprofile.CacheDuration(5 * time.Minute),
-			},
-		}
-		claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+		oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+		oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
 
 		var mu sync.Mutex
 		coordCallNum := 0
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, _ := io.ReadAll(r.Body)
-			res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
+			res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
 			if sErr != nil {
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
@@ -406,50 +416,24 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			mu.Unlock()
 			clk.Advance(5 * time.Second)
 
-			var content []map[string]any
-			stopReason := "end_turn"
 			if prod != modelcall.ProducerCoordinator {
-				content = []map[string]any{{"type": "text", "text": "ok"}}
+				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "ok")
 			} else if n <= 1+extraToolCalls {
-				stopReason = "tool_use"
 				targetPath := "module.go"
 				if n > 1 {
 					targetPath = fmt.Sprintf("module_extra_%d.go", n-1)
 				}
-				content = []map[string]any{{
-					"type":  "tool_use",
-					"id":    fmt.Sprintf("toolu_re04_%d", n),
-					"name":  "read",
-					"input": map[string]any{"path": targetPath},
-				}}
+				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, fmt.Sprintf("call_re04_%d", n), "read", map[string]any{"path": targetPath}, "")
 			} else {
-				content = []map[string]any{{
-					"type": "text",
-					"text": "Inspected module.go: exported symbol is ComputeCacheAnchor.",
-				}}
+				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "Inspected module.go: exported symbol is ComputeCacheAnchor.")
 			}
-			w.Header().Set("content-type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":          fmt.Sprintf("msg_re04_%d", stepIdx),
-				"type":        "message",
-				"role":        "assistant",
-				"model":       "claude-sonnet-4-6",
-				"content":     content,
-				"stop_reason": stopReason,
-				"usage": map[string]any{
-					"input_tokens":                res.Bins.Uncached,
-					"output_tokens":               24,
-					"cache_read_input_tokens":     res.Bins.Read,
-					"cache_creation_input_tokens": res.Bins.TotalWrites(),
-				},
-			})
 		}))
 		defer srv.Close()
 
 		var h *wiring.Harness
 		client := &re04ScreenedLoopbackClient{
 			loopbackURL: srv.URL,
-			policy:      claudePolicy,
+			policy:      oaiPolicy,
 			registryFn: func() *llm.Registry {
 				if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 					return nil
@@ -582,15 +566,8 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("pc03-re04-40call", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
-	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
 
 	var mu sync.Mutex
 	coordCallNum := 0
@@ -599,7 +576,7 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
 		if sErr != nil {
 			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
@@ -627,60 +604,28 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		mu.Unlock()
 		clk.Advance(2 * time.Second)
 
-		var content []map[string]any
-		stopReason := "end_turn"
 		if prod != modelcall.ProducerCoordinator {
-			content = []map[string]any{{"type": "text", "text": "ok"}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "ok")
 		} else if n < cell.ExpectedCoordinatorSends-1 {
-			stopReason = "tool_use"
-			content = []map[string]any{{
-				"type":  "tool_use",
-				"id":    fmt.Sprintf("toolu_re04_40_%02d", n),
-				"name":  "read",
-				"input": map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)},
-			}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "read", map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)}, "")
 		} else if n == cell.ExpectedCoordinatorSends-1 {
 			// Exercise the offered `recall` recovery path against persisted session history.
-			stopReason = "tool_use"
-			content = []map[string]any{{
-				"type": "tool_use",
-				"id":   fmt.Sprintf("toolu_re04_40_recall_%02d", n),
-				"name": "recall",
-				"input": map[string]any{
-					"history": map[string]any{
-						"through_ord": 200,
-						"search":      "ReviewAnchor01",
-					},
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_%02d", n), "recall", map[string]any{
+				"history": map[string]any{
+					"through_ord": 200,
+					"search":      "ReviewAnchor01",
 				},
-			}}
+			}, "")
 		} else {
-			content = []map[string]any{{
-				"type": "text",
-				"text": "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.",
-			}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.")
 		}
-		w.Header().Set("content-type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":          fmt.Sprintf("msg_re04_40_%02d", stepIdx),
-			"type":        "message",
-			"role":        "assistant",
-			"model":       "claude-sonnet-4-6",
-			"content":     content,
-			"stop_reason": stopReason,
-			"usage": map[string]any{
-				"input_tokens":                res.Bins.Uncached,
-				"output_tokens":               24,
-				"cache_read_input_tokens":     res.Bins.Read,
-				"cache_creation_input_tokens": res.Bins.TotalWrites(),
-			},
-		})
 	}))
 	t.Cleanup(srv.Close)
 
 	var h *wiring.Harness
 	client := &re04ScreenedLoopbackClient{
 		loopbackURL: srv.URL,
-		policy:      claudePolicy,
+		policy:      oaiPolicy,
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -808,15 +753,8 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	clk := promptcachesim.NewFakeClock(t0)
 	sim := promptcachesim.NewSimulator(clk)
 	counter := promptcachesim.NewFixtureCounter("pc03-re04-restart", func(s string) int { return max(1, len(s)/4) })
-	claudePolicy := providerprofile.PromptCachePolicy{
-		Profile: "anthropic",
-		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
-		Lifetime: providerprofile.PromptCacheLifetime{
-			Standing: providerprofile.CacheDuration(time.Hour),
-			History:  providerprofile.CacheDuration(5 * time.Minute),
-		},
-	}
-	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	oaiPolicy := providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheAutomaticPrefix}
+	oaiProf := promptcachesim.ResolveProfile(oaiPolicy, promptcachesim.GrammarOpenAIChat, "gpt-5.4")
 
 	var mu sync.Mutex
 	coordCallNum := 0
@@ -825,7 +763,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		res, _, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudePolicy))
+		res, sErr := simulateOpenAIWireStrict(sim, raw, r.Header, oaiProf, counter)
 		if sErr != nil {
 			http.Error(w, sErr.Error(), http.StatusBadRequest)
 			return
@@ -855,39 +793,16 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		mu.Unlock()
 		clk.Advance(5 * time.Second)
 
-		var content []map[string]any
-		stopReason := "end_turn"
 		switch {
 		case prod != modelcall.ProducerCoordinator:
-			content = []map[string]any{{"type": "text", "text": "ok"}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "ok")
 		case n == 1:
-			stopReason = "tool_use"
-			content = []map[string]any{{
-				"type":  "tool_use",
-				"id":    "toolu_restart_read_1",
-				"name":  "read",
-				"input": map[string]any{"path": "module.go"},
-			}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "call_restart_read_1", "read", map[string]any{"path": "module.go"}, "")
 		case n == 2:
-			content = []map[string]any{{"type": "text", "text": "Pre-restart inspection found RestartAnchor."}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Pre-restart inspection found RestartAnchor.")
 		default:
-			content = []map[string]any{{"type": "text", "text": "Post-restart continuation confirmed RestartAnchor."}}
+			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Post-restart continuation confirmed RestartAnchor.")
 		}
-		w.Header().Set("content-type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"id":          fmt.Sprintf("msg_restart_%d", stepIdx),
-			"type":        "message",
-			"role":        "assistant",
-			"model":       "claude-sonnet-4-6",
-			"content":     content,
-			"stop_reason": stopReason,
-			"usage": map[string]any{
-				"input_tokens":                res.Bins.Uncached,
-				"output_tokens":               24,
-				"cache_read_input_tokens":     res.Bins.Read,
-				"cache_creation_input_tokens": res.Bins.TotalWrites(),
-			},
-		})
 	}))
 	t.Cleanup(srv.Close)
 
@@ -903,7 +818,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 		var h1 *wiring.Harness
 		client1 := &re04ScreenedLoopbackClient{
 			loopbackURL: srv.URL,
-			policy:      claudePolicy,
+			policy:      oaiPolicy,
 			registryFn: func() *llm.Registry {
 				if h1 == nil || h1.Sessions == nil || h1.Sessions.Manager == nil {
 					return nil
@@ -948,7 +863,7 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	var h2 *wiring.Harness
 	client2 := &re04ScreenedLoopbackClient{
 		loopbackURL: srv.URL,
-		policy:      claudePolicy,
+		policy:      oaiPolicy,
 		registryFn: func() *llm.Registry {
 			if h2 == nil || h2.Sessions == nil || h2.Sessions.Manager == nil {
 				return nil
@@ -1017,4 +932,97 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 	if len(rep.Violations) > 0 {
 		t.Fatalf("host restart reconciliation failed: %v", rep.Violations)
 	}
+}
+
+// TestPC03StrictTopLevelMarkerRejection proves that a serialized Anthropic
+// request carrying a top-level cache_control over a volatile tail (or
+// duplicating the final block marker) is strictly rejected with ErrWireViolation
+// and writes zero entries into the simulator store — even when the candidate's
+// ProjectPromptCache emits RequestMarker:true.
+func TestPC03StrictTopLevelMarkerRejection(t *testing.T) {
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+	counter := promptcachesim.NewFixtureCounter("pc03-strict-top-level", func(s string) int { return max(1, len(s)/4) })
+
+	t.Run("injected top-level cache_control over volatile tail fails strictly with zero store writes", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 14, 0, 0, 0, time.UTC))
+		sim := promptcachesim.NewSimulator(clk)
+		raw := []byte(`{
+			"model": "claude-sonnet-4-6",
+			"max_tokens": 256,
+			"cache_control": {"type": "ephemeral"},
+			"system": [{"type": "text", "text": "` + strings.Repeat("standing policy block ", 260) + `", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+			"messages": [
+				{"role": "user", "content": [{"type": "text", "text": "canonical history turn", "cache_control": {"type": "ephemeral"}}]},
+				{"role": "user", "content": [{"type": "text", "text": "volatile tail state injection"}]}
+			]
+		}`)
+		res, err := simulateAnthropicWireStrict(sim, raw, claudeProf, counter)
+		if !errors.Is(err, promptcachesim.ErrWireViolation) {
+			t.Fatalf("expected ErrWireViolation, got %v", err)
+		}
+		if res == nil || !res.Rejected {
+			t.Fatalf("expected non-nil rejected SimResult, got %+v", res)
+		}
+		if !strings.Contains(err.Error(), "top_level_marker_covers_volatile_tail@pos=") {
+			t.Fatalf("expected sanitized top_level_marker_covers_volatile_tail@pos= diagnostic, got %v", err)
+		}
+		ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
+		if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
+			t.Fatalf("rejected request must write 0 simulator cache entries, found %d", evicted)
+		}
+	})
+
+	t.Run("real anthropic adapter emitting top-level marker fails strictly without waiver", func(t *testing.T) {
+		clk := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 14, 5, 0, 0, time.UTC))
+		sim := promptcachesim.NewSimulator(clk)
+		var capturedErr string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			_, sErr := simulateAnthropicWireStrict(sim, raw, claudeProf, counter)
+			if sErr != nil {
+				capturedErr = sErr.Error()
+				http.Error(w, sErr.Error(), http.StatusBadRequest)
+				return
+			}
+			http.Error(w, "unexpected pass", http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv.Close)
+
+		ap := anthropic.New("anthropic", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).WithPromptCache(claudePolicy)
+		t.Cleanup(ap.CloseIdleConnections)
+
+		thinkOff := false
+		_, err := ap.Complete(context.Background(), modelcall.CompletionRequest{
+			Model:            "claude-sonnet-4-6",
+			ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+			Debug: modelcall.RequestDebug{
+				SessionID:    "pc03-strict-top-level",
+				AgentType:    "coordinator",
+				ProducerKind: modelcall.ProducerCoordinator,
+			},
+			Messages: []api.Message{
+				{Role: api.MessageRoleSystem, Content: strings.Repeat("standing policy block ", 260), PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{Role: api.MessageRoleUser, Content: "canonical history turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+				{Role: api.MessageRoleUser, Content: "volatile tail state injection"},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected real anthropic adapter emitting top-level cache_control over volatile tail to be rejected strictly")
+		}
+		if !strings.Contains(capturedErr, "top_level_marker_covers_volatile_tail@pos=") && !strings.Contains(capturedErr, "duplicate_marker@pos=") {
+			t.Fatalf("expected sanitized top-level/duplicate marker violation, got %q (client err=%v)", capturedErr, err)
+		}
+		ns := promptcachesim.Namespace{RouteID: "anthropic", Model: "claude-sonnet-4-6"}
+		if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
+			t.Fatalf("strict rejection must write 0 simulator cache entries, found %d", evicted)
+		}
+	})
 }

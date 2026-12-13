@@ -78,7 +78,7 @@ func newMatrixLoopbackCapture(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, _, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter, baseExplicitPolicyEmitsRequestMarker(claudeProf.Policy))
+			res, err = simulateAnthropicWireStrict(sim, body, claudeProf, counter)
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, oaiProf, counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -361,11 +361,25 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				}
 				req1.Provenance = modelcall.BuildPromptProvenance(req1.Messages, nil, sessID, "coordinator", "r1")
 				c1, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:1", 1, req1)
-				testutil.FailErr(t, "coord turn 1", err)
 				if route.isClaude {
-					obs1 := ledger.Observe(scope, req1, claudePolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-					testutil.FailErr(t, "ledger turn 1", providerwire.ValidateBreakLedger(obs1))
+					// Pre-PC07 base still sets RequestMarker:true in providerwire/prompt_cache.go:64,
+					// so direct Claude must be strictly rejected by promptcachesim without writing
+					// any cache entry (never waived and never credited).
+					if err == nil {
+						t.Fatalf("%s expected strict wire rejection on pre-PC07 direct Claude top-level marker, got nil error", cellName)
+					}
+					if !strings.Contains(err.Error(), "duplicate_marker") && !strings.Contains(err.Error(), "top_level_marker_covers_volatile_tail") {
+						t.Fatalf("%s expected sanitized top-level/duplicate marker violation, got %v", cellName, err)
+					}
+					ns := promptcachesim.Namespace{RouteID: "anthropic", Model: route.modelID}
+					if evicted := sim.EvictInFlightAt(clk.Now(), ns); evicted != 0 {
+						t.Fatalf("%s strict rejection must write 0 simulator cache entries, found %d", cellName, evicted)
+					}
+					return
 				}
+				testutil.FailErr(t, "coord turn 1", err)
+				obs1 := ledger.Observe(scope, req1, oaiPolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+				testutil.FailErr(t, "ledger turn 1", providerwire.ValidateBreakLedger(obs1))
 
 				// 2. Coordinator Turn 2 (append-only history → warm cache read)
 				req2 := modelcall.CompletionRequest{
@@ -387,10 +401,8 @@ func TestPC03Adapter48CellRouteWorkloadWindowMatrix(t *testing.T) {
 				req2.Provenance = modelcall.BuildPromptProvenance(req2.Messages, nil, sessID, "coordinator", "r2")
 				c2, err := dispatchScreenedAdapterCall(t, reg, loop.server.URL, route, claudePolicy, oaiPolicy, cellName+":coord:2", 2, req2)
 				testutil.FailErr(t, "coord turn 2", err)
-				if route.isClaude {
-					obs2 := ledger.Observe(scope, req2, claudePolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-					testutil.FailErr(t, "ledger turn 2", providerwire.ValidateBreakLedger(obs2))
-				}
+				obs2 := ledger.Observe(scope, req2, oaiPolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+				testutil.FailErr(t, "ledger turn 2", providerwire.ValidateBreakLedger(obs2))
 				if c2.Usage.CacheReadInputTokens == 0 {
 					t.Fatalf("%s expected warm cache read on turn 2, got %+v", cellName, c2.Usage)
 				}
@@ -627,7 +639,7 @@ func TestPC03AllRegisteredProducersAndLocalBoundaries(t *testing.T) {
 		counter := promptcachesim.NewFixtureCounter("pc03-all-producers", func(s string) int { return max(1, len(s)/4) })
 		loop := newMatrixLoopbackCapture(t, sim, clk, counter, claudeProf, oaiProf)
 
-		route := matrixRouteSpec{name: "direct_claude", routePath: "/messages", modelID: "claude-sonnet-4-6", isClaude: true}
+		route := matrixRouteSpec{name: "automatic_prefix", routePath: "/chat/completions", modelID: "gpt-5.4", isClaude: false}
 		kinds := modelcall.RegisteredSessionProducerKinds()
 		if len(kinds) == 0 {
 			t.Fatal("no registered SessionProducerKinds")

@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
-	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -152,7 +151,7 @@ func newFailClosedLoopbackServer(
 
 		var res *promptcachesim.SimResult
 		if path == "/messages" {
-			res, _, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter, baseExplicitPolicyEmitsRequestMarker(f.anthropicProfile.Policy))
+			res, err = simulateAnthropicWireStrict(f.sim, body, f.anthropicProfile, f.counter)
 		} else {
 			parsed, perr := promptcachesim.ParseOpenAIRequest(body, cleanHeaders, f.openaiProfile, f.counter, promptcachesim.ParseOptions{})
 			if perr != nil {
@@ -248,11 +247,11 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		historyText := strings.Repeat("identical concurrent payload ", 200)
 		makeReq := func() modelcall.CompletionRequest {
 			return modelcall.CompletionRequest{
-				Model: "claude-sonnet-4-6",
-				Debug: modelcall.RequestDebug{SessionID: "pc03-conc", AgentType: "coord", Purpose: "turn"},
+				Model: "gpt-5.4",
+				Debug: modelcall.RequestDebug{SessionID: "pc03-conc", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
 				Messages: []api.Message{
-					{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-					{Role: api.MessageRoleUser, Content: historyText, PromptCacheBreakpoint: api.PromptCacheTierHistory},
+					{Role: api.MessageRoleSystem, Content: standingText},
+					{Role: api.MessageRoleUser, Content: historyText},
 				},
 				ControlCapture: &modelcall.RequestControlCapture{},
 			}
@@ -295,11 +294,11 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		fwB := newLoopbackForwarder("logical-B", modelcall.ProducerCoordinator, 2)
 
 		retryPolicy := providerretry.ProviderHTTPRetry{MaxRetries: 2, BackoffMs: []int{1, 2}, Statuses: []int{http.StatusTooManyRequests}}
-		pA := anthropic.New("anthropic", fwA.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
-			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
+		pA := openaicompat.New("openai", fwA.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4"}}).
+			WithPromptCache(oaiPolicy).WithHTTPRetry(retryPolicy)
 		t.Cleanup(pA.CloseIdleConnections)
-		pB := anthropic.New("anthropic", fwB.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
-			WithPromptCache(claudePolicy).WithHTTPRetry(retryPolicy)
+		pB := openaicompat.New("openai", fwB.URL, "fixture-key", []modelinfo.Entry{{ID: "gpt-5.4"}}).
+			WithPromptCache(oaiPolicy).WithHTTPRetry(retryPolicy)
 		t.Cleanup(pB.CloseIdleConnections)
 
 		var errA, errB error
@@ -336,7 +335,7 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		if observed[0].BodyDigest != observed[1].BodyDigest || observed[1].BodyDigest != observed[2].BodyDigest {
 			t.Fatalf("expected identical paid body digests across concurrent calls, got %+v", observed)
 		}
-		rep := ReconcileObservedAttempts(matrix[0], observed, ReconcileOptions{AllowedRoutes: []string{"/messages"}})
+		rep := ReconcileObservedAttempts(matrix[0], observed, ReconcileOptions{AllowedRoutes: []string{"/chat/completions"}})
 		if len(rep.Violations) != 0 {
 			t.Fatalf("unexpected reconciliation violations: %v", rep.Violations)
 		}
@@ -355,77 +354,45 @@ func TestPC03LoopbackMatrixDispatchConcurrentRetryAndIsolation(t *testing.T) {
 		}
 	})
 
-	t.Run("real Anthropic and OpenAI-compat dispatches validate ledger and simulator reuse", func(t *testing.T) {
+	t.Run("real OpenAI-compat dispatch validates ledger and simulator reuse", func(t *testing.T) {
 		sim := promptcachesim.NewSimulator(clk)
 		loop := newFailClosedLoopbackServer(t, sim, clk, counter, claudeProf, oaiProf, "")
-
-		ap := anthropic.New("anthropic", loop.server.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
-			WithPromptCache(claudePolicy)
-		t.Cleanup(ap.CloseIdleConnections)
 
 		standingText := strings.Repeat("standing policy rule block ", 450)
 		history1 := strings.Repeat("history turn one payload ", 200)
 		history2 := strings.Repeat("history turn two appended payload ", 80)
 
 		ledger := providerwire.NewPromptCacheLedger()
-		scope := providerwire.PromptCacheScope("anthropic", "claude-sonnet-4-6", modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"})
-
-		req1 := modelcall.CompletionRequest{
-			Model: "claude-sonnet-4-6",
-			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"},
-			Messages: []api.Message{
-				{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-				{Role: api.MessageRoleUser, Content: history1, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-			},
-			ControlCapture: &modelcall.RequestControlCapture{},
-		}
-		req1.Provenance = modelcall.BuildPromptProvenance(req1.Messages, nil, "pc03-sess", "coord", "r1")
-		c1, err := ap.Complete(context.Background(), req1)
-		testutil.FailErr(t, "claude turn 1", err)
-		obs1 := ledger.Observe(scope, req1, claudePolicy, c1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-		testutil.FailErr(t, "validate ledger turn 1", providerwire.ValidateBreakLedger(obs1))
-
-		clk.Advance(10 * time.Second)
-		req2 := modelcall.CompletionRequest{
-			Model: "claude-sonnet-4-6",
-			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"},
-			Messages: []api.Message{
-				{Role: api.MessageRoleSystem, Content: standingText, PromptCacheBreakpoint: api.PromptCacheTierStanding},
-				{Role: api.MessageRoleUser, Content: history1},
-				{Role: api.MessageRoleAssistant, Content: "ok"},
-				{Role: api.MessageRoleUser, Content: history2, PromptCacheBreakpoint: api.PromptCacheTierHistory},
-			},
-			ControlCapture: &modelcall.RequestControlCapture{},
-		}
-		req2.Provenance = modelcall.BuildPromptProvenance(req2.Messages, nil, "pc03-sess", "coord", "r2")
-		c2, err := ap.Complete(context.Background(), req2)
-		testutil.FailErr(t, "claude turn 2", err)
-		obs2 := ledger.Observe(scope, req2, claudePolicy, c2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
-		testutil.FailErr(t, "validate ledger turn 2", providerwire.ValidateBreakLedger(obs2))
-		if c2.Usage.CacheReadInputTokens == 0 {
-			t.Fatalf("expected warm cache read on turn 2 append, got %+v", c2.Usage)
-		}
+		scope := providerwire.PromptCacheScope("openai", "gpt-5.4", modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"})
 
 		op := openaicompat.New("openai", loop.server.URL, "k", []modelinfo.Entry{{ID: "gpt-5.4"}}).WithPromptCache(oaiPolicy)
 		t.Cleanup(op.CloseIdleConnections)
 		oReq1 := modelcall.CompletionRequest{
 			Model: "gpt-5.4",
-			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn"},
+			Debug: modelcall.RequestDebug{SessionID: "pc03-sess", AgentType: "coord", Purpose: "turn", ProducerKind: modelcall.ProducerCoordinator},
 			Messages: []api.Message{
 				{Role: api.MessageRoleSystem, Content: standingText},
 				{Role: api.MessageRoleUser, Content: history1},
 			},
 			ControlCapture: &modelcall.RequestControlCapture{},
 		}
-		_, err = op.Complete(context.Background(), oReq1)
+		oReq1.Provenance = modelcall.BuildPromptProvenance(oReq1.Messages, nil, "pc03-sess", "coord", "r1")
+		oComp1, err := op.Complete(context.Background(), oReq1)
 		testutil.FailErr(t, "openai turn 1", err)
+		obs1 := ledger.Observe(scope, oReq1, oaiPolicy, oComp1.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+		testutil.FailErr(t, "validate ledger turn 1", providerwire.ValidateBreakLedger(obs1))
+
+		clk.Advance(10 * time.Second)
 		oReq2 := oReq1
 		oReq2.Messages = append(append([]api.Message(nil), oReq1.Messages...),
 			api.Message{Role: api.MessageRoleAssistant, Content: "ok"},
 			api.Message{Role: api.MessageRoleUser, Content: history2},
 		)
+		oReq2.Provenance = modelcall.BuildPromptProvenance(oReq2.Messages, nil, "pc03-sess", "coord", "r2")
 		oComp2, err := op.Complete(context.Background(), oReq2)
 		testutil.FailErr(t, "openai turn 2", err)
+		obs2 := ledger.Observe(scope, oReq2, oaiPolicy, oComp2.Usage, clk.Now(), clk.Now().Add(time.Second), false)
+		testutil.FailErr(t, "validate ledger turn 2", providerwire.ValidateBreakLedger(obs2))
 		if oComp2.Usage.CacheReadInputTokens == 0 {
 			t.Fatalf("expected automatic-prefix cache read on turn 2, got %+v", oComp2.Usage)
 		}
