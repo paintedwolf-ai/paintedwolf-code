@@ -653,10 +653,10 @@ func seedRefusalProgramRows(t *testing.T, storeDB db.Handle, programID, receiptI
 		testutil.FailErr(t, "seed owner-invoked zero-exit child", err)
 		ordinal++
 	}
-	// Prepared/uninvoked child refused before owner invocation (owner_invoked = 0, nonzero status).
+	// Prepared/uninvoked child refused before owner invocation (owner_invoked = 0, nonzero status, unknown effect_certainty).
 	_, err = storeDB.ExecContext(t.Context(), `
 		INSERT INTO invocation_program_executions (id, program_id, node_id, ordinal, parent_execution_id, actor_id, scope_json, operation_id, definition_digest, arguments_representation, arguments_digest, arguments_ref, canonical, state, owner, lifecycle, owner_invoked, status_code, complete, publication_eligible, effect_certainty, started_at, settled_at)
-		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'none', ?, ?)`,
+		VALUES (?, ?, 'node-1', ?, ?, 'actor-1', '{}', 'command', 'def-1', 'operation_arguments_v1', 'arg-ref', 'ref-ref', 'touch /etc/vr04-denied-probe', 'refused', 'processes', 'durable_job', 0, 126, 0, 0, 'unknown', ?, ?)`,
 		"child-refused-"+programID, programID, ordinal, "root-"+programID, now, now)
 	testutil.FailErr(t, "seed prepared uninvoked refused child", err)
 }
@@ -704,10 +704,10 @@ func TestPreExecutionRefusalWithAdmittedActivityAndZeroChildrenIsUnstarted(t *te
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 
 	settler := Settler{Recorder: recorder, ProgressStore: pstore}
-	// Even when NonzeroCount reflects the refused prepared row, durable owner_invoked=0 keeps it unstarted.
+	// Even when NonzeroCount and UncertainEffects reflect the refused prepared row, durable owner_invoked=0 keeps it unstarted.
 	err = settler.SettleProgram(t.Context(), &binding, "touch /etc/vr04-denied-probe", tc, TerminalOutcome{
 		ProgramID: "prog-denied-1", State: "rejected", Status: 126,
-		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 0, NonzeroCount: 1, RefusalCode: "SURVEY_PATH_ESCAPE",
+		HasAdmittedActivity: true, CompletedEffects: 0, UncertainEffects: 1, NonzeroCount: 1, RefusalCode: "SURVEY_PATH_ESCAPE",
 	})
 	testutil.FailErr(t, "settle pre-execution confinement refusal", err)
 
