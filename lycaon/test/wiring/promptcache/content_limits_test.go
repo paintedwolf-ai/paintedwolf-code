@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/limits"
@@ -45,6 +47,108 @@ type stubSettingsProvider struct {
 }
 
 func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { return s.lim }
+
+type pc10AnthropicLoopbackClient struct {
+	loopbackURL  string
+	policy       providerprofile.PromptCachePolicy
+	providerID   string
+	modelID      string
+	windowTokens int
+	registryFn   func() *llm.Registry
+	seq          atomic.Int64
+}
+
+func (c *pc10AnthropicLoopbackClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	reg := c.registryFn()
+	if reg == nil {
+		return nil, fmt.Errorf("fail-closed: llm.Registry unavailable")
+	}
+	provID := strings.TrimSpace(c.providerID)
+	if provID == "" {
+		provID = "anthropic"
+	}
+	screened, err := reg.ScreenOutbound(ctx, llm.ScreenDestination{ID: provID, ProviderID: provID}, req)
+	if err != nil {
+		return nil, err
+	}
+	prodKind, err := resolveProductionProducerKind(ctx, screened)
+	if err != nil {
+		return nil, err
+	}
+	callID := strings.TrimSpace(screened.Debug.CallID)
+	if callID == "" {
+		return nil, fmt.Errorf("missing production dispatch CallID (producer=%s)", prodKind)
+	}
+	step := int(c.seq.Add(1))
+	fwd := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, rErr := io.ReadAll(r.Body)
+		if rErr != nil {
+			http.Error(w, rErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		outReq, nErr := http.NewRequestWithContext(r.Context(), r.Method, c.loopbackURL+r.URL.Path, strings.NewReader(string(body)))
+		if nErr != nil {
+			http.Error(w, nErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				outReq.Header.Add(k, v)
+			}
+		}
+		outReq.Header.Set(hdrLogicalID, callID)
+		outReq.Header.Set(hdrProducer, string(prodKind))
+		outReq.Header.Set(hdrStepIndex, strconv.Itoa(step))
+		resp, dErr := http.DefaultTransport.RoundTrip(outReq)
+		if dErr != nil {
+			http.Error(w, dErr.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		for k, vs := range resp.Header {
+			for _, v := range vs {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer fwd.Close()
+
+	modelID := strings.TrimSpace(c.modelID)
+	if modelID == "" {
+		modelID = "claude-sonnet-4-6"
+	}
+	if screened.Model == "" {
+		screened.Model = modelID
+	}
+	thinkOff := false
+	screened.ThinkingOverride = &modelcall.ThinkingOverride{Enabled: &thinkOff}
+	win := c.windowTokens
+	if win <= 0 {
+		win = 131072
+	}
+	ap := anthropic.New(provID, fwd.URL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).WithPromptCache(c.policy)
+	defer ap.CloseIdleConnections()
+	return ap.Complete(ctx, screened)
+}
+
+func (c *pc10AnthropicLoopbackClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	comp, err := c.Complete(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan modelcall.StreamChunk, 1)
+	ch <- modelcall.StreamChunk{
+		Content:    comp.Content,
+		ToolCalls:  comp.ToolCalls,
+		Usage:      comp.Usage,
+		Done:       true,
+		StopReason: comp.StopReason,
+	}
+	close(ch)
+	return ch, nil
+}
 
 type capturedAnthropicSend struct {
 	CallID       string
@@ -398,9 +502,12 @@ func TestPC10Decision007UTF8MultibyteAndWorkerSummaryCodePoints(t *testing.T) {
 	hostDir := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
 	var h *wiring.Harness
-	client := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      claudePolicy,
+	client := &pc10AnthropicLoopbackClient{
+		loopbackURL:  srv.URL,
+		policy:       claudePolicy,
+		providerID:   "anthropic",
+		modelID:      "claude-sonnet-4-6",
+		windowTokens: 131072,
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
@@ -715,9 +822,12 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 	hostDir := t.TempDir()
 	wiring.CleanupBundledRuntime(t, filepath.Join(hostDir, "config"))
 	var h *wiring.Harness
-	client := &re04ScreenedLoopbackClient{
-		loopbackURL: srv.URL,
-		policy:      claudePolicy,
+	client := &pc10AnthropicLoopbackClient{
+		loopbackURL:  srv.URL,
+		policy:       claudePolicy,
+		providerID:   "anthropic",
+		modelID:      "claude-sonnet-4-6",
+		windowTokens: explicitWindow,
 		registryFn: func() *llm.Registry {
 			if h == nil || h.Sessions == nil || h.Sessions.Manager == nil {
 				return nil
