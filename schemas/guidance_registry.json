@@ -523,9 +523,10 @@
       "summary": "Command output delivery stopped at the {{ paintedwolf.resource }} limit of {{ paintedwolf.maximum }}."
     },
     "COMMAND_PLATFORM_UNAVAILABLE": {
+      "branch_instruction": "{% if paintedwolf.python_bundled_unavailable %}{% if paintedwolf.pending_held_operation_id %}Keep earlier completed steps in place and resolve the pending held operation.{% else %}{% if paintedwolf.python_prior_effects_uncertain %}Verify the uncertain state before continuing; do not replay earlier stages.{% else %}{% if paintedwolf.python_prior_effects_completed %}Preserve earlier completed effects and avoid replaying completed stages.{% else %}{% if paintedwolf.python_path_alternative_available %}Run only the unexecuted Python stage rather than replaying earlier work.{% else %}Do not retry bundled Python or attempt external execution on this surface.{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}",
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "This native command operation is unavailable on the current platform."
+      "summary": "{% if paintedwolf.python_bundled_unavailable %}The bundled Python runtime is unavailable before executing {% if paintedwolf.command %}`{{ paintedwolf.command }}`{% else %}this Python stage{% endif %}.{% else %}This native command operation is unavailable on the current platform.{% endif %}"
     },
     "COMMAND_PUBLICATION_PENDING": {
       "category": "recoverable",
