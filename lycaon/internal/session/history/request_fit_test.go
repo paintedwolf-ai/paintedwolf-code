@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -488,7 +489,7 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 	initialHistory := []api.Message{chk, sum, u2, a2}
 	proj := projectRequest(messages, initialHistory)
 
-	notice := api.Message{RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
+	notice := api.Message{RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
 	reorderedHistory := []api.Message{u2, chk, sum, notice, a2}
 	replaced := proj.replace(reorderedHistory)
 
@@ -669,19 +670,19 @@ func joinMessageContents(msgs []api.Message) string {
 	return b.String()
 }
 func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
-	roles, err := enumvalues.Of[api.RequestFrameRole]()
+	roles, err := enumvalues.Of[requestframe.Role]()
 	testutil.FailErr(t, "enumerate frame roles", err)
 	for _, role := range roles {
-		row := api.Message{Role: api.MessageRoleSystem, RequestFrame: role}
+		row := api.Message{Role: api.MessageRoleSystem, RequestAssembly: requestframe.State{Role: role}}
 		ir := compaction.ContextMessageFromAPI(row)
-		if got := compaction.ContextMessageToAPI(ir); got.RequestFrame != role {
-			t.Fatalf("%s round trip returned %s", role, got.RequestFrame)
+		if got := compaction.ContextMessageToAPI(ir); got.RequestAssembly.Role != role {
+			t.Fatalf("%s round trip returned %s", role, got.RequestAssembly.Role)
 		}
 		body, err := json.Marshal(row)
 		testutil.FailErr(t, "encode message", err)
 		var decoded api.Message
 		testutil.FailErr(t, "decode message", json.Unmarshal(body, &decoded))
-		if decoded.RequestFrame != "" {
+		if decoded.RequestAssembly.Role != "" {
 			t.Fatalf("%s survived wire encoding", role)
 		}
 		conversation := api.Message{ID: "conversation", Ord: 1, Role: api.MessageRoleUser}

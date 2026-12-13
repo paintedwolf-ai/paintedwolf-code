@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -227,13 +228,13 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}))
 
 	staleNotice := api.Message{
-		RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID,
-		Role:           api.MessageRoleSystem,
-		Origin:         api.MessageOriginHost,
-		Authority:      api.ContentAuthoritySystem,
-		TrustTier:      api.ContentTrustTierTrusted,
-		ContextPinned:  true,
-		ModelProjected: true,
+		ID:              historyCoverageNoticeID,
+		Role:            api.MessageRoleSystem,
+		Origin:          api.MessageOriginHost,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
+		ContextPinned:   true,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage, ModelProjected: true},
 		ContentParts: []api.MessageContentPart{{
 			Source:    api.ContentSourceAuthorityNotice,
 			Content:   "Authority header",
@@ -267,7 +268,7 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	staleNotice := api.Message{
-		RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: historyCoverageNoticeID,
 		Role:          api.MessageRoleSystem,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,

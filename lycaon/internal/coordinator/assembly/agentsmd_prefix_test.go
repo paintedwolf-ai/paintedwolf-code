@@ -5,18 +5,19 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func testPolicyMsg(rootID, path, content string) api.Message {
 	return api.Message{
-		RequestFrame: api.RequestFrameProjectGuidance,
-		ID:           "host-agent-policy-test/" + rootID + "/" + path,
-		Role:         api.MessageRoleSystem,
-		Content:      content,
-		Origin:       api.MessageOriginProject,
-		Authority:    api.ContentAuthorityDeveloper,
-		TrustTier:    api.ContentTrustTierTrusted,
+		RequestAssembly: requestframe.State{Role: requestframe.ProjectGuidance},
+		ID:              "host-agent-policy-test/" + rootID + "/" + path,
+		Role:            api.MessageRoleSystem,
+		Content:         content,
+		Origin:          api.MessageOriginProject,
+		Authority:       api.ContentAuthorityDeveloper,
+		TrustTier:       api.ContentTrustTierTrusted,
 		SourceContext: &api.SourceContext{
 			Locations: []api.NavigationTarget{{
 				ProjectID: "proj",
@@ -164,7 +165,7 @@ func TestBuildCompletionMessagesPlacesRootPolicyBeforeHistoryAndAfterStanding(t 
 func TestProjectPolicyPrefixRequiresTrustedWholeMessage(t *testing.T) {
 	base := testPolicyMsg("root", "AGENTS.md", "guidance")
 	for _, change := range []func(*api.Message){
-		func(m *api.Message) { m.RequestFrame = "" },
+		func(m *api.Message) { m.RequestAssembly.Role = "" },
 		func(m *api.Message) { m.Role = api.MessageRoleUser },
 		func(m *api.Message) { m.Origin = api.MessageOriginTool },
 		func(m *api.Message) { m.Authority = api.ContentAuthorityNone },

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -220,7 +221,7 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	}
 	var beforeIntent, tail, notice []api.Message
 	for i, msg := range history {
-		if msg.RequestFrame == api.RequestFrameHistoryCoverage {
+		if msg.RequestAssembly.Role == requestframe.HistoryCoverage {
 			notice = append(notice[:0], msg)
 			continue
 		}

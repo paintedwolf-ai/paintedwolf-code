@@ -65,7 +65,7 @@ func TestContextMessageRoundTripPreservesProjection(t *testing.T) {
 		t.Fatalf("round trip changed count: %d -> %d", len(projected), len(round))
 	}
 	for i := range round {
-		if !round[i].ModelProjected {
+		if !round[i].RequestAssembly.ModelProjected {
 			t.Fatalf("message %d lost ModelProjected through the IR", i)
 		}
 	}

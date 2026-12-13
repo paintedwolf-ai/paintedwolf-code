@@ -290,18 +290,18 @@ var rehydrateCanonical = DeclareFields[Message](FieldSet{
 
 // rehydrateKeeps are decided by the projection, even when it leaves them empty.
 var rehydrateKeeps = DeclareFields[Message](FieldSet{
-	"Content":                "the projection's content is the compacted text",
-	"ContentParts":           "parts are compacted with the content",
-	"ToolCalls":              "the projection decides which calls stay paired with results",
-	"ToolResult":             "compaction rewrites the result; callers restore it with the compacted text",
-	"EvidenceHandles":        "handles follow the projected content",
-	"CompactedChunk":         "compaction state belongs to the projection",
-	"CompactionCheckpoint":   "compaction state belongs to the projection",
-	"Diet":                   "compaction state belongs to the projection",
-	"ContextPinned":          "prompt assembly marks the projection",
-	"PromptCacheBreakpoint":  "prompt assembly marks the projection",
-	"MessageRequestAssembly": "transient request assembly state",
-	"ModelReasoning":         "restored below only for an unchanged assistant turn",
+	"Content":               "the projection's content is the compacted text",
+	"ContentParts":          "parts are compacted with the content",
+	"ToolCalls":             "the projection decides which calls stay paired with results",
+	"ToolResult":            "compaction rewrites the result; callers restore it with the compacted text",
+	"EvidenceHandles":       "handles follow the projected content",
+	"CompactedChunk":        "compaction state belongs to the projection",
+	"CompactionCheckpoint":  "compaction state belongs to the projection",
+	"Diet":                  "compaction state belongs to the projection",
+	"ContextPinned":         "prompt assembly marks the projection",
+	"PromptCacheBreakpoint": "prompt assembly marks the projection",
+	"RequestAssembly":       "transient request assembly state",
+	"ModelReasoning":        "restored below only for an unchanged assistant turn",
 })
 
 // RehydrateTranscriptProjectionFields restores what a lossy projection of a

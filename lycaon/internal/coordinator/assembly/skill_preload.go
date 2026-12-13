@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,7 +43,7 @@ func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess 
 	if err != nil || block == "" {
 		return api.Message{}, "", false
 	}
-	return api.Message{ID: "host-skill-procedure", RequestFrame: api.RequestFrameSkillProcedure, Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-procedure", RequestAssembly: requestframe.State{Role: requestframe.SkillProcedure}, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, preload.Tool, true
 }
 
@@ -68,7 +69,7 @@ func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api
 	if err != nil || block == "" {
 		return api.Message{}, false
 	}
-	return api.Message{ID: "host-skill-pointer", RequestFrame: api.RequestFrameSkillPointer, Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-pointer", RequestAssembly: requestframe.State{Role: requestframe.SkillPointer}, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, true
 }
 
@@ -136,7 +137,7 @@ func firstToolBatchEndInTurn(messages []api.Message, from int, tool string) int 
 }
 
 func isCompactedOrOmittedTurnBoundary(msg api.Message) bool {
-	if msg.CompactionCheckpoint || msg.RequestFrame.Properties().HistoryBoundary {
+	if msg.CompactionCheckpoint || msg.RequestAssembly.Role.Properties().HistoryBoundary {
 		return true
 	}
 	return messageview.IsCompactionSummary(msg.ContentParts)

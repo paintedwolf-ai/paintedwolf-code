@@ -23,7 +23,7 @@ func isCompactionHeadRow(row api.Message, viewByID map[string]api.Message) bool 
 }
 
 func isProjectedHistoryMetadata(row api.Message) bool {
-	return isCompactionSummaryOrCheckpoint(row) || row.RequestFrame.Properties().Metadata
+	return isCompactionSummaryOrCheckpoint(row) || row.RequestAssembly.Role.Properties().Metadata
 }
 
 type interleavedFrameRow struct {
@@ -51,8 +51,8 @@ func projectRequest(messages, history []api.Message) requestProjection {
 		}
 	}
 	belongsToHistory := func(row api.Message) bool {
-		if row.RequestFrame != "" {
-			return row.RequestFrame.Properties().ProjectedHistory
+		if row.RequestAssembly.Role != "" {
+			return row.RequestAssembly.Role.Properties().ProjectedHistory
 		}
 		return ids[row.ID] || isCompactionSummaryOrCheckpoint(row)
 	}

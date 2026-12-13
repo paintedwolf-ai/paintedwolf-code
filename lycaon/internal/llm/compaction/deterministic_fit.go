@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -218,7 +219,7 @@ func contextTrimNotice() ContextMessage {
 	return ContextMessage{
 		ID: contextTrimNoticeID,
 		ContextMessageProvenance: ContextMessageProvenance{
-			RequestFrame: api.RequestFrameContextTrim,
+			RequestFrame: requestframe.ContextTrim,
 			Origin:       api.MessageOriginHost,
 			Authority:    api.ContentAuthoritySystem,
 			TrustTier:    api.ContentTrustTierTrusted,
@@ -232,7 +233,7 @@ func contextTrimNotice() ContextMessage {
 // hasContextTrimNotice reports whether an earlier pass already stated the cut.
 func hasContextTrimNotice(messages []ContextMessage) bool {
 	for i := range messages {
-		if messages[i].RequestFrame == api.RequestFrameContextTrim {
+		if messages[i].RequestFrame == requestframe.ContextTrim {
 			return true
 		}
 	}
@@ -243,7 +244,7 @@ func hasContextTrimNotice(messages []ContextMessage) bool {
 func withoutContextTrimNotice(messages []ContextMessage) []ContextMessage {
 	kept := messages[:0:0]
 	for i := range messages {
-		if messages[i].RequestFrame == api.RequestFrameContextTrim {
+		if messages[i].RequestFrame == requestframe.ContextTrim {
 			continue
 		}
 		kept = append(kept, messages[i])

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -255,7 +256,7 @@ func rowsFromCut(rows []api.Message, held int64) ([]api.Message, int64) {
 	for _, row := range rows {
 		lo := bounds.minOrd(row)
 		switch {
-		case row.RequestFrame.Properties().HistoryBoundary:
+		case row.RequestAssembly.Role.Properties().HistoryBoundary:
 		case row.Ord > 0 && lo < held && !row.ContextPinned:
 			if firstDropped == 0 || lo < firstDropped {
 				firstDropped = lo
@@ -320,7 +321,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 	rows := make([]api.Message, 0, len(history))
 	prior := false
 	for i, row := range history {
-		if row.RequestFrame == api.RequestFrameHistoryCoverage {
+		if row.RequestAssembly.Role == requestframe.HistoryCoverage {
 			prior = true
 			for _, after := range history[i+1:] {
 				if after.Ord > 0 {
@@ -402,7 +403,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := fitted[:0:0]
 		for _, row := range fitted {
-			if !row.RequestFrame.Properties().HistoryBoundary {
+			if !row.RequestAssembly.Role.Properties().HistoryBoundary {
 				kept = append(kept, row)
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/requestframe"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -205,7 +206,7 @@ func policyBefore(a, b agentpolicy.Revision) bool {
 
 func scopedMessage(sess *api.Session, file governance.ScopedAgentsMD, content string) api.Message {
 	return api.Message{
-		RequestFrame: api.RequestFrameProjectGuidance, Role: api.MessageRoleSystem, Content: content,
+		RequestAssembly: requestframe.State{Role: requestframe.ProjectGuidance}, Role: api.MessageRoleSystem, Content: content,
 		Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted,
 		SourceContext: &api.SourceContext{Locations: []api.NavigationTarget{{ProjectID: sess.ProjectID, RootID: file.Revision.RootID, Path: file.Revision.Path, EntryKind: api.NavigationEntryKindFile}}},
 	}
