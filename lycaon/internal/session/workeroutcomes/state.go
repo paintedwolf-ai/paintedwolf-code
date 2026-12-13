@@ -49,6 +49,7 @@ type StateTranscript interface {
 
 type State struct {
 	workers         CycleLedger
+	boundedLedger   BoundedParentLedger
 	workerFacts     WorkerFactsPort
 	workerEnabled   bool
 	sessionStore    StateSessions
@@ -79,6 +80,7 @@ func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs 
 
 type StatePorts struct {
 	Workers         CycleLedger
+	BoundedLedger   BoundedParentLedger
 	WorkerFacts     WorkerFactsPort
 	WorkerEnabled   bool
 	SessionStore    StateSessions
@@ -92,7 +94,7 @@ type StatePorts struct {
 
 func NewState(ports StatePorts) *State {
 	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
-	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, boundedLedger: ports.BoundedLedger, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
 func (m *State) SetWorkers(workers CycleLedger) {
 	m.workers = workers
@@ -100,6 +102,7 @@ func (m *State) SetWorkers(workers CycleLedger) {
 		m.workerEnabled = true
 	}
 }
+func (m *State) SetBoundedLedger(bounded BoundedParentLedger) { m.boundedLedger = bounded }
 func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
 	m.workerFacts = facts
 	if facts.Records != nil {
@@ -115,59 +118,30 @@ func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {
 
 var workerCycleLog = observability.LazyComponent("worker_cycle")
 
-// ParentSessionInFlightWorkers returns pending and running jobs for a coordinator parent.
-func ParentSessionInFlightWorkers(
+// ParentSessionRuntimeOccupied reports whether active worker execution or
+// pending outcome delivery occupies the parent's runtime. Delivered asking
+// decisions and prerequisite holds are task obligations rather than runtime
+// occupancy.
+func ParentSessionRuntimeOccupied(
 	ctx context.Context,
 	list CycleLedger,
 	projectID, parentSessionID string,
-) ([]api.WorkerTask, error) {
+) (bool, error) {
 	if list == nil {
-		return nil, nil
+		return false, nil
 	}
-	parentSessionID = strings.TrimSpace(parentSessionID)
-	projectID = strings.TrimSpace(projectID)
-	if parentSessionID == "" || projectID == "" {
-		return nil, nil
-	}
-	return list.ListBySession(
-		ctx,
-		projectID,
-		parentSessionID,
-		api.WorkerStatusPending,
-		api.WorkerStatusRunning,
-	)
-}
-
-// ParentSessionPendingOverlayPromote returns completed write workers whose
-// isolated overlays still await a merge decision.
-func ParentSessionPendingOverlayPromote(
-	ctx context.Context,
-	list CycleLedger,
-	projectID, parentSessionID string,
-) ([]api.WorkerTask, error) {
-	if list == nil {
-		return nil, nil
-	}
-	parentSessionID = strings.TrimSpace(parentSessionID)
-	projectID = strings.TrimSpace(projectID)
-	if parentSessionID == "" || projectID == "" {
-		return nil, nil
-	}
-	tasks, err := list.ListBySession(ctx, projectID, parentSessionID, api.WorkerStatusComplete)
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		Ledger:               list,
+	})
 	if err != nil {
-		return nil, err
+		return true, err
 	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			continue
-		}
-		if task.MergeStatus != api.WorkerMergeStatusPending {
-			continue
-		}
-		pending = append(pending, task)
+	if !reading.Known {
+		return true, reading.Unknown
 	}
-	return pending, nil
+	return reading.RuntimeOccupied(), nil
 }
 
 // ParentSessionWorkerCycleIdle reports whether whole-set waits are satisfied,
@@ -209,6 +183,7 @@ func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReadin
 		CoordinatorSessionID: sess.ID,
 		WorkerEnabled:        m.workerEnabled && !sess.IsWorkerChild(),
 		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 }
@@ -243,6 +218,7 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 		CoordinatorSessionID: parentSessionID,
 		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
+		BoundedLedger:        m.boundedLedger,
 		Facts:                m.workerFacts,
 	})
 	if err != nil {
@@ -260,8 +236,14 @@ func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state
 		reading, err := m.ReadParent(ctx, sess)
 		if err != nil || !reading.Known {
 			state.WorkerReadUnknown = true
+			kind := ReadUnknownNone
+			if uerr, ok := IsReadUnknown(err); ok {
+				kind = uerr.Kind
+			} else if reading.Unknown != nil {
+				kind = reading.Unknown.Kind
+			}
 			workerCycleLog.Warn("parent worker reading failed",
-				"session_id", sess.ID, "project_id", sess.ProjectID, "err", err)
+				"session_id", sess.ID, "project_id", sess.ProjectID, "unknown_kind", kind, "err", err)
 			return
 		}
 		state.WorkerGeneration = reading.Generation

@@ -117,6 +117,7 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.queue,
+		BoundedLedger:        f.queue.ParentReads,
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records: f.records,
 			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
@@ -254,5 +255,43 @@ func TestMixedBoardIdleNamedWorkerAndUnlinkedParkedJob(t *testing.T) {
 	summary := board.BuildBoardSummary(api.BoardSnapshot{Workers: &workersSlice})
 	if !strings.Contains(summary, "2 worker(s) in flight") {
 		t.Fatalf("mixed board summary = %q, want 2 worker(s) in flight (1 named active + 1 unlinked parked, no double count)", summary)
+	}
+}
+
+// TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait proves that
+// RuntimeOccupied blocks on active/parked execution and undelivered outcomes
+// (including undelivered needs_decision), clears once needs_decision is
+// delivered, and leaves WholeSetWait interrupting with WaitInterruptDecision.
+func TestRuntimeOccupiedSeparatesDeliveredDecisionFromWholeSetWait(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	w := f.createWorker(t, "dec-obs", "c-dec-obs", "path-explorer", "read", "")
+	jobID := f.enqueueAndAdmit(t, w, "job-dec-obs", api.WorkerStatusHeld, readScope, "", nil)
+	f.decisions.byChild["c-dec-obs"] = api.WorkerDecisionRequest{WorkerID: jobID, Question: "Proceed?"}
+	_, err := f.db.ExecContext(t.Context(),
+		`UPDATE worker_jobs SET result_json = '{"status":"needs_decision"}' WHERE id = ?`, jobID)
+	testutil.FailErr(t, "set needs_decision payload", err)
+
+	// Before delivery: both RuntimeOccupied and WholeSetWait treat it as active.
+	rBefore := f.read(t)
+	occBefore, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	testutil.FailErr(t, "ParentSessionRuntimeOccupied before", err)
+	if !rBefore.RuntimeOccupied() || !occBefore {
+		t.Fatal("undelivered needs_decision must keep RuntimeOccupied=true")
+	}
+	if ws := rBefore.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		t.Fatalf("before delivery WholeSetWait = %+v, want WaitInterruptDecision", ws)
+	}
+
+	// After delivery: runtime is no longer occupied, but WholeSetWait still interrupts for the decision.
+	testutil.FailErr(t, "deliver decision", f.queue.MarkOutcomeDelivered(t.Context(), jobID))
+	rAfter := f.read(t)
+	occAfter, err := workeroutcomes.ParentSessionRuntimeOccupied(t.Context(), f.queue, f.projectID, f.parentID)
+	testutil.FailErr(t, "ParentSessionRuntimeOccupied after", err)
+	if rAfter.RuntimeOccupied() || occAfter {
+		t.Fatal("delivered needs_decision is a task obligation, not runtime occupancy")
+	}
+	if ws := rAfter.WholeSetWait(""); ws.Satisfied || ws.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		t.Fatalf("after delivery WholeSetWait = %+v, want WaitInterruptDecision", ws)
 	}
 }

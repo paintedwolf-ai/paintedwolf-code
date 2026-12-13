@@ -141,6 +141,14 @@ func (m *Host) SetWorkerFacts(facts workeroutcomes.WorkerFactsPort) {
 	}
 }
 
+// SetBoundedWorkerLedger sets the parent-scoped unresolved read store for the
+// shared parent worker reading.
+func (m *Host) SetBoundedWorkerLedger(bounded workeroutcomes.BoundedParentLedger) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetBoundedLedger(bounded)
+	}
+}
+
 // SetDeliveredWorkers sets how surface selection counts delivered workers.
 func (m *Host) SetDeliveredWorkers(count workeroutcomes.DeliveredWorkers) {
 	if m != nil && m.Workers.State != nil {
