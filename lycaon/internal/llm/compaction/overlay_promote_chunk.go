@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )

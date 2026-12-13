@@ -6,7 +6,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -29,7 +28,7 @@ func (p *Publication) bindOutput(ctx context.Context, destination commandprogram
 		subject, subErr := pathgrant.OutputRedirectSubject(path)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
-				Code: isolation.CodePathTooLong,
+				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": destination.Redirect.Operator},
 			}
 		}
@@ -53,7 +52,7 @@ func (p *Publication) bindInput(ctx context.Context, operator, path string) (pro
 		subject, subErr := pathgrant.InputRedirectSubject(path)
 		if pathgrant.IsPathTooLong(subErr) {
 			return bound, tc, &toolrejection.ToolReject{
-				Code: isolation.CodePathTooLong,
+				Code: policycode.SandboxPathTooLong,
 				Data: map[string]any{"path": path, "operator": operator},
 			}
 		}

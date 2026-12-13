@@ -223,15 +223,15 @@ func buildComposedApprovalRaise(
 
 func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
 	if final == nil {
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	}
 	switch final.Status {
 	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	case hitl.DecisionStatusExpired:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
 	case hitl.DecisionStatusCanceled:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
@@ -661,16 +661,16 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 
 // localPortDenialCode is the refusal the single-axis and combined local
 // network reviews give for the directions a local port target asks for.
-func localPortDenialCode(target hitl.ApprovalTarget) string {
+func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 	listen, _ := target.Details["listen"].(bool)
 	connect, _ := target.Details["connect"].(bool)
 	switch {
 	case listen && connect:
-		return isolation.CodeLocalNetworkDenied
+		return policycode.SandboxLocalNetworkDenied
 	case listen:
-		return isolation.CodeLocalListenDenied
+		return policycode.SandboxLocalListenDenied
 	default:
-		return isolation.CodeLoopbackConnectDenied
+		return policycode.SandboxLoopbackConnectDenied
 	}
 }
 

@@ -191,16 +191,16 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialControlPlanePolicy,
 			},
-			wantWriteCode: isolation.CodeControlPlaneDenied,
-			wantReadCode:  isolation.CodeControlPlaneDenied,
+			wantWriteCode: policycode.SandboxControlPlaneDenied,
+			wantReadCode:  policycode.SandboxControlPlaneDenied,
 		},
 		{
 			name: "path_too_long",
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialPathTooLong,
 			},
-			wantWriteCode: isolation.CodePathTooLong,
-			wantReadCode:  isolation.CodePathTooLong,
+			wantWriteCode: policycode.SandboxPathTooLong,
+			wantReadCode:  policycode.SandboxPathTooLong,
 		},
 		{
 			name: "user_declined",
@@ -208,8 +208,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				DenialCause:  isolation.PathDenialUserDeclined,
 				UserGuidance: "Keep writes inside the project workspace.",
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied,
+			wantReadCode:  policycode.SandboxReadPathDenied,
 			wantGuidance:  "Keep writes inside the project workspace.",
 		},
 		{
@@ -217,16 +217,16 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialPriorUserDeclined,
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied,
+			wantReadCode:  policycode.SandboxReadPathDenied,
 		},
 		{
 			name: "nonhuman_or_unattributed_rejected",
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialNonHumanRejected,
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable,
+			wantReadCode:  policycode.SandboxApprovalUnavailable,
 		},
 		{
 			name: "approval_unavailable_and_unknown_cause",
@@ -234,8 +234,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				Authorized:  false,
 				DenialCause: isolation.PathDenialCause("unexpected_cause"),
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable,
+			wantReadCode:  policycode.SandboxApprovalUnavailable,
 		},
 	}
 
@@ -341,9 +341,9 @@ func TestComposedLocalPortDenialFollowsTheRequestedDirections(t *testing.T) {
 		port hitl.LocalPort
 		want string
 	}{
-		{hitl.LocalPort{Port: 8080, Connect: true}, isolation.CodeLoopbackConnectDenied},
-		{hitl.LocalPort{Port: 8080, Listen: true}, isolation.CodeLocalListenDenied},
-		{hitl.LocalPort{AnyPort: true, Listen: true, Connect: true}, isolation.CodeLocalNetworkDenied},
+		{hitl.LocalPort{Port: 8080, Connect: true}, policycode.SandboxLoopbackConnectDenied},
+		{hitl.LocalPort{Port: 8080, Listen: true}, policycode.SandboxLocalListenDenied},
+		{hitl.LocalPort{AnyPort: true, Listen: true, Connect: true}, policycode.SandboxLocalNetworkDenied},
 	} {
 		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{
 			Kind:    hitl.ApprovalSubjectLocalPort,

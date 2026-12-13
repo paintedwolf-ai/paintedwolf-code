@@ -494,7 +494,7 @@ func preRunEgressDenial(tool string, args map[string]any, tc tools.ToolContext, 
 		}})
 	}
 	return &toolrejection.ToolReject{
-		Code: isolation.CodeRemotePackageCapabilityDenied,
+		Code: policycode.RemotePackageExecutionCapabilityDenied,
 		Data: map[string]any{"command": commandsurface.PrimaryCommandLine(args, nil), "reason": decision.Reason},
 	}
 }

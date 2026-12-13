@@ -153,7 +153,7 @@ func pathPreflightReject(
 		}
 	case isolation.PathDenialPathTooLong:
 		return &toolrejection.ToolReject{
-			Code: isolation.CodePathTooLong,
+			Code: policycode.SandboxPathTooLong,
 			Data: map[string]any{"path": path, "capability": capability},
 		}
 	case isolation.PathDenialUserDeclined, isolation.PathDenialPriorUserDeclined, isolation.PathDenialNonHumanRejected:

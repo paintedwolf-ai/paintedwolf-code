@@ -631,7 +631,7 @@ func (r *NativeEngineRuntime) buildPreopens(
 // contextEndedStop is the stop a run records when its context ends.
 func contextEndedStop(err error) TerminalStop {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return TerminalStop{Code: StopCancelled, Reason: "execution timed out"}
+		return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution timed out"}
 	}
-	return TerminalStop{Code: StopCancelled, Reason: "execution canceled"}
+	return TerminalStop{Code: policycode.PythonCancelled, Reason: "execution canceled"}
 }
