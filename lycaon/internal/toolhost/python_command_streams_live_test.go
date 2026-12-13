@@ -1,0 +1,443 @@
+package toolhost
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/portablepython"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+)
+
+func requireStagedPortablePython(t *testing.T) *portablepython.Service {
+	t.Helper()
+	if os.Getenv(portablepython.EnvImageDir) == "" && os.Getenv(pythonruntime.EnvEngineDir) == "" && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" {
+		t.Skip("native Python qualification requires the staged image and engine")
+	}
+	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
+	testutil.FailErr(t, "stage portable Python service", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(context.Background())) })
+	return svc
+}
+
+func newLivePythonRunner(t *testing.T, svc *portablepython.Service) *portablePythonRunner {
+	t.Helper()
+	effects, err := toolcontract.NewCommandEffects(
+		toolcontract.CommandReadOnly,
+		toolcontract.CommandMutation,
+		toolcontract.CommandNetworkEgress,
+	)
+	testutil.FailErr(t, "build command effects", err)
+	profile := sandbox.ToolProfile{
+		ID:             "implement",
+		Tools:          map[string]bool{"command": true, "python": true},
+		CommandEffects: effects,
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
+	secrets := new(toolexecution.Secrets)
+	secrets.SetSecretResolver(new(secretcap.Service))
+	runner := &portablePythonRunner{service: svc, boundary: boundary, secrets: secrets}
+	testutil.FailErr(t, "register HTTP authority", runner.registerHTTP(httpaction.Deps{}))
+	return runner
+}
+
+func liveToolContext(dir, scratch, sessionID, callID string) (tools.ToolContext, *tools.ToolInvocationOut) {
+	out := &tools.ToolInvocationOut{}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = sessionID
+	tc.Identity.ToolCallID = callID
+	tc.Identity.Agent = "implement"
+	tc.Identity.ProjectID = "proj-1"
+	tc.Source.ActiveRootID = "root-1"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "root-1", Label: "repo", Path: dir}}
+	tc.Host.SessionScratchDir = scratch
+	tc.Effects.Out = out
+	return tc, out
+}
+
+func liveWCStage(received *atomic.Int64, captured *bytes.Buffer) command.NativeOperation {
+	return command.NativeOperation{
+		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
+			return command.NativePrepared{
+				Mode:   "default",
+				Review: commandprogram.BoundArgv{Command: "wc"}.Review("wc"),
+				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					var dst io.Writer = io.Discard
+					if captured != nil {
+						dst = captured
+					}
+					n, err := io.Copy(dst, streams.Input)
+					if err != nil {
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+					}
+					if received != nil {
+						received.Store(n)
+					}
+					_, _ = fmt.Fprintf(streams.Output, "%d\n", n)
+					return toolcontract.ProducerResult{
+						Status:              0,
+						Terminal:            toolcontract.ProducerCompleted,
+						Complete:            true,
+						PublicationEligible: true,
+						EffectCertainty:     toolcontract.NoEffect,
+					}, nil
+				},
+			}, nil
+		},
+	}
+}
+
+func TestLiveMarkdownItStdinEOFAndLargeFileStreams(t *testing.T) {
+	svc := requireStagedPortablePython(t)
+	runner := newLivePythonRunner(t, svc)
+
+	t.Run("stdin abcd newline produces exact 12 bytes HTML without fuel loop", func(t *testing.T) {
+		var received atomic.Int64
+		var captured bytes.Buffer
+		fix := programtest.New(t, programtest.Options{
+			Natives: func(string) map[string]command.NativeOperation {
+				return map[string]command.NativeOperation{"wc": liveWCStage(&received, &captured)}
+			},
+		})
+		fix.Runtime.PortablePython = runner
+
+		raw, err := fix.Call(t, t.Context(), "printf 'abcd\\n' | markdown-it | wc -c")
+		testutil.FailErr(t, "markdown-it stdin pipeline", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+		if got := received.Load(); got != 12 {
+			t.Fatalf("downstream wc received %d bytes (%q), want 12 bytes (<p>abcd</p>\\n)", got, captured.String())
+		}
+		if captured.String() != "<p>abcd</p>\n" {
+			t.Fatalf("markdown-it HTML = %q, want %q", captured.String(), "<p>abcd</p>\n")
+		}
+		if len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "bundled" || outcome.PythonRuntimes[0].Command != "markdown-it" {
+			t.Fatalf("expected bundled markdown-it runtime fact on outcome, got %+v", outcome.PythonRuntimes)
+		}
+	})
+
+	t.Run("80000-letter markdown file delivers all 80008 bytes with budgeted preview", func(t *testing.T) {
+		var received atomic.Int64
+		fix := programtest.New(t, programtest.Options{
+			Natives: func(string) map[string]command.NativeOperation {
+				return map[string]command.NativeOperation{"wc": liveWCStage(&received, nil)}
+			},
+		})
+		fix.Runtime.PortablePython = runner
+		largeContent := strings.Repeat("a", 80000) + "\n"
+		testutil.FailErr(t, "write large.md", os.WriteFile(filepath.Join(fix.Dir, "large.md"), []byte(largeContent), 0o600))
+
+		raw, err := fix.Call(t, t.Context(), "markdown-it large.md | wc -c")
+		testutil.FailErr(t, "markdown-it large.md pipeline", err)
+		var outcome command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal outcome", json.Unmarshal([]byte(raw), &outcome))
+		if outcome.Status != 0 || outcome.StopCode != "" {
+			t.Fatalf("unexpected outcome: %+v", outcome)
+		}
+		if got := received.Load(); got != 80008 {
+			t.Fatalf("downstream wc received %d bytes, want 80008", got)
+		}
+	})
+
+	t.Run("markdown-it options and missing file error preserved", func(t *testing.T) {
+		fix := programtest.New(t, programtest.Options{})
+		fix.Runtime.PortablePython = runner
+
+		raw, err := fix.Call(t, t.Context(), "markdown-it -v")
+		testutil.FailErr(t, "markdown-it -v", err)
+		var outV command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal -v outcome", json.Unmarshal([]byte(raw), &outV))
+		if outV.Status != 0 || !strings.Contains(outV.Stdout, "markdown-it-py") {
+			t.Fatalf("unexpected markdown-it -v outcome: %+v", outV)
+		}
+
+		rawMissing, err := fix.Call(t, t.Context(), "markdown-it missing.md")
+		testutil.FailErr(t, "missing file should be ordinary exit 1", err)
+		var outMissing command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal missing outcome", json.Unmarshal([]byte(rawMissing), &outMissing))
+		if outMissing.Status != 1 || outMissing.StopCode != "" {
+			t.Fatalf("expected ordinary exit 1 without host stop, got %+v", outMissing)
+		}
+	})
+}
+
+func TestLivePythonCommandStreamsParityAndEdgeCases(t *testing.T) {
+	svc := requireStagedPortablePython(t)
+	runner := newLivePythonRunner(t, svc)
+
+	t.Run("direct guest vs command guest vs installed python3 parity", func(t *testing.T) {
+		dir := t.TempDir()
+		scratch := t.TempDir()
+		testutil.FailErr(t, "write data.txt", os.WriteFile(filepath.Join(dir, "data.txt"), []byte("hello-world\n"), 0o600))
+		scriptBody := "import os, sys\nprint(open('data.txt').read().strip(), sys.argv[1:], os.environ.get('PW_TAG', ''))\n"
+		testutil.FailErr(t, "write helper.py", os.WriteFile(filepath.Join(dir, "helper.py"), []byte(scriptBody), 0o600))
+		testutil.FailErr(t, "write scratch_helper.py", os.WriteFile(filepath.Join(scratch, "scratch_helper.py"), []byte("import sys; print('scratch:' + ','.join(sys.argv[1:]))\n"), 0o600))
+
+		// 1. Direct guest tool call
+		directTC, _ := liveToolContext(dir, scratch, "sess-parity", "call-direct")
+		directRaw, err := runner.Run(t.Context(), map[string]any{
+			"script": "helper.py",
+			"args":   []string{"a", "--b"},
+		}, directTC)
+		testutil.FailErr(t, "direct python tool", err)
+		var directResp portablepython.ToolResponse
+		testutil.FailErr(t, "unmarshal direct response", json.Unmarshal([]byte(directRaw), &directResp))
+
+		// 2. Command guest stage via NewPythonNativeOperation
+		cmdTC, cmdOut := liveToolContext(dir, scratch, "sess-parity", "call-command")
+		paths, err := projectpaths.NewProgramPaths(t.Context(), runner.boundary, cmdTC, "")
+		testutil.FailErr(t, "new program paths", err)
+		py3Op := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python3"}, runner, nil)
+		prep, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "helper.py"}, {Value: "a"}, {Value: "--b"}},
+			Invocation: toolcontract.OperationInvocation{
+				Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-parity", ExecutionID: "stage-parity"},
+			},
+		})
+		testutil.FailErr(t, "prepare command python3", err)
+		var cmdCaptured bytes.Buffer
+		res, err := prep.Invoke(t.Context(), cmdTC, commandprogram.Streams{
+			Input:  commandprogram.NullInput(),
+			Output: &cmdCaptured,
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke command python3", err)
+		if res.Status != 0 || !res.Complete {
+			t.Fatalf("unexpected command python3 result: %+v", res)
+		}
+		if cmdCaptured.String() != directResp.Stdout {
+			t.Fatalf("command guest stdout %q != direct guest stdout %q", cmdCaptured.String(), directResp.Stdout)
+		}
+		if len(cmdOut.Facts.PythonStageRuntimes) != 1 {
+			t.Fatalf("expected 1 PythonStageRuntimeFact, got %+v", cmdOut.Facts.PythonStageRuntimes)
+		}
+		rtFact := cmdOut.Facts.PythonStageRuntimes[0]
+		if rtFact.RuntimeKind != "bundled" || rtFact.InitiatingTool != "command" || rtFact.Command != "python3" || rtFact.ExecutionID == "" || rtFact.ProgramID != "prog-parity" || rtFact.StageExecutionID != "stage-parity" {
+			t.Fatalf("unexpected runtime fact: %+v", rtFact)
+		}
+
+		// 3. Installed python3 control (when available on host)
+		if hostPy, lookErr := exec.LookPath("python3"); lookErr == nil {
+			cmd := exec.CommandContext(t.Context(), hostPy, "helper.py", "a", "--b")
+			cmd.Dir = dir
+			hostOut, runErr := cmd.Output()
+			testutil.FailErr(t, "installed python3 control", runErr)
+			if string(hostOut) != cmdCaptured.String() {
+				t.Fatalf("installed python3 stdout %q != command guest stdout %q", string(hostOut), cmdCaptured.String())
+			}
+		}
+
+		// 4. Scratch script invocation
+		scratchPrep, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: filepath.Join(scratch, "scratch_helper.py")}, {Value: "x"}, {Value: "y"}},
+			Invocation: toolcontract.OperationInvocation{
+				Identity: toolcontract.ExecutionIdentity{ProgramID: "prog-parity", ExecutionID: "stage-scratch"},
+			},
+		})
+		testutil.FailErr(t, "prepare scratch script", err)
+		var scratchOut bytes.Buffer
+		_, err = scratchPrep.Invoke(t.Context(), cmdTC, commandprogram.Streams{
+			Input:  commandprogram.NullInput(),
+			Output: &scratchOut,
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke scratch script", err)
+		if scratchOut.String() != "scratch:x,y\n" {
+			t.Fatalf("scratch script stdout = %q, want %q", scratchOut.String(), "scratch:x,y\n")
+		}
+	})
+
+	t.Run("bounded memory above inline limit, binary bytes, early pipe close, heredoc vs data pipe", func(t *testing.T) {
+		dir := t.TempDir()
+		scratch := t.TempDir()
+		tc, _ := liveToolContext(dir, scratch, "sess-streams", "call-streams")
+		paths, err := projectpaths.NewProgramPaths(t.Context(), runner.boundary, tc, "")
+		testutil.FailErr(t, "new program paths", err)
+		py3Op := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python3"}, runner, nil)
+		pyOp := command.NewPythonNativeOperation(toolcontract.CommandSpecification{Name: "python"}, runner, nil)
+
+		// 1. Producer exceeding 64 KiB inline limit by >6x (409,600 bytes)
+		var largeBytes int64
+		prepLarge, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `import sys; [sys.stdout.buffer.write(b"x"*4096) for _ in range(100)]`}},
+			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-large"}},
+		})
+		testutil.FailErr(t, "prepare large producer", err)
+		resLarge, err := prepLarge.Invoke(t.Context(), tc, commandprogram.Streams{
+			Input:  commandprogram.NullInput(),
+			Output: byteCounterWriter{n: &largeBytes},
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke large producer", err)
+		if resLarge.Status != 0 || largeBytes != 409600 {
+			t.Fatalf("large producer status=%d bytes=%d, want status=0 bytes=409600", resLarge.Status, largeBytes)
+		}
+
+		// 2. Binary + NUL + incomplete UTF-8 exact bytes
+		var binBuf bytes.Buffer
+		prepBin, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `import sys; sys.stdout.buffer.write(b"\x00\xff\xfe\xe2\x9c\x93\x00\x80")`}},
+			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-bin"}},
+		})
+		testutil.FailErr(t, "prepare binary producer", err)
+		_, err = prepBin.Invoke(t.Context(), tc, commandprogram.Streams{
+			Input:  commandprogram.NullInput(),
+			Output: &binBuf,
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke binary producer", err)
+		wantBin := []byte{0x00, 0xff, 0xfe, 0xe2, 0x9c, 0x93, 0x00, 0x80}
+		if !bytes.Equal(binBuf.Bytes(), wantBin) {
+			t.Fatalf("binary stdout = %x, want %x", binBuf.Bytes(), wantBin)
+		}
+
+		// 3. Early consumer close (like head -n 1)
+		pr, pw := io.Pipe()
+		prepHead, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}, {Value: "-c"}, {Value: `for i in range(5000): print(f"row-{i}", flush=True)`}},
+			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-head"}},
+		})
+		testutil.FailErr(t, "prepare head producer", err)
+		doneCh := make(chan error, 1)
+		go func() {
+			defer pw.Close()
+			_, invokeErr := prepHead.Invoke(t.Context(), tc, commandprogram.Streams{
+				Input:  commandprogram.NullInput(),
+				Output: pw,
+				Error:  io.Discard,
+			})
+			doneCh <- invokeErr
+		}()
+		line, readErr := bufio.NewReader(pr).ReadString('\n')
+		testutil.FailErr(t, "read first line", readErr)
+		_ = pr.CloseWithError(commandprogram.ErrConsumerClosed)
+		if line != "row-0\n" {
+			t.Fatalf("first line = %q, want %q", line, "row-0\n")
+		}
+		if invokeErr := <-doneCh; !errors.Is(invokeErr, commandprogram.ErrConsumerClosed) {
+			t.Fatalf("expected ErrConsumerClosed on early close, got %v", invokeErr)
+		}
+
+		// 4. Heredoc containing source vs data pipe into -c
+		var heredocOut bytes.Buffer
+		prepHeredoc, err := py3Op.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python3",
+			Argv:        commandprogram.Fields{{Value: "python3"}},
+			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-heredoc"}},
+		})
+		testutil.FailErr(t, "prepare heredoc", err)
+		_, err = prepHeredoc.Invoke(t.Context(), tc, commandprogram.Streams{
+			Input:  io.NopCloser(strings.NewReader("print('heredoc-ok')\n")),
+			Output: &heredocOut,
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke heredoc", err)
+		if heredocOut.String() != "heredoc-ok\n" {
+			t.Fatalf("heredoc stdout = %q, want %q", heredocOut.String(), "heredoc-ok\n")
+		}
+
+		var pipeOut bytes.Buffer
+		prepPipe, err := pyOp.Prepare(t.Context(), paths, nil, commandprogram.OperationRequest{
+			OperationID: "python",
+			Argv:        commandprogram.Fields{{Value: "python"}, {Value: "-c"}, {Value: `import sys; print(sys.stdin.read().upper())`}},
+			Invocation:  toolcontract.OperationInvocation{Identity: toolcontract.ExecutionIdentity{ProgramID: "p1", ExecutionID: "s-pipe"}},
+		})
+		testutil.FailErr(t, "prepare data pipe -c", err)
+		_, err = prepPipe.Invoke(t.Context(), tc, commandprogram.Streams{
+			Input:  io.NopCloser(strings.NewReader("abc")),
+			Output: &pipeOut,
+			Error:  io.Discard,
+		})
+		testutil.FailErr(t, "invoke data pipe -c", err)
+		if pipeOut.String() != "ABC\n" {
+			t.Fatalf("data pipe -c stdout = %q, want %q", pipeOut.String(), "ABC\n")
+		}
+	})
+
+	t.Run("controlled HTTP server broken response preserves EffectUnknown and no replay", func(t *testing.T) {
+		var hits atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			w.Header().Set("Content-Length", "1024")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("partial"))
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+				}
+			}
+		}))
+		defer srv.Close()
+
+		runner.mu.Lock()
+		runner.http.ReviewLoopback = func(_ context.Context, tc tools.ToolContext, _ map[string]any, _ uint16) (tools.ToolContext, error) {
+			return tc, nil
+		}
+		runner.mu.Unlock()
+
+		tc, _ := liveToolContext(t.TempDir(), t.TempDir(), "sess-http", "call-http")
+		var outBuf bytes.Buffer
+		resp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
+			CommandName:      "python3",
+			ProgramID:        "prog-http",
+			StageExecutionID: "stage-http",
+			Mode:             pythonruntime.ModeCode,
+			Code:             fmt.Sprintf("import requests\nr = requests.post(%q, data=b'x', timeout=5)\nprint(r.text)\n", srv.URL),
+			Stdout:           &outBuf,
+			Stderr:           io.Discard,
+			ToolCtx:          tc,
+		})
+		testutil.FailErr(t, "ExecuteCommand with broken HTTP response", err)
+		if got := hits.Load(); got != 1 {
+			t.Fatalf("server hit count = %d, want 1 (must not replay)", got)
+		}
+		if resp.EffectCertainty != toolcontract.EffectUnknown {
+			t.Fatalf("expected EffectUnknown after broken HTTP response, got %q", resp.EffectCertainty)
+		}
+		if resp.BeforeEffect {
+			t.Fatal("expected BeforeEffect=false after HTTP request reached server")
+		}
+	})
+}
+
+type byteCounterWriter struct{ n *int64 }
+
+func (b byteCounterWriter) Write(p []byte) (int, error) {
+	*b.n += int64(len(p))
+	return len(p), nil
+}

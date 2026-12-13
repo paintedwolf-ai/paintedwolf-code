@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -20,19 +21,24 @@ import (
 // PythonExecutionRequest carries a managed Portable Python command invocation
 // from the command evaluator to the Portable Python runtime service.
 type PythonExecutionRequest struct {
-	Mode     pythonruntime.ExecutionMode
-	Code     string
-	Script   string
-	Module   string
-	CLI      string
-	CWD      string
-	Args     []string
-	Env      map[string]string
-	Stdin    io.Reader
-	ReadOnly bool
-	RootPath string
-	RootID   string
-	ToolCtx  tools.ToolContext
+	CommandName      string
+	ProgramID        string
+	StageExecutionID string
+	Mode             pythonruntime.ExecutionMode
+	Code             string
+	Script           string
+	Module           string
+	CLI              string
+	CWD              string
+	Args             []string
+	Env              map[string]string
+	Stdin            io.Reader
+	Stdout           io.Writer
+	Stderr           io.Writer
+	ReadOnly         bool
+	RootPath         string
+	RootID           string
+	ToolCtx          tools.ToolContext
 }
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
@@ -47,9 +53,17 @@ type PythonExecutionResponse struct {
 	Stderr                   string
 	StdoutTruncated          bool
 	StderrTruncated          bool
+	StageStdoutDelivered     bool
+	StageStderrDelivered     bool
+	StageStdoutErr           error
+	StageStderrErr           error
 	ExecutionID              string
 	ReceiptID                string
-	HasEffects               bool
+	Backend                  string
+	EngineTag                string
+	RuntimeImageID           string
+	EffectCertainty          toolcontract.EffectCertainty
+	BeforeEffect             bool
 	StopCode                 string
 	StopMsg                  string
 	RedirectSecretReferences []string
@@ -185,13 +199,18 @@ func runManagedPython(
 		}
 	}
 	req := PythonExecutionRequest{
-		ReadOnly: readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
-		RootPath: cwd.Root.Path,
-		RootID:   rootID,
-		CWD:      rel,
-		Env:      env,
-		Stdin:    streams.Input,
-		ToolCtx:  tc,
+		CommandName:      cmdName,
+		ProgramID:        request.Invocation.Identity.ProgramID,
+		StageExecutionID: request.Invocation.Identity.ExecutionID,
+		ReadOnly:         readOnly || tc.Source.ReadOnly || tc.Source.AskMode,
+		RootPath:         cwd.Root.Path,
+		RootID:           rootID,
+		CWD:              rel,
+		Env:              env,
+		Stdin:            streams.Input,
+		Stdout:           streams.Output,
+		Stderr:           streams.Error,
+		ToolCtx:          tc,
 	}
 	if err := configure(&req); err != nil {
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
@@ -212,22 +231,26 @@ func runManagedPython(
 		outClass = classifyOutputStream(streams.Output)
 		errClass = classifyOutputStream(streams.Error)
 	}
-	stdoutIncomplete := resp.StdoutTruncated && outClass.feedsDownstream()
-	stderrIncomplete := resp.StderrTruncated && errClass.feedsDownstream()
-	effectCertainty := toolcontract.NoEffect
-	if resp.HasEffects {
-		effectCertainty = toolcontract.EffectCompleted
+	stdoutIncomplete := !resp.StageStdoutDelivered && resp.StdoutTruncated && outClass.feedsDownstream()
+	stderrIncomplete := !resp.StageStderrDelivered && resp.StderrTruncated && errClass.feedsDownstream()
+	effectCertainty := resp.EffectCertainty
+	if effectCertainty == "" {
+		effectCertainty = toolcontract.NoEffect
 	}
-	evidence := toolcontract.OperationEvidence{OwnerRef: resp.ReceiptID}
+	evidence := toolcontract.OperationEvidence{
+		OwnerRef:    resp.ReceiptID,
+		Kind:        "bundled_python",
+		EvidenceRef: resp.ExecutionID,
+	}
 
-	if !stdoutIncomplete && resp.Stdout != "" && streams.Output != nil {
+	if !resp.StageStdoutDelivered && !stdoutIncomplete && resp.Stdout != "" && streams.Output != nil {
 		if _, werr := io.WriteString(streams.Output, resp.Stdout); werr != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: effectCertainty, Evidence: evidence}, werr
+			return stageWriteFailureResult(werr, effectCertainty, evidence), werr
 		}
 	}
-	if !stderrIncomplete && resp.Stderr != "" && streams.Error != nil {
+	if !resp.StageStderrDelivered && !stderrIncomplete && resp.Stderr != "" && streams.Error != nil {
 		if _, werr := io.WriteString(streams.Error, resp.Stderr); werr != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: effectCertainty, Evidence: evidence}, werr
+			return stageWriteFailureResult(werr, effectCertainty, evidence), werr
 		}
 	}
 	if resp.StopCode != "" {
@@ -270,7 +293,17 @@ func runManagedPython(
 		result := refusedResult(resp.StopCode)
 		result.EffectCertainty = effectCertainty
 		result.Evidence = evidence
-		return result, toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		return result, &toolrejection.ToolReject{
+			Code:         resp.StopCode,
+			Data:         facts,
+			BeforeEffect: resp.BeforeEffect && effectCertainty == toolcontract.NoEffect,
+		}
+	}
+	if resp.StageStdoutErr != nil {
+		return stageWriteFailureResult(resp.StageStdoutErr, effectCertainty, evidence), resp.StageStdoutErr
+	}
+	if resp.StageStderrErr != nil {
+		return stageWriteFailureResult(resp.StageStderrErr, effectCertainty, evidence), resp.StageStderrErr
 	}
 	if stdoutIncomplete || stderrIncomplete {
 		facts := map[string]any{
@@ -317,4 +350,23 @@ func runManagedPython(
 		EffectCertainty:     effectCertainty,
 		Evidence:            evidence,
 	}, nil
+}
+
+func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCertainty, evidence toolcontract.OperationEvidence) toolcontract.ProducerResult {
+	status := 1
+	var streamLimit *commandprogram.StreamLimitError
+	switch {
+	case errors.Is(werr, commandprogram.ErrConsumerClosed):
+		status = 141
+	case errors.As(werr, &streamLimit):
+		status = 2
+	}
+	return toolcontract.ProducerResult{
+		Status:              status,
+		Terminal:            toolcontract.ProducerFailed,
+		Complete:            false,
+		PublicationEligible: false,
+		EffectCertainty:     effectCertainty,
+		Evidence:            evidence,
+	}
 }

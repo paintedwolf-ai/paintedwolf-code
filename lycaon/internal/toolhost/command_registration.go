@@ -196,9 +196,18 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 
 	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	req.ProgramID = cmdReq.ProgramID
+	req.StageExecutionID = cmdReq.StageExecutionID
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
+	if req.Mode == pythonruntime.ModeScript && strings.TrimSpace(req.Script) != "" {
+		guestScript, resolveErr := resolvePythonGuestPath(cmdReq.ToolCtx, req.Script, true)
+		if resolveErr != nil {
+			return command.PythonExecutionResponse{}, resolveErr
+		}
+		req.Script = guestScript
+	}
 	req.Module = cmdReq.Module
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
@@ -209,6 +218,8 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	req.Env = env
 	req.Stdin = cmdReq.Stdin
+	req.StageStdout = cmdReq.Stdout
+	req.StageStderr = cmdReq.Stderr
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {
 			for j := range req.RootSpecs {
@@ -238,28 +249,94 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, err
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
+	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp)
 	return commandPythonResponseFromTool(resp), nil
 }
 
-func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.PythonExecutionResponse {
-	hasEffects := resp.Settlement != nil && len(resp.Settlement.Published) > 0
-	if !hasEffects && resp.AdmissionEvidence != nil {
-		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
-			if request.Status != 0 && request.Error == "" && !request.PartialFailure {
-				hasEffects = true
-				break
-			}
+func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command.PythonExecutionRequest, resp *portablepython.ToolResponse) {
+	if out == nil || resp == nil {
+		return
+	}
+	stopCode := ""
+	if resp.Stop != nil {
+		stopCode = string(resp.Stop.Code)
+	}
+	cmdName := strings.TrimSpace(cmdReq.CommandName)
+	if cmdName == "" {
+		cmdName = strings.TrimSpace(cmdReq.CLI)
+	}
+	if cmdName == "" {
+		cmdName = "python"
+	}
+	out.Facts = out.Facts.WithPythonStageRuntimes(guidance.PythonStageRuntimeFact{
+		Command:          cmdName,
+		InitiatingTool:   "command",
+		ProgramID:        cmdReq.ProgramID,
+		StageExecutionID: cmdReq.StageExecutionID,
+		RuntimeKind:      "bundled",
+		Backend:          string(resp.Backend),
+		EngineTag:        resp.EngineTag,
+		RuntimeImageID:   resp.RuntimeImageID,
+		ExecutionID:      resp.ExecutionID,
+		ReceiptID:        resp.ReceiptID,
+		ExitCode:         resp.ExitCode,
+		CleanCompletion:  resp.CleanCompletion,
+		StopCode:         stopCode,
+	})
+	if out.PythonReceiptID == "" && strings.TrimSpace(resp.ReceiptID) != "" {
+		out.PythonReceiptID = strings.TrimSpace(resp.ReceiptID)
+	}
+}
+
+func commandPythonEffectCertainty(resp *portablepython.ToolResponse) toolcontract.EffectCertainty {
+	if resp == nil {
+		return toolcontract.NoEffect
+	}
+	certainty := toolcontract.NoEffect
+	if resp.Settlement != nil {
+		if resp.Settlement.PartialFailure != nil || resp.Settlement.PartialFailureError != "" {
+			return toolcontract.EffectUnknown
+		}
+		if len(resp.Settlement.Published) > 0 {
+			certainty = toolcontract.EffectCompleted
 		}
 	}
+	if resp.AdmissionEvidence != nil {
+		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
+			if request.PartialFailure || request.Error != "" || request.Status == 0 {
+				return toolcontract.EffectUnknown
+			}
+			certainty = toolcontract.EffectCompleted
+		}
+	}
+	return certainty
+}
+
+func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.PythonExecutionResponse {
+	certainty := commandPythonEffectCertainty(resp)
+	beforeEffect := false
+	if resp.Stop != nil && certainty == toolcontract.NoEffect && resp.Usage.GuestWork == 0 {
+		hasAdmissions := resp.AdmissionEvidence != nil && (len(resp.AdmissionEvidence.Admissions()) > 0 || len(resp.AdmissionEvidence.HTTPRecords()) > 0)
+		hasDocs := resp.DocumentEvidence != nil && (len(resp.DocumentEvidence.Reads()) > 0 || len(resp.DocumentEvidence.Publications()) > 0)
+		beforeEffect = !hasAdmissions && !hasDocs
+	}
 	out := command.PythonExecutionResponse{
-		ExitCode:        resp.ExitCode,
-		Stdout:          resp.Stdout,
-		Stderr:          resp.Stderr,
-		StdoutTruncated: resp.StdoutTruncated,
-		StderrTruncated: resp.StderrTruncated,
-		ExecutionID:     resp.ExecutionID,
-		ReceiptID:       resp.ReceiptID,
-		HasEffects:      hasEffects,
+		ExitCode:             resp.ExitCode,
+		Stdout:               resp.Stdout,
+		Stderr:               resp.Stderr,
+		StdoutTruncated:      resp.StdoutTruncated,
+		StderrTruncated:      resp.StderrTruncated,
+		StageStdoutDelivered: resp.StageStdoutDelivered,
+		StageStderrDelivered: resp.StageStderrDelivered,
+		StageStdoutErr:       resp.StageStdoutErr,
+		StageStderrErr:       resp.StageStderrErr,
+		ExecutionID:          resp.ExecutionID,
+		ReceiptID:            resp.ReceiptID,
+		Backend:              string(resp.Backend),
+		EngineTag:            resp.EngineTag,
+		RuntimeImageID:       resp.RuntimeImageID,
+		EffectCertainty:      certainty,
+		BeforeEffect:         beforeEffect,
 	}
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP

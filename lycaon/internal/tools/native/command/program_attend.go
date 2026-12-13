@@ -421,6 +421,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
+	if run.tc.Effects.Out != nil && len(run.tc.Effects.Out.Facts.PythonStageRuntimes) > 0 {
+		outcome.PythonRuntimes = append([]guidance.PythonStageRuntimeFact(nil), run.tc.Effects.Out.Facts.PythonStageRuntimes...)
+	}
 	if refusal != nil && outcome.State == "rejected" {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,

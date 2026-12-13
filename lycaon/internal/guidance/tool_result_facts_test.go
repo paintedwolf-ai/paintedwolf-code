@@ -163,3 +163,20 @@ func TestPythonReferenceObservationsDeduplicateExecution(t *testing.T) {
 		t.Fatal("duplicate execution replaced its first observation")
 	}
 }
+
+func TestPythonStageRuntimeFactsDeduplicateAndMerge(t *testing.T) {
+	first := PythonStageRuntimeFact{Command: "python3", StageExecutionID: "stage-1", ExecutionID: "exec-1", RuntimeKind: "bundled"}
+	second := PythonStageRuntimeFact{Command: "markdown-it", StageExecutionID: "stage-2", ExecutionID: "exec-2", RuntimeKind: "bundled", StopCode: "PYTHON_WORK_LIMIT_EXCEEDED"}
+	original := ToolResultFacts{}.WithPythonStageRuntimes(first)
+	got := original.Merge(ToolResultFacts{}.WithPythonStageRuntimes(
+		PythonStageRuntimeFact{Command: "python3", StageExecutionID: "stage-1", ExecutionID: "exec-1-dup", RuntimeKind: "bundled"},
+		second,
+		PythonStageRuntimeFact{Command: "markdown-it", ExecutionID: "exec-2", RuntimeKind: "bundled"},
+	))
+	if len(original.PythonStageRuntimes) != 1 || len(got.PythonStageRuntimes) != 2 {
+		t.Fatalf("expected 1 original and 2 merged stage runtime facts, got %d and %d", len(original.PythonStageRuntimes), len(got.PythonStageRuntimes))
+	}
+	if got.PythonStageRuntimes[0].ExecutionID != "exec-1" || got.PythonStageRuntimes[1].StopCode != "PYTHON_WORK_LIMIT_EXCEEDED" {
+		t.Fatalf("unexpected merged stage runtime facts: %+v", got.PythonStageRuntimes)
+	}
+}
