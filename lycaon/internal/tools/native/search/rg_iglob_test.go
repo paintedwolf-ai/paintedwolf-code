@@ -95,7 +95,14 @@ func TestRgIglobAndGlobCaseInsensitive(t *testing.T) {
 		readmeOnly = append(readmeOnly, "readme.md")
 	}
 	wantSorted("iglob exclude then include", h.exec("", "rg", "--files", "--iglob", "!*.md", "--iglob", "readme.md"), readmeOnly, 0)
-	wantSorted("iglob overrides -g regardless of flag order", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!sub/*"), allVisibleMD, 0)
+	wantSorted("iglob overrides -g regardless of flag order", h.exec("", "rg", "--files", "--iglob", "*.md", "-g", "!sub/*"), func() []string {
+		// sub/deep matches -g !sub/* and is pruned before visiting sub/deep/Nested.MD.
+		out := []string{".hidden.MD", "README.MD", "ignored.MD", "sub/Deep.MD", "sub/keep.md", "sub/skip.md"}
+		if cs {
+			out = append(out, "readme.md")
+		}
+		return out
+	}(), 0)
 	wantSorted("iglob exclude overrides -g include", h.exec("", "rg", "--files", "-g", "*.md", "--iglob", "!sub/*"), func() []string {
 		if cs {
 			return []string{"readme.md"}
