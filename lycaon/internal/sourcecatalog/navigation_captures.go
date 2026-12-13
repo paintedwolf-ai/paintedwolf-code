@@ -420,7 +420,7 @@ func pinnedContentIdentity(f PinnedFile) string {
 		return "overlay:" + hex.EncodeToString(sum[:16])
 	}
 	if f.Version.Known {
-		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.MtimeNS, f.Version.CtimeNS, f.Version.Identity.Device, f.Version.Identity.Inode)
+		return fmt.Sprintf("obs:%d:%d:%d:%d:%d", f.Version.Size, f.Version.Changed, f.Version.Links, f.Version.Identity.Device, f.Version.Identity.Inode)
 	}
 	return fmt.Sprintf("meta:%d:%d", f.Size, f.Entry.Modified.UnixNano())
 }
