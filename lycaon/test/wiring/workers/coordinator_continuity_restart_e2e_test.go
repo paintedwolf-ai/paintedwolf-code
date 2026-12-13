@@ -265,7 +265,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		var h2 *wiring.Harness
 		var ctx2 context.Context
 		c2 := &continuityReplayClient{
-			coordFn: func(reqCtx context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
+			coordFn: func(reqCtx context.Context, req modelcall.CompletionRequest) modelcall.Completion {
 				call := phase2Calls.Add(1)
 				turnID := actionoutcome.CurrentTurn(reqCtx).ID()
 				turnMu.Lock()
@@ -278,6 +278,7 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 				case 1:
 					args := h2.ProgressUpdateArgs(t, ctx2, sessID, "## Progress\n- [x] wiring test plan\n")
 					if handles := ackHandles(t, ctx2, h2, projectID, sessID); len(handles) > 0 {
+						assertHandlesVisibleInRequest(t, "restart phase2 call 1", req, handles)
 						args["acknowledge_results"] = handles
 					}
 					return modelcall.Completion{ToolCalls: []api.ToolCall{
@@ -285,6 +286,9 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 						{ID: uuid.NewString(), Name: "update_progress", Args: args},
 					}}
 				case 2:
+					if rem := ackHandles(t, ctx2, h2, projectID, sessID); len(rem) != 0 {
+						t.Errorf("durable unaccounted handles after phase2 update = %v, want 0", rem)
+					}
 					return modelcall.Completion{Content: "Recovered after cold restart with no new user prompt [doc.txt:1]."}
 				default:
 					t.Errorf("unexpected extra phase2 coordinator call #%d (turn=%s)", call, turnID)
@@ -359,6 +363,9 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 			if _, hasLease, lErr := awaitStore2.ForSession(ctx2, sessID); lErr != nil || hasLease {
 				return false
 			}
+			if pendingResumes, rErr := pendingSessionResumes(ctx2, awaitStore2, sessID); rErr != nil || pendingResumes != 0 {
+				return false
+			}
 			if h2.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.HasPendingLoopWakes(sessID) {
 				return false
 			}
@@ -373,19 +380,19 @@ func runCompactionRestartScenario(t *testing.T, mode restartScenarioMode) {
 		}
 		msgs, err := h2.Sessions.Manager.Runner.Transcript.GetMessages(ctx2, sessID)
 		testutil.FailErr(t, "load reopened transcript", err)
-		recoveredCount := 0
+		var recoveredMsgs []api.Message
 		for _, m := range msgs {
 			if m.Role == api.MessageRoleAssistant &&
 				m.Kind == api.MessageKindCompletionReport &&
-				strings.Contains(m.Content, "Recovered after cold restart") &&
-				m.Grounding != nil {
-				recoveredCount++
+				strings.Contains(m.Content, "Recovered after cold restart") {
+				recoveredMsgs = append(recoveredMsgs, m)
 			}
 		}
-		if recoveredCount != 1 {
-			t.Fatalf("promoted recovered completion reports = %d, want 1", recoveredCount)
+		if len(recoveredMsgs) != 1 {
+			t.Fatalf("promoted recovered completion reports = %d, want 1", len(recoveredMsgs))
 		}
+		assertTracedFileGrounding(t, recoveredMsgs[0], "doc.txt", 1)
 		t.Logf("DC07_COLD_RESTART mode=%d project=%s compacted_gen=%d phase2_calls=%d distinct_turns=%d recovered_publications=%d",
-			mode, projectID, compactedGen, phase2Calls.Load(), turnCount, recoveredCount)
+			mode, projectID, compactedGen, phase2Calls.Load(), turnCount, len(recoveredMsgs))
 	})
 }

@@ -227,6 +227,7 @@ func buildCaseACoordStep(
 				t.Errorf("stage 3 durable unaccounted handles = %d, want %d (closure baseline=%d)",
 					len(handles), wantHandles, len((*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID)))
 			}
+			assertHandlesVisibleInRequest(t, "stage 3", req, handles)
 			if len(handles) > 0 {
 				args["acknowledge_results"] = handles
 			}
@@ -236,7 +237,10 @@ func buildCaseACoordStep(
 				Args: args,
 			}}}
 		case 4:
-			// Verify acknowledged count and 4 pending rows from persisted progress before early bad draft.
+			// Verify durable and closure accounting and 4 pending rows from persisted progress before early bad draft.
+			if rem := ackHandles(t, ctx, *h, projectID, sessID); len(rem) != 0 {
+				t.Errorf("durable unaccounted handles at early bad draft = %v, want 0", rem)
+			}
 			if rem := (*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID); len(rem) != 0 {
 				t.Errorf("unaccounted results at early bad draft = %d, want 0", len(rem))
 			}
@@ -296,6 +300,7 @@ func buildCaseACoordStep(
 			if len(handles) != wantStage7 {
 				t.Errorf("stage 7 durable unaccounted handles = %d, want %d", len(handles), wantStage7)
 			}
+			assertHandlesVisibleInRequest(t, "stage 7", req, handles)
 			if len(handles) > 0 {
 				args["acknowledge_results"] = handles
 			}
@@ -304,6 +309,9 @@ func buildCaseACoordStep(
 				{ID: uuid.NewString(), Name: "update_progress", Args: args},
 			}}
 		default:
+			if rem := ackHandles(t, ctx, *h, projectID, sessID); len(rem) != 0 {
+				t.Errorf("durable unaccounted handles after stage 7 update = %v, want 0", rem)
+			}
 			stage.Store(9)
 			return modelcall.Completion{
 				Content: "All five audit rows are complete [missing_file.go:42].",
@@ -532,6 +540,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		}
 		curSess, sErr := sessionstore.NewSQL(h.DB).Sessions.Get(ctx, sess.ID)
 		_, hasLease, lErr := awaitStore.ForSession(ctx, sess.ID)
+		pendingResumes, rErr := pendingSessionResumes(ctx, awaitStore, sess.ID)
 		pending, pErr := h.Workers.Queue.ListPendingOutcomes(ctx)
 		statusStr := ""
 		if curSess != nil {
@@ -546,9 +555,9 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 				pubNow++
 			}
 		}
-		state := fmt.Sprintf("status=%q hasLease=%t pending=%d finalRepairs=%d pub=%d sleep=(%t,%s,%s) wakes=%t sErr=%v lErr=%v pErr=%v",
-			statusStr, hasLease, len(pending), counters.finalRepairs.Load(), pubNow,
-			sleepArmed, sleepRec.Kind, sleepRec.DecisionReason, hasPendingWakes, sErr, lErr, pErr)
+		state := fmt.Sprintf("status=%q hasLease=%t resumes=%d pending=%d finalRepairs=%d pub=%d sleep=(%t,%s,%s) wakes=%t sErr=%v lErr=%v rErr=%v pErr=%v",
+			statusStr, hasLease, pendingResumes, len(pending), counters.finalRepairs.Load(), pubNow,
+			sleepArmed, sleepRec.Kind, sleepRec.DecisionReason, hasPendingWakes, sErr, lErr, rErr, pErr)
 		if state != lastDrainState {
 			lastDrainState = state
 			t.Logf("caseA drain state: %s", state)
@@ -556,7 +565,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		if sErr != nil || curSess == nil || curSess.Status != api.SessionStatusIdle {
 			return false
 		}
-		if lErr != nil || hasLease || hasPendingWakes {
+		if lErr != nil || hasLease || rErr != nil || pendingResumes != 0 || hasPendingWakes {
 			return false
 		}
 		return pErr == nil && len(pending) == 0
@@ -586,12 +595,13 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		t.Fatalf("published completion reports = %d, want 1", len(publishedMsgs))
 	}
 	finalMsg := publishedMsgs[0]
-	if !strings.Contains(finalMsg.Content, "All five audit rows are complete") ||
-		(!strings.Contains(finalMsg.Content, "notes.txt#L1") && !strings.Contains(finalMsg.Content, "notes.txt:1")) ||
-		finalMsg.Grounding == nil {
-		t.Fatalf("promoted final report missing retained body, repaired citation, or grounding: content=%q grounding=%+v",
-			finalMsg.Content, finalMsg.Grounding)
+	if finalMsg.Kind != api.MessageKindCompletionReport ||
+		!strings.Contains(finalMsg.Content, "All five audit rows are complete") ||
+		(!strings.Contains(finalMsg.Content, "notes.txt#L1") && !strings.Contains(finalMsg.Content, "notes.txt:1")) {
+		t.Fatalf("promoted final report missing completion_report kind, retained body, or repaired citation: kind=%q content=%q",
+			finalMsg.Kind, finalMsg.Content)
 	}
+	assertTracedFileGrounding(t, finalMsg, "notes.txt", 1)
 	// Verify acknowledgements and terminal progress from persisted state.
 	if rem := h.Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sess.ID); len(rem) != 0 {
 		t.Fatalf("persisted unaccounted results after final report = %d, want 0", len(rem))
@@ -674,4 +684,51 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 			t.Fatalf("round-2 worker %s job %s has no persisted RoundStartReceipt", name, tk.ID)
 		}
 	}
+}
+
+func pendingSessionResumes(ctx context.Context, store *await.Store, sessID string) (int, error) {
+	leases, err := store.PendingAgentResumes(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, lease := range leases {
+		if lease.SessionID == sessID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func assertHandlesVisibleInRequest(t *testing.T, label string, req modelcall.CompletionRequest, handles []any) {
+	t.Helper()
+	var buf strings.Builder
+	for _, m := range req.Messages {
+		buf.WriteString(m.Content)
+		buf.WriteByte('\n')
+	}
+	combined := buf.String()
+	for _, raw := range handles {
+		h, ok := raw.(string)
+		if !ok || strings.TrimSpace(h) == "" {
+			t.Errorf("%s: non-string or empty handle %#v", label, raw)
+			continue
+		}
+		if !strings.Contains(combined, h) {
+			t.Errorf("%s: worker result handle %q not visible in provider request messages", label, h)
+		}
+	}
+}
+
+func assertTracedFileGrounding(t *testing.T, msg api.Message, wantPathSuffix string, wantLine int) {
+	t.Helper()
+	if msg.Grounding == nil || !msg.Grounding.Traced || msg.Grounding.EvidenceOptional {
+		t.Fatalf("expected traced non-optional grounding, got %+v", msg.Grounding)
+	}
+	for _, ce := range msg.Grounding.CitedEvidence {
+		if (ce.Path == wantPathSuffix || strings.HasSuffix(ce.Path, "/"+wantPathSuffix)) && ce.Line == wantLine {
+			return
+		}
+	}
+	t.Fatalf("expected cited evidence entry for %s:%d, got %+v", wantPathSuffix, wantLine, msg.Grounding.CitedEvidence)
 }
