@@ -16,6 +16,13 @@ import {
   findSessionWorker,
   workerJobRef,
 } from "./worker-identity.ts";
+import {
+  EVENT_SCOPE_KIND,
+  MESSAGE_ROLE,
+  WORKER_MERGE_STATUS,
+  WORKER_RESULT_DISPOSITION,
+  WORKER_STATUS,
+} from "../../api/vocab.generated.ts";
 
 export {
   collapseWorkersByIdentity,
@@ -52,22 +59,22 @@ function workerResultSummaryStatus(worker: WorkerTask): string | undefined {
 /** Terminal row status from queue job + optional result/summary tag (not tool rejects). */
 export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
   switch (worker.status) {
-    case "running":
-    case "pending":
-    case "waiting":
-    case "held":
+    case WORKER_STATUS.RUNNING:
+    case WORKER_STATUS.PENDING:
+    case WORKER_STATUS.WAITING:
+    case WORKER_STATUS.HELD:
       return "running";
-    case "complete": {
+    case WORKER_STATUS.COMPLETE: {
       if (
-        worker.merge_status === "merged" ||
-        worker.merge_status === "rejected" ||
-        worker.result_disposition === "landed" ||
-        worker.result_disposition === "rejected" ||
-        worker.result_disposition === "shelved"
+        worker.merge_status === WORKER_MERGE_STATUS.MERGED ||
+        worker.merge_status === WORKER_MERGE_STATUS.REJECTED ||
+        worker.result_disposition === WORKER_RESULT_DISPOSITION.LANDED ||
+        worker.result_disposition === WORKER_RESULT_DISPOSITION.REJECTED ||
+        worker.result_disposition === WORKER_RESULT_DISPOSITION.SHELVED
       ) {
         return "done";
       }
-      if (worker.merge_status === "orphaned") return "partial";
+      if (worker.merge_status === WORKER_MERGE_STATUS.ORPHANED) return "partial";
       const summaryStatus = workerResultSummaryStatus(worker);
       if (
         summaryStatus === "needs_decision" ||
@@ -81,9 +88,9 @@ export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
       }
       return "done";
     }
-    case "failed":
+    case WORKER_STATUS.FAILED:
       return "error";
-    case "canceled":
+    case WORKER_STATUS.CANCELED:
       return "canceled";
     default:
       return "running";
@@ -433,7 +440,7 @@ function forEachStructuredToolResult(
   }) => boolean | void,
 ): void {
   for (const result of messages) {
-    if (result.role !== "tool") continue;
+    if (result.role !== MESSAGE_ROLE.TOOL) continue;
     const tool = result.tool_result?.tool?.trim();
     const id = result.tool_result?.tool_call_id?.trim();
     const assistantMessageId =
@@ -473,7 +480,7 @@ function taskDispatchCallForToolMessage(
   messages: readonly Message[],
   toolMessage: Message,
 ): WorkerTaskDispatchCall | null {
-  if (toolMessage.role !== "tool") return null;
+  if (toolMessage.role !== MESSAGE_ROLE.TOOL) return null;
   const jobId = taskJobIdFromToolMessage(toolMessage);
   if (!jobId) return null;
   return taskDispatchCallForWorker(messages, jobId);
@@ -509,8 +516,8 @@ export function workerDispatchParamRows(
 export function normalizeWorkerEvent(event: WorkerEvent, scope: EventScope): WorkerEvent & Pick<WorkerTask, "project_id"> {
   return {
     ...event,
-    project_id: scope.kind === "device" ? undefined : scope.project_id,
-    parent_session_id: event.parent_session_id?.trim() || (scope.kind === "session" ? scope.session_id : undefined),
+    project_id: scope.kind === EVENT_SCOPE_KIND.DEVICE ? undefined : scope.project_id,
+    parent_session_id: event.parent_session_id?.trim() || (scope.kind === EVENT_SCOPE_KIND.SESSION ? scope.session_id : undefined),
   };
 }
 
@@ -520,7 +527,7 @@ export function workerEventFromTaskToolMessage(
   messages: readonly Message[],
   toolMessage: Message,
 ): WorkerEvent | null {
-  if (toolMessage.role !== "tool") return null;
+  if (toolMessage.role !== MESSAGE_ROLE.TOOL) return null;
   const jobId = taskJobIdFromToolMessage(toolMessage);
   const label = toolMessage.tool_result?.dispatch?.label;
   if (!jobId || !label) return null;
@@ -557,7 +564,7 @@ export function syncWorkersFromSessionTranscript(
   messages: readonly Message[],
 ): void {
   for (const msg of messages) {
-    if (msg.role !== "tool") continue;
+    if (msg.role !== MESSAGE_ROLE.TOOL) continue;
     syncWorkerFromTaskToolMessage(appStore, sessionId, msg);
   }
 }
@@ -625,7 +632,7 @@ export function syncWorkerFromTaskToolMessage(
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {
-  return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
+  return worker.status === WORKER_STATUS.RUNNING || worker.status === WORKER_STATUS.PENDING || worker.status === WORKER_STATUS.WAITING || worker.status === WORKER_STATUS.HELD;
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */
@@ -636,7 +643,7 @@ export function sessionWorkerRows(
 }
 
 export function workerDependencyLabel(worker: WorkerTask): string | undefined {
-  if (worker.status !== "pending") return undefined;
+  if (worker.status !== WORKER_STATUS.PENDING) return undefined;
   const blocked = worker.dependencies?.filter((item) => item.state === "blocked").length ?? 0;
   if (blocked > 0) return blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`;
   const waiting = worker.dependencies?.filter((item) => item.state === "waiting").length ?? 0;
