@@ -37,6 +37,7 @@ function makeBootstrap(
       messages: [],
       turn_clocks: {},
       turn_loads: {},
+      watermark: 0,
     },
     progress: { revision: 1, steps: [] },
     turn_clock: {
