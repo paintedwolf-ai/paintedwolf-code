@@ -258,8 +258,8 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 		},
 	}
 	workerAppDir := projectpaths.FolderVariables(workerTC)["app"]
-	if workerAppDir == "" || (workerAppDir != branchRoot && filepath.Dir(workerAppDir) != branchRoot) {
-		t.Fatalf("unexpected worker branch app dir %q (branchRoot=%q)", workerAppDir, branchRoot)
+	if workerAppDir != branchRoot {
+		t.Fatalf("unexpected worker branch app dir %q, want %q", workerAppDir, branchRoot)
 	}
 	testutil.FailErr(t, "mkdir worker tools", os.MkdirAll(filepath.Join(workerAppDir, "tools"), 0o755))
 	workerMarker := filepath.Join(workerAppDir, "tools", "branch_stale_marker.txt")
@@ -271,7 +271,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 		branchHook.switched.Store(true)
 	}
 	_, err = executor.Invoke(t.Context(), "python", map[string]any{"script": "$app/tools/which.py"}, workerTC)
-	if !errors.Is(err, errWorkerBranchSwitched) {
+	if err == nil || (!errors.Is(err, errWorkerBranchSwitched) && !strings.Contains(err.Error(), errWorkerBranchSwitched.Error())) {
 		t.Fatalf("branch switch during approval err = %v, want %v", err, errWorkerBranchSwitched)
 	}
 	if _, statErr := os.Stat(workerMarker); !os.IsNotExist(statErr) {

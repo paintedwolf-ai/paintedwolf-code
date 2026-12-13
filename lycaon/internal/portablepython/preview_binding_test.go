@@ -24,7 +24,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 	ctx := context.Background()
 	base := t.TempDir()
 	mainDir := filepath.Join(base, "main")
-	docsDir := filepath.Join(base, "docs-ghp_secretToken12345678901234567890")
+	docsDir := filepath.Join(base, "docs-ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3")
 	siteDir := filepath.Join(docsDir, "site")
 	subEscapeDir := filepath.Join(siteDir, "sub_escape")
 	testutil.FailErr(t, "mkdir main", os.MkdirAll(mainDir, 0o755))
@@ -107,7 +107,7 @@ func TestPreviewListenerBindsCanonicalSubdirectoryRejectsEscapesReplacementAndRe
 
 			// Display spelling is screened and separate from canonical targets.
 			rec := pl.Record()
-			if strings.Contains(rec.Directory, "ghp_secretToken") {
+			if strings.Contains(rec.Directory, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 				t.Fatalf("preview display directory leaked secret token: %q", rec.Directory)
 			}
 

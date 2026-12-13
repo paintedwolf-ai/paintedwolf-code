@@ -64,6 +64,7 @@ def test_sibling_subdir_env_and_relative_input():
 
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
+			ProjectID:  "proj-managed-sib",
 			SessionID:  "sess-managed-sib",
 			Agent:      "implement",
 			ToolCallID: "call-managed-sib",

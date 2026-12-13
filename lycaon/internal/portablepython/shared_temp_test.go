@@ -77,10 +77,25 @@ except OSError as e:
     print("DENIED:" + str(e.errno))`,
 		})
 		testutil.FailErr(t, "execute read-only shared temp check", err)
-		stoppedByPolicy := !resp.CleanCompletion && resp.Stop != nil && resp.Stop.Code == pythonruntime.StopEffectNotAllowed
-		deniedInGuest := resp.CleanCompletion && resp.ExitCode == 0 && strings.Contains(resp.Stdout, "DENIED:")
-		if !stoppedByPolicy && !deniedInGuest {
-			t.Fatalf("read-only write to .tmp via parent was not denied: %+v", resp)
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+			t.Fatalf("read-only write to .tmp via parent was not stopped by policy: %+v", resp)
+		}
+		if resp.AdmissionEvidence == nil {
+			t.Fatal("missing admission evidence for read-only shared temp stop")
+		}
+		matchedStop := false
+		for _, rec := range resp.AdmissionEvidence.Admissions() {
+			if rec.OperationID == resp.Stop.OperationID &&
+				rec.Family == pythonruntime.EffectWorkspaceWrite &&
+				rec.StopCode == pythonruntime.StopEffectNotAllowed &&
+				rec.Target.RelPath == ".tmp/leak.txt" {
+				matchedStop = true
+				t.Logf("backend=%s stop=%s op=%s target=%s/%s", resp.Backend, rec.StopCode, rec.Operation, rec.Target.RootID, rec.Target.RelPath)
+				break
+			}
+		}
+		if !matchedStop {
+			t.Fatalf("stop %+v did not match attempted write to .tmp/leak.txt in admissions %+v", resp.Stop, resp.AdmissionEvidence.Admissions())
 		}
 		if _, err := os.Stat(filepath.Join(sharedTmp, "leak.txt")); !os.IsNotExist(err) {
 			t.Fatalf("leak.txt must not exist in shared temp: %v", err)
