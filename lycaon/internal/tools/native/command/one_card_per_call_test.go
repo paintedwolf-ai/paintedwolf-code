@@ -271,7 +271,7 @@ func tailPipeOperation() command.NativeOperation {
 					if streams.Output != nil {
 						_, _ = streams.Output.Write(buf.Bytes())
 					}
-					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				},
 			}, nil
 		},
@@ -624,7 +624,7 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 					reached.mu.Lock()
 					reached.tools[tool]++
 					reached.mu.Unlock()
-					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 				}
 				return prepared, nil
 			}

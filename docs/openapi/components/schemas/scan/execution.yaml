@@ -248,23 +248,9 @@ components:
         long_running:
           type: boolean
     CodeScanStatus:
-      type: string
-      enum:
-      - pending
-      - running
-      - complete
-      - failed
-      - timed_out
-      - canceled
-      - superseded
+      $ref: ../code-scan-status.generated.yaml#/components/schemas/CodeScanStatus
     ScanCoverageStatus:
-      type: string
-      description: What absence of findings proves. complete covers the whole tree; bounded covers every file the source generation admitted while a budget left directories unobserved (see source_admission_mode); partial means the engine could not read or parse part of what it was given; unavailable means the run produced no coverage.
-      enum:
-      - complete
-      - bounded
-      - partial
-      - unavailable
+      $ref: ../scan-coverage-status.generated.yaml#/components/schemas/ScanCoverageStatus
     ScanTargetKind:
       type: string
       enum:

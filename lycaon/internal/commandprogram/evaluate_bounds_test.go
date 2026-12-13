@@ -419,7 +419,7 @@ func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequ
 	if err == nil {
 		_, err = io.WriteString(streams.Output, "two\n")
 	}
-	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	if errors.Is(err, ErrConsumerClosed) {
 		if d.joined {
 			err = errors.Join(err, d.failure)

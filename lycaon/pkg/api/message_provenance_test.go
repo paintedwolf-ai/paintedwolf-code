@@ -53,6 +53,7 @@ func TestMessageUserInstructionContentExcludesAttachmentParts(t *testing.T) {
 	}
 }
 
+<<<<<<< HEAD
 // Marking reads one declared axis: whether somebody outside this machine wrote
 // the bytes. Externally written content is never trusted for instructions, and
 // an origin nothing declares is neither marked nor trusted.
@@ -75,6 +76,8 @@ func TestExternalAuthorshipIsOneAxis(t *testing.T) {
 	}
 }
 
+=======
+>>>>>>> bf126e0a47d77b24627d051fef7e4bccc232bf52
 // Trust never increases under transformation: a summary of untrusted content
 // is not trusted, and nothing consumed is unknown rather than trusted.
 func TestTrustNeverIncreasesUnderTransformation(t *testing.T) {

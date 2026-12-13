@@ -42,3 +42,33 @@ var allFindingLedgerStateValues = []FindingLedgerState{
 func AllFindingLedgerStateValues() []FindingLedgerState {
 	return append([]FindingLedgerState(nil), allFindingLedgerStateValues...)
 }
+
+// IsPresent reports whether the value is in the present group: The scanner
+// still reports the finding, so an unexpired ignore entry displaces it.
+func (v FindingLedgerState) IsPresent() bool {
+	switch v {
+	case FindingLedgerOpen, FindingLedgerReopened:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStatePresentValues returns the present group in vocab order.
+func FindingLedgerStatePresentValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened}
+}
+
+// IsRecorded reports whether the value is in the recorded group: The ledger
+// stores this state; the others are derived at read time.
+func (v FindingLedgerState) IsRecorded() bool {
+	switch v {
+	case FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed:
+		return true
+	}
+	return false
+}
+
+// FindingLedgerStateRecordedValues returns the recorded group in vocab order.
+func FindingLedgerStateRecordedValues() []FindingLedgerState {
+	return []FindingLedgerState{FindingLedgerOpen, FindingLedgerReopened, FindingLedgerFixed}
+}

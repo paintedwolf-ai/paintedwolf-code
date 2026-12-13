@@ -258,8 +258,8 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 		certainty toolcontract.EffectCertainty
 		hits      int32
 	}{
-		{"connect refused", []string{closed}, 7, toolcontract.NoEffect, 0},
-		{"dns failure", []string{"http://curl-fixture.invalid/"}, 6, toolcontract.NoEffect, 0},
+		{"connect refused", []string{closed}, 7, toolcontract.EffectNone, 0},
+		{"dns failure", []string{"http://curl-fixture.invalid/"}, 6, toolcontract.EffectNone, 0},
 		{"timeout after send is unknown", []string{"--max-time", "0.3", server.URL + "/slow"}, 28, toolcontract.EffectUnknown, 1},
 		{"no reply after send is unknown", []string{server.URL + "/drop"}, 52, toolcontract.EffectUnknown, 1},
 		{"redirect loop", []string{"-L", server.URL + "/loop"}, 47, toolcontract.EffectCompleted, 11},
@@ -315,7 +315,7 @@ func TestCurlLoopbackAndEgressAuthority(t *testing.T) {
 	h := newHarness(t)
 	h.tc.Local.LoopbackConnectGranted = false
 	r := h.curl(t.Context(), "-s", origin.URL)
-	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || r.result.EffectCertainty != toolcontract.NoEffect || !contains(r.stderr, "SANDBOX_TRY_LOOPBACK_CONNECT") || reject == nil || reject.Data["port"] != originPort {
+	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || r.result.EffectCertainty != toolcontract.EffectNone || !contains(r.stderr, "SANDBOX_TRY_LOOPBACK_CONNECT") || reject == nil || reject.Data["port"] != originPort {
 		t.Fatalf("loopback without authority %+v %v stderr=%q", r.result, r.err, r.stderr)
 	}
 	// OwnedLoopbackPorts admits only the owned listener port and refuses a redirect to another local port.
@@ -746,14 +746,14 @@ func (f *curlRedirectFixture) cancelAndRecoverySameSession(t *testing.T, h *harn
 	originHost := strings.TrimPrefix(f.origin.URL, "http://")
 	targetHost := strings.TrimPrefix(f.target.URL, "http://")
 
-	// 2a. Canceled while awaiting Hop 0 approval: NoEffect, Status 130, zero requests sent.
+	// 2a. Canceled while awaiting Hop 0 approval: EffectNone, Status 130, zero requests sent.
 	ctx0, cancel0 := context.WithCancel(t.Context())
 	state.mu.Lock()
 	state.cancelTarget = originHost
 	state.cancelFn = cancel0
 	state.mu.Unlock()
 	r := h.curl(ctx0, "-s", "-L", f.origin.URL)
-	if r.result.Status != 130 || r.result.Terminal != toolcontract.ProducerInterrupted || r.result.EffectCertainty != toolcontract.NoEffect || f.originHits.Load() != 0 || f.targetHits.Load() != 0 {
+	if r.result.Status != 130 || r.result.Terminal != toolcontract.ProducerInterrupted || r.result.EffectCertainty != toolcontract.EffectNone || f.originHits.Load() != 0 || f.targetHits.Load() != 0 {
 		t.Fatalf("canceled awaiting Hop 0: result=%+v err=%v originHits=%d targetHits=%d", r.result, r.err, f.originHits.Load(), f.targetHits.Load())
 	}
 
@@ -763,7 +763,7 @@ func (f *curlRedirectFixture) cancelAndRecoverySameSession(t *testing.T, h *harn
 	state.cancelFn = nil
 	state.mu.Unlock()
 	r = h.curl(t.Context(), "-s", "-L", f.origin.URL)
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.NoEffect || f.originHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.EffectNone || f.originHits.Load() != 0 {
 		t.Fatalf("post-cancel Hop 0 denial: result=%+v err=%v originHits=%d", r.result, r.err, f.originHits.Load())
 	}
 
@@ -1014,7 +1014,7 @@ func TestCurlCookieJarSelectedSecretAuthorityAndRedirectDenial(t *testing.T) {
 	// 1. Unwired SecretAsk on Hop 0 stops before dialing origin.
 	h.owners.HTTP.SecretAsk = nil
 	r := h.curl(t.Context(), "-s", "-b", "cookies.txt", origin.URL+"/public")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != toolrejection.OutboundSecretScreenFailedCode || r.result.EffectCertainty != toolcontract.NoEffect || originHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != toolrejection.OutboundSecretScreenFailedCode || r.result.EffectCertainty != toolcontract.EffectNone || originHits.Load() != 0 {
 		t.Fatalf("unwired Hop 0 cookie reached server: result=%+v err=%v hits=%d", r.result, r.err, originHits.Load())
 	}
 	h.owners.HTTP.SecretAsk = askFn

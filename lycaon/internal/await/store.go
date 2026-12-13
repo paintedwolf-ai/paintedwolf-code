@@ -4,6 +4,7 @@ package await
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,13 +95,8 @@ func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 		return Lease{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// One coordinator lane admits at most one pending wake.
-	if strings.TrimSpace(lease.WorkerJobID) == "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET resume_delivered_at = ?, updated_at = ?
-			WHERE session_id = ? AND worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL`,
-			now, now, lease.SessionID); err != nil {
-			return Lease{}, err
-		}
+	if err := RetirePriorCoordinatorWakes(ctx, tx, lease, now); err != nil {
+		return Lease{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = 'canceled', reason = reason || ' (replaced by new wait)', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`, now, now, lease.SessionID); err != nil {
 		return Lease{}, err
@@ -242,10 +238,7 @@ func (s *Store) LatestResumeCandidateForOwner(ctx context.Context, sessionID, wo
 	if s == nil || s.DB == nil {
 		return Lease{}, false, nil
 	}
-	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+`
-		FROM wait_leases WHERE session_id = ? AND COALESCE(worker_job_id, '') = ?
-		  AND status IN ('resolved', 'interrupted', 'timed_out')
-		ORDER BY resolved_at DESC, id DESC LIMIT 1`, strings.TrimSpace(sessionID), strings.TrimSpace(workerJobID)))
+	lease, err := scanLease(s.DB.QueryRowContext(ctx, `SELECT `+leaseColumns+resumeCandidateSQL, strings.TrimSpace(sessionID), strings.TrimSpace(workerJobID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Lease{}, false, nil
 	}
@@ -262,9 +255,7 @@ func (s *Store) PendingWorkerResume(ctx context.Context, workerJobID string) (st
 	}
 	var leaseID string
 	var winner string
-	err := s.DB.QueryRowContext(ctx, `SELECT id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
-		FROM wait_leases WHERE worker_job_id = ? AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL
-		ORDER BY resolved_at, id LIMIT 1`, strings.TrimSpace(workerJobID)).Scan(&leaseID, &winner)
+	err := s.DB.QueryRowContext(ctx, pendingWorkerResumeSQL, strings.TrimSpace(workerJobID)).Scan(&leaseID, &winner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", Condition{}, false, nil
 	}
@@ -283,10 +274,7 @@ func (s *Store) PendingAgentResumes(ctx context.Context) ([]Lease, error) {
 	if s == nil || s.DB == nil {
 		return nil, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, session_id, COALESCE(winner_json, '{"kind":"timer","outcome":"timed_out"}')
-		FROM wait_leases
-		WHERE worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL
-		ORDER BY resolved_at, id`)
+	rows, err := s.DB.QueryContext(ctx, pendingAgentResumesSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -312,8 +300,7 @@ func (s *Store) MarkResumeDelivered(ctx context.Context, leaseID string) error {
 		return nil
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET resume_delivered_at = ?, updated_at = ?
-		WHERE id = ? AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL`, now, now, strings.TrimSpace(leaseID))
+	_, err := s.DB.ExecContext(ctx, markResumeDeliveredSQL, now, now, strings.TrimSpace(leaseID))
 	return err
 }
 
@@ -334,13 +321,22 @@ func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause stri
 		return fmt.Errorf("invalid wait interruption status %q", status)
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.DB.ExecContext(ctx, `UPDATE wait_leases SET status = ?, reason = reason || ' (' || ? || ')', updated_at = ?, resolved_at = COALESCE(resolved_at, ?)
- WHERE session_id = ? AND (status = 'armed' OR (worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL))`,
+	_, err := s.DB.ExecContext(ctx, retireSessionWaitsSQL,
 		status, cause, now, now, strings.TrimSpace(sessionID))
 	return err
 }
 
 // A missing deadline is an explicit completion-only wait.
+// RetirePriorCoordinatorWakes admits at most one pending wake for a coordinator
+// lane. Worker leases keep their own pending wake.
+func RetirePriorCoordinatorWakes(ctx context.Context, tx *sql.Tx, lease Lease, now string) error {
+	if strings.TrimSpace(lease.WorkerJobID) != "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, retireUndeliveredWakesSQL, now, now, lease.SessionID)
+	return err
+}
+
 func waitDeadlineValue(deadline time.Time) any {
 	if deadline.IsZero() {
 		return nil
@@ -354,3 +350,21 @@ func parseWaitDeadline(deadline sql.NullString) (time.Time, error) {
 	}
 	return time.Parse(time.RFC3339Nano, deadline.String)
 }
+
+//go:embed retire_session_waits.sql
+var retireSessionWaitsSQL string
+
+//go:embed mark_resume_delivered.sql
+var markResumeDeliveredSQL string
+
+//go:embed pending_agent_resumes.sql
+var pendingAgentResumesSQL string
+
+//go:embed pending_worker_resume.sql
+var pendingWorkerResumeSQL string
+
+//go:embed resume_candidate.sql
+var resumeCandidateSQL string
+
+//go:embed retire_undelivered_wakes.sql
+var retireUndeliveredWakesSQL string

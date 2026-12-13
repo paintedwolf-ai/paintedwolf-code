@@ -35,16 +35,6 @@ const (
 	HoldUnresolvedHolders HoldReason = "resources_unresolved"
 )
 
-// ChangeState is what happened to the last result's changes.
-type ChangeState string
-
-const (
-	ChangeNone     ChangeState = ""
-	ChangeLanded   ChangeState = "landed"
-	ChangeRejected ChangeState = "rejected"
-	ChangeShelved  ChangeState = "shelved"
-)
-
 // Facts describe a worker at admission.
 type Facts struct {
 	// Write reports the round's scope.

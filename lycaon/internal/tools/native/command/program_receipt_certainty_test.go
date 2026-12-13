@@ -21,7 +21,7 @@ import (
 
 func TestProgramReceiptReportsWeakestChildEffectCertainty(t *testing.T) {
 	nonzero := []ProgramExecutionOutcome{
-		{EffectCertainty: string(toolcontract.NoEffect)},
+		{EffectCertainty: string(toolcontract.EffectNone)},
 		{EffectCertainty: string(toolcontract.EffectCompleted)},
 		{EffectCertainty: string(toolcontract.EffectAttempted)},
 	}

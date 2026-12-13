@@ -173,7 +173,7 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	f.state.pipeStatus = out.PipeStatuses
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
 	aggregate := toolcontract.ProducerResult{
-		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.NoEffect,
+		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone,
 		Complete: out.Complete, PublicationEligible: out.PublicationEligible, PublicationBasis: out.PublicationBasis,
 	}
 	if stop, ok := f.state.latch.Stop(); ok {

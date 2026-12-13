@@ -68,5 +68,9 @@ LIMIT sqlc.arg(row_limit);
 SELECT id, caller, started_at, prompt_tokens, completion_tokens, cache_read_tokens, usage_source
 FROM llm_calls
 WHERE session_id = sqlc.arg(session_id) AND status = 'reported'
-  AND caller IN ('', 'coordinator', 'worker')
+  AND caller IN ('',
+      -- codegen:LLMCaller.conversation:start
+      'coordinator', 'worker'
+      -- codegen:LLMCaller.conversation:end
+  )
 ORDER BY started_at, id;

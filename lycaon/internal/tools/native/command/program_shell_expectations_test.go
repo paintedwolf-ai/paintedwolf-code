@@ -31,7 +31,7 @@ func TestProcessAgeSelectionDoesNotClaimUnobservedNativeJob(t *testing.T) {
 				}
 				return command.NativePrepared{Review: bound.Review("read"), Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					<-ctx.Done()
-					return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, ctx.Err()
+					return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 				}}, nil
 			},
 		}}}, nil

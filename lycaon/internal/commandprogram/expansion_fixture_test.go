@@ -75,7 +75,7 @@ type fixtureEvaluator struct {
 }
 
 func completed(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
 func (f *fixtureEvaluator) Substitute(ctx context.Context, scope ExpansionScope, request SubstitutionRequest, stdout io.Writer) (toolcontract.ProducerResult, error) {
@@ -123,9 +123,9 @@ func fixtureCommand(argv []string, stdout io.Writer) (toolcontract.ProducerResul
 		_, err := io.WriteString(stdout, strings.Join(argv[2:], " ")+"\n")
 		return completed(n), err
 	case "refuse":
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "PERMISSION_DENIED", EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "PERMISSION_DENIED", EffectCertainty: toolcontract.EffectNone}, nil
 	case "invalid":
-		return toolcontract.ProducerResult{Status: 300, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 300, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone}, nil
 	case "broken":
 		return toolcontract.ProducerResult{}, errors.New("dispatch failed")
 	}

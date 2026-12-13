@@ -280,7 +280,7 @@ func (h *harness) exec(words ...string) run {
 	request := commandprogram.OperationRequest{Invocation: inv, OperationID: "git", Statement: statement, Argv: argv}
 	prepared, err := h.owners.PrepareGit(h.paths, h.filesystem, h.nested, request)
 	if err != nil {
-		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.NoEffect}}
+		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
 	var stdout, stderr bytes.Buffer
 	result, err := prepared.InvokeOwner(h.t.Context(), h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
@@ -367,7 +367,7 @@ func TestReadFormsMatchBundledGit(t *testing.T) {
 			if r.stdout != stdout || r.result.Status != status || r.stderr != stderr {
 				t.Fatalf("%s:\nstdout %q\nwant   %q\nstderr %q want %q\nstatus %d want %d", line, r.stdout, stdout, r.stderr, stderr, r.result.Status, status)
 			}
-			if r.result.Terminal != toolcontract.ProducerCompleted || !r.result.Complete || r.result.EffectCertainty != toolcontract.NoEffect {
+			if r.result.Terminal != toolcontract.ProducerCompleted || !r.result.Complete || r.result.EffectCertainty != toolcontract.EffectNone {
 				t.Fatalf("%s: result %+v", line, r.result)
 			}
 		})

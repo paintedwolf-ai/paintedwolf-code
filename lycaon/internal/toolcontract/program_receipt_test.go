@@ -62,7 +62,7 @@ func TestProgramChildStartRequiresFrozenDefinitionAndInputs(t *testing.T) {
 }
 
 func TestProgramSettlementsKeepOwnerFacts(t *testing.T) {
-	completed := ProducerResult{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: NoEffect}
+	completed := ProducerResult{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: EffectNone}
 	if err := (ProgramChildSettlement{Result: completed, OutputPublishable: true, DetailReference: "detail"}).Validate(); err != nil {
 		testutil.FailErr(t, "validate a completed child settlement", err)
 	}
@@ -70,7 +70,7 @@ func TestProgramSettlementsKeepOwnerFacts(t *testing.T) {
 		"invalid result":   {Result: ProducerResult{Status: -1}, DetailReference: "detail"},
 		"stopped publish":  {Result: completed, OutputPublishable: true, HostStopCode: "APPROVAL_DENIED", DetailReference: "detail"},
 		"missing detail":   {Result: completed},
-		"ineligible bytes": {Result: ProducerResult{Status: 1, Terminal: ProducerFailed, EffectCertainty: NoEffect}, OutputPublishable: true, DetailReference: "detail"},
+		"ineligible bytes": {Result: ProducerResult{Status: 1, Terminal: ProducerFailed, EffectCertainty: EffectNone}, OutputPublishable: true, DetailReference: "detail"},
 	} {
 		if settlement.Validate() == nil {
 			t.Errorf("%s accepted", name)

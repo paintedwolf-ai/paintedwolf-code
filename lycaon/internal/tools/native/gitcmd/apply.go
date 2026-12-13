@@ -66,7 +66,7 @@ type applyRun struct {
 // reviewed Git operation with git add's session-staging rules.
 func runApply(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	if p.filesystem == nil {
-		return settleMutationError(toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": p.command.spec.Name, "capability": "the program's staged publication owner"}), toolcontract.NoEffect)
+		return settleMutationError(toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": p.command.spec.Name, "capability": "the program's staged publication owner"}), toolcontract.EffectNone)
 	}
 	run := &applyRun{ctx: ctx, p: p, tc: tc, stderr: stderr, cached: has(p.Argv, "--cached"), threeWay: has(p.Argv, "-3")}
 	run.index = has(p.Argv, "--index") || (run.threeWay && !run.cached)
@@ -74,7 +74,7 @@ func runApply(ctx context.Context, p Prepared, tc tools.ToolContext, streams com
 	if out.err != nil && err == nil {
 		err = out.err
 	}
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if run.effects > 0 {
 		certainty = toolcontract.EffectCompleted
 	}

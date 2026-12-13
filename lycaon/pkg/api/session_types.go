@@ -695,13 +695,6 @@ func (f *InvocationFailure) CallerFault() bool {
 	return fault || !declared
 }
 
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
-
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string
 

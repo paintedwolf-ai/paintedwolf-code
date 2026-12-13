@@ -36,18 +36,6 @@ const (
 	CauseGitOperation = "git_operation"
 	// CauseAgentEditHeld marks accepted agent text that has not reached disk.
 	CauseAgentEditHeld = "agent_edit_held"
-	// CaptureReconciled is the capture quality of every reconcile-pass record.
-	CaptureReconciled = "reconciled"
-
-	// Link entries retain their literal target text as content.
-	EntryKindFile      = "file"
-	EntryKindDirectory = "directory"
-	EntryKindLink      = "link"
-
-	// LandingWorkingFile marks a state the file itself held.
-	LandingWorkingFile = "working_file"
-	// LandingEditorDocument marks a retained, unsaved agent edit.
-	LandingEditorDocument = "editor_document"
 )
 
 // Store records exact effects in the durable source history transaction.

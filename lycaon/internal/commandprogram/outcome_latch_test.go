@@ -9,7 +9,7 @@ import (
 )
 
 func completedOutcome(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect, PublicationEligible: status == 0}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone, PublicationEligible: status == 0}
 }
 
 func TestOrdinaryFailureAndNativeComparisonRemainConditionalStatuses(t *testing.T) {
@@ -38,7 +38,7 @@ func TestLaterSuccessCannotEraseAuthoritativeStop(t *testing.T) {
 		inputComplete bool
 		kind          HostStopKind
 	}{
-		{"refused", toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "SURVEY_PATH_ESCAPE", EffectCertainty: toolcontract.NoEffect}, true, StopAuthority},
+		{"refused", toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "SURVEY_PATH_ESCAPE", EffectCertainty: toolcontract.EffectNone}, true, StopAuthority},
 		{"canceled", toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectUnknown}, true, StopInterrupted},
 		{"budget", toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: "COMMAND_LIMIT_EXCEEDED", EffectCertainty: toolcontract.EffectCompleted}, true, StopOwner},
 		{"required_input", completedOutcome(0), false, StopRequiredInput},

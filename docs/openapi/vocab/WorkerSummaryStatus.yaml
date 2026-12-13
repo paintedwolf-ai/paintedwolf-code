@@ -6,6 +6,7 @@
 name: WorkerSummaryStatus
 go_const_prefix: WorkerSummaryStatus
 groups:
+  satisfies_dependents: The round finished with a result its dependents may build on.
   succeeded: The worker finished its leg and its output is usable.
   finished: The worker ended its leg, with all or part of the work done.
   reactable: A result in this state wakes the coordinator.
@@ -13,7 +14,7 @@ groups:
   unfinished: The worker stopped with work left undone, so its write overlay is not ready to promote.
 values:
   - id: complete
-    groups: [succeeded, finished, reactable]
+    groups: [satisfies_dependents, succeeded, finished, reactable]
   - id: partial
     groups: [finished, reactable, unfinished]
   - id: failed
@@ -22,6 +23,6 @@ values:
   - id: held
     groups: [resumable]
   - id: open
-    groups: [succeeded, reactable, resumable]
+    groups: [satisfies_dependents, succeeded, reactable, resumable]
   - id: needs_decision
     groups: [reactable, resumable, unfinished]

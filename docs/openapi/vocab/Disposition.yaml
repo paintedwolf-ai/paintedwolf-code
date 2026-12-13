@@ -1,0 +1,21 @@
+# Disposition: an isolation outcome's disposition. Stored in
+# invocation_receipts.isolation_disposition.
+name: Disposition
+go_package: lycaon/internal/isolation
+go_const_prefix: Disposition
+description: Distinguishes observations from isolation stop conditions.
+groups:
+  retryable: A corrected invocation may retry, so the refusal does not settle the call.
+  recorded: A refused call records the disposition; an observation reports an effect after the command ran.
+values:
+  - id: observation
+    comment: reports an effect after a command has run.
+  - id: retry
+    comment: allows a corrected invocation to reach approval.
+    groups: [recorded, retryable]
+  - id: human_decision
+    comment: means the person declined the exact authority.
+    groups: [recorded]
+  - id: control_plane
+    comment: is the sole system-terminal authorization outcome.
+    groups: [recorded]

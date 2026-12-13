@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -55,7 +56,7 @@ func (s *Store) NotifyWorkspaceChange(ctx context.Context, projectID, rootDir st
 }
 
 func notifyWorkspaceChange(s *Store, ctx context.Context, projectID, rootDir string) error {
-	query := `SELECT ` + registrationColumns + ` FROM watch_registrations WHERE state IN ('live', 'enabled') AND (conditions_json LIKE '%file_change%' OR conditions_json LIKE '%git_ref%')`
+	query := `SELECT ` + registrationColumns + workspaceWatchesSQL
 	var args []any
 	if strings.TrimSpace(projectID) != "" {
 		query += ` AND project_id = ?`
@@ -224,3 +225,6 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 		Evidence:     ev,
 	}, map[string]string{key: curState})
 }
+
+//go:embed workspace_watches.sql
+var workspaceWatchesSQL string

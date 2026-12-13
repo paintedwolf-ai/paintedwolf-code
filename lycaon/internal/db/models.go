@@ -305,6 +305,7 @@ type Checkpoints struct {
 	AuthorityFormat    string         `json:"authority_format"`
 	AuthorityDigest    string         `json:"authority_digest"`
 	AuthorityBody      string         `json:"authority_body"`
+	CarriesGuidance    int64          `json:"carries_guidance"`
 }
 
 type ChunkProjections struct {

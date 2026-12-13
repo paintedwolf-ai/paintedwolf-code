@@ -127,6 +127,15 @@ func (s *SQLStore) Get(ctx context.Context, checkpointID string) (*StoredCheckpo
 	return checkpointFromRow(row)
 }
 
+// carriesGuidance records whether a resolution gives the agent direction, so
+// approval review reads the fact instead of the result payload.
+func carriesGuidance(result *DecisionResult, content *ContentApplyResolve) int64 {
+	if (result != nil && result.Comments != "") || (content != nil && content.Guidance != "") {
+		return 1
+	}
+	return 0
+}
+
 // resolveCheckpoint commits a checkpoint, its transcript stamp, and the ledger
 // seal in one transaction: no outcome resolves that the ledger does not record.
 func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, status DecisionStatus, result *DecisionResult, contentResult *ContentApplyResolve, resolvedAt time.Time, resolution Resolution, seal func(*sql.Tx, StoredCheckpoint) error) (bool, error) {
@@ -153,6 +162,7 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	rows, err := qtx.ResolveCheckpointForSession(ctx, db.ResolveCheckpointForSessionParams{
 		NewStatus:          string(status),
 		ResultJson:         resultJSON,
+		CarriesGuidance:    carriesGuidance(result, contentResult),
 		ResolvedAt:         db.NullString(timelayout.Format(resolvedAt)),
 		ResolvedBy:         db.NullString(resolution.By),
 		ResolvedByPersonID: db.NullString(resolution.PersonID),
