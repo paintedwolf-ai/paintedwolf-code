@@ -557,14 +557,40 @@ func runCT02A3SurfacesAndHandles(t *testing.T) {
 
 func runCT02A3PhasesAndAsk(t *testing.T) {
 	cases := []struct {
-		name      string
-		surfaceID string
-		mode      wire.SessionMode
+		name        string
+		surfaceID   string
+		mode        wire.SessionMode
+		wantOffered []string
+		wantAbsent  []string
 	}{
-		{name: "implement_dispatch", surfaceID: "implement_dispatch", mode: wire.SessionModeAgent},
-		{name: "implement_overlay_review", surfaceID: "implement_overlay_review", mode: wire.SessionModeAgent},
-		{name: "implement_park", surfaceID: "implement_park", mode: wire.SessionModeAgent},
-		{name: "ask_plain", surfaceID: "", mode: wire.SessionModeAsk},
+		{
+			name:        "implement_dispatch",
+			surfaceID:   "implement_dispatch",
+			mode:        wire.SessionModeAgent,
+			wantOffered: []string{"command", "task", "promote_overlay", "reject_overlay"},
+			wantAbsent:  []string{"pack_board"},
+		},
+		{
+			name:        "implement_overlay_review",
+			surfaceID:   "implement_overlay_review",
+			mode:        wire.SessionModeAgent,
+			wantOffered: []string{"command", "preview_overlay", "promote_overlay", "reject_overlay"},
+			wantAbsent:  []string{"request_tools"},
+		},
+		{
+			name:        "implement_park",
+			surfaceID:   "implement_park",
+			mode:        wire.SessionModeAgent,
+			wantOffered: []string{"command", "pack_board", "wait"},
+			wantAbsent:  []string{"promote_overlay", "request_tools"},
+		},
+		{
+			name:        "ask_plain",
+			surfaceID:   "",
+			mode:        wire.SessionModeAsk,
+			wantOffered: []string{"command", "skills_read"},
+			wantAbsent:  []string{"task", "promote_overlay", "scan_pack"},
+		},
 	}
 	forbidden := []string{
 		"code_rewrite", "command_output", "command_stop",
@@ -614,6 +640,16 @@ func runCT02A3PhasesAndAsk(t *testing.T) {
 				t.Fatal("expected model request")
 			}
 			offered := ct02OfferedNames(reqs[0])
+			for _, want := range tc.wantOffered {
+				if !slices.Contains(offered, want) {
+					t.Fatalf("surface %s missing distinguishing positive tool %q (offered=%v)", tc.name, want, offered)
+				}
+			}
+			for _, absent := range tc.wantAbsent {
+				if slices.Contains(offered, absent) {
+					t.Fatalf("surface %s unexpectedly offered %q (offered=%v)", tc.name, absent, offered)
+				}
+			}
 			for _, f := range forbidden {
 				if slices.Contains(offered, f) {
 					t.Fatalf("surface %s unexpectedly offered %q without handle (%v)", tc.name, f, offered)
@@ -628,6 +664,13 @@ func runCT02A3PhasesAndAsk(t *testing.T) {
 }
 
 func runCT02A3RetainedJobAndPTY(t *testing.T) {
+	portableFixtureStage := func(t *testing.T) lycexec.Stage {
+		t.Helper()
+		binary, err := os.Executable()
+		testutil.FailErr(t, "locate portable test fixture binary", err)
+		return lycexec.Stage{Name: binary, Args: []string{"-test.run=^$"}}
+	}
+
 	t.Run("retained_job_keeps_command_output_promoted", func(t *testing.T) {
 		rec := llmtest.NewRecordingClient(llm.NewMockProvider(&llm.MockConfig{
 			Responses: []llm.MockResponseEntry{{Pattern: "check after job settles", FollowUpText: "settled check done"}},
@@ -640,16 +683,15 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 
 		bg := h.Sessions.BGProcess
-		runner := hostcmd.NewRunner()
 		handle, err := bg.StartPipeline(t.Context(), bgprocess.PipelineSpec{
 			SessionID: sess.ID,
 			ProjectID: sess.ProjectID,
 			Request: hostcmd.Request{
 				ProjectDir: dir,
 				Launch:     lycexec.HostLaunch("ct02 retained job"),
-				Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "echo done"}}},
+				Stages:     []lycexec.Stage{portableFixtureStage(t)},
 			},
-			Runner: runner,
+			Runner: hostcmd.NewRunner(),
 			Mode:   bgprocess.JobModeBackground,
 		})
 		testutil.FailErr(t, "start background job", err)
@@ -661,6 +703,9 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 
 		ct02PromptAndWait(t, h, sess.ID, "check after job settles")
 		reqs := conversationRequests(rec)
+		if len(reqs) == 0 {
+			t.Fatal("expected model request after retained job")
+		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
 		if !slices.Contains(last, "command_output") || !slices.Contains(last, "command_stop") {
 			t.Fatalf("retained job handle did not keep command_output/command_stop promoted: %v", last)
@@ -682,7 +727,7 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 		handle, err := bg.Terminal.StartPTY(t.Context(), sess.ID, sess.ID, sess.ProjectID, hostcmd.Request{
 			ProjectDir: dir,
 			Launch:     lycexec.HostLaunch("ct02 retained pty"),
-			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "echo done"}}},
+			Stages:     []lycexec.Stage{portableFixtureStage(t)},
 		}, hostcmd.NewRunner(), lycexec.WinSize{}, confine.SpawnFacts{})
 		testutil.FailErr(t, "start pty", err)
 		t.Cleanup(func() { _, _ = bg.Terminal.ClosePTY(sess.ID, handle) })
@@ -692,6 +737,9 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 
 		ct02PromptAndWait(t, h, sess.ID, "check after pty settles")
 		reqs := conversationRequests(rec)
+		if len(reqs) == 0 {
+			t.Fatal("expected model request after retained PTY")
+		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
 		for _, want := range []string{"terminal_send", "terminal_read", "terminal_snapshot", "terminal_close"} {
 			if !slices.Contains(last, want) {
@@ -736,6 +784,9 @@ func runCT02A3RetainedJobAndPTY(t *testing.T) {
 
 		ct02PromptAndWait(t, h, sess.ID, "check after held settles")
 		reqs := conversationRequests(rec)
+		if len(reqs) == 0 {
+			t.Fatal("expected model request after retained held call")
+		}
 		last := ct02OfferedNames(reqs[len(reqs)-1])
 		for _, want := range []string{"held_result", "held_stop"} {
 			if !slices.Contains(last, want) {
