@@ -35,6 +35,10 @@ type safeProjection struct {
 //
 // Callers hold proc.publishMu.
 func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64) safeProjection {
+	return r.projectWindowOpts(ctx, proc, cursor, false)
+}
+
+func (r *Output) projectWindowOpts(ctx context.Context, proc *Process, cursor int64, trackUncertain bool) safeProjection {
 	chunks, next, truncated := proc.buffer.ReadSince(0)
 	if len(chunks) == 0 {
 		return safeProjection{Next: next, Truncated: truncated, Screened: true, Empty: true}
@@ -66,7 +70,7 @@ func (r *Output) projectWindow(ctx context.Context, proc *Process, cursor int64)
 		raw = raw[drop:]
 		out.Head = head + int64(drop)
 	}
-	text, mappings, uncertainSuffix, release, err := r.screenWindow(ctx, proc, projector, raw)
+	text, mappings, uncertainSuffix, release, err := r.screenWindow(ctx, proc, projector, raw, trackUncertain)
 	defer release()
 	if err != nil {
 		out.Limit = captureprojection.ScreeningLimit(err)

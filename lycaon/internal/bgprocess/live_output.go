@@ -489,7 +489,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	// Screen the full retained window under publishMu so secrets spanning chunks
 	// are always caught before any byte touches disk.
 	proc.publishMu.Lock()
-	projection := r.projectWindow(ctx, proc, 0)
+	projection := r.projectWindowOpts(ctx, proc, 0, !finalize)
 	entryVT := proc.buffer.VTStateAt(projection.Head)
 	proc.publishMu.Unlock()
 
@@ -540,7 +540,7 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 				if projector == nil {
 					screeningUnavailable = true
 				} else {
-					rescreened, _, u, release, err := r.screenWindow(ctx, proc, projector, stripped)
+					rescreened, _, u, release, err := r.screenWindow(ctx, proc, projector, stripped, !finalize)
 					release()
 					if err != nil {
 						screeningUnavailable = true

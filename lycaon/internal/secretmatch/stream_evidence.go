@@ -2,6 +2,7 @@ package secretmatch
 
 import (
 	"context"
+	"math"
 )
 
 // streamEvidence snapshots source-owned immutable values and charges only the
@@ -105,6 +106,9 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 		if m <= longest || m <= 0 {
 			continue
 		}
+		if m > math.MaxInt32 {
+			return 0, &StreamLimitError{"secret_bytes", MaxSecretBytes, int64(len(needle))}
+		}
 		tailLen := min(len(body), m)
 		if tailLen <= longest {
 			continue
@@ -114,7 +118,7 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 		if work > s.bounds.DetectorWork {
 			return 0, &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
 		}
-		lpsCharge := int64(m) * 4
+		lpsCharge := int64(m) * 4 // matches make([]int32, m) exactly on 32- and 64-bit hosts
 		if err := s.memory.take(lpsCharge); err != nil {
 			return 0, err
 		}
@@ -128,14 +132,15 @@ func (s *streamScreen) streamUncertainSuffix(ctx context.Context, text string) (
 }
 
 // kmpProperPrefixSuffixLen returns the length of the longest prefix of pat that
-// is a suffix of tail, in strictly linear O(len(pat) + len(tail)) time.
+// is a suffix of tail, in strictly linear O(len(pat) + len(tail)) time using
+// 4-byte int32 elements matching the reserved scratch charge.
 func kmpProperPrefixSuffixLen(pat, tail string) int {
 	m := len(pat)
 	if m == 0 || len(tail) == 0 {
 		return 0
 	}
-	lps := make([]int, m)
-	for i, k := 1, 0; i < m; i++ {
+	lps := make([]int32, m)
+	for i, k := 1, int32(0); i < m; i++ {
 		for k > 0 && pat[i] != pat[k] {
 			k = lps[k-1]
 		}
@@ -144,19 +149,19 @@ func kmpProperPrefixSuffixLen(pat, tail string) int {
 			lps[i] = k
 		}
 	}
-	k := 0
+	k := int32(0)
 	for i := 0; i < len(tail); i++ {
 		for k > 0 && tail[i] != pat[k] {
 			k = lps[k-1]
 		}
 		if tail[i] == pat[k] {
 			k++
-			if k == m && i+1 < len(tail) {
+			if int(k) == m && i+1 < len(tail) {
 				k = lps[k-1]
 			}
 		}
 	}
-	return k
+	return int(k)
 }
 
 func (m *Matcher) streamHarvest(ctx context.Context, text string, base, until int64, eof bool, needles []streamNeedle, hits *streamHits) error {

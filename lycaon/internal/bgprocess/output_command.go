@@ -35,7 +35,7 @@ func (r *Output) ReadCommandOutput(ctx context.Context, sessionID, handle string
 	return snapshot, nil
 }
 
-func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string) (string, []secretmatch.StreamSpan, int, func(), error) {
+func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *captureprojection.Projector, raw string, trackUncertain bool) (string, []secretmatch.StreamSpan, int, func(), error) {
 	memory, err := r.screenMemory()
 	if err != nil {
 		return "", nil, 0, func() {}, err
@@ -46,8 +46,11 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 	release := func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
 	options := captureprojection.StreamOptions{
 		WorkingMemory: memory,
-		Policy:        secretmatch.StreamPolicy{ManagedEchoes: proc.originTool == "command" || proc.originTool == "verify" || proc.kind == processKindProgram},
-		Bounds:        secretmatch.StreamBounds{InputBytes: 32 << 20, OutputBytes: 32 << 20, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
+		Policy: secretmatch.StreamPolicy{
+			ManagedEchoes:        proc.originTool == "command" || proc.originTool == "verify" || proc.kind == processKindProgram,
+			TrackUncertainSuffix: trackUncertain,
+		},
+		Bounds: secretmatch.StreamBounds{InputBytes: 32 << 20, OutputBytes: 32 << 20, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
 		Observe: func(ctx context.Context, span secretmatch.StreamSpan) error {
 			if err := memory.ReserveBytes(ctx, 128); err != nil {
 				return err

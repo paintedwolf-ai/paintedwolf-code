@@ -192,7 +192,7 @@ func (s *streamScreen) advance(ctx context.Context, dst io.Writer, window, overl
 	if err := s.streamEncodedEchoes(ctx, mask.text, harvestUntil); err != nil {
 		return err
 	}
-	if eof && end == len(raw) {
+	if s.policy.TrackUncertainSuffix && eof && end == len(raw) {
 		uncertain, err := s.streamUncertainSuffix(ctx, mask.text)
 		if err != nil {
 			return err

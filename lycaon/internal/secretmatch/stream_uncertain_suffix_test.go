@@ -33,7 +33,8 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	res, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	trackPolicy := StreamPolicy{ManagedEchoes: true, TrackUncertainSuffix: true}
+	res, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes repeated-prefix failed: %v", err)
 	}
@@ -43,7 +44,7 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 
 	// Nonmatching suffix resolves safely with UncertainSuffixBytes == 0.
 	out.Reset()
-	resNonMatch, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	resNonMatch, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input+"X"), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("ScreenBytes nonmatch failed: %v", err)
 	}
@@ -51,21 +52,31 @@ func TestStreamUncertainSuffixLinearBoundedAndCancelable(t *testing.T) {
 		t.Fatalf("nonmatching suffix UncertainSuffixBytes = %d, want 0", resNonMatch.UncertainSuffixBytes)
 	}
 
-	// Tight DetectorWork limit fails closed with *StreamLimitError.
+	// Tight DetectorWork limit fails closed with *StreamLimitError when TrackUncertainSuffix is enabled.
 	tight := bounds
 	tight.DetectorWork = 100
 	out.Reset()
-	_, err = matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, tight, nil, nil, nil)
+	_, err = matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", trackPolicy, tight, nil, nil, nil)
 	var limErr *StreamLimitError
 	if !errors.As(err, &limErr) {
 		t.Fatalf("expected *StreamLimitError under tight DetectorWork, got %v", err)
+	}
+
+	// Unrelated callers (TrackUncertainSuffix=false) must NOT consume budget or fail under the same tight limit.
+	out.Reset()
+	resDefault, err := matcher.ScreenBytes(t.Context(), strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, tight, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("unrelated caller without TrackUncertainSuffix failed under tight DetectorWork: %v", err)
+	}
+	if resDefault.UncertainSuffixBytes != 0 {
+		t.Fatalf("unrelated caller UncertainSuffixBytes = %d, want 0", resDefault.UncertainSuffixBytes)
 	}
 
 	// Canceled context fails closed with context.Canceled.
 	cancelCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	out.Reset()
-	_, err = matcher.ScreenBytes(cancelCtx, strings.NewReader(input), &out, "capture.process", StreamPolicy{ManagedEchoes: true}, bounds, nil, nil, nil)
+	_, err = matcher.ScreenBytes(cancelCtx, strings.NewReader(input), &out, "capture.process", trackPolicy, bounds, nil, nil, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
