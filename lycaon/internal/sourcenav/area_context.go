@@ -82,8 +82,11 @@ func evaluateAreaContext(
 
 	var reachRes navcapture.ReachResult
 	var hasReach bool
+	if ctx.Err() != nil {
+		return Note{}, sessionAreaKey{}, false
+	}
 	if captures != nil && manifests != nil && len(best.declaredCallables) > 0 && filekind.IsCallableLanguage(best.language) {
-		if manifest, ok := manifests.SnapshotManifest(ctx, best.key.rootID, best.key.viewID); ok {
+		if manifest, ok := manifests.SnapshotManifest(ctx, best.key.rootID, best.key.viewID); ok && ctx.Err() == nil {
 			reachRes = captures.LookupReach(ctx, navcapture.ReachRequest{
 				Manifest:       manifest,
 				Language:       best.language,
@@ -97,9 +100,12 @@ func evaluateAreaContext(
 			hasReach = true
 		}
 	}
+	if ctx.Err() != nil {
+		return Note{}, sessionAreaKey{}, false
+	}
 
 	var pointer string
-	if publisher != nil && hasReach {
+	if publisher != nil && hasReach && ctx.Err() == nil {
 		body := FormatReachList(ReachListInput{
 			Policy:        PolicyAreaContext,
 			AreaDir:       best.key.dir,
@@ -117,9 +123,12 @@ func evaluateAreaContext(
 			ViewID:     reachRes.ViewID,
 			Generation: reachRes.Generation,
 			Body:       body,
-		}); published {
+		}); published && ctx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
+	}
+	if ctx.Err() != nil {
+		return Note{}, sessionAreaKey{}, false
 	}
 
 	summary := formatAreaContextSummary(best, reachRes, hasReach, pointer)
@@ -127,12 +136,16 @@ func evaluateAreaContext(
 		return Note{}, sessionAreaKey{}, false
 	}
 	return Note{
-		Policy:   PolicyAreaContext,
-		Variant:  VariantAreaContext,
-		Summary:  summary,
-		Pointer:  pointer,
-		Path:     best.key.dir,
-		DedupKey: fmt.Sprintf("%s|%s|%s", best.key.rootID, best.key.viewID, best.key.dir),
+		Policy:           PolicyAreaContext,
+		Variant:          VariantAreaContext,
+		Summary:          summary,
+		Pointer:          pointer,
+		Path:             best.key.dir,
+		DedupKey:         fmt.Sprintf("%s|%s|%s", best.key.rootID, best.key.viewID, best.key.dir),
+		DistinctFiles:    reachRes.DistinctFiles,
+		DistinctSites:    reachRes.DistinctSites,
+		CoverageComplete: reachRes.Coverage.Complete,
+		Ambiguous:        reachRes.Ambiguity.Ambiguous,
 	}, best.key, true
 }
 
@@ -151,7 +164,9 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 	if dir == "" {
 		return ""
 	}
-	base := fmt.Sprintf("Area %s: %d files, %d subdirs", dir, cand.directFiles, cand.directDirs)
+	base := fmt.Sprintf("Area %s: %d %s, %d %s",
+		dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
+		cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
 
 	guidePart := ""
 	if len(cand.nearestGuides) > 0 {
@@ -175,7 +190,8 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 			if !reach.Coverage.Complete {
 				scope = "partial"
 			}
-			reachPart = fmt.Sprintf("; %d external call files (%s)", reach.DistinctFiles, scope)
+			reachPart = fmt.Sprintf("; %d external call %s (%s)",
+				reach.DistinctFiles, pluralWord(reach.DistinctFiles, "file", "files"), scope)
 		}
 	}
 	ptrPart := ""

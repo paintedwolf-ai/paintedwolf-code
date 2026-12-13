@@ -29,6 +29,7 @@ const (
 	MaxReadWindowLines      = 40
 	MaxRevisionBytes        = 128 * 1024
 	DefaultForegroundBudget = 25 * time.Millisecond
+	MaxForegroundBudget     = 25 * time.Millisecond
 )
 
 // Observation aliases the pure guidance carrier so tool execution, settlement,
@@ -42,12 +43,18 @@ type (
 
 // Note is the single winning source navigation note selected for one tool result.
 type Note struct {
-	Policy   string
-	Variant  string
-	Summary  string
-	Pointer  string
-	Path     string
-	DedupKey string
+	Policy           string
+	Variant          string
+	Summary          string
+	Pointer          string
+	Path             string
+	DedupKey         string
+	UnitFirstLine    int
+	UnitLastLine     int
+	DistinctFiles    int
+	DistinctSites    int
+	CoverageComplete bool
+	Ambiguous        bool
 }
 
 // ReachPublishRequest passes a formatted atomic progressive reach generation to

@@ -9,20 +9,26 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 )
 
+func warmGoGrammar(t *testing.T) {
+	t.Helper()
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+}
+
 type stubManifests struct {
 	manifest navcapture.CaptureManifest
 	ok       bool
-	onCall   func()
+	onCall   func(ctx context.Context)
 }
 
-func (s stubManifests) SnapshotManifest(context.Context, string, string) (navcapture.CaptureManifest, bool) {
+func (s stubManifests) SnapshotManifest(ctx context.Context, _, _ string) (navcapture.CaptureManifest, bool) {
 	if s.onCall != nil {
-		s.onCall()
+		s.onCall(ctx)
 	}
 	return s.manifest, s.ok
 }
@@ -52,6 +58,7 @@ func evalAndCommit(t *testing.T, svc *sourcenav.Service, in sourcenav.EvaluateIn
 }
 
 func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
+	warmGoGrammar(t)
 	goSrc := strings.Join([]string{
 		"package demo",
 		"",
@@ -65,12 +72,11 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 
 	svc := sourcenav.NewService(nil, nil, nil)
 
-	// Mid-body slice missing name line -> missing_name variant.
+	// Mid-body slice missing name line -> missing_name variant within 25 ms default cap.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
-		SessionID:        "s1",
-		TurnID:           "turn-1",
-		CallerID:         "c1",
-		ForegroundBudget: 2 * time.Second,
+		SessionID: "s1",
+		TurnID:    "turn-1",
+		CallerID:  "c1",
 		Observation: sourcenav.Observation{
 			InvocationID: "inv-1",
 			Reads: []sourcenav.ReadWindow{{
@@ -90,11 +96,11 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 	if note.Policy != sourcenav.PolicyReadContext || note.Variant != sourcenav.VariantMissingName {
 		t.Fatalf("got policy=%s variant=%s, want SOURCE_READ_CONTEXT/missing_name", note.Policy, note.Variant)
 	}
-	if !strings.Contains(note.Summary, "Outer") || !strings.Contains(note.Summary, "3-8") {
-		t.Fatalf("summary %q missing Outer or 3-8", note.Summary)
+	if note.UnitFirstLine != 3 || note.UnitLastLine != 8 || note.Path != "demo.go" {
+		t.Fatalf("got unit %s:%d-%d, want demo.go:3-8", note.Path, note.UnitFirstLine, note.UnitLastLine)
 	}
-	if len(note.Summary) > sourcenav.MaxNoteBytes {
-		t.Fatalf("summary exceeded %d bytes: %d", sourcenav.MaxNoteBytes, len(note.Summary))
+	if note.Summary == "" || len(note.Summary) > sourcenav.MaxNoteBytes {
+		t.Fatalf("invalid summary length %d (max %d)", len(note.Summary), sourcenav.MaxNoteBytes)
 	}
 
 	// Distinct invocation in the SAME turn is deduplicated per unit across variants.
@@ -136,11 +142,8 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 			}},
 		},
 	})
-	if !bOK || bNote.Variant != sourcenav.VariantMissingBoundary {
-		t.Fatalf("expected missing_boundary note on next turn, got ok=%v note=%+v", bOK, bNote)
-	}
-	if !strings.Contains(bNote.Summary, "3-8") {
-		t.Fatalf("missing_boundary summary %q missing extent 3-8", bNote.Summary)
+	if !bOK || bNote.Variant != sourcenav.VariantMissingBoundary || bNote.UnitFirstLine != 3 || bNote.UnitLastLine != 8 {
+		t.Fatalf("expected missing_boundary 3-8 on next turn, got ok=%v note=%+v", bOK, bNote)
 	}
 
 	// Complete unit yields no note (and does not climb to outer ancestor).
@@ -166,6 +169,7 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 }
 
 func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) {
+	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n"
 	svc := sourcenav.NewService(nil, nil, nil)
 	in := sourcenav.EvaluateInput{
@@ -186,7 +190,7 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 		},
 	}
 	p1, ok1 := svc.Prepare(t.Context(), in)
-	if !ok1 {
+	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected first candidate")
 	}
 	// Simulate OAR suppression (e.g. higher-priority warning or render failure).
@@ -234,12 +238,13 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 	if !ok || note.Policy != sourcenav.PolicyReadContext || note.Variant != sourcenav.VariantMissingBoundary {
 		t.Fatalf("expected markdown missing_boundary, got ok=%v note=%+v", ok, note)
 	}
-	if !strings.Contains(note.Summary, "51-68") {
-		t.Fatalf("expected markdown extent 51-68 in %q", note.Summary)
+	if note.UnitFirstLine != 51 || note.UnitLastLine != 68 {
+		t.Fatalf("got markdown extent %d-%d, want 51-68", note.UnitFirstLine, note.UnitLastLine)
 	}
 }
 
 func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
+	warmGoGrammar(t)
 	before := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
 	commentOnly := "package pkg\n\n// comment only\nfunc Compute(x int) int {\n\treturn x + 1\n}\n"
 	bodyEdit := "package pkg\n\nfunc Compute(x int) int {\n\treturn x + 2\n}\n"
@@ -267,6 +272,31 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 	}
 
 	captures := navcapture.NewCaptureIndex(nil, nil, 256, 8<<20)
+	// Warm captures through background preparation so foreground 25 ms query hits cached captures.
+	prep := captures.StartPreparation(t.Context(), navcapture.ReachRequest{
+		Manifest:    manifest,
+		Language:    "go",
+		TargetNames: []string{"Compute"},
+		Role:        navcapture.ReachRoleCall,
+		Analyzer: func(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {
+			out := repomap.TagsFromBytes(ctx, path, src)
+			fc := navcapture.FileCapture{Language: out.Language}
+			for _, d := range out.Definitions {
+				fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
+					Kind: d.Kind, Name: d.Name, FirstLine: d.FirstLine, LastLine: d.LastLine, StartByte: d.StartByte, EndByte: d.EndByte,
+				})
+			}
+			for _, c := range out.Calls {
+				fc.Calls = append(fc.Calls, navcapture.CaptureCall{
+					Name: c.Name, Line: c.Line, StartByte: c.StartByte, EndByte: c.EndByte,
+				})
+			}
+			return fc, nil
+		},
+	})
+	<-prep.Done()
+	prep.Unsubscribe()
+
 	pub := &stubPublisher{pointer: "@output/reach/r-123.txt", ok: true}
 	svc := sourcenav.NewService(captures, stubManifests{manifest: manifest, ok: true}, pub)
 
@@ -286,12 +316,11 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 				AfterBytes:     []byte(commentOnly),
 			}},
 		},
-		ForegroundBudget: 5 * time.Second,
 	}); ok {
 		t.Fatalf("comment-only edit must not emit write note, got %+v", note)
 	}
 
-	// Body edit across 63 matching files emits bounded write note + progressive list.
+	// Body edit across 63 matching files emits bounded write note + complete reach list within 25 ms.
 	note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
 		SessionID: "s1",
 		TurnID:    "t2",
@@ -307,23 +336,30 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 				AfterBytes:     []byte(bodyEdit),
 			}},
 		},
-		ForegroundBudget: 5 * time.Second,
 	})
 	if !ok || note.Policy != sourcenav.PolicyWriteCalls {
 		t.Fatalf("expected SOURCE_WRITE_CALLS note, got ok=%v note=%+v", ok, note)
 	}
-	if !strings.Contains(note.Summary, "63 sites in 63 files") || !strings.Contains(note.Summary, "@output/reach/r-123.txt") {
-		t.Fatalf("unexpected write summary: %q", note.Summary)
+	if note.DistinctSites != 63 || note.DistinctFiles != 63 || !note.CoverageComplete || note.Pointer != "@output/reach/r-123.txt" {
+		t.Fatalf("got sites=%d files=%d complete=%v ptr=%q, want 63/63/true/@output/reach/r-123.txt",
+			note.DistinctSites, note.DistinctFiles, note.CoverageComplete, note.Pointer)
 	}
 	if len(note.Summary) > sourcenav.MaxNoteBytes {
 		t.Fatalf("write summary exceeded %d bytes: %d", sourcenav.MaxNoteBytes, len(note.Summary))
 	}
-	if len(pub.bodies) != 1 || !strings.Contains(pub.bodies[0], "matches: files=63 sites=63") {
-		t.Fatalf("unexpected published reach body: %v", pub.bodies)
+	if len(pub.bodies) != 1 {
+		t.Fatalf("expected 1 published reach list, got %d", len(pub.bodies))
+	}
+	for i := 1; i <= 63; i++ {
+		wantPath := fmt.Sprintf("callers/f%02d.go:", i)
+		if !strings.Contains(pub.bodies[0], wantPath) {
+			t.Fatalf("published reach list missing caller %s", wantPath)
+		}
 	}
 }
 
 func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
+	warmGoGrammar(t)
 	v1 := "package pkg\nfunc Work(x int) int { return x + 1 }\n"
 	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
 	v3 := "package pkg\nfunc Work(x int) int { return x + 3 }\n"
@@ -354,7 +390,6 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev-external", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
 	}); ok {
 		t.Fatalf("discontinuous write revision gap must be suppressed, got %+v", note)
 	}
@@ -370,9 +405,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev2", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
-	}); !ok || note.Policy != sourcenav.PolicyWriteCalls || !strings.Contains(note.Summary, "1 sites in 1 files (complete)") {
-		t.Fatalf("continuous writes should emit complete SOURCE_WRITE_CALLS, got ok=%v note=%+v", ok, note)
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls || note.DistinctSites != 1 || note.DistinctFiles != 1 || !note.CoverageComplete {
+		t.Fatalf("continuous writes should emit complete 1/1 SOURCE_WRITE_CALLS, got ok=%v note=%+v", ok, note)
 	}
 
 	// 3. Exact path identity including whitespace: "pkg/ work.go" is distinct from "pkg/work.go".
@@ -385,7 +419,6 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/ work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
 	}); !ok || note.Path != "pkg/ work.go" {
 		t.Fatalf("whitespace path identity must be preserved, got ok=%v path=%q", ok, note.Path)
 	}
@@ -400,7 +433,6 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: nil, BeforeAbsent: false, AfterBytes: []byte(v1)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
 	}); ok {
 		t.Fatalf("missing bytes must be suppressed, got %+v", note)
 	}
@@ -415,8 +447,7 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: []byte{}, AfterBytes: []byte(v1)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
-	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls || note.DistinctSites != 1 {
 		t.Fatalf("authorized empty before file should detect CallableCreated, got ok=%v note=%+v", ok, note)
 	}
 	if note, ok := evalAndCommit(t, svc, sourcenav.EvaluateInput{
@@ -428,9 +459,106 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", AfterRevision: "rev1", BeforeAbsent: true, AfterBytes: []byte(v1)},
 			},
 		},
-		ForegroundBudget: 2 * time.Second,
-	}); !ok || note.Policy != sourcenav.PolicyWriteCalls {
+	}); !ok || note.Policy != sourcenav.PolicyWriteCalls || note.DistinctSites != 1 {
 		t.Fatalf("pinned absent->present creation should detect CallableCreated, got ok=%v note=%+v", ok, note)
+	}
+}
+
+func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
+	warmGoGrammar(t)
+	v1 := "package pkg\nfunc Work(x int) int { return x + 1 }\n"
+	v2 := "package pkg\nfunc Work(x int) int { return x + 2 }\n"
+	caller := "package use\nfunc Run() { Work(1) }\n"
+
+	// 1. Slow manifest provider (>60 ms) with caller requesting 5 s MUST be hard-capped at 25 ms,
+	// leaving no note, no reservation, and no publication.
+	slowManifests := stubManifests{
+		manifest: navcapture.CaptureManifest{
+			ScopeID: "scope-slow", ViewID: "v1", Revision: 1, Enumerated: true,
+			Files: []navcapture.PinnedFile{
+				{RootID: "r1", Path: "pkg/work.go", OverlayBytes: []byte(v2)},
+				{RootID: "r1", Path: "use/use.go", OverlayBytes: []byte(caller)},
+			},
+		},
+		ok: true,
+		onCall: func(ctx context.Context) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(80 * time.Millisecond):
+			}
+		},
+	}
+	pub := &stubPublisher{pointer: "@output/reach/slow.txt", ok: true}
+	captures := navcapture.NewCaptureIndex(nil, nil, 32, 1<<20)
+	svc := sourcenav.NewService(captures, slowManifests, pub)
+
+	start := time.Now()
+	pWrite, okWrite := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
+		SessionID:        "s-cap",
+		TurnID:           "t1",
+		CallerID:         "c1",
+		ForegroundBudget: 5 * time.Second, // caller tries to exceed 25 ms ceiling
+		Observation: sourcenav.Observation{
+			Writes: []sourcenav.CommittedWrite{{
+				RootID: "r1", ViewID: "v1", Path: "pkg/work.go",
+				BeforeRevision: "r1", AfterRevision: "r2",
+				BeforeBytes: []byte(v1), AfterBytes: []byte(v2),
+			}},
+		},
+	})
+	elapsed := time.Since(start)
+	if okWrite && pWrite.HasNote() {
+		t.Fatalf("expired write provider must not emit note: %+v", pWrite.Note)
+	}
+	if elapsed > 70*time.Millisecond {
+		t.Fatalf("foreground cap exceeded 25 ms ceiling: elapsed=%v", elapsed)
+	}
+	if len(pub.bodies) != 0 {
+		t.Fatalf("expired foreground write must not publish reach list, got %d", len(pub.bodies))
+	}
+
+	// Slow area provider also expires cleanly without claiming the first-area slot.
+	areaIn := sourcenav.EvaluateInput{
+		SessionID:        "s-cap",
+		TurnID:           "t1",
+		CallerID:         "c1",
+		ForegroundBudget: 5 * time.Second,
+		Observation: sourcenav.Observation{
+			AreaReads: []sourcenav.AreaRead{{
+				RootID: "r1", ViewID: "v1", Dir: "pkg",
+				ObservedLines: 10, DirectFiles: 2, Language: "go", DeclaredCallables: []string{"Work"},
+			}},
+		},
+	}
+	if pArea, okArea := svc.Prepare(t.Context(), areaIn); okArea && pArea.HasNote() {
+		t.Fatalf("expired area provider must not emit note: %+v", pArea.Note)
+	}
+	if len(pub.bodies) != 0 {
+		t.Fatalf("expired foreground area must not publish reach list, got %d", len(pub.bodies))
+	}
+
+	// 2. Pre-canceled context across all three policies emits no note and makes no claim,
+	// while still allowing delivered source lines to settle cleanly.
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	readIn := sourcenav.EvaluateInput{
+		SessionID: "s-cancel",
+		TurnID:    "t1",
+		CallerID:  "c1",
+		Observation: sourcenav.Observation{
+			Reads: []sourcenav.ReadWindow{{
+				RootID: "r1", ViewID: "v1", Path: "pkg/work.go", Revision: "r1",
+				FirstLine: 2, LastLine: 2, SourceBytes: []byte("package pkg\nfunc Work() {\n\t_ = 1\n}\n"),
+			}},
+		},
+	}
+	pCancel, okCancel := svc.Prepare(canceledCtx, readIn)
+	if okCancel && pCancel.HasNote() {
+		t.Fatalf("canceled context must not emit read note: %+v", pCancel.Note)
+	}
+	// Next active call for the same unit still emits because canceled call made no claim.
+	if fresh, ok := evalAndCommit(t, svc, readIn); !ok || fresh.Policy != sourcenav.PolicyReadContext {
+		t.Fatalf("canceled read must leave next eligible read available, got ok=%v note=%+v", ok, fresh)
 	}
 }
 
@@ -441,10 +569,13 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 	manifests := stubManifests{
 		manifest: navcapture.CaptureManifest{ScopeID: "s", ViewID: "v", Revision: 1, Enumerated: true},
 		ok:       true,
-		onCall: func() {
+		onCall: func(ctx context.Context) {
 			if calls.Add(1) == 1 {
 				started <- struct{}{}
-				<-release
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
 			}
 		},
 	}
@@ -466,7 +597,6 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 				DeclaredCallables: []string{"Work"},
 			}},
 		},
-		ForegroundBudget: 2 * time.Second,
 	}
 
 	var wg sync.WaitGroup
@@ -502,6 +632,7 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 }
 
 func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testing.T) {
+	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\tz := x + y\n\t_ = z\n}\n"
 	svc := sourcenav.NewService(nil, nil, nil)
 
@@ -523,7 +654,6 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 		t.Fatalf("expected pending note for turn A, got ok=%v note=%+v", okA, pendA.Note)
 	}
 
-	// Also prepare an area note in turn A (session-wide claim).
 	areaA := sourcenav.EvaluateInput{
 		SessionID: "s-late",
 		TurnID:    "turn-A",
@@ -562,7 +692,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 		t.Fatalf("turn B read claim was evicted by turn A late settlement: got %+v", dupB)
 	}
 
-	// Session-wide area claim from turn A MUST be preserved in turn B (same session epoch).
+	// Session-wide area claim from turn A MUST be preserved in turn B (same session generation).
 	areaB := areaA
 	areaB.TurnID = "turn-B"
 	areaB.Observation.InvocationID = "inv-B-area"
@@ -581,7 +711,6 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 	svc.ClearSession("s-late")
 	svc.Settle(pendC, true, true)
 
-	// Reopening the same session ID and turn C must NOT see stale state from pendC.
 	if fresh, ok := evalAndCommit(t, svc, readC); !ok || fresh.Policy != sourcenav.PolicyReadContext {
 		t.Fatalf("late settle after ClearSession repopulated closed read state: ok=%v note=%+v", ok, fresh)
 	}
@@ -605,14 +734,12 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 		t.Fatal("expected fresh area reservation after ClearSession reopen")
 	}
 
-	// Stale settle of oldPend must NOT remove newPend's live reservation!
 	svc.Settle(oldPend, true, false)
 
 	if thirdPend, okThird := svc.Prepare(t.Context(), areaReopen); okThird && thirdPend.HasNote() {
 		t.Fatalf("stale settlement cleared live reopened reservation and allowed duplicate: %+v", thirdPend.Note)
 	}
 
-	// Settling newPend with noteDelivered=true commits the single winner cleanly.
 	svc.Settle(newPend, true, true)
 	if afterCommit, okAfter := svc.Prepare(t.Context(), areaReopen); okAfter && afterCommit.HasNote() {
 		t.Fatalf("committed reopened area claim must remain deduplicated: %+v", afterCommit.Note)
@@ -620,6 +747,7 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 }
 
 func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
+	warmGoGrammar(t)
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n}\n" // lines 3-6
 	svc := sourcenav.NewService(nil, nil, nil)
 
@@ -643,7 +771,6 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}}
 
 	// Case 1: Output was replaced (linesDelivered=false, noteDelivered=false).
-	// Lines 3-4 were NOT delivered, so reading 5-6 still sees missing_name!
 	p1, ok1 := svc.Prepare(t.Context(), firstHalf)
 	if !ok1 || !p1.HasNote() {
 		t.Fatal("expected firstHalf candidate")
@@ -657,7 +784,6 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	svc.Settle(p2, false, false)
 
 	// Case 2: Source lines WERE delivered, but note was suppressed (linesDelivered=true, noteDelivered=false).
-	// Reading 5-6 now completes the union [3..6] -> unit is fully covered, so NO note is emitted!
 	p3, ok3 := svc.Prepare(t.Context(), firstHalf)
 	if !ok3 || !p3.HasNote() {
 		t.Fatal("expected firstHalf candidate after prior replaced output")

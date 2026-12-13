@@ -228,11 +228,14 @@ func buildWriteCallsNote(
 	manifests ManifestProvider,
 	publisher ReachPublisher,
 ) (Note, bool) {
+	if ctx.Err() != nil {
+		return Note{}, false
+	}
 	if captures == nil || manifests == nil {
 		return Note{}, false
 	}
 	manifest, ok := manifests.SnapshotManifest(ctx, cand.rootID, cand.viewID)
-	if !ok {
+	if !ok || ctx.Err() != nil {
 		return Note{}, false
 	}
 	res := captures.LookupReach(ctx, navcapture.ReachRequest{
@@ -245,12 +248,15 @@ func buildWriteCallsNote(
 		AllowPrefilter: true,
 		Analyzer:       repomapCaptureAnalyzer,
 	})
+	if ctx.Err() != nil {
+		return Note{}, false
+	}
 	if res.Coverage.Complete && res.DistinctSites == 0 {
 		return Note{}, false
 	}
 
 	var pointer string
-	if publisher != nil {
+	if publisher != nil && ctx.Err() == nil {
 		body := FormatReachList(ReachListInput{
 			Policy:      PolicyWriteCalls,
 			TargetPath:  cand.path,
@@ -264,9 +270,12 @@ func buildWriteCallsNote(
 			ViewID:     res.ViewID,
 			Generation: res.Generation,
 			Body:       body,
-		}); published {
+		}); published && ctx.Err() == nil {
 			pointer = sanitizeDisplay(ptr)
 		}
+	}
+	if ctx.Err() != nil {
+		return Note{}, false
 	}
 
 	summary := formatWriteCallsSummary(cand, multiFile, res, pointer)
@@ -274,12 +283,16 @@ func buildWriteCallsNote(
 		return Note{}, false
 	}
 	return Note{
-		Policy:   PolicyWriteCalls,
-		Variant:  VariantWriteCalls,
-		Summary:  summary,
-		Pointer:  pointer,
-		Path:     cand.path,
-		DedupKey: fmt.Sprintf("%s|%s|%s|%s", cand.rootID, cand.viewID, cand.path, strings.Join(cand.changedNames, ",")),
+		Policy:           PolicyWriteCalls,
+		Variant:          VariantWriteCalls,
+		Summary:          summary,
+		Pointer:          pointer,
+		Path:             cand.path,
+		DedupKey:         fmt.Sprintf("%s|%s|%s|%s", cand.rootID, cand.viewID, cand.path, strings.Join(cand.changedNames, ",")),
+		DistinctFiles:    res.DistinctFiles,
+		DistinctSites:    res.DistinctSites,
+		CoverageComplete: res.Coverage.Complete,
+		Ambiguous:        res.Ambiguity.Ambiguous,
 	}, true
 }
 
@@ -318,12 +331,15 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		ptrPart = " (" + pointer + ")"
 	}
 
+	siteWord := pluralWord(res.DistinctSites, "site", "sites")
+	fileWord := pluralWord(res.DistinctFiles, "file", "files")
+
 	if res.Ambiguity.Ambiguous {
 		// Same-name ambiguity rule: suppress inline example paths and label explicitly.
-		full := fmt.Sprintf("Same-name calls named %s%s: %d sites in %d files (%s, multiple declarations)%s.",
-			label, fileSuffix, res.DistinctSites, res.DistinctFiles, scope, ptrPart)
-		short := fmt.Sprintf("Same-name calls %s: %d sites/%d files (%s)%s.",
-			cleanName, res.DistinctSites, res.DistinctFiles, scope, ptrPart)
+		full := fmt.Sprintf("Same-name calls named %s%s: %d %s in %d %s (%s, multiple declarations)%s.",
+			label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
+		short := fmt.Sprintf("Same-name calls %s: %d %s/%d %s (%s)%s.",
+			cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 		return fitBoundedNote(full, short)
 	}
 
@@ -332,13 +348,20 @@ func formatWriteCallsSummary(cand writeCandidate, multiFile bool, res navcapture
 		row := res.Rows[0]
 		examplePart = fmt.Sprintf(" e.g. %s:%d", sanitizeDisplay(row.Path), row.Line)
 	}
-	withExample := fmt.Sprintf("Calls named %s%s: %d sites in %d files (%s)%s%s.",
-		label, fileSuffix, res.DistinctSites, res.DistinctFiles, scope, examplePart, ptrPart)
-	withoutExample := fmt.Sprintf("Calls named %s%s: %d sites in %d files (%s)%s.",
-		label, fileSuffix, res.DistinctSites, res.DistinctFiles, scope, ptrPart)
-	minimal := fmt.Sprintf("Calls named %s: %d sites/%d files (%s)%s.",
-		cleanName, res.DistinctSites, res.DistinctFiles, scope, ptrPart)
+	withExample := fmt.Sprintf("Calls named %s%s: %d %s in %d %s (%s)%s%s.",
+		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, examplePart, ptrPart)
+	withoutExample := fmt.Sprintf("Calls named %s%s: %d %s in %d %s (%s)%s.",
+		label, fileSuffix, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
+	minimal := fmt.Sprintf("Calls named %s: %d %s/%d %s (%s)%s.",
+		cleanName, res.DistinctSites, siteWord, res.DistinctFiles, fileWord, scope, ptrPart)
 	return fitBoundedNote(withExample, withoutExample, minimal)
+}
+
+func pluralWord(n int, singular, plural string) string {
+	if n == 1 {
+		return singular
+	}
+	return plural
 }
 
 func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navcapture.FileCapture, error) {

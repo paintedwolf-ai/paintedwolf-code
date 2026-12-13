@@ -113,11 +113,24 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 		return PendingNote{}, false
 	}
 	budget := in.ForegroundBudget
-	if budget <= 0 {
-		budget = DefaultForegroundBudget
+	if budget <= 0 || budget > MaxForegroundBudget {
+		budget = MaxForegroundBudget
 	}
 	evalCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	if evalCtx.Err() != nil {
+		if len(deliveredReads) > 0 {
+			sessGen, tGen, _, _, _ := s.snapshotState(in)
+			return PendingNote{
+				sessionID:      in.SessionID,
+				turnID:         in.TurnID,
+				sessionGen:     sessGen,
+				turnGen:        tGen,
+				deliveredReads: deliveredReads,
+			}, true
+		}
+		return PendingNote{}, false
+	}
 
 	deliveredReads := collectDeliveredReads(in)
 
@@ -133,24 +146,26 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
-	if !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(evalCtx, in, s.captures, s.manifests, s.publisher); ok {
+	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
+		if note, ok := evaluateWriteCalls(evalCtx, in, s.captures, s.manifests, s.publisher); ok && evalCtx.Err() == nil {
 			pending.Note = note
 			return pending, true
 		}
 	}
 
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
-	if !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok {
+	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
+		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
-					Policy:   PolicyReadContext,
-					Variant:  cand.variant,
-					Summary:  cand.summary,
-					Path:     cand.path,
-					DedupKey: fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
+					Policy:        PolicyReadContext,
+					Variant:       cand.variant,
+					Summary:       cand.summary,
+					Path:          cand.path,
+					DedupKey:      fmt.Sprintf("%s|%s|%s|%s|%d-%d", cand.rootID, cand.viewID, cand.path, cand.revision, cand.unit.FirstLine, cand.unit.LastLine),
+					UnitFirstLine: cand.unit.FirstLine,
+					UnitLastLine:  cand.unit.LastLine,
 				}
 				pending.readUnit = &unitCopy
 				pending.readToken = tok
@@ -160,8 +175,8 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
-	if !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher); ok {
+	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
+		if note, areaKey, ok := evaluateAreaContext(evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher); ok && evalCtx.Err() == nil {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note
