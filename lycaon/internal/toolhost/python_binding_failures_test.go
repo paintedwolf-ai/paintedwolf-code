@@ -16,10 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -126,25 +126,27 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 }
 
 func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
-	f := newComposedProgramFixture(t)
 	ctx := t.Context()
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{
+		{ID: "readonly_profile", Tools: map[string]bool{"python": true, "command": true}, CommandEffects: pyEffectReadOnly},
+	})
 
 	// Nil boundary must not mark an unresolved profile.
 	nilEffects, nilUnresolved := resolvePythonAllowedEffects(ctx, nil, tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz"},
 	})
-	if nilUnresolved || !nilEffects.Allows(toolcontract.CommandMutation) {
+	if nilUnresolved || !nilEffects.Allows(pyEffectMutation) {
 		t.Fatalf("nil boundary = (%v, %v), want (mutation allowed, unresolved=false)", nilEffects, nilUnresolved)
 	}
 
 	// Valid restricted profile resolves cleanly without unresolvedProfile stop.
 	roTC := tools.ToolContext{
-		Identity: tools.InvocationIdentity{Agent: "worker_readonly", SessionID: "sess-ro"},
+		Identity: tools.InvocationIdentity{Agent: "readonly_profile", SessionID: "sess-ro"},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
 	}
-	roEffects, roUnresolved := resolvePythonAllowedEffects(ctx, f.Boundary, roTC)
-	if roUnresolved || roEffects.Allows(toolcontract.CommandMutation) {
-		t.Fatalf("worker_readonly = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
+	roEffects, roUnresolved := resolvePythonAllowedEffects(ctx, boundary, roTC)
+	if roUnresolved || roEffects.Allows(pyEffectMutation) {
+		t.Fatalf("readonly_profile = (%v, %v), want (no mutation, unresolved=false)", roEffects, roUnresolved)
 	}
 	roPolicy := buildPythonSessionPolicy(roTC, false, roUnresolved)
 	if dec := roPolicy(ctx, pythonruntime.ReachedOperation{
@@ -160,8 +162,8 @@ func TestPythonUnresolvedRequiredProfileStopsWorkspaceMetadata(t *testing.T) {
 		Identity: tools.InvocationIdentity{Agent: "nonexistent_profile_xyz", SessionID: "sess-unk"},
 		Turn:     tools.InvocationTurn{TurnSurfaceID: "implement_investigate"},
 	}
-	unkEffects, unkUnresolved := resolvePythonAllowedEffects(ctx, f.Boundary, unkTC)
-	if !unkUnresolved || unkEffects.Allows(toolcontract.CommandMutation) {
+	unkEffects, unkUnresolved := resolvePythonAllowedEffects(ctx, boundary, unkTC)
+	if !unkUnresolved || unkEffects.Allows(pyEffectMutation) {
 		t.Fatalf("unresolved profile = (%v, %v), want (no mutation, unresolved=true)", unkEffects, unkUnresolved)
 	}
 	unkPolicy := buildPythonSessionPolicy(unkTC, false, unkUnresolved)
