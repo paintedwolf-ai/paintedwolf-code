@@ -135,11 +135,17 @@ print("PYYAML_OFFLINE_OK")
 				"doc.xml": fmt.Sprintf(`<?xml version="1.0"?><!DOCTYPE root [<!ENTITY ext SYSTEM "%s/xxe">]><root>safe</root>`, offlineSrv.URL),
 			},
 			code: `
+from pathlib import Path
 import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
+assert Path("doc.xml").is_file(), "seeded doc.xml missing"
+assert "<!ENTITY ext SYSTEM" in Path("doc.xml").read_text(encoding="utf-8")
 try:
     ET.parse("doc.xml")
-except Exception:
+except DefusedXmlException:
     pass
+else:
+    raise AssertionError("expected DefusedXmlException for external entity")
 print("DEFUSEDXML_OFFLINE_OK")
 `,
 		},
