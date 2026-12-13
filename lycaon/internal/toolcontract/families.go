@@ -81,6 +81,16 @@ func ToolsByOwner(owner string) []string {
 	return out
 }
 
+// ContractNames returns every compiled contract name, sorted.
+func ContractNames() []string {
+	out := make([]string, 0, len(compiledContracts))
+	for name := range compiledContracts {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ExpandFamilies grants every member of a family when any member is listed.
 func ExpandFamilies(names []string) []string {
 	seen := make(map[string]struct{}, len(names))
