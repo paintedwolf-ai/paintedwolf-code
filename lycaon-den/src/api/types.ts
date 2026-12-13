@@ -11631,6 +11631,15 @@ export interface components {
             updated_at: string;
         };
         WatchRun: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @enum {string} */
+            watch_state: "enabled" | "paused" | "disabled" | "completed" | "deleted";
+            /** Format: date-time */
+            reserved_at?: string;
             /** Format: uuid */
             run_id: string;
             /** Format: uuid */
@@ -11716,6 +11725,13 @@ export interface components {
             standing_watch?: components["schemas"]["StandingWatch"];
         };
         ProjectWatchListResponse: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
+            /** @description Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches. */
+            runs: components["schemas"]["WatchRun"][];
             watches: components["schemas"]["ProjectWatch"][];
             /** Format: int64 */
             daily_spend_cap_nano_usd: number;
@@ -11808,6 +11824,11 @@ export interface components {
             deleted: boolean;
         };
         WatchEvent: {
+            /**
+             * Format: int64
+             * @description Monotone project watch event position, independent of the editable watch revision.
+             */
+            sequence: number;
             /** @enum {string} */
             action: "updated" | "deleted";
             /** Format: uuid */

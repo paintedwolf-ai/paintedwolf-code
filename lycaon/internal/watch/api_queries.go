@@ -175,17 +175,7 @@ func ListWatchRunsWindow(ctx context.Context, s *Store, projectID string, endedS
 	if !s.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil, nil
 	}
-	sinceStr := endedSince.UTC().Format(time.RFC3339Nano)
-	rows, err := s.db.QueryContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs
-		WHERE project_id = ?
-		  AND (status IN ('pending', 'queued', 'running', 'waiting_for_owner')
-		       OR (ended_at IS NOT NULL AND ended_at != '' AND ended_at >= ?))
-		ORDER BY scheduled_for DESC, created_at DESC, run_id DESC`,
-		strings.TrimSpace(projectID), sinceStr)
+	rows, err := s.db.QueryContext(ctx, watchRunSelect+" WHERE project_id=? AND (ended_at IS NULL OR rtrim(ended_at,'Z')>rtrim(?,'Z')) ORDER BY "+runOrder, projectID, endedSince.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, err
 	}
@@ -229,30 +219,6 @@ func LoadWatchEventRecordTx(ctx context.Context, s *Store, tx *sql.Tx, projectID
 		return nil, nil, rErr
 	}
 	return nil, &reg, nil
-}
-
-// LoadWatchRunEventRecordTx loads a watch run and its standing watch name inside tx.
-func LoadWatchRunEventRecordTx(ctx context.Context, tx *sql.Tx, runID string) (WatchRun, string, int, error) {
-	run, err := scanWatchRun(tx.QueryRowContext(ctx, `SELECT run_id, watch_id, project_id, run_key, status,
-		scheduled_for, COALESCE(session_id, ''), missed_count, condition_detail_json,
-		COALESCE(gate_snapshot_json, ''), prompt_snapshot, spend_limit_usd, allow_unpriced,
-		created_at, COALESCE(started_at, ''), COALESCE(ended_at, '')
-		FROM watch_runs WHERE run_id = ?`, strings.TrimSpace(runID)))
-	if err != nil {
-		return WatchRun{}, "", 0, err
-	}
-	var name string
-	var rev int
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sws.name,json_extract(r.execution_json,'$.name'),''), COALESCE(wr.revision,r.config_generation)
- FROM watch_runs r LEFT JOIN watch_registrations wr ON wr.watch_id=r.watch_id
- LEFT JOIN standing_watch_settings sws ON sws.watch_id=r.watch_id
- WHERE r.run_id=?`, run.RunID).Scan(&name, &rev); err != nil {
-		return WatchRun{}, "", 0, err
-	}
-	if rev <= 0 {
-		rev = 1
-	}
-	return run, name, rev, nil
 }
 
 // IsAgentWatchKeepable reports whether reg is live and uses only person-ownable conditions.

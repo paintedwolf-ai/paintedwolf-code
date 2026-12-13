@@ -5228,7 +5228,14 @@ CREATE TABLE standing_watch_settings (
 
 CREATE INDEX idx_standing_watch_settings_project_fk ON standing_watch_settings(project_id);
 
+CREATE TABLE watch_project_sequences (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL CHECK (sequence > 0)
+) STRICT;
+
 CREATE TABLE watch_runs (
+    sequence INTEGER NOT NULL DEFAULT 0 CHECK (sequence >= 0),
+    watch_name TEXT NOT NULL DEFAULT '',
     run_id TEXT PRIMARY KEY,
     watch_id TEXT NOT NULL,
     billing_start_ns INTEGER,

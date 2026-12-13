@@ -28,17 +28,10 @@ func (s *Store) SetEventOutbox(outbox *eventoutbox.Outbox) {
 		s.standing.cb.EventCommitNotify = nil
 		return
 	}
-	s.standing.cb.EventPublisher = func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error {
-		return enqueueWatchOutboxTx(ctx, tx, s, outbox, topic, projectID, sessionID, watchID, runID, revision)
+	s.standing.cb.EventPublisher = func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int, sequence int64) error {
+		return enqueueWatchOutboxTx(ctx, tx, s, outbox, topic, projectID, sessionID, watchID, runID, revision, sequence)
 	}
 	s.standing.cb.EventCommitNotify = outbox.Notify
-}
-
-func nonNegativeUint64(n int) uint64 {
-	if n <= 0 {
-		return 0
-	}
-	return uint64(n)
 }
 
 func enqueueWatchOutboxTx(
@@ -47,7 +40,7 @@ func enqueueWatchOutboxTx(
 	s *Store,
 	outbox *eventoutbox.Outbox,
 	topic, projectID, sessionID, watchID, runID string,
-	revision int,
+	revision int, sequence int64,
 ) error {
 	projectID = strings.TrimSpace(projectID)
 	if outbox == nil || tx == nil || uuid.Validate(projectID) != nil {
@@ -59,34 +52,32 @@ func enqueueWatchOutboxTx(
 		if err != nil {
 			return err
 		}
+		ev.Sequence = sequence
 		key := events.PublishKey{
 			Project:        projectID,
 			Session:        strings.TrimSpace(ev.SessionID),
 			Facet:          ev.WatchID,
-			EntityRevision: nonNegativeUint64(ev.Revision),
+			EntityRevision: uint64(sequence),
 		}
 		return outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchUpdated, key, ev)
 	case string(wire.EventTopicWatchRunUpdated):
-		run, watchName, watchRev, err := LoadWatchRunEventRecordTx(ctx, tx, runID)
+		run, err := readWatchRun(ctx, tx, runID)
 		if err != nil {
 			return err
 		}
-		if revision <= 0 {
-			revision = watchRev
-		}
-		wr := WatchRunToWire(run, watchName)
+		wr := WatchRunToWire(run)
 		ev := wire.WatchRunEvent{
 			RunID:     wr.RunID,
 			WatchID:   wr.WatchID,
 			ProjectID: wr.ProjectID,
-			Revision:  revision,
+			Revision:  int(sequence),
 			Run:       wr,
 		}
 		key := events.PublishKey{
 			Project:        wr.ProjectID,
 			Session:        strings.TrimSpace(wr.SessionID),
 			Facet:          wr.RunID,
-			EntityRevision: nonNegativeUint64(revision),
+			EntityRevision: uint64(sequence),
 		}
 		return outbox.EnqueueTx(ctx, tx, wire.EventTopicWatchRunUpdated, key, ev)
 	}
@@ -245,15 +236,15 @@ func GateFromWire(g *wire.WatchGate) *awaitstore.Condition {
 }
 
 // WatchRunToWire projects a WatchRun to its OpenAPI DTO.
-func WatchRunToWire(r WatchRun, watchName string) wire.WatchRun {
+func WatchRunToWire(r WatchRun) wire.WatchRun {
 	var detail map[string]any
 	if len(r.ConditionDetail) > 0 {
 		_ = json.Unmarshal(r.ConditionDetail, &detail)
 	}
 	return wire.WatchRun{
-		RunID:             r.RunID,
-		WatchID:           r.WatchID,
-		WatchName:         watchName,
+		RunID:     r.RunID,
+		WatchID:   r.WatchID,
+		WatchName: r.WatchName, WatchState: r.WatchState, ReservedAt: r.ReservedAt, Sequence: r.Sequence,
 		ProjectID:         r.ProjectID,
 		Status:            string(r.Status),
 		ScheduledAt:       r.ScheduledFor.UTC(),
@@ -298,8 +289,8 @@ func StandingWatchToWire(sw StandingWatch, runs []WatchRun) wire.StandingWatch {
 	if len(runs) > 0 {
 		recentWire = make([]wire.WatchRun, 0, len(runs))
 		for _, r := range runs {
-			wr := WatchRunToWire(r, sw.Name)
-			if activeRun == nil && (r.Status == RunQueued || r.Status == RunRunning || r.Status == RunWaitingForOwner) {
+			wr := WatchRunToWire(r)
+			if priority := runPriority(r.Status); priority > 0 && (activeRun == nil || priority > runPriority(WatchRunStatus(activeRun.Status))) {
 				cp := wr
 				activeRun = &cp
 			}
