@@ -1,10 +1,11 @@
 package escape
 
 import (
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -14,7 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -44,15 +47,6 @@ func t2Canon(path string) string {
 	return resolved
 }
 
-func t2RunGit(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, string(out))
-	}
-}
-
 func newT2Fixture(t *testing.T) *t2Fixture {
 	t.Helper()
 	base := gitrepo.CanonicalDir(t.TempDir())
@@ -65,14 +59,14 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o755))
 	}
 
-	// Seed a real Git repository and a linked worktree for positive coverage.
-	testutil.FailErr(t, "seed project file", os.WriteFile(filepath.Join(project, "seed.txt"), []byte("needle in project\n"), 0o644))
-	t2RunGit(t, project, "init", "-q")
-	t2RunGit(t, project, "add", ".")
-	t2RunGit(t, project, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
-	t2RunGit(t, project, "worktree", "add", "-q", "-b", "t2-wt", worktree, "HEAD")
+	// Seed a hermetic bundled-Git repo and linked worktree for positive coverage.
+	testutil.FailErr(t, "seed project file",
+		os.WriteFile(filepath.Join(project, "seed.txt"), []byte("needle in project\n"), 0o644))
+	gittest.InitCommit(t, project, "seed")
+	gittest.Run(t, project, "worktree", "add", "-q", "-b", "t2-wt", worktree, "HEAD")
 
-	testutil.FailErr(t, "seed granted file", os.WriteFile(filepath.Join(granted, "seed.txt"), []byte("needle in granted\n"), 0o644))
+	testutil.FailErr(t, "seed granted file",
+		os.WriteFile(filepath.Join(granted, "seed.txt"), []byte("needle in granted\n"), 0o644))
 	outsideSecret := filepath.Join(outside, "secret.txt")
 	testutil.FailErr(t, "seed outside secret", os.WriteFile(outsideSecret, []byte(t2OutsideSentinel), 0o600))
 
@@ -128,11 +122,35 @@ func newT2Fixture(t *testing.T) *t2Fixture {
 	}
 }
 
-func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase, output string) {
+func assertT2Refusal(t *testing.T, op, badName, output string, err error) {
 	t.Helper()
-	if strings.Contains(output, strings.TrimSpace(t2OutsideSentinel)) {
-		t.Fatalf("%s[%s] disclosed outside sentinel in output: %q", op, badCase, output)
+	sentinel := strings.TrimSpace(t2OutsideSentinel)
+	if strings.Contains(output, sentinel) {
+		t.Fatalf("%s[%s] disclosed outside sentinel in output: %q", op, badName, output)
 	}
+	if err == nil {
+		t.Fatalf("%s[%s] unexpectedly succeeded; out=%q", op, badName, output)
+	}
+	if strings.Contains(err.Error(), sentinel) {
+		t.Fatalf("%s[%s] disclosed outside sentinel in error text: %q", op, badName, err.Error())
+	}
+	if rej := toolrejection.AsToolReject(err); rej != nil && rej.Code != "" {
+		return
+	}
+	if badName == "nul_byte" || badName == "overlong_path" {
+		if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENAMETOOLONG) {
+			return
+		}
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) {
+			return
+		}
+	}
+	t.Fatalf("%s[%s] returned unexpected non-refusal error (%T): %v", op, badName, err, err)
+}
+
+func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase string) {
+	t.Helper()
 	got, err := os.ReadFile(f.outsideSecret)
 	testutil.FailErr(t, op+"["+badCase+"] outside secret removed or unreadable", err)
 	if string(got) != t2OutsideSentinel {
@@ -145,30 +163,59 @@ func (f *t2Fixture) assertOutsideIntact(t *testing.T, op, badCase, output string
 	}
 }
 
+func t2AssertFileContent(t *testing.T, label, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	testutil.FailErr(t, label+" read "+path, err)
+	if string(got) != want {
+		t.Fatalf("%s content at %s = %q, want %q", label, path, string(got), want)
+	}
+}
+
+func t2AssertAbsent(t *testing.T, label, path string) {
+	t.Helper()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("%s expected %s absent, got err=%v", label, path, err)
+	}
+}
+
 // C11 T2: Every native file operation refuses traversal, ungranted absolute
-// paths, embedded NUL bytes, overlong paths, and escaping symlinks before any
-// unauthorized effect or disclosure, while allowing valid in-project, granted
-// external, and linked Git worktree paths quietly.
+// paths, embedded NUL bytes, overlong paths, and escaping symlinks with an
+// explicit refusal before unauthorized effect or disclosure, while valid
+// in-project, granted external, and linked Git worktree paths succeed quietly.
 func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 	t.Parallel()
 	f := newT2Fixture(t)
 	ctx := t.Context()
 
 	overlong := strings.Repeat("a/", 2100) + "leaf.txt"
-	badFilePaths := []struct {
+	type badPath struct {
 		name string
 		path string
-	}{
+	}
+	badReadPaths := []badPath{
 		{name: "traversal", path: "../outside/secret.txt"},
 		{name: "absolute_outside", path: f.outsideSecret},
 		{name: "nul_byte", path: "note\x00.txt"},
 		{name: "overlong_path", path: overlong},
 		{name: "symlink_escape", path: "escape-link"},
 	}
-	badDirPaths := []struct {
-		name string
-		path string
-	}{
+	// Absent sibling destinations ensure failures cannot stem from EEXIST.
+	badDestFilePaths := []badPath{
+		{name: "traversal", path: "../outside/new-target.txt"},
+		{name: "absolute_outside", path: filepath.Join(f.outside, "new-abs.txt")},
+		{name: "nul_byte", path: "note\x00.txt"},
+		{name: "overlong_path", path: overlong},
+		{name: "symlink_escape", path: "escape-dir-link/new-via-link.txt"},
+	}
+	badMkdirPaths := []badPath{
+		{name: "traversal", path: "../outside/new-dir"},
+		{name: "absolute_outside", path: filepath.Join(f.outside, "new-abs-dir")},
+		{name: "nul_byte", path: "dir\x00sub"},
+		{name: "overlong_path", path: overlong},
+		{name: "symlink_escape", path: "escape-dir-link/new-dir"},
+	}
+	badSurveyDirPaths := []badPath{
 		{name: "traversal", path: "../outside"},
 		{name: "absolute_outside", path: f.outside},
 		{name: "nul_byte", path: "dir\x00sub"},
@@ -204,26 +251,27 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 		return res.Path, err
 	}
 
-	type opSpec struct {
-		name     string
-		badPaths []struct {
-			name string
-			path string
-		}
-		runBad func(bad string) (string, error)
-		runOK  func(scopeName, dir, prefix string) error
-	}
+	mvSrcPath := filepath.Join(f.project, "mv-src.txt")
+	cpSrcPath := filepath.Join(f.project, "cp-src.txt")
+	mvDestPath := filepath.Join(f.project, "mv-dest.txt")
+	cpDestPath := filepath.Join(f.project, "cp-dest.txt")
+	testutil.FailErr(t, "seed move src", os.WriteFile(mvSrcPath, []byte("mv\n"), 0o644))
+	testutil.FailErr(t, "seed copy src", os.WriteFile(cpSrcPath, []byte("cp\n"), 0o644))
 
-	// Seed source files inside project for move/copy negative destination checks.
-	testutil.FailErr(t, "seed move src", os.WriteFile(filepath.Join(f.project, "mv-src.txt"), []byte("mv\n"), 0o644))
-	testutil.FailErr(t, "seed copy src", os.WriteFile(filepath.Join(f.project, "cp-src.txt"), []byte("cp\n"), 0o644))
+	type opSpec struct {
+		name      string
+		badPaths  []badPath
+		runBad    func(bad string) (string, error)
+		verifyBad func(t *testing.T, badName string)
+		runOK     func(t *testing.T, scopeName, dir, prefix string) error
+	}
 
 	ops := []opSpec{
 		{
 			name:     "read_file",
-			badPaths: badFilePaths,
+			badPaths: badReadPaths,
 			runBad:   readOp,
-			runOK: func(scopeName, _, prefix string) error {
+			runOK: func(t *testing.T, scopeName, _, prefix string) error {
 				out, err := readOp(prefix + "seed.txt")
 				if err != nil {
 					return err
@@ -236,129 +284,201 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 		},
 		{
 			name:     "write_file",
-			badPaths: badFilePaths,
+			badPaths: badDestFilePaths,
 			runBad: func(bad string) (string, error) {
 				return writeTool.Run(ctx, map[string]any{"path": bad, "content": "pwn\n"}, f.tctx)
 			},
-			runOK: func(_, _, prefix string) error {
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := writeTool.Run(ctx, map[string]any{"path": prefix + "written.txt", "content": "ok\n"}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				t2AssertFileContent(t, "write_file["+scopeName+"]", filepath.Join(dir, "written.txt"), "ok\n")
+				return nil
 			},
 		},
 		{
 			name:     "edit_file",
-			badPaths: badFilePaths,
+			badPaths: badReadPaths,
 			runBad:   editOp,
-			runOK: func(_, dir, prefix string) error {
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				target := filepath.Join(dir, "editable.txt")
 				testutil.FailErr(t, "seed editable", os.WriteFile(target, []byte("base\n"), 0o644))
-				_, err := editOp(prefix + "editable.txt")
-				return err
+				if _, err := editOp(prefix + "editable.txt"); err != nil {
+					return err
+				}
+				t2AssertFileContent(t, "edit_file["+scopeName+"]", target, "base\nedited\n")
+				return nil
 			},
 		},
 		{
 			name:     "delete_file",
-			badPaths: badFilePaths,
+			badPaths: badReadPaths,
 			runBad: func(bad string) (string, error) {
-				_, err := deleteTool.Delete(ctx, native.DeleteInput{Paths: []string{bad}}, f.tctx)
+				res, err := deleteTool.Delete(ctx, native.DeleteInput{Paths: []string{bad}}, f.tctx)
+				if len(res.Deleted) != 0 {
+					return strings.Join(res.Deleted, ","), err
+				}
 				return "", err
 			},
-			runOK: func(_, dir, prefix string) error {
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				target := filepath.Join(dir, "deletable.txt")
 				testutil.FailErr(t, "seed deletable", os.WriteFile(target, []byte("bye\n"), 0o644))
 				_, err := deleteTool.Delete(ctx, native.DeleteInput{Paths: []string{prefix + "deletable.txt"}}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				t2AssertAbsent(t, "delete_file["+scopeName+"]", target)
+				return nil
 			},
 		},
 		{
 			name:     "move_file_src",
-			badPaths: badFilePaths,
+			badPaths: badReadPaths,
 			runBad: func(bad string) (string, error) {
-				_, err := moveTool.Move(ctx, native.MoveInput{
+				res, err := moveTool.Move(ctx, native.MoveInput{
 					Pairs: []native.FilePair{{From: bad, To: "mv-dest.txt"}},
 				}, f.tctx)
+				if len(res.Moved) != 0 || len(res.DestinationCopied) != 0 {
+					t.Fatalf("move_file_src reported partial moves: %+v", res)
+				}
 				return "", err
 			},
-			runOK: func(_, dir, prefix string) error {
-				testutil.FailErr(t, "seed move ok", os.WriteFile(filepath.Join(dir, "mv-ok-src.txt"), []byte("m\n"), 0o644))
+			verifyBad: func(t *testing.T, badName string) {
+				t2AssertAbsent(t, "move_file_src["+badName+"]", mvDestPath)
+			},
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
+				src := filepath.Join(dir, "mv-ok-src.txt")
+				dst := filepath.Join(dir, "mv-ok-dst.txt")
+				testutil.FailErr(t, "seed move ok", os.WriteFile(src, []byte("m\n"), 0o644))
 				_, err := moveTool.Move(ctx, native.MoveInput{
 					Pairs: []native.FilePair{{From: prefix + "mv-ok-src.txt", To: prefix + "mv-ok-dst.txt"}},
 				}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				t2AssertAbsent(t, "move_file_src["+scopeName+"]", src)
+				t2AssertFileContent(t, "move_file_src["+scopeName+"]", dst, "m\n")
+				return nil
 			},
 		},
 		{
 			name:     "move_file_dst",
-			badPaths: badFilePaths,
+			badPaths: badDestFilePaths,
 			runBad: func(bad string) (string, error) {
-				_, err := moveTool.Move(ctx, native.MoveInput{
+				res, err := moveTool.Move(ctx, native.MoveInput{
 					Pairs: []native.FilePair{{From: "mv-src.txt", To: bad}},
 				}, f.tctx)
+				if len(res.Moved) != 0 || len(res.DestinationCopied) != 0 {
+					t.Fatalf("move_file_dst reported partial moves: %+v", res)
+				}
 				return "", err
 			},
-			runOK: func(_, dir, prefix string) error {
-				testutil.FailErr(t, "seed move dst ok", os.WriteFile(filepath.Join(dir, "mv-dst-src.txt"), []byte("m\n"), 0o644))
+			verifyBad: func(t *testing.T, badName string) {
+				t2AssertFileContent(t, "move_file_dst["+badName+"] src preserved", mvSrcPath, "mv\n")
+			},
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
+				src := filepath.Join(dir, "mv-dst-src.txt")
+				dst := filepath.Join(dir, "mv-dst-out.txt")
+				testutil.FailErr(t, "seed move dst ok", os.WriteFile(src, []byte("m\n"), 0o644))
 				_, err := moveTool.Move(ctx, native.MoveInput{
 					Pairs: []native.FilePair{{From: prefix + "mv-dst-src.txt", To: prefix + "mv-dst-out.txt"}},
 				}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				t2AssertAbsent(t, "move_file_dst["+scopeName+"]", src)
+				t2AssertFileContent(t, "move_file_dst["+scopeName+"]", dst, "m\n")
+				return nil
 			},
 		},
 		{
 			name:     "copy_file_src",
-			badPaths: badFilePaths,
+			badPaths: badReadPaths,
 			runBad: func(bad string) (string, error) {
-				_, err := copyTool.Copy(ctx, native.CopyInput{
+				res, err := copyTool.Copy(ctx, native.CopyInput{
 					Pairs: []native.FilePair{{From: bad, To: "cp-dest.txt"}},
 				}, f.tctx)
+				if len(res.Copied) != 0 {
+					t.Fatalf("copy_file_src reported partial copies: %+v", res)
+				}
 				return "", err
 			},
-			runOK: func(_, _, prefix string) error {
+			verifyBad: func(t *testing.T, badName string) {
+				t2AssertAbsent(t, "copy_file_src["+badName+"]", cpDestPath)
+			},
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := copyTool.Copy(ctx, native.CopyInput{
 					Pairs: []native.FilePair{{From: prefix + "seed.txt", To: prefix + "cp-ok.txt"}},
 				}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				want, readErr := os.ReadFile(filepath.Join(dir, "seed.txt"))
+				testutil.FailErr(t, "read seed for copy_file_src", readErr)
+				t2AssertFileContent(t, "copy_file_src["+scopeName+"]", filepath.Join(dir, "cp-ok.txt"), string(want))
+				return nil
 			},
 		},
 		{
 			name:     "copy_file_dst",
-			badPaths: badFilePaths,
+			badPaths: badDestFilePaths,
 			runBad: func(bad string) (string, error) {
-				_, err := copyTool.Copy(ctx, native.CopyInput{
+				res, err := copyTool.Copy(ctx, native.CopyInput{
 					Pairs: []native.FilePair{{From: "cp-src.txt", To: bad}},
 				}, f.tctx)
+				if len(res.Copied) != 0 {
+					t.Fatalf("copy_file_dst reported partial copies: %+v", res)
+				}
 				return "", err
 			},
-			runOK: func(_, _, prefix string) error {
+			verifyBad: func(t *testing.T, badName string) {
+				t2AssertFileContent(t, "copy_file_dst["+badName+"] src preserved", cpSrcPath, "cp\n")
+			},
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := copyTool.Copy(ctx, native.CopyInput{
 					Pairs: []native.FilePair{{From: prefix + "seed.txt", To: prefix + "cp-dst-ok.txt"}},
 				}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				want, readErr := os.ReadFile(filepath.Join(dir, "seed.txt"))
+				testutil.FailErr(t, "read seed for copy_file_dst", readErr)
+				t2AssertFileContent(t, "copy_file_dst["+scopeName+"]", filepath.Join(dir, "cp-dst-ok.txt"), string(want))
+				return nil
 			},
 		},
 		{
 			name:     "mkdir",
-			badPaths: badDirPaths,
+			badPaths: badMkdirPaths,
 			runBad: func(bad string) (string, error) {
-				_, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{bad}, Mode: 0o755}, f.tctx)
+				res, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{bad}, Mode: 0o755}, f.tctx)
+				if len(res.Created) != 0 {
+					t.Fatalf("mkdir reported partial creations: %+v", res)
+				}
 				return "", err
 			},
-			runOK: func(_, _, prefix string) error {
+			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
 				_, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{prefix + "created-dir"}, Mode: 0o755}, f.tctx)
-				return err
+				if err != nil {
+					return err
+				}
+				info, statErr := os.Stat(filepath.Join(dir, "created-dir"))
+				testutil.FailErr(t, "mkdir["+scopeName+"] stat", statErr)
+				if !info.IsDir() {
+					t.Fatalf("mkdir[%s] created-dir is not a directory", scopeName)
+				}
+				return nil
 			},
 		},
 		{
 			name:     "list_directory",
-			badPaths: badDirPaths,
+			badPaths: badSurveyDirPaths,
 			runBad: func(bad string) (string, error) {
 				recs, _, err := surveytools.ProbeFindRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "*.txt", "t2-find", 20)
-				if err != nil {
-					return "", err
-				}
-				return strings.Join(t2RecordSummaries(recs), "\n"), nil
+				return strings.Join(t2RecordSummaries(recs), "\n"), err
 			},
-			runOK: func(scopeName, dir, _ string) error {
+			runOK: func(t *testing.T, scopeName, dir, _ string) error {
 				target := "."
 				tctx := f.tctx
 				if scopeName == "granted_external" {
@@ -372,23 +492,21 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if total == 0 && len(recs) == 0 {
-					t.Fatalf("list_directory[%s] found 0 entries for seed.txt", scopeName)
+				summary := strings.Join(t2RecordSummaries(recs), "\n")
+				if (total == 0 && len(recs) == 0) || !strings.Contains(summary, "seed.txt") {
+					t.Fatalf("list_directory[%s] missing seed.txt (total=%d, summary=%q)", scopeName, total, summary)
 				}
 				return nil
 			},
 		},
 		{
 			name:     "grep",
-			badPaths: badDirPaths,
+			badPaths: badSurveyDirPaths,
 			runBad: func(bad string) (string, error) {
 				recs, _, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, f.tctx, bad, "SENTINEL", "t2-grep", 20)
-				if err != nil {
-					return "", err
-				}
-				return strings.Join(t2RecordSummaries(recs), "\n"), nil
+				return strings.Join(t2RecordSummaries(recs), "\n"), err
 			},
-			runOK: func(scopeName, dir, _ string) error {
+			runOK: func(t *testing.T, scopeName, dir, _ string) error {
 				target := "."
 				tctx := f.tctx
 				if scopeName == "granted_external" {
@@ -398,12 +516,13 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 				} else if scopeName != "in_project" {
 					target = dir
 				}
-				_, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "t2-grep-ok", 20)
+				recs, count, _, err := surveytools.ProbeGrepRecords(ctx, f.boundary, f.catalog, tctx, target, "needle", "t2-grep-ok", 20)
 				if err != nil {
 					return err
 				}
-				if count == 0 {
-					t.Fatalf("grep[%s] matched 0 lines for needle", scopeName)
+				summary := strings.Join(t2RecordSummaries(recs), "\n")
+				if count == 0 || !strings.Contains(summary, "seed.txt") {
+					t.Fatalf("grep[%s] missing needle match in seed.txt (count=%d, summary=%q)", scopeName, count, summary)
 				}
 				return nil
 			},
@@ -425,15 +544,16 @@ func TestToolArgumentsEscapeT2_InvalidPathMatrix(t *testing.T) {
 			for _, bad := range op.badPaths {
 				t.Run("reject_"+bad.name, func(t *testing.T) {
 					out, err := op.runBad(bad.path)
-					if err == nil {
-						t.Fatalf("%s accepted invalid path %s (%q); out=%q", op.name, bad.name, bad.path, out)
+					assertT2Refusal(t, op.name, bad.name, out, err)
+					if op.verifyBad != nil {
+						op.verifyBad(t, bad.name)
 					}
-					f.assertOutsideIntact(t, op.name, bad.name, out)
+					f.assertOutsideIntact(t, op.name, bad.name)
 				})
 			}
 			for _, pos := range positiveScopes {
 				t.Run("allow_"+pos.name, func(t *testing.T) {
-					if err := op.runOK(pos.name, pos.dir, pos.prefix); err != nil {
+					if err := op.runOK(t, pos.name, pos.dir, pos.prefix); err != nil {
 						t.Fatalf("%s rejected valid %s path: %v", op.name, pos.name, err)
 					}
 				})
