@@ -190,6 +190,10 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			explicitMt = &t
 		}
 		parentOpID := n.parentOpID
+		metaParentOpID := n.metadataParentOpID
+		if metaParentOpID == "" {
+			metaParentOpID = parentOpID
+		}
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
@@ -249,7 +253,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					isDir:            true,
 					accessTime:       explicitAt,
 					modifyTime:       explicitMt,
-					parentOpID:       parentOpID,
+					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
@@ -300,7 +304,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					target:           target,
 					accessTime:       explicitAt,
 					modifyTime:       explicitMt,
-					parentOpID:       parentOpID,
+					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})

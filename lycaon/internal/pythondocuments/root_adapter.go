@@ -203,8 +203,8 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 	}
 	if node.metadataModified {
 		node.metadataSeq = a.allocSeqLocked()
-		if node.parentOpID == "" && parentOpID != "" {
-			node.parentOpID = parentOpID
+		if parentOpID != "" {
+			node.metadataParentOpID = parentOpID
 		}
 	}
 	target := node.target

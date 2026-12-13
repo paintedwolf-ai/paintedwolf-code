@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
 
@@ -123,7 +124,11 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
 	if lstatErr == nil {
-		dev, ino, _ := fspath.StatDevIno(linfo)
+		dev, ino, hasID := fspath.StatDevIno(linfo)
+		backingID := ""
+		if hasID {
+			backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+		}
 		atime, okAt := fseffect.AccessTime(linfo)
 		if !okAt {
 			atime = linfo.ModTime().UTC()
@@ -138,9 +143,11 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Dev:        dev,
 				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -159,10 +166,12 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Dev:        dev,
 				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
-					DiskSHA256: SHA256Hex([]byte(linkTarget)),
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -224,7 +233,11 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
 	sha := SHA256Hex(data)
-	dev, ino, _ := fspath.StatDevIno(linfo)
+	dev, ino, hasID := fspath.StatDevIno(linfo)
+	backingID := ""
+	if hasID {
+		backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+	}
 	atime, okAt := fseffect.AccessTime(linfo)
 	if !okAt {
 		atime = linfo.ModTime().UTC()
@@ -243,6 +256,8 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
 		},
 	}, pythonruntime.ErrnoSuccess
 }

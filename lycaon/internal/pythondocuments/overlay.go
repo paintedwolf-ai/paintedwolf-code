@@ -31,8 +31,9 @@ type overlayNode struct {
 	modTime          time.Time
 	atimeExplicit    bool
 	mtimeExplicit    bool
-	metadataModified bool
-	metadataSeq      uint64
+	metadataModified   bool
+	metadataSeq        uint64
+	metadataParentOpID string
 	dev              uint64
 	inode            uint64
 	linkTarget       string

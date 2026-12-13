@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -105,12 +107,15 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
 	d.recordWriteEdit(req.Target, target, created, beforeRaw, req.Bytes)
+	backingID, modNano := observeBackingMeta(target.Abs)
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
 			DocumentRevision: "disk:" + res.SHA256,
 			DiskSHA256:       res.SHA256,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  modNano,
 		},
 		BytesWritten: res.Bytes,
 	}, nil
@@ -411,8 +416,9 @@ func checkLocationRevision(
 }
 
 // SetTimesPath applies surviving explicit access/modification times through the
-// reviewed metadata door (timesAgentPathChecked) with a held-target revision
-// precondition. It writes zero content bytes and does not emit a text edit.
+// reviewed metadata door (timesAgentPathChecked) with a held-target identity,
+// metadata, content, and editor-revision precondition. It writes zero content
+// bytes and does not emit a text edit.
 func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocuments.PublishSetTimesRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
 	if err != nil {
@@ -421,7 +427,7 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	err = timesAgentPathChecked(ctx, d.tctx, target, req.Access, req.Modify, func(current fseffect.Target) error {
-		if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
+		if c := d.checkHeldMetadataRevision(ctx, current, req.Target, req.BaseRevision); c != nil {
 			conflict = c
 			return &pythondocuments.RevisionConflictError{Conflict: *c}
 		}
@@ -430,16 +436,107 @@ func (d *PythonMutationDoor) SetTimesPath(ctx context.Context, req pythondocumen
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
-	committed := req.BaseRevision
-	if !committed.HasIdentity() {
-		committed = pythondocuments.DocumentRevision{
-			RootID:           req.Target.RootID,
-			Branch:           req.Target.Branch,
-			DocumentRevision: "meta:set_times",
-		}
+	backingID, modNano := observeBackingMeta(target.Abs)
+	revStr := "meta:" + strconv.FormatInt(modNano, 10)
+	if req.BaseRevision.DiskSHA256 != "" {
+		revStr = "disk:" + req.BaseRevision.DiskSHA256 + "@mtime:" + strconv.FormatInt(modNano, 10)
 	}
 	return pythondocuments.PublishResult{
-		CommittedRevision: committed,
-		BytesWritten:      0,
+		CommittedRevision: pythondocuments.DocumentRevision{
+			RootID:           req.Target.RootID,
+			Branch:           req.Target.Branch,
+			DocumentID:       req.BaseRevision.DocumentID,
+			DocumentRevision: revStr,
+			DiskSHA256:       req.BaseRevision.DiskSHA256,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  modNano,
+			UnsavedDraft:     req.BaseRevision.UnsavedDraft,
+		},
+		BytesWritten: 0,
 	}, nil
+}
+
+func observeBackingMeta(abs string) (string, int64) {
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return "", 0
+	}
+	backingID := ""
+	if dev, ino, ok := fspath.StatDevIno(info); ok {
+		backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+	}
+	return backingID, info.ModTime().UnixNano()
+}
+
+func (d *PythonMutationDoor) checkHeldMetadataRevision(
+	ctx context.Context,
+	current fseffect.Target,
+	target pythonruntime.CanonicalTarget,
+	base pythondocuments.DocumentRevision,
+) *pythonruntime.RevisionConflict {
+	info, err := current.Stat()
+	if err != nil {
+		if os.IsNotExist(err) {
+			return &pythonruntime.RevisionConflict{
+				Target:           target,
+				ExpectedRevision: base.Identity(),
+				ActualRevision:   "absent",
+			}
+		}
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   fmt.Sprintf("stat-error:%v", err),
+		}
+	}
+	if base.Absent {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity(),
+			ActualRevision:   "exists",
+		}
+	}
+	if base.BackingIdentity != "" {
+		if dev, ino, ok := fspath.StatDevIno(info); ok {
+			actualID := strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+			if actualID != base.BackingIdentity {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity() + "|id=" + base.BackingIdentity,
+					ActualRevision:   "id=" + actualID,
+				}
+			}
+		}
+	}
+	if base.ModTimeUnixNano != 0 && info.ModTime().UnixNano() != base.ModTimeUnixNano {
+		return &pythonruntime.RevisionConflict{
+			Target:           target,
+			ExpectedRevision: base.Identity() + "|mtime=" + strconv.FormatInt(base.ModTimeUnixNano, 10),
+			ActualRevision:   "mtime=" + strconv.FormatInt(info.ModTime().UnixNano(), 10),
+		}
+	}
+	if !info.IsDir() && base.DiskSHA256 != "" {
+		if c := checkHeldTargetRevision(current, target, base); c != nil {
+			return c
+		}
+	}
+	if base.UnsavedDraft && d.tctx.Source.EditorDocuments != nil {
+		if branch, berr := d.tctx.SourceBranch(target.RootID); berr == nil {
+			curRev := ""
+			_ = d.tctx.Source.EditorDocuments.VisitUnsavedDocuments(ctx, d.tctx.Identity.ProjectID, branch, target.RootID, target.RelPath, false, func(st tools.EditorDocumentState) error {
+				if st.RootID == target.RootID && st.Path == target.RelPath {
+					curRev = strconv.FormatInt(st.Revision, 10)
+				}
+				return nil
+			})
+			if base.DocumentRevision != "" && curRev != "" && curRev != base.DocumentRevision {
+				return &pythonruntime.RevisionConflict{
+					Target:           target,
+					ExpectedRevision: base.Identity(),
+					ActualRevision:   "editor-rev=" + curRev,
+				}
+			}
+		}
+	}
+	return nil
 }
