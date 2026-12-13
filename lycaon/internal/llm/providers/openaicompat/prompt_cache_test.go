@@ -249,7 +249,8 @@ func encodeOpenRouter(t *testing.T, model string) string {
 }
 
 // An Anthropic route behind OpenRouter takes cache_control on the marked part
-// and at the top level; the session key pins the upstream.
+// only (Decision 001 omits any top-level request marker that would cover a
+// volatile tail); the session key pins the upstream.
 func TestEncodeOpenRouterAnthropicRouteSendsCacheControl(t *testing.T) {
 	s := encodeOpenRouter(t, "anthropic/claude-sonnet-4-6")
 	for _, want := range []string{`"prompt_cache_key":"sess-or"`, `"cache_control":{"type":"ephemeral"}`} {
@@ -257,8 +258,8 @@ func TestEncodeOpenRouterAnthropicRouteSendsCacheControl(t *testing.T) {
 			t.Fatalf("missing %s: %s", want, s)
 		}
 	}
-	if strings.Count(s, `"cache_control"`) != 2 {
-		t.Fatalf("want one part marker and one top-level marker: %s", s)
+	if strings.Count(s, `"cache_control"`) != 1 {
+		t.Fatalf("want one explicit part marker and no top-level marker (Decision 001): %s", s)
 	}
 	if strings.Contains(s, "prompt_cache_breakpoint") || strings.Contains(s, "prompt_cache_retention") {
 		t.Fatalf("anthropic route must not carry OpenAI-direct controls: %s", s)

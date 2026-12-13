@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Provider calls the Converse API.
@@ -325,15 +326,31 @@ func (p *Provider) buildConverseInputWithProvenance(req *modelcall.CompletionReq
 	projReq := *req
 	projReq.Messages = preparedMsgs
 	projReq.Model = model
-	proj := providerwire.ProjectPromptCache(projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
+	if req.ControlCapture != nil {
+		req.ControlCapture.RecordCredentialGeneration(nonsecretBedrockCredentialDigest(p.region, p.apiKey))
+	}
+	proj := providerwire.ProjectPromptCacheForRoute(p.id, projReq, p.profile.PromptCache, entry.EffectiveCapabilities())
 	checkpoints := providerwire.TrailingPromptCacheBreakpoints(proj.Breakpoints, providerwire.BedrockCacheCheckpointLimit)
 	var system []brtypes.SystemContentBlock
 	var messages []brtypes.Message
-	if req.Provenance != nil {
+	if req.Provenance != nil || req.ControlCapture != nil {
 		var sysOrigins []int
 		var msgOrigins []bedrockBlockOrigin
 		system, messages, sysOrigins, msgOrigins = projectMessagesWithOrigins(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 		attachBedrockWireProvenanceFromOrigins(req, sysOrigins, msgOrigins)
+		if req.ControlCapture != nil {
+			markedHistCount := 0
+			lastHistIdx := -1
+			for _, bp := range checkpoints {
+				if bp.Tier == api.PromptCacheTierHistory && bp.Index >= 0 && bp.Index < len(preparedMsgs) && bedrockMsgEmittedOnWire(bp.Index, msgOrigins) {
+					markedHistCount++
+					lastHistIdx = bp.Index
+				}
+			}
+			if lastHistIdx >= 0 {
+				req.ControlCapture.RecordEmittedHistoryBoundary(lastHistIdx, preparedMsgs[lastHistIdx].ID, markedHistCount)
+			}
+		}
 	} else {
 		system, messages = ProjectMessages(preparedMsgs, checkpoints, vision, req.Debug.SessionID)
 	}
