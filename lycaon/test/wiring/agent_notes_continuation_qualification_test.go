@@ -630,8 +630,8 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// --- Phase 2: Forced compaction — refusal of `pending` array, then controlled 3-array acceptance ---
 	qualCompactCfg := compaction.DefaultCompactionConfig()
 	qualCompactCfg.WindowSource = compaction.WindowSourceExplicit
-	qualCompactCfg.ModelContextWindow = 16384
-	qualCompactCfg.HardCeilingTokens = 4096
+	qualCompactCfg.ModelContextWindow = 4096
+	qualCompactCfg.HardCeilingTokens = 3072
 	qualCompactCfg.TargetTokens = 512
 	qualCompactCfg.TargetTokensPct = 0
 	qualCompactCfg.KeepRecentMessages = 1
@@ -950,7 +950,9 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 
 	recallCtx := toolreach.WithRequest(reopenCtx, promptstest.StockToolReach(t, recall.ToolName))
-	renderedRecord, err := compaction.RenderContinuation(recallCtx, reopenedView.Continuation, true, 0)
+	detailedRec := *reopenedView.Continuation
+	detailedRec.Window = 32768
+	renderedRecord, err := compaction.RenderContinuation(recallCtx, &detailedRec, true, 0)
 	testutil.FailErr(t, "render continuation record after reopen", err)
 
 	// Unavailable CT05/CT09 routes must never be advertised.
