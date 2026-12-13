@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -26,7 +27,7 @@ func (b failingPruneBackend) PruneWorktrees(context.Context, string) error {
 	return b.err
 }
 
-func failingLaunch(_ context.Context, _ tools.ToolContext, _, _ string, _ any) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
+func failingLaunch(_ context.Context, _ tools.ToolContext, _, _ string, _ []confine.HostService) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
 	return lycexec.LaunchPlan{}, nil, errors.New("launch binding unavailable")
 }
 
@@ -135,9 +136,7 @@ func TestWorktreeAndInitFailurePathsReportNoEffect(t *testing.T) {
 
 	// Launch binding failure on worktree add/remove/prune and git init reports EffectNone.
 	hLaunch := newHarness(t)
-	hLaunch.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line string, host gitexec.LaunchHost) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-		return failingLaunch(ctx, tc, subject, line, host)
-	}
+	hLaunch.owners.Launch = failingLaunch
 	for _, argv := range [][]string{
 		{"git", "worktree", "add", "wt-launch", "HEAD"},
 		{"git", "worktree", "remove", "wt-launch"},
@@ -198,9 +197,7 @@ func TestCloneAndPullValidationAndFailurePathsReportNoEffect(t *testing.T) {
 	}
 
 	// Pull and clone fail with EffectNone when launch binding fails.
-	h.owners.Launch = func(ctx context.Context, tc tools.ToolContext, subject, line string, host gitexec.LaunchHost) (lycexec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
-		return failingLaunch(ctx, tc, subject, line, host)
-	}
+	h.owners.Launch = failingLaunch
 	for _, argv := range [][]string{
 		{"git", "pull", "origin", "main"},
 		{"git", "clone", origin, "clone-launch-fail"},
@@ -221,7 +218,7 @@ func TestOwnerPreconditionsAndMissingFilesystemReportNoEffect(t *testing.T) {
 
 	// Unprepared command fails cleanly with EffectNone.
 	var stdout, stderr bytes.Buffer
-	res, err := (Prepared{}).InvokeOwner(t.Context(), h.tc, commandprogram.Streams{Stdout: &stdout, Stderr: &stderr})
+	res, err := (Prepared{}).InvokeOwner(t.Context(), h.tc, commandprogram.Streams{Output: &stdout, Error: &stderr})
 	if err == nil || res.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("unprepared InvokeOwner: res=%+v err=%v", res, err)
 	}
@@ -236,7 +233,7 @@ func TestOwnerPreconditionsAndMissingFilesystemReportNoEffect(t *testing.T) {
 
 	// File mutation without a filesystem owner fails with EffectNone.
 	hNoFS := newHarness(t)
-	hNoFS.fs = nil
+	hNoFS.filesystem = nil
 	noFSRes := hNoFS.exec("git", "rm", "a.txt")
 	if noFSRes.err == nil || noFSRes.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("nil filesystem git rm: res=%+v err=%v", noFSRes.result, noFSRes.err)
