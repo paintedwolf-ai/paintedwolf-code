@@ -295,3 +295,10 @@ func (s *syncWriter) Write(b []byte) (int, error) {
 	defer s.mu.Unlock()
 	return s.w.Write(b)
 }
+
+func (s *syncWriter) Unwrap() io.Writer {
+	if s == nil {
+		return nil
+	}
+	return s.w
+}

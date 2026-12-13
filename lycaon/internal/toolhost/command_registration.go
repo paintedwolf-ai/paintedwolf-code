@@ -238,10 +238,28 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, err
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
+	return commandPythonResponseFromTool(resp), nil
+}
+
+func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.PythonExecutionResponse {
+	hasEffects := resp.Settlement != nil && len(resp.Settlement.Published) > 0
+	if !hasEffects && resp.AdmissionEvidence != nil {
+		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
+			if request.Status != 0 && request.Error == "" && !request.PartialFailure {
+				hasEffects = true
+				break
+			}
+		}
+	}
 	out := command.PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
+		ExitCode:        resp.ExitCode,
+		Stdout:          resp.Stdout,
+		Stderr:          resp.Stderr,
+		StdoutTruncated: resp.StdoutTruncated,
+		StderrTruncated: resp.StderrTruncated,
+		ExecutionID:     resp.ExecutionID,
+		ReceiptID:       resp.ReceiptID,
+		HasEffects:      hasEffects,
 	}
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
@@ -254,7 +272,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
 	}
-	return out, nil
+	return out
 }
 
 func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {

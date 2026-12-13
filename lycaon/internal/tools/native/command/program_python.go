@@ -45,10 +45,48 @@ type PythonExecutionResponse struct {
 	ExitCode                 int
 	Stdout                   string
 	Stderr                   string
+	StdoutTruncated          bool
+	StderrTruncated          bool
+	ExecutionID              string
+	ReceiptID                string
+	HasEffects               bool
 	StopCode                 string
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
+}
+
+// PythonIncompleteStreamError reports that a Portable Python stage's stdout or
+// stderr was truncated before it could be delivered to a pipe, redirect, or
+// substitution.
+type PythonIncompleteStreamError struct {
+	Command         string
+	StdoutTruncated bool
+	StderrTruncated bool
+	ExecutionID     string
+	ReceiptID       string
+	Reject          *toolrejection.ToolReject
+}
+
+func (e *PythonIncompleteStreamError) Error() string {
+	if e == nil {
+		return ""
+	}
+	switch {
+	case e.StdoutTruncated && e.StderrTruncated:
+		return fmt.Sprintf("%s stdout and stderr were truncated before downstream delivery", e.Command)
+	case e.StderrTruncated:
+		return fmt.Sprintf("%s stderr was truncated before downstream delivery", e.Command)
+	default:
+		return fmt.Sprintf("%s stdout was truncated before downstream delivery", e.Command)
+	}
+}
+
+func (e *PythonIncompleteStreamError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Reject
 }
 
 // PythonRunner executes managed pytest and markdown-it forms in the curated WASI image.
@@ -169,14 +207,27 @@ func runManagedPython(
 			EffectCertainty: toolcontract.EffectUnknown,
 		}, err
 	}
-	if resp.Stdout != "" && streams.Output != nil {
+	outClass, errClass, hasClasses := outputStreamClassesFromContext(ctx)
+	if !hasClasses {
+		outClass = classifyOutputStream(streams.Output)
+		errClass = classifyOutputStream(streams.Error)
+	}
+	stdoutIncomplete := resp.StdoutTruncated && outClass.feedsDownstream()
+	stderrIncomplete := resp.StderrTruncated && errClass.feedsDownstream()
+	effectCertainty := toolcontract.NoEffect
+	if resp.HasEffects {
+		effectCertainty = toolcontract.EffectCompleted
+	}
+	evidence := toolcontract.OperationEvidence{OwnerRef: resp.ReceiptID}
+
+	if !stdoutIncomplete && resp.Stdout != "" && streams.Output != nil {
 		if _, werr := io.WriteString(streams.Output, resp.Stdout); werr != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: effectCertainty, Evidence: evidence}, werr
 		}
 	}
-	if resp.Stderr != "" && streams.Error != nil {
+	if !stderrIncomplete && resp.Stderr != "" && streams.Error != nil {
 		if _, werr := io.WriteString(streams.Error, resp.Stderr); werr != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: effectCertainty, Evidence: evidence}, werr
 		}
 	}
 	if resp.StopCode != "" {
@@ -185,6 +236,18 @@ func runManagedPython(
 			"python_http_request": resp.HTTPRequest,
 			"command":             cmdName,
 			"reason":              resp.StopMsg,
+		}
+		if resp.ExecutionID != "" {
+			facts["execution_id"] = resp.ExecutionID
+		}
+		if resp.ReceiptID != "" {
+			facts["receipt_id"] = resp.ReceiptID
+		}
+		if resp.StdoutTruncated {
+			facts["stdout_truncated"] = true
+		}
+		if resp.StderrTruncated {
+			facts["stderr_truncated"] = true
 		}
 		if resp.Port != 0 {
 			facts["port"] = resp.Port
@@ -204,13 +267,54 @@ func runManagedPython(
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
-		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		result := refusedResult(resp.StopCode)
+		result.EffectCertainty = effectCertainty
+		result.Evidence = evidence
+		return result, toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+	}
+	if stdoutIncomplete || stderrIncomplete {
+		facts := map[string]any{
+			"python_guest":      true,
+			"command":           cmdName,
+			"incomplete_stream": true,
+			"stdout_truncated":  stdoutIncomplete,
+			"stderr_truncated":  stderrIncomplete,
+		}
+		if resp.ExecutionID != "" {
+			facts["execution_id"] = resp.ExecutionID
+		}
+		if resp.ReceiptID != "" {
+			facts["receipt_id"] = resp.ReceiptID
+		}
+		status := resp.ExitCode
+		if status == 0 {
+			status = 1
+		}
+		code := string(pythonruntime.StopOutputLimitExceeded)
+		reject := &toolrejection.ToolReject{Code: code, Data: facts}
+		return toolcontract.ProducerResult{
+			Status:              status,
+			Terminal:            toolcontract.ProducerFailed,
+			Complete:            false,
+			PublicationEligible: false,
+			StopCode:            code,
+			EffectCertainty:     effectCertainty,
+			Evidence:            evidence,
+		}, &PythonIncompleteStreamError{
+			Command:         cmdName,
+			StdoutTruncated: stdoutIncomplete,
+			StderrTruncated: stderrIncomplete,
+			ExecutionID:     resp.ExecutionID,
+			ReceiptID:       resp.ReceiptID,
+			Reject:          reject,
+		}
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.NoEffect,
+		EffectCertainty:     effectCertainty,
+		Evidence:            evidence,
 	}, nil
 }
