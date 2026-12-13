@@ -103,11 +103,17 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	r := p.request
 	if r.Kind == "merge" {
 		continuing := r.Action == "continue" || r.Action == "abort"
-		if continuing && state.MergeHead == "" {
+		if r.Action == "continue" && state.MergeHead == "" {
+			return operationRefusal("no_merge_in_progress")
+		}
+		if r.Action == "abort" && state.MergeHead == "" && state.MergeAutostash == "" {
 			return operationRefusal("no_merge_in_progress")
 		}
 		if !continuing && state.MergeHead != "" {
 			return operationRefusal("merge_in_progress")
+		}
+		if !continuing && state.MergeAutostash != "" {
+			return operationRefusal("merge_autostash_in_progress")
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
@@ -228,8 +234,8 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 			return err
 		}
 	}
-	// Preserve merge control state only for the named continuation, abort, or staging.
-	if (p.request.Kind == "merge" && (p.request.Action == "continue" || p.request.Action == "abort")) || p.request.indexOnly() {
+	// Preserve merge control state only for the named continuation, abort, staging, or conflict-side selection.
+	if (p.request.Kind == "merge" && (p.request.Action == "continue" || p.request.Action == "abort")) || p.request.indexOnly() || p.request.resolvesConflictSide() {
 		for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE"} {
 			if err := p.copyFile(filepath.Join(repo.GitDir, name), filepath.Join(scratch, ".git", name)); err != nil {
 				return err
@@ -473,7 +479,7 @@ func (p *preparedOperation) validate(ctx context.Context, repo gitrepo.Repo) err
 	if err != nil {
 		return err
 	}
-	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead {
+	if state.Head != p.result.Before.Head || state.Branch != p.result.Before.Branch || state.Stash != p.result.Before.Stash || state.MergeHead != p.result.Before.MergeHead || state.MergeAutostash != p.result.Before.MergeAutostash {
 		return operationRefusal("repository_changed_during_review")
 	}
 	raw, err := restoreGit(ctx, repo.Root, hermeticOpts(0), p.statusArgs()...)

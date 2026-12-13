@@ -286,6 +286,14 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	_, _ = runBundledGit(t, oracle, "checkout", "--", "shared.txt")
 
 	// Authorization: denying FileChangeReview blocks merge --autostash before any mutation.
+	// Also keep a pre-existing regular stash in refs/stash to verify it survives intact.
+	h.write("stash-keep.txt", "pre-existing-stash-body\n")
+	h.git("stash", "push", "-u", "-m", "regular-stash")
+	preStashOID := strings.TrimSpace(h.git("rev-parse", "refs/stash"))
+	writeBoth(t, h, oracle, "stash-keep.txt", "pre-existing-stash-body\n")
+	testutil.FailErr(t, "rm harness stash-keep", os.Remove(filepath.Join(h.root, "stash-keep.txt")))
+	_, _ = runBundledGit(t, oracle, "stash", "push", "-u", "-m", "regular-stash")
+
 	writeBoth(t, h, oracle, "local.txt", "dirty-local\n")
 	denied := errors.New("review denied")
 	h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return denied }
@@ -295,7 +303,7 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	}
 	h.tc.Files.FileChangeReview = nil
 
-	// Reapply conflict: merge lands, autostash saved in refs/stash, local.txt unmerged.
+	// Reapply conflict: merge lands, autostash saved in refs/stash above pre-existing stash, local.txt unmerged.
 	reapply := h.exec("git", "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
 	_, _ = runBundledGit(t, oracle, "merge", "--autostash", "--no-ff", "-m", "Merge feature", "feature")
 	if reapply.err != nil || reapply.result.Status == 0 || reapply.result.EffectCertainty != toolcontract.EffectCompleted {
@@ -307,6 +315,16 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	if !strings.Contains(reapply.stderr, "Applying autostash resulted in conflicts") {
 		t.Fatalf("missing autostash conflict diagnostic: %q", reapply.stderr)
 	}
+	autoStashOID := strings.TrimSpace(h.git("rev-parse", "stash@{0}"))
+	if autoStashOID == "" || autoStashOID == preStashOID {
+		t.Fatalf("autostash OID = %q, want distinct from pre-existing %q", autoStashOID, preStashOID)
+	}
+	if gotPre := strings.TrimSpace(h.git("rev-parse", "stash@{1}")); gotPre != preStashOID {
+		t.Fatalf("pre-existing stash@{1} = %q, want %q", gotPre, preStashOID)
+	}
+	if gotBody := h.git("show", preStashOID+"^3:stash-keep.txt"); gotBody != "pre-existing-stash-body\n" {
+		t.Fatalf("pre-existing stash body = %q", gotBody)
+	}
 
 	// Observed stash-pop precondition on unresolved entries must remain enforced and identify recovery state.
 	popBlocked := h.exec("git", "stash", "pop")
@@ -317,11 +335,11 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	if reject.Data["reason"] != "unresolved_conflicts" || reject.Data["path"] != "local.txt" {
 		t.Fatalf("stash pop precondition data = %+v, want reason=unresolved_conflicts path=local.txt", reject.Data)
 	}
-	if list := strings.TrimSpace(h.git("stash", "list")); !strings.Contains(list, "autostash") {
-		t.Fatalf("stash list lost autostash after refused pop: %q", list)
+	if gotTop := strings.TrimSpace(h.git("rev-parse", "stash@{0}")); gotTop != autoStashOID {
+		t.Fatalf("stash@{0} changed after refused pop: %q vs %q", gotTop, autoStashOID)
 	}
 
-	// Resolve with restore --ours --worktree, stage with add, then drop the retained autostash.
+	// Resolve with restore --ours --worktree, stage with add, then drop only the retained autostash.
 	if r := h.exec("git", "restore", "--ours", "--worktree", "--", "local.txt"); r.err != nil || r.result.Status != 0 {
 		t.Fatalf("restore --ours local.txt: %+v %v %s", r.result, r.err, r.stderr)
 	}
@@ -331,8 +349,8 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	if r := h.exec("git", "stash", "drop"); r.err != nil || r.result.Status != 0 {
 		t.Fatalf("stash drop: %+v %v %s", r.result, r.err, r.stderr)
 	}
-	if list := strings.TrimSpace(h.git("stash", "list")); list != "" {
-		t.Fatalf("stash list not empty after drop: %q", list)
+	if gotRemaining := strings.TrimSpace(h.git("rev-parse", "refs/stash")); gotRemaining != preStashOID {
+		t.Fatalf("pre-existing regular stash after dropping autostash = %q, want %q", gotRemaining, preStashOID)
 	}
 }
 
@@ -436,5 +454,43 @@ func TestMergeAutostashConflictContinueAndAbortDifferential(t *testing.T) {
 	reject = toolrejection.AsToolReject(retryCont.err)
 	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "no_merge_in_progress" {
 		t.Fatalf("expected no_merge_in_progress refusal, got %+v err=%v", retryCont.result, retryCont.err)
+	}
+
+	// 3. Interrupted merge with MERGE_AUTOSTASH present before MERGE_HEAD exists:
+	// pre-existing regular stash survives, next merge cannot overwrite MERGE_AUTOSTASH, and abort recovers once.
+	h.git("reset", "--hard", "HEAD~1")
+	h.write("stash-keep.txt", "surviving-regular-stash\n")
+	h.git("stash", "push", "-u", "-m", "regular-stash")
+	preStashOID := strings.TrimSpace(h.git("rev-parse", "refs/stash"))
+	h.write("local.txt", "interrupted-cli-work\n")
+	autoStashOID := strings.TrimSpace(h.git("stash", "create", "autostash"))
+	h.git("checkout", "--", "local.txt")
+	testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH"), []byte(autoStashOID+"\n"), 0o644))
+
+	blockedMerge := h.exec("git", "merge", "--autostash", "feature")
+	reject = toolrejection.AsToolReject(blockedMerge.err)
+	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "merge_autostash_in_progress" {
+		t.Fatalf("expected merge_autostash_in_progress refusal, got %+v err=%v", blockedMerge.result, blockedMerge.err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(h.root, ".git", "MERGE_AUTOSTASH")); err != nil || strings.TrimSpace(string(raw)) != autoStashOID {
+		t.Fatalf("MERGE_AUTOSTASH changed after refused merge: %q err=%v", strings.TrimSpace(string(raw)), err)
+	}
+	if rec := h.exec("git", "merge", "--abort"); rec.err != nil || rec.result.Status != 0 {
+		t.Fatalf("recover interrupted MERGE_AUTOSTASH via merge --abort: %+v %v %s", rec.result, rec.err, rec.stderr)
+	}
+	if raw, err := os.ReadFile(filepath.Join(h.root, "local.txt")); err != nil || string(raw) != "interrupted-cli-work\n" {
+		t.Fatalf("recovered local.txt = %q err=%v", raw, err)
+	}
+	if gotPre := strings.TrimSpace(h.git("rev-parse", "refs/stash")); gotPre != preStashOID {
+		t.Fatalf("pre-existing regular stash = %q, want %q", gotPre, preStashOID)
+	}
+	if gotBody := h.git("show", preStashOID+"^3:stash-keep.txt"); gotBody != "surviving-regular-stash\n" {
+		t.Fatalf("pre-existing stash content = %q", gotBody)
+	}
+	// Retrying abort after recovery is refused so recovery never applies twice.
+	retryAbort := h.exec("git", "merge", "--abort")
+	reject = toolrejection.AsToolReject(retryAbort.err)
+	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" || reject.Data["reason"] != "no_merge_in_progress" {
+		t.Fatalf("expected no_merge_in_progress on second abort, got %+v err=%v", retryAbort.result, retryAbort.err)
 	}
 }

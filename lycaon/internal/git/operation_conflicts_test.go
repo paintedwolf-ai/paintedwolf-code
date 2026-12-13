@@ -235,11 +235,13 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 
 	conflictRes, err := mgr.Operate(t.Context(), abortDir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
 	testutil.FailErr(t, "merge autostash conflict", err)
-	if conflictRes.Status != "conflicts" || conflictRes.After.MergeHead == "" {
-		t.Fatalf("expected conflict with MERGE_HEAD, got %+v", conflictRes)
+	if conflictRes.Status != "conflicts" || conflictRes.After.MergeHead == "" || conflictRes.After.MergeAutostash == "" {
+		t.Fatalf("expected conflict with MERGE_HEAD and MERGE_AUTOSTASH, got %+v", conflictRes)
 	}
-	if _, err := os.Stat(filepath.Join(abortDir, ".git", "MERGE_AUTOSTASH")); err != nil {
-		t.Fatalf("MERGE_AUTOSTASH missing: %v", err)
+	rawMA, err := os.ReadFile(filepath.Join(abortDir, ".git", "MERGE_AUTOSTASH"))
+	testutil.FailErr(t, "read MERGE_AUTOSTASH", err)
+	if strings.TrimSpace(string(rawMA)) != conflictRes.After.MergeAutostash {
+		t.Fatalf("MERGE_AUTOSTASH file = %q, observed = %q", strings.TrimSpace(string(rawMA)), conflictRes.After.MergeAutostash)
 	}
 	// Retrying merge while active is refused before any second merge or stash.
 	_, err = mgr.Operate(t.Context(), abortDir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
@@ -247,7 +249,7 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 
 	abortRes, err := mgr.Operate(t.Context(), abortDir, OperationRequest{Kind: "merge", Action: "abort"})
 	testutil.FailErr(t, "merge abort", err)
-	if abortRes.Status != "completed" || abortRes.After.MergeHead != "" {
+	if abortRes.Status != "completed" || abortRes.After.MergeHead != "" || abortRes.After.MergeAutostash != "" {
 		t.Fatalf("merge abort = %+v", abortRes)
 	}
 	if got := readConflictFile(t, abortDir, "local.txt"); got != "dirty-before-conflict\n" {
@@ -256,8 +258,11 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 	_, err = mgr.Operate(t.Context(), abortDir, OperationRequest{Kind: "merge", Action: "abort"})
 	assertPrecondition(t, err, "no_merge_in_progress")
 
-	// 4. Conflict while reapplying autostash retains recoverable stash and conflict state.
+	// 4. Conflict while reapplying autostash retains recoverable stash, conflict state, and pre-existing regular stash.
 	reapplyDir := initConflictRepo(t)
+	writeConflictFile(t, reapplyDir, "stash-keep.txt", "regular-stash-body\n")
+	gittest.Run(t, reapplyDir, "stash", "push", "-u", "-m", "pre-existing-regular-stash")
+	preStashOID := strings.TrimSpace(gittest.Output(t, reapplyDir, "rev-parse", "refs/stash"))
 	gittest.Run(t, reapplyDir, "checkout", "-b", "feature")
 	writeConflictFile(t, reapplyDir, "shared.txt", "feature\n")
 	writeConflictFile(t, reapplyDir, "local.txt", "feature-local\n")
@@ -267,18 +272,107 @@ func TestOperationMergeAutostashLifecycleAndReapplyConflict(t *testing.T) {
 
 	reapplyRes, err := mgr.Operate(t.Context(), reapplyDir, OperationRequest{Kind: "merge", Mode: "no_ff", Ref: "feature", Autostash: true})
 	testutil.FailErr(t, "merge autostash reapply conflict", err)
-	if reapplyRes.Status != "conflicts" || reapplyRes.After.MergeHead != "" || reapplyRes.After.Stash == "" {
-		t.Fatalf("expected reapply conflict with retained stash and cleared MERGE_HEAD, got %+v", reapplyRes)
+	if reapplyRes.Status != "conflicts" || reapplyRes.After.MergeHead != "" || reapplyRes.After.MergeAutostash != "" || reapplyRes.After.Stash == "" {
+		t.Fatalf("expected reapply conflict with retained stash and cleared merge refs, got %+v", reapplyRes)
+	}
+	if reapplyRes.After.Stash == preStashOID {
+		t.Fatalf("autostash should be pushed above pre-existing stash %s", preStashOID)
 	}
 	if len(reapplyRes.After.Conflicts) != 1 || reapplyRes.After.Conflicts[0] != "local.txt" {
 		t.Fatalf("conflicts = %v, want [local.txt]", reapplyRes.After.Conflicts)
 	}
+	if gotPre := strings.TrimSpace(gittest.Output(t, reapplyDir, "rev-parse", "stash@{1}")); gotPre != preStashOID {
+		t.Fatalf("pre-existing stash@{1} = %q, want %q", gotPre, preStashOID)
+	}
+	if gotBody := gittest.Output(t, reapplyDir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "regular-stash-body\n" {
+		t.Fatalf("pre-existing stash content = %q, want regular-stash-body", gotBody)
+	}
 	out, code, err := gitexec.Run(t.Context(), reapplyDir, []string{"stash", "list"}, hermeticOpts(0))
 	testutil.FailErr(t, "stash list", err)
-	if code != 0 || !strings.Contains(string(out), "autostash") {
-		t.Fatalf("stash list = %q (code %d), want autostash entry", out, code)
+	if code != 0 || !strings.Contains(string(out), "autostash") || !strings.Contains(string(out), "pre-existing-regular-stash") {
+		t.Fatalf("stash list = %q (code %d), want both autostash and pre-existing stash", out, code)
 	}
 	// Stash pop precondition on unresolved entries remains enforced.
 	_, err = mgr.Operate(t.Context(), reapplyDir, OperationRequest{Kind: "stash", Action: "apply", Ref: "stash@{0}"})
 	assertPrecondition(t, err, "unresolved_conflicts")
+}
+
+func TestOperationInterruptedMergeAutostashBeforeMergeHead(t *testing.T) {
+	t.Parallel()
+	mgr := NewManager()
+	dir := initConflictRepo(t)
+	writeConflictFile(t, dir, "stash-keep.txt", "keep-regular-stash\n")
+	gittest.Run(t, dir, "stash", "push", "-u", "-m", "regular-stash")
+	preStashOID := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "refs/stash"))
+
+	gittest.Run(t, dir, "checkout", "-b", "feature")
+	writeConflictFile(t, dir, "shared.txt", "feature\n")
+	gittest.Run(t, dir, "commit", "-a", "-m", "Feature")
+	gittest.Run(t, dir, "checkout", "main")
+	headBefore := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "HEAD"))
+
+	// Simulate a merge --autostash interrupted after recording MERGE_AUTOSTASH and before MERGE_HEAD exists.
+	writeConflictFile(t, dir, "local.txt", "interrupted-local-work\n")
+	autoStashOID := strings.TrimSpace(gittest.Output(t, dir, "stash", "create", "autostash"))
+	if !validObjectID(autoStashOID) {
+		t.Fatalf("invalid autostash OID %q", autoStashOID)
+	}
+	gittest.Run(t, dir, "checkout", "--", "local.txt")
+	testutil.FailErr(t, "write MERGE_AUTOSTASH", os.WriteFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH"), []byte(autoStashOID+"\n"), 0o644))
+
+	meta, err := readRepositoryMetadata(t.Context(), dir)
+	testutil.FailErr(t, "read metadata", err)
+	if meta.MergeHead != "" || meta.MergeAutostash != autoStashOID || meta.Stash != preStashOID {
+		t.Fatalf("observed metadata = %+v, want MergeHead=\"\" MergeAutostash=%s Stash=%s", meta, autoStashOID, preStashOID)
+	}
+
+	// Next merge request cannot overwrite MERGE_AUTOSTASH or replay a merge.
+	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature", Autostash: true})
+	assertPrecondition(t, err, "merge_autostash_in_progress")
+	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Ref: "feature"})
+	assertPrecondition(t, err, "merge_autostash_in_progress")
+	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Action: "continue"})
+	assertPrecondition(t, err, "no_merge_in_progress")
+
+	if raw, err := os.ReadFile(filepath.Join(dir, ".git", "MERGE_AUTOSTASH")); err != nil || strings.TrimSpace(string(raw)) != autoStashOID {
+		t.Fatalf("MERGE_AUTOSTASH altered after refused merge: %q err=%v", strings.TrimSpace(string(raw)), err)
+	}
+	if gotHead := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "HEAD")); gotHead != headBefore {
+		t.Fatalf("HEAD moved after refused merge: %s vs %s", gotHead, headBefore)
+	}
+
+	// Abort recovers the interrupted autostash once, reviews the restored file, and preserves refs/stash.
+	reviewed := false
+	abortRes, err := mgr.Operate(t.Context(), dir, OperationRequest{
+		Kind:   "merge",
+		Action: "abort",
+		Review: func(_ context.Context, files []RestoreFile) error {
+			for _, f := range files {
+				if f.Path == "local.txt" && !f.IndexOnly && string(f.After.Bytes) == "interrupted-local-work\n" {
+					reviewed = true
+				}
+			}
+			return nil
+		},
+	})
+	testutil.FailErr(t, "abort interrupted autostash", err)
+	if abortRes.Status != "completed" || abortRes.Before.MergeAutostash != autoStashOID || abortRes.After.MergeAutostash != "" || abortRes.After.Stash != preStashOID {
+		t.Fatalf("abort interrupted autostash = %+v", abortRes)
+	}
+	if !reviewed {
+		t.Fatal("interrupted autostash recovery missing from review")
+	}
+	if got := readConflictFile(t, dir, "local.txt"); got != "interrupted-local-work\n" {
+		t.Fatalf("recovered local.txt = %q, want interrupted-local-work", got)
+	}
+	if gotPre := strings.TrimSpace(gittest.Output(t, dir, "rev-parse", "refs/stash")); gotPre != preStashOID {
+		t.Fatalf("refs/stash = %q, want preserved %q", gotPre, preStashOID)
+	}
+	if gotBody := gittest.Output(t, dir, "show", preStashOID+"^3:stash-keep.txt"); gotBody != "keep-regular-stash\n" {
+		t.Fatalf("pre-existing stash content = %q, want keep-regular-stash", gotBody)
+	}
+
+	// Second abort is refused so recovery never applies the changes twice.
+	_, err = mgr.Operate(t.Context(), dir, OperationRequest{Kind: "merge", Action: "abort"})
+	assertPrecondition(t, err, "no_merge_in_progress")
 }

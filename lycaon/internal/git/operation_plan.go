@@ -14,12 +14,13 @@ import (
 const MaxOperationCopyBytes int64 = 1 << 30
 
 type operationPlan struct {
-	request  OperationRequest
-	args     []string
-	stage    []string
-	refs     map[string]string
-	opts     gitexec.Opts
-	stashOID string
+	request        OperationRequest
+	args           []string
+	stage          []string
+	refs           map[string]string
+	opts           gitexec.Opts
+	stashOID       string
+	mergeAutostash string
 }
 
 func planOperation(ctx context.Context, dir string, req OperationRequest) (operationPlan, error) {
@@ -147,6 +148,18 @@ func (p *operationPlan) merge(ctx context.Context, dir string) error {
 		}
 	case "abort":
 		p.args = []string{"merge", "--abort"}
+		if mergeHead, err := ResolveOptionalObject(ctx, dir, "MERGE_HEAD"); err != nil {
+			return err
+		} else if mergeHead == "" {
+			if oid, err := ResolveOptionalObject(ctx, dir, "MERGE_AUTOSTASH"); err != nil {
+				return err
+			} else if oid != "" {
+				if _, err := resolveCommit(ctx, dir, oid+"^2"); err != nil {
+					return operationRefusal("invalid_stash")
+				}
+				p.mergeAutostash = oid
+			}
+		}
 	default:
 		return operationRefusal("invalid_merge_action")
 	}
@@ -203,6 +216,9 @@ func (p *operationPlan) stash(ctx context.Context, dir string) error {
 }
 
 func (p *operationPlan) run(ctx context.Context, dir string) ([]byte, int, error) {
+	if p.mergeAutostash != "" {
+		return p.runMergeAutostashAbort(ctx, dir)
+	}
 	if p.request.Kind == "stash" && p.request.Action != "drop" {
 		return p.runStash(ctx, dir)
 	}
