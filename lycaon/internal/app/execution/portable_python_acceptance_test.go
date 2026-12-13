@@ -159,6 +159,11 @@ type acceptanceEditorStub struct {
 	pubCount int
 }
 
+// This fixture models an open, unsaved draft with no accepted publication candidates.
+func (*acceptanceEditorStub) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
 func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -198,36 +203,41 @@ func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]document
 // acceptance matrix through the real execution.Build composition root with
 // PW_PORTABLE_PYTHON_IMAGE_DIR unset.
 func TestInstalledSessionAcceptanceSuite(t *testing.T) {
-	rt, cfgDir := buildInstalledExecutionRuntime(t)
 	ctx := context.Background()
 
 	// 1. All 6 frozen workloads through the registered command tool using DefaultResourceLimits.
 	t.Run("all 6 frozen workloads", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledFrozenWorkloads(t, ctx, rt)
 	})
 
 	// 2. All 3 extended workloads through the registered command tool.
 	t.Run("all 3 extended workloads", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledExtendedWorkloads(t, ctx, rt)
 	})
 
 	// 3. Default pytest + bounded time.sleep interrupted by Stop/cancellation.
 	t.Run("pytest module and bounded time.sleep stop", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledPytestAndStop(t, ctx, rt)
 	})
 
 	// 4. Restricted worker on broader surface, failed profile lookup, and protected paths.
 	t.Run("restricted worker on broader surface, failed profile lookup, and protected paths", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledAuthorityRefusals(t, ctx, rt)
 	})
 
 	// 5. Per-call /tmp scratch isolation + orphaned scratch recovery on restart.
 	t.Run("per-call /tmp isolation and orphaned scratch cleanup on restart", func(t *testing.T) {
+		rt, cfgDir := buildInstalledExecutionRuntime(t)
 		checkInstalledScratchIsolation(t, ctx, rt, cfgDir)
 	})
 
 	// 7. Supervised preview lifecycle (start via bundled command, fetch, track, stop via job controls).
 	t.Run("supervised preview lifecycle via session job controls", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledPreviewLifecycle(t, ctx, rt)
 	})
 }

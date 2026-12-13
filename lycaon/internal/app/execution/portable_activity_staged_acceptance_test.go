@@ -12,16 +12,15 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
-	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -41,17 +40,35 @@ func openStagedReceiptDB(t *testing.T) (string, string, *db.Store, *pythoneviden
 	return dbPath, sess.ID, conn, pythonevidence.NewSQLReceiptStore(conn)
 }
 
-func runRegisteredPythonWithOut(t *testing.T, ctx context.Context, rt execution.Runtime, source string, tc tools.ToolContext) (*tools.ToolInvocationOut, api.ActionDescriptor, error) {
+type stagedRuntime struct {
+	fixture  *programtest.Fixture
+	registry *tools.DefaultRegistry
+}
+
+func (rt stagedRuntime) invoke(t *testing.T, ctx context.Context, source string, tc tools.ToolContext) (string, error) {
+	t.Helper()
+	args := map[string]any{"command": source, "python_runtime": command.PythonRuntimeBundled}
+	return rt.fixture.Invoke(t, ctx, "command", args, func(ctx context.Context, args map[string]any, prepared tools.ToolContext) (string, error) {
+		tc.Identity.ToolCallID = prepared.Identity.ToolCallID
+		tc.Invocation = prepared.Invocation
+		tc.Host = prepared.Host
+		tc.Turn.TurnOfferedToolNames = []string{"command"}
+		tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
+		return rt.registry.Run(ctx, "command", args, tc)
+	})
+}
+
+func runRegisteredPythonWithOut(t *testing.T, ctx context.Context, rt stagedRuntime, source string, tc tools.ToolContext) (*tools.ToolInvocationOut, api.ActionDescriptor, error) {
 	t.Helper()
 	out := &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
-	raw, err := invokeInstalledPython(t, ctx, rt, source, tc)
+	raw, err := rt.invoke(t, ctx, source, tc)
 	if err != nil {
 		return out, api.ActionDescriptor{}, err
 	}
 	var result command.ProgramOutcome
 	testutil.FailErr(t, "decode command result", json.Unmarshal([]byte(raw), &result))
-	if len(result.PythonRuntimes) != 1 || out.CommandProgram == nil {
+	if len(result.PythonRuntimes) != 1 || len(out.Facts.PythonStageRuntimes) != 1 || out.CommandProgram == nil {
 		t.Fatalf("missing command activity: %+v", result)
 	}
 	stage := result.PythonRuntimes[0]
@@ -105,10 +122,11 @@ func factOfKind(facts []api.ActionFact, kind api.ActionFactKind) (api.ActionFact
 // verifying card facts, action descriptors, file edits, and durable SQLite
 // receipts against the same underlying executions.
 func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
-	rt, _ := buildInstalledExecutionRuntime(t)
+	runtime, _ := buildInstalledExecutionRuntime(t)
 	ctx := context.Background()
 	dbPath, sessionID, conn, store := openStagedReceiptDB(t)
-	rt.Host.Commands.PortablePython().SetReceiptStore(store)
+	runtime.Host.Commands.PortablePython().SetReceiptStore(store)
+	rt := stagedRuntime{fixture: pycommandfixture.Bind(t, runtime.Host.Commands, sessionID), registry: runtime.Host.Registry}
 
 	t.Run("A13_outcomes_in_staged_guest", func(t *testing.T) {
 		runStagedA13(t, ctx, rt, sessionID)
@@ -130,23 +148,23 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 	})
 }
 
-func runStagedA13(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID string) {
+func runStagedA13(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID string) {
 	ws := t.TempDir()
 	tc := workspaceTC(sessionID, "implement", "", ws)
 
 	// 1. Exit 0
-	_, desc, err := runRegisteredPythonWithOut(t, ctx, rt, pythonInput("print('ok')"), tc)
+	out, desc, err := runRegisteredPythonWithOut(t, ctx, rt, pythonInput("print('ok')"), tc)
 	testutil.FailErr(t, "A13 exit 0", err)
 	resFact, ok := factOfKind(desc.Facts, api.ActionFactResult)
-	if !ok || resFact.Outcome != "passed" || resFact.ExitCode == nil || *resFact.ExitCode != 0 || desc.Status != "done" {
+	if !ok || resFact.Outcome != "completed" || resFact.ExitCode != nil || out.Facts.PythonStageRuntimes[0].ExitCode != 0 || desc.Status != "done" {
 		t.Fatalf("A13 exit 0 = status=%q fact=%+v", desc.Status, resFact)
 	}
 
 	// 2. Raised exception -> exit 1, error
-	_, desc, err = runRegisteredPythonWithOut(t, ctx, rt, pythonInput("raise RuntimeError('boom')"), tc)
+	out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, pythonInput("raise RuntimeError('boom')"), tc)
 	testutil.FailErr(t, "A13 exception", err)
 	resFact, ok = factOfKind(desc.Facts, api.ActionFactResult)
-	if !ok || resFact.Outcome != "failed" || resFact.ExitCode == nil || *resFact.ExitCode != 1 || desc.Status != "error" {
+	if !ok || resFact.Outcome != "failed" || resFact.ExitCode != nil || out.Facts.PythonStageRuntimes[0].ExitCode != 1 || desc.Status != "error" {
 		t.Fatalf("A13 exception = status=%q fact=%+v", desc.Status, resFact)
 	}
 
@@ -171,17 +189,17 @@ func runStagedA13(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 
 	// 5. Preview server
-	_, desc, err = runRegisteredPythonWithOut(t, ctx, rt, "python3 -m http.server --bind 127.0.0.1 0", tc)
+	out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, "python3 -m http.server --bind 127.0.0.1 0", tc)
 	testutil.FailErr(t, "A13 preview", err)
 	resFact, ok = factOfKind(desc.Facts, api.ActionFactResult)
-	if !ok || resFact.Outcome != "passed" || resFact.ExitCode == nil || *resFact.ExitCode != 0 || desc.Status != "done" {
+	if !ok || resFact.Outcome != "completed" || resFact.ExitCode != nil || out.Facts.PythonStageRuntimes[0].ExitCode != 0 || desc.Status != "done" {
 		t.Fatalf("A13 preview = status=%q result=%+v", desc.Status, resFact)
 	}
 
 	// 6. Refusal before Python ran (invalid args)
-	out := &tools.ToolInvocationOut{}
+	out = &tools.ToolInvocationOut{}
 	tc.Effects.Out = out
-	raw, err := invokeInstalledPython(t, ctx, rt, "", tc)
+	raw, err := rt.invoke(t, ctx, "", tc)
 	if err == nil {
 		var refused command.ProgramOutcome
 		testutil.FailErr(t, "decode refusal", json.Unmarshal([]byte(raw), &refused))
@@ -194,7 +212,7 @@ func runStagedA13(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 }
 
-func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID string, store *pythonevidence.SQLReceiptStore) {
+func runStagedA14(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID string, store *pythonevidence.SQLReceiptStore) {
 	ws := t.TempDir()
 	testutil.FailErr(t, "seed move src", os.WriteFile(filepath.Join(ws, "src.txt"), []byte("hello\n"), 0o644))
 	tc := workspaceTC(sessionID, "implement", "", ws)
@@ -225,7 +243,7 @@ func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 		},
 	}
 	partialTC := workspaceTC(sessionID, "implement", "", wsPartial)
-	partialTC.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:z_conflict.txt"}
+	partialTC.Source.EditorDocuments = &bumpingConflictEditor{acceptanceEditorStub: editor, key: "root-main:z_conflict.txt"}
 	partialOut, partialDesc, err := runRegisteredPythonWithOut(t, ctx, rt, pythonInput("open('a_landed.txt','w').write('after\\n')\ncur = open('z_conflict.txt').read()\nopen('z_conflict.txt','w').write(cur + 'guest\\n')"), partialTC)
 	testutil.FailErr(t, "A14 partial settlement", err)
 	if partialDesc.Status != "error" {
@@ -247,7 +265,7 @@ func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 }
 
-func runStagedA15(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID string, store *pythonevidence.SQLReceiptStore) {
+func runStagedA15(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID string, store *pythonevidence.SQLReceiptStore) {
 	ws := t.TempDir()
 	testutil.FailErr(t, "seed disk.txt", os.WriteFile(filepath.Join(ws, "disk.txt"), []byte("disk-before\n"), 0o644))
 	testutil.FailErr(t, "seed open.txt", os.WriteFile(filepath.Join(ws, "open.txt"), []byte("on-disk-stale\n"), 0o644))
@@ -303,7 +321,7 @@ func runStagedA15(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 	}
 }
 
-func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID string, store *pythonevidence.SQLReceiptStore) {
+func runStagedA16Core(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID string, store *pythonevidence.SQLReceiptStore) {
 	ws := t.TempDir()
 	tc := workspaceTC(sessionID, "implement", "", ws)
 
@@ -331,7 +349,7 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, s
 			},
 		},
 	}
-	tc.Source.EditorDocuments = &bumpingConflictEditor{inner: editor, key: "root-main:conflict.txt"}
+	tc.Source.EditorDocuments = &bumpingConflictEditor{acceptanceEditorStub: editor, key: "root-main:conflict.txt"}
 
 	out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, pythonInput("t = open('conflict.txt').read()\nopen('conflict.txt','w').write(t + 'guest\\n')"), tc)
 	testutil.FailErr(t, "A16 conflict run", err)
@@ -346,7 +364,7 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, s
 	}
 }
 
-func runStagedA16PartialMove(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID string, store *pythonevidence.SQLReceiptStore) {
+func runStagedA16PartialMove(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID string, store *pythonevidence.SQLReceiptStore) {
 	if os.Geteuid() == 0 {
 		t.Skip("POSIX directory 0555 removal denial requires non-root user")
 	}
@@ -384,7 +402,7 @@ func runStagedA16PartialMove(t *testing.T, ctx context.Context, rt execution.Run
 	}
 }
 
-func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessionID, dbPath string, conn *db.Store, store *pythonevidence.SQLReceiptStore) {
+func runStagedA18(t *testing.T, ctx context.Context, rt stagedRuntime, sessionID, dbPath string, conn *db.Store, store *pythonevidence.SQLReceiptStore) {
 	ws := t.TempDir()
 	for i := 0; i < 20; i++ {
 		name := fmt.Sprintf("f%02d.txt", i)
@@ -425,25 +443,16 @@ func runStagedA18(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 }
 
 type bumpingConflictEditor struct {
-	tools.EditorDocuments
-	inner *acceptanceEditorStub
-	key   string
-}
-
-func (b *bumpingConflictEditor) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
-	return b.inner.OpenDocument(ctx, projectID, branch, rootID, relPath)
+	*acceptanceEditorStub
+	key string
 }
 
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	b.inner.mu.Lock()
-	if d, ok := b.inner.docs[b.key]; ok {
+	b.acceptanceEditorStub.mu.Lock()
+	if d, ok := b.acceptanceEditorStub.docs[b.key]; ok {
 		d.Revision++
-		b.inner.docs[b.key] = d
+		b.acceptanceEditorStub.docs[b.key] = d
 	}
-	b.inner.mu.Unlock()
-	return b.inner.ApplyAgentEdit(ctx, projectID, edit)
-}
-
-func (b *bumpingConflictEditor) FreezeAgentReads(projectID, sessionID string) map[string]documentcore.ReadBasis {
-	return b.inner.FreezeAgentReads(projectID, sessionID)
+	b.acceptanceEditorStub.mu.Unlock()
+	return b.acceptanceEditorStub.ApplyAgentEdit(ctx, projectID, edit)
 }
