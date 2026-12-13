@@ -4,6 +4,7 @@ import fcntl
 import io
 import os
 from pathlib import Path
+import socket
 import stat
 import subprocess
 import sys
@@ -33,6 +34,7 @@ class OperationTempExecution(unittest.TestCase):
 
     def test_a_killed_descendant_releases_its_temp_to_the_next_collection(self):
         with run_lease.operation_temp("stage", self.root) as (temp, lease):
+            run = temp.resolve().parent
             holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(lease,))
             self.addCleanup(holder.kill)
             (temp / "go-build1").mkdir()
@@ -42,7 +44,42 @@ class OperationTempExecution(unittest.TestCase):
         holder.kill()
         holder.wait()
         run_lease.prune(self.root)
-        self.assertFalse(temp.parent.exists())
+        self.assertFalse(run.exists())
+        self.assertFalse(temp.exists() or temp.is_symlink())
+
+    def test_long_configured_temp_root_keeps_unix_socket_paths_short_and_cleans_alias(self):
+        long_root = self.root / ("configured-temp-volume-" * 3) / "runs"
+        with run_lease.operation_temp("stage", long_root) as (temp, _):
+            real_run = temp.resolve().parent
+            self.assertLessEqual(len(str(temp)), run_lease.SHORT_TMP_LIMIT)
+            self.assertEqual(real_run.parent, long_root.resolve())
+            sock_dir = temp / "pw-chooser-bus-12345678"
+            sock_dir.mkdir()
+            sock_path = sock_dir / "bus"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                listener.bind(str(sock_path))
+                self.assertTrue((real_run / "tmp" / "pw-chooser-bus-12345678" / "bus").is_socket())
+            cli = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve().parents[2] / "test-run-lease.py"), "temp-path", str(real_run)],
+                capture_output=True, text=True, check=True,
+            )
+            cli_alias = Path(cli.stdout.strip())
+            self.assertLessEqual(len(str(cli_alias)), run_lease.SHORT_TMP_LIMIT)
+            self.addCleanup(lambda: cli_alias.unlink(missing_ok=True))
+        self.assertFalse(real_run.exists())
+        self.assertFalse(temp.exists() or temp.is_symlink())
+
+    def test_short_temp_path_falls_back_on_alias_errors(self):
+        long_root = self.root / ("fallback-temp-volume-" * 3) / "runs"
+        run, lease = run_lease.create(long_root, "stage")
+        try:
+            with mock.patch.object(run_lease.os, "symlink", side_effect=OSError("read-only")):
+                self.assertEqual(run_lease.short_temp_path(run), run / "tmp")
+            with mock.patch.object(run_lease.os, "symlink", side_effect=FileExistsError("taken")):
+                self.assertEqual(run_lease.short_temp_path(run), run / "tmp")
+        finally:
+            lease.close()
+            run_lease.remove(long_root, run)
 
     def test_operation_environment_points_go_and_temp_into_the_run_and_keeps_the_host_temp(self):
         run = Path("/runs/stage.lease.x/tmp")

@@ -387,6 +387,35 @@ class LifecycleTests(unittest.TestCase):
                                                     "--reason", "y"]):
                         execution.main()
 
+    def test_reclaim_collects_recorded_run_root_across_temp_volumes(self):
+        from artifact_paths import run_root
+        from verification_lifecycle import run_lease
+
+        admitted_tmp = self.root / ("admitted-temp-volume-" * 3)
+        canceler_tmp = self.root / "canceler-temp-volume"
+        admitted_tmp.mkdir(parents=True)
+        canceler_tmp.mkdir(parents=True)
+        admitted_root = run_root({"TMPDIR": str(admitted_tmp)})
+        run, run_lease_file = run_lease.create(admitted_root, "stage")
+        alias = run_lease.short_temp_path(run)
+        run_lease_file.close()
+        self.assertTrue(run.exists())
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "mount_points", return_value=[]):
+            cancel.reclaim(self.queue, {"ticket": "cross-volume", "run_root": str(admitted_root)})
+        self.assertFalse(run.exists())
+        self.assertFalse(alias.exists() or alias.is_symlink())
+
+        with patch.dict(os.environ, {"TMPDIR": str(canceler_tmp), "PW_HOST_TMPDIR": ""}), \
+                patch.object(cancel, "RECLAIM_SECONDS", 0), \
+                patch.object(cancel, "await_release", return_value=False), \
+                patch.object(run_lease, "collect_runs") as collect:
+            cancel.reclaim(self.queue, {"ticket": "legacy-entry"})
+        collect.assert_called_once_with(frozenset(), run_root({"TMPDIR": "/tmp"}))
+
 
 if __name__ == "__main__":
     unittest.main()

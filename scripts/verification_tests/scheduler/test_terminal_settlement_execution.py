@@ -166,7 +166,7 @@ class TerminalProcessTests(TerminalFixture):
         (directory / "plan.json").write_text(json.dumps(plan))
         producer = ("import json, os, tempfile\nfrom pathlib import Path\n"
                     "Path(tempfile.gettempdir(), 'go-build1', 'b001').mkdir(parents=True)\n"
-                    "print(json.dumps([os.environ['TMPDIR'], os.environ['GOTMPDIR']]))")
+                    "print(json.dumps([os.environ['TMPDIR'], os.environ['GOTMPDIR'], str(Path(os.environ['TMPDIR']).resolve())]))")
         log = directory / "stage.log"
         with patch.dict(os.environ, PW_SOURCE_SNAPSHOT_COMMIT="c" * 40,
                         PW_TEST_EXECUTION_FD=str(batch.file.fileno())):
@@ -176,10 +176,11 @@ class TerminalProcessTests(TerminalFixture):
                     patch.object(executor, "interested", return_value=True):
                 code = executor.run_command([sys.executable, "-c", producer], log, ["request"], reservation=cap)
         self.assertEqual(code, 0, log.read_text())
-        temp, go_temp = json.loads(log.read_text())
+        temp, go_temp, real_temp = json.loads(log.read_text())
         self.assertEqual(go_temp, temp)
-        self.assertEqual(Path(temp).parent.parent.resolve(), run_root(os.environ).resolve())
-        self.assertFalse(Path(temp).parent.exists())
+        self.assertEqual(Path(real_temp).parent.parent, run_root(os.environ).resolve())
+        self.assertFalse(Path(real_temp).parent.exists())
+        self.assertFalse(Path(temp).exists() or Path(temp).is_symlink())
 
     def test_exception_cleanup_cannot_manufacture_stage_terminal_authority(self):
         batch = self.capability("lease")

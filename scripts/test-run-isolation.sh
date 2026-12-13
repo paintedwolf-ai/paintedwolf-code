@@ -66,8 +66,10 @@ test_run_export_isolation() {
   export PATH="${goroot}/bin:${PATH}"
   # The container client's configuration selects the daemon that holds the reference images.
   export DOCKER_CONFIG="${DOCKER_CONFIG:-${HOME}/.docker}"
+  local tmpdir
+  tmpdir="$(python3 "${TEST_RUN_LEASE_HELPER}" temp-path "${run_dir}")" || return 1
   export HOME="${run_dir}/home"
-  export TMPDIR="${run_dir}/tmp"
+  export TMPDIR="${tmpdir}"
   # A configured `go env GOTMPDIR` would otherwise place build work outside the run.
   export GOTMPDIR="${TMPDIR}"
   export XDG_CACHE_HOME="${run_dir}/xdg-cache"
