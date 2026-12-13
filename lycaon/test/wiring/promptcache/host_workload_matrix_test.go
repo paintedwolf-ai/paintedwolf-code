@@ -34,10 +34,52 @@ type openAIToolCallSpec struct {
 	Args map[string]any
 }
 
-func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, id string, res *promptcachesim.SimResult, calls []openAIToolCallSpec, text string) {
+func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id string, res *promptcachesim.SimResult, calls []openAIToolCallSpec, text string) {
+	isStream := strings.Contains(string(rawReq), `"stream":true`)
+	usage := map[string]any{
+		"prompt_tokens":     res.Bins.TotalInput,
+		"completion_tokens": 24,
+		"prompt_tokens_details": map[string]any{
+			"cached_tokens": res.Bins.Read,
+		},
+	}
+	finishReason := "stop"
+	if isStream {
+		w.Header().Set("content-type", "text/event-stream")
+		delta := map[string]any{"role": "assistant"}
+		if len(calls) > 0 {
+			wireCalls := make([]map[string]any, 0, len(calls))
+			for idx, c := range calls {
+				rawArgs, _ := json.Marshal(c.Args)
+				wireCalls = append(wireCalls, map[string]any{
+					"index": idx,
+					"id":    c.ID,
+					"type":  "function",
+					"function": map[string]any{
+						"name":      c.Name,
+						"arguments": string(rawArgs),
+					},
+				})
+			}
+			delta["tool_calls"] = wireCalls
+			finishReason = "tool_calls"
+		} else {
+			delta["content"] = text
+		}
+		frame, _ := json.Marshal(map[string]any{
+			"id": id,
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         delta,
+				"finish_reason": finishReason,
+			}},
+			"usage": usage,
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", frame)
+		return
+	}
 	w.Header().Set("content-type", "application/json")
 	msg := map[string]any{"role": "assistant"}
-	finishReason := "stop"
 	if len(calls) > 0 {
 		wireCalls := make([]map[string]any, 0, len(calls))
 		for _, c := range calls {
@@ -64,13 +106,7 @@ func writeOpenAIMultiToolOrTextResponse(w http.ResponseWriter, id string, res *p
 			"message":       msg,
 			"finish_reason": finishReason,
 		}},
-		"usage": map[string]any{
-			"prompt_tokens":     res.Bins.TotalInput,
-			"completion_tokens": 24,
-			"prompt_tokens_details": map[string]any{
-				"cached_tokens": res.Bins.Read,
-			},
-		},
+		"usage": usage,
 	})
 }
 
@@ -202,16 +238,16 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 			switch {
 			case prod != modelcall.ProducerCoordinator:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "ok")
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "ok")
 			case n < totalCalls-1:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_%03d", n),
 					Name: "read",
 					Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
 				}}, "")
 			case n == totalCalls-1:
 				// Search by ImplAnchor001 (NOT the hidden sentinel!) to prove recall recovers the hidden value.
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_impl_recall_%03d", n),
 					Name: "recall",
 					Args: map[string]any{
@@ -222,7 +258,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			default:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "Implementation 300-call sweep complete.")
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_impl_%03d", stepIdx), res, nil, "Implementation 300-call sweep complete.")
 			}
 		}))
 		t.Cleanup(srv.Close)
@@ -370,15 +406,15 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 
 			switch {
 			case prod != modelcall.ProducerCoordinator:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "ok")
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "ok")
 			case n <= readTurns:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_1m_%02d", n),
 					Name: "read",
 					Args: map[string]any{"path": fmt.Sprintf("pkg/large%02d.go", n)},
 				}}, "")
 			case n == readTurns+1:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, []openAIToolCallSpec{{
 					ID:   fmt.Sprintf("call_1m_recall_%02d", n),
 					Name: "recall",
 					Args: map[string]any{
@@ -389,7 +425,7 @@ func TestPC03HostWorkloadImplementationLong300(t *testing.T) {
 					},
 				}}, "")
 			default:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "1M explicit in-workload sweep complete.")
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_1m_%02d", stepIdx), res, nil, "1M explicit in-workload sweep complete.")
 			}
 		}))
 		t.Cleanup(srv.Close)
@@ -635,13 +671,13 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 			switch prod {
 			case modelcall.ProducerCoordinator:
 				if n == 1 {
-					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, []openAIToolCallSpec{
 						{ID: "call_wf_a", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_a.go and report WorkerAnchorA.")},
 						{ID: "call_wf_b", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_b.go and report WorkerAnchorB.")},
 						{ID: "call_wf_c", Name: "task", Args: wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, "Inspect worker_c.go and report WorkerAnchorC.")},
 					}, "")
 				} else {
-					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_wf_%d", stepIdx), res, nil, "Worker fanout complete across 3 distinct researcher workers.")
 				}
 			case modelcall.ProducerWorker:
 				jobID, filePath, anchor := resolveWorkerJob(rawStr)
@@ -663,23 +699,23 @@ func TestPC03HostWorkloadWorkerFanout(t *testing.T) {
 					readPath = "worker_b.go"
 				}
 				if sendsForJob == 1 {
-					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_%d", jobID, stepIdx),
 						Name: "read",
 						Args: map[string]any{"path": readPath},
 					}}, "")
 				} else if faultMode == "extra_worker_send" && jobID == "worker_a" && sendsForJob == 2 {
-					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_extra_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_extra_%d", jobID, stepIdx), res, []openAIToolCallSpec{{
 						ID:   fmt.Sprintf("call_w_%s_extra_%d", jobID, stepIdx),
 						Name: "read",
 						Args: map[string]any{"path": "worker_extra.go"},
 					}}, "")
 				} else {
-					writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
+					writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_w_%s_%d", jobID, stepIdx), res, nil,
 						wiring.MockWorkerCompletionJSON("complete", fmt.Sprintf("Inspected %s and verified %s.", filePath, anchor), []string{"inspect " + filePath}))
 				}
 			default:
-				writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
+				writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_u_%d", stepIdx), res, nil, "ok")
 			}
 		}))
 		// Register srv.Close first so LIFO cleanup releases blocked handlers before srv.Close waits.
@@ -871,24 +907,24 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 
 		switch {
 		case prod != modelcall.ProducerCoordinator:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "ok")
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "ok")
 		case n < restartCall:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
 				Name: "read",
 				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
 			}}, "")
 		case n == restartCall:
 			// Checkpoint intentionally omits hiddenSentinel so only Boot 1's mod001.go tool result holds it.
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150 persisted.")
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Pre-restart checkpoint at call 150 persisted.")
 		case n < totalCalls-1:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_%03d", n),
 				Name: "read",
 				Args: map[string]any{"path": fmt.Sprintf("pkg/mod%03d.go", n)},
 			}}, "")
 		case n == totalCalls-1:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, []openAIToolCallSpec{{
 				ID:   fmt.Sprintf("call_r150_recall_%03d", n),
 				Name: "recall",
 				Args: map[string]any{
@@ -899,7 +935,7 @@ func TestPC03HostWorkloadRestartMidSessionAt150(t *testing.T) {
 				},
 			}}, "")
 		default:
-			writeOpenAIMultiToolOrTextResponse(w, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Post-restart 300-call session complete.")
+			writeOpenAIMultiToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_r150_%03d", stepIdx), res, nil, "Post-restart 300-call session complete.")
 		}
 	}))
 	t.Cleanup(srv.Close)

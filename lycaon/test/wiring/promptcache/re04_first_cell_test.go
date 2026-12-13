@@ -175,10 +175,48 @@ func simulateOpenAIWireStrict(
 	return res, nil
 }
 
-func writeOpenAIToolOrTextResponse(w http.ResponseWriter, id string, res *promptcachesim.SimResult, toolID, toolName string, toolArgs map[string]any, text string) {
+func writeOpenAIToolOrTextResponse(w http.ResponseWriter, rawReq []byte, id string, res *promptcachesim.SimResult, toolID, toolName string, toolArgs map[string]any, text string) {
+	isStream := strings.Contains(string(rawReq), `"stream":true`)
+	usage := map[string]any{
+		"prompt_tokens":     res.Bins.TotalInput,
+		"completion_tokens": 24,
+		"prompt_tokens_details": map[string]any{
+			"cached_tokens": res.Bins.Read,
+		},
+	}
+	finishReason := "stop"
+	if isStream {
+		w.Header().Set("content-type", "text/event-stream")
+		delta := map[string]any{"role": "assistant"}
+		if toolName != "" {
+			rawArgs, _ := json.Marshal(toolArgs)
+			delta["tool_calls"] = []map[string]any{{
+				"index": 0,
+				"id":    toolID,
+				"type":  "function",
+				"function": map[string]any{
+					"name":      toolName,
+					"arguments": string(rawArgs),
+				},
+			}}
+			finishReason = "tool_calls"
+		} else {
+			delta["content"] = text
+		}
+		frame, _ := json.Marshal(map[string]any{
+			"id": id,
+			"choices": []map[string]any{{
+				"index":         0,
+				"delta":         delta,
+				"finish_reason": finishReason,
+			}},
+			"usage": usage,
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", frame)
+		return
+	}
 	w.Header().Set("content-type", "application/json")
 	msg := map[string]any{"role": "assistant"}
-	finishReason := "stop"
 	if toolName != "" {
 		rawArgs, _ := json.Marshal(toolArgs)
 		msg["content"] = ""
@@ -201,13 +239,7 @@ func writeOpenAIToolOrTextResponse(w http.ResponseWriter, id string, res *prompt
 			"message":       msg,
 			"finish_reason": finishReason,
 		}},
-		"usage": map[string]any{
-			"prompt_tokens":     res.Bins.TotalInput,
-			"completion_tokens": 24,
-			"prompt_tokens_details": map[string]any{
-				"cached_tokens": res.Bins.Read,
-			},
-		},
+		"usage": usage,
 	})
 }
 
@@ -281,10 +313,66 @@ func (c *re04ScreenedLoopbackClient) CloseIdleConnections() {
 	}
 }
 
+// pc03CorrelatingProvider wraps the real openaicompat.Provider registered on
+// LLMService.Registry so production RoutingClient -> Registry.StreamWithSelection
+// -> decorateProvider dispatches carry strict ProducerKind/CallID validation
+// and context-bound correlation headers without mutating req.Model.
+type pc03CorrelatingProvider struct {
+	*openaicompat.Provider
+	routeID string
+	bootID  string
+	seq     *atomic.Int64
+}
+
+func (p *pc03CorrelatingProvider) attachCorrelation(ctx context.Context, req modelcall.CompletionRequest) (context.Context, error) {
+	prodKind, err := resolveProductionProducerKind(ctx, req)
+	if err != nil {
+		return ctx, err
+	}
+	callID := strings.TrimSpace(req.Debug.CallID)
+	if callID == "" {
+		return ctx, fmt.Errorf("missing production dispatch CallID (producer=%s purpose=%q)", prodKind, req.Debug.Purpose)
+	}
+	step := int(p.seq.Add(1))
+	bootPrefix := strings.TrimSpace(p.bootID)
+	if bootPrefix == "" {
+		bootPrefix = "boot1"
+	}
+	return withWireCorrelation(ctx, wireCorrelation{
+		logicalID: bootPrefix + ":" + callID,
+		producer:  prodKind,
+		step:      step,
+		routeID:   p.routeID,
+	}), nil
+}
+
+func (p *pc03CorrelatingProvider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	cctx, err := p.attachCorrelation(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.Provider.Complete(cctx, req)
+}
+
+func (p *pc03CorrelatingProvider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	cctx, err := p.attachCorrelation(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return p.Provider.Stream(cctx, req)
+}
+
 // RegisterEager binds the stable per-cell route, declared physical window, and
-// limits lookup onto the host BEFORE session creation and planning run.
+// limits lookup onto the host BEFORE session creation and planning run, and
+// clears LYCAON_LLM_MOCK/LYCAON_LLM_MANUAL so production RoutingClient routes
+// through LLMService.Router -> Registry.StreamWithSelection -> pc03CorrelatingProvider.
 func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harness, windowSource string, maxIterations int) {
 	t.Helper()
+	t.Setenv("LYCAON_LLM_MOCK", "")
+	t.Setenv("LYCAON_LLM_MANUAL", "")
+	prevUtility := llm.SetUtilityCallsPolicy(llm.UtilityCallsDisabled)
+	t.Cleanup(func() { llm.SetUtilityCallsPolicy(prevUtility) })
+
 	reg := c.registryFn()
 	if reg == nil {
 		t.Fatal("fail-closed: RE04 llm.Registry unavailable during eager route registration")
@@ -304,7 +392,13 @@ func (c *re04ScreenedLoopbackClient) RegisterEager(t *testing.T, h *wiring.Harne
 	op := openaicompat.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
 		WithPromptCache(c.policy).
 		WithTokenSource(correlationTokenFromContext)
-	testutil.FailErr(t, "register stable loopback provider "+provID, reg.Register(op))
+	wrapped := &pc03CorrelatingProvider{
+		Provider: op,
+		routeID:  provID,
+		bootID:   c.bootID,
+		seq:      &c.seq,
+	}
+	testutil.FailErr(t, "register stable loopback provider "+provID, reg.Register(wrapped))
 	dec, err := reg.Get(provID)
 	if err != nil {
 		op.CloseIdleConnections()
@@ -593,15 +687,15 @@ func TestPC03RE04HostSmokeAndNegativeControl(t *testing.T) {
 			clk.Advance(5 * time.Second)
 
 			if prod != modelcall.ProducerCoordinator {
-				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "ok")
+				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "ok")
 			} else if n <= 1+extraToolCalls {
 				targetPath := "module.go"
 				if n > 1 {
 					targetPath = fmt.Sprintf("module_extra_%d.go", n-1)
 				}
-				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, fmt.Sprintf("call_re04_%d", n), "read", map[string]any{"path": targetPath}, "")
+				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, fmt.Sprintf("call_re04_%d", n), "read", map[string]any{"path": targetPath}, "")
 			} else {
-				writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "Inspected module.go: exported symbol is ComputeCacheAnchor.")
+				writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_%d", stepIdx), res, "", "", nil, "Inspected module.go: exported symbol is ComputeCacheAnchor.")
 			}
 		}))
 		defer srv.Close()
@@ -790,19 +884,19 @@ func TestPC03RE04Review40CallCell(t *testing.T) {
 		clk.Advance(2 * time.Second)
 
 		if prod != modelcall.ProducerCoordinator {
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "ok")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "ok")
 		} else if n < cell.ExpectedCoordinatorSends-1 {
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "read", map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)}, "")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_%02d", n), "read", map[string]any{"path": fmt.Sprintf("pkg/mod%02d.go", n)}, "")
 		} else if n == cell.ExpectedCoordinatorSends-1 {
 			// Exercise the offered `recall` recovery path against persisted session history.
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_%02d", n), "recall", map[string]any{
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, fmt.Sprintf("call_re04_40_recall_%02d", n), "recall", map[string]any{
 				"history": map[string]any{
 					"through_ord": 200,
 					"search":      "ReviewAnchor01",
 				},
 			}, "")
 		} else {
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_re04_40_%02d", stepIdx), res, "", "", nil, "Review complete across 38 modules plus recall recovery; verified recall anchors ReviewAnchor01, ReviewAnchor02, ReviewAnchor03, ReviewAnchor04, ReviewAnchor05, and ReviewAnchor06.")
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -982,13 +1076,13 @@ func TestPC03RE04HostRestartBoundary(t *testing.T) {
 
 		switch {
 		case prod != modelcall.ProducerCoordinator:
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "ok")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "ok")
 		case n == 1:
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "call_restart_read_1", "read", map[string]any{"path": "module.go"}, "")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "call_restart_read_1", "read", map[string]any{"path": "module.go"}, "")
 		case n == 2:
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Pre-restart inspection found RestartAnchor.")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Pre-restart inspection found RestartAnchor.")
 		default:
-			writeOpenAIToolOrTextResponse(w, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Post-restart continuation confirmed RestartAnchor.")
+			writeOpenAIToolOrTextResponse(w, raw, fmt.Sprintf("chatcmpl_restart_%d", stepIdx), res, "", "", nil, "Post-restart continuation confirmed RestartAnchor.")
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -1407,9 +1501,9 @@ func TestPC03CrossRouteIsolationAndSameRouteRebootReuse(t *testing.T) {
 			mu.Unlock()
 			clk.Advance(5 * time.Second)
 			if n == 1 {
-				writeOpenAIToolOrTextResponse(w, "chatcmpl_rb_1", res, "", "", nil, "Boot 1 warm answer.")
+				writeOpenAIToolOrTextResponse(w, raw, "chatcmpl_rb_1", res, "", "", nil, "Boot 1 warm answer.")
 			} else {
-				writeOpenAIToolOrTextResponse(w, "chatcmpl_rb_2", res, "", "", nil, "Boot 2 same-route answer.")
+				writeOpenAIToolOrTextResponse(w, raw, "chatcmpl_rb_2", res, "", "", nil, "Boot 2 same-route answer.")
 			}
 		}))
 		t.Cleanup(srv.Close)
