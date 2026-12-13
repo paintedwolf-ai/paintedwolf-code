@@ -473,7 +473,7 @@ describe("AssistantChatTurn verification summary", () => {
     expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
 
     fireEvent.click(screen.getByTestId("verification-attempt-detail"));
-    expect(onExploreInSearch).toHaveBeenCalledWith("ref:output:program:gate-1");
+    expect(onExploreInSearch).toHaveBeenCalledWith('kind:tool "output:program:gate-1"');
   });
 
   it("omits verification summary for historical reports without verification_summary", () => {
@@ -528,6 +528,7 @@ describe("AssistantChatTurn verification summary", () => {
       <AssistantChatTurn
         item={{ kind: "assistant", key: "msg-stream", text: "Done." }}
         wireRow={() => ({ ...msg, status: "streaming" })}
+        sessionId="s1"
         streaming
         onExploreInSearch={onExploreInSearch}
       />
@@ -539,6 +540,7 @@ describe("AssistantChatTurn verification summary", () => {
       <AssistantChatTurn
         item={{ kind: "assistant", key: "msg-reload", text: "Done." }}
         wireRow={() => ({ ...msg, status: "complete" })}
+        sessionId="s1"
         onExploreInSearch={onExploreInSearch}
       />
     ));
@@ -546,6 +548,6 @@ describe("AssistantChatTurn verification summary", () => {
 
     expect(streamingText).toBe(reloadText);
     fireEvent.click(reloadView.getByTestId("verification-attempt-detail"));
-    expect(onExploreInSearch).toHaveBeenCalledWith("ref:output:program:gate-1");
+    expect(onExploreInSearch).toHaveBeenCalledWith('session:s1 kind:tool "output:program:gate-1"');
   });
 });

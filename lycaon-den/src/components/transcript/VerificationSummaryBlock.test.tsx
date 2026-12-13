@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
-import type { CompletionReportVerificationSummary } from "../../api/types.ts";
+import type {
+  CompletionReportVerificationSummary,
+  SearchHit,
+} from "../../api/types.ts";
+import {
+  lintSearchQuery,
+  queryFilterOccurrences,
+  searchQueryFreeText,
+} from "../../search/search-query-model.ts";
+import { openSearchHit } from "../../search/search-hit-open.ts";
 import {
   VerificationSummaryBlock,
   resolveVerificationDetailQuery,
@@ -22,6 +31,7 @@ describe("VerificationSummaryBlock", () => {
           check_ref: "call-full-1",
           display_name: "./task check",
           objective_id: "obj-ci",
+          observed_version: "abc1234",
           run_disposition: "exact",
           execution_state: "executed",
           observed_verdict: "failed",
@@ -100,15 +110,15 @@ describe("VerificationSummaryBlock", () => {
     expect(within(relatedRow).getByTestId("verification-attempt-status").textContent).toBe("Passed");
     expect(relatedRow.textContent).toContain("Scoped");
 
-    // Opening detail_ref resolves host-supplied output:/receipt: via ref: and tool-output/ via path:
+    // Opening detail_ref resolves host-supplied output:/receipt:/tool-output/ via kind:tool phrase query
     fireEvent.click(within(primary).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith("ref:output:program:full-1");
+    expect(onExplore).toHaveBeenCalledWith('kind:tool "output:program:full-1"');
 
     fireEvent.click(within(blockedRow).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith("ref:receipt:refused-2");
+    expect(onExplore).toHaveBeenCalledWith('kind:tool "receipt:refused-2"');
 
     fireEvent.click(within(relatedRow).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith("path:tool-output/scoped-3.log");
+    expect(onExplore).toHaveBeenCalledWith('kind:tool "tool-output/scoped-3.log"');
   });
 
   it("keeps primary empty for subset-only passes (no exact run) and preserves Scoped disposition", () => {
@@ -256,9 +266,153 @@ describe("VerificationSummaryBlock", () => {
     // Blocked attempt has no detail_ref, so no detail link is rendered for it
     expect(within(blockedGroup).queryByTestId("verification-attempt-detail")).toBeNull();
 
-    // Artifact detail_ref resolves to ref:<id>
+    // Artifact detail_ref resolves to kind:artifact ref:<id>
     fireEvent.click(within(primary).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith("ref:art-pass-2");
+    expect(onExplore).toHaveBeenCalledWith("kind:artifact ref:art-pass-2");
+  });
+
+  it("prevents a current rev2 passing attempt from winning the primary slot of a failed rev1 objective", () => {
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-ci",
+        subject: "Full CI gate",
+        version: "rev:1",
+        decision: "failed",
+        reason: "Failed on rev:1",
+      },
+      attempts: [
+        {
+          check_ref: "call-rev2-exact",
+          display_name: "./task check (rev:2)",
+          objective_id: "obj-ci",
+          observed_version: "rev:2",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "current",
+          coverage: "declared_objective",
+        },
+        {
+          check_ref: "call-rev2-related",
+          display_name: "targeted check (rev:2)",
+          objective_id: "obj-ci",
+          observed_version: "rev:2",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "current",
+          coverage: "related_attempt",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    render(() => <VerificationSummaryBlock summary={summary} />);
+
+    expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
+    expect(screen.queryByTestId("verification-primary-attempt")).toBeNull();
+    const related = screen.getByTestId("verification-related-checks");
+    expect(within(related).getAllByTestId("verification-attempt")).toHaveLength(2);
+    expect(related.textContent).toContain("Version rev:2");
+  });
+
+  it("enforces requested_check.receipt_id when present so a different receipt cannot win primary", () => {
+    const summary = {
+      requested_check: {
+        objective_id: "obj-ci",
+        subject: "Full CI gate",
+        version: "rev:1",
+        receipt_id: "call-expected",
+        decision: "failed" as const,
+      },
+      attempts: [
+        {
+          check_ref: "call-other",
+          display_name: "other receipt",
+          objective_id: "obj-ci",
+          observed_version: "rev:1",
+          run_disposition: "exact" as const,
+          execution_state: "executed" as const,
+          observed_verdict: "passed" as const,
+          exit_code: 0,
+          source_match: "current" as const,
+          coverage: "declared_objective" as const,
+        },
+      ],
+      omitted_count: 0,
+    } as CompletionReportVerificationSummary;
+
+    render(() => <VerificationSummaryBlock summary={summary} />);
+
+    expect(screen.queryByTestId("verification-primary-attempt")).toBeNull();
+    expect(screen.getByTestId("verification-related-checks").textContent).toContain(
+      "other receipt",
+    );
+  });
+
+  it("produces Search DSL queries that pass Den Search linting and resolve persisted tool and artifact hits", () => {
+    const detailRef = "output:program-source:469f5b0c-96e8-49e8-a200-b6e511d855e6";
+    const toolQuery = resolveVerificationDetailQuery(detailRef, "sess-1");
+    expect(toolQuery).toBe(`session:sess-1 kind:tool "${detailRef}"`);
+    expect(lintSearchQuery(toolQuery!)).toBeNull();
+
+    const toolFilters = queryFilterOccurrences(toolQuery!);
+    expect(toolFilters.map((f) => `${f.field}:${f.value}`)).toEqual([
+      "session:sess-1",
+      "kind:tool",
+    ]);
+    expect(searchQueryFreeText(toolQuery!)).toBe(detailRef);
+
+    // Persisted tool hit indexed by ProjectToolMessage contains detail_ref in snippet
+    const persistedToolHit: SearchHit = {
+      hit_id: "hit-tool-1",
+      title: "command",
+      project_id: "proj-1",
+      hit_kind: "tool",
+      source: "tool",
+      session_id: "sess-1",
+      source_ref: "call-1",
+      snippet: `{"program_id":"469f5b0c-96e8-49e8-a200-b6e511d855e6","detail_ref":"${detailRef}"}`,
+      created_at: "2026-12-12T00:00:00Z",
+    };
+
+    // Verify the parsed Search query matches the persisted tool hit and openSearchHit navigates to it
+    expect(persistedToolHit.session_id).toBe("sess-1");
+    expect(persistedToolHit.hit_kind).toBe("tool");
+    expect(persistedToolHit.snippet).toContain(searchQueryFreeText(toolQuery!));
+    const navigated: SearchHit[] = [];
+    openSearchHit(persistedToolHit, (hit) => navigated.push(hit));
+    expect(navigated).toEqual([persistedToolHit]);
+
+    // Persisted artifact hit indexed by ProjectArtifact stores artifact ID in source_ref
+    const artifactQuery = resolveVerificationDetailQuery("artifact:art-42", "sess-1");
+    expect(artifactQuery).toBe("session:sess-1 kind:artifact ref:art-42");
+    expect(lintSearchQuery(artifactQuery!)).toBeNull();
+    const artifactFilters = queryFilterOccurrences(artifactQuery!);
+    expect(artifactFilters.map((f) => `${f.field}:${f.value}`)).toEqual([
+      "session:sess-1",
+      "kind:artifact",
+      "ref:art-42",
+    ]);
+    const persistedArtifactHit: SearchHit = {
+      hit_id: "hit-art-42",
+      title: "Home page capture",
+      project_id: "proj-1",
+      hit_kind: "artifact",
+      source: "artifact",
+      session_id: "sess-1",
+      source_ref: "art-42",
+      snippet: "Home page capture",
+      created_at: "2026-12-12T00:00:00Z",
+    };
+    expect(persistedArtifactHit.source_ref).toBe("art-42");
+    const artifactNav: SearchHit[] = [];
+    openSearchHit(persistedArtifactHit, (hit) => artifactNav.push(hit));
+    expect(artifactNav).toEqual([persistedArtifactHit]);
   });
 
   it("hides detail links when detail_ref is absent or unsupported even if check_ref is set", () => {
@@ -371,6 +525,7 @@ describe("VerificationSummaryBlock", () => {
           check_ref: "call-1",
           display_name: "export all pages",
           objective_id: "obj-1",
+          observed_version: "v2",
           run_disposition: "exact",
           execution_state: "executed",
           observed_verdict: "failed",

@@ -8,6 +8,7 @@ import { exploreDslField } from "../../search/search-query-model.ts";
 
 type Props = {
   summary: CompletionReportVerificationSummary;
+  sessionId?: string | null;
   onExplore?: (query: string) => void;
 };
 
@@ -70,21 +71,39 @@ function formatStaleReason(reason: string): string {
   return reason.trim().replaceAll("_", " ");
 }
 
-/** Resolve only host-supplied detail_ref values into valid Search DSL queries. */
-export function resolveVerificationDetailQuery(detailRef?: string): string | undefined {
+/** Quote a literal detail_ref for exact FTS phrase matching in Search. */
+function quoteSearchPhrase(value: string): string {
+  return `"${value.replace(/(["\\])/g, "\\$1")}"`;
+}
+
+/**
+ * Resolve only host-supplied detail_ref values into Search DSL queries that
+ * match the real indexed columns:
+ * - artifact:<id> -> kind:artifact ref:<id> (ProjectArtifact stores id in source_ref)
+ * - output:... / tool-output/... / receipt:... -> kind:tool "<detail_ref>"
+ *   (ProjectToolMessage indexes tool result payloads containing detail_ref in FTS snippet)
+ */
+export function resolveVerificationDetailQuery(
+  detailRef?: string,
+  sessionId?: string | null,
+): string | undefined {
   const ref = detailRef?.trim();
   if (!ref || /[\s]/.test(ref)) return undefined;
-  if (ref.startsWith("tool-output/")) {
-    const rest = ref.slice("tool-output/".length);
-    return rest ? exploreDslField("path", ref) : undefined;
-  }
+  const sessionToken = sessionId?.trim()
+    ? exploreDslField("session", sessionId.trim())
+    : "";
+  const prefix = sessionToken ? `${sessionToken} ` : "";
   if (ref.startsWith("artifact:")) {
     const id = ref.slice("artifact:".length);
-    return id ? exploreDslField("ref", id) : undefined;
+    return id ? `${prefix}${exploreDslField("kind", "artifact")} ${exploreDslField("ref", id)}` : undefined;
+  }
+  if (ref.startsWith("tool-output/")) {
+    const rest = ref.slice("tool-output/".length);
+    return rest ? `${prefix}${exploreDslField("kind", "tool")} ${quoteSearchPhrase(ref)}` : undefined;
   }
   if (ref.startsWith("output:") || ref.startsWith("receipt:")) {
     const rest = ref.slice(ref.indexOf(":") + 1);
-    return rest ? exploreDslField("ref", ref) : undefined;
+    return rest ? `${prefix}${exploreDslField("kind", "tool")} ${quoteSearchPhrase(ref)}` : undefined;
   }
   return undefined;
 }
@@ -93,13 +112,27 @@ function isAuthorizedPrimaryAttempt(
   attempt: CompletionReportVerificationAttempt,
   requested: CompletionReportRequestedCheck,
 ): boolean {
-  return (
-    attempt.objective_id === requested.objective_id &&
-    attempt.run_disposition === "exact" &&
-    attempt.execution_state === "executed" &&
-    attempt.source_match === "current" &&
-    attempt.prior_user_intent !== true
-  );
+  if (
+    attempt.objective_id !== requested.objective_id ||
+    attempt.run_disposition !== "exact" ||
+    attempt.execution_state !== "executed" ||
+    attempt.source_match !== "current" ||
+    attempt.prior_user_intent === true
+  ) {
+    return false;
+  }
+  const requestedReceiptId =
+    "receipt_id" in requested && typeof requested.receipt_id === "string"
+      ? requested.receipt_id.trim()
+      : "";
+  if (requestedReceiptId && attempt.check_ref.trim() !== requestedReceiptId) {
+    return false;
+  }
+  const requestedVersion = requested.version?.trim();
+  if (requestedVersion && attempt.observed_version?.trim() !== requestedVersion) {
+    return false;
+  }
+  return true;
 }
 
 function partitionAttempts(
@@ -201,6 +234,7 @@ function AttemptRow(props: {
   attempt: CompletionReportVerificationAttempt;
   requested?: CompletionReportRequestedCheck;
   primary?: boolean;
+  sessionId?: string | null;
   onExplore?: (query: string) => void;
 }) {
   const attempt = () => props.attempt;
@@ -208,7 +242,8 @@ function AttemptRow(props: {
   const statusLabel = () => attemptStatusLabel(attempt());
   const disposition = () => dispositionLabel(attempt());
   const chips = createMemo(() => attemptDetailChips(attempt(), props.requested));
-  const detailQuery = () => resolveVerificationDetailQuery(attempt().detail_ref);
+  const detailQuery = () =>
+    resolveVerificationDetailQuery(attempt().detail_ref, props.sessionId);
 
   return (
     <li
@@ -332,6 +367,7 @@ export function VerificationSummaryBlock(props: Props) {
                       attempt={primary}
                       requested={req}
                       primary
+                      sessionId={props.sessionId}
                       onExplore={props.onExplore}
                     />
                   </ul>
@@ -350,6 +386,7 @@ export function VerificationSummaryBlock(props: Props) {
                   <AttemptRow
                     attempt={attempt}
                     requested={requested()}
+                    sessionId={props.sessionId}
                     onExplore={props.onExplore}
                   />
                 )}
@@ -369,6 +406,7 @@ export function VerificationSummaryBlock(props: Props) {
                   <AttemptRow
                     attempt={attempt}
                     requested={requested()}
+                    sessionId={props.sessionId}
                     onExplore={props.onExplore}
                   />
                 )}
