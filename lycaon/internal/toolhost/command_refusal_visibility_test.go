@@ -19,7 +19,7 @@ func TestComposedCommandRefusalsFollowRecordedAdmission(t *testing.T) {
 	}{
 		{name: "redirect replace", source: "cat <<'EOF' > target\ntext\nEOF", code: "PROGRESS_MISSING", needsChecklist: true},
 		{name: "redirect append", source: "printf 'text' >> target", code: "PROGRESS_MISSING", needsChecklist: true},
-		{name: "read outside roots", source: "cat ../outside", code: "SURVEY_PATH_ESCAPE"},
+		{name: "read outside roots", source: "cat < ../outside", code: "SURVEY_PATH_ESCAPE"},
 		{name: "listener query invalid port", source: "lsof -i :0", code: "COMMAND_OPERAND_INVALID"},
 		{name: "listener query invalid state", source: "lsof -i :80 -sTCP:ESTABLISHED", code: "COMMAND_OPERAND_INVALID"},
 		{name: "invalid sleep duration", source: "sleep bogus", code: "COMMAND_OPERAND_INVALID"},
