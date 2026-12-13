@@ -112,13 +112,13 @@ func (s Store) Resolve(id string) (Blob, error) {
 }
 
 // findEntry locates a blob's stored file without reading its body.
-func (s Store) findEntry(id string) (rel, name string, err error) {
-	rel, name, f, err := s.openEntry(id)
+func (s Store) findEntry(id string) (rel string, err error) {
+	rel, _, f, err := s.openEntry(id)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	_ = f.Close()
-	return rel, name, nil
+	return rel, nil
 }
 
 // openEntry opens a blob's regular file beneath the held blob data root.

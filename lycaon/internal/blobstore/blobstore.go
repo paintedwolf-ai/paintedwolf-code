@@ -448,7 +448,7 @@ func (s Store) OpenDerived(id, name string) (io.ReadCloser, error) {
 
 // derivedRel is the host-data path of a derived file, once the blob it belongs to exists.
 func (s Store) derivedRel(id, name string) (string, error) {
-	if _, _, err := s.findEntry(id); err != nil {
+	if _, err := s.findEntry(id); err != nil {
 		return "", err
 	}
 	leaf := SafeName(name)

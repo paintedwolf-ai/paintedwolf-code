@@ -1,8 +1,6 @@
 package privategit
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -309,13 +307,4 @@ func isUnderAny(target string, roots []string) bool {
 		}
 	}
 	return false
-}
-
-func hashFileBytes(path string) (string, int64, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), int64(len(raw)), nil
 }

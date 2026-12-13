@@ -200,7 +200,6 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 		if len(relList) == 1 && relList[0] != "." {
 			if _, err := repoRoot.Lstat(filepath.FromSlash(relList[0])); err != nil {
 				writeLine(g.stderr, fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", word))
-				//nolint:nilerr // Missing revision or working-tree path reports status 128 on stderr.
 				return nil, nil, 128, nil
 			}
 		}
