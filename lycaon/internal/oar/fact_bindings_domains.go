@@ -1,6 +1,7 @@
 package oar
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -159,20 +160,87 @@ func invocationDomainBindings() []domainFactBinding {
 	}
 }
 
-// toolPropertyDomainBindings consumes the catalog-derived tool-property binding
-// descriptors from internal/toolcontract so each tool property has one definition.
-func toolPropertyDomainBindings() []domainFactBinding {
-	domainBindings := toolcontract.ToolPropertyBindings()
-	out := make([]domainFactBinding, 0, len(domainBindings))
-	for _, b := range domainBindings {
-		binding := b
-		src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
-		out = append(out, bindScalar(binding.FactName, oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool {
-				return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
-			}))
+var (
+	toolPropertyByKey, toolPropertyByFact = buildToolPropertyIndexes()
+)
+
+func buildToolPropertyIndexes() (map[string]toolcontract.ToolPropertyBinding, map[string]toolcontract.ToolPropertyBinding) {
+	bindings := toolcontract.ToolPropertyBindings()
+	byKey := make(map[string]toolcontract.ToolPropertyBinding, len(bindings))
+	byFact := make(map[string]toolcontract.ToolPropertyBinding, len(bindings))
+	for _, b := range bindings {
+		byKey[b.Property] = b
+		byFact[b.FactName] = b
 	}
-	return out
+	return byKey, byFact
+}
+
+func bindToolProperty(binding toolcontract.ToolPropertyBinding) domainFactBinding {
+	src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
+	return bindScalar(binding.FactName, oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+		func(gc *GuardContext) bool {
+			return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
+		})
+}
+
+// toolPropertyBindingForDecl validates that a declared host fact's tool_property
+// metadata matches its compiled toolcontract.ToolPropertyBinding descriptor
+// (both Property and FactName) and boolean type.
+func toolPropertyBindingForDecl(f HostFactDecl, env *oarcore.Environment) (domainFactBinding, bool, error) {
+	prop := strings.TrimSpace(f.ToolProperty)
+	knownByFact, isKnownFact := toolPropertyByFact[f.Name]
+	if prop == "" {
+		if isKnownFact {
+			return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s is missing required tool_property %q", f.Name, knownByFact.Property)
+		}
+		return domainFactBinding{}, false, nil
+	}
+	binding, ok := toolPropertyByKey[prop]
+	if !ok {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares unknown tool_property %q", f.Name, prop)
+	}
+	if binding.FactName != f.Name {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares tool_property %q, which belongs to %s", f.Name, prop, binding.FactName)
+	}
+	if factDecl, ok := env.Facts[f.Name]; !ok || factDecl.Type != oarcore.TypeBool {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: tool_property fact %s has type %s, want %s", f.Name, factDecl.Type, oarcore.TypeBool)
+	}
+	return bindToolProperty(binding), true, nil
+}
+
+// toolPropertyRegistrations binds declared tool_property facts in decl against
+// toolcontract.ToolPropertyBindings(), enforcing Property, FactName, and type.
+func toolPropertyRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
+	var out []BindingRegistration
+	for _, f := range decl.HostFacts {
+		b, ok, err := toolPropertyBindingForDecl(f, env)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, b.registration)
+		}
+	}
+	return out, nil
+}
+
+// publishToolPropertyBindings publishes only the tool_property facts declared
+// in decl through their catalog-property SourcePublisher.
+func publishToolPropertyBindings(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, sourcePubs map[string]*SourcePublisher) error {
+	env := pub.set.Environment()
+	for _, f := range decl.HostFacts {
+		b, ok, err := toolPropertyBindingForDecl(f, env)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := publishOneDomainBinding(pub, gc, b, sourcePubs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sessionDomainBindings() []domainFactBinding {
