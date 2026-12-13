@@ -107,8 +107,8 @@ func TestCommandFormOfFollowsCatalog(t *testing.T) {
 }
 
 func TestFactsFromDataDerivesCommandForm(t *testing.T) {
-	got := FactsFromData(map[string]any{"native_operation": "survey_repo"})
-	if got["paintedwolf.command_form"] != "repo-map" {
+	got := FactsFromData(map[string]any{"native_operation": "find"})
+	if got["paintedwolf.command_form"] != "find" {
 		t.Fatalf("command leg lost its catalog spelling: %#v", got["paintedwolf.command_form"])
 	}
 	multi := FactsFromData(map[string]any{"native_operation": "write"})

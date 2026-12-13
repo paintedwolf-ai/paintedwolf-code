@@ -112,7 +112,7 @@ func TestRetiredOrientationReceiptsReplayThroughCompactionProjectionAndCards(t *
 
 			// Provider projection preserves content without corrupting history.
 			projected := transcript.Project([]api.Message{msg})
-			if len(projected) == 0 || !strings.Contains(projected[0].Content, tc.body) {
+			if len(projected) == 0 || !strings.Contains(projected[len(projected)-1].Content, tc.body) {
 				t.Fatalf("transcript.Project(%s) = %+v", tc.tool, projected)
 			}
 
