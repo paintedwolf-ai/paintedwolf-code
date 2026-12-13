@@ -203,9 +203,11 @@ func attachBedrockWireProvenance(req *modelcall.CompletionRequest) {
 		parts := make([]string, 0, len(spans))
 		for i := range spans {
 			if idx := spans[i].MessageIndex; idx >= 0 && idx < len(req.Messages) {
-				trimmed := strings.TrimSpace(req.Messages[idx].Content)
-				spans[i].FragmentDigest = sha256.Sum256([]byte(trimmed))
-				parts = append(parts, trimmed)
+				// bedrock_wire.go skips blank-only messages and joins original m.Content
+				// with "\n\n", preserving significant whitespace such as trailing newlines.
+				rawContent := req.Messages[idx].Content
+				spans[i].FragmentDigest = sha256.Sum256([]byte(rawContent))
+				parts = append(parts, rawContent)
 			}
 		}
 		var expectedMerged [sha256.Size]byte
