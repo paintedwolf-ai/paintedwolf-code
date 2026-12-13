@@ -153,7 +153,9 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "read_file", true); err != nil {
 			t.Fatalf("valid family member write failed: %v", err)
 		}
-		got, ok := ReaderFamilyProfileHas.ReadMember(coordPub.Project(), "read_file")
+		projected := map[string]any{}
+		coordPub.ApplyTo(projected)
+		got, ok := ReaderFamilyProfileHas.ReadMember(projected, "read_file")
 		if !ok || !got {
 			t.Fatalf("ReadMember(read_file) = (%v, %v), want (true, true)", got, ok)
 		}
