@@ -74,6 +74,16 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
 	mgr.SetInvocationOutcomes(invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory))
+	mgr.SetInvocationOutcomeAuthorizer(func(c context.Context, tuple invocation.OutcomeTuple) error {
+		sess, err := deps.Storage.Sessions.Get(c, tuple.SessionID)
+		if err != nil || sess == nil || sess.ProjectID != tuple.ProjectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		if tuple.ViewName != "job.output" && tuple.ViewName != "terminal.output" {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	})
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{

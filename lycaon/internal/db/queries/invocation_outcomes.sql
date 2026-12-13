@@ -96,13 +96,24 @@ SELECT
     receipt.isolation_disposition, receipt.failure_code,
     receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
     receipt.started_at, receipt.settled_at,
+    outcome.session_id AS outcome_session_id, outcome.project_id AS outcome_project_id,
+    outcome.assistant_message_id AS outcome_assistant_message_id,
+    outcome.tool_call_id AS outcome_tool_call_id, outcome.tool_name AS outcome_tool_name,
+    outcome.args_digest AS outcome_args_digest,
     outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
     outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
 FROM invocation_receipts receipt
-JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+JOIN invocation_outcomes outcome
+  ON outcome.receipt_id = receipt.id
+ AND outcome.session_id = receipt.session_id
+ AND outcome.project_id = receipt.project_id
+ AND outcome.assistant_message_id = receipt.assistant_message_id
+ AND outcome.tool_call_id = receipt.tool_call_id
+ AND outcome.tool_name = receipt.tool_name
+ AND outcome.args_digest = receipt.args_digest
 WHERE receipt.status = 'completed'
   AND outcome.held_state = ''
   AND EXISTS (
@@ -133,13 +144,24 @@ SELECT
     receipt.isolation_disposition, receipt.failure_code,
     receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
     receipt.started_at, receipt.settled_at,
+    outcome.session_id AS outcome_session_id, outcome.project_id AS outcome_project_id,
+    outcome.assistant_message_id AS outcome_assistant_message_id,
+    outcome.tool_call_id AS outcome_tool_call_id, outcome.tool_name AS outcome_tool_name,
+    outcome.args_digest AS outcome_args_digest,
     outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
     outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
 FROM invocation_receipts receipt
-JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+JOIN invocation_outcomes outcome
+  ON outcome.receipt_id = receipt.id
+ AND outcome.session_id = receipt.session_id
+ AND outcome.project_id = receipt.project_id
+ AND outcome.assistant_message_id = receipt.assistant_message_id
+ AND outcome.tool_call_id = receipt.tool_call_id
+ AND outcome.tool_name = receipt.tool_name
+ AND outcome.args_digest = receipt.args_digest
 WHERE receipt.session_id = ?
   AND receipt.status = 'completed'
   AND outcome.held_state = ''

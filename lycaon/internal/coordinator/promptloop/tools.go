@@ -351,6 +351,52 @@ func (l *toolInvocations) executeToolCall(
 			receipt: receipt, contract: def.Contract, argsDigest: argsDigest, run: runTool,
 		})
 	}
+	if l.Deps.InvocationOutcomes != nil && receipt != nil {
+		if viewName := recallOutputViewName(tc); viewName != "" {
+			tuple := invocation.OutcomeTuple{
+				ReceiptID:          receipt.ID,
+				SessionID:          receipt.SessionID,
+				ProjectID:          receipt.ProjectID,
+				AssistantMessageID: assistantMessageID,
+				ToolCallID:         receipt.ToolCallID,
+				ToolName:           receipt.Tool,
+				ViewName:           viewName,
+				ArgsDigest:         receipt.ArgsDigest,
+			}
+			var executed toolInvocation
+			var didExecute bool
+			loaded, err := l.Deps.InvocationOutcomes.RunOnce(ctx, tuple, func(_ context.Context, got invocation.OutcomeTuple) error {
+				if got.SessionID != sessionID || got.ProjectID != sess.ProjectID {
+					return invocation.ErrOutcomeUnauthorized
+				}
+				return nil
+			}, func(runCtx context.Context) (*invocation.LoadedOutcome, error) {
+				executed = runTool(runCtx)
+				didExecute = true
+				return &invocation.LoadedOutcome{
+					Record: invocation.OutcomeRecord{Tuple: tuple, Outcome: executed.facts.Resolution()},
+					Body:   []byte(executed.content),
+				}, nil
+			})
+			if didExecute {
+				return executed
+			}
+			if err != nil {
+				return toolInvocation{
+					content: err.Error(),
+					facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(invocation.OutcomeUnavailableCode),
+					receipt: receipt, contract: def.Contract,
+				}
+			}
+			if loaded != nil {
+				return toolInvocation{
+					content: string(loaded.Body),
+					facts:   guidance.ToolResultFacts{Outcome: loaded.Record.Outcome},
+					invoked: true, receipt: receipt, contract: def.Contract,
+				}
+			}
+		}
+	}
 	return runTool(ctx)
 }
 

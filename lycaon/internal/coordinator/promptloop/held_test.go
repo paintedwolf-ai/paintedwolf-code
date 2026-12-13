@@ -191,6 +191,12 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 	recovery := execution.NewRecovery(st.Sessions, st.Turns, ts, nil, nil)
 	recovery.SetRecorder(freshRecorder)
 	recovery.SetOutcomeStore(freshOutcomes)
+	recovery.SetOutcomeAuthorizer(func(_ context.Context, tuple invocation.OutcomeTuple) error {
+		if tuple.SessionID != sessionID || tuple.ProjectID != testdbseed.DefaultProjectID {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		return nil
+	})
 
 	var obsMu sync.Mutex
 	exitObs := map[string]*bgprocess.ExitObservation{}

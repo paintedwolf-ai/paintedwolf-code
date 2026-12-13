@@ -156,13 +156,24 @@ SELECT
     receipt.isolation_disposition, receipt.failure_code,
     receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
     receipt.started_at, receipt.settled_at,
+    outcome.session_id AS outcome_session_id, outcome.project_id AS outcome_project_id,
+    outcome.assistant_message_id AS outcome_assistant_message_id,
+    outcome.tool_call_id AS outcome_tool_call_id, outcome.tool_name AS outcome_tool_name,
+    outcome.args_digest AS outcome_args_digest,
     outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
     outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
 FROM invocation_receipts receipt
-JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+JOIN invocation_outcomes outcome
+  ON outcome.receipt_id = receipt.id
+ AND outcome.session_id = receipt.session_id
+ AND outcome.project_id = receipt.project_id
+ AND outcome.assistant_message_id = receipt.assistant_message_id
+ AND outcome.tool_call_id = receipt.tool_call_id
+ AND outcome.tool_name = receipt.tool_name
+ AND outcome.args_digest = receipt.args_digest
 WHERE receipt.status = 'completed'
   AND outcome.held_state = ''
   AND EXISTS (
@@ -184,51 +195,57 @@ LIMIT 256
 `
 
 type ListCompletedBoundOutcomesWithoutResultRow struct {
-	ID                   string         `json:"id"`
-	ProjectID            string         `json:"project_id"`
-	SessionID            string         `json:"session_id"`
-	AssistantMessageID   sql.NullString `json:"assistant_message_id"`
-	ToolCallID           string         `json:"tool_call_id"`
-	ToolName             string         `json:"tool_name"`
-	ContractDigest       string         `json:"contract_digest"`
-	ArgsDigest           string         `json:"args_digest"`
-	Owner                string         `json:"owner"`
-	Lifecycle            string         `json:"lifecycle"`
-	Reversibility        string         `json:"reversibility"`
-	EvidencePolicy       string         `json:"evidence_policy"`
-	RecoveryPolicy       string         `json:"recovery_policy"`
-	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
-	EvidenceKind         string         `json:"evidence_kind"`
-	EvidenceRef          string         `json:"evidence_ref"`
-	OwnerRef             string         `json:"owner_ref"`
-	SourceRevision       string         `json:"source_revision"`
-	SourceRootDigest     string         `json:"source_root_digest"`
-	SourceVerdict        string         `json:"source_verdict"`
-	IsolationCode        string         `json:"isolation_code"`
-	IsolationDisposition string         `json:"isolation_disposition"`
-	FailureCode          string         `json:"failure_code"`
-	FailureClass         string         `json:"failure_class"`
-	FailureRetryable     int64          `json:"failure_retryable"`
-	FailureOwnerRef      string         `json:"failure_owner_ref"`
-	StartedAt            string         `json:"started_at"`
-	SettledAt            sql.NullString `json:"settled_at"`
-	ViewName             string         `json:"view_name"`
-	HeldHandle           string         `json:"held_handle"`
-	HeldState            string         `json:"held_state"`
-	OutcomeKind          string         `json:"outcome_kind"`
-	BlobRelPath          string         `json:"blob_rel_path"`
-	BlobSha256           string         `json:"blob_sha256"`
-	RetainedBytes        int64          `json:"retained_bytes"`
-	FactsJson            string         `json:"facts_json"`
-	AttributionJson      string         `json:"attribution_json"`
-	ContinuationJson     string         `json:"continuation_json"`
-	ExportStatus         string         `json:"export_status"`
-	ExportRelPath        string         `json:"export_rel_path"`
-	ExportSha256         string         `json:"export_sha256"`
-	ExportBytes          int64          `json:"export_bytes"`
-	ExportErrorCode      string         `json:"export_error_code"`
-	ExportMetaJson       string         `json:"export_meta_json"`
+	ID                        string         `json:"id"`
+	ProjectID                 string         `json:"project_id"`
+	SessionID                 string         `json:"session_id"`
+	AssistantMessageID        sql.NullString `json:"assistant_message_id"`
+	ToolCallID                string         `json:"tool_call_id"`
+	ToolName                  string         `json:"tool_name"`
+	ContractDigest            string         `json:"contract_digest"`
+	ArgsDigest                string         `json:"args_digest"`
+	Owner                     string         `json:"owner"`
+	Lifecycle                 string         `json:"lifecycle"`
+	Reversibility             string         `json:"reversibility"`
+	EvidencePolicy            string         `json:"evidence_policy"`
+	RecoveryPolicy            string         `json:"recovery_policy"`
+	Status                    string         `json:"status"`
+	Invoked                   int64          `json:"invoked"`
+	EvidenceKind              string         `json:"evidence_kind"`
+	EvidenceRef               string         `json:"evidence_ref"`
+	OwnerRef                  string         `json:"owner_ref"`
+	SourceRevision            string         `json:"source_revision"`
+	SourceRootDigest          string         `json:"source_root_digest"`
+	SourceVerdict             string         `json:"source_verdict"`
+	IsolationCode             string         `json:"isolation_code"`
+	IsolationDisposition      string         `json:"isolation_disposition"`
+	FailureCode               string         `json:"failure_code"`
+	FailureClass              string         `json:"failure_class"`
+	FailureRetryable          int64          `json:"failure_retryable"`
+	FailureOwnerRef           string         `json:"failure_owner_ref"`
+	StartedAt                 string         `json:"started_at"`
+	SettledAt                 sql.NullString `json:"settled_at"`
+	OutcomeSessionID          string         `json:"outcome_session_id"`
+	OutcomeProjectID          string         `json:"outcome_project_id"`
+	OutcomeAssistantMessageID string         `json:"outcome_assistant_message_id"`
+	OutcomeToolCallID         string         `json:"outcome_tool_call_id"`
+	OutcomeToolName           string         `json:"outcome_tool_name"`
+	OutcomeArgsDigest         string         `json:"outcome_args_digest"`
+	ViewName                  string         `json:"view_name"`
+	HeldHandle                string         `json:"held_handle"`
+	HeldState                 string         `json:"held_state"`
+	OutcomeKind               string         `json:"outcome_kind"`
+	BlobRelPath               string         `json:"blob_rel_path"`
+	BlobSha256                string         `json:"blob_sha256"`
+	RetainedBytes             int64          `json:"retained_bytes"`
+	FactsJson                 string         `json:"facts_json"`
+	AttributionJson           string         `json:"attribution_json"`
+	ContinuationJson          string         `json:"continuation_json"`
+	ExportStatus              string         `json:"export_status"`
+	ExportRelPath             string         `json:"export_rel_path"`
+	ExportSha256              string         `json:"export_sha256"`
+	ExportBytes               int64          `json:"export_bytes"`
+	ExportErrorCode           string         `json:"export_error_code"`
+	ExportMetaJson            string         `json:"export_meta_json"`
 }
 
 func (q *Queries) ListCompletedBoundOutcomesWithoutResult(ctx context.Context) ([]ListCompletedBoundOutcomesWithoutResultRow, error) {
@@ -270,6 +287,12 @@ func (q *Queries) ListCompletedBoundOutcomesWithoutResult(ctx context.Context) (
 			&i.FailureOwnerRef,
 			&i.StartedAt,
 			&i.SettledAt,
+			&i.OutcomeSessionID,
+			&i.OutcomeProjectID,
+			&i.OutcomeAssistantMessageID,
+			&i.OutcomeToolCallID,
+			&i.OutcomeToolName,
+			&i.OutcomeArgsDigest,
 			&i.ViewName,
 			&i.HeldHandle,
 			&i.HeldState,
@@ -311,13 +334,24 @@ SELECT
     receipt.isolation_disposition, receipt.failure_code,
     receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
     receipt.started_at, receipt.settled_at,
+    outcome.session_id AS outcome_session_id, outcome.project_id AS outcome_project_id,
+    outcome.assistant_message_id AS outcome_assistant_message_id,
+    outcome.tool_call_id AS outcome_tool_call_id, outcome.tool_name AS outcome_tool_name,
+    outcome.args_digest AS outcome_args_digest,
     outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
     outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
     outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
     outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
     outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
 FROM invocation_receipts receipt
-JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+JOIN invocation_outcomes outcome
+  ON outcome.receipt_id = receipt.id
+ AND outcome.session_id = receipt.session_id
+ AND outcome.project_id = receipt.project_id
+ AND outcome.assistant_message_id = receipt.assistant_message_id
+ AND outcome.tool_call_id = receipt.tool_call_id
+ AND outcome.tool_name = receipt.tool_name
+ AND outcome.args_digest = receipt.args_digest
 WHERE receipt.session_id = ?
   AND receipt.status = 'completed'
   AND outcome.held_state = ''
@@ -340,51 +374,57 @@ LIMIT 256
 `
 
 type ListSessionCompletedBoundOutcomesWithoutResultRow struct {
-	ID                   string         `json:"id"`
-	ProjectID            string         `json:"project_id"`
-	SessionID            string         `json:"session_id"`
-	AssistantMessageID   sql.NullString `json:"assistant_message_id"`
-	ToolCallID           string         `json:"tool_call_id"`
-	ToolName             string         `json:"tool_name"`
-	ContractDigest       string         `json:"contract_digest"`
-	ArgsDigest           string         `json:"args_digest"`
-	Owner                string         `json:"owner"`
-	Lifecycle            string         `json:"lifecycle"`
-	Reversibility        string         `json:"reversibility"`
-	EvidencePolicy       string         `json:"evidence_policy"`
-	RecoveryPolicy       string         `json:"recovery_policy"`
-	Status               string         `json:"status"`
-	Invoked              int64          `json:"invoked"`
-	EvidenceKind         string         `json:"evidence_kind"`
-	EvidenceRef          string         `json:"evidence_ref"`
-	OwnerRef             string         `json:"owner_ref"`
-	SourceRevision       string         `json:"source_revision"`
-	SourceRootDigest     string         `json:"source_root_digest"`
-	SourceVerdict        string         `json:"source_verdict"`
-	IsolationCode        string         `json:"isolation_code"`
-	IsolationDisposition string         `json:"isolation_disposition"`
-	FailureCode          string         `json:"failure_code"`
-	FailureClass         string         `json:"failure_class"`
-	FailureRetryable     int64          `json:"failure_retryable"`
-	FailureOwnerRef      string         `json:"failure_owner_ref"`
-	StartedAt            string         `json:"started_at"`
-	SettledAt            sql.NullString `json:"settled_at"`
-	ViewName             string         `json:"view_name"`
-	HeldHandle           string         `json:"held_handle"`
-	HeldState            string         `json:"held_state"`
-	OutcomeKind          string         `json:"outcome_kind"`
-	BlobRelPath          string         `json:"blob_rel_path"`
-	BlobSha256           string         `json:"blob_sha256"`
-	RetainedBytes        int64          `json:"retained_bytes"`
-	FactsJson            string         `json:"facts_json"`
-	AttributionJson      string         `json:"attribution_json"`
-	ContinuationJson     string         `json:"continuation_json"`
-	ExportStatus         string         `json:"export_status"`
-	ExportRelPath        string         `json:"export_rel_path"`
-	ExportSha256         string         `json:"export_sha256"`
-	ExportBytes          int64          `json:"export_bytes"`
-	ExportErrorCode      string         `json:"export_error_code"`
-	ExportMetaJson       string         `json:"export_meta_json"`
+	ID                        string         `json:"id"`
+	ProjectID                 string         `json:"project_id"`
+	SessionID                 string         `json:"session_id"`
+	AssistantMessageID        sql.NullString `json:"assistant_message_id"`
+	ToolCallID                string         `json:"tool_call_id"`
+	ToolName                  string         `json:"tool_name"`
+	ContractDigest            string         `json:"contract_digest"`
+	ArgsDigest                string         `json:"args_digest"`
+	Owner                     string         `json:"owner"`
+	Lifecycle                 string         `json:"lifecycle"`
+	Reversibility             string         `json:"reversibility"`
+	EvidencePolicy            string         `json:"evidence_policy"`
+	RecoveryPolicy            string         `json:"recovery_policy"`
+	Status                    string         `json:"status"`
+	Invoked                   int64          `json:"invoked"`
+	EvidenceKind              string         `json:"evidence_kind"`
+	EvidenceRef               string         `json:"evidence_ref"`
+	OwnerRef                  string         `json:"owner_ref"`
+	SourceRevision            string         `json:"source_revision"`
+	SourceRootDigest          string         `json:"source_root_digest"`
+	SourceVerdict             string         `json:"source_verdict"`
+	IsolationCode             string         `json:"isolation_code"`
+	IsolationDisposition      string         `json:"isolation_disposition"`
+	FailureCode               string         `json:"failure_code"`
+	FailureClass              string         `json:"failure_class"`
+	FailureRetryable          int64          `json:"failure_retryable"`
+	FailureOwnerRef           string         `json:"failure_owner_ref"`
+	StartedAt                 string         `json:"started_at"`
+	SettledAt                 sql.NullString `json:"settled_at"`
+	OutcomeSessionID          string         `json:"outcome_session_id"`
+	OutcomeProjectID          string         `json:"outcome_project_id"`
+	OutcomeAssistantMessageID string         `json:"outcome_assistant_message_id"`
+	OutcomeToolCallID         string         `json:"outcome_tool_call_id"`
+	OutcomeToolName           string         `json:"outcome_tool_name"`
+	OutcomeArgsDigest         string         `json:"outcome_args_digest"`
+	ViewName                  string         `json:"view_name"`
+	HeldHandle                string         `json:"held_handle"`
+	HeldState                 string         `json:"held_state"`
+	OutcomeKind               string         `json:"outcome_kind"`
+	BlobRelPath               string         `json:"blob_rel_path"`
+	BlobSha256                string         `json:"blob_sha256"`
+	RetainedBytes             int64          `json:"retained_bytes"`
+	FactsJson                 string         `json:"facts_json"`
+	AttributionJson           string         `json:"attribution_json"`
+	ContinuationJson          string         `json:"continuation_json"`
+	ExportStatus              string         `json:"export_status"`
+	ExportRelPath             string         `json:"export_rel_path"`
+	ExportSha256              string         `json:"export_sha256"`
+	ExportBytes               int64          `json:"export_bytes"`
+	ExportErrorCode           string         `json:"export_error_code"`
+	ExportMetaJson            string         `json:"export_meta_json"`
 }
 
 func (q *Queries) ListSessionCompletedBoundOutcomesWithoutResult(ctx context.Context, sessionID string) ([]ListSessionCompletedBoundOutcomesWithoutResultRow, error) {
@@ -426,6 +466,12 @@ func (q *Queries) ListSessionCompletedBoundOutcomesWithoutResult(ctx context.Con
 			&i.FailureOwnerRef,
 			&i.StartedAt,
 			&i.SettledAt,
+			&i.OutcomeSessionID,
+			&i.OutcomeProjectID,
+			&i.OutcomeAssistantMessageID,
+			&i.OutcomeToolCallID,
+			&i.OutcomeToolName,
+			&i.OutcomeArgsDigest,
 			&i.ViewName,
 			&i.HeldHandle,
 			&i.HeldState,

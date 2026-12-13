@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -170,9 +171,17 @@ func (m *Recovery) recoverBoundCompletedOutcomes(ctx context.Context, sessionID 
 
 func (m *Recovery) boundCompletedOutcomeMessage(ctx context.Context, item invocation.UnansweredBoundOutcome) api.Message {
 	rec := item.Receipt
-	loaded, err := m.outcomes.LoadUnansweredBody(ctx, item)
+	loaded, err := m.outcomes.LoadUnansweredBody(ctx, item, m.outcomeAuth)
 	var toolResult *api.ToolResult
-	if err != nil {
+	if errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		// Current authority revoked or unauthorized: refuse body delivery without re-dispatch.
+		const code = "RECALL_RECORD_FORBIDDEN"
+		content := toolrejection.RenderRejectBlock(code, nil, nil, nil).Error()
+		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
+			Outcome: api.ToolResultOutcomeRejected,
+			Codes:   []string{code},
+		}, nil)
+	} else if err != nil {
 		// Fail closed with explicit unavailable outcome; never re-dispatch or invent success.
 		content := toolrejection.RenderRejectBlock(invocation.OutcomeUnavailableCode, nil, nil, nil).Error()
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{

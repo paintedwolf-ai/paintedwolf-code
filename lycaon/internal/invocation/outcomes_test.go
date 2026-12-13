@@ -268,3 +268,125 @@ func TestOutcomeStoreConcurrencyStorageFailureRetentionAndOrphanCleanup(t *testi
 		t.Fatalf("expected CleanupOrphanBlobs to reclaim orphaned private outcome blobs after session delete, got removed=%d", removed)
 	}
 }
+
+func TestOutcomeStoreInterleavedSameDigestPublicationCleanupRollbackAndRecoveryAuth(t *testing.T) {
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	db := testdbfixture.OpenPath(t, filepath.Join(dataDir, "outcomes-race.db"))
+	testdbseed.InsertSession(t, db, "s1", testdbseed.DefaultProjectID)
+
+	recorder := invocation.NewSQLRecorder(db)
+	store := invocation.NewOutcomeStore(db, dataDir)
+	contract, ok := toolcontract.Lookup("recall")
+	if !ok {
+		t.Fatal("recall contract not declared")
+	}
+
+	sameBody := []byte(`{"record":{"view":"job.output","data":{"chunks":["shared-digest-body"]}}}`)
+
+	// Seed and delete an initial row with the same digest so the blob exists with 0 refs.
+	r0, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
+		AssistantMessageID: "asst-0", ToolCallID: "call-0", ToolName: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h0", "cursor": "0"}}}, Contract: contract,
+	})
+	testutil.FailErr(t, "begin r0", err)
+	tuple0 := invocation.OutcomeTuple{
+		ReceiptID: r0.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+		AssistantMessageID: "asst-0", ToolCallID: "call-0", ToolName: "recall", ViewName: "job.output", ArgsDigest: r0.ArgsDigest,
+	}
+	_, err = store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()), EvidenceRef: "msg-0",
+	}, invocation.OutcomeRecord{Tuple: tuple0, Outcome: api.ToolResultOutcomeCompleted}, sameBody)
+	testutil.FailErr(t, "settle r0", err)
+	_, err = db.ExecContext(ctx, `DELETE FROM invocation_outcomes WHERE receipt_id = ?`, r0.ID)
+	testutil.FailErr(t, "delete outcome r0", err)
+
+	// Interleave same-digest publication (paused before commit) with CleanupOrphanBlobs.
+	r1, err := recorder.Begin(ctx, invocation.Start{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
+		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "h1", "cursor": "0"}}}, Contract: contract,
+	})
+	testutil.FailErr(t, "begin r1", err)
+	tuple1 := invocation.OutcomeTuple{
+		ReceiptID: r1.ID, SessionID: "s1", ProjectID: testdbseed.DefaultProjectID,
+		AssistantMessageID: "asst-1", ToolCallID: "call-1", ToolName: "recall", ViewName: "job.output", ArgsDigest: r1.ArgsDigest,
+	}
+
+	atCommit := make(chan struct{})
+	allowCommit := make(chan struct{})
+	store.SetBeforeCommitHook(func() {
+		close(atCommit)
+		<-allowCommit
+	})
+
+	pubDone := make(chan error, 1)
+	go func() {
+		_, pubErr := store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+			Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()), EvidenceRef: "msg-1",
+		}, invocation.OutcomeRecord{Tuple: tuple1, Outcome: api.ToolResultOutcomeCompleted}, sameBody)
+		pubDone <- pubErr
+	}()
+
+	<-atCommit
+	cleanupDone := make(chan int, 1)
+	go func() {
+		n, cErr := store.CleanupOrphanBlobs(ctx, testdbseed.DefaultProjectID)
+		if cErr != nil {
+			t.Errorf("CleanupOrphanBlobs: %v", cErr)
+		}
+		cleanupDone <- n
+	}()
+
+	// Allow commit to complete; CleanupOrphanBlobs must serialize after commit and NOT delete the blob.
+	close(allowCommit)
+	testutil.FailErr(t, "interleaved SettleWithOutcome", <-pubDone)
+	store.SetBeforeCommitHook(nil)
+	if removed := <-cleanupDone; removed != 0 {
+		t.Fatalf("CleanupOrphanBlobs deleted newly committed same-digest blob: removed=%d", removed)
+	}
+	loaded, err := store.LoadByTuple(ctx, tuple1, allowOutcomeAuth)
+	testutil.FailErr(t, "LoadByTuple after interleaved cleanup", err)
+	if string(loaded.Body) != string(sameBody) {
+		t.Fatalf("loaded body = %q, want %q", loaded.Body, sameBody)
+	}
+
+	// Rollback case: settling already-settled r1 writes a unique blob then rolls back -> CleanupOrphanBlobs reclaims it.
+	rollbackBody := []byte(`{"record":{"view":"job.output","data":{"chunks":["rollback-only"]}}}`)
+	if _, err := store.SettleWithOutcome(ctx, recorder, invocation.Settlement{
+		Status: api.InvocationStatusCompleted, Invoked: true, EvidenceKind: string(contract.Evidence()), EvidenceRef: "msg-dup",
+	}, invocation.OutcomeRecord{Tuple: tuple1, Outcome: api.ToolResultOutcomeCompleted}, rollbackBody); err == nil {
+		t.Fatal("expected duplicate settlement to fail and roll back")
+	}
+	removed, err := store.CleanupOrphanBlobs(ctx, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "CleanupOrphanBlobs after rollback", err)
+	if removed != 1 {
+		t.Fatalf("expected 1 rolled-back orphan blob reclaimed, got %d", removed)
+	}
+
+	// Recovery binding mismatch & revoked reach checks in LoadUnansweredBody.
+	item := invocation.UnansweredBoundOutcome{
+		SessionID:          "s1",
+		AssistantMessageID: "asst-1",
+		Receipt: api.InvocationReceipt{
+			ID: r1.ID, ProjectID: testdbseed.DefaultProjectID, SessionID: "s1",
+			ToolCallID: "call-1", Tool: "recall", ArgsDigest: r1.ArgsDigest,
+		},
+		Outcome:       loaded.Record,
+		BlobRelPath:   "invocation_outcomes/" + loaded.BlobSHA256[:2] + "/" + loaded.BlobSHA256 + ".bin",
+		BlobSHA256:    loaded.BlobSHA256,
+		RetainedBytes: loaded.RetainedBytes,
+	}
+	// Mismatched stored tuple fails closed with ErrOutcomeUnavailable.
+	mismatch := item
+	mismatch.Outcome.Tuple.ArgsDigest = "tampered-digest"
+	if _, err := store.LoadUnansweredBody(ctx, mismatch, allowOutcomeAuth); !errors.Is(err, invocation.ErrOutcomeUnavailable) {
+		t.Fatalf("stored binding mismatch = %v, want ErrOutcomeUnavailable", err)
+	}
+	// Revoked authority fails closed with ErrOutcomeUnauthorized.
+	revokeAuth := func(context.Context, invocation.OutcomeTuple) error { return errors.New("reach revoked") }
+	if _, err := store.LoadUnansweredBody(ctx, item, revokeAuth); !errors.Is(err, invocation.ErrOutcomeUnauthorized) {
+		t.Fatalf("revoked recovery auth = %v, want ErrOutcomeUnauthorized", err)
+	}
+}

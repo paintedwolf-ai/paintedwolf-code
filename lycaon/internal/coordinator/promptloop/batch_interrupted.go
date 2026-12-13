@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -109,6 +110,22 @@ func (l *toolBatch) settleToolResult(
 				if toolMsg.ToolResult != nil {
 					assistantID = toolMsg.ToolResult.AssistantMessageID
 				}
+				tuple := invocation.OutcomeTuple{
+					ReceiptID:          run.receipt.ID,
+					SessionID:          run.receipt.SessionID,
+					ProjectID:          run.receipt.ProjectID,
+					AssistantMessageID: assistantID,
+					ToolCallID:         run.receipt.ToolCallID,
+					ToolName:           run.receipt.Tool,
+					ViewName:           viewName,
+					ArgsDigest:         run.receipt.ArgsDigest,
+				}
+				// A held-handle acknowledgment in the transcript is NOT final delivery.
+				if run.captures.process != nil && run.captures.process.Running && run.captures.ownerRef != "" {
+					_ = l.Tools.Deps.InvocationOutcomes.MarkHeldPending(context.WithoutCancel(ctx), tuple, run.captures.ownerRef)
+					return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+				}
+				recOutcome := buildInvocationOutcomeRecord(tuple, run, ownerRef)
 				settledReceipt, err := l.Tools.Deps.InvocationOutcomes.SettleWithOutcome(
 					context.WithoutCancel(ctx),
 					sqlRec,
@@ -119,19 +136,7 @@ func (l *toolBatch) settleToolResult(
 						SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,
 						SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
 					},
-					invocation.OutcomeRecord{
-						Tuple: invocation.OutcomeTuple{
-							ReceiptID:          run.receipt.ID,
-							SessionID:          run.receipt.SessionID,
-							ProjectID:          run.receipt.ProjectID,
-							AssistantMessageID: assistantID,
-							ToolCallID:         run.receipt.ToolCallID,
-							ToolName:           run.receipt.Tool,
-							ViewName:           viewName,
-							ArgsDigest:         run.receipt.ArgsDigest,
-						},
-						Outcome: api.ToolResultOutcomeCompleted,
-					},
+					recOutcome,
 					[]byte(run.content),
 				)
 				if settledReceipt != nil {
@@ -142,6 +147,52 @@ func (l *toolBatch) settleToolResult(
 		}
 	}
 	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+}
+
+func buildInvocationOutcomeRecord(tuple invocation.OutcomeTuple, run toolInvocation, ownerRef string) invocation.OutcomeRecord {
+	outcome := run.facts.Resolution()
+	if outcome == "" {
+		outcome = api.ToolResultOutcomeCompleted
+	}
+	factsJSON := ""
+	if raw, err := json.Marshal(run.facts); err == nil {
+		factsJSON = string(raw)
+	}
+	attrJSON := ""
+	if raw, err := json.Marshal(map[string]any{
+		"view":            tuple.ViewName,
+		"owner_ref":       ownerRef,
+		"source_revision": run.sourceRevision,
+	}); err == nil {
+		attrJSON = string(raw)
+	}
+	contJSON := extractContinuationJSON(run.content)
+	return invocation.OutcomeRecord{
+		Tuple:            tuple,
+		Outcome:          outcome,
+		FactsJSON:        factsJSON,
+		AttributionJSON:  attrJSON,
+		ContinuationJSON: contJSON,
+	}
+}
+
+func extractContinuationJSON(content string) string {
+	var parsed struct {
+		Record *struct {
+			NextRequest  json.RawMessage `json:"next_request,omitempty"`
+			NextRequests json.RawMessage `json:"next_requests,omitempty"`
+		} `json:"record,omitempty"`
+	}
+	if err := json.Unmarshal([]byte(content), &parsed); err != nil || parsed.Record == nil {
+		return ""
+	}
+	if len(parsed.Record.NextRequest) > 0 {
+		return string(parsed.Record.NextRequest)
+	}
+	if len(parsed.Record.NextRequests) > 0 {
+		return string(parsed.Record.NextRequests)
+	}
+	return ""
 }
 
 func recallOutputViewName(tc api.ToolCall) string {

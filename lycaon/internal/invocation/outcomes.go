@@ -146,9 +146,18 @@ type OutcomeStore struct {
 	dataDir         string
 	maxRecordBytes  int64
 	maxSessionBytes int64
+	beforeCommit    func()
 
 	inflightMu sync.Mutex
 	inflight   map[OutcomeTuple]*inflightOutcome
+}
+
+// SetBeforeCommitHook installs a test-only synchronization hook invoked after
+// private blob publication and before SQLite commit while holding publication lock.
+func (s *OutcomeStore) SetBeforeCommitHook(fn func()) {
+	if s != nil {
+		s.beforeCommit = fn
+	}
 }
 
 // NewOutcomeStore constructs a bounded private outcome store.
@@ -200,7 +209,11 @@ func (s *OutcomeStore) SettleWithOutcome(
 		return nil, recorder.refuseSettlement(ctx, rec.Tuple.ReceiptID, settlement.Invoked, violation)
 	}
 
-	blobRel, blobSHA, retained, storageErr := s.writePrivateBlob(ctx, rec.Tuple.ProjectID, screenedBytes)
+	// Hold publication RLock from before blob write through SQLite commit so
+	// exclusive CleanupOrphanBlobs / PruneSessionOutcomes cannot unlink a
+	// newly written same-digest blob before its SQL reference commits.
+	releasePub := bloblifecycle.AcquirePublication(s.dataDir)
+	blobRel, blobSHA, retained, storageErr := s.writePrivateBlobLocked(ctx, rec.Tuple.ProjectID, screenedBytes)
 	if storageErr != nil {
 		// Fail closed: persist an explicit unavailable outcome without blob bytes
 		// so replay/recovery surfaces ErrOutcomeUnavailable instead of re-dispatching.
@@ -217,9 +230,16 @@ func (s *OutcomeStore) SettleWithOutcome(
 	}
 	tx, err := s.database.BeginTx(ctx, nil)
 	if err != nil {
+		releasePub()
 		return nil, fmt.Errorf("settle with outcome: begin tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tx.Rollback()
+			releasePub()
+		}
+	}()
 	qtx := s.queries.WithTx(tx)
 
 	rows, err := qtx.SettleInvocationReceipt(ctx, db.SettleInvocationReceiptParams{
@@ -249,9 +269,15 @@ func (s *OutcomeStore) SettleWithOutcome(
 	if err != nil {
 		return nil, err
 	}
+	if s.beforeCommit != nil {
+		s.beforeCommit()
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit settlement and outcome: %w", err)
 	}
+	committed = true
+	releasePub()
+	// Prune outside publication RLock so unlinkIfUnreferenced can acquire exclusive Lock without upgrade.
 	_ = s.PruneSessionOutcomes(ctx, rec.Tuple.SessionID)
 	if storageErr != nil {
 		return receipt, fmt.Errorf("%w: %w", ErrOutcomeUnavailable, storageErr)
@@ -297,15 +323,18 @@ func (s *OutcomeStore) CompleteHeldOutcome(
 		return fmt.Errorf("held handle is required")
 	}
 	rec.HeldState = "settled"
-	blobRel, blobSHA, retained, storageErr := s.writePrivateBlob(ctx, rec.Tuple.ProjectID, screenedBytes)
+	releasePub := bloblifecycle.AcquirePublication(s.dataDir)
+	blobRel, blobSHA, retained, storageErr := s.writePrivateBlobLocked(ctx, rec.Tuple.ProjectID, screenedBytes)
 	if storageErr != nil {
 		rec.Outcome = api.ToolResultOutcomeError
 		rec.FactsJSON = `{"outcome":"error","codes":["` + OutcomeUnavailableCode + `"]}`
 		blobRel, blobSHA, retained = "", "", 0
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
-	if err := upsertOutcomeRow(ctx, s.queries, rec, blobRel, blobSHA, retained, nowStr); err != nil {
-		return err
+	upsertErr := upsertOutcomeRow(ctx, s.queries, rec, blobRel, blobSHA, retained, nowStr)
+	releasePub()
+	if upsertErr != nil {
+		return upsertErr
 	}
 	_ = s.PruneSessionOutcomes(ctx, rec.Tuple.SessionID)
 	if storageErr != nil {
@@ -512,21 +541,42 @@ func (s *OutcomeStore) ListCompletedBoundWithoutResult(ctx context.Context, sess
 	return out, nil
 }
 
-// LoadUnansweredBody verifies and returns the screened bytes for a scoped
-// recovery item, honoring CT07 export non-inlining and fail-closed integrity.
-func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBoundOutcome) (*LoadedOutcome, error) {
+// LoadUnansweredBody verifies stored outcome binding against the trusted
+// receipt, enforces current view authority, and returns the verified screened
+// bytes for scoped recovery, honoring CT07 export non-inlining and fail-closed integrity.
+func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBoundOutcome, auth OutcomeAuthorizer) (*LoadedOutcome, error) {
 	if s == nil {
 		return nil, ErrOutcomeUnavailable
 	}
-	row := db.InvocationOutcomes{
+	if auth == nil {
+		return nil, fmt.Errorf("%w: recovery authorizer required", ErrOutcomeUnauthorized)
+	}
+	stored := item.Outcome.Tuple
+	receiptTuple := OutcomeTuple{
 		ReceiptID:          item.Receipt.ID,
-		SessionID:          item.SessionID,
+		SessionID:          item.Receipt.SessionID,
 		ProjectID:          item.Receipt.ProjectID,
 		AssistantMessageID: item.AssistantMessageID,
 		ToolCallID:         item.Receipt.ToolCallID,
 		ToolName:           item.Receipt.Tool,
-		ViewName:           item.Outcome.Tuple.ViewName,
+		ViewName:           stored.ViewName,
 		ArgsDigest:         item.Receipt.ArgsDigest,
+	}
+	if stored != receiptTuple || stored.Validate() != nil {
+		return nil, fmt.Errorf("%w: stored outcome binding mismatch for receipt %q", ErrOutcomeUnavailable, item.Receipt.ID)
+	}
+	if err := auth(ctx, stored); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+	}
+	row := db.InvocationOutcomes{
+		ReceiptID:          stored.ReceiptID,
+		SessionID:          stored.SessionID,
+		ProjectID:          stored.ProjectID,
+		AssistantMessageID: stored.AssistantMessageID,
+		ToolCallID:         stored.ToolCallID,
+		ToolName:           stored.ToolName,
+		ViewName:           stored.ViewName,
+		ArgsDigest:         stored.ArgsDigest,
 		HeldHandle:         item.Outcome.HeldHandle,
 		HeldState:          item.Outcome.HeldState,
 		Outcome:            string(item.Outcome.Outcome),
@@ -578,21 +628,29 @@ func (s *OutcomeStore) PruneSessionOutcomes(ctx context.Context, sessionID strin
 }
 
 // CleanupOrphanBlobs removes private invocation_outcomes blob files in
-// projectID that are no longer referenced by any database row.
+// projectID that are no longer referenced by any database row. Uses exclusive
+// bloblifecycle protection (never RLock) and rooted removal on canonical paths.
 func (s *OutcomeStore) CleanupOrphanBlobs(ctx context.Context, projectID string) (int, error) {
 	if s == nil || s.queries == nil || strings.TrimSpace(s.dataDir) == "" || strings.TrimSpace(projectID) == "" {
 		return 0, nil
 	}
-	releasePin := bloblifecycle.AcquirePublication(s.dataDir)
-	defer releasePin()
+	lifecycle := bloblifecycle.ForDevice(s.dataDir)
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
 
 	hostDir := project.HostDataDir(s.dataDir, projectID)
-	root := filepath.Join(hostDir, outcomeBlobPrefix)
-	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+	rootDir := filepath.Join(hostDir, outcomeBlobPrefix)
+	if _, err := os.Stat(rootDir); errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
+	fsRoot, err := os.OpenRoot(hostDir)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = fsRoot.Close() }()
+
 	removed := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -604,6 +662,9 @@ func (s *OutcomeStore) CleanupOrphanBlobs(ctx context.Context, projectID string)
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if !isCanonicalOutcomeBlobRelPath(rel) {
+			return nil
+		}
 		count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{
 			TargetProjectID: projectID, TargetRelPath: rel,
 		})
@@ -611,7 +672,7 @@ func (s *OutcomeStore) CleanupOrphanBlobs(ctx context.Context, projectID string)
 			return err
 		}
 		if count == 0 {
-			if rmErr := os.Remove(path); rmErr == nil {
+			if rmErr := fsRoot.Remove(rel); rmErr == nil {
 				removed++
 			}
 		}
@@ -620,7 +681,7 @@ func (s *OutcomeStore) CleanupOrphanBlobs(ctx context.Context, projectID string)
 	return removed, err
 }
 
-func (s *OutcomeStore) writePrivateBlob(ctx context.Context, projectID string, data []byte) (relPath, shaHex string, retained int64, err error) {
+func (s *OutcomeStore) writePrivateBlobLocked(ctx context.Context, projectID string, data []byte) (relPath, shaHex string, retained int64, err error) {
 	if int64(len(data)) > s.maxRecordBytes {
 		return "", "", 0, fmt.Errorf("outcome exceeds max record bytes (%d > %d)", len(data), s.maxRecordBytes)
 	}
@@ -631,15 +692,33 @@ func (s *OutcomeStore) writePrivateBlob(ctx context.Context, projectID string, d
 	shaHex = hex.EncodeToString(sum[:])
 	relPath = outcomeBlobPrefix + "/" + shaHex[:2] + "/" + shaHex + ".bin"
 
-	releasePin := bloblifecycle.AcquirePublication(s.dataDir)
-	defer releasePin()
-
 	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, projectID)}
 	bound := bytebound.Materialization(s.maxRecordBytes)
 	if _, err := store.PutAt(ctx, relPath, bytes.NewReader(data), bound); err != nil {
 		return "", "", 0, err
 	}
 	return relPath, shaHex, int64(len(data)), nil
+}
+
+func isCanonicalOutcomeBlobRelPath(rel string) bool {
+	parts := strings.Split(rel, "/")
+	if len(parts) != 3 || parts[0] != outcomeBlobPrefix {
+		return false
+	}
+	if len(parts[1]) != 2 || !strings.HasSuffix(parts[2], ".bin") {
+		return false
+	}
+	digest := strings.TrimSuffix(parts[2], ".bin")
+	if len(digest) != 64 || digest[:2] != parts[1] {
+		return false
+	}
+	for i := 0; i < len(digest); i++ {
+		c := digest[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *OutcomeStore) hydrateRow(ctx context.Context, row db.InvocationOutcomes) (*LoadedOutcome, error) {
@@ -669,8 +748,8 @@ func (s *OutcomeStore) hydrateRow(ctx context.Context, row db.InvocationOutcomes
 			BlobSHA256:    row.BlobSha256,
 		}, nil
 	}
-	if row.BlobRelPath == "" || len(row.BlobSha256) != 64 {
-		return nil, fmt.Errorf("%w: no durable blob bound for receipt %q", ErrOutcomeUnavailable, row.ReceiptID)
+	if !isCanonicalOutcomeBlobRelPath(row.BlobRelPath) || len(row.BlobSha256) != 64 {
+		return nil, fmt.Errorf("%w: no canonical durable blob bound for receipt %q", ErrOutcomeUnavailable, row.ReceiptID)
 	}
 	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, row.ProjectID)}
 	f, err := store.Open(ctx, row.BlobRelPath)
@@ -698,17 +777,25 @@ func (s *OutcomeStore) hydrateRow(ctx context.Context, row db.InvocationOutcomes
 }
 
 func (s *OutcomeStore) unlinkIfUnreferenced(ctx context.Context, projectID, relPath string) {
-	if strings.TrimSpace(s.dataDir) == "" || relPath == "" {
+	if strings.TrimSpace(s.dataDir) == "" || !isCanonicalOutcomeBlobRelPath(relPath) {
 		return
 	}
+	lifecycle := bloblifecycle.ForDevice(s.dataDir)
+	lifecycle.Lock()
+	defer lifecycle.Unlock()
+
 	count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{
 		TargetProjectID: projectID, TargetRelPath: relPath,
 	})
 	if err != nil || count > 0 {
 		return
 	}
-	path := filepath.Join(project.HostDataDir(s.dataDir, projectID), filepath.FromSlash(relPath))
-	_ = os.Remove(path)
+	fsRoot, err := os.OpenRoot(project.HostDataDir(s.dataDir, projectID))
+	if err != nil {
+		return
+	}
+	defer func() { _ = fsRoot.Close() }()
+	_ = fsRoot.Remove(relPath)
 }
 
 func upsertOutcomeRow(ctx context.Context, q *db.Queries, rec OutcomeRecord, blobRel, blobSHA string, retained int64, nowStr string) error {
@@ -783,9 +870,9 @@ func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRo
 		RetainedBytes:      r.RetainedBytes,
 		Outcome: OutcomeRecord{
 			Tuple: OutcomeTuple{
-				ReceiptID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID,
-				AssistantMessageID: r.AssistantMessageID.String, ToolCallID: r.ToolCallID,
-				ToolName: r.ToolName, ViewName: r.ViewName, ArgsDigest: r.ArgsDigest,
+				ReceiptID: r.ID, SessionID: r.OutcomeSessionID, ProjectID: r.OutcomeProjectID,
+				AssistantMessageID: r.OutcomeAssistantMessageID, ToolCallID: r.OutcomeToolCallID,
+				ToolName: r.OutcomeToolName, ViewName: r.ViewName, ArgsDigest: r.OutcomeArgsDigest,
 			},
 			HeldHandle: r.HeldHandle, HeldState: r.HeldState, Outcome: api.ToolResultOutcome(r.OutcomeKind),
 			FactsJSON: r.FactsJson, AttributionJSON: r.AttributionJson, ContinuationJSON: r.ContinuationJson,
