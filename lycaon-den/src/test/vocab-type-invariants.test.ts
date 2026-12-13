@@ -1,0 +1,259 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  createVocabProgramAnalysis,
+  denSrcRoot,
+  discoverGeneratedUnionTypes,
+} from "./vocab-type-discovery.ts";
+import {
+  findVocabExhaustivenessViolations,
+  findVocabLiteralViolations,
+} from "./vocab-type-invariants.ts";
+import { VITEST_REPOSITORY_SCAN_TIMEOUT_MS } from "./vitest-timeouts.ts";
+
+const fixtureRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of fixtureRoots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function createFixture(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "den-vocab-type-"));
+  fixtureRoots.push(root);
+  const allFiles: Record<string, string> = {
+    "api/types.ts": `
+export type MessageKind = "draft" | "agent_note";
+export type WorkerStatus = "pending" | "running" | "complete";
+export type SingleValue = "only";
+export type Message = { kind?: MessageKind; status: WorkerStatus };
+`,
+    "api/message-kinds.generated.ts": `
+import type { MessageKind, WorkerStatus } from "./types.ts";
+export const MESSAGE_KIND_DRAFT = "draft" as const satisfies MessageKind;
+export const MESSAGE_KIND_NOTE = "agent_note" as const satisfies MessageKind;
+export const WORKER_STATUS_PENDING = "pending" as const satisfies WorkerStatus;
+export const WORKER_STATUS_RUNNING = "running" as const satisfies WorkerStatus;
+export const WORKER_STATUS_COMPLETE = "complete" as const satisfies WorkerStatus;
+export function isGeneratedDraft(kind: MessageKind): boolean {
+  return kind === "draft";
+}
+`,
+    ...files,
+  };
+  for (const [rel, body] of Object.entries(allFiles)) {
+    const abs = join(root, rel);
+    mkdirSync(join(abs, ".."), { recursive: true });
+    writeFileSync(abs, body);
+  }
+  return root;
+}
+
+describe(
+  "vocab-type structural invariants",
+  { timeout: VITEST_REPOSITORY_SCAN_TIMEOUT_MS },
+  () => {
+    it("discovers generated string union types and ignores single-literal aliases", () => {
+      const root = createFixture({
+        "consumer/clean.ts": `
+import type { MessageKind, WorkerStatus } from "../api/types.ts";
+import {
+  MESSAGE_KIND_DRAFT,
+  WORKER_STATUS_COMPLETE,
+  WORKER_STATUS_PENDING,
+  WORKER_STATUS_RUNNING,
+} from "../api/message-kinds.generated.ts";
+
+export function isDraft(kind: MessageKind | undefined): boolean {
+  return kind === MESSAGE_KIND_DRAFT;
+}
+
+export function label(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "Pending";
+    case WORKER_STATUS_RUNNING:
+      return "Running";
+    case WORKER_STATUS_COMPLETE:
+      return "Complete";
+  }
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      expect(analysis.registry.byName.has("MessageKind")).toBe(true);
+      expect(analysis.registry.byName.has("WorkerStatus")).toBe(true);
+      expect(analysis.registry.byName.has("SingleValue")).toBe(false);
+      expect(findVocabLiteralViolations(analysis)).toEqual([]);
+      expect(findVocabExhaustivenessViolations(analysis)).toEqual([]);
+    });
+
+    it("reports string literals compared with or switched on generated unions", () => {
+      const root = createFixture({
+        "consumer/literals.ts": `
+import type { Message, MessageKind } from "../api/types.ts";
+
+export function compareRight(kind: MessageKind): boolean {
+  return kind === "draft";
+}
+
+export function compareLeft(msg: Message): boolean {
+  return "agent_note" !== msg.kind;
+}
+
+export function switchLit(kind: MessageKind): number {
+  switch (kind) {
+    case "draft":
+      return 1;
+    case "agent_note":
+      return 2;
+  }
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      const violations = findVocabLiteralViolations(analysis);
+      expect(violations).toHaveLength(4);
+      expect(violations.map((v) => v.message)).toEqual([
+        'string literal "draft" compared with generated union MessageKind',
+        'string literal "agent_note" compared with generated union MessageKind',
+        'string literal "draft" in switch case on generated union MessageKind',
+        'string literal "agent_note" in switch case on generated union MessageKind',
+      ]);
+    });
+
+    it("reports non-exhaustive switches, silent defaults, and ?? / || vocab fallbacks", () => {
+      const root = createFixture({
+        "consumer/defaults.ts": `
+import type { WorkerStatus } from "../api/types.ts";
+import {
+  WORKER_STATUS_PENDING,
+  WORKER_STATUS_RUNNING,
+  WORKER_STATUS_COMPLETE,
+} from "../api/message-kinds.generated.ts";
+
+export function noDefault(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+  }
+  return "";
+}
+
+export function silentDefault(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      return "other";
+  }
+}
+
+export function defaultReturnsMember(status: WorkerStatus): WorkerStatus {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return WORKER_STATUS_PENDING;
+    case WORKER_STATUS_RUNNING:
+      return WORKER_STATUS_RUNNING;
+    case WORKER_STATUS_COMPLETE:
+      return WORKER_STATUS_COMPLETE;
+    default:
+      return WORKER_STATUS_PENDING;
+  }
+}
+
+export function defaultAssignsMember(status: WorkerStatus): WorkerStatus {
+  let out: WorkerStatus = WORKER_STATUS_COMPLETE;
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      out = WORKER_STATUS_PENDING;
+      break;
+    default:
+      out = WORKER_STATUS_RUNNING;
+      break;
+  }
+  return out;
+}
+
+export function nullishFallback(status: WorkerStatus | undefined): WorkerStatus {
+  return status ?? WORKER_STATUS_PENDING;
+}
+
+export function orFallback(status: WorkerStatus | undefined): WorkerStatus {
+  return status || WORKER_STATUS_RUNNING;
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      const violations = findVocabExhaustivenessViolations(analysis);
+      expect(violations).toHaveLength(6);
+      expect(violations.map((v) => v.message)).toEqual([
+        "switch on WorkerStatus omits 2 member(s) (complete, running) without a fail-closed default",
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not throw, return an error, or call assertNever",
+        'switch default on WorkerStatus silently defaults to vocab member "pending"',
+        'switch default on WorkerStatus silently defaults to vocab member "running"',
+        'fallback "??" on WorkerStatus silently defaults to vocab member "pending"',
+        'fallback "||" on WorkerStatus silently defaults to vocab member "running"',
+      ]);
+    });
+
+    it("allows fail-closed switch defaults with throw, Error return, or assertNever", () => {
+      const root = createFixture({
+        "consumer/fail-closed.ts": `
+import type { WorkerStatus } from "../api/types.ts";
+import { WORKER_STATUS_PENDING } from "../api/message-kinds.generated.ts";
+
+function assertNever(x: never): never {
+  throw new Error(String(x));
+}
+
+export function withThrow(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      throw new Error("unknown");
+  }
+}
+
+export function withErrorReturn(status: WorkerStatus): string | Error {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      return new Error("unknown");
+  }
+}
+
+export function withAssertNever(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      return assertNever(status as never);
+  }
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      expect(findVocabExhaustivenessViolations(analysis)).toEqual([]);
+    });
+
+    it("discovers real generated OpenAPI unions from Den api/types.ts", () => {
+      const srcRoot = denSrcRoot();
+      const analysis = createVocabProgramAnalysis(srcRoot);
+      const rediscovered = discoverGeneratedUnionTypes(
+        srcRoot,
+        analysis.program,
+        analysis.checker,
+      );
+      expect(rediscovered.byName.has("MessageKind")).toBe(true);
+      expect(rediscovered.byName.has("WorkerStatus")).toBe(true);
+      expect(rediscovered.byName.has("WorkflowRunStatus")).toBe(true);
+      expect(rediscovered.unions.length).toBeGreaterThanOrEqual(20);
+    });
+  },
+);
