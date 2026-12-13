@@ -1013,7 +1013,7 @@ func runRealPTYPreRemovalParity(
 	if len(ptyFileBytes) < 1500 || ptyStatus.State != "live" || !ptyStatus.Running {
 		t.Fatalf("unexpected live PTY output/status before structured read: bytes=%d status=%+v", len(ptyFileBytes), ptyStatus)
 	}
-	_, err = reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
+	_, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "help", "params": map[string]any{"view": "terminal.output"}}}, recallTC)
 	testutil.FailErr(t, "recall help terminal.output", err)
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": ptyRec.ID}, recallTC)
 	testutil.FailErr(t, "generic recall query pty", err)
