@@ -49,7 +49,7 @@ class OperationTempExecution(unittest.TestCase):
         self.assertFalse(temp.exists() or temp.is_symlink())
 
     def test_configured_temp_root_keeps_physical_unix_socket_paths_within_limit_and_cleans_run(self):
-        # Match a 26-byte configured TMPDIR (e.g. /home/chris/pw-bcht-lead/tmp); the compact
+        # Match a 26-byte configured TMPDIR (e.g. /var/scratch/pw-runner/tmp); the compact
         # lease path keeps physical AF_UNIX socket paths well under 104/108-byte sun_path limits.
         base = Path(tempfile.mkdtemp(dir="/tmp", prefix="pw-vol-")).resolve()
         self.addCleanup(lambda: shutil.rmtree(base, ignore_errors=True))
