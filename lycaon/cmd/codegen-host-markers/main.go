@@ -14,13 +14,22 @@ import (
 )
 
 func main() {
-	outTS := flag.String("out-ts", "", "output path for host-markers.generated.ts")
-	outOverlayDir := flag.String("out-overlay-dir", "", "optional output path for overlay-dir.generated.yaml")
-	check := flag.Bool("check", false, "exit 1 if the output is stale")
-	flag.Parse()
+	if err := run(os.Args[1:]); err != nil {
+		fatal(err)
+	}
+}
+
+func run(args []string) error {
+	fs := flag.NewFlagSet("codegen-host-markers", flag.ContinueOnError)
+	outTS := fs.String("out-ts", "", "output path for host-markers.generated.ts")
+	outOverlayDir := fs.String("out-overlay-dir", "", "optional output path for overlay-dir.generated.yaml")
+	check := fs.Bool("check", false, "exit 1 if the output is stale")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 
 	if *outTS == "" {
-		fatal(fmt.Errorf("--out-ts is required"))
+		return fmt.Errorf("--out-ts is required")
 	}
 	outputs := []struct {
 		path string
@@ -37,14 +46,15 @@ func main() {
 			// #nosec G304 -- output path is an explicit command input.
 			current, err := os.ReadFile(out.path)
 			if err != nil || string(current) != out.body {
-				fatal(fmt.Errorf("%s is stale — run ./task codegen:host-markers", out.path))
+				return fmt.Errorf("%s is stale — run ./task codegen:host-markers", out.path)
 			}
 			continue
 		}
 		if err := os.WriteFile(out.path, []byte(out.body), 0o600); err != nil { // #nosec G306 -- generated artifact
-			fatal(err)
+			return err
 		}
 	}
+	return nil
 }
 
 func renderOverlayDirYAML() string {
