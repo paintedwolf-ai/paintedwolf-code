@@ -145,8 +145,9 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 
 	// 5a. Committed complete evidence record matching retained bytes -> advertises full handle recovery.
 	smallRaw := `{"path":"a.go","content":"` + strings.Repeat("x", 1024) + `"}`
-	handleFull, patchedFull, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "a.go"}, smallRaw)
+	handleFull, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "a.go"}, smallRaw)
 	testutil.FailErr(t, "commit complete evidence record", err)
+	patchedFull := "[" + handleFull + "]\n" + smallRaw
 	gotHandleFull := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
 		toolResultStorageProjection{content: patchedFull}, patchedFull,
@@ -207,8 +208,9 @@ func TestOutputViewsA6ShortenedJSONTextCappedPagedAndSurfaces(t *testing.T) {
 
 	// 5e. Partial / truncated evidence record (>256 KiB cap) -> must NOT advertise full recovery.
 	largeRaw := `{"path":"big.go","content":"` + strings.Repeat("y", evidence.EvidenceCaptureBodyCapBytes+4096) + `"}`
-	handleBounded, patchedBounded, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "big.go"}, largeRaw)
+	handleBounded, _, err := sqlStore.Evidence.CommitEvidenceToolResult(t.Context(), sess.ID, dataDir, "read", map[string]any{"path": "big.go"}, largeRaw)
 	testutil.FailErr(t, "commit bounded evidence record", err)
+	patchedBounded := "[" + handleBounded + "]\n" + largeRaw
 	gotHandleBounded := loop.Tools.truncateToolResultForSessionWithMeta(
 		recallOnlyCtx, "read",
 		toolResultStorageProjection{content: patchedBounded}, patchedBounded,

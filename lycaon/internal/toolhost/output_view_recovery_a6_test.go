@@ -271,7 +271,7 @@ def test_read_repaired_output_view():
 	}
 	embedResp, err := runner.ExecuteCommand(t.Context(), command.PythonExecutionRequest{
 		ToolCtx: embedTC,
-		Mode:    "inline",
+		Mode:    "code",
 		Code:    pyFailCheck,
 		Env:     map[string]string{"output": "/workspace/@output", "KEEP": "yes"},
 		RootID:  "primary",
