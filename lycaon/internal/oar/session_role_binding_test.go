@@ -18,9 +18,9 @@ func TestSessionRoleBindingRequiredFromDeclaration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HostBindings: %v", err)
 	}
-	roleBindings := bindings.FactBindings(SessionRoleFactName)
+	roleBindings := bindings.facts[SessionRoleFactName]
 	if len(roleBindings) != 1 {
-		t.Fatalf("FactBindings(%s) = %d, want 1", SessionRoleFactName, len(roleBindings))
+		t.Fatalf("facts[%s] = %d, want 1", SessionRoleFactName, len(roleBindings))
 	}
 	if roleBindings[0].Source.Symbol != SessionRoleSourceSymbol {
 		t.Fatalf("Source.Symbol = %q, want %q", roleBindings[0].Source.Symbol, SessionRoleSourceSymbol)
@@ -90,7 +90,7 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("activationWithDeclaration: %v", err)
 		}
-		if got, ok := SessionRoleFactKey.Read(act); !ok || got != "" {
+		if got, ok := act[SessionRoleFactName].(string); !ok || got != "" {
 			t.Fatalf("session_role = %q (ok=%v), want empty zero default", got, ok)
 		}
 	})
@@ -105,7 +105,7 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 		if err != nil {
 			t.Fatalf("activationWithDeclaration: %v", err)
 		}
-		if got, ok := SessionRoleFactKey.Read(act); !ok || got != SessionRoleWorker {
+		if got, ok := act[SessionRoleFactName].(string); !ok || got != SessionRoleWorker {
 			t.Fatalf("session_role = %q (ok=%v), want %q", got, ok, SessionRoleWorker)
 		}
 	})

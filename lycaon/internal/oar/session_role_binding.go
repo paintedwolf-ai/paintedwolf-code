@@ -185,7 +185,7 @@ func publishTypedSessionRoleFact(gc *GuardContext, decl *EngineDeclaration, out 
 	if err != nil {
 		return fmt.Errorf("oar session role binding: %w", err)
 	}
-	if len(bindings.FactBindings(SessionRoleFactName)) == 0 {
+	if len(bindings.facts[SessionRoleFactName]) == 0 {
 		// Custom environment without paintedwolf.session_role declared.
 		delete(out, SessionRoleFactName)
 		return nil
