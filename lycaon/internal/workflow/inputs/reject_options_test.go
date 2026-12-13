@@ -56,13 +56,13 @@ type decisionAnswer struct {
 	option string
 }
 
-func decisionAnswers(options []string, responseType workflowdef.FeedbackResponseType, allowOther bool) []decisionAnswer {
+func decisionAnswers(options []string, responseType api.FeedbackResponseType, allowOther bool) []decisionAnswer {
 	var out []decisionAnswer
 	for i, o := range options {
 		out = append(out,
 			decisionAnswer{choices: []string{o}, option: o},
 			decisionAnswer{choices: []string{" " + strings.ToUpper(o) + " "}, option: o})
-		if responseType == workflowdef.FeedbackResponseMultiChoice {
+		if responseType == api.FeedbackResponseMultiChoice {
 			out = append(out, decisionAnswer{choices: []string{o, options[(i+1)%len(options)]}})
 		}
 	}
@@ -82,14 +82,14 @@ func TestDecisionRejectsOnlyDeclaredRejectOptions(t *testing.T) {
 			declarations = append(declarations, []string{o})
 		}
 		for _, rejects := range declarations {
-			for _, responseType := range []workflowdef.FeedbackResponseType{workflowdef.FeedbackResponseSingleChoice, workflowdef.FeedbackResponseMultiChoice} {
+			for _, responseType := range []api.FeedbackResponseType{api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice} {
 				for _, allowOther := range []bool{false, true} {
 					prompt := shipped
 					prompt.ResponseType = responseType
 					prompt.AllowOther = allowOther
 					prompt.RejectOptions = rejects
 					for _, answer := range decisionAnswers(prompt.Options, responseType, allowOther) {
-						if responseType == workflowdef.FeedbackResponseSingleChoice && len(answer.choices) != 1 {
+						if responseType == api.FeedbackResponseSingleChoice && len(answer.choices) != 1 {
 							continue
 						}
 						name := fmt.Sprintf("prompt%d/%v/%s/other=%v/%q", promptIndex, rejects, responseType, allowOther, answer.choices)
