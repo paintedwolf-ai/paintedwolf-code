@@ -71,7 +71,7 @@ type EngineDeclaration struct {
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
 
-	resolved *resolvedHostBindings
+	bindingCache *hostBindingsInit
 }
 
 // AnchorProfileMap is the published anchor profile map
@@ -122,6 +122,7 @@ func ParseEngineDeclarationShape(raw []byte) (*EngineDeclaration, error) {
 	if _, err := d.Environment(); err != nil {
 		return nil, err
 	}
+	d.attachBindingCache()
 	return &d, nil
 }
 
@@ -238,6 +239,9 @@ var installedDeclaration atomic.Pointer[EngineDeclaration]
 
 // InstallEngineDeclaration publishes the process declaration.
 func InstallEngineDeclaration(d *EngineDeclaration) {
+	if d != nil {
+		d.attachBindingCache()
+	}
 	installedDeclaration.Store(d)
 }
 

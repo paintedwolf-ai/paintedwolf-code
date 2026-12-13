@@ -5,21 +5,32 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
-// resolvedHostBindings caches the validated BindingSet and precomputed reserved review-fact
-// names once per effective EngineDeclaration. Stored as an immutable pointer (never a
-// value-embedded mutex/Once) so cloning an EngineDeclaration cannot copy locks.
+// resolvedHostBindings is the immutable validated snapshot of one EngineDeclaration's
+// host bindings and precomputed reserved review-fact set.
 type resolvedHostBindings struct {
 	set            *BindingSet
 	reservedReview map[string]bool
 	err            error
 }
 
-var hostBindingsByDecl sync.Map // map[*EngineDeclaration]*resolvedHostBindings
+// hostBindingsInit is a declaration-owned single-flight initializer stored by pointer on
+// EngineDeclaration so cloning the struct never copies a sync.Once and never inherits
+// another declaration's snapshot (checked via owner pointer identity).
+type hostBindingsInit struct {
+	decl *EngineDeclaration
+	once sync.Once
+	res  *resolvedHostBindings
+}
+
+// hostBindingAssembleCounter is an optional race-free test counter incremented whenever
+// host bindings are assembled for a declaration.
+var hostBindingAssembleCounter atomic.Pointer[atomic.Int64]
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
 const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
@@ -274,6 +285,9 @@ func computeReservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 }
 
 func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
+	if counter := hostBindingAssembleCounter.Load(); counter != nil {
+		counter.Add(1)
+	}
 	bindings, err := HostBindings(d)
 	return &resolvedHostBindings{
 		set:            bindings,
@@ -282,32 +296,48 @@ func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
 	}
 }
 
+func (d *EngineDeclaration) attachBindingCache() {
+	if d == nil {
+		return
+	}
+	if d.bindingCache == nil || d.bindingCache.decl != d {
+		d.bindingCache = &hostBindingsInit{decl: d}
+	}
+}
+
+// ResolveHostBindings binds and validates host bindings once on d (re-initializing a fresh
+// declaration-owned snapshot if d was shallow-copied or constructed directly).
+func (d *EngineDeclaration) ResolveHostBindings() (*BindingSet, error) {
+	if d == nil {
+		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
+	}
+	d.attachBindingCache()
+	res := d.resolvedHostBindings()
+	return res.set, res.err
+}
+
 func (d *EngineDeclaration) resolvedHostBindings() *resolvedHostBindings {
 	if d == nil {
 		return &resolvedHostBindings{err: fmt.Errorf("oar host bindings: nil engine declaration")}
 	}
-	if d.resolved != nil {
-		return d.resolved
+	if c := d.bindingCache; c != nil && c.decl == d {
+		c.once.Do(func() {
+			c.res = resolveHostBindingsOnce(d)
+		})
+		return c.res
 	}
-	if cached, ok := hostBindingsByDecl.Load(d); ok {
-		return cached.(*resolvedHostBindings)
-	}
-	fresh := resolveHostBindingsOnce(d)
-	actual, _ := hostBindingsByDecl.LoadOrStore(d, fresh)
-	return actual.(*resolvedHostBindings)
+	// Shallow-copied or raw struct-literal declaration without ResolveHostBindings:
+	// compute without inheriting another declaration's snapshot or retaining in a global map.
+	return resolveHostBindingsOnce(d)
 }
 
 func (d *EngineDeclaration) requireHostBindings() error {
-	res := resolveHostBindingsOnce(d)
-	if res.err != nil {
-		return res.err
-	}
-	d.resolved = res
-	return nil
+	_, err := d.ResolveHostBindings()
+	return err
 }
 
-// HostBindingSet returns the validated BindingSet for d, resolving and caching it once
-// per effective EngineDeclaration across bundled, default, and custom paths.
+// HostBindingSet returns the validated BindingSet for d, resolving once per initialized
+// EngineDeclaration without retaining dropped declarations in any process-global map.
 func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
 	res := d.resolvedHostBindings()
 	return res.set, res.err

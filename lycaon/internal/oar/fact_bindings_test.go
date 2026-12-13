@@ -3,8 +3,10 @@ package oar
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"gopkg.in/yaml.v3"
@@ -625,7 +627,6 @@ cause: "{{ paintedwolf.review_reason }}"
 				reloaded.HostFacts[i].ReviewDetail = ""
 			}
 		}
-		reloaded.resolved = nil
 
 		prev := InstalledEngineDeclaration()
 		InstallEngineDeclaration(&reloaded)
@@ -651,59 +652,91 @@ cause: "{{ paintedwolf.review_reason }}"
 }
 
 func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
-	t.Parallel()
 	installed := InstalledEngineDeclaration()
 	if installed == nil {
 		t.Fatal("InstalledEngineDeclaration returned nil")
-	}
-	if installed.resolved == nil {
-		t.Fatal("InstalledEngineDeclaration must eagerly populate resolved host bindings")
 	}
 	baseSet, err := installed.HostBindingSet()
 	if err != nil {
 		t.Fatalf("HostBindingSet(installed): %v", err)
 	}
 
-	// Clone declaration without pre-populated resolved cache and exercise concurrent readers.
-	cloned := *installed
-	cloned.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
-	for i := range cloned.HostFacts {
-		if cloned.HostFacts[i].Name == "paintedwolf.review_reason" {
-			cloned.HostFacts[i].ReviewDetail = ""
-		}
+	// Parse a fresh cold declaration via the real load path (ParseEngineDeclarationShape)
+	// and verify 8 concurrent cold readers assemble host bindings EXACTLY ONCE.
+	raw, err := config.Read(config.OARProfile)
+	if err != nil {
+		t.Fatalf("config.Read(OARProfile): %v", err)
 	}
-	cloned.resolved = nil
+	coldDecl, err := ParseEngineDeclarationShape(raw)
+	if err != nil {
+		t.Fatalf("ParseEngineDeclarationShape: %v", err)
+	}
+	var assemblies atomic.Int64
+	hostBindingAssembleCounter.Store(&assemblies)
+	t.Cleanup(func() { hostBindingAssembleCounter.Store(nil) })
 
 	const readers = 8
 	sets := make([]*BindingSet, readers)
 	var wg sync.WaitGroup
+	start := make(chan struct{})
 	for i := range readers {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			s, err := cloned.HostBindingSet()
+			<-start
+			s, err := coldDecl.HostBindingSet()
 			if err != nil {
-				t.Errorf("concurrent HostBindingSet(cloned): %v", err)
+				t.Errorf("concurrent HostBindingSet(cold): %v", err)
 				return
 			}
 			sets[idx] = s
-			_ = reservedReviewFactNames(&cloned)
+			_ = reservedReviewFactNames(coldDecl)
 		}(i)
 	}
+	close(start)
 	wg.Wait()
 
+	if got := assemblies.Load(); got != 1 {
+		t.Fatalf("concurrent cold HostBindingSet assembled %d times, want exactly 1", got)
+	}
 	if sets[0] == nil || sets[0] == baseSet {
-		t.Fatal("cloned declaration must resolve its own distinct cached BindingSet")
+		t.Fatal("parsed cold declaration must resolve its own distinct BindingSet")
 	}
 	for i := 1; i < readers; i++ {
 		if sets[i] != sets[0] {
 			t.Fatalf("concurrent reader %d got distinct BindingSet pointer", i)
 		}
 	}
-	if reservedReviewFactNames(&cloned)["paintedwolf.review_reason"] {
-		t.Fatal("cloned declaration without review_reason review_detail must not reserve paintedwolf.review_reason")
+
+	// Shallow-copying installed and mutating HostFacts WITHOUT resetting any private field
+	// must never inherit installed's stale snapshot or mutate installed.
+	shallow := *installed
+	shallow.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
+	for i := range shallow.HostFacts {
+		if shallow.HostFacts[i].Name == "paintedwolf.review_reason" {
+			shallow.HostFacts[i].ReviewDetail = ""
+		}
+	}
+	if reservedReviewFactNames(&shallow)["paintedwolf.review_reason"] {
+		t.Fatal("shallow-copied declaration without review_reason review_detail inherited stale reserved set")
 	}
 	if !reservedReviewFactNames(installed)["paintedwolf.review_reason"] {
 		t.Fatal("installed declaration must retain paintedwolf.review_reason in its precomputed reserved set")
+	}
+	shallowSet, err := shallow.ResolveHostBindings()
+	if err != nil {
+		t.Fatalf("shallow.ResolveHostBindings(): %v", err)
+	}
+	if shallowSet == baseSet {
+		t.Fatal("shallow.ResolveHostBindings() must not alias installed BindingSet")
+	}
+
+	// Invalid declaration errors propagate through HostBindingSet and ResolveHostBindings.
+	invalid := &EngineDeclaration{Host: "invalid host!"}
+	if _, err := invalid.ResolveHostBindings(); err == nil {
+		t.Fatal("invalid declaration must fail ResolveHostBindings")
+	}
+	if _, err := invalid.HostBindingSet(); err == nil {
+		t.Fatal("invalid declaration must fail HostBindingSet")
 	}
 }
