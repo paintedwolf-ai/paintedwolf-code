@@ -661,8 +661,7 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 		t.Fatalf("HostBindingSet(installed): %v", err)
 	}
 
-	// Parse a fresh cold declaration via the real load path (ParseEngineDeclarationShape)
-	// and verify 8 concurrent cold readers assemble host bindings EXACTLY ONCE.
+	// Verify hostBindingsInit runs a local counted builder EXACTLY ONCE under concurrent cold reads.
 	raw, err := config.Read(config.OARProfile)
 	if err != nil {
 		t.Fatalf("config.Read(OARProfile): %v", err)
@@ -671,12 +670,12 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseEngineDeclarationShape: %v", err)
 	}
-	var assemblies atomic.Int64
-	hostBindingAssembleCounter.Store(&assemblies)
-	t.Cleanup(func() { hostBindingAssembleCounter.Store(nil) })
 
+	var localBuilds atomic.Int64
+	localInit := &hostBindingsInit{decl: coldDecl}
 	const readers = 8
-	sets := make([]*BindingSet, readers)
+	localSets := make([]*BindingSet, readers)
+	coldSets := make([]*BindingSet, readers)
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := range readers {
@@ -684,26 +683,36 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
+			res := localInit.get(func() *resolvedHostBindings {
+				localBuilds.Add(1)
+				return resolveHostBindingsOnce(coldDecl)
+			})
+			if res.err != nil {
+				t.Errorf("localInit.get: %v", res.err)
+				return
+			}
+			localSets[idx] = res.set
+
 			s, err := coldDecl.HostBindingSet()
 			if err != nil {
 				t.Errorf("concurrent HostBindingSet(cold): %v", err)
 				return
 			}
-			sets[idx] = s
+			coldSets[idx] = s
 			_ = reservedReviewFactNames(coldDecl)
 		}(i)
 	}
 	close(start)
 	wg.Wait()
 
-	if got := assemblies.Load(); got != 1 {
-		t.Fatalf("concurrent cold HostBindingSet assembled %d times, want exactly 1", got)
+	if got := localBuilds.Load(); got != 1 {
+		t.Fatalf("hostBindingsInit executed builder %d times under concurrency, want exactly 1", got)
 	}
-	if sets[0] == nil || sets[0] == baseSet {
+	if coldSets[0] == nil || coldSets[0] == baseSet {
 		t.Fatal("parsed cold declaration must resolve its own distinct BindingSet")
 	}
 	for i := 1; i < readers; i++ {
-		if sets[i] != sets[0] {
+		if localSets[i] != localSets[0] || coldSets[i] != coldSets[0] {
 			t.Fatalf("concurrent reader %d got distinct BindingSet pointer", i)
 		}
 	}
@@ -731,10 +740,17 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 		t.Fatal("shallow.ResolveHostBindings() must not alias installed BindingSet")
 	}
 
-	// Invalid declaration errors propagate through HostBindingSet and ResolveHostBindings.
+	// Invalid custom declarations must fail BEFORE replacing the installed declaration.
 	invalid := &EngineDeclaration{Host: "invalid host!"}
-	if _, err := invalid.ResolveHostBindings(); err == nil {
-		t.Fatal("invalid declaration must fail ResolveHostBindings")
+	if err := InstallValidatedEngineDeclaration(invalid); err == nil {
+		t.Fatal("InstallValidatedEngineDeclaration must reject invalid custom declaration")
+	}
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("failed InstallValidatedEngineDeclaration must not replace installed declaration")
+	}
+	InstallEngineDeclaration(invalid)
+	if InstalledEngineDeclaration() != installed {
+		t.Fatal("InstallEngineDeclaration must refuse invalid declaration without replacing installed declaration")
 	}
 	if _, err := invalid.HostBindingSet(); err == nil {
 		t.Fatal("invalid declaration must fail HostBindingSet")

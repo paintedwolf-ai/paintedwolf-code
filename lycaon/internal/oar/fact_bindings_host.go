@@ -5,7 +5,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -21,16 +20,20 @@ type resolvedHostBindings struct {
 
 // hostBindingsInit is a declaration-owned single-flight initializer stored by pointer on
 // EngineDeclaration so cloning the struct never copies a sync.Once and never inherits
-// another declaration's snapshot (checked via owner pointer identity).
+// another declaration's snapshot (checked via decl pointer identity).
+// It must be attached at the single-goroutine construction/load boundary before sharing d.
 type hostBindingsInit struct {
 	decl *EngineDeclaration
 	once sync.Once
 	res  *resolvedHostBindings
 }
 
-// hostBindingAssembleCounter is an optional race-free test counter incremented whenever
-// host bindings are assembled for a declaration.
-var hostBindingAssembleCounter atomic.Pointer[atomic.Int64]
+func (h *hostBindingsInit) get(build func() *resolvedHostBindings) *resolvedHostBindings {
+	h.once.Do(func() {
+		h.res = build()
+	})
+	return h.res
+}
 
 // ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
 const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
@@ -285,9 +288,6 @@ func computeReservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 }
 
 func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
-	if counter := hostBindingAssembleCounter.Load(); counter != nil {
-		counter.Add(1)
-	}
 	bindings, err := HostBindings(d)
 	return &resolvedHostBindings{
 		set:            bindings,
@@ -296,6 +296,9 @@ func resolveHostBindingsOnce(d *EngineDeclaration) *resolvedHostBindings {
 	}
 }
 
+// attachBindingCache initializes the declaration-scoped single-flight cache.
+// Callers must invoke it only at single-goroutine construction/load boundaries before
+// sharing d across goroutines.
 func (d *EngineDeclaration) attachBindingCache() {
 	if d == nil {
 		return
@@ -305,8 +308,8 @@ func (d *EngineDeclaration) attachBindingCache() {
 	}
 }
 
-// ResolveHostBindings binds and validates host bindings once on d (re-initializing a fresh
-// declaration-owned snapshot if d was shallow-copied or constructed directly).
+// ResolveHostBindings binds and validates host bindings once on d. Call before
+// sharing a shallow-copied or directly constructed EngineDeclaration across goroutines.
 func (d *EngineDeclaration) ResolveHostBindings() (*BindingSet, error) {
 	if d == nil {
 		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
@@ -321,13 +324,12 @@ func (d *EngineDeclaration) resolvedHostBindings() *resolvedHostBindings {
 		return &resolvedHostBindings{err: fmt.Errorf("oar host bindings: nil engine declaration")}
 	}
 	if c := d.bindingCache; c != nil && c.decl == d {
-		c.once.Do(func() {
-			c.res = resolveHostBindingsOnce(d)
+		return c.get(func() *resolvedHostBindings {
+			return resolveHostBindingsOnce(d)
 		})
-		return c.res
 	}
 	// Shallow-copied or raw struct-literal declaration without ResolveHostBindings:
-	// compute without inheriting another declaration's snapshot or retaining in a global map.
+	// compute without mutating d, inheriting another declaration's snapshot, or retaining globally.
 	return resolveHostBindingsOnce(d)
 }
 
