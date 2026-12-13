@@ -22,7 +22,7 @@ hosts: [coordinator, worker]
 {% if profile_has_command %}
 - **Path in hand is JSON or YAML and you need fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for a verbatim anchor.
 {% endif %}
-{% if profile_has_scan_drilldown %}
+{% if profile_has_scan_drilldown and profile_has_recall %}
 - **Board shows `Scan: complete`** and the question is those findings → **`recall`** (`scan.summary`, then `scan.findings`). Do not start a threat-model from `scan.list`.
 {% endif %}
 

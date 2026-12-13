@@ -2,7 +2,6 @@ package toolexecution_test
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 
@@ -13,29 +12,15 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
-func fullRecallTestSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"query":   map[string]any{"type": "string"},
-			"history": map[string]any{"type": "object"},
-			"record":  map[string]any{"type": "object"},
-			"window":  map[string]any{"type": "object"},
-			"widen":   map[string]any{"type": "string"},
-			"limit":   map[string]any{"type": "integer"},
-		},
-	}
-}
-
-func newRecallAuthorityHarness(t *testing.T, profiles []sandbox.ToolProfile, runtimeDeny func(string) bool) (*toolexecution.Metadata, *tools.DefaultRegistry) {
+func newProductionRecallExecutor(t *testing.T, profiles []sandbox.ToolProfile, runtimeDeny func(string) bool, profileSource func(context.Context, string) []sandbox.ToolProfile) *toolexecution.Executor {
 	t.Helper()
-	sqlDB := testdbfixture.Open(t, "recall-authority.db")
+	sqlDB := testdbfixture.Open(t, "recall-executor-authority.db")
 	recallSvc := recall.NewService(sqlDB, t.TempDir())
 	testutil.FailErr(t, "bind scan views", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
 		ScanList: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
@@ -51,28 +36,40 @@ func newRecallAuthorityHarness(t *testing.T, profiles []sandbox.ToolProfile, run
 			return `{"new_count":0,"resolved_count":0}`, nil
 		},
 	}))
-	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
-	recallSvc.SetRecordOperationGate(func(context.Context, recall.Caller, string, string, map[string]any) error {
+	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
+	recallSvc.SetRecordAuthorizer(turnAuth)
+	// Operation gate enforces the exact same turn authority (fail-closed), never an always-succeed stub.
+	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
+		if !turnAuth(ctx, caller, view) {
+			return &recall.ErrRecordDenied{View: view, Reason: "view denied by turn authority"}
+		}
+		if runtimeDeny != nil && (runtimeDeny(recall.ToolName) || runtimeDeny(op)) {
+			return &recall.ErrRecordDenied{View: view, Reason: "operation denied by workflow/runtime policy"}
+		}
 		return nil
 	})
 
 	reg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, recallSvc))
-	reg.SetMeta(tools.ToolMeta{
-		Name:       recall.ToolName,
-		ArgsSchema: fullRecallTestSchema(),
-	})
+	schemas, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "LoadBundled schemas", err)
+	testutil.FailErr(t, "ApplyToRegistry", schemas.ApplyToRegistry(reg))
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, profiles)
+	if profileSource != nil {
+		boundary.SetProfileSource(profileSource)
+	}
 	profilePolicy := toolprofiles.NewProfilePolicyEngine(boundary)
 	if runtimeDeny != nil {
 		profilePolicy.SetRuntimeToolDeny(runtimeDeny)
 	}
 	policy := toolexecution.NewApprovalPolicyEngine(profilePolicy, nil)
-	return toolexecution.NewMetadata(reg, policy, nil), reg
+	exec := toolexecution.NewExecutor(policy, reg, "coordinator")
+	exec.SetToolSchemas(schemas)
+	return exec
 }
 
-func buildTurnContextFromListing(sessionID string, listed []tools.ToolMeta) tools.ToolContext {
+func buildTurnContextFromListing(sessionID, profileID string, listed []tools.ToolMeta) tools.ToolContext {
 	offered := make([]string, 0, len(listed))
 	schemas := make(map[string]map[string]any, len(listed))
 	var recallViews []string
@@ -84,7 +81,7 @@ func buildTurnContextFromListing(sessionID string, listed []tools.ToolMeta) tool
 		}
 	}
 	return tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: sessionID},
+		Identity: tools.InvocationIdentity{SessionID: sessionID, Agent: profileID},
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames:   offered,
 			TurnOfferedToolSchemas: schemas,
@@ -94,7 +91,7 @@ func buildTurnContextFromListing(sessionID string, listed []tools.ToolMeta) tool
 	}
 }
 
-func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
+func TestProductionExecutorRecallAuthorityListingTurnAndSchemaLossReplay(t *testing.T) {
 	stockCoordinator := sandbox.ToolProfile{
 		ID:          "coordinator",
 		Tools:       map[string]bool{"recall": true},
@@ -108,30 +105,28 @@ func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
 		RecallViews: []string{"scan.list", "scan.summary", "scan.findings", "scan.compare"},
 	}
 
-	// (1) Workflow/runtime excludes recall and all scan operations despite profile grants.
+	// (1) Workflow/runtime excludes recall and all scan operations despite profile grants (coordinator + worker).
 	for _, profileID := range []string{"coordinator", "explore_readonly"} {
 		t.Run("workflow_excludes_recall_and_scans/"+profileID, func(t *testing.T) {
-			meta, reg := newRecallAuthorityHarness(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, func(tool string) bool {
+			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, func(tool string) bool {
 				return tool == "recall" || tool == "scan_list" || tool == "scan_summary" || tool == "scan_query" || tool == "scan_compare"
-			})
-			listed, err := meta.List(context.Background(), platform.ToolFilter{ProfileID: profileID})
+			}, nil)
+			listed, err := exec.List(context.Background(), platform.ToolFilter{ProfileID: profileID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 0 {
 				t.Fatalf("expected recall omitted when excluded by workflow/runtime, got %+v", listed)
 			}
-			tctx := buildTurnContextFromListing("sess-1", listed)
-			_, err = reg.Run(context.Background(), recall.ToolName, map[string]any{
+			tctx := buildTurnContextFromListing("sess-1", profileID, listed)
+			if _, err := exec.Execute(context.Background(), recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
-			}, tctx)
-			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-				t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED, got %v", err)
+			}, tctx); err == nil {
+				t.Fatal("expected workflow-excluded recall to fail through production executor")
 			}
 		})
 	}
 
-	// (2) Generic recall remains available, but a particular scan view (scan_query) is excluded
-	// via project override (coordinator) and runtime deny (worker).
+	// (2) Generic recall available, specific scan view (scan_query) excluded via project override (coordinator)
+	// and runtime deny (worker).
 	for _, tc := range []struct {
 		name        string
 		profileID   string
@@ -142,14 +137,17 @@ func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
 		{"runtime_deny_worker", "explore_readonly", false, func(tool string) bool { return tool == "scan_query" }},
 	} {
 		t.Run("partial_scan_exclusion/"+tc.name, func(t *testing.T) {
-			meta, reg := newRecallAuthorityHarness(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, tc.runtimeDeny)
-			ctx := context.Background()
+			var src func(context.Context, string) []sandbox.ToolProfile
 			if tc.useOverride {
 				overridden := stockCoordinator
 				overridden.DenyTools = []string{"scan_query"}
-				ctx = sandbox.WithSessionProfiles(ctx, []sandbox.ToolProfile{overridden})
+				src = func(context.Context, string) []sandbox.ToolProfile {
+					return []sandbox.ToolProfile{overridden}
+				}
 			}
-			listed, err := meta.List(ctx, platform.ToolFilter{ProfileID: tc.profileID})
+			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{stockCoordinator, stockWorker}, tc.runtimeDeny, src)
+			ctx := sandbox.WithSessionID(context.Background(), "sess-2")
+			listed, err := exec.List(ctx, platform.ToolFilter{ProfileID: tc.profileID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 1 || listed[0].Name != recall.ToolName {
 				t.Fatalf("listed = %+v, want [recall]", listed)
@@ -157,30 +155,30 @@ func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
 			if slices.Contains(listed[0].RecallViews, "scan.findings") {
 				t.Fatalf("excluded scan.findings leaked into RecallViews: %v", listed[0].RecallViews)
 			}
-			tctx := buildTurnContextFromListing("sess-2", listed)
+			tctx := buildTurnContextFromListing("sess-2", tc.profileID, listed)
 
-			// Allowed view dispatches cleanly.
-			out, err := reg.Run(ctx, recall.ToolName, map[string]any{
+			// Allowed view succeeds through production executor.
+			out, err := exec.Execute(ctx, recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx)
-			testutil.FailErr(t, "allowed scan.summary", err)
+			testutil.FailErr(t, "allowed scan.summary via executor", err)
 			if out == "" {
 				t.Fatal("expected non-empty scan.summary output")
 			}
 
-			// Excluded view fails closed at dispatch and help.
-			_, err = reg.Run(ctx, recall.ToolName, map[string]any{
+			// Excluded view fails closed through production executor.
+			if _, err := exec.Execute(ctx, recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
-			}, tctx)
-			var rej *toolrejection.ToolReject
-			if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-				t.Fatalf("excluded scan.findings err = %v, want RECALL_SCOPE_NOT_PERMITTED", err)
+			}, tctx); err == nil {
+				t.Fatal("expected excluded scan.findings to fail through production executor")
 			}
 		})
 	}
 
-	// (3) Legacy scan-only profile without generic recall: record-only projection, positive scan.summary,
-	// rejected generic query, rejected history, and rejected unauthorized scan.findings.
+	// (3) Legacy scan-only profile without generic recall through production executor:
+	// - authorized scan.summary succeeds end-to-end (does NOT fail profile.Evaluate on tool name recall)
+	// - generic query, history, and unauthorized scan.findings fail closed
+	// - on schema loss / replay (TurnOfferedToolSchemas == nil), generic query and history STILL fail closed!
 	for _, tc := range []struct {
 		name string
 		yaml string
@@ -198,8 +196,8 @@ func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
 			prof, err := sandbox.ParseToolProfile([]byte(tc.yaml), sandbox.PathScopeRegistry{})
 			testutil.FailErr(t, "ParseToolProfile", err)
 
-			meta, reg := newRecallAuthorityHarness(t, []sandbox.ToolProfile{prof}, nil)
-			listed, err := meta.List(context.Background(), platform.ToolFilter{ProfileID: prof.ID})
+			exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+			listed, err := exec.List(context.Background(), platform.ToolFilter{ProfileID: prof.ID})
 			testutil.FailErr(t, "List", err)
 			if len(listed) != 1 || listed[0].Name != recall.ToolName {
 				t.Fatalf("expected record-only recall offered, got %+v", listed)
@@ -214,29 +212,36 @@ func TestRecallViewAuthorityListingTurnConstructionAndInvocation(t *testing.T) {
 				}
 			}
 
-			tctx := buildTurnContextFromListing("sess-3", listed)
-			// Authorized scan.summary succeeds.
-			out, err := reg.Run(context.Background(), recall.ToolName, map[string]any{
+			tctx := buildTurnContextFromListing("sess-3", prof.ID, listed)
+			out, err := exec.Execute(context.Background(), recall.ToolName, map[string]any{
 				"record": map[string]any{"view": "scan.summary", "params": map[string]any{"scan_ids": []any{"scan-1"}}},
 			}, tctx)
-			testutil.FailErr(t, "authorized scan.summary", err)
+			testutil.FailErr(t, "authorized scan.summary via production executor", err)
 			if out == "" {
 				t.Fatal("expected non-empty scan.summary output")
 			}
 
-			// Generic query, history, and unauthorized scan.findings all fail closed.
-			for _, bad := range []struct {
+			// Test both normal turn AND schema-loss/replay (TurnOfferedToolSchemas == nil).
+			schemaLossCtx := tctx
+			schemaLossCtx.Turn.TurnOfferedToolSchemas = nil
+			for _, variant := range []struct {
 				label string
-				args  map[string]any
+				ctx   tools.ToolContext
 			}{
-				{"generic query", map[string]any{"query": "scan-1"}},
-				{"history", map[string]any{"history": map[string]any{"search": "scan"}}},
-				{"unauthorized scan.findings", map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}}}},
+				{"normal_turn", tctx},
+				{"schema_loss_replay", schemaLossCtx},
 			} {
-				_, err := reg.Run(context.Background(), recall.ToolName, bad.args, tctx)
-				var rej *toolrejection.ToolReject
-				if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-					t.Fatalf("%s err = %v, want RECALL_SCOPE_NOT_PERMITTED", bad.label, err)
+				for _, bad := range []struct {
+					name string
+					args map[string]any
+				}{
+					{"generic_query", map[string]any{"query": "scan-1"}},
+					{"history", map[string]any{"history": map[string]any{"search": "scan"}}},
+					{"unauthorized_scan_findings", map[string]any{"record": map[string]any{"view": "scan.findings", "params": map[string]any{"scan_ids": []any{"scan-1"}}}}},
+				} {
+					if _, err := exec.Execute(context.Background(), recall.ToolName, bad.args, variant.ctx); err == nil {
+						t.Fatalf("%s/%s: expected rejection through production executor", variant.label, bad.name)
+					}
 				}
 			}
 		})

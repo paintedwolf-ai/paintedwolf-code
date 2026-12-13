@@ -59,6 +59,7 @@ var strictConfigRows = []strictCheck{
 				WriteScopes     []string                          `yaml:"write_scopes"`
 				WaitConditions  []string                          `yaml:"wait_conditions"`
 				WatchConditions []string                          `yaml:"watch_conditions"`
+				RecallViews     []string                          `yaml:"recall_views"`
 				CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
 			}
 			return config.DecodeYAML(raw, &v)

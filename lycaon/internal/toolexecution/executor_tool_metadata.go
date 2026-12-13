@@ -158,7 +158,7 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 			continue
 		}
 		if _, retired := toolcontract.Retired(op); !retired {
-			if opDecision == nil || !opDecision.Allowed {
+			if opDecision == nil || !opDecision.Allowed || opDecision.Deferred {
 				opDenies[op] = true
 				delete(opGrants, op)
 			}

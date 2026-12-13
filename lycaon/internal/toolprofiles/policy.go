@@ -2,8 +2,10 @@ package toolprofiles
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -95,6 +97,9 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 	if eval.NativeOperation != nil {
 		return p.evaluateNativeOperation(ctx, profileID, eval)
 	}
+	if eval.ToolName == recall.ToolName {
+		return p.evaluateRecallInvocation(ctx, profileID, eval)
+	}
 	if err := p.boundary.AssertToolAllowed(ctx, profileID, eval.ToolName, eval.ToolAccess); err != nil {
 		reject := policyBlockObservation(eval)
 		return &platform.PolicyDecision{ //nolint:nilerr // the profile refusal is the decision
@@ -108,6 +113,88 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 		Allowed:  true,
 		Deferred: p.boundary.ToolDeferred(profileID, eval.ToolName, eval.ToolAccess),
 	}, nil
+}
+
+func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, profileID string, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
+	reg := recall.NewStockRecordRegistry()
+	pol := p.RecallViewPolicy(ctx, profileID, reg.RegisteredViewOperations())
+	recallAllowed := p.boundary.AssertToolAllowed(ctx, profileID, recall.ToolName, eval.ToolAccess) == nil
+	surface := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+		RecallAllowed:          recallAllowed && pol.RecallAllowed,
+		RecallExplicitlyDenied: pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed),
+		ViewGrants:             pol.ViewGrants,
+		OperationGrants:        pol.OperationGrants,
+		OperationDenies:        pol.OperationDenies,
+	})
+	if !surface.OfferRecall {
+		reject := policyBlockObservation(eval)
+		return &platform.PolicyDecision{
+			Blocked:     true,
+			RejectCode:  reject.Code,
+			RejectData:  reject.Data,
+			BlockReason: reject.Code,
+		}, nil
+	}
+	if surface.RecordOnly {
+		view, ok := recordViewFromPolicyArgs(eval.ToolArgs)
+		if !ok || (view != recall.RecordViewHelp && !surface.AuthorizedViews[view]) {
+			reject := policyBlockObservation(eval)
+			return &platform.PolicyDecision{
+				Blocked:     true,
+				RejectCode:  reject.Code,
+				RejectData:  reject.Data,
+				BlockReason: reject.Code,
+			}, nil
+		}
+		return &platform.PolicyDecision{Allowed: true}, nil
+	}
+	if eval.ToolArgs != nil {
+		if _, hasRecord := eval.ToolArgs["record"]; hasRecord {
+			if view, ok := recordViewFromPolicyArgs(eval.ToolArgs); ok && view != recall.RecordViewHelp && !surface.AuthorizedViews[view] {
+				reject := policyBlockObservation(eval)
+				return &platform.PolicyDecision{
+					Blocked:     true,
+					RejectCode:  reject.Code,
+					RejectData:  reject.Data,
+					BlockReason: reject.Code,
+				}, nil
+			}
+		}
+	}
+	return &platform.PolicyDecision{
+		Allowed:  true,
+		Deferred: p.boundary.ToolDeferred(profileID, eval.ToolName, eval.ToolAccess),
+	}, nil
+}
+
+func recordViewFromPolicyArgs(args map[string]any) (string, bool) {
+	if args == nil {
+		return "", false
+	}
+	rawRecord, exists := args["record"]
+	if !exists {
+		return "", false
+	}
+	for key := range args {
+		if key != "record" {
+			return "", false
+		}
+	}
+	var rec map[string]any
+	switch rv := rawRecord.(type) {
+	case map[string]any:
+		rec = rv
+	case interface{ RawJSONObject() (map[string]any, int) }:
+		rec, _ = rv.RawJSONObject()
+	default:
+		return "", false
+	}
+	if rec == nil {
+		return "", false
+	}
+	view, _ := rec["view"].(string)
+	view = strings.TrimSpace(view)
+	return view, view != ""
 }
 
 // EvaluateForList hides runtime-denied tools from the LLM schema; approval "ask"
@@ -127,12 +214,4 @@ func (p *ProfilePolicyEngine) EvaluateForList(ctx context.Context, eval platform
 		Allowed:  true,
 		Deferred: p.boundary.ToolDeferred(profileID, eval.ToolName, eval.ToolAccess),
 	}, nil
-}
-
-// runtimeDenied reports a host-level exclusion and its reject code.
-func (p *ProfilePolicyEngine) runtimeDenied(toolName string) (bool, string) {
-	if p != nil && p.runtimeToolDeny != nil && p.runtimeToolDeny(toolName) {
-		return true, "WEB_SEARCH_DISABLED"
-	}
-	return false, ""
 }
