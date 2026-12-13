@@ -69,20 +69,11 @@ func (l *modelTurn) buildTurnRequest(
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true
 	}
-	var feedback []api.Message
-	if l.Inbox.Deps.TakePolicyFeedback != nil {
-		feedback, err = l.Inbox.Deps.TakePolicyFeedback(ctx, sessionID)
-		if err != nil {
-			return coordinatorTurnRequest{}, err
-		}
-		if st != nil && len(feedback) > 0 {
-			st.history = append(st.history, feedback...)
-		}
-	}
 	activated := l.Context.activeDeferredTools(sess)
+	advisory := &turnAdvisoryState{}
 	for bounded := false; ; bounded = true {
 		assembled, next, err := l.assembleTurnRequest(
-			ctx, sess, sessionID, history, baseMessages, feedback, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated, !bounded,
+			ctx, sess, sessionID, history, baseMessages, advisory, profileID, iterIndex, maxIter, hostTurn, frameValue, st, activated, !bounded,
 		)
 		if next.retry {
 			activated = next.required
@@ -90,6 +81,11 @@ func (l *modelTurn) buildTurnRequest(
 		}
 		return assembled, err
 	}
+}
+
+type turnAdvisoryState struct {
+	evaluated bool
+	feedback  []api.Message
 }
 
 type boundedRetryDecision struct {
@@ -124,7 +120,8 @@ func (l *modelTurn) assembleTurnRequest(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID string,
-	history, baseMessages, feedback []api.Message,
+	history, baseMessages []api.Message,
+	advisory *turnAdvisoryState,
 	profileID string,
 	iterIndex, maxIter int,
 	hostTurn bool,
@@ -168,7 +165,23 @@ func (l *modelTurn) assembleTurnRequest(
 		}
 	}
 	messages = l.appendCompletionCue(ctx, sess, sessionID, profileID, history, messages, callable, toolUse, st)
-	messages = append(messages, feedback...)
+	if !advisory.evaluated {
+		if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(messages)}, "", nil); blocked {
+			return coordinatorTurnRequest{}, boundedRetryDecision{}, reject
+		}
+		if l.Inbox.Deps.TakePolicyFeedback != nil {
+			feedback, err := l.Inbox.Deps.TakePolicyFeedback(ctx, sessionID)
+			if err != nil {
+				return coordinatorTurnRequest{}, boundedRetryDecision{}, err
+			}
+			advisory.feedback = feedback
+			if st != nil && len(feedback) > 0 {
+				st.history = append(st.history, feedback...)
+			}
+		}
+		advisory.evaluated = true
+	}
+	messages = append(messages, advisory.feedback...)
 	req := modelcall.CompletionRequest{
 		Messages: messages,
 		Debug: modelcall.RequestDebug{
@@ -217,9 +230,6 @@ func (l *modelTurn) assembleTurnRequest(
 			}
 			return coordinatorTurnRequest{}, boundedRetryDecision{}, err
 		}
-	}
-	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentInput, oar.ContentObservation{Segments: oarContentSegments(req.Messages)}, "", nil); blocked {
-		return coordinatorTurnRequest{}, boundedRetryDecision{}, reject
 	}
 	if st != nil {
 		st.reader = reader
