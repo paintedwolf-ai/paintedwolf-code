@@ -18,8 +18,6 @@ import (
 type sessionContinuityState struct {
 	prior           PriorHistorySnapshot
 	pendingReceipts []modelcall.PromptChangeReceipt
-	lastDecision    HistoryContinuityDecision
-	hasDecision     bool
 }
 
 type continuityEvaluation struct {
@@ -115,9 +113,7 @@ func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) 
 		}
 	}
 	state := sessionContinuityState{
-		prior:        eval.nextSnap,
-		lastDecision: eval.decision,
-		hasDecision:  eval.hadPrior,
+		prior: eval.nextSnap,
 	}
 	if eval.hadPrior && len(eval.decision.Receipts) > 0 {
 		state.pendingReceipts = append(slices.Clone(cur.pendingReceipts), eval.decision.Receipts...)

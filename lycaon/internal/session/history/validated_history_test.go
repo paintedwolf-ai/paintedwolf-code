@@ -506,14 +506,26 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	if len(proj1) != 5 {
 		t.Fatalf("expected 5 initial projected rows, got %d", len(proj1))
 	}
+	prior1, ok := svc.continuity.priorSnapshot(sess.ID)
+	if !ok || prior1.LastRetainedOrd != 5 {
+		t.Fatalf("expected initial prior through ord 5, got ok=%v prior=%+v", ok, prior1)
+	}
 	appendAndReload(t, st, sess.ID, api.Message{ID: "a3", Role: api.MessageRoleAssistant, Content: "pure appended follow-up"})
 	proj2, err := svc.Project(ctx, sess)
 	testutil.FailErr(t, "pure append project", err)
-	if len(proj2) != 6 {
-		t.Fatalf("expected 6 projected rows after pure append, got %d", len(proj2))
+	if len(proj2) != 6 || proj2[5].ID != "a3" {
+		t.Fatalf("expected 6 projected rows ending in a3 after pure append, got %+v", proj2)
 	}
-	if dec, ok := svc.continuity.lastDecision(sess.ID); !ok || dec.State != HistoryContinuityPureAppend || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != "a3" {
-		t.Fatalf("expected PureAppend decision with 1 new row a3, got ok=%v dec=%+v", ok, dec)
+	for i := range proj1 {
+		if proj2[i].ID != proj1[i].ID || proj2[i].Content != proj1[i].Content {
+			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
+		}
+	}
+	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
+		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
+	}
+	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
+		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
 	}
 
 	// Now race concurrent Service.Project calls against concurrent edits, appends, and compaction publications.
@@ -2062,16 +2074,6 @@ func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 
 		}
 	}
 	return seq
-}
-
-func (c *continuityTracker) lastDecision(sessionID string) (HistoryContinuityDecision, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	st, ok := c.sessions.Load(sessionID)
-	if !ok || !st.hasDecision {
-		return HistoryContinuityDecision{}, false
-	}
-	return st.lastDecision, true
 }
 
 func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapshot, bool) {
