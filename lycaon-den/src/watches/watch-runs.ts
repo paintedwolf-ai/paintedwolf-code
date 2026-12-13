@@ -29,6 +29,7 @@ export function reconcileRuns(previous: StandingWatch | undefined, incoming: Sta
     active = previous.active_run;
   }
   if (active) runs.delete(active.run_id);
+  if (!runs.size && !incoming.recent_runs && active === incoming.active_run) return incoming;
   return { ...incoming, active_run: active, recent_runs: [...runs.values()] };
 }
 

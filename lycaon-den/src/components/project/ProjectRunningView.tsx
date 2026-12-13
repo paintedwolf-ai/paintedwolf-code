@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { StandingWatch } from "../../api/types.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
@@ -98,7 +98,7 @@ function ActivityStage(props: Props) {
   let origin: HTMLElement | null = null;
   let returning: string | undefined;
   const remember = () => {
-    if (viewport?.isConnected && !completed()) {
+    if (viewport?.isConnected && !untrack(completed)) {
       restore = captureActivityPosition(viewport, origin);
     }
   };

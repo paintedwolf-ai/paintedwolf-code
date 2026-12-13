@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { StandingWatch } from "../../api/types.ts";
@@ -52,7 +52,7 @@ export function createActivityDestination(
     if (request) clearActivityFocusRequest(request.serial);
   });
   const finish = ({ serial, destination }: Resolution) => {
-    if (disposed || intent()?.serial !== serial) return;
+    if (disposed || untrack(intent)?.serial !== serial) return;
     clearActivityFocusRequest(serial);
     arrive(destination);
   };
