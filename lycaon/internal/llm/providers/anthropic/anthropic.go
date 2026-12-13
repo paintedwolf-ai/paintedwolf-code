@@ -126,6 +126,10 @@ func (p *Provider) prepareWithProvenance(req *modelcall.CompletionRequest, strea
 	out.System = system
 	out.Messages = messages
 	out.Stream = stream
+	if req.IsCacheRefresh() {
+		out.MaxTokens = 0
+		out.Stream = false
+	}
 	if proj.RequestMarker {
 		out.CacheControl = &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(proj.RequestLifetime)}
 	}
@@ -158,7 +162,23 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	req.ControlCapture.RecordDispatchWithDialect(req, modelcall.WireDialectAnthropic, body)
 	var attemptSeq int
-	resp, err := p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
+	var resp *http.Response
+	if req.IsCacheRefresh() {
+		httpReq, reqErr := p.newHTTPRequest(ctx, body)
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		var seq int
+		resp, seq, err = providerwire.RecordHTTPAttempt(ctx, req.ControlCapture, modelcall.WireDialectAnthropic, httpReq, body, p.client.Do)
+		attemptSeq = seq
+		if err == nil && resp != nil && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+			respBody, _ := providerhttp.ReadCompletionResponse("anthropic", resp)
+			_ = resp.Body.Close()
+			return nil, anthropicHTTPError(resp.StatusCode, respBody)
+		}
+	} else {
+		resp, err = p.doMessagesWithHTTPRetry(ctx, p.ResolveModel(req), req.ControlCapture, body, &attemptSeq)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +197,10 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	if attemptSeq > 0 {
 		req.ControlCapture.BindPhysicalAttemptUsage(attemptSeq, modelcall.AttemptOutcomeSucceeded, &out.Usage)
+	}
+	if req.IsCacheRefresh() {
+		// Non-generating refresh never runs ordinary empty-completion or truncation repair.
+		return out, nil
 	}
 	model := p.ResolveModel(req)
 	entry, _ := p.ModelEntry(model)
@@ -438,6 +462,16 @@ var _ modelcall.Provider = (*Provider)(nil)
 // CloseIdleConnections releases cached connections without interrupting active requests.
 func (p *Provider) CloseIdleConnections() {
 	providerhttp.Retire(p.client)
+}
+
+// PreparedWireBytes returns the exact serialized provider wire JSON byte length
+// for req (used by cache-refresh pre-send byte-limit validation).
+func (p *Provider) PreparedWireBytes(req modelcall.CompletionRequest) (int, error) {
+	body, err := literaljson.Marshal(p.prepareWithProvenance(&req, false))
+	if err != nil {
+		return 0, err
+	}
+	return len(body), nil
 }
 
 func finishStreamAttempt(ctx context.Context, binder *modelcall.StreamAttemptBinder, usage modelcall.TokenUsage, outcome modelcall.AttemptOutcome) {

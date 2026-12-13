@@ -7,10 +7,13 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -461,5 +464,100 @@ func TestRecoveryKeepsUnacknowledgedProgramDelivery(t *testing.T) {
 	testutil.FailErr(t, "read pending admissions", err)
 	if len(pending) != 0 {
 		t.Fatalf("acknowledged admissions remain pending: %+v", pending)
+	}
+}
+
+func testRefreshCandidate(sessionID, agentID string, now time.Time) cacherefresh.CandidatePrefix {
+	return cacherefresh.CandidatePrefix{
+		SessionID:                sessionID,
+		AgentID:                  agentID,
+		OriginStartedAt:          now,
+		HistoryTTL:               5 * time.Minute,
+		StandingCheckpointTokens: 4000,
+		HistoryDeltaTokens:       6000,
+		Scope:                    cacherefresh.ScopeFingerprint{ProviderID: "anthropic", Model: "claude-sonnet-4-6"},
+		OriginUsage: modelcall.TokenUsage{
+			Present: true, PromptTokens: 10000,
+			CacheCreationInputTokens: 10000, CacheCreation1HInputTokens: 4000,
+		},
+		Rates: cacherefresh.RateSpec{
+			Known: true, BaseInputNanoPerToken: 3000, CacheReadNanoPerToken: 300,
+			CacheWrite5MNanoPerToken: 3750, CacheWrite1HNanoPerToken: 6000,
+		},
+		Request: modelcall.CompletionRequest{
+			Model: "claude-sonnet-4-6",
+			Messages: []api.Message{
+				{Role: api.MessageRoleSystem, Content: "standing", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{Role: api.MessageRoleUser, Content: "history", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+			},
+		},
+	}
+}
+
+func TestParkCacheRefreshTransferAndCancel(t *testing.T) {
+	f := newParkFixture(t)
+	mgr := cacherefresh.NewManager(nil, cacherefresh.Hooks{})
+	t.Cleanup(mgr.Stop)
+	f.loop.SetCacheRefresh(mgr)
+
+	now := time.Now().UTC()
+	tctx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{
+			SessionID: parkSession, ProjectID: testdbseed.DefaultProjectID,
+			ToolCallID: "call-1", Agent: "coordinator",
+		},
+	}
+
+	// 1. Eligible process_done durable park transfers handoff into an active park.
+	if !mgr.RecordForegroundSuccess(testRefreshCandidate(parkSession, "coordinator", now)) {
+		t.Fatal("expected foreground candidate recorded")
+	}
+	_, err := f.loop.Subscriptions.park(t.Context(), tctx, parkRequest{
+		operation: "wait", reason: "waiting on build", until: now.Add(10 * time.Minute),
+		conditions: []awaitstore.Condition{{Kind: string(WaitTriggerProcessDone), Handles: []string{"proc-1"}}},
+		triggers:   []WaitTrigger{WaitTriggerTimer, WaitTriggerProcessDone},
+	})
+	testutil.FailErr(t, "park eligible process_done", err)
+	if !mgr.HasActivePark(parkSession, "coordinator") {
+		t.Fatal("expected eligible process_done park to transfer handoff into active park")
+	}
+
+	// 2. InterruptSleep (user input) immediately cancels the active park.
+	f.loop.Waits.InterruptSleep(t.Context(), parkSession)
+	if mgr.HasActivePark(parkSession, "coordinator") {
+		t.Fatal("expected InterruptSleep to cancel active park")
+	}
+
+	// 3. Ineligible watch_match park declines and drops handoff.
+	if !mgr.RecordForegroundSuccess(testRefreshCandidate(parkSession, "coordinator", now)) {
+		t.Fatal("expected foreground candidate recorded before watch park")
+	}
+	_, err = f.loop.Subscriptions.park(t.Context(), tctx, parkRequest{
+		operation: "wait", reason: "watching output", until: now.Add(10 * time.Minute),
+		conditions: []awaitstore.Condition{{Kind: string(WaitTriggerWatchMatch), Handles: []string{"w-1"}}},
+		triggers:   []WaitTrigger{WaitTriggerTimer},
+	})
+	testutil.FailErr(t, "park ineligible watch_match", err)
+	if mgr.HasActivePark(parkSession, "coordinator") || mgr.HasHandoff(parkSession, "coordinator") {
+		t.Fatal("expected ineligible watch_match park to decline and drop handoff")
+	}
+
+	// 4. Eligible parked program transfers handoff, and StopSession cancels it on session close.
+	if !mgr.RecordForegroundSuccess(testRefreshCandidate(parkSession, "coordinator", now)) {
+		t.Fatal("expected foreground candidate recorded before program park")
+	}
+	parking := ProgramParking{Subscriptions: f.loop.Subscriptions}
+	_, err = parking.ParkProgram(t.Context(), tctx, tools.ProgramPark{
+		ProgramID: "prog-1", Reason: "running tests",
+		Claim:     func() bool { return true },
+		Interrupt: func(context.Context) string { return "interrupted" },
+	})
+	testutil.FailErr(t, "park eligible program", err)
+	if !mgr.HasActivePark(parkSession, "coordinator") {
+		t.Fatal("expected eligible parked program to transfer handoff into active park")
+	}
+	f.loop.StopSession(t.Context(), parkSession)
+	if mgr.HasActivePark(parkSession, "coordinator") {
+		t.Fatal("expected StopSession to cancel active park on session close")
 	}
 }

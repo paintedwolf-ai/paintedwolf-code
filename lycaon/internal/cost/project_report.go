@@ -40,7 +40,7 @@ const reportSessionTotalsSQL = reportAttributionSQL + `, amounts AS (
  COUNT(DISTINCT CASE WHEN caller = 'worker' THEN session_id END) AS workers
  FROM attributed WHERE status = 'reported' AND root_id <> '' AND (
    (caller IN ('', 'coordinator') AND session_id = root_id) OR
-   (caller = 'worker' AND parent_session_id = root_id) OR caller = 'summarizer'
+   (caller = 'worker' AND parent_session_id = root_id) OR caller IN ('summarizer', 'cache_refresh')
  ) GROUP BY root_id
 ), chats AS (
  SELECT s.id, s.activity_at, s.archived_at,
