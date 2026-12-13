@@ -93,13 +93,17 @@ export function RenameRow(props: {
 }
 
 export function useRowEngagement() {
-  const [engaged, setEngaged] = createSignal(false);
-  const engage = () => setEngaged(true);
-  const disengage = (event: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) => {
-    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-    setEngaged(false);
+  const [hovered, setHovered] = createSignal(false);
+  const [focused, setFocused] = createSignal(false);
+  const leaving = (event: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) =>
+    !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget));
+  return {
+    engaged: () => hovered() || focused(),
+    enter: () => setHovered(true),
+    leave: (event: MouseEvent & { currentTarget: HTMLElement }) => { if (leaving(event)) setHovered(false); },
+    focus: () => setFocused(true),
+    blur: (event: FocusEvent & { currentTarget: HTMLElement }) => { if (leaving(event)) setFocused(false); },
   };
-  return { engaged, engage, disengage };
 }
 
 /** Folds the folders between the pinned root and the innermost pinned folders. */
@@ -182,7 +186,7 @@ export function FileEntryRow(props: {
     () => !isWorker() && ctx.movePending()?.source.rootId === row().rootId && ctx.movePending()?.source.path === row().path,
   );
   const rowPaddingLeft = () => treeIndent(row().depth, ctx.fold(), 16);
-  const { engaged, engage, disengage } = useRowEngagement();
+  const engagement = useRowEngagement();
 
   /** Preserves memo identity when marks are unchanged. */
   const trailing = createMemo<RowTrailing>(
@@ -250,10 +254,10 @@ export function FileEntryRow(props: {
         data-isdir="false"
         data-isroot="false"
         data-deleted={row().deleted ? "true" : undefined}
-        onMouseOver={engage}
-        onMouseOut={disengage}
-        onFocusIn={engage}
-        onFocusOut={disengage}
+        onMouseOver={engagement.enter}
+        onMouseOut={engagement.leave}
+        onFocusIn={engagement.focus}
+        onFocusOut={engagement.blur}
         onPointerDown={(e) => {
           if (!isWorker() && !chatLocation(ctx.props.projectId, row().rootId)) {
             ctx.onRowPointerDown(row().rootId, row().path, row().name, false, e);
@@ -346,7 +350,7 @@ export function FileEntryRow(props: {
             Revert
           </button>
         </Show>
-        <Show when={engaged()}>
+        <Show when={engagement.engaged()}>
           <button
             type="button"
             class="den-files-tree__more"
