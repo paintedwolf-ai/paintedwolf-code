@@ -3,8 +3,12 @@
 package pythonruntime
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -20,11 +24,21 @@ func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return nil, err
 	}
-	invScratch, err := os.MkdirTemp(scratchRoot, "pw-py-scratch-*")
-	if err != nil {
-		return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+	var buf [8]byte
+	for range 32 {
+		if _, err := rand.Read(buf[:]); err != nil {
+			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		}
+		candidate := filepath.Join(scratchRoot, "pw-py-scratch-"+hex.EncodeToString(buf[:]))
+		if err := os.Mkdir(candidate, 0o700); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				continue
+			}
+			return nil, fmt.Errorf("create per-invocation scratch dir: %w", err)
+		}
+		return &scratchLease{dirPath: candidate}, nil
 	}
-	return &scratchLease{dirPath: invScratch}, nil
+	return nil, fmt.Errorf("create per-invocation scratch dir: exhausted candidates in %s", scratchRoot)
 }
 
 func (l *scratchLease) Dir() string {

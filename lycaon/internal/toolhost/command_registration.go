@@ -111,7 +111,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 		(strings.TrimSpace(validated.Module) == "pip" || strings.TrimSpace(validated.Module) == "portablepython.help")
 	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
 	var boundCwd projectpaths.PythonBoundTarget
-	if validated.Cwd != "" || !isHelpOrPip {
+	if validated.Cwd != "" || (!isHelpOrPip && (layout.DefaultEntry != nil || len(tc.Source.Roots) > 0)) {
 		if priorBound != nil {
 			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {
 				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{

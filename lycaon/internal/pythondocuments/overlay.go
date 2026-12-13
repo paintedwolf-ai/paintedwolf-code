@@ -93,9 +93,10 @@ type OverlayAdapter struct {
 	overlay     map[CanonicalKey]*overlayNode
 	readObjects map[CanonicalKey]*overlayNode
 	scratch     map[CanonicalKey]*overlayNode
-	nextSeq   uint64
-	nextOpID  uint64
-	nextInode uint64
+	dirModTime  map[CanonicalKey]time.Time
+	nextSeq     uint64
+	nextOpID    uint64
+	nextInode   uint64
 }
 
 var _ pythonruntime.WorkspaceAdapter = (*OverlayAdapter)(nil)
@@ -149,6 +150,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		overlay:        make(map[CanonicalKey]*overlayNode),
 		readObjects:    make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
+		dirModTime:     make(map[CanonicalKey]time.Time),
 		nextInode:      100_000,
 	}
 	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)

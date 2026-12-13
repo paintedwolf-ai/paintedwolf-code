@@ -829,3 +829,51 @@ func TestOverlaySetTimesFdNoFollowAndPostContentFailure(t *testing.T) {
 		_ = newRen.Close()
 	})
 }
+
+func TestOverlayDirectoryModTimeAdvancesOnChildMutations(t *testing.T) {
+	dir := t.TempDir()
+	store := NewHostDocumentStore([]HostRootConfig{{ID: "ws", Dir: dir}})
+	fixedNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "dir-mtime-advances",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "ws", Label: "ws", GuestPath: filepath.ToSlash(dir), Default: true}},
+		Now:         func() time.Time { return fixedNow },
+	})
+	ctx := context.Background()
+
+	st0, errno := adapter.Stat(ctx, ".")
+	if errno != pythonruntime.ErrnoSuccess || !st0.IsDir {
+		t.Fatalf("initial Stat(.) = (%+v, %v)", st0, errno)
+	}
+
+	f, errno := adapter.Open(ctx, pythonruntime.OpenRequest{
+		Path:  "helper_mod.py",
+		Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+	})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("create helper_mod.py: %v", errno)
+	}
+	_ = f.Close()
+
+	st1, errno := adapter.Stat(ctx, ".")
+	if errno != pythonruntime.ErrnoSuccess || !st1.ModTime.After(st0.ModTime) {
+		t.Fatalf("Stat(.) after create = %v, want strictly after %v (err=%v)", st1.ModTime, st0.ModTime, errno)
+	}
+
+	if errno := adapter.Rename(ctx, "helper_mod.py", "helper_mod2.py"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename: %v", errno)
+	}
+	st2, errno := adapter.Stat(ctx, ".")
+	if errno != pythonruntime.ErrnoSuccess || !st2.ModTime.After(st1.ModTime) {
+		t.Fatalf("Stat(.) after rename = %v, want strictly after %v (err=%v)", st2.ModTime, st1.ModTime, errno)
+	}
+
+	if errno := adapter.Unlink(ctx, "helper_mod2.py"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("unlink: %v", errno)
+	}
+	st3, errno := adapter.Stat(ctx, ".")
+	if errno != pythonruntime.ErrnoSuccess || !st3.ModTime.After(st2.ModTime) {
+		t.Fatalf("Stat(.) after unlink = %v, want strictly after %v (err=%v)", st3.ModTime, st2.ModTime, errno)
+	}
+}
