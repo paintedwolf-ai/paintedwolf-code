@@ -286,7 +286,22 @@ func sequenceInProgress(repo gitrepo.Repo) (string, error) {
 }
 
 // copySequenceState carries the interrupted operation into the rehearsal.
-func (p *preparedOperation) copySequenceState(repo gitrepo.Repo, scratch string) error {
+func (p *preparedOperation) copySequenceState(ctx context.Context, repo gitrepo.Repo, scratch string) error {
+	for _, dirName := range []string{"rebase-merge", "rebase-apply"} {
+		raw, err := os.ReadFile(filepath.Join(repo.GitDir, dirName, "head-name"))
+		if err != nil {
+			continue
+		}
+		headRef := strings.TrimSpace(string(raw))
+		if !strings.HasPrefix(headRef, "refs/heads/") {
+			continue
+		}
+		if oid, err := ResolveOptionalObject(ctx, repo.Root, headRef); err == nil && oid != "" {
+			if err := writeScratchRef(scratch, headRef, oid); err != nil {
+				return err
+			}
+		}
+	}
 	for _, name := range sequenceState {
 		source := filepath.Join(repo.GitDir, name)
 		info, err := os.Lstat(source)

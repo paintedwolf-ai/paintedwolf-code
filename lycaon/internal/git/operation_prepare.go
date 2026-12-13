@@ -236,7 +236,7 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 		return err
 	}
 	if _, sequence := sequenceKinds[p.request.Kind]; sequence && p.request.continuing() {
-		if err := p.copySequenceState(repo, scratch); err != nil {
+		if err := p.copySequenceState(ctx, repo, scratch); err != nil {
 			return err
 		}
 	}

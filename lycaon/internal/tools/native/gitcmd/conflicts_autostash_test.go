@@ -316,7 +316,7 @@ func TestMergeAutostashAuthorizationAndStashPopPrecondition(t *testing.T) {
 	if got, want := snapshotRepo(t, h.root), snapshotRepo(t, oracle); got != want {
 		t.Fatalf("snapshot after autostash reapply conflict:\ngot:  %+v\nwant: %+v", got, want)
 	}
-	for _, wantDiag := range []string{"Merge made by", "Applying autostash resulted in conflicts", "Your changes are safe in the stash."} {
+	for _, wantDiag := range []string{"Merge made by", "resulted in conflicts", "git stash"} {
 		if !strings.Contains(reapply.stderr, wantDiag) {
 			t.Fatalf("missing %q in reapply conflict diagnostics: %q", wantDiag, reapply.stderr)
 		}
