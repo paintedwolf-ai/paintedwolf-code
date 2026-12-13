@@ -72,15 +72,6 @@ func (a SessionAreas) DisplayAbs(abs, prefix string) (string, bool) {
 	return "", false
 }
 
-// DisplayOutsideRel renders an outside-namespace relative path under the
-// session's scratch or output folder as <prefix>scratch[/rel] or <prefix>output[/rel].
-func (a SessionAreas) DisplayOutsideRel(outsideRel, prefix string) (string, bool) {
-	if strings.TrimSpace(outsideRel) == "" {
-		return "", false
-	}
-	return a.DisplayAbs(OutsideAbs(outsideRel), prefix)
-}
-
 // SessionAddress recognizes an exact host-owned session namespace in either
 // @area[/rel], $area[/rel], or ${area}[/rel] spelling. Arbitrary environment
 // variables are never matched. The returned relative name retains operand bytes
