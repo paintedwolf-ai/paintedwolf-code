@@ -506,14 +506,26 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 	if len(proj1) != 5 {
 		t.Fatalf("expected 5 initial projected rows, got %d", len(proj1))
 	}
+	prior1, ok := svc.continuity.priorSnapshot(sess.ID)
+	if !ok || prior1.LastRetainedOrd != 5 {
+		t.Fatalf("expected initial prior through ord 5, got ok=%v prior=%+v", ok, prior1)
+	}
 	appendAndReload(t, st, sess.ID, api.Message{ID: "a3", Role: api.MessageRoleAssistant, Content: "pure appended follow-up"})
 	proj2, err := svc.Project(ctx, sess)
 	testutil.FailErr(t, "pure append project", err)
-	if len(proj2) != 6 {
-		t.Fatalf("expected 6 projected rows after pure append, got %d", len(proj2))
+	if len(proj2) != 6 || proj2[5].ID != "a3" {
+		t.Fatalf("expected 6 projected rows ending in a3 after pure append, got %+v", proj2)
 	}
-	if dec, ok := svc.continuity.lastDecision(sess.ID); !ok || dec.State != HistoryContinuityPureAppend || len(dec.AppendedRows) != 1 || dec.AppendedRows[0].ID != "a3" {
-		t.Fatalf("expected PureAppend decision with 1 new row a3, got ok=%v dec=%+v", ok, dec)
+	for i := range proj1 {
+		if proj2[i].ID != proj1[i].ID || proj2[i].Content != proj1[i].Content {
+			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
+		}
+	}
+	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
+		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
+	}
+	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
+		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
 	}
 
 	// Now race concurrent Service.Project calls against concurrent edits, appends, and compaction publications.
@@ -785,14 +797,13 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		if !evalOld.regressed {
 			t.Fatalf("expected older snapshot to be flagged regressed, got %+v", evalOld)
 		}
-		if svc.continuity.commit(sess.ID, evalOld) {
-			t.Fatal("commit must reject regressed snapshot")
+		svc.continuity.commit(sess.ID, evalOld)
+		if priorAfterOld, ok := svc.continuity.priorSnapshot(sess.ID); !ok || priorAfterOld.TranscriptSeq != priorNewest.TranscriptSeq {
+			t.Fatalf("commit must reject regressed snapshot: prior changed from %d to %+v", priorNewest.TranscriptSeq, priorAfterOld)
 		}
 
 		// Interleaved reader 2: evaluated mid BEFORE newest committed, tries to commit AFTER.
-		if svc.continuity.commit(sess.ID, evalMidInFlight) {
-			t.Fatal("commit must reject stale in-flight snapshot after newer revision committed")
-		}
+		svc.continuity.commit(sess.ID, evalMidInFlight)
 
 		priorAfter, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
@@ -1688,9 +1699,9 @@ func TestBoundedCanonicalCoverageNoticeFollowsOpenerOnBothPaths(t *testing.T) {
 		// Expected stable order: [ord 1, notice(2..4), ord 5, notice(6..19), ord 20, ord 21].
 		if len(assembled) != 6 ||
 			assembled[0].ID != "opener-1" ||
-			!isHistoryCoverageNoticeID(assembled[1].ID) ||
+			!messageview.IsHistoryCoverageNoticeID(assembled[1].ID) ||
 			assembled[2].ID != "intent-5" ||
-			!isHistoryCoverageNoticeID(assembled[3].ID) ||
+			!messageview.IsHistoryCoverageNoticeID(assembled[3].ID) ||
 			assembled[1].ID == assembled[3].ID ||
 			assembled[4].ID != "tail-20" ||
 			assembled[5].ID != "tail-21" {
@@ -1845,7 +1856,7 @@ func TestTruncatedViewPathsExcludeRetainedEvidenceAndPreserveOrder(t *testing.T)
 				if m.ID == "active-intent-10" && m.Ord == 10 {
 					sawIntent10 = true
 				}
-				if isHistoryCoverageNoticeID(m.ID) {
+				if messageview.IsHistoryCoverageNoticeID(m.ID) {
 					from, through, ok := parseOmissionSignal(m.HostSignalID)
 					if !ok {
 						t.Fatalf("coverage notice missing valid signal: %+v", m)
@@ -2010,4 +2021,67 @@ func TestForcedRefitWithNoticeLikeCanonicalRowIDMatchesOrdinaryControl(t *testin
 	if !slices.Contains(spoofOrds, 24) || !slices.Contains(spoofOrds, 25) {
 		t.Fatalf("canonical rows 24 and 25 with notice-like IDs were dropped: %v", spoofOrds)
 	}
+}
+
+// ValidateHistoryContinuity is a test-only helper exercising Decision 002 with
+// an explicit compaction repository check (production uses single-transaction
+// ValidateHistoryContinuityFromSnapshot).
+func ValidateHistoryContinuity(
+	ctx context.Context,
+	compactionStore store.CompactionRepository,
+	sessionID string,
+	prior *PriorHistorySnapshot,
+	currentView *store.CompactionView,
+	canonical []api.Message,
+	renderingAuthority string,
+	now time.Time,
+	maxValidationLag time.Duration,
+) (HistoryContinuityDecision, error) {
+	if dec, stop := checkContinuityBounds(prior, maxCanonicalSeq(currentView, canonical), now, maxValidationLag); stop {
+		return dec, nil
+	}
+	if prior.RenderingAuthority != renderingAuthority {
+		return renderingAuthorityChangedDecision(prior), nil
+	}
+	viewCurrent := currentView != nil
+	if prior.CoveredThroughOrd > 0 {
+		if compactionStore == nil {
+			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
+		}
+		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
+		if err != nil {
+			return HistoryContinuityDecision{}, err
+		}
+		viewCurrent = cur
+	}
+	snap := store.HistorySnapshot{
+		TranscriptSeq: maxCanonicalSeq(currentView, canonical),
+		View:          currentView,
+		ViewCurrent:   viewCurrent,
+		Canonical:     canonical,
+	}
+	return validateContinuitySnapshotCore(prior, snap)
+}
+
+func maxCanonicalSeq(view *store.CompactionView, canonical []api.Message) int64 {
+	var seq int64
+	if view != nil && view.SourceSeq > seq {
+		seq = view.SourceSeq
+	}
+	for _, m := range canonical {
+		if m.Seq > seq {
+			seq = m.Seq
+		}
+	}
+	return seq
+}
+
+func (c *continuityTracker) priorSnapshot(sessionID string) (PriorHistorySnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, ok := c.sessions.Load(sessionID)
+	if !ok {
+		return PriorHistorySnapshot{}, false
+	}
+	return st.prior, true
 }

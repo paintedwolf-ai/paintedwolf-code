@@ -225,27 +225,27 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 	return tail, true, nil
 }
 
-func restoreCanonicalTailFromCanonical(ctx context.Context, m *Service, sess *api.Session, view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool, error) {
+func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []api.Message, currentIntent *api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
-		return nil, false, nil
+		return nil, false
 	}
 	bounds := canonicalTailBounds(cfg)
 	bounds.maxTokens = cfg.TargetTokens
 	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
 	tail, _ := trimCanonicalTail(canonical, bounds, nil)
 	if len(tail) == 0 {
-		return nil, false, nil
+		return nil, false
 	}
 	if tail[0].Ord <= 1 {
-		return tail, true, nil
+		return tail, true
 	}
 	if tail[0].Ord > view.Continuation.ThroughOrd {
-		return nil, false, nil
+		return nil, false
 	}
 	if currentIntent != nil && api.IsUserIntentMessage(*currentIntent) {
 		tail = messageview.PreserveRequestIntent(tail, []api.Message{*currentIntent})
 	}
-	return tail, true, nil
+	return tail, true
 }
 
 func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {

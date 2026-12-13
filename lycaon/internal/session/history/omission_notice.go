@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,10 +56,6 @@ func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
 		return req
 	}
 	return toolreach.Offered(nil)
-}
-
-func isHistoryCoverageNoticeID(id string) bool {
-	return messageview.IsHistoryCoverageNoticeID(id)
 }
 
 func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {
@@ -146,11 +141,6 @@ func insertHistoryCoverageNotices(history []api.Message, notices []api.Message, 
 		out = slices.Insert(out, at, notice)
 	}
 	return out
-}
-
-// omissionNotice is reference-only: it establishes no summary coverage.
-func omissionNotice(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session, id string, from, through int64) (*api.Message, error) {
-	return omissionNoticeForRecall(ctx, recallAvailable != nil && recallAvailable(ctx, sess), id, from, through)
 }
 
 func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, through int64) (*api.Message, error) {
