@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -260,7 +261,7 @@ func TestShippedRuleTablesCartesianResolutionAndOrderIndependence(t *testing.T) 
 			tok[:max(1, len(tok)-1)],
 			"unrelated-" + tok,
 		}
-		for _, ns := range modelinfo.DeclaredModelIDNamespaces {
+		for _, ns := range modelinfo.DeclaredModelIDNamespaces() {
 			probes = append(probes, wrapWithNamespace(ns, tok))
 		}
 		for _, probe := range probes {
@@ -630,7 +631,7 @@ func TestAuthoritativeModelIDNamespaceAcrossKindsAndWindowPrecedence(t *testing.
 	providers := make(map[string]modelcall.Provider, len(wantNS))
 	entries := make(map[string]CatalogEntry, len(wantNS))
 	for id, want := range wantNS {
-		entry, ok := cat.Entry(id)
+		entry, ok := cat.Get(id)
 		if !ok {
 			t.Fatalf("missing catalog entry %q", id)
 		}
