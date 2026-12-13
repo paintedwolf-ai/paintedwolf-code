@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -534,4 +537,77 @@ func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
 		t.Fatalf("advances = %d, want %d", advances, totalExchanges-1)
 	}
 	_ = modelcall.HistoryCutFacts{}
+}
+
+// TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices ensures
+// that the omission-notice return branch of loadViewHistoryFromSnapshot preserves
+// tailAdvanced || workAdvanced for both held cutoffs and real cutoff advances.
+func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *testing.T) {
+	ctx := context.Background()
+	svc := &Service{cutoffs: newSessionCutoffs()}
+	sess := &api.Session{ID: "sess-notice-advance"}
+	cfg := compaction.DefaultConfig(32768)
+	body := strings.Repeat("p", 2400)
+
+	makeSnap := func(endOrd int64) store.HistorySnapshot {
+		var canonical []api.Message
+		for ord := int64(21); ord <= endOrd; ord += 2 {
+			canonical = append(canonical, ordExchange(ord, body)...)
+		}
+		return store.HistorySnapshot{
+			View: &store.ContextView{
+				ID:                "view-1",
+				SessionID:         sess.ID,
+				CoveredThroughOrd: 10,
+				Messages: []api.Message{
+					{ID: "view-sum-1", Ord: 10, Role: api.MessageRoleAssistant, Content: "summary"},
+				},
+			},
+			Canonical: canonical,
+			Truncated: true,
+		}
+	}
+	hasNotice := func(rows []api.Message) bool {
+		for _, r := range rows {
+			if messageview.IsHistoryCoverageNotice(r) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Establish initial truncated view with omission notice (ords 11..20 omitted).
+	rows0, _, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(60), cfg, false)
+	testutil.FailErr(t, "initial loadViewHistoryFromSnapshot", err)
+	if !hasNotice(rows0) {
+		t.Fatal("initial truncated snapshot expected at least one omission notice")
+	}
+
+	// Held cutoff: appending one small exchange keeps the established cutoff.
+	rowsHeld, heldAdv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(62), cfg, false)
+	testutil.FailErr(t, "held loadViewHistoryFromSnapshot", err)
+	if !hasNotice(rowsHeld) {
+		t.Fatal("held truncated snapshot expected at least one omission notice")
+	}
+	if heldAdv {
+		t.Fatal("held truncated snapshot reported advanced=true, want false")
+	}
+
+	// Real cutoff advance: growing canonical history well past the 32K tail budget
+	// must advance the cutoff AND preserve advanced=true through the notice branch.
+	sawAdvanceWithNotice := false
+	for endOrd := int64(64); endOrd <= 300; endOrd += 16 {
+		rows, adv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(endOrd), cfg, false)
+		testutil.FailErr(t, fmt.Sprintf("advance loadViewHistoryFromSnapshot(%d)", endOrd), err)
+		if !hasNotice(rows) {
+			t.Fatalf("endOrd=%d expected at least one omission notice", endOrd)
+		}
+		if adv {
+			sawAdvanceWithNotice = true
+			break
+		}
+	}
+	if !sawAdvanceWithNotice {
+		t.Fatal("expected notice-producing loadViewHistoryFromSnapshot to report advanced=true on real cutoff advance")
+	}
 }

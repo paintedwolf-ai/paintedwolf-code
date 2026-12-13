@@ -341,7 +341,7 @@ func loadViewHistoryFromSnapshot(
 			if refresh {
 				m.Schedule(ctx, sess)
 			}
-			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), nil
+			return append(out, insertHistoryCoverageNotices(tail, notices, oldest)...), tailAdvanced || workAdvanced, nil
 		}
 	}
 	return append(out, tail...), tailAdvanced || workAdvanced, nil
