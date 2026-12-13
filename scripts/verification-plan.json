@@ -121,6 +121,13 @@
           "tests": [
             "TestReleaseCandidateCorpusIdentity"
           ]
+        },
+        "c11-owning-package-escapes": {
+          "tests": [
+            "TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken",
+            "TestLocalProcessEscapeL2_ProfilingEndpointsRequireBearerToken",
+            "TestInboundContentEscapeI2_UntrustedReadThenNewHostAsksOnce"
+          ]
         }
       }
     },
@@ -1411,6 +1418,31 @@
             "lycaon/internal/projectsource/*",
             "lycaon-den/src-tauri/*",
             "lycaon/test/security/escape/*"
+          ]
+        },
+        {
+          "run": [
+            "test:digest",
+            "--",
+            "./internal/api",
+            "./internal/app",
+            "./internal/toolexecution",
+            "--named-tests",
+            "test:digest/c11-owning-package-escapes"
+          ],
+          "inputs": [
+            "lycaon/internal/api/*",
+            "lycaon/internal/app/*",
+            "lycaon/internal/confine/*",
+            "lycaon/internal/egress/*",
+            "lycaon/internal/egressproxy/*",
+            "lycaon/internal/evidence/*",
+            "lycaon/internal/fseffect/*",
+            "lycaon/internal/gate/*",
+            "lycaon/internal/hitl/*",
+            "lycaon/internal/hostproxy/*",
+            "lycaon/internal/protectedpath/*",
+            "lycaon/internal/toolexecution/*"
           ]
         }
       ],

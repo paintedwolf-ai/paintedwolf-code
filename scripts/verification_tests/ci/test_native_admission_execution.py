@@ -19,13 +19,15 @@ class NativeAdmissionTests(unittest.TestCase):
     def test_admission_runs_supervisor_with_script_coverage_in_its_own_lane(self):
         go = {ADMISSION: 'verification', LINT_ADMISSION: 'analysis', ADMISSION_TESTS: 'verification'}
         escape_suite = ['./task', 'test:digest', '--', './test/security/escape/...']
+        escape_owning = ['./task', 'test:digest', '--', './internal/api', './internal/app', './internal/toolexecution',
+                         '--named-tests', 'test:digest/c11-owning-package-escapes']
         for scope, frontend, expected in (
                 (None, True, [['./task', 'test:confine:linux', '--', 'supervisor'],
                               ['./task', 'release:rehearse:deb-metadata'],
-                              ['./task', 'release:rehearse:rpm-metadata'], escape_suite]),
+                              ['./task', 'release:rehearse:rpm-metadata'], escape_suite, escape_owning]),
                 ({'full': True, 'paths': []}, True, [['./task', 'test:confine:linux', '--', 'supervisor'],
                                                      ['./task', 'release:rehearse:deb-metadata'],
-                                                     ['./task', 'release:rehearse:rpm-metadata'], escape_suite]),
+                                                     ['./task', 'release:rehearse:rpm-metadata'], escape_suite, escape_owning]),
                 ({'full': False, 'paths': ['lycaon-den/src-tauri/src/main.rs']}, True, [escape_suite]),
                 ({'full': False, 'paths': ['lycaon/internal/decide/native/src/main.rs']}, False, [])):
             broad = scope is None or scope['full']
