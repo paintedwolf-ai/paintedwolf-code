@@ -428,20 +428,12 @@ def _pw_bootstrap():
             raise ImportError("console script callable is outside bundled packages")
         _cli_entry = entry
 
-    _chdir_done = False
-    if cwd:
-        try:
-            os.chdir(cwd)
-            _chdir_done = True
-        except FileNotFoundError:
-            pass
-
     activate_path = cfg.get("activate_path")
     if activate_path:
         with open(activate_path, "rb") as _act:
             _act.read()
 
-    if cwd and not _chdir_done:
+    if cwd:
         os.chdir(cwd)
 
     cwd_entry = [cwd] if cwd else []
