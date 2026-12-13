@@ -50,6 +50,7 @@ type HistoryCutFacts struct {
 	CoveredThroughID                          string
 	TailOrd, WorkingSetOrd, FitOrd, BodiesOrd int64
 	Change                                    string
+	LimitingDimension                         string
 	Omissions                                 []HistoryOmissionInterval
 }
 

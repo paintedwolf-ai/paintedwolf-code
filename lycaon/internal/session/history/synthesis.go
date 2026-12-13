@@ -151,7 +151,7 @@ func (m *Service) publishSynthesis(ctx context.Context, info compaction.SessionI
 	if err := fitSynthesisProjection(ctx, info, view, enriched); err != nil {
 		return err
 	}
-	return m.compactionStore.PutCompactionView(ctx, info.ID, *view)
+	return m.stageAndMaybeAdoptEnrichment(ctx, info, snapshot, view, enriched.SummaryThroughOrd)
 }
 
 // fitSynthesisProjection builds the replacement on a detached view.

@@ -71,6 +71,11 @@ func (s *sqlCompaction) PutCompactionView(ctx context.Context, sessionID string,
 		if err := writeCompactionSpillRefs(ctx, qtx, sessionID, projectID, view.Messages); err != nil {
 			return err
 		}
+		supersededRefs, err := clearSupersededPendingEnrichmentTx(ctx, qtx, sessionID, view.Generation)
+		if err != nil {
+			return err
+		}
+		oldRefs = append(oldRefs, supersededRefs...)
 		return nil
 	})
 	if err != nil {

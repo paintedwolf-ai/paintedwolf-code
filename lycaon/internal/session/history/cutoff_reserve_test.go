@@ -1,0 +1,310 @@
+package history
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/llm/compaction"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// multiRowExchange creates an aligned r-row exchange (1 assistant call + r-1 tool results)
+// at dense ordinals starting at ord, where r >= 2.
+func multiRowExchange(ord int64, r int, body string) []api.Message {
+	assistantID := fmt.Sprintf("a-%d", ord)
+	calls := make([]api.ToolCall, 0, r-1)
+	msgs := make([]api.Message, 0, r)
+	for i := range r - 1 {
+		calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%d-%d", ord, i), Name: "read"})
+	}
+	msgs = append(msgs, api.Message{
+		ID:        assistantID,
+		Ord:       ord,
+		Role:      api.MessageRoleAssistant,
+		Content:   body,
+		ToolCalls: calls,
+	})
+	for i := range r - 1 {
+		msgs = append(msgs, api.Message{
+			ID:      fmt.Sprintf("r-%d-%d", ord, i),
+			Ord:     ord + int64(i+1),
+			Role:    api.MessageRoleTool,
+			Content: body,
+			ToolResult: &api.ToolResult{
+				Tool:               "read",
+				ToolCallID:         calls[i].ID,
+				AssistantMessageID: assistantID,
+				Content:            body,
+				Outcome:            api.ToolResultOutcomeCompleted,
+			},
+		})
+	}
+	return msgs
+}
+
+func suffixUsage(rows []api.Message, startOrd int64) workingSetUsage {
+	at := firstAtOrAfter(rows, startOrd)
+	var used workingSetUsage
+	for _, row := range rows[at:] {
+		if !isProjectedHistoryMetadata(row) {
+			used.add(row)
+		}
+	}
+	return used
+}
+
+// TestGridBenchmarkReserveQualifiedAdvances verifies I5 on dense ordinals with
+// aligned whole exchanges dividing 32, constant byte/token size, and fixed
+// budgets where a required advance can free 32 rows plus alignment slack in
+// every limiting dimension while preserving the protected exchange.
+func TestGridBenchmarkReserveQualifiedAdvances(t *testing.T) {
+	body := strings.Repeat("x", 120)
+	for _, r := range []int{2, 4} {
+		if PrefixGridRowStep%r != 0 {
+			t.Fatalf("exchange size %d must divide %d", r, PrefixGridRowStep)
+		}
+		sample := multiRowExchange(1, r, body)
+		exchTokens := 0
+		exchBytes := 0
+		for _, m := range sample {
+			exchTokens += estimateSingleMessageTokens(m)
+			exchBytes += estimateSingleMessageBytes(m)
+		}
+		// Precompute budgets so each limiting dimension can free >= 32 rows +
+		// alignment slack while preserving the protected exchange.
+		// For 128-row equivalent window: reserve is 32 rows (rows), >= 1/4 for bytes/tokens
+		// when sized to 128 rows = 32*4 -> 1/4 = 32 rows!
+		const windowRows = 128
+		exchangesInWindow := windowRows / r
+		// Verify precomputed reserve frees at least 32 rows in every dimension:
+		rowBudget := windowRows
+		tokenBudget := exchangesInWindow * exchTokens
+		byteBudget := exchangesInWindow * exchBytes
+		rowAlloc := workingSetAllocation{rows: rowBudget, tokens: tokenBudget, bytes: byteBudget}
+		if rowBudget-rowAlloc.lessReserve().rows < PrefixGridRowStep {
+			t.Fatalf("precomputed row reserve < %d", PrefixGridRowStep)
+		}
+		if (tokenBudget-fitReserve(tokenBudget))/exchTokens*r > windowRows-PrefixGridRowStep {
+			t.Fatalf("precomputed token reserve cannot free %d rows", PrefixGridRowStep)
+		}
+		byteAlloc := workingSetAllocation{rows: 1 << 20, tokens: 1 << 30, bytes: byteBudget}
+		if (byteBudget-byteAlloc.lessReserve().bytes)/exchBytes < PrefixGridRowStep/r {
+			t.Fatalf("precomputed byte reserve cannot free %d rows", PrefixGridRowStep)
+		}
+
+		cases := []struct {
+			name    string
+			alloc   workingSetAllocation
+			wantDim string
+		}{
+			{
+				name:    fmt.Sprintf("r=%d/rows_limited", r),
+				alloc:   workingSetAllocation{rows: rowBudget, tokens: 1 << 30, bytes: 1 << 30},
+				wantDim: cutoffLimitRows,
+			},
+			{
+				name:    fmt.Sprintf("r=%d/tokens_limited", r),
+				alloc:   workingSetAllocation{rows: 1 << 20, tokens: tokenBudget, bytes: 1 << 30},
+				wantDim: cutoffLimitTokens,
+			},
+			{
+				name:    fmt.Sprintf("r=%d/bytes_limited", r),
+				alloc:   workingSetAllocation{rows: 1 << 20, tokens: 1 << 30, bytes: byteBudget},
+				wantDim: cutoffLimitBytes,
+			},
+		}
+
+		const N = 160
+		maxAdvances := int(math.Ceil(float64(N*r)/float64(PrefixGridRowStep))) + 1
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var rows []api.Message
+				var held int64
+				advances := 0
+				for i := range N {
+					ord := int64(1 + i*r)
+					rows = append(rows, multiRowExchange(ord, r, body)...)
+					prevFits := held > 0 && !suffixUsage(rows, held).exceeds(tc.alloc)
+					boundary := selectWorkingSetBoundary(rows, tc.alloc, held)
+					if prevFits && boundary.advanced {
+						t.Fatalf("step %d: held cutoff %d moved prematurely while suffix still fit", i, held)
+					}
+					if boundary.advanced {
+						advances++
+						if boundary.limitingDimension != tc.wantDim {
+							t.Fatalf("step %d: limitingDimension = %q, want %q", i, boundary.limitingDimension, tc.wantDim)
+						}
+					} else if boundary.limitingDimension != "" {
+						t.Fatalf("step %d: non-advancing step reported limitingDimension = %q", i, boundary.limitingDimension)
+					}
+					held = boundary.startOrd
+					if suffixUsage(rows, held).exceeds(tc.alloc) {
+						t.Fatalf("step %d: suffix from %d exceeds alloc %+v", i, held, tc.alloc)
+					}
+				}
+				if advances > maxAdvances {
+					t.Fatalf("advances = %d, want <= %d (ceil(%d*%d/32)+1)", advances, maxAdvances, N, r)
+				}
+			})
+		}
+	}
+}
+
+// TestConstrainedWindowsHoldAndLeaveFeasibleReserve independently checks small
+// windows, variable-size/gapped rows, oversized results, and tighter final fit
+// without coupling them to the dense-grid ceiling.
+func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
+	t.Run("small window never moves prematurely and preserves feasible reserve", func(t *testing.T) {
+		// 10-row window: lessReserve leaves 5 rows -> 4 rows after 2-row exchange alignment.
+		alloc := workingSetAllocation{rows: 10, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		var held int64
+		for i := range 30 {
+			ord := int64(1 + i*2)
+			rows = append(rows, ordExchange(ord, "small")...)
+			prevFits := held > 0 && !suffixUsage(rows, held).exceeds(alloc)
+			boundary := selectWorkingSetBoundary(rows, alloc, held)
+			if prevFits && (boundary.advanced || boundary.startOrd != held) {
+				t.Fatalf("step %d: small window moved prematurely from %d to %d", i, held, boundary.startOrd)
+			}
+			if boundary.advanced {
+				if boundary.limitingDimension != cutoffLimitRows {
+					t.Fatalf("step %d: limitingDimension = %q, want rows", i, boundary.limitingDimension)
+				}
+				// Forced advance must not collapse to the 2-row protected exchange
+				// just to chase a 32-row grid anchor: it must retain 4 rows (policy reserve).
+				kept := suffixUsage(rows, boundary.startOrd).rows
+				if kept < 4 || kept > alloc.rows {
+					t.Fatalf("step %d: forced advance kept %d rows (want 4..%d)", i, kept, alloc.rows)
+				}
+			}
+			held = boundary.startOrd
+		}
+	})
+
+	t.Run("variable sizes and gapped ordinals hold while fitting", func(t *testing.T) {
+		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 12_000}
+		var rows []api.Message
+		var held int64
+		ord := int64(7)
+		for i := range 50 {
+			body := strings.Repeat("v", 150+(i%5)*400)
+			rows = append(rows, ordExchange(ord, body)...)
+			ord += 2 + int64(i%4)*7
+			prevFits := held > 0 && !suffixUsage(rows, held).exceeds(alloc)
+			boundary := selectWorkingSetBoundary(rows, alloc, held)
+			if prevFits && (boundary.advanced || boundary.startOrd != held) {
+				t.Fatalf("step %d: moved prematurely from %d to %d", i, held, boundary.startOrd)
+			}
+			if boundary.advanced && boundary.limitingDimension == "" {
+				t.Fatalf("step %d: forced advance missing limiting dimension", i)
+			}
+			at := firstAtOrAfter(rows, boundary.startOrd)
+			if completeExchangeStart(rows, at) != at {
+				t.Fatalf("step %d: cutoff %d split an exchange", i, boundary.startOrd)
+			}
+			held = boundary.startOrd
+		}
+	})
+
+	t.Run("oversized result preserves protected exchange without premature move", func(t *testing.T) {
+		alloc := workingSetAllocation{rows: 32, tokens: 1 << 30, bytes: 4000}
+		var rows []api.Message
+		var held int64
+		for i := range 4 {
+			rows = append(rows, ordExchange(int64(1+i*2), strings.Repeat("a", 200))...)
+			boundary := selectWorkingSetBoundary(rows, alloc, held)
+			if held > 0 && boundary.advanced {
+				t.Fatalf("small append %d moved prematurely", i)
+			}
+			held = boundary.startOrd
+		}
+		// Append an oversized exchange exceeding bytes budget by itself.
+		rows = append(rows, ordExchange(9, strings.Repeat("Z", 10_000))...)
+		boundary := selectWorkingSetBoundary(rows, alloc, held)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitBytes {
+			t.Fatalf("oversized append: advanced=%v dim=%q, want true/bytes", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 9 {
+			t.Fatalf("oversized append: startOrd=%d, want protected exchange 9", boundary.startOrd)
+		}
+	})
+
+	t.Run("tighter final fit reports tokens and coordinates with working set", func(t *testing.T) {
+		cfg := compaction.DefaultCompactionConfig()
+		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
+		svc, sqlStore, sess := stableTurnSession(t, cfg)
+		body := strings.Repeat("recorded observation ", 16)
+		seedTurn(t, sqlStore, sess.ID, 40, body)
+		frame := strings.Repeat("Standing instructions. ", 5000)
+		budgets := fixedBudgets{window: cfg.ModelContextWindow}
+
+		sawFitAdvance := false
+		for step := range 40 {
+			testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(7000+step, body)...))
+			history, err := svc.Load(t.Context(), sess)
+			testutil.FailErr(t, "load", err)
+			fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+			testutil.FailErr(t, "fit", err)
+			assertPairedExchanges(t, fitted.Messages)
+			if countID(fitted.Messages, "opener") != 1 {
+				t.Fatalf("step %d: opener lost", step)
+			}
+			facts := fitted.Debug.HistoryCut
+			if facts.Change == cutoffFitAdvanced {
+				sawFitAdvance = true
+				if facts.LimitingDimension != cutoffLimitTokens {
+					t.Fatalf("step %d: fit advance limitingDimension = %q, want tokens", step, facts.LimitingDimension)
+				}
+				if facts.WorkingSetOrd < facts.FitOrd {
+					t.Fatalf("step %d: working set %d lagged behind fit %d", step, facts.WorkingSetOrd, facts.FitOrd)
+				}
+			}
+		}
+		if !sawFitAdvance {
+			t.Fatal("expected at least one tighter final-fit advance")
+		}
+	})
+}
+
+// TestTwoRowAllocationAdvancesEveryTwoRowAppend verifies the boundary case
+// where a 2-row allocation must advance on every 2-row append while keeping
+// the latest 2-row exchange whole.
+func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
+	alloc := workingSetAllocation{rows: 2, tokens: 1 << 30, bytes: 1 << 30}
+	var rows []api.Message
+	var held int64
+	const totalExchanges = 12
+	advances := 0
+	for i := range totalExchanges {
+		ord := int64(1 + i*2)
+		rows = append(rows, ordExchange(ord, "x")...)
+		boundary := selectWorkingSetBoundary(rows, alloc, held)
+		if i == 0 {
+			if boundary.advanced || boundary.startOrd != 1 {
+				t.Fatalf("initial 2-row exchange: advanced=%v startOrd=%d, want false/1", boundary.advanced, boundary.startOrd)
+			}
+		} else {
+			if !boundary.advanced {
+				t.Fatalf("append %d: expected forced advance on 2-row allocation", i)
+			}
+			if boundary.limitingDimension != cutoffLimitRows {
+				t.Fatalf("append %d: limitingDimension = %q, want rows", i, boundary.limitingDimension)
+			}
+			if boundary.startOrd != ord {
+				t.Fatalf("append %d: startOrd = %d, want latest exchange %d", i, boundary.startOrd, ord)
+			}
+			advances++
+		}
+		held = boundary.startOrd
+	}
+	if advances != totalExchanges-1 {
+		t.Fatalf("advances = %d, want %d", advances, totalExchanges-1)
+	}
+	_ = modelcall.HistoryCutFacts{}
+}

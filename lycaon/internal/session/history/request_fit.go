@@ -148,6 +148,11 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	}
 	fullHistory := compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(projection.history))
 	capacity := max(1, (ceiling-frameBudget.Input)*fullHistory/max(1, budget.Input-frameBudget.Input))
+	if promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut); adoptErr == nil && ok && promoted != nil {
+		view = promoted
+		key = m.cutoffKey(ctx, sess, cfg, view)
+		omission.view = view
+	}
 	var record *messageview.Continuation
 	if view != nil && view.Continuation != nil {
 		record = messageview.CloneContinuation(view.Continuation)

@@ -34,6 +34,11 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return nil, fmt.Errorf("session store and session are required")
 	}
+	if refresh && !m.cutoffs.hasSession(sess.ID) {
+		if _, _, err := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryColdOpen); err != nil {
+			return nil, err
+		}
+	}
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil {
 		return nil, err
@@ -68,11 +73,11 @@ func (m *Service) project(ctx context.Context, sess *api.Session, refresh bool) 
 func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *store.CompactionView, cfg compaction.CompactionConfig, refresh bool) ([]api.Message, error) {
 	covered := view.CoveredThroughOrd
 	bounds := canonicalTailBounds(cfg)
-	tail, truncated, err := m.readCanonicalTail(ctx, sess.ID, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
+	tail, truncated, limitDim, err := m.readCanonicalTailWithLimit(ctx, sess.ID, bounds, viewTailStop(covered, activeTurnAllocation(cfg)))
 	if err != nil {
 		return nil, err
 	}
-	tail, truncated = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, bounds)
+	tail, truncated, tailAdvanced := m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, truncated, limitDim, bounds)
 	oldest := int64(0)
 	if len(tail) > 0 {
 		oldest = tail[0].Ord
@@ -82,7 +87,16 @@ func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *
 			return nil, err
 		}
 	}
-	splice := planViewSplice(tail, view, m.cutoffs.holdWorkingSet(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg)))
+	workStart, workAdvanced := m.cutoffs.holdWorkingSetWithAdvance(m.cutoffKey(ctx, sess, cfg, view), sess.ID, tail, activeTurnAllocation(cfg))
+	if refresh && (tailAdvanced || workAdvanced) {
+		if promoted, ok, adoptErr := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut); adoptErr != nil {
+			return nil, adoptErr
+		} else if ok && promoted != nil {
+			view = promoted
+			covered = view.CoveredThroughOrd
+		}
+	}
+	splice := planViewSplice(tail, view, workStart)
 	viewBounds := indexDraftExchanges(view.Messages)
 	var out []api.Message
 	for _, row := range view.Messages {
@@ -113,11 +127,15 @@ func (m *Service) loadViewHistory(ctx context.Context, sess *api.Session, view *
 func (m *Service) loadBoundedCanonicalPromptHistory(ctx context.Context, sess *api.Session, refresh bool) ([]api.Message, error) {
 	cfg := m.compactionConfig(ctx, sess)
 	bounds := canonicalTailBounds(cfg)
-	history, truncated, err := m.readCanonicalTail(ctx, sess.ID, bounds, nil)
+	history, truncated, limitDim, err := m.readCanonicalTailWithLimit(ctx, sess.ID, bounds, nil)
 	if err != nil {
 		return nil, err
 	}
-	history, _ = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, bounds)
+	var tailAdvanced bool
+	history, _, tailAdvanced = m.cutoffs.holdTail(m.cutoffKey(ctx, sess, cfg, nil), sess.ID, history, truncated, limitDim, bounds)
+	if refresh && tailAdvanced {
+		_, _, _ = m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryNecessaryCut)
+	}
 	if len(history) == 0 || history[0].Ord <= 1 {
 		return history, nil
 	}
@@ -156,6 +174,11 @@ func (m *Service) Fit(ctx context.Context, sess *api.Session, history []api.Mess
 func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []api.Message) []api.Message {
 	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.compactionStore == nil) || sess == nil {
 		return history
+	}
+	if refresh && !m.cutoffs.hasSession(sess.ID) {
+		if _, _, err := m.adoptPendingEnrichment(ctx, sess, enrichmentBoundaryColdOpen); err != nil {
+			return nil, err
+		}
 	}
 	view, ok, err := m.compactionStore.GetCompactionView(ctx, sess.ID)
 	if err != nil || !ok || view.Generation < sess.CompactionGeneration {

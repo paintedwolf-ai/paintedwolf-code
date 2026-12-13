@@ -29,6 +29,7 @@ UNION SELECT 'attachment', project_id, blob_id FROM message_attachment_refs
 UNION SELECT 'attachment', project_id, blob_id FROM prompt_attachment_admissions
 UNION SELECT 'spill', project_id, rel_path FROM message_spill_refs
 UNION SELECT 'spill', project_id, rel_path FROM compaction_spill_refs
+UNION SELECT 'spill', project_id, rel_path FROM pending_compaction_spill_refs
 UNION SELECT 'baseline', '', b.id FROM worker_baselines b WHERE EXISTS (SELECT 1 FROM worker_jobs j WHERE j.workspace_baseline_id=b.id OR j.workspace_overlay_id=b.id)
 UNION SELECT 'branch-meta', '', workspace_relpath || '.meta/state.json' FROM worker_jobs WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 `

@@ -42,8 +42,21 @@ func (u *workingSetUsage) add(msg api.Message) {
 	u.bytes += estimateSingleMessageBytes(msg)
 }
 
+func (u workingSetUsage) exceededDimension(alloc workingSetAllocation) string {
+	switch {
+	case u.rows > alloc.rows:
+		return cutoffLimitRows
+	case u.tokens > alloc.tokens:
+		return cutoffLimitTokens
+	case u.bytes > alloc.bytes:
+		return cutoffLimitBytes
+	default:
+		return ""
+	}
+}
+
 func (u workingSetUsage) exceeds(alloc workingSetAllocation) bool {
-	return u.rows > alloc.rows || u.tokens > alloc.tokens || u.bytes > alloc.bytes
+	return u.exceededDimension(alloc) != ""
 }
 
 // draftExchangeBounds indexes each assistant draft that has draft-recovery rows
@@ -117,9 +130,10 @@ func (b draftExchangeBounds) mark(row api.Message) cutoffMark {
 
 // workingSetBoundary names the first row of the canonical recent suffix.
 type workingSetBoundary struct {
-	startOrd int64
-	fullTurn bool
-	advanced bool
+	startOrd          int64
+	fullTurn          bool
+	advanced          bool
+	limitingDimension string
 }
 
 // selectWorkingSetBoundary chooses a complete-exchange start from the rows after
@@ -132,8 +146,13 @@ func selectWorkingSetBoundary(rows []api.Message, alloc workingSetAllocation, he
 		return workingSetBoundary{fullTurn: true}
 	}
 	bounds := indexDraftExchanges(rows)
-	start, advanced := selectCutoff(rows, alloc, held)
-	return workingSetBoundary{startOrd: bounds.minOrd(rows[start]), fullTurn: !advanced && start == first, advanced: advanced}
+	start, advanced, dim := selectCutoffWithDimension(rows, alloc, held)
+	return workingSetBoundary{
+		startOrd:          bounds.minOrd(rows[start]),
+		fullTurn:          !advanced && start == first,
+		advanced:          advanced,
+		limitingDimension: dim,
+	}
 }
 
 // completeExchangeStart returns the first index at or after from whose suffix
