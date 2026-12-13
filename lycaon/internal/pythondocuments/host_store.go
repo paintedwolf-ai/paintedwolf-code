@@ -9,8 +9,10 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -123,7 +125,11 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
 	if lstatErr == nil {
-		dev, ino, _ := fspath.StatDevIno(linfo)
+		dev, ino, hasID := fspath.StatDevIno(linfo)
+		backingID := ""
+		if hasID {
+			backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+		}
 		atime, okAt := fseffect.AccessTime(linfo)
 		if !okAt {
 			atime = linfo.ModTime().UTC()
@@ -138,9 +144,12 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Dev:        dev,
 				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -159,10 +168,13 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Dev:        dev,
 				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
-					DiskSHA256: SHA256Hex([]byte(linkTarget)),
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -192,14 +204,32 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Absent:           draft.Absent,
 			}
 			var mode fs.FileMode = 0o644
+			var dev, ino uint64
+			var atime, mtime time.Time
 			if lstatErr == nil {
 				mode = linfo.Mode()
+				mtime = linfo.ModTime().UTC()
+				if at, okAt := fseffect.AccessTime(linfo); okAt {
+					atime = at.UTC()
+				} else {
+					atime = mtime
+				}
+				if d, i, hasID := fspath.StatDevIno(linfo); hasID {
+					dev, ino = d, i
+					rev.BackingIdentity = strconv.FormatUint(d, 10) + ":" + strconv.FormatUint(i, 10)
+				}
+				rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
+				rev.HasModTime = true
 			}
 			return DocumentSnapshot{
-				Target:   resolved,
-				Revision: rev,
-				Bytes:    append([]byte(nil), draft.Bytes...),
-				Mode:     mode,
+				Target:     resolved,
+				Revision:   rev,
+				Bytes:      append([]byte(nil), draft.Bytes...),
+				Mode:       mode,
+				AccessTime: atime,
+				ModTime:    mtime,
+				Dev:        dev,
+				Inode:      ino,
 			}, pythonruntime.ErrnoSuccess
 		}
 	}
@@ -224,7 +254,11 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
 	sha := SHA256Hex(data)
-	dev, ino, _ := fspath.StatDevIno(linfo)
+	dev, ino, hasID := fspath.StatDevIno(linfo)
+	backingID := ""
+	if hasID {
+		backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+	}
 	atime, okAt := fseffect.AccessTime(linfo)
 	if !okAt {
 		atime = linfo.ModTime().UTC()
@@ -243,6 +277,9 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
+			HasModTime:       true,
 		},
 	}, pythonruntime.ErrnoSuccess
 }
@@ -261,11 +298,19 @@ func (s *HostDocumentStore) StatDocument(ctx context.Context, target pythonrunti
 		if err != nil {
 			return DocumentSnapshot{Target: target}, mapOSErrno(err)
 		}
+		dev, ino, _ := fspath.StatDevIno(info)
+		atime, okAt := fseffect.AccessTime(info)
+		if !okAt {
+			atime = info.ModTime().UTC()
+		}
 		return DocumentSnapshot{
-			Target:  target,
-			Mode:    info.Mode(),
-			ModTime: info.ModTime().UTC(),
-			IsDir:   true,
+			Target:     target,
+			Mode:       info.Mode(),
+			AccessTime: atime.UTC(),
+			ModTime:    info.ModTime().UTC(),
+			IsDir:      true,
+			Dev:        dev,
+			Inode:      ino,
 		}, pythonruntime.ErrnoSuccess
 	}
 	return s.ReadDocument(ctx, target)

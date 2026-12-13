@@ -3,6 +3,8 @@ package pythonruntime
 import (
 	"context"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
@@ -38,8 +40,16 @@ func TestViewGateOneWayAndControlBridge(t *testing.T) {
 	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_WRONLY, 0); errno != experimentalsys.EACCES {
 		t.Fatalf("write open activate: got %v, want EACCES", errno)
 	}
+	// Directory open on regular activation file must return ENOTDIR without activating.
+	if _, errno := bridge.OpenFile(GuestActivateFile, experimentalsys.O_RDONLY|experimentalsys.O_DIRECTORY, 0); errno != experimentalsys.ENOTDIR {
+		t.Fatalf("O_DIRECTORY open activate: got %v, want ENOTDIR", errno)
+	}
+	// Raw parent traversal into activate must return EPERM without activating.
+	if _, errno := bridge.OpenFile("../.pw_http/activate", experimentalsys.O_RDONLY, 0); errno != experimentalsys.EPERM {
+		t.Fatalf("raw traversal activate: got %v, want EPERM", errno)
+	}
 	if gate.Active() {
-		t.Fatal("refused write open must not activate ViewGate")
+		t.Fatal("refused opens must not activate ViewGate")
 	}
 
 	// First read-only open activates atomically and returns an EOF handle.
@@ -154,4 +164,109 @@ func TestValidateInvocationMounts(t *testing.T) {
 	}
 	// Sanity check unused import.
 	_ = fs.ModeDir
+}
+
+func TestCleanupStaleScratchRespectsOSHeldLease(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	lease, err := createLeasedScratchDir(root)
+	if err != nil {
+		t.Fatalf("createLeasedScratchDir: %v", err)
+	}
+	defer lease.Release()
+	activeDir := lease.Dir()
+
+	// Guest cleanup of temp contents inside activeDir cannot remove or touch the
+	// sibling lease file outside activeDir.
+	ctfs, err := NewConfinedTempFS(activeDir, false, nil)
+	if err != nil {
+		t.Fatalf("NewConfinedTempFS: %v", err)
+	}
+	defer func() { _ = ctfs.Close() }()
+	f, errno := ctfs.OpenFile("scratch.tmp", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o600)
+	if errno != 0 {
+		t.Fatalf("open scratch.tmp: %v", errno)
+	}
+	_ = f.Close()
+	if uerr := ctfs.Unlink("scratch.tmp"); uerr != 0 {
+		t.Fatalf("unlink scratch.tmp: %v", uerr)
+	}
+
+	// Create an orphaned directory (no active lease).
+	orphanDir, err := os.MkdirTemp(root, "pw-py-scratch-*")
+	if err != nil {
+		t.Fatalf("MkdirTemp orphan: %v", err)
+	}
+
+	removed, err := CleanOrphanedScratchDirs(root)
+	if err != nil {
+		t.Fatalf("CleanOrphanedScratchDirs: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (orphan only)", removed)
+	}
+	if _, err := os.Stat(activeDir); err != nil {
+		t.Fatalf("active leased dir was unexpectedly removed: %v", err)
+	}
+	if _, err := os.Stat(orphanDir); !os.IsNotExist(err) {
+		t.Fatalf("orphan dir still exists: %v", err)
+	}
+}
+
+func TestConfinedTempFSRejectsHardLinkBeforeTruncateAndStaleHandles(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	tracked := filepath.Join(base, "tracked.txt")
+	if err := os.WriteFile(tracked, []byte("KEEP_ME"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmpDir := filepath.Join(base, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tracked, filepath.Join(tmpDir, "hardlink.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	stale := false
+	ctfs, err := NewConfinedTempFS(tmpDir, false, func() error {
+		if stale {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ctfs.Close() }()
+
+	// Opening an existing hard link with O_WRONLY|O_TRUNC must fail WITHOUT truncating tracked.txt!
+	if f, errno := ctfs.OpenFile("hardlink.txt", experimentalsys.O_WRONLY|experimentalsys.O_TRUNC, 0o600); errno == 0 {
+		_ = f.Close()
+		t.Fatal("expected hard link open with O_TRUNC to be rejected")
+	}
+	got, err := os.ReadFile(tracked)
+	if err != nil || string(got) != "KEEP_ME" {
+		t.Fatalf("tracked.txt was modified/truncated via hard link: got %q err=%v", string(got), err)
+	}
+
+	// Open a normal temp file, then mark directory stale -> already-open handle writes/truncates/utimens must fail!
+	f, errno := ctfs.OpenFile("own.txt", experimentalsys.O_RDWR|experimentalsys.O_CREAT, 0o600)
+	if errno != 0 {
+		t.Fatalf("open own.txt: %v", errno)
+	}
+	defer func() { _ = f.Close() }()
+	if _, werr := f.Write([]byte("ok")); werr != 0 {
+		t.Fatalf("initial write: %v", werr)
+	}
+	stale = true
+	if _, werr := f.Write([]byte("more")); werr == 0 {
+		t.Fatal("expected write on stale handle to fail closed")
+	}
+	if terr := f.Truncate(0); terr == 0 {
+		t.Fatal("expected truncate on stale handle to fail closed")
+	}
+	if uerr := f.Utimens(1_000_000_000, 1_000_000_000); uerr == 0 {
+		t.Fatal("expected utimens on stale handle to fail closed")
+	}
 }

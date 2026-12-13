@@ -54,7 +54,7 @@ func (a *OverlayAdapter) Open(ctx context.Context, req pythonruntime.OpenRequest
 }
 
 func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID string, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	n, exists := a.scratch[k]
 	if exists && n.kind == nodeTombstone {
 		exists = false
@@ -107,7 +107,7 @@ func (a *OverlayAdapter) openScratchLocked(ctx context.Context, parentOpID strin
 }
 
 func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID string, target pythonruntime.CanonicalTarget, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if ov, inOverlay := a.overlay[k]; inOverlay && ov.kind != nodeTombstone {
 		return a.openExistingOverlayNodeLocked(parentOpID, ov, req, isWrite)
 	}
@@ -379,7 +379,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 		mutationSeq:      a.allocSeqLocked(),
 		parentOpID:       parentOpID,
 	}
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		a.scratch[k] = node
 	} else {
@@ -412,7 +412,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	if info.IsDir {
 		return pythonruntime.ErrnoEISDIR
 	}
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
@@ -457,7 +457,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	if len(entries) > 0 {
 		return pythonruntime.ErrnoEEXIST
 	}
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	if target.Namespace == pythonruntime.NamespaceScratch {
 		delete(a.scratch, k)
 		return pythonruntime.ErrnoSuccess
@@ -511,8 +511,8 @@ func (a *OverlayAdapter) Rename(ctx context.Context, oldPath, newPath string) py
 		return errParent
 	}
 
-	oldKey := CanonicalKeyOf(oldTarget)
-	newKey := CanonicalKeyOf(newTarget)
+	oldKey := a.canonicalKey(oldTarget)
+	newKey := a.canonicalKey(newTarget)
 	if oldTarget.Namespace == pythonruntime.NamespaceScratch {
 		return a.renameScratchLocked(oldKey, newKey, newTarget)
 	}

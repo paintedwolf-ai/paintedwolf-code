@@ -147,7 +147,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		a.mu.Lock()
 		delete(a.overlay, m.key)
 		if m.source != nil {
-			delete(a.overlay, CanonicalKeyOf(*m.source))
+			delete(a.overlay, a.canonicalKey(*m.source))
 		}
 		a.mu.Unlock()
 	}
@@ -161,7 +161,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 	subsumedSources := make(map[CanonicalKey]bool)
 	for _, n := range a.overlay {
 		if n.kind != nodeTombstone && n.originTarget != nil {
-			subsumedSources[CanonicalKeyOf(*n.originTarget)] = true
+			subsumedSources[a.canonicalKey(*n.originTarget)] = true
 		}
 	}
 
@@ -190,6 +190,10 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			explicitMt = &t
 		}
 		parentOpID := n.parentOpID
+		metaParentOpID := n.metadataParentOpID
+		if metaParentOpID == "" {
+			metaParentOpID = parentOpID
+		}
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
 		n.mu.Unlock()
@@ -249,7 +253,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					isDir:            true,
 					accessTime:       explicitAt,
 					modifyTime:       explicitMt,
-					parentOpID:       parentOpID,
+					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})
@@ -300,7 +304,7 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					target:           target,
 					accessTime:       explicitAt,
 					modifyTime:       explicitMt,
-					parentOpID:       parentOpID,
+					parentOpID:       metaParentOpID,
 					writeOriginFrame: wFrame,
 					flushCloseFrame:  fcFrame,
 				})

@@ -2,6 +2,8 @@ package projectpaths
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"path"
 	"path/filepath"
 	"sort"
@@ -398,16 +400,18 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 		})
 	}
 	guestPath := joinGuestPosix(entry.LogicalDir, rel)
-	backingID, isDir, probeErr := probeConfinedEntryIdentity(entry, rel)
+	backingID, mode, probeErr := probeConfinedEntryIdentity(entry, rel)
 	if probeErr != nil {
-		// Allow an unsaved editor-only draft without a backing file to proceed
-		// using metadata-only VisitUnsavedDocuments (never reading script bytes).
+		// Only fall back to unsaved editor metadata when the backing file is
+		// genuinely absent on disk (never masking confinement or access errors).
 		hasDraft := false
-		if tc.Source.EditorDocuments != nil && entry.Kind == PythonMountProject {
+		if errors.Is(probeErr, fs.ErrNotExist) && tc.Source.EditorDocuments != nil && entry.Kind == PythonMountProject {
 			if branch, berr := tc.SourceBranch(entry.RootID); berr == nil {
 				_ = tc.Source.EditorDocuments.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, entry.RootID, rel, false, func(st tools.EditorDocumentState) error {
-					hasDraft = true
-					backingID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
+					if st.RootID == entry.RootID && st.Path == rel && st.ID != "" {
+						hasDraft = true
+						backingID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
+					}
 					return nil
 				})
 			}
@@ -418,10 +422,9 @@ func BindPythonScript(ctx context.Context, tc tools.ToolContext, layout PythonLa
 				"tool":   "python",
 			})
 		}
-	}
-	if isDir {
+	} else if !mode.IsRegular() {
 		return PythonBoundTarget{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
-			"reason": "script path is a directory: " + rawScript,
+			"reason": "script path is not a regular file: " + rawScript,
 			"tool":   "python",
 		})
 	}
@@ -483,7 +486,9 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 		}
 		curID := ""
 		_ = tc.Source.EditorDocuments.VisitUnsavedDocuments(ctx, tc.Identity.ProjectID, branch, entry.RootID, rel, false, func(st tools.EditorDocumentState) error {
-			curID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
+			if st.RootID == entry.RootID && st.Path == rel && st.ID != "" {
+				curID = "editor:" + st.ID + ":" + strconv.FormatInt(st.Revision, 10)
+			}
 			return nil
 		})
 		if curID == "" || curID != bound.BackingIdentity {
@@ -494,24 +499,37 @@ func RevalidatePythonBoundTarget(ctx context.Context, tc tools.ToolContext, layo
 		}
 		return nil
 	}
-	curID, curDir, err := probeConfinedEntryIdentity(entry, rel)
-	if err != nil || curID == "" || curID != bound.BackingIdentity || curDir != bound.IsDir {
+	curID, curMode, err := probeConfinedEntryIdentity(entry, rel)
+	if err != nil || curID == "" || curID != bound.BackingIdentity {
 		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
 			"reason": "bound path changed between approval and execution",
+			"tool":   "python",
+		})
+	}
+	if bound.IsDir {
+		if !curMode.IsDir() {
+			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+				"reason": "bound cwd is no longer a directory",
+				"tool":   "python",
+			})
+		}
+	} else if !curMode.IsRegular() {
+		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+			"reason": "bound script is no longer a regular file",
 			"tool":   "python",
 		})
 	}
 	return nil
 }
 
-func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, bool, error) {
+func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, fs.FileMode, error) {
 	rootDir := filepath.FromSlash(entry.LogicalDir)
 	if entry.PhysicalDir != "" {
 		rootDir = filepath.FromSlash(entry.PhysicalDir)
 	}
 	rr, err := fseffect.OpenReadRoot(rootDir)
 	if err != nil {
-		return "", false, err
+		return "", 0, err
 	}
 	defer func() { _ = rr.Close() }()
 	targetRel := "."
@@ -520,14 +538,13 @@ func probeConfinedEntryIdentity(entry PythonMountEntry, rel string) (string, boo
 	}
 	info, err := rr.Stat(targetRel, true, nil)
 	if err != nil {
-		return "", false, err
+		return "", 0, err
 	}
-	isDir := info.Mode.IsDir()
 	if !info.POSIX && info.Inode == 0 {
-		return "", isDir, nil
+		return "", info.Mode, nil
 	}
 	id := strconv.FormatUint(info.Device, 10) + ":" + strconv.FormatUint(info.Inode, 10)
-	return id, isDir, nil
+	return id, info.Mode, nil
 }
 
 func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel string) (PythonBoundTarget, error) {
@@ -538,8 +555,8 @@ func validatePythonDirTarget(submitted string, entry PythonMountEntry, rel strin
 			Data: map[string]any{"cwd": submitted, "tool": "python"},
 		}
 	}
-	backingID, isDir, err := probeConfinedEntryIdentity(entry, rel)
-	if err != nil || !isDir {
+	backingID, mode, err := probeConfinedEntryIdentity(entry, rel)
+	if err != nil || !mode.IsDir() {
 		return PythonBoundTarget{}, &toolrejection.ToolReject{
 			Code: "CWD_NOT_DIRECTORY",
 			Data: map[string]any{"cwd": submitted, "tool": "python"},

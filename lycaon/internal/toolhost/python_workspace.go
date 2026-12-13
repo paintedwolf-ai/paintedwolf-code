@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -39,6 +40,7 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 			Branch:      entry.Branch,
 			GuestPath:   entry.LogicalDir,
 			PhysicalDir: entry.PhysicalDir,
+			Folding:     layeredfs.ProbeNameFolding(dir),
 			Default:     entry.Active,
 			ReadOnly:    entry.ReadOnly,
 		})

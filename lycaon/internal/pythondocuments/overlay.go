@@ -31,8 +31,9 @@ type overlayNode struct {
 	modTime          time.Time
 	atimeExplicit    bool
 	mtimeExplicit    bool
-	metadataModified bool
-	metadataSeq      uint64
+	metadataModified   bool
+	metadataSeq        uint64
+	metadataParentOpID string
 	dev              uint64
 	inode            uint64
 	linkTarget       string
@@ -128,7 +129,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 	for k, v := range cfg.ReadOnlyFiles {
 		roFiles[k] = append([]byte(nil), v...)
 	}
-	return &OverlayAdapter{
+	a := &OverlayAdapter{
 		executionID:    cfg.ExecutionID,
 		store:          cfg.Store,
 		evidence:       cfg.Evidence,
@@ -141,11 +142,22 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		sharedTempPath: cfg.SharedTempPath,
 		cwd:            cleanRelPath(cfg.CWD),
 		roFiles:        roFiles,
-		pins:           NewRevisionPinTable(now),
 		overlay:        make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
 		nextInode:      100_000,
 	}
+	a.pins = NewRevisionPinTableWithKeyFn(now, a.canonicalKey)
+	return a
+}
+
+func (a *OverlayAdapter) canonicalKey(target pythonruntime.CanonicalTarget) CanonicalKey {
+	k := CanonicalKeyOf(target)
+	if k.Namespace == pythonruntime.NamespaceWorkspace && k.RelPath != "" {
+		if r, ok := a.rootsByID[k.RootID]; ok && r.Folding.Folds() {
+			k.RelPath = r.Folding.RelKey(k.RelPath)
+		}
+	}
+	return k
 }
 
 // Pins returns the adapter's canonical earliest-base revision pin table.

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -48,6 +49,9 @@ type DocumentRevision struct {
 	DocumentID       string `json:"document_id,omitempty"`
 	DocumentRevision string `json:"document_revision,omitempty"`
 	DiskSHA256       string `json:"disk_sha256,omitempty"`
+	BackingIdentity  string `json:"backing_identity,omitempty"`
+	ModTimeUnixNano  int64  `json:"mod_time_unix_nano,omitempty"`
+	HasModTime       bool   `json:"has_mod_time,omitempty"`
 	Absent           bool   `json:"absent,omitempty"`
 	UnsavedDraft     bool   `json:"unsaved_draft,omitempty"`
 }
@@ -128,6 +132,7 @@ type RootSpec struct {
 	Branch      string
 	GuestPath   string
 	PhysicalDir string
+	Folding     layeredfs.NameFolding
 	Default     bool
 	ReadOnly    bool
 }

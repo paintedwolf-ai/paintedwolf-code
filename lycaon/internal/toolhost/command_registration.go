@@ -112,7 +112,13 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	priorBound, _ := tc.Host.BoundPython.(*projectpaths.PythonBoundInvocation)
 	var boundCwd projectpaths.PythonBoundTarget
 	if validated.Cwd != "" || !isHelpOrPip {
-		if priorBound != nil && priorBound.HasCWD {
+		if priorBound != nil {
+			if !priorBound.HasCWD || priorBound.CWD.Submitted != validated.Cwd {
+				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+					"reason": "cwd changed between approval and execution",
+					"tool":   "python",
+				})
+			}
 			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.CWD); err != nil {
 				return "", err
 			}
@@ -127,7 +133,13 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	}
 	if validated.Script != "" {
 		var boundScript projectpaths.PythonBoundTarget
-		if priorBound != nil && priorBound.HasScript {
+		if priorBound != nil {
+			if !priorBound.HasScript || priorBound.Script.Submitted != validated.Script {
+				return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+					"reason": "script changed between approval and execution",
+					"tool":   "python",
+				})
+			}
 			if err := projectpaths.RevalidatePythonBoundTarget(ctx, tc, layout, priorBound.Script); err != nil {
 				return "", err
 			}

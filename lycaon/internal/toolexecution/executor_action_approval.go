@@ -90,35 +90,31 @@ func (e *Approvals) awaitApproval(
 	} else if tool == "python" {
 		rawCwd, _ := args["cwd"].(string)
 		script, _ := args["script"].(string)
+		mod, _ := args["module"].(string)
+		isHelpOrPip := strings.TrimSpace(mod) == "pip" || strings.TrimSpace(mod) == "portablepython.help"
 		layout := projectpaths.BuildPythonLayout(tc, tc.Source.ReadOnly || tc.Source.AskMode)
 		var boundInv projectpaths.PythonBoundInvocation
-		if boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd); cwdErr == nil {
+		if rawCwd != "" || !isHelpOrPip {
+			boundCwd, cwdErr := projectpaths.BindPythonCWD(ctx, tc, layout, rawCwd)
+			if cwdErr != nil {
+				return nil, cwdErr
+			}
 			boundInv.CWD = boundCwd
 			boundInv.HasCWD = true
 			if script != "" {
-				if boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script); scriptErr == nil && boundScript.GuestPath != "" {
-					boundInv.Script = boundScript
-					boundInv.HasScript = true
-					action.Presentation.Command = boundScript.GuestPath
-				} else {
-					action.Presentation.Command = script
+				boundScript, scriptErr := projectpaths.BindPythonScript(ctx, tc, layout, boundCwd, script)
+				if scriptErr != nil {
+					return nil, scriptErr
 				}
+				boundInv.Script = boundScript
+				boundInv.HasScript = true
+				action.Presentation.Command = boundScript.GuestPath
 			}
-			tcPtr.Host.BoundPython = &boundInv
-		} else if script != "" {
-			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
-				action.Presentation.Command = abs
-			} else {
-				action.Presentation.Command = script
-			}
-		} else if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
+		}
+		if action.Presentation.Command == "" && strings.TrimSpace(mod) != "" {
 			action.Presentation.Command = "-m " + mod
 		}
-		if action.Presentation.Command == "" {
-			if mod, _ := args["module"].(string); strings.TrimSpace(mod) != "" {
-				action.Presentation.Command = "-m " + mod
-			}
-		}
+		tcPtr.Host.BoundPython = &boundInv
 	}
 	if tool == "command_stop" && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)

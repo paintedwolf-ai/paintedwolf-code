@@ -130,7 +130,7 @@ func (a *OverlayAdapter) Utimens(ctx context.Context, rawPath string, atim, mtim
 		return pythonruntime.ErrnoEROFS
 	}
 
-	k := CanonicalKeyOf(target)
+	k := a.canonicalKey(target)
 	node, inOverlay := a.overlay[k]
 	if inOverlay && node.kind == nodeTombstone {
 		return pythonruntime.ErrnoENOENT
@@ -203,8 +203,8 @@ func (a *OverlayAdapter) applyNodeTimesLocked(node *overlayNode, atim, mtim int6
 	}
 	if node.metadataModified {
 		node.metadataSeq = a.allocSeqLocked()
-		if node.parentOpID == "" && parentOpID != "" {
-			node.parentOpID = parentOpID
+		if parentOpID != "" {
+			node.metadataParentOpID = parentOpID
 		}
 	}
 	target := node.target
