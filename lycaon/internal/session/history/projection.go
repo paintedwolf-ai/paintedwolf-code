@@ -257,6 +257,7 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
 		return history
 	}
+	origGen := sess.CompactionGeneration
 	sess.CompactionGeneration = view.Generation
 	cfg := m.compactionConfig(ctx, sess)
 	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg); ok {
@@ -270,6 +271,7 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 		recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 		text, renderErr := compaction.RenderContinuation(ctx, record, recall, 0)
 		if renderErr != nil {
+			sess.CompactionGeneration = origGen
 			return history
 		}
 		continuationText = text
@@ -347,41 +349,23 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	}
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
-		var tailOldest int64
-		for _, msg := range tail {
-			if msg.Ord > 0 && (tailOldest == 0 || msg.Ord < tailOldest) {
-				tailOldest = msg.Ord
-			}
-		}
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		recomputed, noticeErr := tailOmissionNotices(ctx, m.recallAvailable, sess, effectiveCovered, tailOldest, combined)
-		if noticeErr == nil {
-			notices = recomputed
-		} else {
-			notices = filterPostViewNotices(notices, effectiveCovered, tailOldest)
+		intervals, ok := postViewOmissionIntervals(notices, effectiveCovered, combined)
+		if !ok {
+			sess.CompactionGeneration = origGen
+			return history
 		}
-		if len(notices) > 0 {
-			combined = insertHistoryCoverageNotices(combined, notices, tailOldest)
+		recall := m.recallAvailable != nil && m.recallAvailable(ctx, sess)
+		postNotices, noticeErr := renderOmissionNoticesForIntervals(ctx, recall, intervals)
+		if noticeErr != nil {
+			sess.CompactionGeneration = origGen
+			return history
+		}
+		if len(postNotices) > 0 {
+			combined = insertHistoryCoverageNotices(combined, postNotices, 0)
 		}
 	}
 	return api.FilterPromptHistory(combined)
-}
-
-func filterPostViewNotices(notices []api.Message, covered, tailOldest int64) []api.Message {
-	if tailOldest <= covered+1 {
-		return nil
-	}
-	var kept []api.Message
-	for _, n := range notices {
-		if _, through, ok := parseOmissionSignal(n.HostSignalID); ok {
-			if through > covered {
-				kept = append(kept, n)
-			}
-			continue
-		}
-		kept = append(kept, n)
-	}
-	return kept
 }
 
 // withCurrentRequest restores the active human opener when it predates the tail.
