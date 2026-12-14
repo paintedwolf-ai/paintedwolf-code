@@ -95,5 +95,6 @@ def invocations(facts, session_id):
 
 
 def file_writes(facts, session_id, path):
+    write_ops = vocab_catalog.source_write_change_ops()
     return [effect for effect in facts['effects'] if effect['session_id'] == session_id
-            and effect['path'] == path and effect['op'] in {'create', 'write', 'rename'}]
+            and effect['path'] == path and effect['op'] in write_ops]

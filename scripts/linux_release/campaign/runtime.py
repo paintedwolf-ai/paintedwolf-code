@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 from .. import installed_evidence as evidence
+from ..payload_inventory import PAYLOAD_KEYS
 from ..installed_cases.native_package.payload import (
     SETUID_LAUNCHER as RELATIVE_SETUID_LAUNCHER,
     inspect,
@@ -68,7 +69,7 @@ def manifest_payload(payload: object, root: Path, observed: dict[Path, dict]) ->
         raise ValueError("installed manifest differs from the selected native layout")
     entries = {}
     for raw in payload:
-        entry = evidence.object_fields(raw, {"path", "kind", "mode", "sha256", "size", "target"})
+        entry = evidence.object_fields(raw, PAYLOAD_KEYS)
         name = entry["path"]
         rel = PurePosixPath(name) if isinstance(name, str) else None
         if (rel is None or not name or name in {".", "manifest.json"} or rel.is_absolute()

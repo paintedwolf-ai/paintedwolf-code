@@ -60,7 +60,7 @@ from wea.tb05_edits import (
 )
 
 ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
-ALL_FAMILIES: tuple[str, ...] = ("E01", "E02", "E03", "E08", "E10")
+ALL_FAMILIES = tuple(build_tb05_slot_catalog())
 
 
 def _fixture_for_route(route: EditRoute, *, read_form: str = "") -> tuple[str, bytes, bytes, bytes, int, str]:
@@ -1111,7 +1111,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--engine", type=pathlib.Path, default=None, help="Path to pinned product lycaon-dev binary.")
     p.add_argument("--engine-manifest", type=pathlib.Path, default=None, help="Path to TB01 build-manifest.json.")
     p.add_argument("--engine-root", type=pathlib.Path, default=None, help="Path to staged LYCAON_ENGINE_ROOT.")
-    p.add_argument("--families", default="E01,E02,E03,E08,E10", help="Comma-separated families to run.")
+    p.add_argument("--families", default=",".join(ALL_FAMILIES), help="Comma-separated families to run.")
     p.add_argument("--slots", default="", help="Optional comma-separated explicit slot_ids.")
     p.add_argument("--fail-fast", action="store_true", help="Stop on first failing slot.")
     return p

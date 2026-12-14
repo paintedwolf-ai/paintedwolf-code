@@ -81,7 +81,7 @@ def call_facts(bundle, record, call, offered):
     if not matched:
         return facts
     family = [operation, *bundle.children.get(operation["id"], [])]
-    declared_effect_states = frozenset({"unknown", "known", "none"})
+    declared_effect_states = frozenset(bundle.catalog["effect_state"])
     observed_states = {item["effect_state"] for item in family}
     undeclared_states = observed_states - declared_effect_states
     if undeclared_states:

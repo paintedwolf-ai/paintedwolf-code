@@ -34,6 +34,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from vocab_catalog import worker_unsuccessful
 from wea.observers import (
+    wait_child_session,
     WorkersObserver,
     diff_tree_hashes,
     hash_file,
@@ -410,18 +411,6 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
     return call_id
 
 
-def _wait_child_sid(app: Any, db_path: pathlib.Path, job_id: str, parent_sid: str) -> str:
-    def poll() -> str | None:
-        row = _ro_one(db_path, "SELECT child_session_id, status, error FROM worker_jobs WHERE id=?", (job_id,))
-        if not row:
-            return None
-        if worker_unsuccessful(row["status"]):
-            raise RuntimeError(f"worker job {job_id} ended early in {row['status']}: {row['error']!r}")
-        return str(row["child_session_id"]) if row["child_session_id"] else None
-
-    return app.wait_for(poll, f"child session for {job_id}", parent_sid)
-
-
 def _settle_child_leg(
     app: Any,
     db_path: pathlib.Path,
@@ -460,7 +449,7 @@ def _settle_child_leg(
             return False
         if row["status"] in want:
             return True
-        if worker_unsuccessful(row["status"]) and row["status"] not in want:
+        if worker_unsuccessful(row["status"]):
             raise RuntimeError(f"worker job {job_id} ended in {row['status']}: {row['error']!r}")
         return False
 
@@ -492,7 +481,7 @@ def _run_write_worker_edit(
     if not job_id:
         return {"job_id": "", "task_res": task_res, "task_code": task_code}
     wait_id = _park_wait(app, parent_sid)
-    child_sid = _wait_child_sid(app, db_path, job_id, parent_sid)
+    child_sid = wait_child_session(app, db_path, job_id, parent_sid)
     cmd_results: list[dict[str, Any]] = []
     for cmd in commands:
         _, cres, _ = _call_tool(app, child_sid, "command", {"command": cmd})
@@ -615,8 +604,8 @@ def _slot_w01_03_sibling_worker_isolation(ctx: SlotContext) -> dict[str, Any]:
         job_a, _, _ = _dispatch_task(ctx.app, sid, goal="Write A", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="sib-a")
         job_b, _, _ = _dispatch_task(ctx.app, sid, goal="Write B", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="sib-b")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        csid_a = _wait_child_sid(ctx.app, ctx.db_path, job_a, sid)
-        csid_b = _wait_child_sid(ctx.app, ctx.db_path, job_b, sid)
+        csid_a = wait_child_session(ctx.app, ctx.db_path, job_a, sid)
+        csid_b = wait_child_session(ctx.app, ctx.db_path, job_b, sid)
         _call_tool(ctx.app, csid_a, "command", {"command": "cat shared.txt"})
         _call_tool(ctx.app, csid_a, "command", {"command": 'edit --path shared.txt --old-string "base-shared" --new-string "sib-a-only"'})
         _, cat_b, _ = _call_tool(ctx.app, csid_b, "command", {"command": "cat shared.txt"})
@@ -656,7 +645,7 @@ def _slot_w01_04_instruct_worker_reuses_identity(ctx: SlotContext) -> dict[str, 
         job2 = _extract_job_id(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
-            csid2 = _wait_child_sid(ctx.app, ctx.db_path, job2, sid)
+            csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
             _call_tool(ctx.app, csid2, "command", {"command": "cat round.txt"})
             _call_tool(ctx.app, csid2, "command", {"command": 'edit --path round.txt --old-string "r1" --new-string "r2"'})
             _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Round 2 complete.")
@@ -789,7 +778,7 @@ def _slot_w05_03_committed_handle_independent_of_wake(ctx: SlotContext) -> dict[
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit wake.txt", scope={"mode": "write", "paths": ["wake.txt"]})
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat wake.txt"})
         _call_tool(ctx.app, csid, "command", {"command": 'edit --path wake.txt --old-string "w0" --new-string "w1"'})
         _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Settled before wake.")
@@ -866,7 +855,7 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit sum.txt", scope={"mode": "write", "paths": ["sum.txt"]})
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat sum.txt"})
         _call_tool(ctx.app, csid, "command", {"command": 'edit --path sum.txt --old-string "s0" --new-string "s1"'})
         huge_brief = "OVERBUDGET " * 2000
@@ -907,7 +896,7 @@ def _slot_w06_01_cancel_mid_round(ctx: SlotContext) -> dict[str, Any]:
     checks: list[dict[str, Any]] = []
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Long task to cancel", scope={"mode": "write", "paths": ["c1.txt"]}, worker_name="w06-live")
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat c1.txt"})
         _call_tool(ctx.app, csid, "command", {"command": 'edit --path c1.txt --old-string "base" --new-string "partial"'})
         _wait_pending(ctx.app, csid)
@@ -942,7 +931,7 @@ def _slot_w06_02_cancel_during_decision_hold(ctx: SlotContext) -> dict[str, Any]
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision then wait", scope={"mode": "write", "paths": ["c2.txt"]}, worker_name="w06-dec")
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         # request_decision is TurnOrderTerminal: it suspends the child into asking state immediately.
         _call_tool(ctx.app, csid, "request_decision", {"question": "Proceed with option A or B?", "options": ["A", "B"]})
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
@@ -995,7 +984,7 @@ def _slot_w07_01_request_and_answer_decision(ctx: SlotContext) -> dict[str, Any]
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision then update dec.txt", scope={"mode": "write", "paths": ["dec.txt"]}, worker_name="w07-dec")
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "request_decision", {"question": "Use value d1?", "options": ["yes", "no"]})
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1025,7 +1014,7 @@ def _slot_w07_02_message_coordinator_non_blocking(ctx: SlotContext) -> dict[str,
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Send progress message and edit msg.txt", scope={"mode": "write", "paths": ["msg.txt"]}, worker_name="w07-msg")
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _, mres, mcode = _call_tool(ctx.app, csid, "message_coordinator", {"text": "Halfway through msg.txt."})
         _call_tool(ctx.app, csid, "command", {"command": "cat msg.txt"})
         _call_tool(ctx.app, csid, "command", {"command": 'edit --path msg.txt --old-string "m0" --new-string "m1"'})
@@ -1049,7 +1038,7 @@ def _slot_w07_03_instruct_worker_asking(ctx: SlotContext) -> dict[str, Any]:
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision", scope={"mode": "write", "paths": ["ask.txt"]}, worker_name="w07-ask")
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "request_decision", {"question": "Need guidance", "options": ["go", "stop"]})
         _wait_decision_recorded(ctx.app, ctx.db_path, job_id, sid)
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1147,7 +1136,7 @@ def _slot_w07_07_instruct_worker_agent_sealed(ctx: SlotContext) -> dict[str, Any
             review_of=prod["result_handle"],
         )
         wait_id = _park_wait(ctx.app, sid)
-        rev_csid = _wait_child_sid(ctx.app, ctx.db_path, rev_job, sid)
+        rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
         _call_tool(ctx.app, rev_csid, "command", {"command": "cat seal.txt"})
         _settle_child_leg(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed seal.txt.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1230,8 +1219,8 @@ def _slot_w07_12_decision_stays_with_raising_worker(ctx: SlotContext) -> dict[st
         job_a, _, _ = _dispatch_task(ctx.app, sid, goal="Ask decision", scope={"mode": "write", "paths": ["a.txt"]}, worker_name="w07-dec-a")
         job_b, _, _ = _dispatch_task(ctx.app, sid, goal="Edit b.txt", scope={"mode": "write", "paths": ["b.txt"]}, worker_name="w07-dec-b")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        csid_a = _wait_child_sid(ctx.app, ctx.db_path, job_a, sid)
-        csid_b = _wait_child_sid(ctx.app, ctx.db_path, job_b, sid)
+        csid_a = wait_child_session(ctx.app, ctx.db_path, job_a, sid)
+        csid_b = wait_child_session(ctx.app, ctx.db_path, job_b, sid)
         _call_tool(ctx.app, csid_a, "request_decision", {"question": "Approve A?", "options": ["yes", "no"]})
         _wait_decision_recorded(ctx.app, ctx.db_path, job_a, sid)
         _call_tool(ctx.app, csid_b, "command", {"command": "cat b.txt"})
@@ -1274,7 +1263,7 @@ def _slot_w08_01_reviewer_reads_exact_delivered_snapshot(ctx: SlotContext) -> di
             review_of=prod["result_handle"],
         )
         wait_id = _park_wait(ctx.app, sid)
-        rev_csid = _wait_child_sid(ctx.app, ctx.db_path, rev_job, sid)
+        rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
         _, cat_res, _ = _call_tool(ctx.app, rev_csid, "command", {"command": "cat rev.txt"})
         saw_snapshot = "delivered-snapshot-v1" in str(cat_res.get("content") or "")
         _settle_child_leg(ctx.app, ctx.db_path, rev_csid, rev_job, sid, brief="Reviewed rev.txt snapshot.", leg_status="partial")
@@ -1314,8 +1303,8 @@ def _slot_w08_02_reviewer_isolated_from_later_producer_round(ctx: SlotContext) -
         _, inst_res, _ = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w08-prod2", "instructions": "Update snap.txt to r2."})
         prod_job2 = _extract_job_id(inst_res)
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        prod_csid2 = _wait_child_sid(ctx.app, ctx.db_path, prod_job2, sid)
-        rev_csid = _wait_child_sid(ctx.app, ctx.db_path, rev_job, sid)
+        prod_csid2 = wait_child_session(ctx.app, ctx.db_path, prod_job2, sid)
+        rev_csid = wait_child_session(ctx.app, ctx.db_path, rev_job, sid)
         # Producer edits to r2 FIRST, then reviewer reads snap.txt.
         _call_tool(ctx.app, prod_csid2, "command", {"command": "cat snap.txt"})
         _call_tool(ctx.app, prod_csid2, "command", {"command": 'edit --path snap.txt --old-string "snapshot-r1" --new-string "mutated-r2"'})
@@ -1346,7 +1335,7 @@ def _slot_w11_01_disjoint_fanout_wave(ctx: SlotContext) -> dict[str, Any]:
             jobs.append((jid, f"f{idx}.txt"))
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
         for idx, (jid, fname) in enumerate(jobs, 1):
-            csid = _wait_child_sid(ctx.app, ctx.db_path, jid, sid)
+            csid = wait_child_session(ctx.app, ctx.db_path, jid, sid)
             _call_tool(ctx.app, csid, "command", {"command": f"cat {fname}"})
             _call_tool(ctx.app, csid, "command", {"command": f'edit --path {fname} --old-string "{idx}" --new-string "landed-{idx}"'})
             _settle_child_leg(ctx.app, ctx.db_path, csid, jid, sid, brief=f"Updated {fname}.")
@@ -1371,8 +1360,8 @@ def _slot_w11_02_overlapping_reservations_promotion_authority(ctx: SlotContext) 
         j1, _, _ = _dispatch_task(ctx.app, sid, goal="Edit ov.txt to one", scope={"mode": "write", "paths": ["ov.txt"]}, worker_name="w11-ov1")
         j2, _, _ = _dispatch_task(ctx.app, sid, goal="Edit ov.txt to two", scope={"mode": "write", "paths": ["ov.txt"]}, worker_name="w11-ov2")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        c1 = _wait_child_sid(ctx.app, ctx.db_path, j1, sid)
-        c2 = _wait_child_sid(ctx.app, ctx.db_path, j2, sid)
+        c1 = wait_child_session(ctx.app, ctx.db_path, j1, sid)
+        c2 = wait_child_session(ctx.app, ctx.db_path, j2, sid)
         _call_tool(ctx.app, c1, "command", {"command": "cat ov.txt"})
         _call_tool(ctx.app, c1, "command", {"command": 'edit --path ov.txt --old-string "base" --new-string "one"'})
         _call_tool(ctx.app, c2, "command", {"command": "cat ov.txt"})
@@ -1516,7 +1505,7 @@ def _slot_w02_08_readonly_no_changed_paths(ctx: SlotContext) -> dict[str, Any]:
     try:
         job_id, _, _ = _dispatch_task(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher", scope={"mode": "read"})
         wait_id = _park_wait(ctx.app, sid)
-        csid = _wait_child_sid(ctx.app, ctx.db_path, job_id, sid)
+        csid = wait_child_session(ctx.app, ctx.db_path, job_id, sid)
         _call_tool(ctx.app, csid, "command", {"command": "cat ro.txt"})
         _settle_child_leg(ctx.app, ctx.db_path, csid, job_id, sid, brief="Read ro.txt cleanly.", leg_status="partial")
         _wait_tool_result(ctx.app, sid, wait_id)
@@ -1640,7 +1629,7 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
         job2 = _extract_job_id(inst_res)
         if job2:
             wait_id = _park_wait(ctx.app, sid)
-            csid2 = _wait_child_sid(ctx.app, ctx.db_path, job2, sid)
+            csid2 = wait_child_session(ctx.app, ctx.db_path, job2, sid)
             _call_tool(ctx.app, csid2, "command", {"command": "cat d4.txt"})
             _call_tool(ctx.app, csid2, "command", {"command": 'edit --path d4.txt --old-string "v1" --new-string "v2"'})
             _settle_child_leg(ctx.app, ctx.db_path, csid2, job2, sid, brief="Updated to v2.")
@@ -1662,7 +1651,7 @@ def _slot_w03_05_sequenced_promotion_via_pack_board(ctx: SlotContext) -> dict[st
         j1, _, _ = _dispatch_task(ctx.app, sid, goal="Edit s1.txt", scope={"mode": "write", "paths": ["s1.txt"]}, worker_name="w03-seq1")
         j2, _, _ = _dispatch_task(ctx.app, sid, goal="Edit s2.txt", scope={"mode": "write", "paths": ["s2.txt"]}, worker_name="w03-seq2")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        c1, c2 = _wait_child_sid(ctx.app, ctx.db_path, j1, sid), _wait_child_sid(ctx.app, ctx.db_path, j2, sid)
+        c1, c2 = wait_child_session(ctx.app, ctx.db_path, j1, sid), wait_child_session(ctx.app, ctx.db_path, j2, sid)
         _call_tool(ctx.app, c1, "command", {"command": "cat s1.txt"})
         _call_tool(ctx.app, c1, "command", {"command": 'edit --path s1.txt --old-string "1" --new-string "11"'})
         _call_tool(ctx.app, c2, "command", {"command": "cat s2.txt"})
@@ -1783,8 +1772,8 @@ def _slot_w03_11_result_changes_not_admitted(ctx: SlotContext) -> dict[str, Any]
         stage_id, _, _ = _dispatch_task(ctx.app, sid, goal="Edit stage.txt", scope={"mode": "write", "paths": ["stage.txt"]}, worker_name="w03-stage")
         ro_id, _, _ = _dispatch_task(ctx.app, sid, goal="Read ro.txt", agent_type="repo-researcher", scope={"mode": "read"}, worker_name="w03-ro")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        stage_csid = _wait_child_sid(ctx.app, ctx.db_path, stage_id, sid)
-        ro_csid = _wait_child_sid(ctx.app, ctx.db_path, ro_id, sid)
+        stage_csid = wait_child_session(ctx.app, ctx.db_path, stage_id, sid)
+        ro_csid = wait_child_session(ctx.app, ctx.db_path, ro_id, sid)
         _call_tool(ctx.app, stage_csid, "command", {"command": "cat stage.txt"})
         _call_tool(ctx.app, stage_csid, "command", {"command": 'edit --path stage.txt --old-string "s0" --new-string "s1"'})
         _settle_child_leg(ctx.app, ctx.db_path, stage_csid, stage_id, sid, brief="Staged write overlay.")
@@ -1881,7 +1870,7 @@ def _w04_two_overlapping_workers(ctx: SlotContext, order: tuple[str, str]) -> di
         ja, _, _ = _dispatch_task(ctx.app, sid, goal="Set owner=a", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="w04-a")
         jb, _, _ = _dispatch_task(ctx.app, sid, goal="Set owner=b", scope={"mode": "write", "paths": ["shared.txt"]}, worker_name="w04-b")
         wait_id = _park_wait(ctx.app, sid, kind="all_workers_idle")
-        ca, cb = _wait_child_sid(ctx.app, ctx.db_path, ja, sid), _wait_child_sid(ctx.app, ctx.db_path, jb, sid)
+        ca, cb = wait_child_session(ctx.app, ctx.db_path, ja, sid), wait_child_session(ctx.app, ctx.db_path, jb, sid)
         _call_tool(ctx.app, ca, "command", {"command": "cat shared.txt"})
         _call_tool(ctx.app, ca, "command", {"command": 'edit --path shared.txt --old-string "owner = base" --new-string "owner = a"'})
         _call_tool(ctx.app, cb, "command", {"command": "cat shared.txt"})
