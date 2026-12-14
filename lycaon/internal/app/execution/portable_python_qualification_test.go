@@ -440,7 +440,17 @@ func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtes
 	rt.Host.Commands.SetBackgroundRegistry(fixture.Background)
 	recallSvc := recall.NewService(fixture.Database, "")
 	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
-	recallSvc.SetRecordOperationGate(func(context.Context, recall.RecordOperationRequest) error { return nil })
+	recallSvc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, operation string, params map[string]any) error {
+		handle, _ := params["handle"].(string)
+		known, _ := fixture.Background.State(caller.SessionID, handle)
+		if view != "job.output" || operation != "command_output" || caller.SessionID != fixture.Session || handle == "" || !known {
+			return &toolrejection.ToolReject{
+				Code: "RECALL_SCOPE_NOT_PERMITTED",
+				Data: map[string]any{"view": view, "operation": operation, "handle": handle},
+			}
+		}
+		return nil
+	})
 	testutil.FailErr(t, "bind recall job.output view", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
 		JobOutput: (&command.CommandOutputTool{Registry: fixture.Background}).Run,
 	}))
