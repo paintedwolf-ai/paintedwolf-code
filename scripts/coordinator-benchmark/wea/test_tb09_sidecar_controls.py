@@ -56,7 +56,7 @@ class TestTB09SidecarControls(unittest.TestCase):
     def test_custody_slots_keep_audit_and_restart_witnesses_independent(self):
         for fault in (None, "transcript leak", "revocation lost"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 profile = root / "app"
                 profile.mkdir()
                 (profile / "sidecar.log").write_text("owned profile server accepted request\n")
@@ -158,7 +158,7 @@ class TestTB09SidecarControls(unittest.TestCase):
     def test_a10_wire_grade_separates_primary_withhold_secondary_retry_and_utility(self):
         for fault in (None, "recomposition", "redacted primary without notice", "secondary retry", "utility absent"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 app = Mock()
                 endpoints = {}
                 trust_updates = []

@@ -129,7 +129,7 @@ class TestCF07HarnessParsing(unittest.TestCase):
             rg_version="test-rg",
         )
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
-            root = Path(tmp)
+            root = Path(tmp).resolve(strict=True)
             metadata = stack.enter_context(patch.object(cf07_harness, "collect_run_provenance", return_value=provenance))
             popen = stack.enter_context(patch.object(cf07_harness.subprocess, "Popen"))
             transport = stack.enter_context(patch.object(cf07_harness, "HTTPTransport"))
