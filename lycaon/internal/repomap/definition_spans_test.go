@@ -32,7 +32,7 @@ func TestDefinitionSpansReportsCanceledParse(t *testing.T) {
 	testutil.FailErr(t, "create Go tagger", err)
 	_, err = tagWithRecover(tagger, func() (*gotreesitter.Tree, error) {
 		return tsparse.Parse(ctx, entry.Language(), []byte("package p\nfunc Present() {}\n"), tsparse.Analysis)
-	})
+	}, nil)
 	var failure *tsparse.Failure
 	if !errors.As(err, &failure) {
 		t.Fatalf("lost parse diagnostics: %v", err)
