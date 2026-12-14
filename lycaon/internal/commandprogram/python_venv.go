@@ -3,7 +3,6 @@ package commandprogram
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -32,8 +31,9 @@ type MatchedActiveVenv struct {
 
 // CaptureActivePythonVenv captures a trusted active virtual environment from
 // lookupEnv while isolating distinct worker branch scopes from main checkout
-// environments.
-func CaptureActivePythonVenv(lookupEnv func(string) (string, bool), workerBranchRoot string, rootPaths []string) *ActivePythonVenv {
+// environments. venvBinDir is the platform-resolved executable directory name
+// inside the virtual environment.
+func CaptureActivePythonVenv(lookupEnv func(string) (string, bool), workerBranchRoot string, rootPaths []string, venvBinDir string) *ActivePythonVenv {
 	if lookupEnv == nil {
 		lookupEnv = os.LookupEnv
 	}
@@ -57,9 +57,9 @@ func CaptureActivePythonVenv(lookupEnv func(string) (string, bool), workerBranch
 			}
 		}
 	}
-	binName := "bin"
-	if runtime.GOOS == "windows" {
-		binName = "Scripts"
+	binName := strings.TrimSpace(venvBinDir)
+	if binName == "" {
+		binName = "bin"
 	}
 	binDir := filepath.Join(rootDir, binName)
 	if info, err := os.Stat(binDir); err != nil || !info.IsDir() {

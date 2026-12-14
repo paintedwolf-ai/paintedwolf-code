@@ -26,6 +26,9 @@ type Conventions struct {
 	// TextEditingCommands is true where a text field runs a named editing
 	// command, not the raw key, for common key chords.
 	TextEditingCommands bool
+	// PythonVenvBinDir names the executable directory inside a Python virtual
+	// environment ("bin" on Unix, "Scripts" on Windows).
+	PythonVenvBinDir string
 }
 
 // Shell names the platform's command interpreter.
@@ -55,6 +58,7 @@ var unixConventions = Conventions{
 	ArgumentBatchBytes: 128 << 10,
 	Shell:              posixShell,
 	ShortcutModifier:   ModifierControl,
+	PythonVenvBinDir:   "bin",
 }
 
 var conventions = map[CatalogPlatform]Conventions{
@@ -64,6 +68,7 @@ var conventions = map[CatalogPlatform]Conventions{
 		Shell:               posixShell,
 		ShortcutModifier:    ModifierMeta,
 		TextEditingCommands: true,
+		PythonVenvBinDir:    "bin",
 	},
 	CatalogLinux:       unixConventions,
 	CatalogUnsupported: unixConventions,
@@ -74,6 +79,7 @@ var conventions = map[CatalogPlatform]Conventions{
 		ArgumentBatchBytes: 8 << 10,
 		Shell:              Shell{Variable: "ComSpec", Default: "cmd.exe", CommandFlag: "/C"},
 		ShortcutModifier:   ModifierControl,
+		PythonVenvBinDir:   "Scripts",
 	},
 }
 
