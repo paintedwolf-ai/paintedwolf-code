@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from native_bench import Client
+from native_bench import Client, greedy_request
 from student_tiers import STUDENTS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,9 +77,7 @@ def generate(client, prompt, new_tokens):
     except (RuntimeError, TimeoutError, ValueError, OSError) as exc:
         raise Failed("load_failed", exc) from exc
     try:
-        client.call("begin", request={"request_id": 1, "prompt_tokens": prompt, "output_contract": {"allowed_tools": []},
-                                      "max_new_tokens": new_tokens, "temperature": 0, "top_p": 1, "top_k": 0, "seed": 0,
-                                      "checkpoint_tokens": 0})
+        client.call("begin", request=greedy_request(1, prompt, new_tokens, allowed_tools=[], checkpoint=0))
         tokens = []
         while True:
             progress = client.call("advance", request_id=1)["progress"]
