@@ -125,7 +125,7 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
-	svc := recall.NewService(nil, "")
+	svc := recall.NewService(f.DB, f.Root)
 	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(svc, native.DomainViewBindings{
 		JobOutput: (&command.CommandOutputTool{Registry: f.Background}).Run,
 	}))

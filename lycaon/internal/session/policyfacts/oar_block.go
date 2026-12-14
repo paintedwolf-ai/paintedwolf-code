@@ -296,7 +296,8 @@ func authorizedPostInvokeRecallView(ctx context.Context, args map[string]any) st
 		return ""
 	}
 	view := strings.TrimSpace(req.View)
-	if reach := toolreach.FromContext(ctx); reach.Known() && !reach.RecallViewAllowed(view) {
+	reach := toolreach.FromContext(ctx)
+	if !reach.Known() || reach.Status("recall") != toolreach.Callable || !reach.RecallViewAllowed(view) {
 		return ""
 	}
 	return view

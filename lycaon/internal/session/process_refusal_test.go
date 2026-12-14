@@ -535,16 +535,24 @@ func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
 		t.Fatalf("raw providerwire job.output routing mismatch: %+v", rawJobFacts)
 	}
 
-	// 3. Withheld views cannot trigger sandbox advice merely by naming them in record.view.
-	withheldCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
-		WithRecallViews(map[string]bool{"held.call": true}))
-	for label, args := range map[string]map[string]any{
-		"withheld_terminal": termArgs,
-		"withheld_job":      jobArgs,
-	} {
-		_, withheldFacts := mgr.ToolPolicy.AfterTool(withheldCtx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-		if withheldFacts.HasCode(isolation.CodeTerminalOperationRefused) || withheldFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
-			t.Fatalf("withheld view (%s) triggered sandbox refusal policy: %+v", label, withheldFacts)
+	// 3. Withheld views, missing reach, and non-callable recall with a view grant
+	// cannot trigger sandbox advice merely by naming a view in record.view.
+	deniedContexts := map[string]context.Context{
+		"withheld_view": toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
+			WithRecallViews(map[string]bool{"held.call": true})),
+		"missing_reach": t.Context(),
+		"noncallable_recall_with_grant": toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "command_stop", "terminal_open"}).
+			WithRecallViews(map[string]bool{"job.output": true, "terminal.output": true})),
+	}
+	for ctxLabel, deniedCtx := range deniedContexts {
+		for argLabel, args := range map[string]map[string]any{
+			"terminal": termArgs,
+			"job":      jobArgs,
+		} {
+			_, deniedFacts := mgr.ToolPolicy.AfterTool(deniedCtx, &api.Session{ID: "iso-" + ctxLabel + "-" + argLabel}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+			if deniedFacts.HasCode(isolation.CodeTerminalOperationRefused) || deniedFacts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+				t.Fatalf("%s/%s triggered sandbox refusal policy: %+v", ctxLabel, argLabel, deniedFacts)
+			}
 		}
 	}
 

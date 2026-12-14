@@ -231,7 +231,11 @@ func TestSandboxBoundaryRefusedBannerFiresOnBrokerDenial(t *testing.T) {
 				confine.Boundary{Applied: true, Network: confine.NetworkProxyOnly},
 				confine.RefusalContext{MediatedNetwork: []confine.EgressHost{{Host: "blocked.test", Allowed: false}}},
 			).Observation
-			out, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, tc.tool, tc.args, tc.output, 1, guidance.ToolResultFacts{Confine: obs})
+			ctx := t.Context()
+			if tc.tool == "recall" {
+				ctx = toolreach.WithRequest(ctx, toolreach.Offered([]string{"recall"}).WithRecallViews(map[string]bool{"job.output": true}))
+			}
+			out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, tc.tool, tc.args, tc.output, 1, guidance.ToolResultFacts{Confine: obs})
 			if !strings.Contains(out, "Code: SANDBOX_BOUNDARY_REFUSED") {
 				t.Fatalf("broker denial carried no boundary banner:\n%s", out)
 			}
