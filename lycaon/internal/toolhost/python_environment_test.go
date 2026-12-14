@@ -72,15 +72,16 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 
 	checkBinding := func(expected string) bool {
 		t.Helper()
+		testutil.FailErr(t, "seed expected reference", os.WriteFile(filepath.Join(f.Dir, "expected.txt"), []byte(expected), 0o600))
 		raw, err := f.CallArgs(t, t.Context(), map[string]any{
-			"command":        "python3 - <<'PY'\nimport os\nprint(os.getenv('SERVICE_TOKEN', 'empty') == " + strconv.Quote(expected) + ")\nPY",
+			"command":        "python3 - <<'PY'\nimport os\nprint(os.getenv('SERVICE_TOKEN', 'empty') == open('expected.txt').read())\nPY",
 			"python_runtime": "bundled",
 		})
 		testutil.FailErr(t, "invoke bundled Python", err)
 		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode Python command", json.Unmarshal([]byte(raw), &out))
 		if out.State != "completed" || out.Status != 0 {
-			t.Fatalf("Python failed with %s / %d", out.State, out.Status)
+			t.Fatalf("Python failed with %s / %d / %s", out.State, out.Status, out.StopCode)
 		}
 		return strings.TrimSpace(out.Stdout) == "True"
 	}
