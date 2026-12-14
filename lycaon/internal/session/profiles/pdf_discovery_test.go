@@ -345,4 +345,31 @@ func TestWritePDFReportsEligibilityAndStandaloneRetirement(t *testing.T) {
 	if rwVars, err := prompts.SkillVars(rwReader); err != nil || rwVars["profile_command_external_exec"] != true {
 		t.Fatalf("read-write SkillVars external_exec=%v err=%v", rwVars["profile_command_external_exec"], err)
 	}
+
+	// 4. Actual stock write-pdf-reports must not be advertised when the projected
+	// command schema lacks python_runtime="bundled".
+	noSelectorReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles: []sandbox.ToolProfile{{
+			ID:             "cmd-no-py-selector",
+			Tools:          map[string]bool{"command": true},
+			CommandEffects: toolcontract.AllCommandEffects(),
+		}},
+		RootCount:      1,
+		PythonServices: toolcontract.PythonServices{Runtime: true},
+	}, prompts.TurnProjection{
+		ProfileID: "cmd-no-py-selector",
+		Offered:   []string{"command"},
+		ProjectedSchemas: map[string]map[string]any{
+			"command": {
+				"type":       "object",
+				"properties": map[string]any{"command": map[string]any{"type": "string"}},
+				"required":   []any{"command"},
+			},
+		},
+		Declared: true,
+	})
+	testutil.FailErr(t, "noSelectorReader", err)
+	if toolvocab.SkillToolsOfferedForReader(authoring, noSelectorReader) {
+		t.Fatal("stock write-pdf-reports must not be advertised when command schema lacks python_runtime=bundled")
+	}
 }
