@@ -29,11 +29,17 @@ export function encodedByteLength(units: number, utf8: number, lines: number, fo
   switch (format.encoding) {
     case "utf-16le":
     case "utf-16be":
+    case "utf-16le-bom":
+    case "utf-16be-bom":
       return 2 * (units + newlines) + 2;
     case "utf-8-bom":
       return utf8 + newlines + 3;
-    default:
+    case "utf-8":
       return utf8 + newlines;
+    default: {
+      const unknownEncoding: never = format.encoding;
+      throw new Error(`Unsupported source encoding: ${String(unknownEncoding)}`);
+    }
   }
 }
 

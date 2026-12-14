@@ -452,8 +452,12 @@ export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined
       return "Cleared to save space";
     case "gone":
       return "No longer available";
-    default:
+    case "ready":
+    case undefined:
       return "";
+    default:
+      state satisfies never;
+      return "Workspace state unknown";
   }
 }
 
@@ -470,8 +474,12 @@ export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | unde
       return "Cleared";
     case "gone":
       return "Unavailable";
-    default:
+    case "ready":
+    case undefined:
       return "";
+    default:
+      state satisfies never;
+      return "Unknown";
   }
 }
 

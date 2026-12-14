@@ -73,7 +73,11 @@ function versionGlyphVariant(
       return "ai";
     case "user":
       return "you";
+    case "external":
+    case undefined:
+      return "muted";
     default:
+      row.version.origin satisfies never;
       return "muted";
   }
 }
