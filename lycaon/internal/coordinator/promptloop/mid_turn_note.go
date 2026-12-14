@@ -46,15 +46,11 @@ func (l *toolBatch) publishMidTurnText(
 	res := l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID)
 	audit := res.audit
 	if audit.Outcome == guidance.MidTurnPublish {
-		var areas projectroot.SessionAreas
-		if l.Closeout != nil && l.Closeout.Model != nil && l.Closeout.Model.Deps.SessionAreasFor != nil {
-			areas = l.Closeout.Model.Deps.SessionAreasFor(ctx, sessionID)
-		}
 		note := api.Message{
 			ID: api.MidTurnNoteID(carrierID), Role: api.MessageRoleAssistant, Kind: api.MessageKindAgentNote, NoteCarrierID: carrierID,
 			Visibility: api.MessageVisibilityTranscript, Content: audit.Content,
 			Grounding: audit.Grounding, ArtifactIDs: audit.ArtifactIDs,
-			SourceContext: sourceref.MentionedWithAreas(modelSourceContext(st), audit.Content, areas),
+			SourceContext: l.Closeout.midTurnNoteSourceContext(ctx, sessionID, audit.Content, st),
 		}
 		var err error
 		if history, err = l.commitMidTurnNote(ctx, sessionID, history, note, lastToolTS, st); err != nil {
@@ -89,6 +85,16 @@ func modelSourceContext(st *promptLoopTurnState) *api.SourceContext {
 		return nil
 	}
 	return st.output.sourceContext
+}
+
+// midTurnNoteSourceContext binds mentioned paths (including session areas when
+// the optional model resolver is present) onto the note's source context.
+func (c *CloseoutDomain) midTurnNoteSourceContext(ctx context.Context, sessionID, content string, st *promptLoopTurnState) *api.SourceContext {
+	var areas projectroot.SessionAreas
+	if c != nil && c.Model != nil && c.Model.Deps.SessionAreasFor != nil {
+		areas = c.Model.Deps.SessionAreasFor(ctx, sessionID)
+	}
+	return sourceref.MentionedWithAreas(modelSourceContext(st), content, areas)
 }
 
 type midTurnCarrierAudit struct {
