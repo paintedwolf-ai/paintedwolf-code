@@ -616,14 +616,14 @@ func (h *Harness) observeFindingBreaker(ctx context.Context, cells []AuthCell, o
 			auditErr := service.AuditFinding(cctx, "", "grep#99", tc)
 			tr := toolrejection.AsToolReject(auditErr)
 			if tr == nil {
-				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %v", attempt, auditErr)
+				return fmt.Errorf("finding audit attempt %d: expected tool rejection, got %w", attempt, auditErr)
 			}
 			h.resetExercisedEdges()
 			err := RejectObservation(cctx, h.BlockPlane, "record_finding", cell.ProfileID, session, map[string]any{"ref": "grep#99"}, tr)
 			h.EvalCount++
 			ref, ok := guidance.RefusalFromError(err)
 			if !ok || ref == nil {
-				return fmt.Errorf("finding audit attempt %d: expected refusal, got %v", attempt, err)
+				return fmt.Errorf("finding audit attempt %d: expected refusal, got %w", attempt, err)
 			}
 			h.recordRefusal(outcomes, oar.AnchorToolRejected, fmt.Sprintf("finding-breaker/%d", attempt), cell, ref, true)
 		}
