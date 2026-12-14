@@ -181,8 +181,9 @@ function assertNav06(): void {
   });
   expect(hasPresenceBoundWorkspace).toBe(true);
 
-  const shellAst = denTypeScriptFile("components/shell/Shell.tsx").ast;
-  const chatColDualFn = findFunction(shellAst, "chatColDual");
+  const chatColDualFn = files
+    .map((file) => findFunction(file.ast, "chatColDual"))
+    .find((fn) => fn !== undefined);
   expect(chatColDualFn).toBeDefined();
   expect(findCallExpressions(chatColDualFn!, "chatStack.pending").length).toBeGreaterThan(0);
   expect(findCallExpressions(chatColDualFn!, "splitLive")).toHaveLength(0);

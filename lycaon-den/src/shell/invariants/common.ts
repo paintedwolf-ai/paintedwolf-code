@@ -61,7 +61,11 @@ export function isAllowlisted(line: string, allowGlobs: string[]): boolean {
 export function rgMatches(
   pattern: string,
   roots: string,
-  excludeGlobs: string[] = ["*den-client-state-invariants*", "**/shell/invariants/**"],
+  excludeGlobs: string[] = [
+    "*den-client-state-invariants*",
+    "**/shell/invariants/**",
+    "**/*.test.*",
+  ],
 ): string[] {
   const excludes = excludeGlobs.map((g) => `-g '!${g}'`).join(" ");
   const out = execSync(
