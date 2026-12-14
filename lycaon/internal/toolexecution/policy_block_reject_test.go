@@ -402,7 +402,7 @@ func (m *recordingCheckpointMgr) RequestCheckpoint(_ context.Context, _ hitl.Che
 	return &hitl.CheckpointResponse{
 		CheckpointID: "chk-policy-test",
 		Status:       hitl.DecisionStatusApproved,
-		Result:       &hitl.CheckpointResult{Decision: hitl.DecisionApprove},
+		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
 
@@ -410,7 +410,7 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 	return &hitl.CheckpointResponse{
 		CheckpointID: checkpointID,
 		Status:       hitl.DecisionStatusApproved,
-		Result:       &hitl.CheckpointResult{Decision: hitl.DecisionApprove},
+		Result:       &hitl.DecisionResult{Approved: true},
 	}, nil
 }
 

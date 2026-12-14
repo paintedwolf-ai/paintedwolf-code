@@ -68,6 +68,22 @@ func (e *Approvals) checkPolicyDecision(
 	return nil
 }
 
+// checkProgramEntryPolicyDecision validates a program-entry profile decision,
+// requiring an explicit Allowed disposition once any block has been handled.
+func (e *Approvals) checkProgramEntryPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+) error {
+	if err := e.checkPolicyDecision(ctx, eval, decision); err != nil {
+		return err
+	}
+	if !decision.Allowed {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
+	return nil
+}
+
 func validInvocationPolicyDecision(decision *platform.PolicyDecision) bool {
 	if decision == nil {
 		return false
