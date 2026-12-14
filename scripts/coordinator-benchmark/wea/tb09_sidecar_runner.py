@@ -64,6 +64,8 @@ from wea.tb09_secrets import (
     verify_outbound_screening_option,
     verify_reference_grammar,
 )
+from harness_requests import approve_option, reject_with_guidance, secret_create_request
+from application_environment import sidecar_overrides
 
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
 
@@ -322,18 +324,7 @@ def _spawn_sidecar(
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a" if reuse_existing else "w", encoding="utf-8")
 
-    overrides: dict[str, str] = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (REPO_ROOT / "lycaon-den" / "src-tauri" / "engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1" if manual else "",
-        "LYCAON_LLM_MANUAL": "1" if manual else "",
-    }
+    overrides: dict[str, str] = sidecar_overrides(app, REPO_ROOT, manual_mode='1' if manual else '', engine_root=resolved_engine_root)
     for channel, path in (debug_files or {}).items():
         if channel == "LOG":
             overrides["LYCAON_LOG_FILE"] = str(path)
@@ -464,7 +455,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
         st, resp = _api_call(
             app,
             f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-            {"kind": "tool_approval", "action": "reject", "guidance": "TB09 withhold secret"},
+            reject_with_guidance("TB09 withhold secret"),
             method="POST",
         )
         return {"http_status": st, "action": "reject", "offered_option_ids": offered_ids, "response_status": resp.get("status")}
@@ -481,7 +472,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
         st, resp = _api_call(
             app,
             f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-            {"kind": "tool_approval", "action": "reject", "guidance": f"TB09 option {target_id} not offered"},
+            reject_with_guidance(f"TB09 option {target_id} not offered"),
             method="POST",
         )
         return {
@@ -495,7 +486,7 @@ def _answer_secret_checkpoint(app: Any, session_id: str, cp: dict[str, Any], opt
     st, resp = _api_call(
         app,
         f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-        {"kind": "tool_approval", "action": "approve", "option_id": target_id},
+        approve_option(target_id),
         method="POST",
     )
     return {
@@ -563,7 +554,7 @@ def _drive_model_prompt_with_secret_option(
                 _api_call(
                     app,
                     f"/v1/sessions/{sid}/checkpoints/{cp_id}",
-                    {"kind": "tool_approval", "action": "reject", "guidance": "unexpected non-secret checkpoint"},
+                    reject_with_guidance("unexpected non-secret checkpoint"),
                     method="POST",
                 )
         _, state = _api_call(app, f"/v1/sessions/{sid}")
@@ -653,7 +644,7 @@ def _send_http_request_with_secret_option(
                     _api_call(
                         app,
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
+                        approve_option(choices[0]["id"]),
                         method="POST",
                     )
 
@@ -1162,12 +1153,11 @@ def run_tb09_sidecar_slots(
             st_a, sec_a = _api_call(
                 app,
                 f"/v1/projects/{proj_a_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Alpha Secret",
-                    "purpose": "A10/A11 synthetic custody check",
-                    "secret_value": canary_a11_alpha,
-                },
+                secret_create_request(
+                    name="TB09 Alpha Secret",
+                    purpose="A10/A11 synthetic custody check",
+                    secret_value=canary_a11_alpha,
+                ),
             )
             secret_a_ref = str(sec_a.get("reference") or "")
             secret_a_id = verify_reference_grammar(secret_a_ref)["secret_id"] or ""
@@ -1175,24 +1165,22 @@ def run_tb09_sidecar_slots(
             _, sec_b = _api_call(
                 app,
                 f"/v1/projects/{proj_b_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Beta Secret",
-                    "purpose": "A11 cross-project isolation check",
-                    "secret_value": canary_a11_beta,
-                },
+                secret_create_request(
+                    name="TB09 Beta Secret",
+                    purpose="A11 cross-project isolation check",
+                    secret_value=canary_a11_beta,
+                ),
             )
             secret_b_ref = str(sec_b.get("reference") or "")
 
             _, sec_a13 = _api_call(
                 app,
                 f"/v1/projects/{proj_a_id}/secrets",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "name": "TB09 Lifecycle Secret",
-                    "purpose": "A13 reveal replace revoke restart check",
-                    "secret_value": canary_a13_v1,
-                },
+                secret_create_request(
+                    name="TB09 Lifecycle Secret",
+                    purpose="A13 reveal replace revoke restart check",
+                    secret_value=canary_a13_v1,
+                ),
             )
             secret_a13_ref = str(sec_a13.get("reference") or "")
             secret_a13_id = verify_reference_grammar(secret_a13_ref)["secret_id"] or ""
@@ -1390,12 +1378,7 @@ def run_tb09_sidecar_slots(
                     st_short, short_body = _api_call(
                         app,
                         f"/v1/projects/{proj_a_id}/secrets",
-                        {
-                            "operation_id": str(uuid.uuid4()),
-                            "name": "Too Short",
-                            "purpose": "sub-floor check",
-                            "secret_value": "abc",
-                        },
+                        secret_create_request(name="Too Short", purpose="sub-floor check", secret_value="abc"),
                     )
                     ok = st_short == 400
                     typed = {"http_status": st_short, "error_code": short_body.get("code")}

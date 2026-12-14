@@ -32,6 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
+from harness_requests import editor_open_request
 
 
 class CF08SidecarRunner:
@@ -701,7 +702,7 @@ class CF08SidecarRunner:
             for rel_path in open_drafts:
                 doc_after = self._transport.request(
                     f"/v1/projects/{pid}/editor-documents",
-                    {"path": rel_path, "root_id": rid, "client_id": "cfs-driver"},
+                    editor_open_request(root_id=rid, path=rel_path, client_id="cfs-driver"),
                     method="POST",
                 )
                 if not doc_after.get("id") or not doc_after.get("file_id"):

@@ -25,7 +25,7 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from application_environment import application_environment  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.handle_await import parse_content_json  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
@@ -536,18 +536,7 @@ class RestartableWaitWatchApplication(WaitWatchApplication):
         self.url = f"http://127.0.0.1:{self.port}"
         self.log = (self.directory / "sidecar.log").open("a", encoding="utf-8")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1" if self.manual else "0",
-                "LYCAON_LLM_MANUAL": "1" if self.manual else "0",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1' if self.manual else '0')
         )
         self.process = subprocess.Popen(
             [str(binary), "serve", "--db", str(self.directory / "store.db")],

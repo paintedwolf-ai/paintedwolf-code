@@ -22,6 +22,7 @@ from .provider import ProviderFixture
 from .products import require_owned_guest
 from .records import CaseUnavailable, retain
 from .workflow import ToolTurn, accepted
+from scripts.harness.checkpoint_requests import approve_option
 
 # Public test fixture, deliberately shared with the recognizer's existing contracts.
 CANARY = 'AKIAQYJK4TXV6NHRWMFD'
@@ -120,7 +121,7 @@ def redact(turn, path: Path):
                 calls.extend(rows)
             checkpoint, option = redaction_selection(checkpoints[0], turn.session_id, calls, path)
             result = accepted(turn.app, 'POST', f'/v1/sessions/{turn.session_id}/checkpoints/{checkpoint}',
-                              {'kind': 'tool_approval', 'action': 'approve', 'option_id': option}, {200})
+                              approve_option(option), {200})
             if (result.get('id') != checkpoint or result.get('session_id') != turn.session_id
                     or result.get('kind') != 'tool_approval' or result.get('status') != 'approved'):
                 raise ValueError('visual fixture did not resolve its selected redaction checkpoint')

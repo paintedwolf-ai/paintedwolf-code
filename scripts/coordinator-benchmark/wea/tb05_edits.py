@@ -54,6 +54,8 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
+from harness_requests import open_editor_doc
+from application_environment import sidecar_overrides
 
 # ============================================================================
 # D14 · The ten agent edit routes (and no others)
@@ -677,18 +679,7 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app.directory / "sidecar.log").open("a", encoding="utf-8")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (REPO_ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, REPO_ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app.directory / "store.db")],
@@ -831,10 +822,7 @@ def run_e10_sidecar_restart_slot(
     try:
         app2.ready()
         with contextlib.suppress(Exception):
-            doc_resp = app2.request(
-                f"/v1/projects/{project_id}/editor-documents",
-                {"path": "restart_target.txt", "root_id": root_id, "client_id": "wea-tb05-restart-observer"},
-            )
+            doc_resp = open_editor_doc(app2, project_id, root_id, "restart_target.txt", "wea-tb05-restart-observer")
     finally:
         app2.close(cleanup=False)
 

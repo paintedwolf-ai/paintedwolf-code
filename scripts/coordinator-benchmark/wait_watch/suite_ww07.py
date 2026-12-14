@@ -34,7 +34,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from application_environment import application_environment  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from bootstrap_policy import open_request  # noqa: E402
 from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.harness import (  # noqa: E402
@@ -117,18 +117,7 @@ class RestartableSidecar:
         self.url = f"http://127.0.0.1:{self.port}"
         self.log = (self.directory / "sidecar.log").open("a", encoding="utf-8")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1",
-                "LYCAON_LLM_MANUAL": "1",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1')
         )
         try:
             self.process = subprocess.Popen(

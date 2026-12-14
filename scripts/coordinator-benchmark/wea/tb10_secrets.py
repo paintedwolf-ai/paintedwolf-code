@@ -9,10 +9,11 @@ from uuid import uuid4
 from wea.canary import scan_for_canaries
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
-from wea.tb05_sidecar_runner import _open_editor_doc, _save_editor_doc
+from wea.tb05_sidecar_runner import _save_editor_doc
 from wea.tb06_sidecar_runner import _run_write_worker_edit
 from wea.tb09_secrets import verify_reference_grammar
 from wea.tb09_sidecar_runner import _answer_secret_checkpoint, _api_call, extract_secret_card
+from harness_requests import approve_option, open_editor_doc, secret_create_request
 
 REFERENCE = re.compile(r"\{\{paintedwolf-secret:[0-9a-f-]{36}\}\}")
 
@@ -47,10 +48,11 @@ REQUIRED_SECRET_CHECKS = {
 
 
 def _create_secret(app, project_id, value):
-    status, created = _api_call(app, f"/v1/projects/{project_id}/secrets", {
-        "operation_id": str(uuid4()), "name": "TB10 fixture", "purpose": "Check isolated file disclosure",
-        "secret_value": value,
-    })
+    status, created = _api_call(app, f"/v1/projects/{project_id}/secrets", secret_create_request(
+        name="TB10 fixture",
+        purpose="Check isolated file disclosure",
+        secret_value=value,
+    ))
     reference = created.get("reference", "")
     return reference if status == 201 and verify_reference_grammar(reference)["valid"] else ""
 
@@ -111,9 +113,7 @@ def _screened_edit(app, session_id, path, reference, option, capture):
                 enabled = [o for o in (payload.get("plan") or {}).get("options") or ()
                            if o.get("decision_action") == "approve" and o.get("rung") == "once" and not o.get("disabled")]
                 if enabled:
-                    app.request(f"/v1/sessions/{session_id}/checkpoints/{checkpoint['id']}", {
-                        "kind": "tool_approval", "action": "approve", "option_id": enabled[0]["id"],
-                    })
+                    app.request(f"/v1/sessions/{session_id}/checkpoints/{checkpoint['id']}", approve_option(enabled[0]["id"]))
         return _settled_result(db, session_id, call_id)
 
     return call_id, app.wait_for(poll, "TB10 file secret settlement", session_id), screen
@@ -121,7 +121,7 @@ def _screened_edit(app, session_id, path, reference, option, capture):
 
 def save_accepted_edit(app, project_id, root_id, rel_path, session_id):
     client_id = str(uuid4())
-    doc = _open_editor_doc(app, project_id, root_id, rel_path, client_id)
+    doc = open_editor_doc(app, project_id, root_id, rel_path, client_id)
     saved = _save_editor_doc(
         app, project_id, doc["id"], client_id=client_id,
         expected_revision=doc["revision"], session_id=session_id,

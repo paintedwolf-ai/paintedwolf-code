@@ -16,6 +16,7 @@ from application_environment import release_external_resource
 from progress import save
 from snapshot import ROOT
 from fixture_contracts import CONTRACTS, receipt_checks
+from harness_requests import approve_option, reject_with_guidance
 
 
 @contextlib.contextmanager
@@ -61,7 +62,7 @@ def resolve(application,session,call,kind):
         payload=checkpoint.get('tool_approval',{})
         if payload.get('tool_call_id') != call or payload.get('joined_count',0)>1:
             raise RuntimeError('preparation reached an unexpected approval boundary')
-        request={'kind':'tool_approval','action':'reject','guidance':application.approval_guidance}
+        request=reject_with_guidance(application.approval_guidance)
         if kind not in {'deny_read','deny_loopback'}:
             options=payload['plan']['options']
             task_grant=kind in {'loopback','write_root'}
@@ -71,7 +72,7 @@ def resolve(application,session,call,kind):
             if len(choices)!=1:
                 save(application.directory/'unexpected-approval.json',checkpoint)
                 raise RuntimeError('preparation has no unique host-authored authority option')
-            request={'kind':'tool_approval','action':'approve','option_id':choices[0]['id']}
+            request=approve_option(choices[0]['id'])
         application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",request)
 
 
@@ -161,7 +162,7 @@ def write_root_trajectory(application,spec,kind):
                 if payload['plan']['subject']['kind']!='write_root_set': raise RuntimeError('write root card has subject '+payload['plan']['subject']['kind'])
                 choices=[o for o in payload['plan']['options'] if o['rung']=='chat' and o['kind']=='lease' and o.get('scope')=='chat' and o['decision_action']=='approve' and not o.get('disabled')]
                 if len(choices)!=1: raise RuntimeError('write root card has no unique chat lease')
-                application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",{'kind':'tool_approval','action':'approve','option_id':choices[0]['id']})
+                application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",approve_option(choices[0]['id']))
             return command_receipt_completed(ledger_path(application.directory),session,call) or None
         application.wait_for(granted,'write root grant and command',session)
         if not target.is_file() or json.loads(target.read_text())!=contract['expected']:

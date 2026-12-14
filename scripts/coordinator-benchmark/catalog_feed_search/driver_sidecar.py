@@ -19,6 +19,7 @@ from .driver_adapters import (
 )
 from .driver_http import HTTPTransport, SidecarTransport
 from .driver_provenance import file_sha256
+from harness_requests import editor_open_request
 
 
 class SidecarDriver:
@@ -319,7 +320,7 @@ class SidecarDriver:
         """Inject an editor draft with all required D1 PUT fields (`mixed_eol`, `history_vector`, `session_id`)."""
         opened = self._transport.request(
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": rel_path, "root_id": root_id, "client_id": client_id},
+            editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )
         return self._transport.request(

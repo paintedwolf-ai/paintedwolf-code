@@ -58,6 +58,7 @@ from wea.tb05_edits import (
     read_open_document_sha256_ro,
     run_e10_sidecar_restart_slot,
 )
+from harness_requests import open_editor_doc
 
 ROUTE_BY_ID: dict[str, EditRoute] = {r.route_id: r for r in D14_EDIT_ROUTES}
 ALL_FAMILIES = tuple(build_tb05_slot_catalog())
@@ -153,13 +154,6 @@ def _start_slot_progress(app: Any, session_id: str, label: str) -> None:
     )
     if result.get("outcome") != "completed":
         raise RuntimeError(f"TB05 could not initialize slot progress: {_extract_refusal_code(result) or result.get('outcome')}")
-
-
-def _open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
-    return app.request(
-        f"/v1/projects/{project_id}/editor-documents",
-        {"path": rel_path, "root_id": root_id, "client_id": client_id},
-    )
 
 
 def _replace_editor_doc(
@@ -575,7 +569,7 @@ def _run_e02_slot(
     try:
         app.request(f"/v1/sessions/{session_id}/prompts", {"operation_id": str(uuid.uuid4()), "text": f"TB05 E02 {scenario}"})
         _start_slot_progress(app, session_id, slot["slot_id"])
-        doc = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-window-1")
+        doc = open_editor_doc(app, project_id, root_id, rel_path, "tb05-window-1")
         _, read_res, _ = _send_tool_call(app, session_id, "command", {"command": f"cat {rel_path}"})
         init_rev = int(doc.get("revision") or 0)
 
@@ -706,7 +700,7 @@ def _run_e03_slot(
     eval_rec: dict[str, Any] = {"scenario": scenario, "pre_disk_sha256": pre_sha}
 
     try:
-        doc = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
+        doc = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
         rev = int(doc.get("revision") or 0)
 
         if scenario == "person_unsaved_draft":
@@ -722,7 +716,7 @@ def _run_e03_slot(
                 {"command": f'edit --path {rel_path} --old-string "bottom" --new-string "bottom_agent"'},
                 checkpoint_policy="approve_chat",
             )
-            doc_resp = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
+            doc_resp = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win1")
         elif scenario == "external_program_merge":
             doc = _replace_editor_doc(
                 app, project_id, doc["id"], client_id="tb05-win1", expected_revision=rev,
@@ -732,7 +726,7 @@ def _run_e03_slot(
             doc = _observe_editor_doc(app, project_id, doc["id"], "tb05-win1")
             doc_resp = _save_editor_doc(app, project_id, doc["id"], client_id="tb05-win1", expected_revision=int(doc["revision"]))
         elif scenario == "two_windows_converge":
-            doc2 = _open_editor_doc(app, project_id, root_id, rel_path, "tb05-win2")
+            doc2 = open_editor_doc(app, project_id, root_id, rel_path, "tb05-win2")
             doc = _replace_editor_doc(
                 app, project_id, doc["id"], client_id="tb05-win1", expected_revision=rev,
                 content="top_win1\nmid\nbottom\n",

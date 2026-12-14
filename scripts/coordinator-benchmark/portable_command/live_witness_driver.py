@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 from bootstrap_policy import open_request
+from harness_requests import approve_option, editor_open_request, reject_with_guidance
 
 WITNESS_CASE_IDS = {'stale-approval', 'publication-barrier', 'partial-write-unknown-http', 'listener-rebind'}
 
@@ -37,7 +38,11 @@ def _http_json(app, method, path, payload=None):
 
 
 def _open_doc(app, pid, root_id, rel_path, client_id='witness-client'):
-    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents', {'root_id': root_id, 'path': rel_path, 'client_id': client_id})
+    return _http_json(app, 'POST', f'/v1/projects/{pid}/editor-documents', editor_open_request(
+        root_id=root_id,
+        path=rel_path,
+        client_id=client_id,
+    ))
 
 
 def _replace_doc(app, pid, doc_id, expected_rev, content, client_id='witness-client'):
@@ -163,9 +168,12 @@ class _CheckpointPoller:
                         self._on_cp(cp)
                     kind = cp.get('kind') or 'tool_approval'
                     if self._approve:
-                        body = {'kind': 'content_apply', 'decision': 'approve'} if kind == 'content_apply' else {'kind': kind, 'action': 'approve', 'option_id': _pick_approve_option(cp)}
+                        body = {'kind': 'content_apply', 'decision': 'approve'} if kind == 'content_apply' else approve_option(
+                            _pick_approve_option(cp),
+                            kind=kind,
+                        )
                     else:
-                        body = {'kind': kind, 'action': 'reject', 'guidance': 'rebound listener denied'}
+                        body = reject_with_guidance('rebound listener denied', kind=kind)
                     _http_json(self._app, 'POST', f'/v1/sessions/{self._sid}/checkpoints/{cid}', body)
                     self.events.append({'checkpoint_id': cid, 'kind': kind, 'approved': self._approve})
             self._stop.wait(0.15)
