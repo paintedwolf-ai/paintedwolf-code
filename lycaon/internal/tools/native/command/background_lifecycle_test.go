@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -93,6 +94,10 @@ func TestConfinedPromotedCommandSettlesOutsideWriteOnNormalExit(t *testing.T) {
 		t.Skip("OS confinement unavailable on this host")
 	}
 	admissiontest.Enable(t)
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	ctx := t.Context()
 	base := fspath.CanonicalPath(t.TempDir())
@@ -109,7 +114,7 @@ func TestConfinedPromotedCommandSettlesOutsideWriteOnNormalExit(t *testing.T) {
 	blobDir := t.TempDir()
 	sqlDB := testdbfixture.OpenPath(t, dbPath)
 	testdbseed.InsertProject(t, sqlDB, "p1")
-	_, err := sqlDB.ExecContext(ctx, `
+	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at)
 		VALUES ('r1', 'p1', ?, 'root', 1, ?)
 	`, inside, timelayout.Format(time.Now().UTC()))
