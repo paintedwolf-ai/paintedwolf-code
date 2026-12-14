@@ -36,6 +36,7 @@ type SelectEngineReleaseRequest struct {
 	ArtifactBaseURL string
 	Tag             string
 	ExpectedCommit  string
+	License         string // Explicitly reviewed license for a descriptor without a declaration.
 	ManifestPath    string
 	HTTPClient      *http.Client
 }
@@ -98,9 +99,18 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 		rev = 1
 	}
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
-	license := strings.TrimSpace(desc.License)
+	license := string(desc.License)
+	supplied := strings.TrimSpace(req.License)
+	if req.License != "" && supplied == "" {
+		return nil, errors.New("empty selector license")
+	}
 	if license == "" {
-		return nil, fmt.Errorf("release descriptor license required")
+		if supplied == "" {
+			return nil, errors.New("release descriptor omits license, supply --license for this tag and commit")
+		}
+		license = supplied
+	} else if supplied != "" && supplied != license {
+		return nil, errors.New("selector license conflicts with release descriptor")
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
@@ -190,10 +200,11 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 			Artifacts:             arts,
 		},
 		Selection: &EngineSelectionReference{
-			Tag:              desc.EngineTag,
-			ProducerCommit:   strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
-			DescriptorSHA256: descriptorSHA,
-			EvidenceSHA256:   strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
+			LicenseFromSelector: desc.License == "",
+			Tag:                 desc.EngineTag,
+			ProducerCommit:      strings.ToLower(strings.TrimSpace(desc.SourceCommit)),
+			DescriptorSHA256:    descriptorSHA,
+			EvidenceSHA256:      strings.ToLower(strings.TrimSpace(desc.EvidenceSHA256)),
 		},
 	}
 	if err := ValidateBundledEngineManifest(manifest); err != nil {
@@ -213,7 +224,7 @@ func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) e
 	if err != nil {
 		return fmt.Errorf("encode bundled manifest yaml: %w", err)
 	}
-	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/select-portable-python-engine.sh.\n"
+	header := "# Bundled Portable Python native AOT engine release manifest.\n# Selected by scripts/portable-python/select-engine.sh.\n"
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G301 -- The staged engine and its manifest are public installation resources.
 		return fmt.Errorf("create manifest parent dir: %w", err)
 	}
