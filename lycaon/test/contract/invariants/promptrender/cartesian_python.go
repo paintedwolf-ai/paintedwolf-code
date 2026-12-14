@@ -23,10 +23,12 @@ func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *Cartesian
 		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations, label+": stock command must be callable on the floor when offered")
 	}
 	for _, tool := range []string{"command", "verify"} {
-		schema := auth.Schemas[tool]
+		var schema map[string]any
 		switch auth.Reach.Status(tool) {
 		case toolreach.Absent:
 			continue
+		case toolreach.Callable:
+			schema = auth.Schemas[tool]
 		case toolreach.Loadable:
 			schema = auth.PostLoadSchemas[tool]
 		}
