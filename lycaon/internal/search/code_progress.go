@@ -12,16 +12,93 @@ import (
 // CodeProgress is a bounded frontier, not a retained reader or a query job.
 // Its caller binds it to the query and root set, and serializes access.
 type CodeProgress struct {
-	Root        int
-	Selection   int
-	After       string
-	Revision    uint64
-	Instance    uint64
-	Epoch       repochange.Epoch
-	ValidatedAt time.Time
-	watched     bool
-	resumes     int
-	checked     *candidateCheckState
+	Root      int
+	Selection int
+	After     string
+	Revision  uint64
+	Instance  uint64
+	Epoch     repochange.Epoch
+	watched   bool
+	finished  *finishedCandidateRoots
+}
+
+type finishedCandidateRoot struct {
+	rootPath string
+	epoch    repochange.Epoch
+	watched  bool
+}
+
+// finishedCandidateRoots is an immutable list of completed roots so
+// CodeProgress stays bounded (at most one entry per root) and copyable by value.
+type finishedCandidateRoots struct {
+	roots []finishedCandidateRoot
+}
+
+func appendFinishedCandidateRoot(base *finishedCandidateRoots, root finishedCandidateRoot) *finishedCandidateRoots {
+	next := &finishedCandidateRoots{}
+	if base != nil {
+		next.roots = append([]finishedCandidateRoot(nil), base.roots...)
+	}
+	next.roots = append(next.roots, root)
+	return next
+}
+
+func appendUnprovenContinuationGap(report *ExecutorReport) {
+	for _, issue := range report.Issues {
+		if issue.Executor == ExecutorCode && issue.Reason == IssueCatalogBounded {
+			return
+		}
+	}
+	report.Issues = append(report.Issues, Issue{
+		Executor: ExecutorCode,
+		Reason:   IssueCatalogBounded,
+		Count:    1,
+	})
+}
+
+func checkCandidateWatchFreshness(ctx context.Context, rootPath string, savedEpoch repochange.Epoch, wasWatched bool) (stale, provenOrdered bool, err error) {
+	if ctx.Err() != nil {
+		return false, false, ctx.Err()
+	}
+	watch := repochange.Coverage(rootPath)
+	if repochange.CurrentEpoch(rootPath) != savedEpoch {
+		return true, false, nil
+	}
+	if wasWatched && !watch.Complete {
+		return true, false, nil
+	}
+	if !wasWatched || !watch.Complete {
+		return false, false, nil
+	}
+	settleCtx, cancel := context.WithTimeout(ctx, completeCatalogFreshnessWait)
+	settled := repochange.SettleRootStatus(settleCtx, rootPath, completeCatalogFreshnessWait)
+	cancel()
+	if ctx.Err() != nil {
+		return false, false, ctx.Err()
+	}
+	if repochange.CurrentEpoch(rootPath) != savedEpoch {
+		return true, false, nil
+	}
+	return false, settled == repochange.SettleQuiet, nil
+}
+
+func validateFinishedCandidateRoots(ctx context.Context, finished *finishedCandidateRoots) (stale, unproven bool, err error) {
+	if finished == nil {
+		return false, false, nil
+	}
+	for _, fr := range finished.roots {
+		rootStale, proven, err := checkCandidateWatchFreshness(ctx, fr.rootPath, fr.epoch, fr.watched)
+		if err != nil {
+			return false, false, err
+		}
+		if rootStale {
+			return true, false, nil
+		}
+		if !proven {
+			unproven = true
+		}
+	}
+	return false, unproven, nil
 }
 
 func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg, paths pathGlobFilter, spec codeScanSpec) (ExecutorReport, error) {
@@ -36,8 +113,8 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 	// Each candidate nominates a whole file, so a line cap cannot strand a
 	// continuation in the middle of a file full of references.
 	spec.lineCap = 1
-	if progress.checked != nil && len(progress.checked.finished) > 0 {
-		changed, overflow, err := validateFinishedCandidateRoots(scanCtx, progress.checked)
+	if progress.finished != nil && len(progress.finished.roots) > 0 {
+		stale, unproven, err := validateFinishedCandidateRoots(scanCtx, progress.finished)
 		if scanCtx.Err() != nil {
 			report.TimedOut = true
 			if ctx.Err() != nil {
@@ -48,13 +125,12 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 		if err != nil {
 			return report, err
 		}
-		if changed {
+		if stale {
 			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
 			return report, nil
 		}
-		if overflow {
-			appendCandidateBudgetIssue(&report)
-			return report, nil
+		if unproven {
+			appendUnprovenContinuationGap(&report)
 		}
 	}
 	for progress.Root < len(leg.PathRoots) {
@@ -88,15 +164,14 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 			break
 		}
 		if progress.Selection+1 < len(selections) || progress.Root+1 < len(leg.PathRoots) {
-			progress.checked = appendFinishedCandidateRoot(progress.checked, candidateFinishedRoot{
-				rootPath:    gen.rootPath,
-				epoch:       progress.Epoch,
-				validatedAt: progress.ValidatedAt,
-				watched:     progress.watched,
+			progress.finished = appendFinishedCandidateRoot(progress.finished, finishedCandidateRoot{
+				rootPath: gen.rootPath,
+				epoch:    progress.Epoch,
+				watched:  progress.watched,
 			})
 		}
 		progress.Selection++
-		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.ValidatedAt, progress.watched, progress.resumes = "", 0, 0, repochange.Epoch{}, time.Time{}, false, 0
+		progress.After, progress.Revision, progress.Instance, progress.Epoch, progress.watched = "", 0, 0, repochange.Epoch{}, false
 	}
 	if ctx.Err() != nil {
 		return report, ctx.Err()
@@ -113,42 +188,31 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 	if progress.Revision != 0 {
 		if progress.Instance != gen.reader.Status.Instance ||
 			progress.Revision != gen.reader.Status.Revision ||
-			progress.Epoch != epoch ||
-			!progress.ValidatedAt.Equal(gen.reader.Status.ValidatedAt) {
+			progress.Epoch != epoch {
 			// The caller invalidates confirmed declarations as well. Do not splice
 			// generations if publication raced the caller's initial snapshot.
 			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
 			return false, nil
 		}
-		if progress.watched {
-			if !watch.Complete {
-				report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-				return false, nil
-			}
-		} else {
-			if progress.ValidatedAt.IsZero() || time.Since(progress.ValidatedAt) > repochange.CoverageRevalidationInterval {
-				report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-				return false, nil
-			}
-			changed, overflow, err := validateCandidateRootChecks(ctx, progress.checked, gen.rootPath)
-			if err != nil {
-				return false, err
-			}
-			if changed {
-				report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-				return false, nil
-			}
-			if overflow || progress.resumes >= candidateRevalidatePageLimit {
-				appendCandidateBudgetIssue(report)
-				return false, nil
-			}
-			progress.resumes++
+		if !watch.Complete && (gen.reader.Status.ValidatedAt.IsZero() || time.Since(gen.reader.Status.ValidatedAt) > repochange.CoverageRevalidationInterval) {
+			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
+			return false, nil
+		}
+		stale, provenOrdered, err := checkCandidateWatchFreshness(ctx, gen.rootPath, progress.Epoch, progress.watched)
+		if err != nil {
+			return false, err
+		}
+		if stale {
+			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
+			return false, nil
+		}
+		if !provenOrdered {
+			appendUnprovenContinuationGap(report)
 		}
 	} else {
 		progress.Revision = gen.reader.Status.Revision
 		progress.Instance = gen.reader.Status.Instance
 		progress.Epoch = epoch
-		progress.ValidatedAt = gen.reader.Status.ValidatedAt
 		progress.watched = watch.Complete
 	}
 	coverage, err := gen.reader.Coverage(ctx)
@@ -156,14 +220,6 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 		return false, err
 	}
 	report.Code.observeCoverage(coverage)
-	spec.wantDigest = !progress.watched
-	recorder := newCandidateCheckRecorder(progress.checked, gen.rootPath, !progress.watched)
-	defer func() {
-		recorder.close()
-		if recorder.dirty {
-			progress.checked = recorder.snapshot()
-		}
-	}()
 	for ctx.Err() == nil {
 		entries, err := gen.reader.FilePage(ctx, paths.codeScope(), progress.After, sourcecatalog.TreeFilePageLimit)
 		if err != nil {
@@ -189,12 +245,8 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				progress.After = dir + "/\xff"
 				break
 			}
-			var outcome codeFileOutcome
-			scanned := false
-			inScope := paths.allowsCode(entry.Path)
-			if job, candidate := candidates[entry.Path]; candidate && inScope {
-				outcome = scanOneCodeFile(ctx, job, 0, spec)
-				scanned = true
+			if job, candidate := candidates[entry.Path]; candidate && paths.allowsCode(entry.Path) {
+				outcome := scanOneCodeFile(ctx, job, 0, spec)
 				if ctx.Err() != nil {
 					return false, ctx.Err()
 				}
@@ -208,9 +260,6 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 				if outcome.prefiltered {
 					report.Code.PrefilterSkipped++
 				}
-			}
-			if !progress.watched {
-				recorder.recordEntry(entry.Path, inScope, scanned, outcome)
 			}
 			report.Code.FilesListed++
 			progress.After = entry.Path
