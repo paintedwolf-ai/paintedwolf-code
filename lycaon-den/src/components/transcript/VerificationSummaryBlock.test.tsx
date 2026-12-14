@@ -14,10 +14,7 @@ import {
   registerTranscriptViewport,
 } from "../../chat/stream/transcript-viewport.tsx";
 import { pinnedRevealTool } from "../../chat/transcript/presentation/transcript-reveal.ts";
-import {
-  VerificationSummaryBlock,
-  resolveVerificationArtifactQuery,
-} from "./VerificationSummaryBlock.tsx";
+import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
 
 function registerTestViewport(sessionId: string) {
   const controller = createTranscriptViewportController({ sessionId: () => sessionId });
@@ -392,6 +389,41 @@ describe("VerificationSummaryBlock", () => {
           coverage: "related_attempt",
           detail_ref: "tool-output/scoped-3.log",
         },
+        {
+          check_ref: "child-program-id-101",
+          display_name: "run without detail_ref",
+          objective_id: "obj-check",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "related_attempt",
+        },
+        {
+          check_ref: "child-program-id-102",
+          display_name: "run with empty artifact prefix",
+          objective_id: "obj-check",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "related_attempt",
+          detail_ref: "artifact:",
+        },
+        {
+          check_ref: "child-program-id-103",
+          display_name: "run with whitespace in artifact ref",
+          objective_id: "obj-check",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "related_attempt",
+          detail_ref: "artifact:bad ref",
+        },
       ],
       omitted_count: 0,
     };
@@ -409,17 +441,48 @@ describe("VerificationSummaryBlock", () => {
 
     expect(screen.queryByTestId("verification-attempt-reveal")).toBeNull();
     expect(screen.queryByTestId("verification-attempt-detail")).toBeNull();
-    expect(resolveVerificationArtifactQuery(undefined)).toBeUndefined();
-    expect(resolveVerificationArtifactQuery("output:program:1")).toBeUndefined();
-    expect(resolveVerificationArtifactQuery("tool-output/a.log")).toBeUndefined();
-    expect(resolveVerificationArtifactQuery("artifact:")).toBeUndefined();
+    expect(onExplore).not.toHaveBeenCalled();
   });
 
   it("resolves artifact detail_ref through Den Search DSL linting and openSearchHit", () => {
-    const artifactQuery = resolveVerificationArtifactQuery("artifact:art-42", "sess-1");
+    const onExplore = vi.fn();
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-artifact",
+        subject: "Home page capture",
+        decision: "verified",
+      },
+      attempts: [
+        {
+          check_ref: "call-artifact-42",
+          display_name: "capture home page",
+          objective_id: "obj-artifact",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "declared_objective",
+          detail_ref: "artifact:art-42",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    render(() => (
+      <VerificationSummaryBlock
+        summary={summary}
+        sessionId="sess-1"
+        onExplore={onExplore}
+      />
+    ));
+
+    fireEvent.click(screen.getByTestId("verification-attempt-detail"));
+    expect(onExplore).toHaveBeenCalledTimes(1);
+    const artifactQuery = onExplore.mock.calls[0]?.[0] as string;
     expect(artifactQuery).toBe("session:sess-1 kind:artifact ref:art-42");
-    expect(lintSearchQuery(artifactQuery!)).toBeNull();
-    const artifactFilters = queryFilterOccurrences(artifactQuery!);
+    expect(lintSearchQuery(artifactQuery)).toBeNull();
+    const artifactFilters = queryFilterOccurrences(artifactQuery);
     expect(artifactFilters.map((f) => `${f.field}:${f.value}`)).toEqual([
       "session:sess-1",
       "kind:artifact",

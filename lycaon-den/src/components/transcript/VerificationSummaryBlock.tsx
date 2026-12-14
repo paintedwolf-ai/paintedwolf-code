@@ -78,7 +78,7 @@ function formatStaleReason(reason: string): string {
  * Resolve host-supplied artifact:<id> detail_ref values into exact Search DSL
  * queries (`kind:artifact ref:<id>`), matching ProjectArtifact's source_ref.
  */
-export function resolveVerificationArtifactQuery(
+function resolveVerificationArtifactQuery(
   detailRef?: string,
   sessionId?: string | null,
 ): string | undefined {
