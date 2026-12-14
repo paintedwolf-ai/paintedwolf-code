@@ -43,26 +43,26 @@ var Family = invariants.Family{
 // whose members happen to coincide with a declared vocabulary. A stale row
 // fails the contract.
 var vocabCopyExemptions = []invariants.Exemption{
-	{Key:"lycaon-den/src/chat/session/thinking-activity-label.ts:TaskScopeMode:read,write", Reason:"ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
-	{Key:"lycaon-den/src/chat/session/thinking-activity-label.ts:evidence-kinds:read,write", Reason:"ToolPartKind activity verbs do not classify evidence."},
-	{Key:"lycaon-den/src/settings/extensions/extensions-tab.ts:EventTopic:project,settings", Reason:"The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: "lycaon-den/src/chat/session/thinking-activity-label.ts:TaskScopeMode:read,write", Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
+	{Key: "lycaon-den/src/chat/session/thinking-activity-label.ts:evidence-kinds:read,write", Reason: "ToolPartKind activity verbs do not classify evidence."},
+	{Key: "lycaon-den/src/settings/extensions/extensions-tab.ts:EventTopic:project,settings", Reason: "The two extension surfaces index tab choices, independent of event delivery."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
 var duplicateSetExemptions = []invariants.Exemption{
-	{Key:duplicateIdentity("add,agent,agent-pending,current,del,match,symbol,window", "lycaon-den/src/components/source/annotations/overview-ruler-model.ts","lycaon-den/src/components/source/annotations/overview-ruler.ts"), Reason:"OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
-	{Key:duplicateIdentity("briefing,chat,diff,diffs,image,info,text,trust,walk","lycaon-den/src/files/components/files-pane-chrome.ts","lycaon-den/src/files/documents/project-files-buffer-kind.ts"), Reason:"The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},
-	{Key:duplicateIdentity("detected,retired,tracked","lycaon-den/src/components/source/secrets/secret-span-copy.ts","lycaon-den/src/components/source/secrets/secret-span-decorations.ts"), Reason:"SecretSpanState covers every label and decoration class through independent total records."},
-	{Key:duplicateIdentity("bottom,left,right,top","lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx","lycaon/internal/browser/measure_relations.go","scripts/portable-python-qual/py10/verify-pdf-render.py"), Reason:"Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
+	{Key: duplicateIdentity("add,agent,agent-pending,current,del,match,symbol,window", "lycaon-den/src/components/source/annotations/overview-ruler-model.ts", "lycaon-den/src/components/source/annotations/overview-ruler.ts"), Reason: "OverviewKind is a closed local type. Priority and geometry are total projections with different outputs."},
+	{Key: duplicateIdentity("briefing,chat,diff,diffs,image,info,text,trust,walk", "lycaon-den/src/files/components/files-pane-chrome.ts", "lycaon-den/src/files/documents/project-files-buffer-kind.ts"), Reason: "The pane chrome record covers the FileBufferKind union derived from the adjacent buffer catalog."},
+	{Key: duplicateIdentity("detected,retired,tracked", "lycaon-den/src/components/source/secrets/secret-span-copy.ts", "lycaon-den/src/components/source/secrets/secret-span-decorations.ts"), Reason: "SecretSpanState covers every label and decoration class through independent total records."},
+	{Key: duplicateIdentity("bottom,left,right,top", "lycaon-den/src/components/first-time-tips/FirstTimeTipsLayer.tsx", "lycaon/internal/browser/measure_relations.go", "scripts/portable-python-qual/py10/verify-pdf-render.py"), Reason: "Tooltip placement, geometric relations and PDF layout have independent coordinate systems."},
 }
 
 // An exemption only covers the reviewed participants. A new file using the
 // same members requires a fresh decision, as does removing an existing use.
 func duplicateIdentity(members string, paths ...string) string {
 	sort.Strings(paths)
-	return members+":"+strings.Join(paths,",")
+	return members + ":" + strings.Join(paths, ",")
 }
 
 func allLiteralSets(r *invariants.Run) []LiteralSet {
@@ -87,17 +87,29 @@ func collectionDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invariant
 }
 
 func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
-	name,group,grouped:=strings.Cut(s.Domain,".")
-	v,ok:=vocabs.ByName(name)
-	if !ok{return false}
-	values:=v.Values
-	if s.Lang=="yaml" {
-		if !slices.Contains(v.ToolSchemas,s.File){return false}
-		if grouped { values=v.Groups[group] }
-	}else if !s.Exhaustive || grouped {return false}
-	if len(s.Members)!=len(values){return false}
-	for _,member:=range s.Members {
-		if !values[member]{return false}
+	name, group, grouped := strings.Cut(s.Domain, ".")
+	v, ok := vocabs.ByName(name)
+	if !ok {
+		return false
+	}
+	values := v.Values
+	if s.Lang == "yaml" {
+		if !slices.Contains(v.ToolSchemas, s.File) {
+			return false
+		}
+		if grouped {
+			values = v.Groups[group]
+		}
+	} else if !s.Exhaustive || grouped {
+		return false
+	}
+	if len(s.Members) != len(values) {
+		return false
+	}
+	for _, member := range s.Members {
+		if !values[member] {
+			return false
+		}
 	}
 	return true
 }
@@ -185,9 +197,13 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 
 	for _, key := range keys {
 		files := byMembers[key]
-		paths:=make([]string,0,len(files))
-		for path:=range files{paths=append(paths,path)}
-		if r.Exempt(duplicateIdentity(strings.ReplaceAll(key,"\x00",","),paths...)){continue}
+		paths := make([]string, 0, len(files))
+		for path := range files {
+			paths = append(paths, path)
+		}
+		if r.Exempt(duplicateIdentity(strings.ReplaceAll(key, "\x00", ","), paths...)) {
+			continue
+		}
 		locs := make([]string, 0, len(files))
 		for _, st := range files {
 			locs = append(locs, fmt.Sprintf("%s:%d", st.file, st.line))

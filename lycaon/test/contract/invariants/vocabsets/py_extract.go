@@ -68,8 +68,8 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 // membership checks on a stored list or tuple remain in the selection.
 // Likewise JSON serialization consumes a record, not a key validator.
 func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
-	if node.Type(lang)=="dictionary" {
-		return pyRecordUse(node,lang,src)
+	if node.Type(lang) == "dictionary" {
+		return pyRecordUse(node, lang, src)
 	}
 	parent := node.Parent()
 	if parent == nil || parent.Type(lang) != "argument_list" || parent.NamedChildCount() == 0 || parent.NamedChild(0).StartByte() != node.StartByte() {

@@ -19,7 +19,7 @@ type Vocabulary struct {
 	Retired     map[string]bool
 	GoPackage   string
 	ToolSchemas []string
-	Groups map[string]map[string]bool
+	Groups      map[string]map[string]bool
 	// LoaderPrefixes lists repo-relative path prefixes that define, generate,
 	// or load this vocabulary and are therefore authoritative rather than copies.
 	LoaderPrefixes []string
@@ -122,9 +122,9 @@ type wireVocabFile struct {
 	GoPackage   string   `yaml:"go_package"`
 	ToolSchemas []string `yaml:"tool_schemas"`
 	Values      []struct {
-		ID      string `yaml:"id"`
-		Retired bool   `yaml:"retired"`
-		Groups []string `yaml:"groups"`
+		ID      string   `yaml:"id"`
+		Retired bool     `yaml:"retired"`
+		Groups  []string `yaml:"groups"`
 	} `yaml:"values"`
 }
 
@@ -142,7 +142,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 		}
 		vals := make(map[string]bool, len(doc.Values))
 		retired := map[string]bool{}
-		groups:=map[string]map[string]bool{}
+		groups := map[string]map[string]bool{}
 		for _, entry := range doc.Values {
 			if entry.ID == "" {
 				continue
@@ -151,9 +151,11 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 				retired[entry.ID] = true
 			} else {
 				vals[entry.ID] = true
-				for _,name:=range entry.Groups {
-					if groups[name]==nil{groups[name]=map[string]bool{}}
-					groups[name][entry.ID]=true
+				for _, name := range entry.Groups {
+					if groups[name] == nil {
+						groups[name] = map[string]bool{}
+					}
+					groups[name][entry.ID] = true
 				}
 			}
 		}
@@ -179,7 +181,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			Retired:        retired,
 			GoPackage:      goPkg,
 			ToolSchemas:    doc.ToolSchemas,
-			Groups: groups,
+			Groups:         groups,
 			LoaderPrefixes: loaders,
 		})
 	}
