@@ -402,30 +402,18 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 			fw := &partialFailWriter{err: sinkErr}
 			runner := stubManagedPythonRunner{
 				fn: func(_ context.Context, req PythonExecutionRequest) (PythonExecutionResponse, error) {
-					if tcCase.onStderr {
-						_, werr := io.WriteString(req.Stderr, "stderr-prefix-data")
-						return PythonExecutionResponse{
-							ExitCode:        1,
-							Stderr:          "stderr-prefix-data",
-							StageStderrUsed: true,
-							StageStderrErr:  werr,
-							ExecutionID:     "py-exec-nodbl",
-							ReceiptID:       "py-rcpt-nodbl",
-							StopCode:        tcCase.stopCode,
-							StopMsg:         "guest stop",
-						}, nil
+					response := PythonExecutionResponse{ExitCode: 1, ExecutionID: "py-exec-nodbl", ReceiptID: "py-rcpt-nodbl"}
+					if tcCase.stopCode != "" {
+						response.StopReject = &toolrejection.ToolReject{Code: tcCase.stopCode, Data: map[string]any{"reason": "guest stop"}}
 					}
-					_, werr := io.WriteString(req.Stdout, "stdout-prefix-data")
-					return PythonExecutionResponse{
-						ExitCode:        1,
-						Stdout:          "stdout-prefix-data",
-						StageStdoutUsed: true,
-						StageStdoutErr:  werr,
-						ExecutionID:     "py-exec-nodbl",
-						ReceiptID:       "py-rcpt-nodbl",
-						StopCode:        tcCase.stopCode,
-						StopMsg:         "guest stop",
-					}, nil
+					if tcCase.onStderr {
+						response.Stderr, response.StageStderrUsed = "stderr-prefix-data", true
+						_, response.StageStderrErr = io.WriteString(req.Stderr, response.Stderr)
+					} else {
+						response.Stdout, response.StageStdoutUsed = "stdout-prefix-data", true
+						_, response.StageStdoutErr = io.WriteString(req.Stdout, response.Stdout)
+					}
+					return response, nil
 				},
 			}
 			op := markdownItNativeOperation(toolcontract.CommandSpecification{Name: "markdown-it"}, runner, nil)
@@ -451,7 +439,7 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 			}
 			if tcCase.stopCode != "" {
 				reject := toolrejection.AsToolReject(invokeErr)
-				if reject == nil || reject.Code != tcCase.stopCode {
+				if reject == nil || reject.Code != tcCase.stopCode || reject.Data["reason"] != "guest stop" {
 					t.Fatalf("expected preserved guest stop %s, got %v", tcCase.stopCode, invokeErr)
 				}
 			} else if !errors.Is(invokeErr, sinkErr) {
