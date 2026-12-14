@@ -449,20 +449,9 @@ var guidanceConditionConstraints = []interactions.AtomConstraint{
 // where its producer renders it.
 var guidanceSiteFixed = map[string][]independence.Fixed{
 	// Inside the references level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L3:C844:elif": {
-		{
-			Atom: "through_ord", Value: independence.True,
-			Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
-		},
-		{
-			Atom: "s.message_id", Value: independence.True,
-			Source: "every compacted source carries a message id: compaction.recoverySources skips rows without one and compactedSources takes the stored message's id",
-		},
-	},
-	// Inside the summary level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L19:C855:elif": {{
-		Atom: "s.message_id", Value: independence.True,
-		Source: "every compacted source carries a message id: compaction.recoverySources skips rows without one and compactedSources takes the stored message's id",
+	"guidance/compaction/continuation-record@L3:C799:elif": {{
+		Atom: "through_ord", Value: independence.True,
+		Source: "only compaction.continuationDisplayFor renders the references level; its through_ord is the continuation's ThroughOrd, at least every compacted row's ord (session_reduction.go:continuationFor), and session_entries.ord > 0 (internal/db/schema.sql)",
 	}},
 }
 
