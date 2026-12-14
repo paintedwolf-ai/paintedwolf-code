@@ -289,6 +289,11 @@ func viewEffectiveCoveredThrough(view *store.CompactionView, canonical []api.Mes
 			}
 		}
 	}
+	if maxViewOrd == 0 && summarized == 0 && len(view.Messages) > 0 {
+		// Summary-only view without a structured Continuation covers through
+		// CoveredThroughOrd via its summary message(s).
+		return covered
+	}
 	if tailCap := max(summarized, maxViewOrd); tailCap < covered {
 		covered = tailCap
 	}
