@@ -1819,6 +1819,7 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 type pc11DeclaredCompactionPolicy struct {
 	budgetTriggerPct         int
 	targetTokensPct          int
+	hardCeilingPct           int
 	pruneProtectTailMessages int
 	keepRecentMessages       int
 	messageSlice             int
@@ -1838,6 +1839,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	var doc struct {
 		BudgetTriggerPct         int `yaml:"budget_trigger_pct"`
 		TargetTokensPct          int `yaml:"target_tokens_pct"`
+		HardCeilingPct           int `yaml:"hard_ceiling_pct"`
 		PruneProtectTailMessages int `yaml:"prune_protect_tail_messages"`
 		KeepRecentMessages       int `yaml:"keep_recent_messages"`
 		MessageSlice             int `yaml:"message_slice"`
@@ -1851,6 +1853,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	p := pc11DeclaredCompactionPolicy{
 		budgetTriggerPct:         doc.BudgetTriggerPct,
 		targetTokensPct:          doc.TargetTokensPct,
+		hardCeilingPct:           doc.HardCeilingPct,
 		pruneProtectTailMessages: doc.PruneProtectTailMessages,
 		keepRecentMessages:       doc.KeepRecentMessages,
 		messageSlice:             doc.MessageSlice,
@@ -1866,6 +1869,11 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	}
 	if p.targetTokensPct <= 0 {
 		p.targetTokensPct = 35
+	}
+	if p.hardCeilingPct <= 0 {
+		// live_budget.go:161 resets HardCeilingTokens and NormalizeConfig
+		// derives it from ModelContextWindow * 85 / 100 (compactor_config.go:278).
+		p.hardCeilingPct = 85
 	}
 	if p.pruneProtectTailMessages <= 0 {
 		p.pruneProtectTailMessages = 8
@@ -2094,6 +2102,19 @@ func pc11SliceBackgroundPage(
 	return drops, simRows, droppedNewTokens, droppedNewRows, true
 }
 
+// pc11ScriptedStepInputRows returns the number of canonical transcript rows
+// arriving at the input boundary of coordinator call `step`:
+//   - Call 1 receives only the opening user prompt (1 row).
+//   - Every subsequent call receives 2 rows: either (assistant tool_use + tool
+//     result) from the prior call, or on restart_mid_session call 151, (call
+//     150's checkpoint assistant reply + Boot 2's new user prompt).
+func pc11ScriptedStepInputRows(step int) int {
+	if step == 1 {
+		return 1
+	}
+	return 2
+}
+
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
 // scripted workload plan strictly from shipped repo/fixture sources, YAML
 // configs, AllowanceManifest, window spec, and producer script definitions.
@@ -2117,19 +2138,23 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		return pc11ScriptedWorkloadPlan{}, fmt.Errorf("manifest %s/%s missing coordinator allowance", workload, winSpec.ID)
 	}
 
+	compPolicy, err := pc11LoadDeclaredCompactionPolicy(cfg)
+	if err != nil {
+		return pc11ScriptedWorkloadPlan{}, err
+	}
 	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
+	// Keep the two distinct limits explicit:
+	//   - maxForeground: allowance_manifest.go foreground capacity cap (maxIn).
+	//   - configuredHardCeiling: live_budget.go:161 + NormalizeConfig 85% ceiling.
 	maxForeground := coordAllow.MaxInputTokensPerSend
+	configuredHardCeiling := manifest.Window.EffectiveLiveBudgetTokens * compPolicy.hardCeilingPct / 100
 	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
-	hardCeiling := min(manifest.Window.EffectiveLiveBudgetTokens, maxForeground)
+	hardCeiling := min(configuredHardCeiling, maxForeground)
 	fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
 	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)), where
 	// ApplyLiveBudget sets ModelContextWindow to EffectiveLiveBudgetTokens (compaction.yaml:5).
 	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.EffectiveLiveBudgetTokens/512))
-	compPolicy, err := pc11LoadDeclaredCompactionPolicy(cfg)
-	if err != nil {
-		return pc11ScriptedWorkloadPlan{}, err
-	}
 	targetTokens := manifest.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 	wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(manifest.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 
@@ -2187,13 +2212,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
-		stepRows := 2 // assistant tool_use + user tool_result
-		if step == 1 || (workload == "restart_mid_session" && (step == 150 || step == 151)) {
-			// Turn 1 is the opening user prompt (1 row); on restart_mid_session,
-			// turn 150 is a text-only checkpoint reply (1 assistant row) and
-			// turn 151 is the Boot 2 user prompt (1 user row).
-			stepRows = 1
-		}
+		stepRows := pc11ScriptedStepInputRows(step)
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set.
 			wsStart = len(histTurns)
@@ -3585,10 +3604,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 
 				// Derive expected first compaction/overflow independently from the
 				// declared compaction.yaml + working_set + request_fit policy.
-				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
-				fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 				compPolicy, polErr := pc11LoadDeclaredCompactionPolicy(cfg)
 				testutil.FailErr(t, "pc11LoadDeclaredCompactionPolicy", polErr)
+				configuredHardCeiling := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.hardCeilingPct / 100
+				hardCeiling := min(configuredHardCeiling, plan.inputs.MaxForegroundInputTokens)
+				fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
 				targetTokens := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 				wsAllocRows, wsAllocTokens := pc11ActiveWorkingSetAlloc(man32k.Window.EffectiveLiveBudgetTokens, hardCeiling, targetTokens)
 				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
@@ -4151,13 +4171,41 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		t.Fatal("expected uncalibrated first call (Boot 1 / Boot 2) with raw <= ceiling not to trigger foreground fit")
 	}
 
-	// 3. Restart-after-compaction cutoff rebuild:
+	// 3. Restart-mid-session input-boundary row accounting across calls 149-152:
+	//    call 1 receives 1 row; calls 149, 150 (tool_use+tool_result from 149),
+	//    151 (checkpoint reply from 150 + Boot 2 user prompt), and 152 each receive 2 rows.
+	if got := pc11ScriptedStepInputRows(1); got != 1 {
+		t.Fatalf("call 1 input rows = %d, want 1", got)
+	}
+	for _, call := range []int{149, 150, 151, 152} {
+		if got := pc11ScriptedStepInputRows(call); got != 2 {
+			t.Fatalf("restart_mid_session call %d input rows = %d, want 2", call, got)
+		}
+	}
+
+	// 4. Explicit hard-ceiling reconciliation (live_budget.go:161 + NormalizeConfig 85%
+	//    vs allowance_manifest.go MaxInputTokensPerSend) & Boot 2 cutoffRebuilt:
 	//    1m_explicit has 0 Boot-1 cuts -> Boot 2 step 151 MUST NOT authorize a cut (I8 warm restart).
 	//    131k_explicit compacts in Boot 1 -> Boot 2 step 151 authorizes the single cutoffRebuilt reset.
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	compPolicy, err := pc11LoadDeclaredCompactionPolicy(cfg)
+	testutil.FailErr(t, "pc11LoadDeclaredCompactionPolicy", err)
+	if compPolicy.hardCeilingPct != 85 {
+		t.Fatalf("declared hardCeilingPct = %d, want 85", compPolicy.hardCeilingPct)
+	}
 	manifests, err := BuildAllowanceMatrix(cfg)
 	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	man32k, err := lookupAllowanceManifest(manifests, "implementation_long", "32k_auto")
+	testutil.FailErr(t, "lookup 32k_auto", err)
+	coordAllow32k, ok := findProducerAllowance(man32k.SendInventory, modelcall.ProducerCoordinator)
+	if !ok {
+		t.Fatal("missing coordinator allowance for 32k_auto")
+	}
+	configuredHard32k := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.hardCeilingPct / 100
+	if configuredHard32k != 24576*85/100 || configuredHard32k >= coordAllow32k.MaxInputTokensPerSend {
+		t.Fatalf("32k_auto hard ceiling reconciliation: configured=%d maxForeground=%d", configuredHard32k, coordAllow32k.MaxInputTokensPerSend)
+	}
 	sched := mustSyntheticTariff(t)
 	counter := promptcachesim.NewFixtureCounter("pc11-ws-fit-char4", func(s string) int { return max(1, len(s)/4) })
 	profile := resolvePairedReplayProfile("automatic_prefix", "gpt-5.4", sched)
