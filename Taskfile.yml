@@ -1556,15 +1556,20 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-contribution-facts/**/*
+      - cmd/internal/denvocab/**/*
       - internal/contribution/vocabulary.go
+      - internal/contribution/shell_vocabulary.go
+      - internal/hostos/*.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+      - ../lycaon-den/shared/shell-vocabulary.generated.ts
     cmds:
       - >-
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
 
   codegen:contribution-facts:check:
     desc: Fail if the contribution fact or reserved-chord codegen output is stale
@@ -1574,6 +1579,7 @@ tasks:
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
         --check
 
   codegen:browser-driver:

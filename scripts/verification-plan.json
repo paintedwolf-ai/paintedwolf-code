@@ -1870,6 +1870,7 @@
       "generator": "./cmd/codegen-contribution-facts",
       "inputs": [
         "lycaon/internal/contribution/vocabulary.go",
+        "lycaon-den/shared/shell-vocabulary.generated.ts",
         "lycaon-den/src/contributions/contribution-facts.generated.ts",
         "lycaon-den/src/shortcuts/reserved-chords.generated.ts"
       ]
