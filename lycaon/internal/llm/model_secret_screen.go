@@ -551,7 +551,7 @@ func sourceKindForMessage(msg api.Message) secretmatch.SourceKind {
 	case api.MessageRoleUser:
 		return secretmatch.SourceUserMessage
 	default:
-		return secretmatch.SourceUserMessage
+		return ""
 	}
 }
 
