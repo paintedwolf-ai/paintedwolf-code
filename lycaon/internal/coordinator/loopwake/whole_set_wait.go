@@ -338,7 +338,7 @@ func runRecoveredWholeSetRecheck(
 	if lookupErr != nil {
 		// Lease store is unreadable: surface recoverable host failure without
 		// launching a model and leave durable recovery intact.
-		loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+		_ = loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
 			SessionID: lease.SessionID,
 			ProjectID: lease.ProjectID,
 			LeaseID:   lease.ID,
@@ -354,7 +354,7 @@ func runRecoveredWholeSetRecheck(
 	if settleErr != nil {
 		// Lease store is unwritable: surface recoverable host failure without
 		// launching a model and leave durable recovery intact.
-		loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+		_ = loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
 			SessionID: lease.SessionID,
 			ProjectID: lease.ProjectID,
 			LeaseID:   lease.ID,
@@ -369,13 +369,18 @@ func runRecoveredWholeSetRecheck(
 	// Route through WaitDeliveries so both live exhaustion and restart replay
 	// of a settled unknown winner share one non-model host failure path.
 	activity := loop.Waits.beginWaitDelivery(ctx, lease.SessionID, lease.ToolCallID)
-	delivery := loop.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ID, winner, activity)
+	delivery := loop.Deliveries.rememberWaitDelivery(ctx, lease.SessionID, lease.ProjectID, lease.ID, winner, activity)
 	loop.Waits.breakSleep(ctx, lease.SessionID, winner.Kind, false)
 	if delivery != nil {
-		loop.Deliveries.deliverUnknownWaitFailure(ctx, lease.SessionID, delivery)
+		if loop.Deliveries.sameWaitWinner(lease.SessionID, delivery) && delivery.deliveryActive.CompareAndSwap(false, true) {
+			defer delivery.deliveryActive.Store(false)
+			if loop.Deliveries.sameWaitWinner(lease.SessionID, delivery) {
+				loop.Deliveries.deliverUnknownWaitFailure(ctx, lease.SessionID, delivery)
+			}
+		}
 		return
 	}
-	loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
+	_ = loop.Deliveries.surfaceRecoveredWaitFailure(ctx, RecoveredWaitFailure{
 		SessionID: lease.SessionID,
 		ProjectID: lease.ProjectID,
 		LeaseID:   lease.ID,
