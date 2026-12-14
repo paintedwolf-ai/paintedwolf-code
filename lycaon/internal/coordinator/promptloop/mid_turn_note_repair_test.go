@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -1077,4 +1078,130 @@ func TestMidTurnNoteRepairConcurrentReplacementAndInPlaceMutation(t *testing.T) 
 			t.Fatal("mutated handle must not publish note")
 		}
 	})
+}
+
+func TestMidTurnNoteAndRepairBindSessionAreasWithoutWidening(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name           string
+		repaired       bool
+		scratchDir     string
+		targetPath     string
+		noteMention    string
+		resolveForSess string
+		wantBound      bool
+	}{
+		{
+			name:           "ordinary_note_binds_session_scratch",
+			repaired:       false,
+			scratchDir:     "/tmp/pw-test/scratch/sess-alpha",
+			targetPath:     "tmp/pw-test/scratch/sess-alpha/report.json",
+			noteMention:    "$scratch/report.json",
+			resolveForSess: "self",
+			wantBound:      true,
+		},
+		{
+			name:           "repaired_note_binds_varied_session_scratch",
+			repaired:       true,
+			scratchDir:     "/tmp/pw-test/scratch/sess-beta",
+			targetPath:     "tmp/pw-test/scratch/sess-beta/report.json",
+			noteMention:    "@scratch/report.json",
+			resolveForSess: "self",
+			wantBound:      true,
+		},
+		{
+			name:           "mismatched_session_does_not_widen_repaired_note",
+			repaired:       true,
+			scratchDir:     "/tmp/pw-test/scratch/sess-other",
+			targetPath:     "tmp/pw-test/scratch/sess-other/report.json",
+			noteMention:    "@scratch/report.json",
+			resolveForSess: "other-session-id",
+			wantBound:      false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newMidTurnRepairHarness(t)
+			areas := projectroot.SessionAreas{Scratch: tc.scratchDir}
+			wantSession := h.sess.ID
+			if tc.resolveForSess != "self" {
+				wantSession = tc.resolveForSess
+			}
+			h.loop.Model.Deps.SessionAreasFor = func(_ context.Context, id string) projectroot.SessionAreas {
+				if id == wantSession {
+					return areas
+				}
+				return projectroot.SessionAreas{}
+			}
+			mentioned := api.NavigationTarget{
+				ProjectID: testdbseed.DefaultProjectID,
+				RootID:    "outside",
+				Path:      tc.targetPath,
+				EntryKind: api.NavigationEntryKindFile,
+				FileID:    "fid-report",
+			}
+			unmentioned := api.NavigationTarget{
+				ProjectID: testdbseed.DefaultProjectID,
+				RootID:    "outside",
+				Path:      strings.TrimPrefix(tc.scratchDir, "/") + "/unmentioned.json",
+				EntryKind: api.NavigationEntryKindFile,
+				FileID:    "fid-unmentioned",
+			}
+			st := h.newTurnState("intent-" + tc.name)
+			st.output = modelOutputState{
+				sourceContext: &api.SourceContext{
+					Locations: []api.NavigationTarget{mentioned, unmentioned},
+				},
+			}
+
+			if !tc.repaired {
+				carrier := api.Message{
+					ID:        "carrier-ord-" + tc.name,
+					Role:      api.MessageRoleAssistant,
+					Content:   "Checked " + tc.noteMention + " and ignored /etc/passwd [read#1].",
+					ToolCalls: []api.ToolCall{{ID: "call-1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "check"}}},
+				}
+				_, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
+					ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
+				}, 0, 10, publishingSurface, "Check report", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
+				testutil.FailErr(t, "ordinary carrier turn", err)
+			} else {
+				carrier := api.Message{
+					ID:        "carrier-rep-" + tc.name,
+					Role:      api.MessageRoleAssistant,
+					Content:   "Checked " + tc.noteMention + " and ignored /etc/passwd.",
+					ToolCalls: []api.ToolCall{{ID: "call-1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "check"}}},
+				}
+				_, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
+					ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
+				}, 0, 10, publishingSurface, "Check report", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
+				testutil.FailErr(t, "withheld carrier turn", err)
+				tok := h.lastToken(t)
+				repair := api.Message{
+					ID:      "repair-" + tc.name,
+					Role:    api.MessageRoleAssistant,
+					Content: "[repair-note: " + tok + "]\nChecked " + tc.noteMention + " and ignored /etc/passwd [read#1].",
+				}
+				_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Check report", st, repair, &modelcall.Completion{})
+				testutil.FailErr(t, "repair turn", err)
+				if h.mutations != 1 {
+					t.Fatalf("mutations = %d, want 1 (no replay)", h.mutations)
+				}
+			}
+
+			notes := countAgentNotes(t, h.repos, h.sess.ID)
+			if len(notes) != 1 {
+				t.Fatalf("published notes = %d, want 1", len(notes))
+			}
+			got := notes[0].SourceContext
+			if tc.wantBound {
+				if got == nil || len(got.Locations) != 1 || got.Locations[0] != mentioned {
+					t.Fatalf("note SourceContext = %+v, want only %+v", got, mentioned)
+				}
+			} else if got != nil && len(got.Locations) != 0 {
+				t.Fatalf("mismatched session note SourceContext = %+v, want empty", got)
+			}
+		})
+	}
 }
