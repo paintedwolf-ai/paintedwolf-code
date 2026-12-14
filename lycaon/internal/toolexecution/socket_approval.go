@@ -1,17 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 )
 
 func (e *Capabilities) awaitSocketCapabilities(
@@ -129,7 +128,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeSocketPathDenied, final)
+		return isolationCheckpointReject(policycode.SandboxSocketPathDenied, final)
 	}
 	// An approval with no card (a live quiet) chose no option, so nothing
 	// installed the once-permits the answer grants.

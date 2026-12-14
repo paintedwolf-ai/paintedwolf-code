@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -40,7 +41,7 @@ func TestPreparedRequestOutsideSlots(t *testing.T) {
 			}
 			_, err := prepareGuestRequest(req)
 			r := toolrejection.AsToolReject(err)
-			if r == nil || r.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || r.Data["secret_request_position"] != tc.position {
+			if r == nil || r.Code != policycode.SecretReferenceOutsideSink || r.Data["secret_request_position"] != tc.position {
 				t.Fatal("incorrect outside-sink refusal or position")
 			}
 		})
@@ -75,7 +76,7 @@ func TestPreparedReferenceFormPairLimit(t *testing.T) {
 	}
 	p = preparedHTTP{args: map[string]any{}}
 	err := p.setBody("application/x-www-form-urlencoded", []byte(form+"&extra=1"))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["reason"] != referenceFormPairLimitReason || !reject.BeforeEffect || len(p.args) != 0 || len(p.form) != 0 {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["reason"] != referenceFormPairLimitReason || !reject.BeforeEffect || len(p.args) != 0 || len(p.form) != 0 {
 		t.Fatal("form above the pair limit was not refused before expansion")
 	}
 }

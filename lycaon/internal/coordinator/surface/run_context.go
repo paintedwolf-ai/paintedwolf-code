@@ -3,6 +3,7 @@ package surface
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,14 +17,14 @@ const (
 func StaticWorkflowHintCodes(ctx api.CoordinatorRunContext, hasComposeDraft bool) []string {
 	var codes []string
 	if len(ctx.FailedLeaves) > 0 {
-		codes = append(codes, "WORKFLOW_GATE_UNMET")
+		codes = append(codes, policycode.WorkflowGateUnmet.String())
 	}
 	if ctx.PendingFeedback != nil {
-		codes = append(codes, "WORKFLOW_FEEDBACK_PENDING")
+		codes = append(codes, policycode.WorkflowFeedbackPending.String())
 	}
 	if ctx.WorkflowID != "" && !hasComposeDraft && !isKnownWorkflowPhase(ctx) &&
 		strings.TrimSpace(ctx.CoordinatorBrief) == "" {
-		codes = append(codes, "WORKFLOW_SESSION_COMPOSE_REQUIRED")
+		codes = append(codes, policycode.WorkflowSessionComposeRequired.String())
 	}
 	return codes
 }

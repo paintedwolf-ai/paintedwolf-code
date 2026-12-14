@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"gopkg.in/yaml.v3"
 )
@@ -516,6 +517,7 @@ cause: "{{ paintedwolf.review_reason }}"
 	}
 	rule := &Rule{
 		ID:        doc.ID,
+		Code:      policycodetest.Declare(t, doc.ID),
 		Namespace: doc.Namespace,
 		Kind:      KindPolicy,
 		Anchor:    AnchorToolRejected,
@@ -614,7 +616,7 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvaluateBlock(valid fixture): %v", err)
 		}
-		if res.Decision == nil || res.Decision.Code != "REVIEW_BINDING_CONTRACT_RULE" {
+		if res.Decision == nil || res.Decision.Code.String() != "REVIEW_BINDING_CONTRACT_RULE" {
 			t.Fatalf("valid review fixture must fire rule, got %+v", res.Decision)
 		}
 

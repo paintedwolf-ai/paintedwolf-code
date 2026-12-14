@@ -15,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,7 +60,7 @@ func (l *toolBatch) publishMidTurnText(
 	if audit.Outcome == guidance.MidTurnWithhold && guidance.MidTurnNoteChargesFriction(audit.Code) && l.Closeout.Deps.RecordGroundingFriction != nil {
 		l.Closeout.Deps.RecordGroundingFriction(ctx, sessionID)
 	}
-	if slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == "wait" }) && guard.DeriveWaitVisibility(history).NeedsFallback() {
+	if slices.ContainsFunc(toolCalls, func(call api.ToolCall) bool { return call.Name == toolcontract.ToolWait }) && guard.DeriveWaitVisibility(history).NeedsFallback() {
 		return l.settleExhaustedVisibility(ctx, sess, sessionID, history, carrierID, surfaceID, lastToolTS, st)
 	}
 	if audit.Outcome == guidance.MidTurnWithhold {
@@ -96,7 +98,7 @@ func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, session
 	ev, err := guidance.MidTurnEvidence(ctx, l.Closeout.Deps.EvidenceLedger, sessionID, history)
 	if err != nil {
 		slog.WarnContext(ctx, "mid-turn note evidence unavailable; text stays unpublished", "session_id", sessionID, "error", err)
-		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: guidance.MidTurnNoteEvidenceUnreadable}
+		return guidance.MidTurnNoteAudit{Outcome: guidance.MidTurnWithhold, Code: policycode.MidTurnNoteEvidenceUnreadable.String()}
 	}
 	return guidance.AuditMidTurnNote(guidance.MidTurnNoteInput{
 		Text:              text,
@@ -143,7 +145,7 @@ func (l *toolBatch) settleExhaustedVisibility(ctx context.Context, sess *api.Ses
 		}
 	}
 	slog.InfoContext(ctx, "mid-turn visibility repair exhausted", "session_id", sessionID, "surface", surfaceID)
-	l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteAudit{Code: guidance.MidTurnNoteWaitFallbackCode})
+	l.notifyMidTurnWithheld(ctx, sess, sessionID, surfaceID, guidance.MidTurnNoteAudit{Code: policycode.MidTurnNoteWaitFallback.String()})
 	return history, nil
 }
 

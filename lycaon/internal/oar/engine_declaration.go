@@ -66,7 +66,10 @@ type EngineDeclaration struct {
 	Profiles    []string         `yaml:"profiles" json:"profiles"`
 	Window      int              `yaml:"activity_window" json:"activity_window"`
 	HostFacts   []HostFactDecl   `yaml:"host_facts,omitempty" json:"host_facts,omitempty"`
-	Detectors   []string         `yaml:"detectors" json:"detectors"`
+	// AnchorStages assigns every local anchor this engine invokes its
+	// lifecycle stage.
+	AnchorStages map[string]Stage `yaml:"anchor_stages,omitempty" json:"anchor_stages,omitempty"`
+	Detectors    []string         `yaml:"detectors" json:"detectors"`
 
 	ExpressionNodesMax int  `yaml:"expression_nodes_max" json:"expression_nodes_max"`
 	SupportsChunk      bool `yaml:"supports_chunk" json:"supports_chunk"`
@@ -87,6 +90,8 @@ type AnchorProfileMap struct {
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
 	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	ToolProperty string `yaml:"tool_property,omitempty" json:"-"`
+	Diagnostic   bool   `yaml:"diagnostic,omitempty" json:"-"`
 	Name         string `yaml:"name" json:"name"`
 	Type         string `yaml:"type" json:"type"`
 	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
@@ -109,6 +114,9 @@ func ParseEngineDeclaration(raw []byte) (*EngineDeclaration, error) {
 			return nil, fmt.Errorf("core anchor %q maps to %q, which is not an installed catalog anchor", id, local)
 		}
 	}
+	if err := d.requireAnchorStages(); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -124,6 +132,32 @@ func ParseEngineDeclarationShape(raw []byte) (*EngineDeclaration, error) {
 	}
 	d.attachBindingCache()
 	return &d, nil
+}
+
+// requireAnchorStages refuses a declaration that leaves a local anchor
+// unstaged or stages it outside the stage vocabulary.
+func (d *EngineDeclaration) requireAnchorStages() error {
+	locals := map[string]bool{}
+	for _, local := range d.HostAnchors {
+		locals[local] = true
+	}
+	for _, local := range d.ProfileMap.Core {
+		locals[local] = true
+	}
+	for local := range locals {
+		if _, ok := d.AnchorStages[local]; !ok {
+			return fmt.Errorf("oar engine declaration: anchor %q has no anchor_stages entry", local)
+		}
+	}
+	for anchor, stage := range d.AnchorStages {
+		if !locals[anchor] {
+			return fmt.Errorf("oar engine declaration: anchor_stages names %q, which is not a declared anchor", anchor)
+		}
+		if !stages[stage] {
+			return fmt.Errorf("oar engine declaration: anchor %q stage %q is not a lifecycle stage", anchor, stage)
+		}
+	}
+	return nil
 }
 
 // LoadEngineDeclaration reads and validates a declaration file.
@@ -159,12 +193,22 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 	}
 	facts := make(map[string]string, len(d.HostFacts))
 	details := make(map[string]bool)
+	toolProps := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.Diagnostic && (f.ReviewDetail != "" || f.ToolProperty != "") {
+			return nil, fmt.Errorf("host fact %q cannot be both diagnostic and bound via review_detail/tool_property", f.Name)
+		}
 		if f.ReviewDetail != "" {
 			if details[f.ReviewDetail] {
 				return nil, fmt.Errorf("duplicate review detail %q", f.ReviewDetail)
 			}
 			details[f.ReviewDetail] = true
+		}
+		if f.ToolProperty != "" {
+			if toolProps[f.ToolProperty] {
+				return nil, fmt.Errorf("duplicate tool property %q", f.ToolProperty)
+			}
+			toolProps[f.ToolProperty] = true
 		}
 		if _, dup := facts[f.Name]; dup {
 			return nil, fmt.Errorf("[OAR-FACT-19] host fact %s is declared twice", f.Name)

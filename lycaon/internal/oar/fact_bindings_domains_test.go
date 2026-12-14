@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -52,7 +53,7 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 	}
 
 	// Prove omitting any real authoritative registration — including authoritative facts
-	// declared in occurrenceFactDecls — fails assembly without opening a diagnostic route.
+	// declared in oar-profile.yaml — fails assembly without opening a diagnostic route.
 	regs, err := buildHostBindingRegistrations(decl, env)
 	testutil.FailErr(t, "buildHostBindingRegistrations", err)
 	for _, omit := range []string{
@@ -64,6 +65,10 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 		"paintedwolf.capability_contract_known",
 		"paintedwolf.next_steps",
 		"paintedwolf.credential_length",
+		"paintedwolf.surface_execution_mode",
+		"paintedwolf.refused_capability_families",
+		"paintedwolf.git_transport_outside_sandbox",
+		"paintedwolf.ssh_failure_outside_sandbox",
 	} {
 		omitted := make([]BindingRegistration, 0, len(regs)-1)
 		for _, r := range regs {
@@ -378,7 +383,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	gc.Anchor = AnchorToolRejected
 	gc.Session.Role = SessionRoleWorker
 	gc.Session.PermissionProfile = "worker_ro"
-	gc.ObservedRejectCode = "REAL_CODE"
+	gc.ObservedRejectCode = policycode.WritePathDenied
 	gc.Workflow.BatchPhase = batch.PhaseSynthesize
 	gc.Counters.FireCount = 5
 	gc.Refusals.RefusedSocketPaths = []string{"/tmp/real.sock"}
@@ -406,8 +411,8 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 	if act["paintedwolf.batch_phase"] != batch.PhaseSynthesize {
 		t.Fatalf("batch_phase = %v, want %q", act["paintedwolf.batch_phase"], batch.PhaseSynthesize)
 	}
-	if act["paintedwolf.rejection_code"] != "REAL_CODE" {
-		t.Fatalf("rejection_code = %v, want REAL_CODE", act["paintedwolf.rejection_code"])
+	if act["paintedwolf.rejection_code"] != policycode.WritePathDenied.String() {
+		t.Fatalf("rejection_code = %v, want %s", act["paintedwolf.rejection_code"], policycode.WritePathDenied)
 	}
 	if act["paintedwolf.tool_profile"] != "worker_ro" {
 		t.Fatalf("tool_profile = %v, want worker_ro", act["paintedwolf.tool_profile"])
@@ -726,7 +731,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	} {
 		res, err := compileRule(tc.id, tc.reqFact, tc.expr).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcZero)
 		testutil.FailErr(t, tc.id, err)
-		if res.Decision == nil || res.Decision.Code != tc.id {
+		if res.Decision == nil || res.Decision.Rule != tc.id {
 			t.Fatalf("%s: fixture overwrote explicit authoritative zero value; decision=%+v", tc.id, res.Decision)
 		}
 	}
@@ -758,7 +763,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 	resAbsent, err := compileRule("ABSENT_FILLED", "paintedwolf.command_form", `paintedwolf.command_form == "read_file"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsentWithFixture)
 	testutil.FailErr(t, "absent filled by fixture", err)
-	if resAbsent.Decision == nil || resAbsent.Decision.Code != "ABSENT_FILLED" {
+	if resAbsent.Decision == nil || resAbsent.Decision.Rule != "ABSENT_FILLED" {
 		t.Fatalf("absent optional fact should accept valid fixture input, got %+v", resAbsent.Decision)
 	}
 
@@ -771,7 +776,7 @@ func TestPresenceAndAuthorityPrecedenceDistinguishesZeroValuesFromAbsent(t *test
 	}
 	resPresent, err := compileRule("PRESENT_PROTECTED", "paintedwolf.command_form", `paintedwolf.command_form == "repo-map"`).EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcPresentWithFixture)
 	testutil.FailErr(t, "present protected from fixture", err)
-	if resPresent.Decision == nil || resPresent.Decision.Code != "PRESENT_PROTECTED" {
+	if resPresent.Decision == nil || resPresent.Decision.Rule != "PRESENT_PROTECTED" {
 		t.Fatalf("present authoritative optional fact must not be overwritten by fixture, got %+v", resPresent.Decision)
 	}
 }

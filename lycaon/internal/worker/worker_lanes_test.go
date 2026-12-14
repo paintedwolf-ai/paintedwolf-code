@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -550,8 +551,8 @@ func TestOverlayStackCrossPRInteractions(t *testing.T) {
 	// primary remains untouched and overlay stays pending.
 	_, err = svc.PromoteOverlay(t.Context(), "", completed.ID, api.PromoteOverlayInput{})
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != OverlayPromoteSyntaxUnhealthyCode {
-		t.Fatalf("promote without drop err = %v, want %s", err, OverlayPromoteSyntaxUnhealthyCode)
+	if rej == nil || rej.Code != policycode.OverlayPromoteSyntaxUnhealthy {
+		t.Fatalf("promote without drop err = %v, want %s", err, policycode.OverlayPromoteSyntaxUnhealthy)
 	}
 	if rej.Data["unhealthy_count"] != 1 || rej.Data["unhealthy_in_scope_count"] != 0 || rej.Data["path"] != "build/broken.go" {
 		t.Fatalf("syntax refusal data = %+v, want unhealthy_count=1 unhealthy_in_scope_count=0 path=build/broken.go", rej.Data)

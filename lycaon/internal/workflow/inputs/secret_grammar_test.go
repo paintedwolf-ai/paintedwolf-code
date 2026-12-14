@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
@@ -22,7 +23,7 @@ func TestNormalizeSecretAskRejectsUnusableLifecycleMetadataBeforePrompting(t *te
 			})
 			reject := &AskUserReject{}
 			if !errors.As(err, &reject) ||
-				(reject.Code != "ASK_USER_SECRET_METADATA_REQUIRED" && reject.Code != "ASK_USER_SECRET_METADATA_INVALID") {
+				(reject.Code != policycode.AskUserSecretMetadataRequired && reject.Code != policycode.AskUserSecretMetadataInvalid) {
 				t.Fatalf("error = %v", err)
 			}
 			if len(reject.Data) != 1 || reject.Data["field"] == "" {
@@ -59,7 +60,7 @@ func TestAskInputNeverDowngradesProtectedChannel(t *testing.T) {
 			if responseType == "invalid" {
 				want = "ASK_USER_RESPONSE_TYPE_INVALID"
 			}
-			if string(reject.Code) != want {
+			if reject.Code.String() != want {
 				t.Fatalf("type=%s artifacts=%d code=%s want=%s", responseType, len(refs), reject.Code, want)
 			}
 		}

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,8 +15,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -599,7 +600,7 @@ func applyAgentMetadataChange(ctx context.Context, tctx tools.ToolContext, targe
 	// Metadata belongs to the inode, which a hard link shares with names the
 	// host cannot see or review.
 	if info, err := os.Lstat(target.Abs); err == nil && info.Mode().IsRegular() && fspath.ObserveFile(info).Links > 1 {
-		return &toolrejection.ToolReject{Code: "METADATA_TARGET_HARD_LINKED", Data: map[string]any{"path": filepath.ToSlash(target.Location.Rel)}}
+		return &toolrejection.ToolReject{Code: policycode.MetadataTargetHardLinked, Data: map[string]any{"path": filepath.ToSlash(target.Location.Rel)}}
 	}
 	evidence, err := captureAgentFileAt(target.Location, ctx, nil, true)
 	if err != nil {

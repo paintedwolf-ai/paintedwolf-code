@@ -9,10 +9,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -136,7 +137,7 @@ func TestUntilCompleteStopWhileParkedDeliversInterruptedOnce(t *testing.T) {
 
 	f.loop.Waits.InterruptSleep(t.Context(), f.Session)
 	ended := f.loop.Deliveries.TakeEndedWaits(f.Session)
-	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != toolrejection.ToolOwnerInterruptedCode {
+	if len(ended) != 1 || ended[0].Outcome != "interrupted" || ended[0].Code != policycode.ToolOwnerInterrupted.String() {
 		t.Fatalf("ended waits %+v", ended)
 	}
 	outcome := decodeProgram(t, ended[0].Report)

@@ -40,14 +40,6 @@ func CanonicalWhenLeaves(when map[string]any) ([]WhenLeaf, error) {
 				return nil, fmt.Errorf("posture_is requires value")
 			}
 			leaves = append(leaves, WhenLeaf{Name: "posture_is_" + val})
-		case "posture_unresolved", "tool_is_state", "tool_is_delegation", "tool_is_task",
-			"tool_is_write", "high_risk_tool", "stub_valid", "stub_invalid",
-			"agent_is_plan_writer", "disallowed_agent":
-			// Presence-only keys: a falsy value declares nothing rather than the
-			// negation, so it contributes no leaf.
-			if truthy(raw) {
-				leaves = append(leaves, WhenLeaf{Name: key})
-			}
 		default:
 			if vocabulary.IsHostOnlyCondition(key) {
 				return nil, fmt.Errorf("host-only when key %q", key)

@@ -1,16 +1,20 @@
 package oar
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Compiled producer symbols bound to each OAR fact domain.
 const (
 	InvocationSourceSymbol           = "github.com/lycaon/lycaon/internal/oar.InvocationFacts"
-	ToolPropertySourceSymbol         = "github.com/lycaon/lycaon/internal/oar.GuardContext.DeriveToolClassFacts"
+	ToolPropertySourceSymbol         = toolcontract.ToolPropertySourceSymbol
 	InvocationRecoverySourceSymbol   = "github.com/lycaon/lycaon/internal/oarcopy.PublishInvocationRecovery"
 	SessionSourceSymbol              = "github.com/lycaon/lycaon/internal/oar.SessionFacts"
 	ProgressSourceSymbol             = "github.com/lycaon/lycaon/internal/oar.ProgressFacts"
@@ -158,25 +162,87 @@ func invocationDomainBindings() []domainFactBinding {
 	}
 }
 
-// toolPropertyDomainBindings binds the seven tool-classification facts at normal assembly.
-func toolPropertyDomainBindings() []domainFactBinding {
-	src := FactSource{Symbol: ToolPropertySourceSymbol, Kind: SourceCatalogProperty}
-	return []domainFactBinding{
-		bindScalar("paintedwolf.tool_is_state", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsState }),
-		bindScalar("paintedwolf.tool_is_delegation", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsDelegation }),
-		bindScalar("paintedwolf.tool_is_python", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsPython }),
-		bindScalar("paintedwolf.tool_is_program", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsProgram }),
-		bindScalar("paintedwolf.tool_is_task", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsTask }),
-		bindScalar("paintedwolf.tool_payload_chunkable", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolPayloadChunkable }),
-		bindScalar("paintedwolf.tool_is_handoff", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Invocation.ToolIsHandoff }),
+var (
+	toolPropertyByKey, toolPropertyByFact = buildToolPropertyIndexes()
+)
+
+func buildToolPropertyIndexes() (map[string]toolcontract.ToolPropertyBinding, map[string]toolcontract.ToolPropertyBinding) {
+	bindings := toolcontract.ToolPropertyBindings()
+	byKey := make(map[string]toolcontract.ToolPropertyBinding, len(bindings))
+	byFact := make(map[string]toolcontract.ToolPropertyBinding, len(bindings))
+	for _, b := range bindings {
+		byKey[b.Property] = b
+		byFact[b.FactName] = b
 	}
+	return byKey, byFact
+}
+
+func bindToolProperty(binding toolcontract.ToolPropertyBinding) domainFactBinding {
+	src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
+	return bindScalar(binding.FactName, oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+		func(gc *GuardContext) bool {
+			return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
+		})
+}
+
+// toolPropertyBindingForDecl validates that a declared host fact's tool_property
+// metadata matches its compiled toolcontract.ToolPropertyBinding descriptor
+// (both Property and FactName) and boolean type.
+func toolPropertyBindingForDecl(f HostFactDecl, env *oarcore.Environment) (domainFactBinding, bool, error) {
+	prop := strings.TrimSpace(f.ToolProperty)
+	knownByFact, isKnownFact := toolPropertyByFact[f.Name]
+	if prop == "" {
+		if isKnownFact {
+			return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s is missing required tool_property %q", f.Name, knownByFact.Property)
+		}
+		return domainFactBinding{}, false, nil
+	}
+	binding, ok := toolPropertyByKey[prop]
+	if !ok {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares unknown tool_property %q", f.Name, prop)
+	}
+	if binding.FactName != f.Name {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: host fact %s declares tool_property %q, which belongs to %s", f.Name, prop, binding.FactName)
+	}
+	if factDecl, ok := env.Facts[f.Name]; !ok || factDecl.Type != oarcore.TypeBool {
+		return domainFactBinding{}, false, fmt.Errorf("oar host bindings: tool_property fact %s has type %s, want %s", f.Name, factDecl.Type, oarcore.TypeBool)
+	}
+	return bindToolProperty(binding), true, nil
+}
+
+// toolPropertyRegistrations binds declared tool_property facts in decl against
+// toolcontract.ToolPropertyBindings(), enforcing Property, FactName, and type.
+func toolPropertyRegistrations(decl *EngineDeclaration, env *oarcore.Environment) ([]BindingRegistration, error) {
+	var out []BindingRegistration
+	for _, f := range decl.HostFacts {
+		b, ok, err := toolPropertyBindingForDecl(f, env)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, b.registration)
+		}
+	}
+	return out, nil
+}
+
+// publishToolPropertyBindings publishes only the tool_property facts declared
+// in decl through their catalog-property SourcePublisher.
+func publishToolPropertyBindings(pub *FactPublisher, gc *GuardContext, decl *EngineDeclaration, sourcePubs map[string]*SourcePublisher) error {
+	env := pub.set.Environment()
+	for _, f := range decl.HostFacts {
+		b, ok, err := toolPropertyBindingForDecl(f, env)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if err := publishOneDomainBinding(pub, gc, b, sourcePubs); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func sessionDomainBindings() []domainFactBinding {
@@ -198,6 +264,8 @@ func sessionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Session.SessionMode }),
 		bindScalar("paintedwolf.surface", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Session.Surface }),
+		bindScalar("paintedwolf.surface_execution_mode", oarcore.TypeString, "", FactSource{Symbol: SessionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) string { return surfaceExecutionMode(gc.Session.Surface) }),
 		bindScalar("paintedwolf.scratch_available", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Session.ScratchAvailable }),
 		bindScalar("paintedwolf.surface_may_finish", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -394,6 +462,10 @@ func executionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Execution.SettledProcesses }),
 		bindScalar("paintedwolf.git_transport_cause", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.GitTransportCause }),
+		bindScalar("paintedwolf.git_transport_outside_sandbox", oarcore.TypeBool, "", FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool {
+				return confine.GitTransportCause(gc.Execution.GitTransportCause).OutsideSandbox()
+			}),
 		bindScalar("paintedwolf.git_transport_stage", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.GitTransportStage }),
 		bindScalar("paintedwolf.git_transport_destination", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -416,6 +488,10 @@ func executionDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) bool { return gc.Execution.GHCredentialStoreRefused }),
 		bindScalar("paintedwolf.ssh_failure_cause", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.SSHFailureCause }),
+		bindScalar("paintedwolf.ssh_failure_outside_sandbox", oarcore.TypeBool, "", FactSource{Symbol: ExecutionSourceSymbol, Kind: SourcePureDerivation}, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool {
+				return confine.SSHFailureCause(gc.Execution.SSHFailureCause).OutsideSandbox()
+			}),
 		bindScalar("paintedwolf.ssh_stage", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) string { return gc.Execution.SSHStage }),
 		bindScalar("paintedwolf.ssh_destination", oarcore.TypeString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -429,4 +505,16 @@ func executionDomainBindings() []domainFactBinding {
 		bindScalar("paintedwolf.ssh_client_is_native_git", oarcore.TypeBool, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Execution.SSHClientIsNativeGit }),
 	}
+}
+
+// surfaceExecutionMode is the execution-mode family a coordinator surface
+// declares. The surface fact also carries anchor-plane surfaces such as the
+// worker surface, which are not coordinator surfaces and have no family.
+// OAR reads an absent declared fact as its typed zero, so leaving the fact
+// unwritten would read the same "": membership is checked explicitly instead.
+func surfaceExecutionMode(surface string) string {
+	if !surfacecatalog.Declares(surface) {
+		return ""
+	}
+	return surfacecatalog.ExecutionMode(surface)
 }

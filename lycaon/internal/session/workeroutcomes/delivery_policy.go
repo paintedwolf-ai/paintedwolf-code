@@ -86,7 +86,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	if err != nil {
 		return out, fmt.Errorf("render worker delivery policy: %w", err)
 	}
-	text := res.Decision.Code
+	text := res.Decision.Code.String()
 	if feedback != nil && feedback.Body != "" {
 		text = feedback.Body
 	}
@@ -94,7 +94,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Blocked = true
 		out.Envelope = env
 		out.Envelope.State = string(api.WorkerSummaryStatusPartial)
-		out.Envelope.HintCode = res.Decision.Code
+		out.Envelope.HintCode = res.Decision.Code.String()
 		out.Envelope.Summary = text
 		out.Envelope.Digest = text
 		out.Envelope.Body = ""
@@ -132,14 +132,12 @@ func (m *DeliveryPolicy) registerWorkerSessionFacts(ctx context.Context, gc *oar
 		})
 		return sessionErr
 	}
-	for _, name := range []string{"paintedwolf.session_posture", "paintedwolf.principal", "paintedwolf.principal_roles"} {
-		if name == "paintedwolf.principal" && gc.Session.Principal != "" {
-			continue
-		}
-		if name == "paintedwolf.principal_roles" && len(gc.Session.PrincipalRoles) != 0 {
-			continue
-		}
-		gc.RegisterProvider(name, bindSession)
+	gc.RegisterProvider("paintedwolf.session_posture", bindSession)
+	if gc.Session.Principal == "" {
+		gc.RegisterProvider("paintedwolf.principal", bindSession)
+	}
+	if len(gc.Session.PrincipalRoles) == 0 {
+		gc.RegisterProvider("paintedwolf.principal_roles", bindSession)
 	}
 	gc.RegisterProvider("paintedwolf.tool_profile", func(gc *oar.GuardContext) error {
 		if err := bindSession(gc); err != nil {

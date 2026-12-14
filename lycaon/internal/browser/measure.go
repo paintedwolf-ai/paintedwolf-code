@@ -10,6 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
@@ -139,7 +140,7 @@ type MeasurePool struct {
 // Measure opens the target, probes rects, styles, and pointer reach, derives relations, and closes it.
 func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureResult, error) {
 	if m == nil || m.Pool == nil {
-		return MeasureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+		return MeasureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_pool"})
 	}
 	if _, _, err := normalizeMeasureRequest(req); err != nil {
 		return MeasureResult{}, err
@@ -159,7 +160,7 @@ func (m *MeasurePool) Measure(ctx context.Context, req MeasureRequest) (MeasureR
 // MeasureHeld probes the exact authenticated, interaction-driven state retained by page_open.
 func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req MeasureRequest) (MeasureResult, error) {
 	if held == nil || held.Page == nil || held.Page.GetContext() == nil {
-		return MeasureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return MeasureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, held.Page, RasterizeTimeout)
 	defer cancel()
@@ -174,7 +175,7 @@ func MeasureHeld(ctx context.Context, held *HeldPage, pageID string, req Measure
 	if info, ierr := PageInfo(page); ierr == nil && info != nil {
 		finalURL = info.URL
 		if !SameOrigin(held.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return MeasureResult{}, browserengine.Reject("CAPTURE_NAVIGATION_DENIED", map[string]any{"url": finalURL, "origin": held.Origin, "navigation_url": finalURL, "navigation_origin": held.Origin})
+			return MeasureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": held.Origin, "navigation_url": finalURL, "navigation_origin": held.Origin})
 		}
 	}
 	out, err := measureOpenPage(page, sels, styleKeys, held.Width, held.Height, finalURL, req)
@@ -215,10 +216,10 @@ func projectMeasureResult(
 func normalizeMeasureRequest(req MeasureRequest) ([]string, []string, error) {
 	sels := normalizeSelectors(req.Selectors)
 	if len(sels) == 0 {
-		return nil, nil, browserengine.Reject("MEASURE_SELECTORS_REQUIRED", map[string]any{"reason": "empty_selectors"})
+		return nil, nil, browserengine.Reject(policycode.MeasureSelectorsRequired, map[string]any{"reason": "empty_selectors"})
 	}
 	if len(sels) > MaxMeasureSelectors {
-		return nil, nil, browserengine.Reject("MEASURE_SELECTORS_BOUNDS", map[string]any{
+		return nil, nil, browserengine.Reject(policycode.MeasureSelectorsBounds, map[string]any{
 			"count": len(sels), "max": MaxMeasureSelectors,
 		})
 	}
@@ -363,17 +364,17 @@ func measuredProbeNodes(selectors []string, nodes []probeNode) ([]MeasuredElemen
 	for i, sel := range selectors {
 		n := nodes[i]
 		if n.Error != "" {
-			return nil, browserengine.Reject("MEASURE_SELECTOR_INVALID", map[string]any{
+			return nil, browserengine.Reject(policycode.MeasureSelectorInvalid, map[string]any{
 				"selector": sel, "measure_selector": sel, "reason": n.Error,
 			})
 		}
 		if n.Count == 0 {
-			return nil, browserengine.Reject("MEASURE_SELECTOR_EMPTY", map[string]any{
+			return nil, browserengine.Reject(policycode.MeasureSelectorEmpty, map[string]any{
 				"selector": sel, "measure_selector": sel, "count": 0,
 			})
 		}
 		if n.Count != 1 {
-			return nil, browserengine.Reject("MEASURE_SELECTOR_AMBIGUOUS", map[string]any{
+			return nil, browserengine.Reject(policycode.MeasureSelectorAmbiguous, map[string]any{
 				"selector": sel, "measure_selector": sel, "count": n.Count,
 			})
 		}

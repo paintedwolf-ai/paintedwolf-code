@@ -98,7 +98,7 @@ func turnCapabilityReaderRegistrations() []ReaderBindingRegistration {
 		NewReaderScalarBinding(ReaderFactMultiRoot, buildSrc("HostFacts.RootCount > 1"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCommandExternalShown, buildSrc("!HostFacts.CommandExternalHidden"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactIsCoordinator, buildSrc("TurnProjection coordinator scope"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
-		NewReaderScalarBinding(ReaderFactExecutionMode, buildSrc("defaultExecutionModeForSurface"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
+		NewReaderScalarBinding(ReaderFactExecutionMode, buildSrc("surfacecatalog.ExecutionMode"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactCommandOnFloor, buildSrc("Command immediate on floor"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactHasFileTools, buildSrc("RootCount > 0 && hasOfferedProjectFileTool"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),
 		NewReaderScalarBinding(ReaderFactMoreToolsLoadable, buildSrc("len(requestable) > 0"), allRoles, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthorityDerived),

@@ -1254,14 +1254,18 @@ tasks:
       - internal/workflow/review/facts.generated.go
       - internal/oar/review_bindings.generated.go
       - ../docs/generated/host-facts.md
+      - internal/policycode/codes.generated.go
+      - internal/policycode/stock.generated.go
     cmds:
       - go run ./cmd/codegen-guidance-registry --root .
+      - go run ./cmd/codegen-policy-codes --root .
 
   codegen:guidance-registry:check:
     desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
     dir: '{{.GO_DIR}}'
     cmds:
       - go run ./cmd/codegen-guidance-registry --root . --check
+      - go run ./cmd/codegen-policy-codes --root . --check
 
   oar:vendor:
     desc: Copy the Open Agent Rules schemas + vocabulary from the standard into schemas/oar/ (lycaon consumes the standard; it does not publish it)

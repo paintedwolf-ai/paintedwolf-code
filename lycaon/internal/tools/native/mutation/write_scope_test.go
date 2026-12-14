@@ -3,6 +3,7 @@ package mutation
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -32,13 +33,13 @@ func TestTouchCoordinatorWriteScopeRefusal(t *testing.T) {
 			}
 			got := h.run("", append(words, "./denied.txt", "./later.txt")...)
 			reject := toolrejection.AsToolReject(got.err)
-			if reject == nil || reject.Code != "WRITE_SCOPE_DENIED" ||
+			if reject == nil || reject.Code != policycode.WriteScopeDenied ||
 				reject.Data["path"] != "denied.txt" || reject.Data["profile"] != profile ||
 				reject.Data["patterns_list"] != "- `allowed.txt`\n- `later.txt`" {
 				t.Fatalf("denial = %+v, error = %v", reject, got.err)
 			}
 			if got.result.Status != 2 || got.result.Terminal != toolcontract.ProducerRefused ||
-				got.result.StopCode != reject.Code || got.result.EffectCertainty != certainty ||
+				got.result.StopCode.String() != reject.Code.String() || got.result.EffectCertainty != certainty ||
 				got.result.Complete || got.result.PublicationEligible {
 				t.Fatalf("producer = %+v, want typed refusal with effect certainty %s", got.result, certainty)
 			}

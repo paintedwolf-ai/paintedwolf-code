@@ -3,13 +3,14 @@ package prompts
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 )
 
 var (
-	visualShowPageTools         = []string{"capture_page", "page_open"}
-	visualShowTerminalTools     = []string{"command", "terminal_open", "terminal_snapshot"}
-	visualShowHeldTerminalTools = []string{"terminal_open", "terminal_snapshot"}
+	visualShowPageTools         = toolcontract.ClassMembers(toolcontract.ClassPageView)
+	visualShowHeldTerminalTools = toolcontract.ClassMembers(toolcontract.ClassHeldTerminalView)
+	visualShowTerminalTools     = append([]string{toolcontract.ToolCommand}, visualShowHeldTerminalTools...)
 )
 
 // publishVisualShowFacts publishes visual capture availability and requestable flags
@@ -20,9 +21,9 @@ func publishVisualShowFacts(visPub *ReaderSourcePublisher, offered, requestable 
 	loadable := toolNameSet(requestable)
 	page := anyPresent(visualShowPageTools, set)
 	terminal := anyPresent(visualShowTerminalTools, set)
-	canRequest := set["request_tools"] && (hasMutationRole(set) || hasMutationRole(loadable))
+	canRequest := set[toolcontract.ToolRequestTools] && (hasMutationRole(set) || hasMutationRole(loadable))
 	needsRequest := !page && canRequest && anyPresent(visualShowPageTools, loadable)
-	terminalNeedsRequest := canRequest && !set["terminal_open"] && allPresent(visualShowHeldTerminalTools, loadable)
+	terminalNeedsRequest := canRequest && !set[toolcontract.ToolTerminalOpen] && allPresent(visualShowHeldTerminalTools, loadable)
 	return firstErr(
 		PublishReaderScalar(visPub, ReaderFactVisualShowPage, page),
 		PublishReaderScalar(visPub, ReaderFactVisualShowTerminal, terminal),

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -243,8 +244,8 @@ func TestOutboundSecretArgvAsksBeforeRun(t *testing.T) {
 	exec, mgr, events := guardrailsExecutor(t)
 	_, err = exec.Invoke(t.Context(), "command", argvWithCredential(), tc)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretDeniedCode {
-		t.Fatalf("declined secret send err = %v, want %s", err, toolrejection.OutboundSecretDeniedCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretDenied {
+		t.Fatalf("declined secret send err = %v, want %s", err, policycode.OutboundSecretDenied)
 	}
 	if strings.Join(*events, ",") != "card" {
 		t.Fatalf("secret argv events = %v, want one card and no run", *events)

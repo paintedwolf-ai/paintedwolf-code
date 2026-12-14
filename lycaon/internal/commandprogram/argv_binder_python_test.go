@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -70,7 +71,7 @@ func TestCatalogBinderPythonOperandBoundary(t *testing.T) {
 
 	_, err := (CatalogBinder{}).Bind(spec, argvFields("python3", "--not-a-version-1-option"))
 	var argvErr *ArgvError
-	if !errors.As(err, &argvErr) || argvErr.Code != argvOptionUnsupported {
+	if !errors.As(err, &argvErr) || argvErr.Code.String() != policycode.CommandOptionUnsupported.String() {
 		t.Fatalf("unsupported interpreter option returned %v", err)
 	}
 }

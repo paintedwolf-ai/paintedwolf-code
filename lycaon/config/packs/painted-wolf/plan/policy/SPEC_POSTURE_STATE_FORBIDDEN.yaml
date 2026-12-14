@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block, spec_posture]
 message: State tracking tools are forbidden in spec posture
 what: State tracking tools are forbidden in spec posture
 cause: State tracking tools are forbidden in spec posture

@@ -5,7 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -82,9 +83,9 @@ func writeRootRefusalReject(err *confine.WriteRootRefusalError) *toolrejection.T
 	if err == nil {
 		return nil
 	}
-	code := isolation.CodeCapabilityRequestInvalid
+	code := policycode.SandboxCapabilityRequestInvalid
 	if err.Code == confine.WriteRootCodeControlPlane || err.Code == confine.WriteRootCodeContainsState {
-		code = isolation.CodeControlPlaneDenied
+		code = policycode.SandboxControlPlaneDenied
 	}
 	return &toolrejection.ToolReject{
 		Code: code,

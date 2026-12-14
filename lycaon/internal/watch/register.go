@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // Register validates and stores a watch subscription, or replays an existing invocation receipt.
@@ -149,32 +150,32 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.DerivedCommandHandle = strings.TrimSpace(req.DerivedCommandHandle)
 	if req.Owner.SessionID == "" || req.Owner.ProjectID == "" {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner", Message: "session and project are required"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner", Message: "session and project are required"}
 	}
 	if req.Delivery == "" {
 		req.Delivery = DeliveryCollect
 	}
 	if req.Delivery != DeliveryCollect && req.Delivery != DeliveryWake {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "delivery", Message: "delivery must be collect or wake"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "delivery", Message: "delivery must be collect or wake"}
 	}
 	if req.Owner.Kind == OwnerJob && req.Delivery == DeliveryWake {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "worker watches cannot request ambient wake"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "worker watches cannot request ambient wake"}
 	}
 	if req.Standing != nil {
 		if req.Delivery == DeliveryWake {
-			return RegisterRequest{}, &ValidationError{Code: "WATCH_DRAFT_INVALID", Field: "delivery", Fields: []string{"standing", "delivery"}, Message: "standing watch drafts force delivery=collect and cannot use wake"}
+			return RegisterRequest{}, &ValidationError{Code: policycode.WatchDraftInvalid, Field: "delivery", Fields: []string{"standing", "delivery"}, Message: "standing watch drafts force delivery=collect and cannot use wake"}
 		}
 		req.Delivery = DeliveryCollect
 	}
 	if len(req.Conditions) == 0 || len(req.Conditions) > MaxAlternatives {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "conditions", Message: "conditions must contain 1 to 8 items"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "conditions", Message: "conditions must contain 1 to 8 items"}
 	}
 	allTerminal := true
 	hasTimer := false
 	for i, cond := range req.Conditions {
 		kind := strings.TrimSpace(cond.Kind)
 		if kind == "" || kind == ConditionWatchMatch || kind == "program_done" {
-			return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
+			return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.kind", i), Message: fmt.Sprintf("condition kind %q is not allowed on watch", kind)}
 		}
 		if kind == "timer" {
 			hasTimer = true
@@ -184,10 +185,10 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 		}
 	}
 	if req.Repeat && allTerminal {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_REPEAT_UNSUPPORTED", Field: "repeat", Message: "all conditions are terminal one-shots and cannot repeat"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchRepeatUnsupported, Field: "repeat", Message: "all conditions are terminal one-shots and cannot repeat"}
 	}
 	if req.Repeat && hasTimer && req.Delivery == DeliveryWake {
-		return RegisterRequest{}, &ValidationError{Code: "WATCH_WAKE_NOT_ALLOWED", Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchWakeNotAllowed, Field: "delivery", Message: "repeating timer watches cannot request ambient wake"}
 	}
 	if req.ExpiresAt.IsZero() {
 		req.ExpiresAt = now.Add(DefaultLifetime)
@@ -195,7 +196,7 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 		req.ExpiresAt = req.ExpiresAt.UTC()
 		ahead := req.ExpiresAt.Sub(now)
 		if ahead < MinLifetime || ahead > MaxLifetime {
-			return RegisterRequest{}, &ValidationError{Code: "WATCH_EXPIRY_INVALID", Field: "expires_at", Message: "expires_at must be between 1 minute and 30 days ahead"}
+			return RegisterRequest{}, &ValidationError{Code: policycode.WatchExpiryInvalid, Field: "expires_at", Message: "expires_at must be between 1 minute and 30 days ahead"}
 		}
 	}
 	if req.Cursors == nil {

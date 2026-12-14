@@ -3,10 +3,11 @@ package native
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -25,17 +26,17 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	}
 	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
 	if !ok {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: "EDITOR_DOCUMENT_CHANGING", Data: map[string]any{"path": resolved.DisplayPath}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	base, err := documents.AgentReadBase(ctx, tctx.Identity.ProjectID, tctx.Identity.SessionID, st.Editor.ID, tctx.Source.EditorReadBases)
 	if errors.Is(err, tools.ErrEditorReadRequired) {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: "EDITOR_DOCUMENT_READ_REQUIRED", Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": st.Editor.ID}}
 	}
 	if err != nil && base.ID == "" {
 		return sourceview.Text{}, err
 	}
 	if !base.ReadWhole && tool != "edit" && tool != "replace_lines" {
-		return sourceview.Text{}, &toolrejection.ToolReject{Code: "EDITOR_DOCUMENT_READ_REQUIRED", Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
+		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
 	}
 	return sourceview.Text{Content: base.Text, Editor: &base}, nil
 }
@@ -127,7 +128,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	}
 	documents, _, ok := sourceview.DocumentsFor(tctx, resolved)
 	if !ok {
-		return landing{}, &toolrejection.ToolReject{Code: "EDITOR_DOCUMENT_CHANGING", Data: map[string]any{"path": resolved.DisplayPath}}
+		return landing{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentChanging, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 
 	edit := tools.EditorDocumentEdit{DocumentID: st.Editor.ID, ExpectedRevision: st.Editor.Revision, Content: newContent,
@@ -184,7 +185,7 @@ func retryEditorOperation[T any](ctx context.Context, path string, body func() (
 		}
 	}
 	return zero, &toolrejection.ToolReject{
-		Code: "EDITOR_DOCUMENT_CHANGING",
+		Code: policycode.EditorDocumentChanging,
 		Data: map[string]any{"path": path, "attempts": editorDocumentRetries},
 	}
 }

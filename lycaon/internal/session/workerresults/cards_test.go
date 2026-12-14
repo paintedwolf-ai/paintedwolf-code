@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/citationmd"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeouts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -124,7 +125,7 @@ func TestTerminalWorkerPublicationRetiresPinnedCloseoutBeforeWake(t *testing.T) 
 				testutil.FailErr(t, "create other", err)
 				recovery := closeouts.New(messages.Sessions)
 				for _, id := range []string{parent.ID, other.ID} {
-					recovery.NoteCloseoutGroundingReject(t.Context(), id, guidance.InvestHandleNotObservedCode, "old", guidance.ParseCloseoutDraft("stale body", citationmd.Options{}), nil)
+					recovery.NoteCloseoutGroundingReject(t.Context(), id, policycode.InvestHandleNotObserved.String(), "old", guidance.ParseCloseoutDraft("stale body", citationmd.Options{}), nil)
 				}
 				before := recovery.RecordGroundingFriction(t.Context(), parent.ID)
 				writer := checkedTerminalWriter{memoryTranscript: memoryTranscript{messages}, before: func() {

@@ -20,6 +20,7 @@ type PhaseExitView struct {
 	Kind                string
 	DepthParam          string
 	CoordinatorAdvances bool
+	AdvancesOnGates     bool
 	OpenGates           []string
 	DormantGates        []string
 	CompleteWhen        string
@@ -420,6 +421,7 @@ func ActiveWorkflowInjectToMap(data ActiveWorkflowInjectData, hints *guidance.Hi
 			"kind":                 data.PhaseExit.Kind,
 			"depth_param":          data.PhaseExit.DepthParam,
 			"coordinator_advances": data.PhaseExit.CoordinatorAdvances,
+			"advances_on_gates":    data.PhaseExit.AdvancesOnGates,
 			"open_gates":           append([]string(nil), data.PhaseExit.OpenGates...),
 			"dormant_gates":        append([]string(nil), data.PhaseExit.DormantGates...),
 			"complete_when":        data.PhaseExit.CompleteWhen,

@@ -102,7 +102,7 @@ func hasProfileID(profiles []sandbox.ToolProfile, id string) bool {
 // and page_open.
 func IsProjectFileTool(name string) bool {
 	name = strings.TrimSpace(name)
-	if name == "command" {
+	if name == toolcontract.ToolCommand {
 		return true
 	}
 	contract, ok := toolcontract.Lookup(name)
@@ -110,7 +110,7 @@ func IsProjectFileTool(name string) bool {
 		return false
 	}
 	switch contract.Owner {
-	case "filesystem", "source_ledger", "survey":
+	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger, toolcontract.OwnerSurvey:
 		return true
 	default:
 		return false
@@ -369,11 +369,11 @@ func publishProfileAndRunnerScalars(
 ) error {
 	writeTools := orderedEnabledTools(nativeWriteTools, offeredSet)
 	runnerMutates := commandEffectFlags(true, effects).mutation
-	if offeredSet["python"] && runnerMutates {
-		writeTools = append([]string{"python"}, writeTools...)
+	if offeredSet[toolcontract.ToolPython] && runnerMutates {
+		writeTools = append([]string{toolcontract.ToolPython}, writeTools...)
 	}
 	if command.mutation {
-		writeTools = append([]string{"command"}, writeTools...)
+		writeTools = append([]string{toolcontract.ToolCommand}, writeTools...)
 	}
 	surveyTools := orderedEnabledTools(surveyToolDisplayOrder, offeredSet)
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
@@ -485,7 +485,7 @@ func secretVariableReaderFacts(
 ) ([]string, bool, bool) {
 	runnerSecretVariableTools := make([]string, 0, 2)
 	for _, tool := range offered {
-		if tool == "command" || tool == "verify" {
+		if contract, ok := toolcontract.Lookup(tool); ok && contract.SecretReferenceSurface == toolcontract.SecretSurfaceCommand {
 			runnerSecretVariableTools = append(runnerSecretVariableTools, tool)
 		}
 	}

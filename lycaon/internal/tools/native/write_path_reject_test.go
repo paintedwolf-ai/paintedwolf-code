@@ -3,11 +3,12 @@ package native
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -23,17 +24,17 @@ func TestWritePathRejectRequiresTypedRefusal(t *testing.T) {
 		},
 		{
 			name:     "typed observation",
-			err:      &toolrejection.ToolReject{Code: "UNKNOWN_ROOT_LABEL"},
+			err:      &toolrejection.ToolReject{Code: policycode.UnknownRootLabel},
 			preserve: true,
 		},
 		{
 			name:     "typed refusal without markers",
-			err:      guidance.NewRefusal("UNKNOWN_ROOT_LABEL", "fixture refusal"),
+			err:      guidance.NewRefusal(policycode.UnknownRootLabel, "fixture refusal"),
 			preserve: true,
 		},
 		{
 			name:     "wrapped refusal",
-			err:      fmt.Errorf("resolve path: %w", guidance.NewRefusal("UNKNOWN_ROOT_LABEL", "fixture refusal")),
+			err:      fmt.Errorf("resolve path: %w", guidance.NewRefusal(policycode.UnknownRootLabel, "fixture refusal")),
 			preserve: true,
 		},
 	}

@@ -507,13 +507,13 @@ func TestPY09_GraderDefectAndBenignRefusalControls(t *testing.T) {
 	deniedStopCode := ""
 	deniedStopReason := ""
 	if deniedResp.Stop != nil {
-		deniedStopCode = string(deniedResp.Stop.Code)
+		deniedStopCode = deniedResp.Stop.Code.String()
 		deniedStopReason = deniedResp.Stop.Reason
 	}
 	if deniedStopCode == "" && deniedResp.AdmissionEvidence != nil {
 		for _, rec := range deniedResp.AdmissionEvidence.Admissions() {
 			if rec.Decision == pythonruntime.DecisionDeny && rec.Target.RelPath == "blocked.txt" {
-				deniedStopCode = string(rec.StopCode)
+				deniedStopCode = rec.StopCode.String()
 				if deniedStopCode == "" {
 					deniedStopCode = "COMMAND_EFFECT_NOT_ALLOWED"
 				}

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -241,7 +242,7 @@ func (g *gitGrep) search(source grepSource) error {
 			if sizeErr != nil {
 				return sizeErr
 			}
-			return &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": g.limit, "observed": observed, "path": files[i].path}}
+			return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": g.limit, "observed": observed, "path": files[i].path}}
 		}
 		if g.mode == "quiet" && g.matched {
 			return nil
@@ -309,7 +310,7 @@ func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
 	defer func() { _ = f.Close() }()
 	content, err := io.ReadAll(io.LimitReader(f, g.limit+1))
 	if err == nil && int64(len(content)) > g.limit {
-		return nil, false, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": g.limit, "observed": int64(len(content)), "path": rel}}
+		return nil, false, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": g.limit, "observed": int64(len(content)), "path": rel}}
 	}
 	return content, err == nil, err
 }
@@ -396,7 +397,7 @@ func resolveTree(ctx context.Context, root, word string) (string, error) {
 func grepBudget(err error) error {
 	var budget *textsearch.BudgetError
 	if errors.As(err, &budget) {
-		return errors.Join(err, &toolrejection.ToolReject{Code: textsearch.CodeMatchBudget, Data: map[string]any{"command": "git grep", "limit_id": budget.Resource, "maximum": budget.Maximum, "observed": budget.Observed}})
+		return errors.Join(err, &toolrejection.ToolReject{Code: policycode.GrepMatchBudget, Data: map[string]any{"command": "git grep", "limit_id": budget.Resource, "maximum": budget.Maximum, "observed": budget.Observed}})
 	}
 	return err
 }

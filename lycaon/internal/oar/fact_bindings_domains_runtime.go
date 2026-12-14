@@ -51,6 +51,8 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.RefusedSignals) }),
 		bindScalar("paintedwolf.unsandboxed_refusals", oarcore.TypeListString, "", src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.UnsandboxedRefusals) }),
+		bindScalar("paintedwolf.refused_capability_families", oarcore.TypeInt, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) int64 { return gc.Refusals.capabilityFamilyCount() }),
 	}
 }
 
@@ -291,7 +293,7 @@ func engineIdentityDomainBindings() []domainFactBinding {
 		bindScalar("paintedwolf.anchor", oarcore.TypeString, "", srcAnchor, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Anchor }),
 		bindScalar("paintedwolf.rejection_code", oarcore.TypeString, "", srcReject, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
-			func(gc *GuardContext) string { return gc.ObservedRejectCode }),
+			func(gc *GuardContext) string { return gc.ObservedRejectCode.String() }),
 		bindScalar("paintedwolf.session_role", oarcore.TypeString, "", srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Session.Role }),
 		bindScalar("paintedwolf.tool_profile", oarcore.TypeString, "", srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
@@ -308,7 +310,6 @@ func engineIdentityDomainBindings() []domainFactBinding {
 func allTypedDomainBindings() []domainFactBinding {
 	var all []domainFactBinding
 	all = append(all, invocationDomainBindings()...)
-	all = append(all, toolPropertyDomainBindings()...)
 	all = append(all, sessionDomainBindings()...)
 	all = append(all, progressDomainBindings()...)
 	all = append(all, workflowDomainBindings()...)
@@ -457,19 +458,25 @@ func recoveryToolsDomainRegistrations() []BindingRegistration {
 }
 
 // diagnosticProjectionRegistrations derives diagnostic membership exclusively from
-// occurrence facts explicitly declared with SourceDiagnostic in occurrence_facts.go.
+// host facts explicitly declared with diagnostic: true in oar-profile.yaml.
 // Omitting an authoritative registration never opens a diagnostic fallback route.
 func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Environment) []BindingRegistration {
 	if env == nil || !isPaintedWolfHost(decl) {
 		return nil
 	}
-	decls := explicitDiagnosticOccurrenceDecls()
-	out := make([]BindingRegistration, 0, len(decls)+1)
-	for _, d := range decls {
+	out := make([]BindingRegistration, 0, len(decl.HostFacts)+1)
+	for _, f := range decl.HostFacts {
+		if !f.Diagnostic {
+			continue
+		}
+		factDecl, ok := env.Facts[f.Name]
+		if !ok {
+			continue
+		}
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
-			Name:          publishedName(d.name, d.tier),
-			FactType:      d.typ,
+			Name:          f.Name,
+			FactType:      factDecl.Type,
 			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
 			Applicability: allAnchorsApp,
 			Capture:       CaptureOccurrence,
@@ -486,7 +493,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 			nonCredAnchors = append(nonCredAnchors, a)
 		}
 	}
-	if len(nonCredAnchors) > 0 {
+	if _, declared := env.Facts["paintedwolf.assignment"]; declared && len(nonCredAnchors) > 0 {
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          "paintedwolf.assignment",

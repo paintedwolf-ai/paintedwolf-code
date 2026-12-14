@@ -6,6 +6,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -88,7 +89,7 @@ func TestValidateProfileConditionsUsesRoleContract(t *testing.T) {
 	}
 	err := validateProfileConditions("worker_readonly", []awaitstore.Condition{{Kind: "process_done"}}, profiles)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.WaitConditionNotAllowed {
 		t.Fatalf("error = %v, want WAIT_CONDITION_NOT_ALLOWED", err)
 	}
 	if !reflect.DeepEqual(reject.Data["wait_allowed_conditions"], []string{"http_ready", "port_ready"}) {

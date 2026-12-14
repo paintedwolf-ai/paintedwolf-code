@@ -215,14 +215,6 @@ type ReportAsk struct {
 	Why    string `json:"why,omitempty"`
 }
 
-// Codes of the document requirements a report can fail.
-const (
-	DefectFenceUnreadable      = "REPORT_FENCE_UNREADABLE"
-	DefectDocumentInvalid      = "REPORT_DOCUMENT_INVALID"
-	DefectClaimUnreported      = "REPORT_CLAIM_UNREPORTED"
-	DefectInventoryUnaccounted = "REPORT_INVENTORY_UNACCOUNTED"
-)
-
 // ReportDefect is one document requirement the stored report failed.
 type ReportDefect struct {
 	Code   string `json:"code"`

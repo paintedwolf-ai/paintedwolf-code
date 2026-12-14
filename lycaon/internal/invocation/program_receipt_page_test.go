@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -35,7 +36,7 @@ func conflictedWrite(t *testing.T, f programReceiptFixture) (string, string) {
 	t.Helper()
 	write := f.childFor(t, "write")
 	background := f.child(t)
-	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "TEXT_WRITE_CONFLICT", EffectCertainty: toolcontract.NoEffect}
+	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.TextWriteConflict, EffectCertainty: toolcontract.NoEffect}
 	conflict := &toolcontract.RevisionConflict{Path: "src/report.txt", ExpectedRevision: "rev:3", ObservedRevision: "rev:5"}
 	testutil.FailErr(t, "settle stale destination", f.recorder.SettleChild(t.Context(), write.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: refused, DetailReference: "output:conflict", AcceptedRevision: "editor:4", Conflict: conflict}))
 	completed := toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}
@@ -82,7 +83,7 @@ func TestProgramPageCarriesChildOutputsJobsAndConflicts(t *testing.T) {
 func TestChildSettlementRefusesMalformedJobsAndConflicts(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	child := f.childFor(t, "write")
-	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "TEXT_WRITE_CONFLICT", EffectCertainty: toolcontract.NoEffect}
+	refused := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.TextWriteConflict, EffectCertainty: toolcontract.NoEffect}
 	for name, settlement := range map[string]toolcontract.ProgramChildSettlement{
 		"same revisions":   {Conflict: &toolcontract.RevisionConflict{Path: "a", ExpectedRevision: "r1", ObservedRevision: "r1"}},
 		"missing path":     {Conflict: &toolcontract.RevisionConflict{ExpectedRevision: "r1", ObservedRevision: "r2"}},
