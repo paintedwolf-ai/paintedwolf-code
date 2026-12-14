@@ -389,7 +389,11 @@ it("round trips every modifier combination in the host's published order", () =>
   for (const modifiers of combinations) {
     const canonical = [...modifiers, "K"].join("+");
     expect(normalizeChord([...modifiers.slice().reverse(), "K"].join("+"))).toBe(canonical);
+    const keycaps = displayChordParts(canonical, "macos");
+    expect(keycaps).toHaveLength(modifiers.length + 1);
+    expect(keycaps.at(-1)).toBe("K");
     for (const modifier of modifiers) {
+      expect(keycaps).not.toContain(modifier);
       expect(parseChord(modifier + "+" + canonical)).toBeNull();
     }
   }

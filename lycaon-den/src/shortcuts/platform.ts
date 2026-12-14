@@ -130,7 +130,7 @@ export function acceleratorChord(chord: string): string | null {
   if (tokens.length === 0) return null;
   // Typing and Alt-only chords stay in the in-window dispatcher.
   const held = new Set(tokens.slice(0, -1));
-  if (!held.has("Mod") && !held.has("Ctrl") && !held.has("Super")) return null;
+  if (!held.has(CHORD_MODIFIER.MOD) && !held.has(CHORD_MODIFIER.CTRL) && !held.has(CHORD_MODIFIER.SUPER)) return null;
   const key = tokens[tokens.length - 1]!;
 
   let acceleratorKey: string | null = null;
@@ -147,7 +147,7 @@ export function acceleratorChord(chord: string): string | null {
   return [...modifiers, acceleratorKey].join("+");
 }
 
-const MAC_GLYPHS: Record<string, string> = {
+const MAC_GLYPHS: Record<ChordModifier, string> = {
   Mod: "⌘",
   Ctrl: "⌃",
   Alt: "⌥",
@@ -176,12 +176,12 @@ export function displayChordParts(
   if (parts.length === 0) return [chord];
   if (platform === "macos") {
     return [
-      ...parts.slice(0, -1).map((p) => MAC_GLYPHS[p] ?? p),
+      ...parts.slice(0, -1).map((p) => isChordModifier(p) ? MAC_GLYPHS[p] : p),
       displayKeyToken(parts[parts.length - 1]!),
     ];
   }
   return parts.map((p, i) =>
-    i === parts.length - 1 ? displayKeyToken(p) : p === "Mod" ? "Ctrl" : p,
+    i === parts.length - 1 ? displayKeyToken(p) : p === CHORD_MODIFIER.MOD ? CHORD_MODIFIER.CTRL : p,
   );
 }
 
