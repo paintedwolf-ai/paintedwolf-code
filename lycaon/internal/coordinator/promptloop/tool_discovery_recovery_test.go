@@ -271,6 +271,17 @@ func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *
 		t.Fatalf("scoped help call = %q", callStr)
 	}
 
+	// Generic recall without scan.findings authorized must not receive a recall remedy.
+	genericOnlyCtx := authorizedCtx
+	genericOnlyCtx.Turn.TurnRecallViews = nil
+	genericRej := loop.Tools.rejectToolOccurrence(t.Context(), &api.Session{ID: "s"}, api.ToolCall{
+		Name: "scan_query",
+		Args: map[string]any{"scan_ids": []any{"scan-1"}},
+	}, genericOnlyCtx, "TOOL_NOT_OFFERED", nil)
+	if _, retired := toolrejection.AsToolReject(genericRej).Data["tool_retired_to_recall"]; retired {
+		t.Fatalf("generic recall without scan.findings must not receive recall retirement remedy: %+v", toolrejection.AsToolReject(genericRej).Data)
+	}
+
 	// Denied view receives the ordinary unavailable remedy, never a recall remedy.
 	deniedCtx := authorizedCtx
 	deniedCtx.Turn.TurnRecallViews = []string{"scan.list"}

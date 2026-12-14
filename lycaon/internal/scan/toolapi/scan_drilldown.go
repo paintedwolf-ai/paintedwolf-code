@@ -142,10 +142,10 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return "", fmt.Errorf("scan_ids is required")
 	}
 	if _, present := args["selector"]; present {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "selector", "reason": "requires_accounting_view"}}
+		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "recall", "field": "selector", "reason": "requires_accounting_view"}}
 	}
 	if _, present := args["inventory_revision"]; present && drilldownStringArg(args, "view") != "groups" {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "inventory_revision", "reason": "requires_inventory_view"}}
+		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "recall", "field": "inventory_revision", "reason": "requires_inventory_view"}}
 	}
 	if drilldownStringArg(args, "view") == "coverage" {
 		out, err := queryCoverage(ctx, coord, scanIDs, args)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -319,5 +320,68 @@ func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir
 	}
 	if acct.called != 0 {
 		t.Fatalf("supplied project_dir must reject before accounting dispatch, got acct.called = %d", acct.called)
+	}
+
+	// Model-facing argument validation diagnostics name recall rather than retired scan_query.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "selector without accounting view", args: map[string]any{"scan_ids": []any{"scan-1"}, "selector": map[string]any{"scanner": "sast"}}},
+		{name: "inventory_revision without groups view", args: map[string]any{"scan_ids": []any{"scan-1"}, "inventory_revision": "rev-1"}},
+	} {
+		_, err = handlers.Findings(ctx, tc.args, tctx)
+		var argsRej *toolrejection.ToolReject
+		if !errors.As(err, &argsRej) || argsRej.Code != "TOOL_ARGS_INVALID" || argsRej.Data["tool"] != "recall" {
+			t.Fatalf("%s: err = %v, want TOOL_ARGS_INVALID with tool=recall", tc.name, err)
+		}
+	}
+}
+
+func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) {
+	reg := recall.NewStockRecordRegistry()
+	for _, req := range []recall.RecordRequest{
+		{View: "scan.summary", Params: map[string]any{"pass_id": "pass-1"}},
+		{View: "scan.summary", Params: map[string]any{"scan_ids": []any{"scan-1"}, "view": "full"}},
+		{View: "scan.findings", Params: map[string]any{"scan_ids": []any{"scan-1"}}},
+	} {
+		testutil.FailErr(t, "validate follow-up "+req.View, reg.ValidateRequest(req))
+	}
+
+	pass := scanbase.FullPass{
+		PassID: "pass-1",
+		Members: []scanbase.FullPassMember{
+			{ScannerID: "sast", State: wire.FullPassMemberWaiting},
+		},
+	}
+	views := scantoolapi.ResultViews{}
+
+	authorizedCtx := toolreach.WithRequest(t.Context(), tools.TurnReach(recallToolContext("sess-auth", t.TempDir(), []string{"scan.summary", "scan.findings"}, "recall")))
+	authRaw, err := views.FullPassReceipt(authorizedCtx, pass, scantoolapi.ReceiptOptions{})
+	testutil.FailErr(t, "FullPassReceipt authorized", err)
+	var authRes scantoolapi.ScanPackToolResult
+	testutil.FailErr(t, "decode authorized FullPassReceipt", json.Unmarshal([]byte(authRaw), &authRes))
+	if authRes.Status != wire.CodeScanStatusPending || authRes.PassID != "pass-1" {
+		t.Fatalf("authorized FullPassReceipt = %+v, want pending pass-1", authRes)
+	}
+	if strings.Contains(authRes.Message, "scan_summary") || strings.Contains(authRes.Message, "scan_query") {
+		t.Fatalf("authorized FullPassReceipt leaked retired tool name: %q", authRes.Message)
+	}
+	if !strings.Contains(authRes.Message, "scan.summary") {
+		t.Fatalf("authorized FullPassReceipt should guide to reachable scan.summary: %q", authRes.Message)
+	}
+
+	for name, deniedCtx := range map[string]context.Context{
+		"no reach":        t.Context(),
+		"scan.list only":  toolreach.WithRequest(t.Context(), tools.TurnReach(recallToolContext("sess-denied", t.TempDir(), []string{"scan.list"}, "recall"))),
+		"generic no view": toolreach.WithRequest(t.Context(), tools.TurnReach(recallToolContext("sess-generic", t.TempDir(), nil, "recall"))),
+	} {
+		raw, err := views.FullPassReceipt(deniedCtx, pass, scantoolapi.ReceiptOptions{})
+		testutil.FailErr(t, "FullPassReceipt "+name, err)
+		var res scantoolapi.ScanPackToolResult
+		testutil.FailErr(t, "decode "+name, json.Unmarshal([]byte(raw), &res))
+		if strings.Contains(res.Message, "scan_summary") || strings.Contains(res.Message, "scan_query") || strings.Contains(res.Message, "scan.summary") || strings.Contains(res.Message, "scan.findings") {
+			t.Fatalf("%s FullPassReceipt must emit neutral recovery without unavailable views or retired tools: %q", name, res.Message)
+		}
 	}
 }
