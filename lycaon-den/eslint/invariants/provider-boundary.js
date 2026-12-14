@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { parse as parseYAML } from "yaml";
 
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 
@@ -12,43 +13,30 @@ function loadDeclaredProviderKinds() {
 
   const providerKindsPath = path.join(repoRoot, "lycaon/config/packs/painted-wolf/platform/host/provider-kinds.yaml");
   if (existsSync(providerKindsPath)) {
-    const text = readFileSync(providerKindsPath, "utf8");
-    let inKinds = false;
-    for (const line of text.split(/\r?\n/)) {
-      if (/^kinds:\s*$/.test(line)) {
-        inKinds = true;
-        continue;
-      }
-      if (inKinds && /^\S/.test(line) && !line.startsWith("#")) {
-        inKinds = false;
-      }
-      if (inKinds) {
-        const match = /^  ([a-z0-9][a-z0-9_-]*):\s*$/.exec(line);
-        if (match) kinds.add(match[1]);
+    const doc = parseYAML(readFileSync(providerKindsPath, "utf8"));
+    if (doc && typeof doc === "object" && doc.kinds && typeof doc.kinds === "object") {
+      for (const kind of Object.keys(doc.kinds)) {
+        const trimmed = kind.trim();
+        if (trimmed) kinds.add(trimmed);
       }
     }
   }
 
   const providersPath = path.join(repoRoot, "lycaon/config/packs/painted-wolf/platform/host/providers.yaml");
   if (existsSync(providersPath)) {
-    for (const match of readFileSync(providersPath, "utf8").matchAll(/^\s*kind:\s*([a-z0-9][a-z0-9_-]*)\s*$/gm)) {
-      kinds.add(match[1]);
-    }
-  }
-
-  const helpersPath = path.join(repoRoot, "lycaon/internal/llm/provider_helpers.go");
-  if (existsSync(helpersPath)) {
-    const text = readFileSync(helpersPath, "utf8");
-    const block = /var\s+providerKindSpecs\s*=\s*map\[string\]ProviderKindSpec\s*\{([\s\S]*?)\n\}/m.exec(text);
-    if (block) {
-      for (const match of block[1].matchAll(/^\s*"([a-z0-9][a-z0-9_-]*)":/gm)) {
-        kinds.add(match[1]);
+    const doc = parseYAML(readFileSync(providersPath, "utf8"));
+    if (doc && typeof doc === "object" && Array.isArray(doc.providers)) {
+      for (const entry of doc.providers) {
+        if (entry && typeof entry.kind === "string") {
+          const trimmed = entry.kind.trim();
+          if (trimmed) kinds.add(trimmed);
+        }
       }
     }
   }
 
   if (kinds.size === 0) {
-    throw new Error("provider-boundary invariant: loaded zero declared provider kinds from host catalogs");
+    throw new Error("provider-boundary invariant: loaded zero declared provider kinds from structured YAML catalogs");
   }
   return [...kinds].sort();
 }

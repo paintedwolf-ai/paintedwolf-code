@@ -9,7 +9,25 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
-func identityExprLabel(info *types.Info, expr ast.Expr, tainted map[types.Object]string) (string, bool) {
+var identityFieldNames = map[string]bool{
+	"Model":        true,
+	"ModelID":      true,
+	"ModelName":    true,
+	"ProviderID":   true,
+	"ProviderKind": true,
+}
+
+var stringNormalizeFuncs = map[string]bool{
+	"TrimSpace":  true,
+	"ToLower":    true,
+	"ToUpper":    true,
+	"TrimPrefix": true,
+	"TrimSuffix": true,
+	"Trim":       true,
+}
+
+func identityExprLabel(pkg *invariants.TypedPackage, expr ast.Expr, tainted map[types.Object]string, flow *identityFlow) (string, bool) {
+	info := pkg.Info
 	expr = ast.Unparen(expr)
 	switch e := expr.(type) {
 	case *ast.Ident:
@@ -19,9 +37,16 @@ func identityExprLabel(info *types.Info, expr ast.Expr, tainted map[types.Object
 			}
 		}
 	case *ast.SelectorExpr:
-		return selectorIdentityLabel(info, e)
+		if src, ok := selectorIdentityLabel(info, e); ok {
+			return src, true
+		}
 	case *ast.CallExpr:
-		return callIdentityLabel(info, e, tainted)
+		if src, ok := callIdentityLabel(pkg, e, tainted, flow); ok {
+			return src, true
+		}
+	}
+	if label, ok := identityTypeLabel(info.TypeOf(expr)); ok {
+		return label, true
 	}
 	return "", false
 }
@@ -41,15 +66,21 @@ func selectorIdentityLabel(info *types.Info, sel *ast.SelectorExpr) (string, boo
 	return "", false
 }
 
-func callIdentityLabel(info *types.Info, call *ast.CallExpr, tainted map[types.Object]string) (string, bool) {
+func callIdentityLabel(pkg *invariants.TypedPackage, call *ast.CallExpr, tainted map[types.Object]string, flow *identityFlow) (string, bool) {
+	info := pkg.Info
 	if len(call.Args) >= 1 {
 		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
 			if fn, ok := info.Uses[sel.Sel].(*types.Func); ok && fn.Pkg() != nil && fn.Pkg().Path() == "strings" && stringNormalizeFuncs[fn.Name()] {
-				return identityExprLabel(info, call.Args[0], tainted)
+				return identityExprLabel(pkg, call.Args[0], tainted, flow)
 			}
 		}
 		if tv, ok := info.Types[call.Fun]; ok && tv.IsType() && isStringLike(tv.Type) {
-			return identityExprLabel(info, call.Args[0], tainted)
+			return identityExprLabel(pkg, call.Args[0], tainted, flow)
+		}
+	}
+	if callee := pkg.Callee(call); callee != nil && flow != nil {
+		if src := flow.returnSources[callee]; src != "" {
+			return src, true
 		}
 	}
 	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
@@ -67,9 +98,51 @@ func callIdentityLabel(info *types.Info, call *ast.CallExpr, tainted map[types.O
 	return "", false
 }
 
+// identityTypeLabel checks named types and type aliases (preserving alias names
+// before unaliasing) for declared model or provider identity string types.
+func identityTypeLabel(t types.Type) (string, bool) {
+	if !isStringLike(t) {
+		return "", false
+	}
+	for cur := t; cur != nil; {
+		switch u := cur.(type) {
+		case *types.Alias:
+			if name := u.Obj().Name(); isIdentityTypeName(name) {
+				return name, true
+			}
+			cur = u.Rhs()
+		case *types.Named:
+			if name := u.Obj().Name(); isIdentityTypeName(name) {
+				return name, true
+			}
+			return "", false
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func isIdentityTypeName(name string) bool {
+	lower := strings.ToLower(name)
+	return lower == "providerkind" ||
+		lower == "providerid" ||
+		lower == "modelid" ||
+		lower == "modelname" ||
+		strings.Contains(lower, "providerkind") ||
+		strings.Contains(lower, "modelid") ||
+		strings.Contains(lower, "providerid")
+}
+
 func isProviderKindType(t types.Type) bool {
 	if t == nil {
 		return false
+	}
+	if alias, ok := t.(*types.Alias); ok {
+		if strings.Contains(strings.ToLower(alias.Obj().Name()), "providerkind") {
+			return isStringLike(t)
+		}
+		t = types.Unalias(t)
 	}
 	if basic, ok := t.(*types.Basic); ok {
 		return basic.Info()&types.IsString != 0
@@ -86,6 +159,7 @@ func isProviderTypedExpr(info *types.Info, expr ast.Expr) bool {
 		return false
 	}
 	for {
+		t = types.Unalias(t)
 		ptr, ok := t.(*types.Pointer)
 		if !ok {
 			break
