@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TAURI_PLATFORMS, modPressed, shortcutPlatform } from "../shortcuts/platform.ts";
 import {
+  detectedPlatform,
   isTauriRuntime,
   tauriDragRegionProps,
   tauriPlatform,
@@ -12,6 +14,25 @@ describe("tauri platform chrome", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("keeps desktop identity separate from the shortcut layout on an unknown client", () => {
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("navigator", { userAgent: "", platform: "" });
+    for (const platform of TAURI_PLATFORMS) {
+      vi.stubEnv("TAURI_ENV_PLATFORM", platform);
+      expect(tauriPlatform()).toBe(platform);
+      expect(shortcutPlatform()).toBe(platform);
+      expect(tauriDragRegionProps()).toEqual({});
+    }
+    for (const unsupported of ["", "other", ...TAURI_PLATFORMS.map((name) => name + " ")]) {
+      vi.stubEnv("TAURI_ENV_PLATFORM", unsupported);
+      expect(tauriPlatform()).toBeNull();
+      expect(detectedPlatform()).toBeNull();
+      expect(usesCustomWindowChrome()).toBe(false);
+      expect(modPressed({ metaKey: true, ctrlKey: false })).toBe(true);
+      expect(modPressed({ metaKey: false, ctrlKey: true })).toBe(false);
+    }
   });
 
   it("uses custom chrome drag regions on macOS and Linux", () => {
