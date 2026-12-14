@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 import hashlib
 import json
@@ -12,11 +13,11 @@ import subprocess
 import tarfile
 import tempfile
 
+from .support_matrix import machines
 from .openpgp import keyring, run, selection
 from .signing import CATALOG, digest, sign, verify
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._~-]*\Z")
-ARCHITECTURES = {"x86_64", "aarch64"}
 
 
 def package_info(path: Path) -> dict[str, str]:
@@ -49,11 +50,11 @@ def binary_signature(subject: Path, destination: Path, catalog: Path, private: P
 
 def assemble(manifest: dict, inputs: Path, destination: Path, channel: str,
              catalog: Path, private: Path, rehearsal=False, package="painted-wolf-code") -> dict:
-    if channel not in {"stable", "preview"} or manifest.get("format_version") != 1:
+    if channel not in release_channels() or manifest.get("format_version") != 1:
         raise ValueError("unsupported pacman generation or channel")
     source = manifest.get("source_commit", "")
     architecture = manifest.get("architecture")
-    if not re.fullmatch(r"[0-9a-f]{40}", source) or architecture not in ARCHITECTURES:
+    if not re.fullmatch(r"[0-9a-f]{40}", source) or architecture not in machines():
         raise ValueError("pacman generation requires an exact source and architecture")
     version = manifest.get("version", "")
     if not NAME.fullmatch(version):
@@ -82,7 +83,7 @@ def assemble(manifest: dict, inputs: Path, destination: Path, channel: str,
         shutil.copyfile(path, target)
         binary_signature(target, target.with_name(target.name + ".sig"), catalog, private, rehearsal)
         packages.append(target)
-    repository = "painted-wolf-code" + ("-preview" if channel == "preview" else "")
+    repository = "painted-wolf-code" + release_channels()[channel]["repository_suffix"]
     database = destination / (repository + ".db.tar.gz")
     if packages:
         subprocess.run(["repo-add", "--nocolor", "--include-sigs", str(database),
@@ -118,7 +119,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ["manifest", "inputs", "destination", "catalog", "private-key"]:
         parser.add_argument("--" + name, type=Path, required=True)
-    parser.add_argument("--channel", choices=["stable", "preview"], required=True)
+    parser.add_argument("--channel", choices=release_channels(), required=True)
     parser.add_argument("--rehearsal", action="store_true")
     args = parser.parse_args()
     try:

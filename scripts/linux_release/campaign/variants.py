@@ -5,7 +5,8 @@ import hashlib
 import json
 import re
 
-from .environment import DESKTOPS, query
+from .environment import query
+from ..support_matrix import support
 from ..installed_cases.records import CaseUnavailable
 from ..support_matrix import variants
 
@@ -28,17 +29,17 @@ def snapshot(value: object, variant: dict) -> dict:
     return value
 
 
-def release_version(os_release: dict) -> str | None:
+def release_version(os_release: dict, release: dict) -> str | None:
     version = os_release.get('VERSION_ID')
-    if os_release['ID'] in {'rhel', 'rocky', 'almalinux', 'centos'} and version:
+    if release.get("version_precision") == "major" and version:
         version = version.split('.')[0]
     return version
 
 
-def observed(observations: dict, selected_snapshot: dict, variant_observation: dict) -> dict:
+def observed(observations: dict, selected_snapshot: dict, variant_observation: dict, release: dict) -> dict:
     """The admission record of what this guest actually ran on."""
     monitors = variant_observation.get('monitors')
-    return {'os_id': observations['os_release']['ID'], 'version_id': release_version(observations['os_release']),
+    return {'os_id': observations['os_release']['ID'], 'version_id': release_version(observations['os_release'], release),
             'snapshot': selected_snapshot, 'display_protocol': observations['session']['Type'],
             'scales_percent': monitors['scales_percent'] if monitors else []}
 
@@ -48,7 +49,7 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     release, actual = variant['release'], observations['os_release']
     if actual['ID'] not in release['os_ids']:
         raise ValueError('actual distribution differs from the selected qualification variant')
-    version = release_version(actual)
+    version = release_version(actual, release)
     if release['version_id'] is not None and version != release['version_id']:
         raise ValueError('actual release differs from the selected qualification variant')
     if observations['session']['Type'] != variant['display']['protocol']:
@@ -64,7 +65,7 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     if variant['display']['xwayland'] == 'disabled' or variant['display']['clipboard_manager'] == 'absent':
         raise CaseUnavailable('actual-xwayland-and-clipboard-absence-observer-required')
     session = observations['session']
-    if session.get('Desktop', '').casefold() in DESKTOPS['Plasma']:
+    if session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']:
         from .plasma import observe as plasma_monitors
         monitors = plasma_monitors(session)
     else:

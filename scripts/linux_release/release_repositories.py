@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 import json
 from pathlib import Path
@@ -17,6 +18,7 @@ from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
+from .support_matrix import package_extensions, setup_packages
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -24,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ROOT / "packaging/release-platforms.json"
 STORAGE_PREFIX = "linux"
 PACKAGE = "painted-wolf-code"
-FAMILIES = {"deb": "deb", "rpm": "rpm", "pacman": "pkg.tar.zst"}
 
 
 def publication_configuration(catalog, storage_prefix, base_url, rehearsal):
@@ -51,7 +52,7 @@ def public_packages(artifacts: Path, version: str, family: str, catalog: Path | 
     """Every catalog-public Linux package of one family, bound to its published checksum."""
     result = {}
     for row in public_linux(catalog):
-        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{FAMILIES[family]}"
+        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{package_extensions()[family]}"
         path = artifacts / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"public Linux package missing: {name}")
@@ -67,19 +68,24 @@ def native_version(family: str, path: Path) -> str:
         arguments = ["dpkg-deb", "-f", str(path), "Version"]
     elif family == "rpm":
         arguments = ["rpm", "-qp", "--nosignature", "--qf", "%{VERSION}-%{RELEASE}", str(path)]
-    else:
+    elif family == "pacman":
         return pacman_repository.package_info(path)["pkgver"]
+    else:
+        raise ValueError(f"unsupported native version reader {family!r}")
     return subprocess.check_output(arguments, text=True, timeout=60).strip()
 
 
 def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None = None, *, read_version=None,
-         families=frozenset(FAMILIES)) -> list[dict]:
+         families=None) -> list[dict]:
     """One apt and one dnf generation for every architecture, one pacman generation per architecture."""
     read_version = read_version or native_version
+    families = package_extensions().keys() if families is None else families
+    if set(families) - package_extensions().keys():
+        raise ValueError("unknown release package family")
     generations = []
     if not public_linux(catalog):
         return generations
-    for family in [name for name in ["deb", "rpm"] if name in families]:
+    for family in [name for name in setup_packages() if name in families]:
         rows = [{"file": name, "sha256": row["sha256"], "architecture": row["goarch"],
                  "native_version": read_version(family, row["path"])}
                 for name, row in sorted(public_packages(artifacts, version, family, catalog).items())]
@@ -264,7 +270,7 @@ def main():
         command.add_argument("--artifacts", type=Path, required=True)
         command.add_argument("--version", required=True)
         command.add_argument("--source-commit", required=True)
-        command.add_argument("--channel", choices=["stable", "preview"], required=True)
+        command.add_argument("--channel", choices=release_channels(), required=True)
         command.add_argument("--plan", type=Path, required=True)
     commands.choices["assemble"].add_argument("--family", choices=["native", "pacman"], required=True)
     commands.choices["assemble"].add_argument("--output", type=Path, required=True)
@@ -278,7 +284,7 @@ def main():
         selected = validate(json.loads(args.plan.read_bytes()), args.source_commit, args.version, args.channel,
                             load_registry()["signing_generation"])
         if args.command == "assemble":
-            families = {"deb", "rpm"} if args.family == "native" else {"pacman"}
+            families = set(setup_packages()) if args.family == "native" else {args.family}
             if not public_linux():
                 args.output.mkdir(parents=True, exist_ok=False)
                 (args.output / "generations.json").write_text("[]\n")

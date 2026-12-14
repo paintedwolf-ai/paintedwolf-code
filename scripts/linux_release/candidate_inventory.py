@@ -16,7 +16,7 @@ for entry in (ROOT, ROOT / "scripts"):
     if str(entry) not in sys.path:
         sys.path.insert(0, str(entry))
 
-from release_semver import linux_package_version, parse, parse_release_build
+from release_semver import release_channels, linux_package_version, parse, parse_release_build
 
 ARCHITECTURES = {"amd64": "amd64", "arm64": "arm64", "x86_64": "amd64", "aarch64": "arm64"}
 
@@ -67,7 +67,7 @@ def retain(candidates: Path, destination: Path, source_commit: str, version: str
     from scripts.linux_release.repository_objects import encoded, immutable
     from scripts.linux_release.repository_operations import archive_trust, identity
     from scripts.linux_release.repository_validation import admit
-    if not re.fullmatch(r"[0-9a-f]{40}", source_commit) or channel not in {"stable", "preview"}:
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit) or channel not in release_channels():
         raise ValueError("select an exact candidate source and release channel")
     parse(version)
     parse_release_build(str(release_build))

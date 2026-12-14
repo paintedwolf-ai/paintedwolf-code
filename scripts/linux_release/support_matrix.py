@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,67 @@ import sys
 
 CATALOG = Path(__file__).resolve().parents[2] / "packaging/linux/support-matrix.json"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*\Z")
-TIERS = {"installed-functional", "native-desktop", "native-security", "native-performance"}
+
+
+@cache
+def support():
+    return json.loads(CATALOG.read_bytes())
+
+
+@cache
+def architectures():
+    return indexed(support()["architectures"], "architectures")
+
+
+@cache
+def release_systems():
+    rules = support()["release_systems"]
+    identifiers(list(rules))
+    for rule in rules.values():
+        if (rule.get("publication") not in {"required", "together", "candidate"}
+                or rule.get("updater") not in {"application", "package_manager"}):
+            raise ValueError("invalid release adapter policy")
+    return rules
+
+
+def validate_release_targets(platforms):
+    """Require an artifact entry for every supported OS and CPU pair, exactly once."""
+    expected = {}
+    for goarch, architecture in architectures().items():
+        machine = architecture["machine"]
+        for system in identifiers(architecture["release_systems"]):
+            key = f"{system}-{machine}"
+            if system not in release_systems() or key in expected:
+                raise ValueError("release platform duplicates an adapter or names an undeclared system")
+            expected[key] = (system, goarch, machine)
+    actual = {key: (row.get("goos"), row.get("goarch"), row.get("artifact_arch"))
+              for key, row in platforms.items()}
+    if actual != expected:
+        raise ValueError("release platform execution fields differ from the supported adapters")
+
+
+@cache
+def machines():
+    return {row["machine"]: row for row in architectures().values()}
+
+
+@cache
+def nix_systems():
+    return {name: row["nix_system"] for name, row in machines().items()}
+
+
+@cache
+def package_families():
+    return {row["id"]: row for row in support()["installations"] if "package_extension" in row}
+
+
+def setup_packages():
+    return [name for name, row in package_families().items() if row["repository_setup"] == "package"]
+
+
+@cache
+def package_extensions():
+    return {name: row["package_extension"] for name, row in package_families().items()}
 
 
 def fields(value: object, names: set[str]) -> dict:
@@ -26,14 +87,21 @@ def identifiers(value: object) -> list[str]:
     return value
 
 
-def qualification(environment: dict, capabilities: set[str]) -> dict:
+def qualification(environment: dict, capabilities: set[str], channels=None) -> dict:
+    if channels is None:
+        channels = support()["nixos_factory_channels"]
     document = fields(environment.get("qualification"), {"releases", "display", "scaling"})
     releases = document["releases"]
     if not isinstance(releases, list) or not releases:
         raise ValueError("qualification requires explicit release variants")
     seen = set()
     for raw in releases:
-        release = fields(raw, {"id", "os_ids", "version_id", "snapshot_kind", "channel"})
+        required = {"id", "os_ids", "version_id", "snapshot_kind", "channel"}
+        if isinstance(raw, dict) and "version_precision" in raw:
+            required.add("version_precision")
+        release = fields(raw, required)
+        if release.get("version_precision", "exact") not in {"exact", "major"}:
+            raise ValueError("unknown release version precision")
         identifier = identifiers([release["id"]])[0]
         if identifier in seen:
             raise ValueError("qualification repeats a release variant")
@@ -45,7 +113,7 @@ def qualification(environment: dict, capabilities: set[str]) -> dict:
         if release["snapshot_kind"] not in {"package-inventory", "nixos-revision"}:
             raise ValueError("qualification release has an unknown snapshot authority")
         if release["snapshot_kind"] == "nixos-revision":
-            if release["os_ids"] != ["nixos"] or channel not in {"nixos-26.05", "nixos-unstable"}:
+            if release["os_ids"] != ["nixos"] or channel not in channels:
                 raise ValueError("NixOS qualification requires an explicit supported channel")
         elif channel is not None:
             raise ValueError("native package inventory cannot assert a NixOS channel")
@@ -130,15 +198,43 @@ def expand(catalog: dict) -> list[dict]:
     installations = indexed(catalog.get("installations"), "installations")
     capabilities = indexed(catalog.get("capabilities"), "capabilities")
     environments = indexed(catalog.get("environments"), "environments")
+    tiers = catalog.get("tiers")
+    if not isinstance(tiers, dict) or not tiers or any(not isinstance(rule, dict)
+            or rule.keys() != {"emulation_allowed", "manual_checklist"}
+            or any(type(value) is not bool for value in rule.values()) for rule in tiers.values()):
+        raise ValueError("qualification tiers must declare emulation and manual evidence requirements")
+    desktops = catalog.get("desktops")
+    if not isinstance(desktops, dict) or not desktops:
+        raise ValueError("qualification requires declared desktop observations")
+    channels = catalog.get("nixos_factory_channels")
+    if (not isinstance(channels, list) or not channels or any(not isinstance(name, str) or
+            not re.fullmatch(r"nixos-[a-z0-9]+(?:[.-][a-z0-9]+)*", name) for name in channels)
+            or len(channels) != len(set(channels))):
+        raise ValueError("invalid NixOS factory channel selection")
+    for desktop in desktops.values():
+        if "nixos_factory_component" in desktop:
+            identifiers([desktop["nixos_factory_component"]])
+        identifiers(desktop["session_ids"])
+        if type(desktop.get("extracted_package_probe")) is not bool:
+            raise ValueError("desktop must declare extracted package probe eligibility")
     for architecture in architectures.values():
         text_fields(architecture, ("nix_system",))
+        if type(architecture.get("elf_machine")) is not int or not 0 < architecture["elf_machine"] <= 65535:
+            raise ValueError("qualification architecture needs an ELF machine identity")
     for installation in installations.values():
         text_fields(installation, ("package_owner", "vault_mode"))
+        if type(installation.get("distribution_inventory")) is not bool:
+            raise ValueError("installation must declare whether it owns distribution inventory")
+        if "package_extension" in installation and (
+                installation.get("package_signature") not in {"detached", "embedded-rpm"}
+                or installation.get("repository_setup") not in {"package", "pacman-config"}
+                or installation.get("repository_activation") not in {"inrelease", "mirrorlist", "signed-pair"}):
+            raise ValueError("package family must declare its signature, setup and activation protocols")
         issues(installation)
     for capability in capabilities.values():
         text_fields(capability, ("outcome",))
         issues(capability)
-        if capability.get("tier") not in TIERS:
+        if capability.get("tier") not in tiers:
             raise ValueError(f"{capability['id']} has an unknown evidence tier")
         cases = capability.get("cases")
         if (not isinstance(cases, list) or not cases
@@ -151,9 +247,11 @@ def expand(catalog: dict) -> list[dict]:
         text_fields(environment, ("distribution", "release", "desktop", "display", "session",
                                   "portal", "security", "scaling", "coverage"))
         issues(environment)
-        qualification(environment, set(capabilities))
+        qualification(environment, set(capabilities), channels)
         arches = references(environment, "architectures", architectures)
         modes = references(environment, "installations", installations)
+        if environment["desktop"] not in desktops or sum(installations[mode]["distribution_inventory"] for mode in modes) != 1:
+            raise ValueError("qualification environment requires a declared desktop and one distribution inventory")
         used_architectures.update(arches)
         used_installations.update(modes)
         for arch in arches:
@@ -165,7 +263,7 @@ def expand(catalog: dict) -> list[dict]:
                         "environment": environment["id"], "installation": mode,
                         "architecture": arch, "capability": capability["id"],
                         "tier": capability["tier"], "cases": capability["cases"],
-                        "emulation_allowed": capability["tier"] == "installed-functional",
+                        "emulation_allowed": tiers[capability["tier"]]["emulation_allowed"],
                         "issues": sorted(set(issues(environment) + issues(installation)
                                              + issues(capability))),
                     })

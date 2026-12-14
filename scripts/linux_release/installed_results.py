@@ -11,10 +11,9 @@ import time
 from scripts.artifact_paths import artifact_root
 
 from . import installed_evidence as evidence
-from .installed_evidence import coverage
+from .installed_evidence import STATUSES, coverage
 from .support_matrix import CATALOG, expand
 
-STATUSES = {"passed", "failed", "unverified", "skipped"}
 
 
 def outcome(value: object) -> str:
@@ -121,7 +120,7 @@ def admit(catalog: dict, campaign: object, final_artifacts: object,
     return {"format_version": 1, "source_commit": source_commit, "accepted": accepted,
             "errors": errors, "rows": results,
             "manual_checklist": [{"row_id": row["id"], "tier": row["tier"], "cases": row["cases"], "status": row["status"]}
-                                 for row in results if row["tier"] != "installed-functional"]}
+                                 for row in results if catalog["tiers"][row["tier"]]["manual_checklist"]]}
 
 
 def main() -> int:

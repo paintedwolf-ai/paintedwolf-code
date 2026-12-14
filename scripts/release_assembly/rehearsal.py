@@ -27,6 +27,7 @@ import threading
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from linux_release.support_matrix import package_extensions
 import feed_signing  # noqa: E402
 from release_assembly.artifact_limits import check as check_limits  # noqa: E402
 from release_distribution_contract.platforms import detached_signatures, load_platforms  # noqa: E402
@@ -106,9 +107,10 @@ def platform_results(directory: Path, release: str, key: Key) -> Path:
         (directory / "opengrep" / f"{stem}.json").write_text("{}\n")
         updater = row.get("updater_extension")
         if updater is None:
-            if row.get("goos") == "linux":
+            if set(row["package_extensions"]) & set(package_extensions().values()):
                 (directory / "candidate-packages.json").write_text(json.dumps(
                     {"schema_version": 1, "version": release, "packages": []}) + "\n")
+            if package_extensions()["pacman"] in row["package_extensions"]:
                 (directory / f"{stem}.pacman-candidate.json").write_text(json.dumps(
                     {"schema_version": 1, "platform": row["updater_key"]}) + "\n")
             continue

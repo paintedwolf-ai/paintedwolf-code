@@ -17,7 +17,7 @@ from ..installed_cases.products import require_owned_guest
 from ..installed_cases.records import CaseFailed, CaseUnavailable, retain
 from .environment import collect
 from .runtime import bind
-from ..support_matrix import CATALOG, expand
+from ..support_matrix import CATALOG, expand, package_extensions
 from .variants import requirements, observe, observed
 from .monitors import prepare as prepare_monitors
 
@@ -83,7 +83,7 @@ def current_tree(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
                             capture_output=True, text=True, timeout=15, check=True)
     status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal", "--",
-                             "scripts/linux_release", "packaging/linux/support-matrix.json", "Taskfile.yml",
+                             "scripts/linux_release", "packaging/linux/support-matrix.json", "packaging/release-platforms.json", "Taskfile.yml",
                              "scripts/verification-plan.json"], capture_output=True, text=True, timeout=15, check=True)
     if status.stdout.strip():
         raise ValueError("installed driver source contains uncommitted changes")
@@ -91,7 +91,7 @@ def current_tree(root: Path) -> str:
 
 
 def driver_family(capability: str, installation: str) -> str | None:
-    return "nix_workflows" if capability in NIX and installation not in {"deb", "rpm", "pacman"} else FAMILIES.get(capability)
+    return "nix_workflows" if capability in NIX and installation not in package_extensions() else FAMILIES.get(capability)
 
 
 def case_family(capability: str, case: str, installation: str) -> str | None:
@@ -234,7 +234,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                     "tier": row["tier"], "execution": "native", "status": row_status,
                                     "cases": cases, "environment_facts": facts,
                                     "variants": [{"id": variant_id, "status": row_status,
-                                                  "observed": observed(observations, snapshot, variant_observation)}]})
+                                                  "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                     for later_row in rows[row_index + 1:]:
                         later_cases = [retain(binding, later_row["capability"], later_case, retained, "unverified",
                                               {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by})
@@ -243,7 +243,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                         "tier": later_row["tier"], "execution": "native", "status": "unverified",
                                         "cases": later_cases, "environment_facts": facts,
                                         "variants": [{"id": variant_id, "status": "unverified",
-                                                      "observed": observed(observations, snapshot, variant_observation)}]})
+                                                      "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                     if not isinstance(error, Exception):
                         interrupted_base = error
                     break
@@ -254,7 +254,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                 "tier": row["tier"], "execution": "native", "status": status,
                                 "cases": cases, "environment_facts": facts,
                                 "variants": [{"id": variant_id, "status": status,
-                                              "observed": observed(observations, snapshot, variant_observation)}]})
+                                              "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                 continue
             break
     finally:

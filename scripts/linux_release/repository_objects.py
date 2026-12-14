@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
+OPERATIONS = {"publish", "recover", "rotate", "withdraw"}
 FIELDS = {"format_version", "generation", "activation_sha256", "expected", "operation",
           "storage_prefix", "base_url", "phase"}
 
@@ -56,7 +57,7 @@ def activation_plan(record, expected, storage_prefix, base_url, phase, active, p
         raise ValueError("repository pending activation has an unsupported shape")
     previous = pending["plan"]
     if (type(previous["format_version"]) is not int or previous["format_version"] != 1
-            or previous["phase"] != "activate" or previous["operation"] not in {"publish", "recover", "rotate", "withdraw"}
+            or previous["phase"] != "activate" or previous["operation"] not in OPERATIONS
             or any(not isinstance(previous[field], str) or not re.fullmatch("[0-9a-f]{64}", previous[field])
                    for field in ["generation", "activation_sha256"])
             or (previous["expected"] is not None and (not isinstance(previous["expected"], str)
