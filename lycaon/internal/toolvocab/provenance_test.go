@@ -15,7 +15,7 @@ import (
 // profile that does not.
 func readOnlyProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "git_status": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "web_search": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }
@@ -26,8 +26,8 @@ func readRuleNamingGrep(t *testing.T) *oar.RuleSet {
 		ID:        "READ_TOO_BIG",
 		Anchor:    oar.AnchorToolHandler,
 		Selector:  oar.Selector{"tools": {"recall"}},
-		Copy:      oar.Copy{Fix: "Use `git_status` to find the region first."},
-		NextSteps: &oar.NextSteps{Mentions: []string{"git_status"}},
+		Copy:      oar.Copy{Fix: "Use `web_search` to find the region first."},
+		NextSteps: &oar.NextSteps{Mentions: []string{"web_search"}},
 	}})
 }
 
@@ -111,7 +111,7 @@ func TestCredentialAssignmentAudienceFollowsInvokingTool(t *testing.T) {
 func TestRecoveryReachabilityIncludesCallExamples(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "create catalog", err)
-	for _, remedy := range []string{"Call `git_status`.", "Call `git_status(pattern=\"needle\")`.", "Use `git_status (pattern=…)` then inspect the result."} {
+	for _, remedy := range []string{"Call `web_search`.", "Call `web_search(pattern=\"needle\")`.", "Use `web_search (pattern=…)` then inspect the result."} {
 		rules := oar.NewRuleSet([]*oar.Rule{{ID: "RECOVERY", Anchor: oar.AnchorToolRejected,
 			Selector: oar.Selector{"tools": {"recall"}}, Copy: oar.Copy{Fix: remedy}}})
 		if _, err := toolvocab.CheckRules(catalog, surfaces(), rules); err == nil || !strings.Contains(err.Error(), "acme_narrow") {
@@ -124,8 +124,8 @@ func TestRejectionAnchorRecomputesRecoveryAudience(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "create catalog", err)
 	rule := &oar.Rule{ID: "RECOVERY", Anchor: oar.AnchorCoordinatorPreInvoke,
-		Copy:      oar.Copy{Fix: "Use `git_status`."},
-		NextSteps: &oar.NextSteps{Mentions: []string{"git_status"}}}
+		Copy:      oar.Copy{Fix: "Use `web_search`."},
+		NextSteps: &oar.NextSteps{Mentions: []string{"web_search"}}}
 	_, err = toolvocab.CheckRules(catalog, surfaces(), oar.NewRuleSet([]*oar.Rule{rule}))
 	testutil.FailErr(t, "coordinator recovery", err)
 	rule.Anchor = oar.AnchorToolRejected
@@ -152,7 +152,7 @@ func TestBundledCopyNamesAToolOnlyAsSubjectMentionOrCheckedStep(t *testing.T) {
 	}
 	for name, rule := range map[string]*oar.Rule{
 		"guarded remedy":        {Copy: oar.Copy{Fix: "{% if paintedwolf.x %}Call `recall`.{% endif %}"}},
-		"bare remedy":           {Copy: oar.Copy{Why: "Use git_status first."}},
+		"bare remedy":           {Copy: oar.Copy{Why: "Use web_search first."}},
 		"retired name":          {Copy: oar.Copy{Fix: "Call `list_dir`."}},
 		"post-invoke operation": {Anchor: oar.AnchorToolPost, When: `paintedwolf.operation == "list_dir"`},
 		"subject call in fix":   {Selector: oar.Selector{"tools": {"recall"}}, Copy: oar.Copy{Fix: "Retry `recall(query=\"x\")`."}},
