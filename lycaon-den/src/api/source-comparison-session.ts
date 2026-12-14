@@ -1,16 +1,16 @@
 import type { SourceViewsClient, SourceViewLocationTarget } from "./source-views-client.ts";
 import type {
-  SourceComparisonFrame, SourceComparisonIntent, SourceComparisonLocation,
+  SourceComparisonFrame, SourceComparisonIntent, SourceComparisonLineSide, SourceComparisonLocation,
   SourceComparisonSearchPage, SourceComparisonSelector, SourceComparisonView, SourceReaderRow,
   SourceComparisonSummary, SourceComparisonViewCreate,
 } from "./types.ts";
 import { isApiErrorCodeSourceViewReopen } from "./vocab-groups.generated.ts";
 import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
-import { SOURCE_READER_ROW_KIND, SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
+import { SOURCE_COMPARISON_LINE_SIDE, SOURCE_READER_ROW_KIND, SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
 
 export type ComparisonMode = SourceComparisonIntent["mode"];
-export type ComparisonSide = "before" | "after";
+export type ComparisonSide = SourceComparisonLineSide;
 export type ComparisonBoundary = { row: number; offset: number; side: ComparisonSide };
 
 /** Presentations share immutable content and retain independent disclosure intent. */
@@ -144,7 +144,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
 }
 
 function sameComparisonEndpoints(left: SourceComparisonSummary, right: SourceComparisonSummary): boolean {
-  return (["before", "after"] as const).every(side => left[side].sha256 === right[side].sha256
+  return Object.values(SOURCE_COMPARISON_LINE_SIDE).every(side => left[side].sha256 === right[side].sha256
     && left[side].availability === right[side].availability && left[side].path === right[side].path);
 }
 

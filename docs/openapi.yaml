@@ -36514,6 +36514,31 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PreviewAttachment'
+    ManagedSecretScope:
+      type: string
+      description: Where a managed secret may be used.
+      enum:
+        - chat
+        - project
+    ManagedSecretOrigin:
+      type: string
+      description: How a managed secret came to be held.
+      enum:
+        - generated
+        - ask_user_response
+        - detected
+        - file_marked
+        - composer_marked
+        - settings_entered
+        - cookie_jar
+        - token_jar
+    ManagedSecretFormat:
+      type: string
+      description: The alphabet of a generated managed secret.
+      enum:
+        - base64url
+        - hex
+        - alphanumeric
     ManagedSecret:
       x-go-generate: true
       type: object
@@ -36555,22 +36580,12 @@ components:
         purpose:
           type: string
         scope:
-          type: string
-          enum:
-            - chat
-            - project
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretScope'
         origin:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretOrigin'
           description: How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-          enum:
-            - generated
-            - ask_user_response
-            - detected
-            - file_marked
-            - composer_marked
-            - settings_entered
-            - cookie_jar
-            - token_jar
         custody:
           type: string
           enum:
@@ -36580,11 +36595,8 @@ components:
             - host
           description: 'Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person''s verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent''s work beyond one chat. Absent when no value is readable.'
         format:
-          type: string
-          enum:
-            - base64url
-            - hex
-            - alphanumeric
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretFormat'
           description: Present only for generated material.
         entropy_bits:
           x-go-type: int64
@@ -37364,6 +37376,24 @@ components:
           minLength: 4
           writeOnly: true
           description: 'The new credential. Never echoed back. Named so the host''s own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked.'
+    ManagedSecretDelivery:
+      type: string
+      description: What happened to a managed secret's value on one use.
+      enum:
+        - pending
+        - not_dispatched
+        - withheld
+        - handed_off
+        - redacted
+    ManagedSecretUseOutcome:
+      type: string
+      description: How one use of a managed secret resolved.
+      enum:
+        - resolved
+        - revoked
+        - agent_use_expired
+        - unavailable
+        - out_of_scope
     ManagedSecretUseRecipient:
       x-go-generate: true
       type: object
@@ -37392,13 +37422,8 @@ components:
           pattern: ^[A-Za-z0-9_.:-]+$
           description: Invocation identity shared with authorization history; absent for non-tool resolution.
         delivery:
-          type: string
-          enum:
-            - pending
-            - not_dispatched
-            - withheld
-            - handed_off
-            - redacted
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretDelivery'
           description: Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
         used_at:
           x-go-type: string
@@ -37407,14 +37432,9 @@ components:
         tool_name:
           type: string
         outcome:
-          type: string
+          x-go-type: string
+          $ref: '#/components/schemas/ManagedSecretUseOutcome'
           description: '`resolved` means the host substituted the value. Other outcomes are refusals.'
-          enum:
-            - resolved
-            - revoked
-            - agent_use_expired
-            - unavailable
-            - out_of_scope
         version:
           x-go-type: int64
           type: integer

@@ -1,5 +1,6 @@
 import type { LycaonClient } from "../../api/client.ts";
-import { LycaonApiError, isApiErrorCode } from "../../api/http.ts";
+import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeProjectRemovalUnconfirmed } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import type {
   ProjectBackgroundProcess,
@@ -18,9 +19,6 @@ import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
 import { API_ERROR_CODE, MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
-
-/** Failures after which the removal may still have settled on the host. */
-const OUTCOME_UNKNOWN_CODES = ["internal_error", "host_fault"] as const;
 
 /** Consecutive unanswered status reads before the outcome is reported as unconfirmed. */
 const STATUS_TRANSPORT_RETRIES = 8;
@@ -169,7 +167,7 @@ export function createProjectRemoval(options: {
         pending.delete(projectId);
         throw error;
       }
-      if (error instanceof LycaonApiError && !isApiErrorCode(error, OUTCOME_UNKNOWN_CODES)) {
+      if (error instanceof LycaonApiError && !isApiErrorCodeProjectRemovalUnconfirmed(error.code)) {
         pending.delete(projectId);
         throw error;
       }

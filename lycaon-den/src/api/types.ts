@@ -14147,6 +14147,21 @@ export interface components {
         PreviewListResponse: {
             previews: components["schemas"]["PreviewAttachment"][];
         };
+        /**
+         * @description Where a managed secret may be used.
+         * @enum {string}
+         */
+        ManagedSecretScope: "chat" | "project";
+        /**
+         * @description How a managed secret came to be held.
+         * @enum {string}
+         */
+        ManagedSecretOrigin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+        /**
+         * @description The alphabet of a generated managed secret.
+         * @enum {string}
+         */
+        ManagedSecretFormat: "base64url" | "hex" | "alphanumeric";
         /** @description Metadata for protected material. Ordinary reads are value-free. A person using the installed desktop app may reveal the current value through fresh, challenge-bound operating-system authentication. */
         ManagedSecret: {
             /** @description Provider-safe token accepted by supported outbound agent tools. */
@@ -14164,23 +14179,16 @@ export interface components {
             /** @description Shell variable name bound in `command` and `verify` programs for this secret. Absent for cookie and token jars. */
             variable?: string;
             purpose?: string;
-            /** @enum {string} */
-            scope: "chat" | "project";
-            /**
-             * @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses.
-             * @enum {string}
-             */
-            origin: "generated" | "ask_user_response" | "detected" | "file_marked" | "composer_marked" | "settings_entered" | "cookie_jar" | "token_jar";
+            scope: components["schemas"]["ManagedSecretScope"];
+            /** @description How the capability was created. This is immutable provenance, not a claim about where the current stored value lives or whether an external credential still matches it. `file_marked` means a person marked a value in a project file; `composer_marked` means a person protected selected draft text for a chat; `settings_entered` means a person typed a value into project settings. File marks and settings entries are project acts; composer marks initially take chat scope. `cookie_jar` means the host stored the cookies an agent's own `http_request` calls received under a named jar; every cookie value in it is screened like any other managed value. `token_jar` is the same for tokens `http_request` captured from responses. */
+            origin: components["schemas"]["ManagedSecretOrigin"];
             /**
              * @description Who supplied the current value, recorded in the encrypted vault when the bytes entered. `person` means a person gave the value to Painted Wolf Code, which may hold the only copy, or chose to hold a value the host generated: revealing it or handing it to any file, process, service, or MCP server needs that person's verified presence on this device. `file` means a person marked bytes already in a project file, which governs them. `chat` means the host generated the value for one chat, which alone has held it. `host` means the host generated or captured the value for the agent's work beyond one chat. Absent when no value is readable.
              * @enum {string}
              */
             custody?: "person" | "file" | "chat" | "host";
-            /**
-             * @description Present only for generated material.
-             * @enum {string}
-             */
-            format?: "base64url" | "hex" | "alphanumeric";
+            /** @description Present only for generated material. */
+            format?: components["schemas"]["ManagedSecretFormat"];
             /** @description Present only for generated material. */
             entropy_bits?: number;
             /** Format: date-time */
@@ -14500,6 +14508,16 @@ export interface components {
             /** @description The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked. */
             secret_value: string;
         };
+        /**
+         * @description What happened to a managed secret's value on one use.
+         * @enum {string}
+         */
+        ManagedSecretDelivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+        /**
+         * @description How one use of a managed secret resolved.
+         * @enum {string}
+         */
+        ManagedSecretUseOutcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
         ManagedSecretUseRecipient: {
             label: string;
             surface: string;
@@ -14508,19 +14526,13 @@ export interface components {
         ManagedSecretUse: {
             /** @description Invocation identity shared with authorization history; absent for non-tool resolution. */
             tool_call_id?: string;
-            /**
-             * @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded.
-             * @enum {string}
-             */
-            delivery: "pending" | "not_dispatched" | "withheld" | "handed_off" | "redacted";
+            /** @description Delivery to the local executor or transport. A handoff does not imply process startup, network delivery, or successful authentication. Pending means no terminal observation was recorded. */
+            delivery: components["schemas"]["ManagedSecretDelivery"];
             /** Format: date-time */
             used_at: string;
             tool_name: string;
-            /**
-             * @description `resolved` means the host substituted the value. Other outcomes are refusals.
-             * @enum {string}
-             */
-            outcome: "resolved" | "revoked" | "agent_use_expired" | "unavailable" | "out_of_scope";
+            /** @description `resolved` means the host substituted the value. Other outcomes are refusals. */
+            outcome: components["schemas"]["ManagedSecretUseOutcome"];
             /** @description Stored value the attempt reached; absent when it was refused before one was read. */
             version?: number;
             /** Format: uuid */
@@ -35126,6 +35138,9 @@ export type RewindSessionRequest = components["schemas"]["RewindSessionRequest"]
 export type RewindSessionResponse = components["schemas"]["RewindSessionResponse"];
 export type BackgroundProcessListResponse = components["schemas"]["BackgroundProcessListResponse"];
 export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
+export type ManagedSecretScope = components["schemas"]["ManagedSecretScope"];
+export type ManagedSecretOrigin = components["schemas"]["ManagedSecretOrigin"];
+export type ManagedSecretFormat = components["schemas"]["ManagedSecretFormat"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
@@ -35162,6 +35177,8 @@ export type ManagedSecretList = components["schemas"]["ManagedSecretList"];
 export type CreateManagedSecretRequest = components["schemas"]["CreateManagedSecretRequest"];
 export type UpdateManagedSecretRequest = components["schemas"]["UpdateManagedSecretRequest"];
 export type ReplaceManagedSecretValueRequest = components["schemas"]["ReplaceManagedSecretValueRequest"];
+export type ManagedSecretDelivery = components["schemas"]["ManagedSecretDelivery"];
+export type ManagedSecretUseOutcome = components["schemas"]["ManagedSecretUseOutcome"];
 export type ManagedSecretUseRecipient = components["schemas"]["ManagedSecretUseRecipient"];
 export type ManagedSecretUse = components["schemas"]["ManagedSecretUse"];
 export type ManagedSecretUseList = components["schemas"]["ManagedSecretUseList"];

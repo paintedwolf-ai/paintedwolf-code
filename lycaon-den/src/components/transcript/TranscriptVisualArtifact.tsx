@@ -21,6 +21,7 @@ import {
 import {
   markVisualArtifactIntroDone,
   visualArtifactIntroDone,
+  visualRevealClasses,
 } from "../../chat/visual/visual-artifact-reveal.ts";
 import { useVisualArtifactSource } from "../../chat/visual/visual-artifact-src.ts";
 import { isFilmstripMime } from "../../chat/visual/filmstrip-zip.ts";
@@ -167,11 +168,7 @@ function TranscriptVisualRaster(props: Props) {
   };
   const card = (
     <figure
-      class={["den-transcript-visual", {
-        "den-transcript-visual--prominent": !!props.prominent,
-        "den-transcript-visual--ready": revealed(),
-        "den-transcript-visual--instant": skipIntro,
-      }]}
+      class={["den-transcript-visual", visualRevealClasses(!!props.prominent, revealed(), skipIntro)]}
       data-testid="transcript-visual-artifact"
       data-artifact-id={artifactId()}
       data-artifact-canonical={props.entryKey?.trim() || artifactId()}

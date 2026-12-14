@@ -5,14 +5,21 @@ http_status: true
 groups:
   provider_transient: Transient provider availability errors eligible for benchmark retry or classification.
   attachment_refusal: The host refused a composer attachment before submission.
+  document_command_unsettled: The document command stays queued until replay confirms its outcome.
   document_too_large: The document or request payload exceeded the editor size limit.
   document_update_refusal: A document update refusal that no retry of the same update can overcome.
+  feedback_closed: A feedback submission can no longer be accepted for this choice.
   file_changed: The file changed or disappeared since the caller read it.
+  home_prompt_refresh: Read the current launch state before retrying a first prompt.
+  home_replacement_refresh: Read the current launch state after a first prompt replacement races admission.
   mode_upgrade_refusal: The host refused a session mode upgrade definitively.
   notice_rail_suppressed: API error codes handled inline rather than published to the notice rail.
+  project_removal_unconfirmed: The host may have removed the project despite the failed response.
   search_query_lint: The search query or pattern syntax was rejected by the host.
   source_analysis_degraded: Source symbol analysis is incomplete or unavailable.
   source_history_conflict: The source history or mutation diverged under the caller.
+  source_interest_backoff: Back off and retry viewport interest when the source view is at capacity.
+  source_observation_missing: The command observation, its session, or its source history no longer exists.
   source_only_document: The file is readable as source but cannot be opened as an editable document.
   source_presentation_history_stale: The source presentation effect changed or its history was not found.
   source_presentation_stale: The source presentation effect changed or is no longer found.
@@ -42,6 +49,7 @@ values:
       Numeric source coordinates or intent refer to an outdated revision.
     groups: [source_view_moved, source_view_retryable]
   - id: source_view_capacity
+    groups: [source_interest_backoff]
     status: 503
     comment: >-
       Pinned source presentations exhausted the bounded retention budget.
@@ -211,6 +219,7 @@ values:
     comment: >-
       checkpoint resolve targeted a non-pending record
   - id: feedback_not_pending
+    groups: [feedback_closed]
     status: 409
     comment: >-
       feedback resolve targeted a non-pending phase
@@ -278,6 +287,7 @@ values:
     comment: >-
       choice resolve had an invalid choice or selection count
   - id: not_choice_phase
+    groups: [feedback_closed]
     status: 409
     comment: >-
       choice resolve targeted a non-choice phase
@@ -360,6 +370,7 @@ values:
     comment: >-
       checkout HEAD or working-tree state changed since preview; refresh before retrying
   - id: internal_error
+    groups: [document_command_unsettled, project_removal_unconfirmed]
     status: 500
     comment: >-
       unhandled server error fallthrough
@@ -386,16 +397,19 @@ values:
     comment: >-
       The caller has no Home start under this launch id.
   - id: home_start_conflict
+    groups: [home_replacement_refresh, home_prompt_refresh]
     status: 409
     comment: >-
       The launch id was reused with different choices, another person holds it, or a
       replacement named a stale revision or operation.
   - id: home_start_closed
+    groups: [home_prompt_refresh]
     status: 409
     comment: >-
       The Home start was stopped or retired, or its operation was replaced; it admits no
       further work.
   - id: home_start_admitted
+    groups: [home_replacement_refresh]
     status: 409
     comment: >-
       The first prompt was already admitted; a changed prompt is a follow-up turn.
@@ -505,6 +519,7 @@ values:
     comment: >-
       command program receipt is not retained for this chat
   - id: not_found
+    groups: [source_observation_missing]
     status: 404
     comment: >-
       no route matches the request path; resources use <resource>_not_found
@@ -1061,7 +1076,7 @@ values:
     status: 429
     comment: >-
       request rejected by rate limiter
-    groups: [mode_upgrade_refusal, notice_rail_suppressed]
+    groups: [source_interest_backoff, document_command_unsettled, mode_upgrade_refusal, notice_rail_suppressed]
   - id: queue_revision_conflict
     status: 409
     comment: >-
@@ -1176,6 +1191,7 @@ values:
       the model answered its final, tool-less turn with a tool call, which the host
       did not run, so no summary was recorded (SSE host_error)
   - id: host_fault
+    groups: [document_command_unsettled, project_removal_unconfirmed]
     status: 500
     comment: >-
       the host could not record a tool call's outcome and stopped the turn (SSE
@@ -1219,7 +1235,7 @@ values:
     status: 404
     comment: >-
       session id not found
-    groups: [mode_upgrade_refusal]
+    groups: [source_observation_missing, mode_upgrade_refusal]
   - id: session_not_pinned
     status: 409
     comment: >-
@@ -1244,7 +1260,7 @@ values:
     status: 401
     comment: >-
       bearer token missing or invalid
-    groups: [mode_upgrade_refusal]
+    groups: [document_command_unsettled, mode_upgrade_refusal]
   - id: forbidden
     status: 403
     comment: >-
@@ -1259,6 +1275,7 @@ values:
     comment: >-
       worker cancel targeted a terminal job
   - id: decision_not_pending
+    groups: [feedback_closed]
     status: 409
     comment: >-
       no pending needs_decision for the worker job
@@ -1457,7 +1474,7 @@ values:
     status: 404
     comment: >-
       source history, presentation, or baseline pin not found
-    groups: [file_changed, source_presentation_history_stale]
+    groups: [source_observation_missing, file_changed, source_presentation_history_stale]
   - id: source_presentation_not_found
     status: 404
     comment: >-
