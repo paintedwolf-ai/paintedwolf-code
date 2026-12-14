@@ -1,10 +1,13 @@
 package promptrender
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
+	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -123,5 +126,72 @@ func verifySkillInjections(
 	finalStanding := ledger.Standing(sessID)
 	if finalStanding.Skill != nil || finalStanding.Pointer != nil || finalStanding.ToolEvent != "" {
 		audit.Violations = append(audit.Violations, fmt.Sprintf("%s: pointer or claim state leaked into subsequent turn", label))
+	}
+}
+
+// instrumentSkillGuidanceBranches exercises the baseline guidance/skill-procedure
+// and guidance/skill-pointer templates through production inject renderers with
+// real opening and claimed-event host inputs (with and without resources) so the
+// template branch-coverage tracker observes all branches without asserting on output.
+func instrumentSkillGuidanceBranches(
+	ctx context.Context,
+	injRenderer *prompts.InjectRenderer,
+	label, profileID string,
+	auth hoststate.TurnAuthority,
+	admitted []skills.Skill,
+	renderedBody map[string]string,
+	audit *SkillSurfaceAudit,
+) {
+	if injRenderer == nil || len(admitted) == 0 {
+		return
+	}
+	cat, err := turnload.LoadCatalog()
+	if err != nil {
+		audit.Violations = append(audit.Violations, fmt.Sprintf("%s: load turnload catalog: %v", label, err))
+		return
+	}
+	trigger := toolEventTrigger(cat, auth)
+	var withoutRes, withRes *skills.Skill
+	for i := range admitted {
+		sk := &admitted[i]
+		if renderedBody[sk.Name] == "" {
+			continue
+		}
+		if len(sk.Resources) == 0 && withoutRes == nil {
+			withoutRes = sk
+		}
+		if len(sk.Resources) > 0 && withRes == nil {
+			withRes = sk
+		}
+		if withoutRes != nil && withRes != nil {
+			break
+		}
+	}
+	for _, sk := range []*skills.Skill{withoutRes, withRes} {
+		if sk == nil {
+			continue
+		}
+		if _, err := inject.RenderSkillProcedureBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillPreload{
+			Name:      sk.Name,
+			Body:      renderedBody[sk.Name],
+			Resources: sk.Resources,
+		}); err != nil {
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillProcedureBlock opening (%s): %v", label, sk.Name, err))
+		}
+		if trigger != "" {
+			if _, err := inject.RenderSkillProcedureBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillPreload{
+				Name:      sk.Name,
+				Body:      renderedBody[sk.Name],
+				Tool:      trigger,
+				Resources: sk.Resources,
+			}); err != nil {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillProcedureBlock claimed (%s): %v", label, sk.Name, err))
+			}
+		}
+		if _, err := inject.RenderSkillPointerBlock(ctx, injRenderer, auth.Reader, "sess-skill", profileID, turnload.SkillRank{
+			Name: sk.Name,
+		}); err != nil {
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: RenderSkillPointerBlock (%s): %v", label, sk.Name, err))
+		}
 	}
 }
