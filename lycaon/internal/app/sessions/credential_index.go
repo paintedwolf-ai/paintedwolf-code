@@ -34,6 +34,7 @@ type credentialRoot struct {
 	validatedComplete         bool
 	validatedStableIncomplete bool
 	invalidatedRepairs        int
+	failedCoverage            repochange.CredentialWatchCoverage
 	ready                     bool
 	validated         time.Time
 	err               error
@@ -388,9 +389,6 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		defer activity.finish(ctx)
 	}
 	kicked := false
-	i.mu.Lock()
-	startPasses := root.passes
-	i.mu.Unlock()
 	for {
 		cov := i.sampleCoverage(root.path)
 		i.mu.Lock()
@@ -402,18 +400,6 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			i.mu.Unlock()
 			return false, nil
 		}
-		// When coverage is unavailable or had a non-capacity registration
-		// failure (not faulted/overflowed), do not grant a 15-minute window,
-		// but allow THIS admission to complete once its own fresh full pass
-		// finishes with current epochs.
-		if !cov.Complete && !cov.StableIncomplete && !cov.Faulted && !cov.Overflowed &&
-			root.ready && root.err == nil && len(root.queue) == 0 && len(root.credQueue) == 0 && !root.applying &&
-			root.passes > startPasses &&
-			repochange.EpochCurrent(root.path, root.epoch) &&
-			repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
-			i.mu.Unlock()
-			return false, nil
-		}
 		if !root.running {
 			var denied *projectroot.CoverageDenied
 			if errors.As(root.err, &denied) {
@@ -421,15 +407,17 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 				i.mu.Unlock()
 				return false, &projectroot.CoverageIssue{Message: message}
 			}
+			if isCoverageFailure(root.err) && !coverageRestored(root.failedCoverage, cov) {
+				err := root.err
+				i.mu.Unlock()
+				return false, fmt.Errorf("credential-file index: %w", err)
+			}
 			if root.err != nil && kicked {
 				err := root.err
 				i.mu.Unlock()
 				return false, fmt.Errorf("credential-file index: %w", err)
 			}
 			kicked = true
-			if !cov.Complete && !cov.StableIncomplete {
-				root.full = true
-			}
 			i.kickLocked(ctx, root, cov)
 			i.mu.Unlock()
 			continue
@@ -459,8 +447,30 @@ func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, 
 	if errors.As(root.err, &denied) {
 		return
 	}
+	if isCoverageFailure(root.err) {
+		if !coverageRestored(root.failedCoverage, cov) {
+			return
+		}
+		root.invalidatedRepairs = 0
+		root.full = true
+	}
 	root.err = nil
 	i.schedule(ctx, root)
+}
+
+// RetryCoverage explicitly clears preserved coverage failures for projectID so
+// a deliberate user retry can attempt a fresh full pass.
+func (i *credentialIndex) RetryCoverage(projectID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, root := range i.roots {
+		if root.projectID == projectID && isCoverageFailure(root.err) {
+			root.err = nil
+			root.invalidatedRepairs = 0
+			root.full = true
+			i.signal(root)
+		}
+	}
 }
 
 // schedule starts the root's runner unless one is active. It requires i.mu.
@@ -639,11 +649,18 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 		}
 		root.err, root.ready = err, false
 	} else if step.full {
-		if scanLossOccurred(step, endCov) {
+		lossDuring := scanLossOccurred(step, endCov)
+		unavailable := !endCov.Complete && !endCov.StableIncomplete && !startingHealthy(endCov)
+		if lossDuring || unavailable {
 			root.invalidatedRepairs++
 			root.ready = false
 			if root.invalidatedRepairs >= maxInvalidatedRepairs {
-				root.err = errCredentialCoverageLost
+				root.failedCoverage = endCov
+				if lossDuring {
+					root.err = errCredentialCoverageLost
+				} else {
+					root.err = errCredentialCoverageUnavailable
+				}
 			} else {
 				root.full = true
 			}
@@ -651,6 +668,7 @@ func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endC
 			return
 		}
 		root.invalidatedRepairs = 0
+		root.failedCoverage = repochange.CredentialWatchCoverage{}
 		root.epoch = step.epoch
 		root.credEpoch = step.credEpoch
 		root.lossEpoch = endCov.LossEpoch

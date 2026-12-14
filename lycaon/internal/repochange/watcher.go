@@ -29,22 +29,15 @@ type worktreeWatcher struct {
 	// mu guards registration state.
 	mu sync.Mutex
 	// Registered costs prevent double-charging during reseeding.
-	watched               map[string]int
-	watchOwners           map[string]watchConsumers
-	spent                 int
-	truncated             int
-	policyUnwatched       int
-	credRegistered        bool
-	credExhausted         map[string]struct{}
-	credExhaustedOverflow int
-	credFailed            map[string]struct{}
-	credFailedOverflow    int
-	credSeedSeq           uint64
-	credSeedActive        uint64
-	credSeedFailed        bool
-	lossEpoch             uint64
-	incarnation           uint64
-	scope                 *sourcescope.Scope
+	watched         map[string]int
+	watchOwners     map[string]watchConsumers
+	spent           int
+	truncated       int
+	policyUnwatched int
+	cred            credentialWatchState
+	lossEpoch       uint64
+	incarnation     uint64
+	scope           *sourcescope.Scope
 	reported        bool
 	faulted         bool
 	closed          bool
@@ -67,11 +60,10 @@ type worktreeWatcher struct {
 	// mountMissing detects when a root's backing mount has fallen back to an
 	// underlying volume, whose directory must not be watched as the project.
 	mountMissing func() bool
-	refs         refObserver
-	debounce     *debouncer
-	credDebounce *debouncer
-	loopContext  context.Context
-	syncCh       chan chan SettleStatus
+	refs        refObserver
+	debounce    *debouncer
+	loopContext context.Context
+	syncCh      chan chan SettleStatus
 }
 
 func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
@@ -255,16 +247,7 @@ func (w *worktreeWatcher) forgetRemovedTree(path string) {
 			w.rootWatchRemoved = true
 		}
 	}
-	for missing := range w.credExhausted {
-		if missing == path || strings.HasPrefix(missing, prefix) {
-			delete(w.credExhausted, missing)
-		}
-	}
-	for missing := range w.credFailed {
-		if missing == path || strings.HasPrefix(missing, prefix) {
-			delete(w.credFailed, missing)
-		}
-	}
+	w.cred.forgetTree(path, prefix)
 }
 
 // Zero truncation clears the shortfall and re-arms its warning.
@@ -592,8 +575,8 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 			if w.isCredentialRegistered() {
 				for _, bd := range boundaryDirs {
 					credChanges := w.adoptCredentialTree(bd.abs, bd.rel)
-					if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.credDebounce != nil {
-						w.credDebounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
+					if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
+						w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
 					}
 				}
 			}
@@ -602,8 +585,8 @@ func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Ev
 		}
 		if w.scope.BoundaryDir(relSlash) != "" && w.isCredentialRegistered() && !isGitMetadataPath(relSlash) && !IsPrivatePath(ev.Name) && !w.scope.InControlPlane(relSlash) && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 			credChanges := w.adoptCredentialTree(ev.Name, relSlash)
-			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.credDebounce != nil {
-				w.credDebounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
+			if len(credChanges) > 0 && credChanges[0].Path == "." && credChanges[0].Kind == WorktreeChangeResync && w.cred.debounce != nil {
+				w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, credChanges, SourceWatcher)
 			}
 		}
 	}
@@ -659,10 +642,7 @@ func (w *worktreeWatcher) close() {
 		w.spent = 0
 		w.watched = map[string]int{}
 		w.watchOwners = map[string]watchConsumers{}
-		clear(w.credExhausted)
-		w.credExhaustedOverflow = 0
-		clear(w.credFailed)
-		w.credFailedOverflow = 0
+		w.cred.clearAll()
 		w.mu.Unlock()
 		if w.budget != nil {
 			w.budget.Give(spent)

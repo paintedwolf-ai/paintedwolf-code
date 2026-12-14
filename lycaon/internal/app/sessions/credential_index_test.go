@@ -202,6 +202,9 @@ func TestCredentialIndexWaitsForPublishingPath(t *testing.T) {
 	// Drive the watcher notification explicitly so its publication is held
 	// across the next epoch and the credential runner's decision.
 	index := files.index
+	index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
+	}
 	files.startCredentialIndex()
 	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	var scans []string

@@ -117,10 +117,10 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 		watched:      map[string]int{},
 		watchOwners:  map[string]watchConsumers{},
 		rootInfo:     rootInfo,
-		incarnation:  reg.incarnationSeq,
-		debounce:     reg.debounce,
-		credDebounce: reg.credDebounce,
-		loopContext:  t.Context(),
+		incarnation: reg.incarnationSeq,
+		debounce:    reg.debounce,
+		cred:        credentialWatchState{debounce: reg.credDebounce},
+		loopContext: t.Context(),
 		syncCh:       make(chan chan SettleStatus),
 	}
 	if w.addDir(root, 1) != addRegistered {
