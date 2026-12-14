@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,7 +24,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -459,23 +462,50 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		t.Fatalf("nested-cwd $scratch write/read failed: status=%d out=%+v", outScratch.Status, outScratch)
 	}
 
-	// 5. $output write refusal from a nested working directory (@output/$output stays read-only).
-	if rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > $output/reach/forbidden.txt"); writeErr == nil {
-		if !strings.Contains(rawWrite, `"status":1`) && !strings.Contains(rawWrite, `"refusal"`) {
-			t.Fatalf("expected $output write refusal, got raw=%q", rawWrite)
+	// 5. $output write refusal from a nested working directory (@output/$output stays read-only):
+	// assert typed refusal AND confirm no file was created under reach/.
+	forbiddenPath := filepath.Join(f.OutputDir, "reach", "forbidden.txt")
+	rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > $output/reach/forbidden.txt")
+	if writeErr != nil {
+		if reject := toolrejection.AsToolReject(writeErr); reject == nil {
+			t.Fatalf("expected typed ToolReject for $output write, got %v", writeErr)
+		}
+	} else {
+		var writeOut command.ProgramOutcome
+		testutil.FailErr(t, "unmarshal write refusal outcome", json.Unmarshal([]byte(rawWrite), &writeOut))
+		if writeOut.Refusal == nil || writeOut.Status == 0 {
+			t.Fatalf("expected typed refusal for $output write, got outcome=%+v", writeOut)
 		}
 	}
+	if _, statErr := os.Lstat(forbiddenPath); !os.IsNotExist(statErr) {
+		t.Fatalf("$output write mutated disk: lstat(%s) = %v", forbiddenPath, statErr)
+	}
 
-	// 6. Session isolation: a different session cannot read this session's @output/reach/ view.
+	// 6. Session isolation: give a second session valid roots and a working own-output
+	// positive control, then verify it cannot read the first session's @output/reach/ view.
+	otherOutDir := t.TempDir()
+	testutil.FailErr(t, "seed other session own output", os.WriteFile(filepath.Join(otherOutDir, "own.txt"), []byte("own-ok\n"), 0o444))
 	otherTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "other-session-id", ProjectID: proj.ID},
+		Source: tools.InvocationSource{
+			Roots:        []projectroot.RootRef{rootRef},
+			ActiveRootID: "r1",
+		},
 		Host: tools.InvocationHost{
 			SessionScratchDir:  t.TempDir(),
-			SessionOutputDir:   t.TempDir(),
+			SessionOutputDir:   otherOutDir,
 			SessionOutputViews: outputViews,
 		},
 	}
-	if _, isoErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, pointer); isoErr == nil {
-		t.Fatalf("session isolation failed: other session read %s", pointer)
+	ownResolved, ownErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, "@output/own.txt")
+	testutil.FailErr(t, "other session own-output positive control", ownErr)
+	ownBytes, ownReadErr := ownResolved.ReadBounded(1024)
+	testutil.FailErr(t, "read other session own-output positive control", ownReadErr)
+	if string(ownBytes) != "own-ok\n" {
+		t.Fatalf("other session own-output positive control = %q, want own-ok\\n", string(ownBytes))
+	}
+	_, isoErr := projectpaths.ResolveRead(t.Context(), nil, otherTC, pointer)
+	if reject := toolrejection.AsToolReject(isoErr); reject == nil || reject.Code != tools.CommandOutputReadUnavailableCode {
+		t.Fatalf("session isolation expected %s, got %v", tools.CommandOutputReadUnavailableCode, isoErr)
 	}
 }
