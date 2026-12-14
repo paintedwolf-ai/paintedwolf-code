@@ -234,7 +234,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	if err != nil {
 		r.mu.Unlock()
 		if !errors.Is(err, descriptors.ErrCapacity) && !errors.Is(err, syscall.ENOSPC) {
-			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "err", err)
+			slog.WarnContext(ctx, "worktree watch could not start", "root_hash", observability.OpaqueRootHash(key), "error_class", watchErrorClass(err))
 		}
 		return
 	}

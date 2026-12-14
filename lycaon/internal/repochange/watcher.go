@@ -511,9 +511,42 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 		w.recoverOverflow(ctx)
 		return
 	}
-	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root_hash", observability.OpaqueRootHash(w.root), "error", err)
+	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root_hash", observability.OpaqueRootHash(w.root), "error_class", watchErrorClass(err))
 	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
 	w.refs.reconcile(ctx, w.addRefDir)
+}
+
+func watchErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, fsnotify.ErrEventOverflow):
+		return "event_overflow"
+	case errors.Is(err, os.ErrNotExist):
+		return "not_exist"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, syscall.EMFILE), errors.Is(err, syscall.ENFILE):
+		return "fd_limit"
+	case errors.Is(err, syscall.ENOSPC):
+		return "watch_limit"
+	case errors.Is(err, syscall.ENOTDIR):
+		return "not_dir"
+	default:
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "path_error"
+		}
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			return "syscall_error"
+		}
+		return "watcher_error"
+	}
 }
 
 func (w *worktreeWatcher) handleWatcherEvent(ctx context.Context, ev fsnotify.Event) {
