@@ -159,14 +159,7 @@ func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, 
 	if s.harnessResponse(n) {
 		return "direct harness response"
 	}
-	args := n.Parent()
-	if s.kind(args) != "argument_list" || args.NamedChildCount() == 0 || args.NamedChild(0).StartByte() != n.StartByte() {
-		return ""
-	}
-	switch s.text(s.field(args.Parent(), "function")) {
-	case "json.dumps", "json.dump":
-		return "serialized record"
-	}
+	// Serialization alone proves neither a transport nor a record shape.
 	return ""
 }
 
