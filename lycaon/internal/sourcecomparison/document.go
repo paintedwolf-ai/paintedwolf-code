@@ -91,7 +91,7 @@ func New(before, after api.SourceComparisonSide, attribution *api.SourceComparis
 func (d *Document) prepare() { d.preparation.Do(d.prepareRows) }
 
 func comparisonSideKnown(side api.SourceComparisonSide) bool {
-	return side.Availability == "" || side.Availability == "available" || side.Availability == "absent"
+	return side.Availability == "" || side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func side(s api.SourceComparisonSide, text string) api.SourceReaderSide {

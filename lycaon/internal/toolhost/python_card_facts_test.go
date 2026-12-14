@@ -168,7 +168,7 @@ func TestStatePythonCardFactsChangedCount(t *testing.T) {
 		DocumentEvidence: log,
 	}, "")
 	var gotChanged int
-	var gotOutcome string
+	var gotOutcome api.ActionResultOutcome
 	for _, f := range out.CardFacts {
 		if f.Kind == api.ActionFactChanged {
 			gotChanged = f.Files

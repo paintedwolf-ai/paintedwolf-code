@@ -1,0 +1,15 @@
+# LocalRuntimeState — the host's local generation runtime state.
+name: LocalRuntimeState
+description: Current host runtime state, independent of cached model discovery.
+go_const_prefix: LocalRuntimeState
+values:
+  - id: idle
+  - id: loading
+  - id: ready
+  - id: repairing
+  - id: unavailable
+  - id: repair_required
+  - id: insufficient_memory
+  - id: downloading
+  - id: opted_out
+  - id: stopped
