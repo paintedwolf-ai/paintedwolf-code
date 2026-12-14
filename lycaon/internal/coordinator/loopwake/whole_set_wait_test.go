@@ -94,8 +94,9 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		h.resumeCh <- delivery
 		return &promptresult.Result{}, nil
 	}
-	deps.OnRecoveredWaitFailure = func(_ context.Context, failure RecoveredWaitFailure) {
+	deps.OnRecoveredWaitFailure = func(_ context.Context, failure RecoveredWaitFailure) error {
 		h.failureCh <- failure
+		return nil
 	}
 	deps.RunPrompt = func(_ context.Context, _ HostWakeActionableInput) (*promptresult.Result, error) {
 		h.promptCount.Add(1)
@@ -658,6 +659,9 @@ func TestRecoverWaitLeasesWholeSetBoundedRecheck(t *testing.T) {
 		case failure := <-h.failureCh:
 			if failure.LeaseID != lease.ID {
 				t.Fatalf("leaseID = %q, want %q", failure.LeaseID, lease.ID)
+			}
+			if failure.ProjectID != h.projectID {
+				t.Fatalf("projectID = %q, want %q", failure.ProjectID, h.projectID)
 			}
 			if failure.Condition.Outcome == "satisfied" {
 				t.Fatalf("persistent unknown must NEVER report satisfied: %+v", failure.Condition)
