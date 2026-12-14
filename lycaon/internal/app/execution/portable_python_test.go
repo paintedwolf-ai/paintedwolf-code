@@ -81,7 +81,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 
 	// 1. Basic print(1) through the normal registered session tool.
 	tc := workspaceTC("sess-installed-1", "implement", "", t.TempDir())
-	resp := runInstalledPython(t, t.Context(), rt, pythonInput("print(1)"), tc)
+	session := bindInstalledSession(t, rt, tc.Identity.SessionID)
+	resp := session.run(t, t.Context(), pythonInput("print(1)"), tc)
 	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 || strings.TrimSpace(resp.Stdout) != "1" {
 		t.Fatalf("unexpected bundled stage: %+v", resp)
 	}
@@ -91,7 +92,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatal("missing visible Python evidence")
 	}
 
-	checkInstalledRetainedStdout(t, rt, svc)
+	checkInstalledRetainedStdout(t, session, svc, tc)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through the native HTTP authority.
@@ -138,8 +139,8 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	// 3a. Permitted outbound POST succeeds and delivers JSON body.
 	tc = workspaceTC("sess-installed-http", "implement", "", t.TempDir())
 	tc.Local = fixture.Tool.Local
-	tc.Identity.ToolCallID = "call-installed-post"
-	postResp := runInstalledPython(t, t.Context(), rt, pythonInput(`import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`, allowedSrv.URL+"/submit"), tc)
+	httpSession := bindInstalledSession(t, rt, tc.Identity.SessionID)
+	postResp := httpSession.run(t, t.Context(), pythonInput(`import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`, allowedSrv.URL+"/submit"), tc)
 	if !postResp.PythonRuntimes[0].CleanCompletion || postResp.Status != 0 {
 		t.Fatalf("permitted outbound POST failed: %+v", postResp)
 	}
@@ -151,10 +152,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 
 	// 3b. Refused outbound POST stops with HTTP_REQUEST_HOST_DENIED and 0 hits.
-	tc = workspaceTC("sess-installed-http", "implement", "", t.TempDir())
-	tc.Local = fixture.Tool.Local
-	tc.Identity.ToolCallID = "call-installed-deny"
-	denyResp := runInstalledPython(t, t.Context(), rt, pythonInput(`import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`, deniedSrv.URL+"/blocked"), tc)
+	denyResp := httpSession.run(t, t.Context(), pythonInput(`import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`, deniedSrv.URL+"/blocked"), tc)
 	if denyResp.PythonRuntimes[0].CleanCompletion || denyResp.Refusal == nil || denyResp.StopCode != "HTTP_REQUEST_HOST_DENIED" {
 		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
@@ -163,12 +161,10 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 }
 
-func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service) {
+func checkInstalledRetainedStdout(t *testing.T, session stagedRuntime, svc *portablepython.Service, tc tools.ToolContext) {
 	t.Helper()
 	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
-	tc := workspaceTC("sess-installed-1", "implement", "", t.TempDir())
-	tc.Identity.ToolCallID = "call-installed-big"
-	resp := runInstalledPython(t, t.Context(), rt, pythonInput(`print("B" * 80000)`), tc)
+	resp := session.run(t, t.Context(), pythonInput(`print("B" * 80000)`), tc)
 	scope := installedScope(tc)
 	id := retainedPythonOutput(t, svc, scope, resp.PythonRuntimes[0].ExecutionID)
 	art, err := svc.RetainedStore().Get(t.Context(), scope, id)
