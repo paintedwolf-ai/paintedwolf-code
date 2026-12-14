@@ -3,7 +3,16 @@ package api
 import "testing"
 
 func TestCodeScanStatusPartition(t *testing.T) {
-	for _, status := range AllCodeScanStatuses() {
+	statuses := []CodeScanStatus{
+		CodeScanStatusPending,
+		CodeScanStatusRunning,
+		CodeScanStatusComplete,
+		CodeScanStatusFailed,
+		CodeScanStatusTimedOut,
+		CodeScanStatusCanceled,
+		CodeScanStatusSuperseded,
+	}
+	for _, status := range statuses {
 		active := status.IsActive()
 		terminal := status.IsTerminal()
 		if active == terminal {

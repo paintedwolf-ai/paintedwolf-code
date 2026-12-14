@@ -23,14 +23,22 @@ func CommandSurfaceObservation(
 	if err == nil || !commandsurface.IsCommandSurfaceError(err) {
 		return nil
 	}
-	if !toolcontract.IsClass(toolName, toolcontract.ClassCommandSurface) {
+	contract, ok := toolcontract.Lookup(toolName)
+	if !ok || !toolcontract.IsClass(toolName, toolcontract.ClassCommandSurface) {
+		return nil
+	}
+	// Literal-argv command-surface errors (COMMAND_NOT_ARGV) only arise on
+	// command surfaces that run a single-process terminal (terminal_capture or
+	// held terminal view). Program-only command surfaces such as verify parse
+	// through ParseAdmitted / ProgramSyntaxObservation instead.
+	supportsTerminalCapture := contract.Supports(toolcontract.CapabilityTerminalCapture)
+	if !supportsTerminalCapture && !toolcontract.IsClass(toolName, toolcontract.ClassHeldTerminalView) {
 		return nil
 	}
 	rawCommand, _ := args["command"].(string)
 	vars := commandsurface.CommandRejectVars(profileID, displayCommand, rawCommand, err)
 	_, capture := args["terminal_capture"].(map[string]any)
-	contract, _ := toolcontract.Lookup(toolName)
-	hasTerminalCapture := contract.Supports(toolcontract.CapabilityTerminalCapture) && capture
+	hasTerminalCapture := supportsTerminalCapture && capture
 	vars["terminal_capture"] = hasTerminalCapture
 	if hasTerminalCapture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		vars["reason"] = "terminal_capture runs one program; `|`, `&&`, `||`, and `;` run several without terminal_capture"
