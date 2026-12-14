@@ -14,7 +14,7 @@ Planning, implementation, review, and human approval all need the same capabilit
 
 ## Manifest model
 
-A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list.
+A phase answers four questions: what work happens here (agent, tool surface, prompt bindings, optional topology), what proves it is done (`complete_when` and its gates), who may leave (the host automatically, the coordinator through `workflow_advance`, or a revision-bound human action), and where it goes (next phase, loop, named choice, child invocation, or terminal state). Each concern is an explicit key; `phaseYAML` is the complete list. Host behaviour follows these declarations, never a phase's id: an optional `role:` (`draft` or `build`) drives the Blueprint card (`unknown` when omitted), and approval readiness follows `human_approval:`.
 
 A choice prompt may declare `reject_options` among its `options`. Whether an answer declines the phase is decided only by that declaration ([`feedback_options.go`](../lycaon/internal/workflow/definition/feedback_options.go)), never by the answer's words; a declined phase does not advance, and `controls.on_decision_reject` pauses or cancels the run when declared.
 

@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -82,7 +81,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 		return "", mapToolReject(err)
 	}
 	profileID := strings.TrimSpace(tctx.Identity.Agent)
-	isWorker := strings.TrimSpace(tctx.Identity.WorkerJobID) != "" || (profileID != "" && profileID != toolcontract.CoordinatorProfileID)
+	isWorker := strings.TrimSpace(tctx.Identity.WorkerJobID) != "" || workerProfile(profileID)
 	if isWorker && delivery == DeliveryWake {
 		return "", &toolrejection.ToolReject{
 			Code: "WATCH_WAKE_NOT_ALLOWED",
@@ -201,8 +200,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 		if err != nil {
 			return "", mapToolReject(err)
 		}
-		profileID := strings.TrimSpace(tctx.Identity.Agent)
-		isWorker := owner.Kind == OwnerJob || (profileID != "" && profileID != toolcontract.CoordinatorProfileID)
+		isWorker := owner.Kind == OwnerJob || workerProfile(tctx.Identity.Agent)
 		if isWorker && mode == DeliveryWake {
 			return "", &toolrejection.ToolReject{
 				Code: "WATCH_WAKE_NOT_ALLOWED",

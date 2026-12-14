@@ -2,6 +2,9 @@ package toolrejection
 
 import "github.com/lycaon/lycaon/internal/isolation"
 
+// RejectObservationCitationsRequired is the observation token for citation-required rejections.
+const RejectObservationCitationsRequired = "citations_required"
+
 // rejectCodeObservation maps rejection codes to validation tokens.
 var rejectCodeObservation = map[string]string{
 	"POLICY_WRITE_REQUIRES_COMMAND":             "policy_write_requires_command",
@@ -156,7 +159,7 @@ var rejectCodeObservation = map[string]string{
 	"IMAGE_FORMAT_UNSUPPORTED":                  "format_unsupported",
 	"IMAGE_IS_DIRECTORY":                        "is_directory",
 	"IMAGE_NOT_FOUND":                           "not_found",
-	"INVEST_CITATIONS_REQUIRED":                 "citations_required",
+	"INVEST_CITATIONS_REQUIRED":                 RejectObservationCitationsRequired,
 	"JQ_DOCUMENT_DEPTH":                         "document_depth",
 	"JQ_EDIT_EMPTY":                             "edit_empty",
 	"JQ_EDIT_ENCODE":                            "edit_encode",
@@ -310,7 +313,7 @@ var rejectCodeObservation = map[string]string{
 	"PRESENT_MARKDOWN_EMBED":                    "present_markdown_embed",
 	"CITATION_REPAIR_INVALID":                   "citation_repair_invalid",
 	"CITATION_SYNTAX_INVALID":                   "citation_syntax_invalid",
-	"SYNTH_CITATIONS_REQUIRED":                  "citations_required",
+	"SYNTH_CITATIONS_REQUIRED":                  RejectObservationCitationsRequired,
 	"TASK_SCOPE_READ_MUTATION_DENIED":           "policy_denied",
 	"TERMINAL_CAP_REACHED":                      "resource_limit",
 	"TERMINAL_CONTROL_UNKNOWN":                  "unknown_target",

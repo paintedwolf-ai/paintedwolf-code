@@ -34,10 +34,3 @@ func isKnownWorkflowPhase(ctx api.CoordinatorRunContext) bool {
 	}
 	return ctx.WorkflowInvestigateEligible != nil && *ctx.WorkflowInvestigateEligible
 }
-
-func IsCoordinatorSession(sess *api.Session) bool {
-	if sess == nil {
-		return false
-	}
-	return strings.TrimSpace(sess.AgentType) == "coordinator"
-}

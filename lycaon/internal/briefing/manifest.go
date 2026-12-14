@@ -57,6 +57,10 @@ type Item struct {
 type Template struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
+	// AdmitsReasoning marks a template whose question is about intent. Only
+	// such a template may carry a reasoning item; Canonical refuses it
+	// anywhere else.
+	AdmitsReasoning bool `json:"-"`
 }
 
 // Manifest is everything a section result depends on. Its hash is the
@@ -96,7 +100,7 @@ func (m Manifest) Canonical() ([]byte, error) {
 		if strings.TrimSpace(item.Key) == "" || item.Role == "" || item.SourceKind == "" || item.Inclusion == "" {
 			return nil, fmt.Errorf("briefing manifest item %q is incomplete", item.Key)
 		}
-		if item.SourceKind == SourceReasoning && !reasoningQuestions[sealed.Template.ID] {
+		if item.SourceKind == SourceReasoning && !sealed.Template.AdmitsReasoning {
 			return nil, fmt.Errorf("briefing template %q does not admit reasoning", sealed.Template.ID)
 		}
 	}

@@ -133,9 +133,6 @@ type evaluatedChild struct {
 	ownerInvoked bool
 }
 
-// pathCommands run on the frame's own directory state.
-var pathCommands = map[string]bool{"cd": true, "pwd": true, "basename": true, "dirname": true, "realpath": true, "readlink": true, "native_path": true}
-
 // Fork captures this frame's directory for an isolated frame.
 func (d *ProgramDispatcher) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
 	fork := *d
@@ -153,7 +150,7 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	result, err = d.invokeExternal(ctx, request, streams)
 	if err == nil && result.Status == 0 {
@@ -211,30 +208,29 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
-	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && resolved.Name != "external" {
+	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.LaunchesExternalProgram() {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
 			return d.invokeBuiltin(ctx, resolved, commandprogram.HelpDispatcher(resolved), request, streams)
 		}
 	}
 	spec, native := d.run.commands[request.Argv[0].Value]
-	if native && spec.Name != "external" && !prefixCommands[spec.Name] {
+	launches := !native || spec.LaunchesExternalProgram()
+	if !launches && !prefixCommands[spec.Name] {
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
 	switch {
-	case !native || spec.Name == "external":
+	case launches:
 		result, err = d.invokeExternal(ctx, request, streams)
 	case d.natives[spec.Name].Prepare != nil:
 		result, err = d.invokeNative(ctx, spec, d.natives[spec.Name], request, streams)
-	case pathCommands[spec.Name]:
-		if spec.Name == "cd" || spec.Name == "realpath" || spec.Name == "readlink" || spec.Name == "native_path" {
-			result, err = d.invokeNative(ctx, spec, d.pathOperation(spec), request, streams)
-		} else {
-			result, err = d.invokeBuiltin(ctx, spec, d.paths, request, streams)
-		}
+	case spec.PathFrame == toolcontract.PathFrameReviewed:
+		result, err = d.invokeNative(ctx, spec, d.pathOperation(spec), request, streams)
+	case spec.PathFrame == toolcontract.PathFrameDirect:
+		result, err = d.invokeBuiltin(ctx, spec, d.paths, request, streams)
 	case d.builtins[spec.Name] != nil:
 		result, err = d.invokeBuiltin(ctx, spec, d.builtins[spec.Name], request, streams)
 	default:
@@ -294,8 +290,9 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // executor's existing approval, detection-pack and policy evaluation, over
 // the literal argv and directory it will run with, then launches it once.
 func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	external := toolcontract.ExternalLaunchForm()
 	if d.run.tc.Source.AskMode {
-		command := "external"
+		command := external
 		if len(request.Argv) > 0 && request.Argv[0].Value != "" {
 			command = request.Argv[0].Value
 		}
@@ -317,10 +314,10 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		d.writeStatementRefusal(streams, command, reject)
 		return refusedResult(reject.Code), reject
 	}
-	spec := d.run.commands["external"]
+	spec := d.run.commands[external]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
-		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "external", "reason": "requires a program"})
+		return refusedResult("COMMAND_OPERAND_INVALID"), toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": external, "reason": "requires a program"})
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
@@ -338,12 +335,12 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	child, err := d.prepareDefinition(ctx, definition, request, arguments)
 	if err != nil {
-		return d.prepareChildFailure(streams, "external", request, err)
+		return d.prepareChildFailure(streams, external, request, err)
 	}
 	defer child.release()
-	if d.run.externalHidden && request.Argv[0].Value == "external" {
-		writeHostRefusal(streams, "external", "", "COMMAND_EXTERNAL_HIDDEN")
-		reject := toolrejection.RejectInvalidArguments("COMMAND_EXTERNAL_HIDDEN", map[string]any{"command": "external", "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
+	if d.run.externalHidden && request.Argv[0].Value == external {
+		writeHostRefusal(streams, external, "", "COMMAND_EXTERNAL_HIDDEN")
+		reject := toolrejection.RejectInvalidArguments("COMMAND_EXTERNAL_HIDDEN", map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
 		d.shared.mu.Lock()
 		if d.shared.rejected == nil {
 			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
@@ -421,7 +418,7 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 //nolint:funlen // Linear native operation preparation, review handoff, and execution dispatch.
 func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.CommandSpecification, operation NativeOperation, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	prepareReq := request
-	if (spec.Name == "git" || spec.Owner == "git") && len(d.run.baseEnv) > 0 && len(request.Environment) > 0 {
+	if spec.ExplicitEnvironment && len(d.run.baseEnv) > 0 && len(request.Environment) > 0 {
 		var explicit []string
 		for _, entry := range request.Environment {
 			if !slices.Contains(d.run.baseEnv, entry) {
@@ -660,14 +657,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 	if reject == nil {
 		var limit *toolcontract.ProgramMemoryLimitError
 		if errors.As(cause, &limit) {
-			limitID := "program_state_bytes"
-			switch limit.Account {
-			case "working":
-				limitID = "evaluation_memory_bytes"
-			case "session_output_state":
-				limitID = "session_output_state_bytes"
-			}
-			cause = toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"command": command, "limit_id": limitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed, "held_bytes": limit.Held, "requested_bytes": limit.Requested, "resource_phase": string(limit.Phase)})
+			cause = toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"command": command, "limit_id": limit.LimitID, "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed, "held_bytes": limit.Held, "requested_bytes": limit.Requested, "resource_phase": string(limit.Phase)})
 			reject = toolrejection.AsToolReject(cause)
 		}
 	}
@@ -771,7 +761,7 @@ func ownerFailure(err error) toolcontract.ProducerResult {
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
-		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.NoEffect
+		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.EffectNone
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		result.Terminal = toolcontract.ProducerInterrupted

@@ -2,6 +2,7 @@ import { createEffect, createSignal, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceReaderEndpoint } from "../../api/types.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import { isSourceContentAvailabilityReadable } from "../../api/vocab-groups.generated.ts";
 import { loadSourceComparison } from "../source/source-comparison-cache.ts";
 import { comparisonEndpoints } from "../source/source-comparison.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -32,7 +33,7 @@ export type LastDeletion =
 
 /** The removed side restores only when its bytes were kept. */
 function restorableRemovedSide(availability: SourceReaderEndpoint["availability"]): boolean {
-  return availability === "available" || availability === "binary";
+  return isSourceContentAvailabilityReadable(availability);
 }
 
 /** The ledger's retained deletion at this path, from the buffer's own read. */

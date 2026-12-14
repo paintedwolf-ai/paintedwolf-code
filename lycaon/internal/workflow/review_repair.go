@@ -101,13 +101,13 @@ func (m *ReviewRepairs) RecordReviewToolResult(ctx context.Context, sessionID st
 		return fmt.Errorf("review repair requires durable result and response identities")
 	}
 	for _, prior := range rows {
-		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != "repairing") {
+		if slices.ContainsFunc(prior.Responses, func(r runstate.ReviewRepairResponse) bool { return r.ID == response }) && (prior.Phase != run.CurrentPhase || prior.State != runstate.ReviewRepairRepairing) {
 			return nil
 		}
 	}
 	now := time.Now().UTC()
-	if len(rows) == 0 || rows[len(rows)-1].Phase != run.CurrentPhase || rows[len(rows)-1].State != "repairing" {
-		rows = append(rows, runstate.ReviewRepair{ID: uuid.NewString(), Phase: run.CurrentPhase, State: "repairing", CreatedAt: now})
+	if len(rows) == 0 || rows[len(rows)-1].Phase != run.CurrentPhase || rows[len(rows)-1].State != runstate.ReviewRepairRepairing {
+		rows = append(rows, runstate.ReviewRepair{ID: uuid.NewString(), Phase: run.CurrentPhase, State: runstate.ReviewRepairRepairing, CreatedAt: now})
 	}
 	episode := &rows[len(rows)-1]
 	if !episode.ObserveResponse(response, msg.ID, runstate.ReviewIssueFingerprint(result.Feedback)) {
@@ -280,7 +280,7 @@ func (m *ReviewRepairs) BlockContract(ctx context.Context, runID string, cause e
 	}
 	snapshot := m.CaptureSnapshot(ctx, run, manifest, vars, nil)
 	now := time.Now().UTC()
-	repair := runstate.ReviewRepair{Snapshot: &snapshot, ID: uuid.NewString(), Phase: run.CurrentPhase, State: "blocked", CreatedAt: now, UpdatedAt: now, Diagnostics: []api.ToolFeedback{{Code: reviewContractInvalidCode, Details: map[string]any{"reason": cause.Error()}}}}
+	repair := runstate.ReviewRepair{Snapshot: &snapshot, ID: uuid.NewString(), Phase: run.CurrentPhase, State: runstate.ReviewRepairBlocked, CreatedAt: now, UpdatedAt: now, Diagnostics: []api.ToolFeedback{{Code: reviewContractInvalidCode, Details: map[string]any{"reason": cause.Error()}}}}
 	if len(snapshot.Unavailable) == 0 {
 		facts := workflowreview.BuildCoverageFacts(manifest, vars, snapshot.Workers, snapshot.Scans)
 		repair.CoverageFacts = &facts

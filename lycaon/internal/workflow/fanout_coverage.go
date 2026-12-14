@@ -1,6 +1,8 @@
 package workflow
 
 import (
+	"slices"
+
 	"context"
 	"fmt"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -166,8 +168,7 @@ func (m *Fanout) AssertWorkerTask(ctx context.Context, task *api.WorkerTask) err
 			return toolguard.RejectFanoutTask("planned_agent_mismatch", task)
 		}
 		if len(leg.Attempts) > 0 {
-			switch leg.Status {
-			case "pending", "running", "waiting", "held":
+			if status := api.WorkerStatus(leg.Status); slices.Contains(api.AllWorkerStatusValues(), status) && !status.IsTerminal() {
 				return toolguard.RejectFanoutTask("planned_leg_already_active", task)
 			}
 		}

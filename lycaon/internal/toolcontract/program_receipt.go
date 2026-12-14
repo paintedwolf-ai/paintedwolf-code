@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProgramVersion identifies one submitted program without retaining an
@@ -164,16 +166,14 @@ func (c ProgramChildSettlement) Validate() error {
 // ProgramSettlement is the process owner's aggregate statement. Child evidence
 // remains independently queryable and is never rewritten by this transition.
 type ProgramSettlement struct {
-	State           string
+	State           api.CommandProgramState
 	Status          *int
 	StopCode        string
 	DetailReference string
 }
 
 func (s ProgramSettlement) Validate() error {
-	switch s.State {
-	case "completed", "rejected", "failed", "interrupted":
-	default:
+	if !s.State.IsTerminal() {
 		return fmt.Errorf("terminal program state required")
 	}
 	if s.Status != nil && (*s.Status < 0 || *s.Status > 255) {

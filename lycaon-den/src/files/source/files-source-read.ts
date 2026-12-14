@@ -6,6 +6,7 @@ import { documentResidency, documentResourceKey, documentOpeningReservation, doc
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { isApiErrorCodeSourceOnlyDocument } from "../../api/vocab-groups.generated.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
@@ -113,8 +114,7 @@ function holdsDraft(document: EditorDocument): boolean {
  * A deleted path without a draft has no document, and its source read carries the retained deletion.
  */
 function isSourceOnly(error: unknown): boolean {
-  return error instanceof LycaonApiError && (error.code === "source_binary" || error.code === "source_content_too_large" ||
-    error.code === "source_read_only" || error.code === "editor_document_not_found");
+  return error instanceof LycaonApiError && isApiErrorCodeSourceOnlyDocument(error.code);
 }
 
 /** One round trip opens an editable file's host document, requesting only missing state. */

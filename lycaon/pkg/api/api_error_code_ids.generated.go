@@ -1424,6 +1424,316 @@ func AllApiErrorCodeValues() []ApiErrorCode {
 	return append([]ApiErrorCode(nil), allApiErrorCodeValues...)
 }
 
+// IsAttachmentRefusal reports whether the value is in the attachment_refusal
+// group: The host refused a composer attachment before submission.
+func (v ApiErrorCode) IsAttachmentRefusal() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeAttachmentRefusalValues returns the attachment_refusal group in vocab order.
+func ApiErrorCodeAttachmentRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedAttachment, ApiErrorCodeAttachmentTooLarge, ApiErrorCodeAttachmentUndecodable, ApiErrorCodeAttachmentNotFound, ApiErrorCodeAttachmentUnavailable}
+}
+
+// IsDocumentTooLarge reports whether the value is in the document_too_large
+// group: The document or request payload exceeded the editor size limit.
+func (v ApiErrorCode) IsDocumentTooLarge() bool {
+	switch v {
+	case ApiErrorCodeBodyTooLarge, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDocumentTooLargeValues returns the document_too_large group in vocab order.
+func ApiErrorCodeDocumentTooLargeValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeBodyTooLarge, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge}
+}
+
+// IsDocumentUpdateRefusal reports whether the value is in the
+// document_update_refusal group: A document update refusal that no retry of
+// the same update can overcome.
+func (v ApiErrorCode) IsDocumentUpdateRefusal() bool {
+	switch v {
+	case ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeDocumentUpdateRefusalValues returns the document_update_refusal group in vocab order.
+func ApiErrorCodeDocumentUpdateRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeSourceTextTooLarge, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound}
+}
+
+// IsFileChanged reports whether the value is in the file_changed group: The
+// file changed or disappeared since the caller read it.
+func (v ApiErrorCode) IsFileChanged() bool {
+	switch v {
+	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeFileChangedValues returns the file_changed group in vocab order.
+func ApiErrorCodeFileChangedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged, ApiErrorCodePathNotFound, ApiErrorCodeSourcePathBusy, ApiErrorCodeSourceNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict, ApiErrorCodeSourceAlreadyExists, ApiErrorCodeSourceNotEmpty, ApiErrorCodeSourceVersionChanged, ApiErrorCodeSourceHistoryNotFound, ApiErrorCodeSourceVersionNotFound, ApiErrorCodeSourceFileNotFound}
+}
+
+// IsModeUpgradeRefusal reports whether the value is in the
+// mode_upgrade_refusal group: The host refused a session mode upgrade
+// definitively.
+func (v ApiErrorCode) IsModeUpgradeRefusal() bool {
+	switch v {
+	case ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeModeUpgradeRefusalValues returns the mode_upgrade_refusal group in vocab order.
+func ApiErrorCodeModeUpgradeRefusalValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeUnsupportedMediaType, ApiErrorCodeBodyTooLarge, ApiErrorCodeInvalidJson, ApiErrorCodeInvalidRequest, ApiErrorCodeRateLimited, ApiErrorCodeSessionModeLocked, ApiErrorCodeSessionNotFound, ApiErrorCodeUnauthorized, ApiErrorCodeForbidden}
+}
+
+// IsNoticeRailSuppressed reports whether the value is in the
+// notice_rail_suppressed group: API error codes handled inline rather than
+// published to the notice rail.
+func (v ApiErrorCode) IsNoticeRailSuppressed() bool {
+	switch v {
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeNoticeRailSuppressedValues returns the notice_rail_suppressed group in vocab order.
+func ApiErrorCodeNoticeRailSuppressedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited}
+}
+
+// IsSearchQueryLint reports whether the value is in the search_query_lint
+// group: The search query or pattern syntax was rejected by the host.
+func (v ApiErrorCode) IsSearchQueryLint() bool {
+	switch v {
+	case ApiErrorCodeSearchQueryInvalid, ApiErrorCodeSearchPatternInvalid:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSearchQueryLintValues returns the search_query_lint group in vocab order.
+func ApiErrorCodeSearchQueryLintValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSearchQueryInvalid, ApiErrorCodeSearchPatternInvalid}
+}
+
+// IsSourceAnalysisDegraded reports whether the value is in the
+// source_analysis_degraded group: Source symbol analysis is incomplete or
+// unavailable.
+func (v ApiErrorCode) IsSourceAnalysisDegraded() bool {
+	switch v {
+	case ApiErrorCodeSourceAnalysisIncomplete, ApiErrorCodeSourceAnalysisUnavailable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceAnalysisDegradedValues returns the source_analysis_degraded group in vocab order.
+func ApiErrorCodeSourceAnalysisDegradedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceAnalysisIncomplete, ApiErrorCodeSourceAnalysisUnavailable}
+}
+
+// IsSourceHistoryConflict reports whether the value is in the
+// source_history_conflict group: The source history or mutation diverged under
+// the caller.
+func (v ApiErrorCode) IsSourceHistoryConflict() bool {
+	switch v {
+	case ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceHistoryConflictValues returns the source_history_conflict group in vocab order.
+func ApiErrorCodeSourceHistoryConflictValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceMutationDiverged, ApiErrorCodeSourceHistoryChanged}
+}
+
+// IsSourceOnlyDocument reports whether the value is in the
+// source_only_document group: The file is readable as source but cannot be
+// opened as an editable document.
+func (v ApiErrorCode) IsSourceOnlyDocument() bool {
+	switch v {
+	case ApiErrorCodeSourceReadOnly, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceOnlyDocumentValues returns the source_only_document group in vocab order.
+func ApiErrorCodeSourceOnlyDocumentValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceReadOnly, ApiErrorCodeSourceBinary, ApiErrorCodeSourceContentTooLarge, ApiErrorCodeEditorDocumentNotFound}
+}
+
+// IsSourcePresentationHistoryStale reports whether the value is in the
+// source_presentation_history_stale group: The source presentation effect
+// changed or its history was not found.
+func (v ApiErrorCode) IsSourcePresentationHistoryStale() bool {
+	switch v {
+	case ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourceHistoryNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourcePresentationHistoryStaleValues returns the source_presentation_history_stale group in vocab order.
+func ApiErrorCodeSourcePresentationHistoryStaleValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourceHistoryNotFound}
+}
+
+// IsSourcePresentationStale reports whether the value is in the
+// source_presentation_stale group: The source presentation effect changed or
+// is no longer found.
+func (v ApiErrorCode) IsSourcePresentationStale() bool {
+	switch v {
+	case ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourcePresentationNotFound:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourcePresentationStaleValues returns the source_presentation_stale group in vocab order.
+func ApiErrorCodeSourcePresentationStaleValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourcePresentationEffectChanged, ApiErrorCodeSourcePresentationNotFound}
+}
+
+// IsSourceViewMoved reports whether the value is in the source_view_moved
+// group: The paged source view moved, is preparing, or was evicted.
+func (v ApiErrorCode) IsSourceViewMoved() bool {
+	switch v {
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceViewMovedValues returns the source_view_moved group in vocab order.
+func ApiErrorCodeSourceViewMovedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing}
+}
+
+// IsSourceViewReopen reports whether the value is in the source_view_reopen
+// group: The paged source view handle is no longer valid and must be reopened.
+func (v ApiErrorCode) IsSourceViewReopen() bool {
+	switch v {
+	case ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceViewReopenValues returns the source_view_reopen group in vocab order.
+func ApiErrorCodeSourceViewReopenValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch}
+}
+
+// IsSourceViewRetryable reports whether the value is in the
+// source_view_retryable group: The paged source view is preparing or its
+// revision advanced; retry reading.
+func (v ApiErrorCode) IsSourceViewRetryable() bool {
+	switch v {
+	case ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceViewRetryableValues returns the source_view_retryable group in vocab order.
+func ApiErrorCodeSourceViewRetryableValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceViewRevisionChanged, ApiErrorCodeSourceViewPreparing}
+}
+
+// IsSourceWriteConflict reports whether the value is in the
+// source_write_conflict group: The source file or editor revision moved before
+// a write completed.
+func (v ApiErrorCode) IsSourceWriteConflict() bool {
+	switch v {
+	case ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeSourceWriteConflictValues returns the source_write_conflict group in vocab order.
+func ApiErrorCodeSourceWriteConflictValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeSourceWriteConflict, ApiErrorCodeEditorRevisionConflict}
+}
+
+// IsStaleReview reports whether the value is in the stale_review group: The
+// reviewed workflow run, blueprint, or choice moved under the reviewer.
+func (v ApiErrorCode) IsStaleReview() bool {
+	switch v {
+	case ApiErrorCodeChoiceTransitionNotArmed, ApiErrorCodeChoiceTransitionPendingInput, ApiErrorCodeBlueprintContentConflict, ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeInvalidWorkflowTransition, ApiErrorCodeHumanApprovalNotReady, ApiErrorCodeWorkflowRevisionConflict:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeStaleReviewValues returns the stale_review group in vocab order.
+func ApiErrorCodeStaleReviewValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeChoiceTransitionNotArmed, ApiErrorCodeChoiceTransitionPendingInput, ApiErrorCodeBlueprintContentConflict, ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeInvalidWorkflowTransition, ApiErrorCodeHumanApprovalNotReady, ApiErrorCodeWorkflowRevisionConflict}
+}
+
+// IsWorkflowChanged reports whether the value is in the workflow_changed
+// group: The workflow run moved under the caller's view of it.
+func (v ApiErrorCode) IsWorkflowChanged() bool {
+	switch v {
+	case ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowActive, ApiErrorCodeWorkflowRevisionConflict, ApiErrorCodeWorkflowReplacementTargetRequired:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWorkflowChangedValues returns the workflow_changed group in vocab order.
+func ApiErrorCodeWorkflowChangedValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowActive, ApiErrorCodeWorkflowRevisionConflict, ApiErrorCodeWorkflowReplacementTargetRequired}
+}
+
+// IsWorkflowExitStale reports whether the value is in the workflow_exit_stale
+// group: The workflow run already settled or moved before an exit request.
+func (v ApiErrorCode) IsWorkflowExitStale() bool {
+	switch v {
+	case ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowRevisionConflict:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWorkflowExitStaleValues returns the workflow_exit_stale group in vocab order.
+func ApiErrorCodeWorkflowExitStaleValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeWorkflowRunNotActive, ApiErrorCodeWorkflowRevisionConflict}
+}
+
+// IsWorktreeMissing reports whether the value is in the worktree_missing
+// group: The target worktree is unavailable or no longer exists.
+func (v ApiErrorCode) IsWorktreeMissing() bool {
+	switch v {
+	case ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeWorktreeMissingValues returns the worktree_missing group in vocab order.
+func ApiErrorCodeWorktreeMissingValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeWorktreeNotFound, ApiErrorCodeWorktreeUnavailable}
+}
+
 // HTTPStatus returns the HTTP status declared for c. A value outside the
 // vocabulary answers 500: no handler may invent a code.
 func (c ApiErrorCode) HTTPStatus() int {

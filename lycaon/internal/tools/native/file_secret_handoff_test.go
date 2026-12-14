@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestFileSecretHandoffFollowsSave(t *testing.T) {
@@ -41,7 +42,7 @@ func TestFileSecretHandoffFollowsSave(t *testing.T) {
 			now := opened
 			unlocks.SetClock(func() time.Time { return now })
 			const unlockID = "11111111-1111-4111-8111-111111111111"
-			unlocks.Open(presence.NewUnlock("root-1", presence.Verified{ChallengeID: unlockID, PersonID: owner, Authenticator: presence.AuthenticatorMacOS, VerifiedAt: opened}))
+			unlocks.Open(presence.NewUnlock("root-1", presence.Verified{ChallengeID: unlockID, PersonID: owner, Authenticator: string(api.PresenceAuthenticatorMacOS), VerifiedAt: opened}))
 			resolution, err := service.Resolve(t.Context(), map[string]any{"content": secret.Reference}, secretcap.ResolveContext{ProjectID: testdbseed.DefaultProjectID, ChatSessionID: "root-1", SessionID: "root-1", ToolName: "write", ToolCallID: "save"})
 			testutil.FailErr(t, "resolve file secret", err)
 			resolution.ApproveRelease(secretcap.Release{Fingerprints: []secretmatch.SecretFingerprint{fp.Fingerprint("person-held-file-value")}, Recipients: []secretmatch.Recipient{{ID: "file:.env", Label: "Local file: .env", Surface: secretmatch.SurfaceFile, Kind: secretmatch.DestinationFile}}})

@@ -48,7 +48,7 @@ func (d *bb04FSDispatch) InvokeEvaluator(ctx context.Context, request OperationR
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	return body(ctx, streams)
@@ -58,7 +58,7 @@ func (d *bb04FSDispatch) Launch(ctx context.Context, request OperationRequest, _
 	if request.StreamPreparation != nil {
 		_, err := request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	argv := request.Argv.Values()
@@ -70,7 +70,7 @@ func (d *bb04FSDispatch) Launch(ctx context.Context, request OperationRequest, _
 		code, _ := strconv.Atoi(program[1])
 		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: code == 0, EffectCertainty: toolcontract.EffectCompleted}, nil
 	}
-	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("unsupported external %v", program)
+	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("unsupported external %v", program)
 }
 
 func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
@@ -82,7 +82,7 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 			if errors.As(err, &failure) {
 				return failure.ProducerResult(), err
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 	}
 	if err := request.Validate(); err != nil {
@@ -91,7 +91,7 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 	argv := request.Argv.Values()
 	writeOut := func(s string) (toolcontract.ProducerResult, error) {
 		if _, err := io.WriteString(streams.Output, s); err != nil {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 		}
 		return completed(0), nil
 	}
@@ -124,14 +124,14 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 			raw, err := os.ReadFile(d.resolve(f))
 			if err != nil {
 				_, _ = fmt.Fprintf(streams.Error, "cat: %s: No such file or directory\n", f)
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: false, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: false, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			buf.Write(raw)
 		}
 		return writeOut(buf.String())
 	case "grep":
 		if len(argv) < 2 {
-			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerCompleted, Complete: false, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerCompleted, Complete: false, EffectCertainty: toolcontract.EffectNone}, nil
 		}
 		pattern := argv[1]
 		var data []byte
@@ -139,7 +139,7 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 		if len(argv) >= 3 {
 			data, err = os.ReadFile(d.resolve(argv[2]))
 			if err != nil {
-				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerCompleted, Complete: false, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerCompleted, Complete: false, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 		} else {
 			data, err = io.ReadAll(streams.Input)
@@ -159,12 +159,12 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 			Complete:            true,
 			PublicationEligible: true,
 			PublicationBasis:    toolcontract.NativeComparisonPublication,
-			EffectCertainty:     toolcontract.NoEffect,
+			EffectCertainty:     toolcontract.EffectNone,
 		}
 		if matched.Len() > 0 {
 			res.Status = 0
 			if _, err := io.WriteString(streams.Output, matched.String()); err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, err
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
 			}
 		}
 		return res, nil
@@ -182,7 +182,7 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 		if len(args) >= 1 {
 			f, err := os.Open(d.resolve(args[0]))
 			if err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			r = f
 			closeAfter = true

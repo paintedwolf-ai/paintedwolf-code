@@ -49,11 +49,9 @@ type ScalibrScanner struct {
 	advisories string
 }
 
-// NewScalibrScanner returns a dependency scanner with driver id id.
+// NewScalibrScanner returns a dependency scanner with driver id id, the
+// catalog entry's id.
 func NewScalibrScanner(id string) *ScalibrScanner {
-	if id == "" {
-		id = "lycaon-sca"
-	}
 	return &ScalibrScanner{id: id}
 }
 
@@ -239,9 +237,6 @@ func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
 		return nil, fmt.Errorf("gitleaks allowlist: %w", err)
 	}
 	id := opts.ID
-	if id == "" {
-		id = "lycaon-secrets"
-	}
 	jobs := opts.Jobs
 	if jobs <= 0 {
 		jobs = 2

@@ -376,7 +376,7 @@ func TestBB04M11LimitsCleanupAndHistoricalLeads(t *testing.T) {
 
 		_, overErr := mem.ReserveProgramState(t.Context(), 1)
 		var memLimit *toolcontract.ProgramMemoryLimitError
-		if overErr == nil || !errors.As(overErr, &memLimit) || memLimit.Account != "state" || memLimit.Maximum != 64<<20 || memLimit.Observed != (64<<20)+1 {
+		if overErr == nil || !errors.As(overErr, &memLimit) || memLimit.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountState) || memLimit.Maximum != 64<<20 || memLimit.Observed != (64<<20)+1 {
 			t.Fatalf("L05 state cap over-reservation: err=%v limit=%+v", overErr, memLimit)
 		}
 		release()

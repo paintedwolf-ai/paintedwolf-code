@@ -2,6 +2,7 @@
 
 import { readClipboardImage } from "../../utils/clipboard.ts";
 import type { AttachmentCapabilities, AttachmentUploadResponse, AttachmentVideoFacts, ManagedSecret } from "../../api/types.ts";
+import { isApiErrorCodeAttachmentRefusal } from "../../api/vocab-groups.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
 import {
@@ -237,9 +238,29 @@ export function rejectMessageForCode(code: AttachmentRejectCode): string {
   return REJECT_MESSAGES[code];
 }
 
+const COMPOSER_PENDING_KIND_META = {
+  image: { category: "payload", projected: false },
+  text: { category: "payload", projected: false },
+  document: { category: "payload", projected: true },
+  video: { category: "payload", projected: true },
+  reject: { category: "reject", projected: false },
+  "path-file": { category: "reference", projected: false },
+  "path-folder": { category: "reference", projected: false },
+  "external-file": { category: "reference", projected: false },
+  "external-folder": { category: "reference", projected: false },
+  artifact: { category: "reference", projected: false },
+  "search-hit": { category: "reference", projected: false },
+  secret: { category: "reference", projected: false },
+} as const satisfies Record<ComposerPendingKind, { category: "payload" | "reference" | "reject"; projected: boolean }>;
+
+/** True when a host-projected attachment keeps its staged payload beside the reference. */
+export function isProjectedAttachmentKind(kind: ComposerPendingKind): boolean {
+  return COMPOSER_PENDING_KIND_META[kind].projected;
+}
+
 /** True for a host-detected family whose bytes ride the prompt. */
 function isPayloadKind(kind: ComposerPendingKind): kind is PayloadKind {
-  return kind === "image" || kind === "text" || kind === "document" || kind === "video";
+  return COMPOSER_PENDING_KIND_META[kind].category === "payload";
 }
 
 /** True for a staged payload chip, narrowed to its byte-attachment shape. */
@@ -310,15 +331,7 @@ export function countsAsImage(attachment: ComposerPendingKind | ComposerPendingA
 
 /** True when the chip is a coordinates-only reference. */
 export function isReferenceKind(kind: ComposerPendingKind): boolean {
-  return (
-    kind === "path-file" ||
-    kind === "path-folder" ||
-    kind === "external-file" ||
-    kind === "external-folder" ||
-    kind === "artifact" ||
-    kind === "search-hit" ||
-    kind === "secret"
-  );
+  return COMPOSER_PENDING_KIND_META[kind].category === "reference";
 }
 
 /** Decoded-byte sum for sendable payload chips. */
@@ -582,14 +595,8 @@ export async function textToComposerAttachment(
 /** Unrecognized upload failures map to attachment_unavailable. */
 export function attachmentRejectCode(err: unknown): AttachmentRejectCode {
   const code = (err as { code?: string } | undefined)?.code;
-  if (
-    code === "attachment_too_large" ||
-    code === "unsupported_attachment" ||
-    code === "attachment_undecodable" ||
-    code === "attachment_not_found" ||
-    code === "attachment_unavailable"
-  ) {
-    return code;
+  if (code !== undefined && isApiErrorCodeAttachmentRefusal(code) && Object.hasOwn(REJECT_MESSAGES, code)) {
+    return code as AttachmentRejectCode;
   }
   return "attachment_unavailable";
 }
@@ -605,15 +612,7 @@ export function isSendablePendingAttachment(att: ComposerPendingAttachment): boo
   if (isPayloadAttachment(att)) {
     return Boolean(att.blobId);
   }
-  return (
-    att.kind === "path-file" ||
-    att.kind === "path-folder" ||
-    att.kind === "external-file" ||
-    att.kind === "external-folder" ||
-    att.kind === "artifact" ||
-    att.kind === "search-hit" ||
-    att.kind === "secret"
-  );
+  return isReferenceKind(att.kind);
 }
 
 /**

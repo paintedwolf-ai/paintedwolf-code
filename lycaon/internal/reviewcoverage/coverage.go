@@ -126,7 +126,7 @@ func validateQuestionObligations(f Facts, r api.CoverageReview) error {
 		assessments[a.ID] = a
 	}
 	for _, fact := range f.Gaps {
-		if fact.Kind != "review_question" {
+		if !IsQuestion(fact) {
 			continue
 		}
 		a := assessments[fact.ID]

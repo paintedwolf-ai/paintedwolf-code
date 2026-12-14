@@ -1,12 +1,20 @@
-import type { WorkerTask } from "../../api/types.ts";
+import type { ActivityEvent, WorkerTask } from "../../api/types.ts";
+import { isWorkerStatusExecuting } from "../../api/vocab-groups.generated.ts";
 import type { AppStore, LlmTurnActivity, SessionActivity } from "../../store/app-state-model.ts";
 
-const ACTIVE_WORKER_STATUSES = new Set(["pending", "running"]);
+const ACTIVITY_LEASE_IS_LIVE = {
+  preparing_context: true,
+  running_tool: true,
+  starting_workflow: true,
+  awaiting_wake: false,
+  deciding: true,
+  indexing_credentials: true,
+} as const satisfies Record<ActivityEvent["kind"], boolean>;
 
 export function isWorkerTaskActive(
   status: WorkerTask["status"] | undefined,
 ): boolean {
-  return status != null && ACTIVE_WORKER_STATUSES.has(status);
+  return isWorkerStatusExecuting(status);
 }
 
 export function sessionActivityFor(
@@ -62,7 +70,7 @@ export function isAnySessionActivityLive(appStore: AppStore): boolean {
       hasPromptInFlight(activity) ||
       activity.llmTurn?.status === "active" ||
       Object.values(activity.activities ?? {}).some(
-        (lease) => lease.kind !== "awaiting_wake",
+        (lease) => ACTIVITY_LEASE_IS_LIVE[lease.kind],
       ),
   );
 }

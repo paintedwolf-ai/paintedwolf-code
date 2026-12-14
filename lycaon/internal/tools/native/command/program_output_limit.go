@@ -21,10 +21,10 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 	case errors.As(err, &spill):
 		limit.LimitID, limit.Maximum, limit.Observed = "spill_bytes", spill.Maximum, spill.Observed
 	case errors.As(err, &memory):
-		limit.LimitID, limit.Maximum, limit.Observed = memory.Account, memory.Maximum, memory.Observed
+		limit.LimitID, limit.Maximum, limit.Observed = memory.LimitID, memory.Maximum, memory.Observed
 	case screen != nil:
 		limit.LimitID, limit.Maximum, limit.Observed = screen.Resource, screen.Maximum, screen.Observed
-		if screen.Resource == "screen_output_bytes" || screen.Resource == "screen_input_bytes" {
+		if screen.StreamVolume {
 			limit.LimitID = "spill_bytes"
 		}
 	default:
@@ -34,7 +34,7 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 }
 
 func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *int, err error) bool {
-	if out.State != "completed" {
+	if out.State != api.CommandProgramStateCompleted {
 		exit = nil
 	}
 	limit := captureprojection.ScreeningLimit(err)

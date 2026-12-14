@@ -140,10 +140,15 @@ const KIND_RUNNING_VERBS: Partial<
 };
 
 /** Report activity only for workflow states that can be running. */
-const ACTIVE_WORKFLOW_RUN_STATUSES = new Set<WorkflowRun["status"]>([
-  "running",
-  "paused_on_child",
-]);
+const WORKFLOW_RUN_SHOWS_ACTIVITY = {
+  running: true,
+  paused: false,
+  paused_on_child: true,
+  complete: false,
+  failed: false,
+  canceled: false,
+  interrupted: false,
+} as const satisfies Record<WorkflowRun["status"], boolean>;
 
 export type ThinkingActivityInput = {
   sessionId?: string;
@@ -512,7 +517,7 @@ function workflowPhaseCandidate(
   if (!run) return undefined;
   const sid = sessionId?.trim();
   if (sid && run.session_id !== sid) return undefined;
-  if (!ACTIVE_WORKFLOW_RUN_STATUSES.has(run.status)) return undefined;
+  if (!WORKFLOW_RUN_SHOWS_ACTIVITY[run.status]) return undefined;
   // The run rests on its last phase with status still "running".
   if (run.ui?.phase_terminal) return undefined;
   if (run.ui?.human_approval_awaiting) {

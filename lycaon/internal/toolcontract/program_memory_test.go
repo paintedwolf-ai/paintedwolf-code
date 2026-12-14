@@ -23,10 +23,10 @@ func TestProgramMemoryRefusesWithoutWaitingAndReleasesOnce(t *testing.T) {
 		testutil.FailErr(t, "reserve persistent program state", err)
 	}
 	var limit *ProgramMemoryLimitError
-	if _, err := memory.Reserve(t.Context(), 41); !errors.As(err, &limit) || limit.Account != "working" || limit.Maximum != 100 || limit.Observed != 101 || limit.Error() == "" {
+	if _, err := memory.Reserve(t.Context(), 41); !errors.As(err, &limit) || limit.LimitID != "evaluation_memory_bytes" || limit.Maximum != 100 || limit.Observed != 101 || limit.Error() == "" {
 		t.Fatalf("working overflow %v", err)
 	}
-	if _, err := memory.ReserveProgramState(t.Context(), 1); !errors.As(err, &limit) || limit.Account != "state" {
+	if _, err := memory.ReserveProgramState(t.Context(), 1); !errors.As(err, &limit) || limit.LimitID != "program_state_bytes" {
 		t.Fatalf("state overflow %v", err)
 	}
 	if got := memory.InUse(); got != (ProgramMemoryUsage{Working: 60, State: 10}) || memory.AvailableWorking() != 40 {

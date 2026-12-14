@@ -16,6 +16,8 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/watchkind"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type preparedStandingInput struct {
@@ -76,7 +78,7 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		if cErr != nil {
 			return preparedStandingInput{}, cErr
 		}
-		if nc.Kind != "timer" {
+		if !watchkind.Is(nc.Kind, watchkind.IsScheduled) {
 			allTimers = false
 		}
 		normConds[i] = nc
@@ -105,17 +107,17 @@ func normalizeStandingInput(ctx context.Context, e *StandingEngine, in StandingW
 		}
 	}
 
-	target := StandingTarget{Kind: "new_chat"}
-	if in.Target != nil && strings.TrimSpace(in.Target.Kind) != "" {
-		target.Kind = strings.TrimSpace(in.Target.Kind)
+	target := StandingTarget{Kind: api.StandingWatchTargetKindNewChat}
+	if in.Target != nil && strings.TrimSpace(string(in.Target.Kind)) != "" {
+		target.Kind = api.StandingWatchTargetKind(strings.TrimSpace(string(in.Target.Kind)))
 		target.SessionID = strings.TrimSpace(in.Target.SessionID)
 	}
 	switch target.Kind {
-	case "new_chat":
+	case api.StandingWatchTargetKindNewChat:
 		if target.SessionID != "" {
 			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "new_chat target must not set session_id"}
 		}
-	case "existing_chat":
+	case api.StandingWatchTargetKindExistingChat:
 		if target.SessionID == "" {
 			return preparedStandingInput{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "target.session_id", Message: "existing_chat target requires session_id"}
 		}
@@ -233,7 +235,7 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 				return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".root", Message: "unauthorized root label"}
 			}
 		}
-		if !strings.HasPrefix(ref, "refs/") || len(ref) <= len("refs/") || strings.Contains(ref, "..") {
+		if !isValidFullGitRef(ref) {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".ref", Message: "git_ref requires a full ref beginning refs/"}
 		}
 		return awaitstore.Condition{Kind: "git_ref", Root: root, Ref: ref}, nil
@@ -246,7 +248,7 @@ func validateStandingCondition(prefix string, c awaitstore.Condition, auth Autho
 		if root == "" || rel == "" {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".path", Message: "file_change requires root and path"}
 		}
-		if strings.HasPrefix(rel, "/") || rel == ".." || strings.HasPrefix(path.Clean(rel), "../") {
+		if _, err := cleanRelativeWatchPath(prefix+".path", rel, true); err != nil {
 			return awaitstore.Condition{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: prefix + ".path", Message: "file_change path must be root-relative"}
 		}
 		if len(auth.Roots) > 0 {

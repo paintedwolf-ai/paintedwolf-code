@@ -90,11 +90,7 @@ export function ApprovalsPanel(props: Props) {
   const projectOverrideEnabled = (): boolean => {
     const sources = props.settingsStore.state.approvals?.field_sources;
     if (!sources) return false;
-    return (
-      sources.approval_posture === "override" ||
-      sources.ai_rationale_enabled === "override" ||
-      sources.never_ask === "override"
-    );
+    return Object.values(sources).some((source) => source === "override");
   };
 
   const posture = (): ApprovalPosture =>

@@ -1,3 +1,4 @@
+import { isProgressStateTerminal } from "../../api/vocab-groups.generated.ts";
 import type {
   CoordinatorBatchPhase,
   Message,
@@ -205,7 +206,7 @@ export function progressHistoryFromMessages(
 
 /** Terminal rows move from live progress into the transcript. */
 export function isTerminalProgressStep(state: string): boolean {
-  return state === "done" || state === "na";
+  return isProgressStateTerminal(state);
 }
 
 export function liveProgressItems(steps: readonly ProgressStep[]): ProgressStep[] {
