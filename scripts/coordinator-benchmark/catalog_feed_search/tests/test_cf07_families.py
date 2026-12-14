@@ -24,6 +24,7 @@ from catalog_feed_search.families.cf07_g04 import (
     is_async_detached_handle,
     parse_rg_path_lines,
 )
+from catalog_feed_search.driver_adapters import map_agent_tool_result
 from catalog_feed_search.families.cf07_harness import AgentToolSession, CapturedToolCall, parse_captured_tool_call
 from catalog_feed_search.families.cf07_runner import compute_gap_rate, write_sha256sums
 from catalog_feed_search.references import WalkEntry
@@ -252,6 +253,15 @@ class TestCF07HarnessParsing(unittest.TestCase):
                     self.assertIsNone(parsed.stop_code)
                     result = evaluate_g03_refusal(parsed, expected_code=expected, allow_partial_stdout=True)
                     self.assertEqual(result["verdict"], "DEFECT")
+            for key in ("rejection_code", "code", "error_code"):
+                for value in (expected, " " + expected, [expected], {"code": expected}):
+                    with self.subTest(key=key, value=value):
+                        raw = {"outcome": "rejected", key: value, "rejection": {"code": expected}}
+                        parsed = parse_captured_tool_call("command", {}, "c2", raw, quoted)
+                        observed = map_agent_tool_result("command", raw)
+                        wanted = expected if value == expected else None
+                        self.assertEqual(parsed.rejection_code, wanted)
+                        self.assertEqual(observed.rejection_code, wanted)
             for fields in ({"codes": [expected]}, {"rejection": {"code": expected}},
                            {"feedback": [{"code": expected}]}, {"invocation": {"failure": {"code": expected}}},
                            {"command_program": {"stop_code": expected}}):

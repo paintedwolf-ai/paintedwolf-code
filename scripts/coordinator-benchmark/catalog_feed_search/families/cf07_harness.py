@@ -17,6 +17,7 @@ import uuid
 
 from vocab_catalog import require_guidance_codes
 from harness_requests import tool_call
+from ..driver_adapters import explicit_refusal, refusal_code
 from ..driver_http import HTTPTransport
 from ..driver_provenance import RunProvenance, collect_run_provenance
 from ..driver_sidecar import SidecarDriver
@@ -85,31 +86,20 @@ def _extract_json_object(text: str) -> dict[str, object] | None:
 
 def _host_refusal(result: dict[str, object]) -> str | None:
     """Use the persisted host result. Command output and displayed content are untrusted."""
-    def code(value: object) -> str | None:
-        return value if isinstance(value, str) and value and value == value.strip() else None
-
     codes = result.get("codes")
     if isinstance(codes, list) and codes:
-        return code(codes[0])
+        return refusal_code(codes[0])
     feedback = result.get("feedback")
     if isinstance(feedback, list) and feedback and isinstance(feedback[0], dict):
-        return code(feedback[0].get("code"))
+        return refusal_code(feedback[0].get("code"))
     invocation = result.get("invocation")
     failure = invocation.get("failure") if isinstance(invocation, dict) else None
     if isinstance(failure, dict) and failure.get("code"):
-        return code(failure["code"])
+        return refusal_code(failure["code"])
     program = result.get("command_program")
     if isinstance(program, dict) and program.get("stop_code"):
-        return code(program["stop_code"])
-    # The D1 adapter also exposes explicit refusal fields outside the command body.
-    for key in ("rejection_code", "code", "error_code"):
-        if result.get(key):
-            return code(result[key])
-    for key in ("rejection", "error"):
-        record = result.get(key)
-        if isinstance(record, dict) and record.get("code"):
-            return code(record["code"])
-    return None
+        return refusal_code(program["stop_code"])
+    return explicit_refusal(result, include_nested=True)
 
 
 def parse_captured_tool_call(
