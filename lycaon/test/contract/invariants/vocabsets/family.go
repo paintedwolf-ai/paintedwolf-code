@@ -157,8 +157,8 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 			if r.Exempt(key) {
 				continue
 			}
-			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s)",
-				s.File, s.Line, s.Lang, s.Shape, joined, v.Name, v.Source)
+			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
+				s.File, s.Line, s.Lang, s.Shape, joined, v.Name, v.Source, s.Location)
 		}
 	}
 }

@@ -94,7 +94,7 @@ func yamlBinding(node *yaml.Node, key string) string {
 	return strings.TrimSpace(name)
 }
 
-var stepWords = regexp.MustCompile(`^/steps/[0-9]+/(program|probe)$`)
+var stepWords = regexp.MustCompile(`^/steps/[0-9]+(/or/[0-9]+)*/(program|probe)$`)
 
 // NextStep.Program and Probe are rendered word by word and dispatched in
 // order. A key with the same spelling in another schema is not evidence.

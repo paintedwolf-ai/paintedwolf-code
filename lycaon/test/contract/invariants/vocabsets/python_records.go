@@ -1,22 +1,177 @@
 package vocabsets
 
-import "github.com/odvcencio/gotreesitter"
+import (
+	"slices"
+	"strings"
 
-// A direct JSON serialization consumes a concrete value. The shape of a
-// method, route and dictionary alone does not distinguish a request from a
-// route validator. A nested mapping can itself describe a dispatch table.
-func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
+	"github.com/odvcencio/gotreesitter"
+)
+
+type pySource struct {
+	l   *gotreesitter.Language
+	src []byte
+}
+
+func (s pySource) field(n *gotreesitter.Node, key string) *gotreesitter.Node {
+	if n == nil {
+		return nil
+	}
+	return n.ChildByFieldName(key, s.l)
+}
+
+func (s pySource) text(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	return n.Text(s.src)
+}
+
+func (s pySource) kind(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	return n.Type(s.l)
+}
+
+func (s pySource) literal(n *gotreesitter.Node) string {
+	if n == nil {
+		return ""
+	}
+	value, _ := pyStringLiteral(n, s.l, s.src)
+	return value
+}
+
+// dictValue reads a named field, leaving splats and computed keys unresolved.
+func (s pySource) dictValue(n *gotreesitter.Node, name string) *gotreesitter.Node {
+	if s.kind(n) != "dictionary" {
+		return nil
+	}
+	var value *gotreesitter.Node
+	for i := 0; i < n.NamedChildCount(); i++ {
+		pair := n.NamedChild(i)
+		if s.kind(pair) == "comment" {
+			continue
+		}
+		key := s.literal(s.field(pair, "key"))
+		if key == "" {
+			return nil
+		}
+		if key == name {
+			if value != nil {
+				return nil
+			}
+			value = s.field(pair, "value")
+		}
+	}
+	return value
+}
+
+// A request's method and URL alone cannot separate a transport from a
+// validator. Only accept an immediate body at the specific harness endpoint.
+func (s pySource) harnessResponse(n *gotreesitter.Node) bool {
 	args := n.Parent()
-	if args == nil || args.Type(lang) != "argument_list" || args.NamedChildCount() == 0 || args.NamedChild(0).StartByte() != n.StartByte() {
+	if s.kind(args) != "argument_list" || args.NamedChildCount() < 2 || args.NamedChild(1).StartByte() != n.StartByte() || s.literal(args.NamedChild(0)) != "/harness/llm/respond" {
+		return false
+	}
+	switch s.text(s.field(args.Parent(), "function")) {
+	case "app.request", "application.request", "self._transport.request", "self.app.request", "self.request":
+		return s.dictValue(n, "id") != nil && s.dictValue(n, "tool_calls") != nil
+	}
+	return false
+}
+
+// The harness consumes a list of call records. The arguments inside a
+// record are deliberately not covered: they can contain a dispatch table.
+func (s pySource) toolCall(n *gotreesitter.Node) bool {
+	list := n.Parent()
+	if s.kind(list) != "list" && s.kind(list) != "tuple" {
+		return false
+	}
+	for _, name := range []string{"id", "name", "args"} {
+		if s.dictValue(n, name) == nil {
+			return false
+		}
+	}
+	parent := list.Parent()
+	switch s.kind(parent) {
+	case "pair":
+		return s.literal(s.field(parent, "key")) == "tool_calls" && s.harnessResponse(parent.Parent())
+	case "keyword_argument":
+		if s.text(s.field(parent, "name")) != "tool_calls" || s.kind(parent.Parent()) != "argument_list" {
+			return false
+		}
+		switch s.text(s.field(parent.Parent().Parent(), "function")) {
+		case "client.respond", "ctx.client.respond", "self.client.respond", "ScriptedTurn":
+			return true
+		}
+	}
+	return false
+}
+
+// A line-numbered evidence record nested in a verdict carries concrete
+// coordinates. A list of required fields or a dictionary of handlers has
+// neither that nesting nor those scalar values.
+func (s pySource) citedEvidence(n *gotreesitter.Node, keys []string) bool {
+	if !slices.Equal(keys, []string{"handle", "line", "path"}) && !slices.Equal(keys, []string{"excerpt", "handle", "line", "path"}) {
+		return false
+	}
+	list := n.Parent()
+	if s.kind(list) != "list" || s.kind(list.Parent()) != "pair" || s.literal(s.field(list.Parent(), "key")) != "cited_evidence" {
+		return false
+	}
+	verdict := s.dictValue(list.Parent().Parent(), "verdict")
+	if s.literal(s.dictValue(verdict, "verdict")) == "" || s.kind(s.dictValue(n, "line")) != "integer" {
+		return false
+	}
+	for _, key := range keys {
+		if key != "line" && s.literal(s.dictValue(n, key)) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, keys []string) string {
+	s := pySource{lang, src}
+	if slices.Equal(keys, []string{"args", "id", "name"}) && s.toolCall(n) {
+		return "harness response tool call"
+	}
+	if s.citedEvidence(n, keys) {
+		return "line-numbered verdict evidence"
+	}
+	if s.harnessResponse(n) {
+		return "direct harness response"
+	}
+	args := n.Parent()
+	if s.kind(args) != "argument_list" || args.NamedChildCount() == 0 || args.NamedChild(0).StartByte() != n.StartByte() {
 		return ""
 	}
-	call := args.Parent()
-	if call == nil || call.Type(lang) != "call" {
-		return ""
-	}
-	fn := call.ChildByFieldName("function", lang)
-	if fn != nil && (fn.Text(src) == "json.dumps" || fn.Text(src) == "json.dump") {
+	switch s.text(s.field(args.Parent(), "function")) {
+	case "json.dumps", "json.dump":
 		return "serialized record"
 	}
 	return ""
+}
+
+// Record both lexical scope and use, so a set in another branch or a new
+// validator in the same module cannot inherit a record's disposition.
+func pyUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
+	s := pySource{lang, src}
+	parts := []string{s.kind(n)}
+	for p := n.Parent(); p != nil; p = p.Parent() {
+		switch k := s.kind(p); k {
+		case "function_definition", "class_definition", "keyword_argument":
+			parts = append(parts, s.text(s.field(p, "name")))
+		case "call":
+			parts = append(parts, s.text(s.field(p, "function"))+"()")
+		case "assignment":
+			parts = append(parts, "="+s.text(s.field(p, "left")))
+		case "pair":
+			parts = append(parts, s.literal(s.field(p, "key")))
+		case "comparison_operator", "return_statement", "for_statement", "subscript", "list", "tuple", "set", "dictionary":
+			parts = append(parts, k)
+		}
+	}
+	slices.Reverse(parts)
+	return strings.Join(parts, "/")
 }

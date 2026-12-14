@@ -38,23 +38,25 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	case "list", "tuple", "set":
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
-				File:    rel,
-				NonSet:  pyNonSet(node, lang, src),
-				Line:    int(node.StartPoint().Row) + 1,
-				Lang:    "py",
-				Shape:   node.Type(lang),
-				Members: members,
+				File:     rel,
+				Location: pyUse(node, lang, src),
+				NonSet:   pyNonSet(node, lang, src, members),
+				Line:     int(node.StartPoint().Row) + 1,
+				Lang:     "py",
+				Shape:    node.Type(lang),
+				Members:  members,
 			})
 		}
 	case "dictionary":
 		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
-				File:    rel,
-				NonSet:  pyNonSet(node, lang, src),
-				Line:    int(node.StartPoint().Row) + 1,
-				Lang:    "py",
-				Shape:   "dict",
-				Members: members,
+				File:     rel,
+				Location: pyUse(node, lang, src),
+				NonSet:   pyNonSet(node, lang, src, members),
+				Line:     int(node.StartPoint().Row) + 1,
+				Lang:     "py",
+				Shape:    "dict",
+				Members:  members,
 			})
 		}
 	}
@@ -67,9 +69,9 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 // A command's directly supplied argument vector is positional, whereas
 // membership checks on a stored list or tuple remain in the selection.
 // Likewise JSON serialization consumes a record, not a key validator.
-func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) string {
+func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, members []string) string {
 	if node.Type(lang) == "dictionary" {
-		return pyRecordUse(node, lang, src)
+		return pyRecordUse(node, lang, src, members)
 	}
 	parent := node.Parent()
 	if parent == nil || parent.Type(lang) != "argument_list" || parent.NamedChildCount() == 0 || parent.NamedChild(0).StartByte() != node.StartByte() {
