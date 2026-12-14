@@ -33,6 +33,7 @@ type ContextMessageProvenance struct {
 	Execution           *messageview.ContinuationExecution  `json:"recorded_execution,omitempty"`
 	CompletionOpening   string                              `json:"completion_opening,omitempty"`
 	Seq                 int64
+	Kind                api.MessageKind
 	Origin              api.MessageOrigin
 	Authority           api.ContentAuthority
 	TrustTier           api.ContentTrustTier
@@ -79,6 +80,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 		EvidenceHandles: append([]string(nil), m.EvidenceHandles...),
 		ContextMessageProvenance: ContextMessageProvenance{
 			Seq:                   m.Seq,
+			Kind:                  m.Kind,
 			Origin:                m.Origin,
 			Authority:             m.Authority,
 			TrustTier:             m.TrustTier,
@@ -138,6 +140,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		Content:               m.Content,
 		Origin:                m.Origin,
 		Authority:             m.Authority,
+		Kind:                  m.Kind,
 		TrustTier:             m.TrustTier,
 		ContentParts:          append([]api.MessageContentPart(nil), m.ContentParts...),
 		Visibility:            m.Visibility,

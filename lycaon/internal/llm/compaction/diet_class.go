@@ -36,7 +36,7 @@ type ClassifyMessageDietInput struct {
 }
 
 // ClassifyMessageDiet applies diet eligibility then strategy.
-// Hot is the current-turn tool row. Aged tool rows are eligible.
+// Hot covers current-turn tool rows and undecided live host kicks.
 func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 	if in.Index < 0 || in.Index >= len(in.Messages) {
 		return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: evidence.TranscriptDietAgeDefault}
@@ -46,12 +46,48 @@ func ClassifyMessageDiet(in ClassifyMessageDietInput) MessageDietClass {
 		return MessageDietClass{Eligibility: DietEligibilityPinned}
 	}
 	if !in.ForceEligible {
-		lastAssistant := lastAssistantIndex(in.Messages)
-		if api.MessageRole(msg.Role) == api.MessageRoleTool && in.Index > lastAssistant {
+		if api.MessageRole(msg.Role) == api.MessageRoleTool && in.Index > lastAssistantIndex(in.Messages) {
+			return MessageDietClass{Eligibility: DietEligibilityHot, Strategy: evidence.TranscriptDietAgeDefault}
+		}
+		if isLiveHostKick(msg) && in.Index > liveHostKickBoundary(in.Messages) {
 			return MessageDietClass{Eligibility: DietEligibilityHot, Strategy: evidence.TranscriptDietAgeDefault}
 		}
 	}
 	return MessageDietClass{Eligibility: DietEligibilityEligible, Strategy: resolveDietStrategy(msg, in.Binding)}
+}
+
+func isLiveHostKick(msg ContextMessage) bool {
+	if msg.Origin != api.MessageOriginHost {
+		return false
+	}
+	if msg.Kind == api.MessageKindHostKick {
+		return true
+	}
+	for _, part := range msg.ContentParts {
+		if part.Source == api.ContentSourceKickInstruction || part.Source == api.ContentSourceWorkerResultData {
+			return true
+		}
+	}
+	return false
+}
+
+func isRetainedOutsideTail(msg ContextMessage, index, kickBoundary int) bool {
+	return msg.ContextPinned || (isLiveHostKick(msg) && index > kickBoundary)
+}
+
+// liveHostKickBoundary delegates to pkg/api.LastHistoricalKickBoundaryBy so
+// compaction and provider projection share one authoritative boundary.
+func liveHostKickBoundary(messages []ContextMessage) int {
+	return api.LastHistoricalKickBoundaryBy(len(messages), func(i int) api.Message {
+		m := messages[i]
+		return api.Message{
+			Role:                 api.MessageRole(m.Role),
+			Kind:                 m.Kind,
+			Origin:               m.Origin,
+			Visibility:           m.Visibility,
+			CompactionCheckpoint: m.CompactionCheckpoint,
+		}
+	})
 }
 
 func lastAssistantIndex(messages []ContextMessage) int {
