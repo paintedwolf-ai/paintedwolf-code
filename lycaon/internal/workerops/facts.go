@@ -7,6 +7,7 @@ package workerops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -333,7 +334,9 @@ func (r Reader) round(ctx context.Context, w workerrecords.Worker, latest worker
 			out.Held, out.Queued = waiting, !waiting
 		case api.WorkerStatusWaiting:
 			out.Parked = true
+		case api.WorkerStatusRunning, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled:
 		default:
+			return nil, fmt.Errorf("workerops: unknown worker status %q", job.Status)
 		}
 	}
 	if child != "" && r.ApprovalWait != nil {

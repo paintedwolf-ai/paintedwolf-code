@@ -12,6 +12,8 @@ func (s WorkerStatus) IsTerminal() bool {
 	switch s {
 	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
 		return true
+	case WorkerStatusPending, WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld:
+		return false
 	default:
 		return false
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // Direct-IP declaration bounds.
@@ -555,22 +556,21 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	return out, nil
 }
 
+var socketResolveRejectCodes = map[wire.ApiErrorCode]string{
+	confine.SocketResolveInvalid:   isolation.CodeSocketPathInvalid,
+	confine.SocketResolveNotFound:  isolation.CodeSocketPathNotFound,
+	confine.SocketResolveNotSocket: isolation.CodeSocketPathNotSocket,
+	confine.SocketResolveRefused:   isolation.CodeSocketPathRefused,
+	confine.SocketResolveLimit:     isolation.CodeSocketPathLimit,
+	confine.SocketResolveChanged:   isolation.CodeSocketPathChanged,
+}
+
 func SocketResolveReject(err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
 	if errors.As(err, &se) && se != nil {
 		code := isolation.CodeSocketPathRefused
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = isolation.CodeSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = isolation.CodeSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = isolation.CodeSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = isolation.CodeSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = isolation.CodeSocketPathChanged
-		default:
+		if mapped, ok := socketResolveRejectCodes[se.Code]; ok {
+			code = mapped
 		}
 		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 	}
