@@ -603,12 +603,8 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
-			// Ensure the active monitor has registered its 30s timer before advancing fakeClock.
-			wantTimers := 1
-			if tc.name == "foreground_screen_with_basis" {
-				wantTimers = 2
-			}
-			fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, wantTimers)
+			// Initial 30s stall timer is armed synchronously when the active monitor starts.
+			fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
 			if got := coordCount.Load(); got != 0 {
 				t.Fatalf("required child %s dispatched %d writes before release, want 0", tc.name, got)
 			}
