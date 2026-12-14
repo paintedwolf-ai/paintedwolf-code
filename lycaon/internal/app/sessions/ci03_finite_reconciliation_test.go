@@ -488,9 +488,9 @@ func (s *failingFileValueStore) Get(id string) (credentialstore.SecretValue, boo
 	defer s.mu.Unlock()
 	v, ok := s.values[id]
 	if !ok {
-		return credentialstore.SecretValue{}, false
+		return "", false
 	}
-	return credentialstore.NewSecretValue(v), true
+	return credentialstore.SecretValue(v), true
 }
 
 func (s *failingFileValueStore) Set(id, value string) error {
