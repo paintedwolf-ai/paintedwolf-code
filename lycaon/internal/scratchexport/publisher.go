@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/scratch"
 )
 
 // intentState tracks the durable lifecycle of one host-owned publication intent.
@@ -38,9 +39,10 @@ type PublicationIntent struct {
 	InvocationID      string      `json:"invocation_id"`
 	DestRel           string      `json:"dest_rel"`
 	DisplayPath       string      `json:"display_path"`
-	StagedRel         string      `json:"staged_rel"`
-	StagedIdentity    string      `json:"staged_identity,omitempty"`
-	Format            Format      `json:"format"`
+	StagedRel         string                   `json:"staged_rel"`
+	StagedIdentity    string                   `json:"staged_identity,omitempty"`
+	StagedStat        *scratch.StatFingerprint `json:"staged_stat,omitempty"`
+	Format            Format                   `json:"format"`
 	Bytes             int64       `json:"bytes"`
 	SHA256            string      `json:"sha256,omitempty"`
 	Complete          bool        `json:"complete"`
@@ -226,7 +228,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	if err != nil {
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
-	stagedIdentity, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
+	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
 	if err != nil {
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
@@ -239,6 +241,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		DisplayPath:       dest.DisplayPath,
 		StagedRel:         stagedRel,
 		StagedIdentity:    stagedIdentity,
+		StagedStat:        stagedStat,
 		Format:            framed.Format,
 		Bytes:             stagedResult.Bytes,
 		Complete:          framed.Complete,
@@ -253,7 +256,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity)
+		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity, stagedStat)
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 	if err := p.injectFault("after_stage"); err != nil {
@@ -377,7 +380,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 }
 
 func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
-	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity)
+	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity, intent.StagedStat)
 	cleaned := cleanupErr == nil || errors.Is(cleanupErr, fs.ErrNotExist)
 
 	intent.State = intentFailed
@@ -454,21 +457,38 @@ func writeIntent(hostMetaRoot, intentRel string, intent PublicationIntent) error
 	return err
 }
 
-func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64) (string, error) {
+func verifyStagedRegularFile(scratchRoot, stagedRel string, expectedBytes int64) (string, *scratch.StatFingerprint, error) {
 	root, err := fseffect.OpenReadRoot(scratchRoot)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = root.Close() }()
 
 	st, err := root.Stat(stagedRel, false, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !st.Mode.IsRegular() || (st.POSIX && st.Links != 1) || st.Size != expectedBytes {
-		return "", fmt.Errorf("%w: staged file verification failed", ErrProvenanceMismatch)
+		return "", nil, fmt.Errorf("%w: staged file verification failed", ErrProvenanceMismatch)
 	}
-	return fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
+	f, err := root.Open(stagedRel)
+	if err != nil {
+		return "", nil, err
+	}
+	info, statErr := f.Stat()
+	_ = f.Close()
+	if statErr != nil {
+		return "", nil, statErr
+	}
+	id, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
+	if err != nil {
+		return "", nil, err
+	}
+	var fpPtr *scratch.StatFingerprint
+	if fp, ok := scratch.StatFingerprintFromInfo(info); ok {
+		fpPtr = &fp
+	}
+	return id, fpPtr, nil
 }
 
 func verifyPublishedRegularFile(scratchRoot, destRel string, expectedBytes int64, expectedIdentity, expectedSHA string) (FileVersion, error) {
@@ -552,21 +572,32 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 }
 
 // removeStagedFile deletes ONLY the exact validated private staging path whose
-// entry identity matches expectedIdentity. It refuses empty identities so an
-// unrelated replacement can never be deleted.
-func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string) error {
+// entry identity and stat fingerprint match the recorded staged file. It refuses
+// empty identities or changed metadata (including recycled-inode substitutions)
+// so an unrelated replacement can never be deleted.
+func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string, expectedStat *scratch.StatFingerprint) error {
 	if expectedIdentity == "" {
 		return fmt.Errorf("%w: missing staged entry identity", ErrProvenanceMismatch)
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{
 		Location: fseffect.Location{Root: scratchRoot, Rel: filepath.FromSlash(stagedRel)},
-		BeforeCommit: func(_ fseffect.Target) error {
+		BeforeCommit: func(target fseffect.Target) error {
 			actual, err := fspath.EntryIdentity(filepath.Join(scratchRoot, filepath.FromSlash(stagedRel)))
 			if err != nil {
 				return err
 			}
 			if !fspath.SameEntryAcrossRestart(expectedIdentity, actual) {
 				return ErrProvenanceMismatch
+			}
+			info, err := target.Lstat()
+			if err != nil || !info.Mode().IsRegular() {
+				return ErrProvenanceMismatch
+			}
+			if expectedStat != nil {
+				liveFP, ok := scratch.StatFingerprintFromInfo(info)
+				if !ok || liveFP != *expectedStat {
+					return ErrProvenanceMismatch
+				}
 			}
 			return nil
 		},

@@ -337,7 +337,7 @@ func (p *Publisher) cleanupGuardedTemp(scratchRoot string, intent PublicationInt
 		}
 		return false, ErrProvenanceMismatch
 	}
-	err = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity)
+	err = removeStagedFile(scratchRoot, intent.StagedRel, intent.StagedIdentity, intent.StagedStat)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
