@@ -126,16 +126,19 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 	observedLines := in.lastLine - in.firstLine + 1
 
 	var directFiles, directDirs int
-	var truncated bool
+	var countsKnown, truncated bool
 	var samples []string
 	var guides []string
 
 	if in.allowDiskMetadata && in.viewRoot != "" {
-		directFiles, directDirs, truncated, samples = collectAuthorizedDirEntries(ctx, in.viewRoot, in.dirRel, in.allowRead)
-		if ctx.Err() != nil {
-			return guidance.SourceNavAreaRead{}
+		if rootFS, err := os.OpenRoot(in.viewRoot); err == nil {
+			defer func() { _ = rootFS.Close() }()
+			directFiles, directDirs, countsKnown, truncated, samples = collectAuthorizedDirEntries(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
+			if ctx.Err() != nil {
+				return guidance.SourceNavAreaRead{}
+			}
+			guides = findNearestGuides(ctx, rootFS, in.viewRoot, in.dirRel, in.allowRead)
 		}
-		guides = findNearestGuides(ctx, in.viewRoot, in.dirRel, in.allowRead)
 	}
 
 	lang := ""
@@ -158,6 +161,7 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 		ObservedLines:     observedLines,
 		DirectFiles:       directFiles,
 		DirectDirs:        directDirs,
+		CountsKnown:       countsKnown,
 		CountsTruncated:   truncated,
 		SampleNames:       samples,
 		NearestGuides:     guides,
@@ -166,24 +170,54 @@ func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.Sour
 	}
 }
 
+// noSymlinkAncestors verifies that every component of rel under rootFS is a
+// real directory (never a symlink) before listing or probing guides.
+func noSymlinkAncestors(rootFS *os.Root, dirRel string) (string, bool) {
+	clean := filepath.Clean(filepath.FromSlash(dirRel))
+	if clean == "" || clean == "." {
+		return ".", true
+	}
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	parts := strings.Split(clean, string(filepath.Separator))
+	cur := ""
+	for _, p := range parts {
+		if p == "" || p == "." {
+			continue
+		}
+		if cur == "" {
+			cur = p
+		} else {
+			cur = filepath.Join(cur, p)
+		}
+		info, err := rootFS.Lstat(cur)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return "", false
+		}
+	}
+	return clean, true
+}
+
 func collectAuthorizedDirEntries(
 	ctx context.Context,
+	rootFS *os.Root,
 	viewRoot, dirRel string,
 	allowRead func(absPath string) bool,
-) (directFiles, directDirs int, truncated bool, samples []string) {
+) (directFiles, directDirs int, countsKnown, truncated bool, samples []string) {
+	relDir, ok := noSymlinkAncestors(rootFS, dirRel)
+	if !ok {
+		return 0, 0, false, false, nil
+	}
 	var absDir string
-	if dirRel == "." || dirRel == "" {
+	if relDir == "." {
 		absDir = viewRoot
 	} else {
-		absDir = filepath.Join(viewRoot, filepath.FromSlash(dirRel))
+		absDir = filepath.Join(viewRoot, relDir)
 	}
-	// Never follow a symlinked directory when collecting area metadata.
-	if info, err := os.Lstat(absDir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return 0, 0, false, nil
-	}
-	f, err := os.Open(absDir)
+	f, err := rootFS.Open(relDir)
 	if err != nil {
-		return 0, 0, false, nil
+		return 0, 0, false, false, nil
 	}
 	defer func() { _ = f.Close() }()
 
@@ -192,7 +226,7 @@ func collectAuthorizedDirEntries(
 	// reported as exact when truncated.
 	entries, err := f.ReadDir(maxAreaDirEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return 0, 0, false, nil
+		return 0, 0, false, false, nil
 	}
 	truncated = len(entries) > maxAreaDirEntries
 	if truncated {
@@ -201,7 +235,7 @@ func collectAuthorizedDirEntries(
 
 	for _, e := range entries {
 		if ctx.Err() != nil {
-			return 0, 0, false, nil
+			return 0, 0, false, false, nil
 		}
 		name := e.Name()
 		if strings.HasPrefix(name, ".") {
@@ -225,7 +259,7 @@ func collectAuthorizedDirEntries(
 		}
 	}
 	sort.Strings(samples)
-	return directFiles, directDirs, truncated, samples
+	return directFiles, directDirs, true, truncated, samples
 }
 
 // extractDeclaredCallablesInRange extracts deduplicated callable declaration
@@ -260,13 +294,13 @@ func extractDeclaredCallablesInRange(ctx context.Context, relPath, lang string, 
 	return names
 }
 
-func findNearestGuides(ctx context.Context, viewRoot, dirRel string, allowRead func(absPath string) bool) []string {
-	if viewRoot == "" || ctx.Err() != nil {
+func findNearestGuides(ctx context.Context, rootFS *os.Root, viewRoot, dirRel string, allowRead func(absPath string) bool) []string {
+	if rootFS == nil || viewRoot == "" || ctx.Err() != nil {
 		return nil
 	}
-	cur := filepath.Clean(dirRel)
-	if cur == "" {
-		cur = "."
+	cur, ok := noSymlinkAncestors(rootFS, dirRel)
+	if !ok {
+		return nil
 	}
 	var guides []string
 	seen := make(map[string]bool)
@@ -285,15 +319,16 @@ func findNearestGuides(ctx context.Context, viewRoot, dirRel string, allowRead f
 			if allowRead != nil && !allowRead(full) {
 				continue
 			}
-			// Use Lstat + IsRegular so symlinked or directory guides are never disclosed.
-			if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() {
-				rel := candidate
-				if cur != "." {
-					rel = filepath.ToSlash(filepath.Join(cur, candidate))
-				}
-				if !seen[rel] {
-					seen[rel] = true
-					guides = append(guides, rel)
+			relPath := candidate
+			if cur != "." {
+				relPath = filepath.Join(cur, candidate)
+			}
+			// Use rootFS.Lstat + IsRegular so symlinked ancestors or guides are never disclosed.
+			if info, err := rootFS.Lstat(relPath); err == nil && info.Mode().IsRegular() {
+				slashRel := filepath.ToSlash(relPath)
+				if !seen[slashRel] {
+					seen[slashRel] = true
+					guides = append(guides, slashRel)
 				}
 			}
 		}

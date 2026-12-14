@@ -22,6 +22,7 @@ type areaCandidate struct {
 	fileSpans         map[areaFileKey]lineSet
 	directFiles       int
 	directDirs        int
+	countsKnown       bool
 	countsTruncated   bool
 	sampleNames       []string
 	seenSamples       map[string]struct{}
@@ -47,6 +48,9 @@ func (c *areaCandidate) addObservation(ar AreaRead) {
 	}
 	if ar.DirectDirs > c.directDirs {
 		c.directDirs = ar.DirectDirs
+	}
+	if ar.CountsKnown || ar.DirectFiles > 0 || ar.DirectDirs > 0 || ar.CountsTruncated {
+		c.countsKnown = true
 	}
 	c.countsTruncated = c.countsTruncated || ar.CountsTruncated
 	for _, s := range ar.SampleNames {
@@ -148,7 +152,7 @@ func evaluateAreaContext(
 		if cand.observedLines <= 0 {
 			continue
 		}
-		if cand.directFiles <= 0 && cand.directDirs <= 0 && len(cand.nearestGuides) == 0 && len(cand.declaredCallables) == 0 {
+		if !cand.countsKnown && len(cand.nearestGuides) == 0 && len(cand.declaredCallables) == 0 {
 			continue // suppress empty guidance
 		}
 		if best == nil || areaCandidateBetter(cand, best) {
@@ -193,14 +197,16 @@ func evaluateAreaContext(
 	var pointer string
 	if publisher != nil && hasReach && evalCtx.Err() == nil {
 		body := FormatReachList(ReachListInput{
-			Policy:        PolicyAreaContext,
-			AreaDir:       best.key.dir,
-			TargetNames:   best.declaredCallables,
-			Result:        reachRes,
-			DirectFiles:   best.directFiles,
-			DirectDirs:    best.directDirs,
-			SampleNames:   best.sampleNames,
-			NearestGuides: best.nearestGuides,
+			Policy:          PolicyAreaContext,
+			AreaDir:         best.key.dir,
+			TargetNames:     best.declaredCallables,
+			Result:          reachRes,
+			DirectFiles:     best.directFiles,
+			DirectDirs:      best.directDirs,
+			CountsKnown:     best.countsKnown,
+			CountsTruncated: best.countsTruncated,
+			SampleNames:     best.sampleNames,
+			NearestGuides:   best.nearestGuides,
 		})
 		if ptr, published := publisher.PublishReach(evalCtx, ReachPublishRequest{
 			SessionID:        in.SessionID,
@@ -252,6 +258,61 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 	if dir == "" {
 		return ""
 	}
+	guideText := ""
+	if len(cand.nearestGuides) > 0 {
+		clean := make([]string, 0, len(cand.nearestGuides))
+		for _, g := range cand.nearestGuides {
+			if s := sanitizeDisplay(g); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		if len(clean) > 0 {
+			guideText = "guides: " + strings.Join(clean, ", ")
+		}
+	}
+
+	reachText := ""
+	if hasReach {
+		if !reach.Coverage.Complete && reach.DistinctSites == 0 {
+			reachText = "external calls: indexing"
+		} else if reach.DistinctSites > 0 {
+			scope := "complete"
+			if !reach.Coverage.Complete {
+				scope = "partial"
+			}
+			reachText = fmt.Sprintf("%d external call %s (%s)",
+				reach.DistinctFiles, pluralWord(reach.DistinctFiles, "file", "files"), scope)
+		}
+	}
+	ptrPart := ""
+	if pointer != "" {
+		ptrPart = " (" + pointer + ")"
+	}
+
+	if !cand.countsKnown {
+		if guideText == "" && reachText == "" && ptrPart == "" {
+			return ""
+		}
+		var parts []string
+		if guideText != "" {
+			parts = append(parts, guideText)
+		}
+		if reachText != "" {
+			parts = append(parts, reachText)
+		}
+		prefix := fmt.Sprintf("Area %s", dir)
+		if len(parts) > 0 {
+			full := prefix + ": " + strings.Join(parts, "; ") + ptrPart + "."
+			noGuides := prefix
+			if reachText != "" {
+				noGuides += ": " + reachText
+			}
+			noGuides += ptrPart + "."
+			return fitBoundedNote(full, noGuides)
+		}
+		return fitBoundedNote(prefix + ptrPart + ".")
+	}
+
 	var base string
 	if cand.countsTruncated {
 		base = fmt.Sprintf("Area %s: %d+ %s, %d+ %s",
@@ -262,36 +323,13 @@ func formatAreaContextSummary(cand *areaCandidate, reach navcapture.ReachResult,
 			dir, cand.directFiles, pluralWord(cand.directFiles, "file", "files"),
 			cand.directDirs, pluralWord(cand.directDirs, "subdir", "subdirs"))
 	}
-
 	guidePart := ""
-	if len(cand.nearestGuides) > 0 {
-		clean := make([]string, 0, len(cand.nearestGuides))
-		for _, g := range cand.nearestGuides {
-			if s := sanitizeDisplay(g); s != "" {
-				clean = append(clean, s)
-			}
-		}
-		if len(clean) > 0 {
-			guidePart = "; guides: " + strings.Join(clean, ", ")
-		}
+	if guideText != "" {
+		guidePart = "; " + guideText
 	}
-
 	reachPart := ""
-	if hasReach {
-		if !reach.Coverage.Complete && reach.DistinctSites == 0 {
-			reachPart = "; external calls: indexing"
-		} else if reach.DistinctSites > 0 {
-			scope := "complete"
-			if !reach.Coverage.Complete {
-				scope = "partial"
-			}
-			reachPart = fmt.Sprintf("; %d external call %s (%s)",
-				reach.DistinctFiles, pluralWord(reach.DistinctFiles, "file", "files"), scope)
-		}
-	}
-	ptrPart := ""
-	if pointer != "" {
-		ptrPart = " (" + pointer + ")"
+	if reachText != "" {
+		reachPart = "; " + reachText
 	}
 
 	full := base + guidePart + reachPart + ptrPart + "."

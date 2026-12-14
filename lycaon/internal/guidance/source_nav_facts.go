@@ -43,6 +43,7 @@ type SourceNavAreaRead struct {
 	Generated         bool
 	DirectFiles       int
 	DirectDirs        int
+	CountsKnown       bool
 	CountsTruncated   bool
 	SampleNames       []string
 	NearestGuides     []string

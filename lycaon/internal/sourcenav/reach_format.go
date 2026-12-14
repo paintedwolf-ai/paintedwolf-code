@@ -18,11 +18,13 @@ type ReachListInput struct {
 	TargetPath    string
 	TargetNames   []string
 	Result        navcapture.ReachResult
-	AreaDir       string
-	DirectFiles   int
-	DirectDirs    int
-	SampleNames   []string
-	NearestGuides []string
+	AreaDir         string
+	DirectFiles     int
+	DirectDirs      int
+	CountsKnown     bool
+	CountsTruncated bool
+	SampleNames     []string
+	NearestGuides   []string
 }
 
 // FormatReachList formats one immutable generation of a progressive reach list
@@ -65,8 +67,17 @@ func FormatReachList(in ReachListInput) string {
 }
 
 func formatAreaHeader(b *strings.Builder, in ReachListInput) {
-	fmt.Fprintf(b, "area: %s direct_files=%d direct_dirs=%d\n",
-		sanitizeDisplay(in.AreaDir), in.DirectFiles, in.DirectDirs)
+	if in.CountsKnown || in.DirectFiles > 0 || in.DirectDirs > 0 || in.CountsTruncated {
+		if in.CountsTruncated {
+			fmt.Fprintf(b, "area: %s direct_files=%d+ direct_dirs=%d+\n",
+				sanitizeDisplay(in.AreaDir), in.DirectFiles, in.DirectDirs)
+		} else {
+			fmt.Fprintf(b, "area: %s direct_files=%d direct_dirs=%d\n",
+				sanitizeDisplay(in.AreaDir), in.DirectFiles, in.DirectDirs)
+		}
+	} else {
+		fmt.Fprintf(b, "area: %s\n", sanitizeDisplay(in.AreaDir))
+	}
 	if len(in.SampleNames) > 0 {
 		clean := make([]string, 0, len(in.SampleNames))
 		for _, n := range in.SampleNames {

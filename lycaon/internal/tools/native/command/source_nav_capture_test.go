@@ -2,6 +2,9 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,11 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
@@ -81,7 +89,8 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		t.Fatalf("DeclaredCallables = %v, want [Alpha] only for delivered range 1..5", area.DeclaredCallables)
 	}
 
-	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay.
+	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay
+	// and must mark CountsKnown=false so rendering omits unknown counts instead of printing 0 files.
 	overlayArea := collectBoundedAreaRead(ctx, areaReadInput{
 		rootID:            "r1",
 		viewRoot:          root,
@@ -95,8 +104,23 @@ func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 		allowDiskMetadata: false,
 		allowRead:         allowRead,
 	})
-	if overlayArea.DirectFiles != 0 || overlayArea.DirectDirs != 0 || len(overlayArea.SampleNames) != 0 || len(overlayArea.NearestGuides) != 0 {
+	if overlayArea.CountsKnown || overlayArea.DirectFiles != 0 || overlayArea.DirectDirs != 0 || len(overlayArea.SampleNames) != 0 || len(overlayArea.NearestGuides) != 0 {
 		t.Fatalf("overlay mixed live disk metadata: %+v", overlayArea)
+	}
+
+	// Ancestor symlink rejection: a symlinked ancestor directory must never disclose
+	// outside neighbors or ancestor guides.
+	outsideNested := filepath.Join(outside, "nested", "sub")
+	testutil.FailErr(t, "mkdir outside nested", os.MkdirAll(outsideNested, 0o755))
+	testutil.FailErr(t, "write outside guide", os.WriteFile(filepath.Join(outside, "nested", "README.md"), []byte("# outside\n"), 0o644))
+	testutil.FailErr(t, "write outside file", os.WriteFile(filepath.Join(outsideNested, "leaked.go"), []byte("package sub\n"), 0o644))
+	testutil.FailErr(t, "symlink ancestor", os.Symlink(filepath.Join(outside, "nested"), filepath.Join(root, "esc")))
+	escArea := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "esc/sub", fileRel: "esc/sub/leaked.go",
+		revision: "rev-esc", firstLine: 1, lastLine: 1, captured: []byte("package sub\n"), allowDiskMetadata: true, allowRead: allowRead,
+	})
+	if escArea.CountsKnown || escArea.DirectFiles != 0 || len(escArea.SampleNames) != 0 || len(escArea.NearestGuides) != 0 {
+		t.Fatalf("ancestor symlink leaked outside metadata: %+v", escArea)
 	}
 
 	// Expired aggregate deadline must return immediately without work.
@@ -313,4 +337,122 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		t.Fatalf("non-callable control should not publish reach: %+v", docCand.Note)
 	}
 	svc.Settle(docCand, true, true)
+
+	// 3. Rendered overlay control: unknown counts (CountsKnown=false) must be omitted
+	// from both the note summary and reach header while preserving actual caller evidence.
+	overlayAR := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
+		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: false,
+	})
+	if overlayAR.CountsKnown {
+		t.Fatalf("expected CountsKnown=false when allowDiskMetadata=false")
+	}
+	ovCand, okOv := svc.Prepare(ctx, sourcenav.EvaluateInput{
+		SessionID:        "sess-overlay",
+		ProjectID:        "proj1",
+		SessionOutputDir: outDir,
+		TurnID:           "turn-ov",
+		CallerID:         "coordinator",
+		Observation: guidance.SourceNavObservation{
+			InvocationID: "inv-ov",
+			TurnID:       "turn-ov",
+			CallerID:     "coordinator",
+			AreaReads:    []guidance.SourceNavAreaRead{overlayAR},
+		},
+	})
+	if !okOv || !ovCand.HasNote() {
+		t.Fatalf("expected rendered overlay note with caller evidence, got ok=%v cand=%+v", okOv, ovCand)
+	}
+	if strings.Contains(ovCand.Note.Summary, "0 files") || strings.Contains(ovCand.Note.Summary, "0 subdirs") {
+		t.Fatalf("overlay note rendered unknown counts as zero: %q", ovCand.Note.Summary)
+	}
+	if ovCand.Note.DistinctFiles != 1 || ovCand.Note.DistinctSites != 1 || !strings.HasPrefix(ovCand.Note.Pointer, "@output/reach/") {
+		t.Fatalf("overlay note lost caller evidence: %+v", ovCand.Note)
+	}
+	ovBodyBytes, err := os.ReadFile(pub.last)
+	testutil.FailErr(t, "read overlay reach output", err)
+	ovBody := string(ovBodyBytes)
+	if strings.Contains(ovBody, "direct_files=0") || !strings.Contains(ovBody, "caller/use.go") {
+		t.Fatalf("overlay reach header leaked zero count or missed caller:\n%s", ovBody)
+	}
+	svc.Settle(ovCand, true, true)
+}
+
+func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
+	ctx := context.Background()
+	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	root := t.TempDir()
+	sub := filepath.Join(root, "pkg")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(sub, 0o755))
+
+	src := []byte("package pkg\n\nfunc Alpha() {}\n\nfunc Beta() {}\n")
+	targetPath := filepath.Join(sub, "target.go")
+	helperPath := filepath.Join(sub, "helper.go")
+	secretPath := filepath.Join(sub, "secret.go")
+	readmePath := filepath.Join(root, "README.md")
+	testutil.FailErr(t, "write target.go", os.WriteFile(targetPath, src, 0o644))
+	testutil.FailErr(t, "write helper.go", os.WriteFile(helperPath, []byte("package pkg\n"), 0o644))
+	testutil.FailErr(t, "write secret.go", os.WriteFile(secretPath, []byte("package pkg\n"), 0o600))
+	testutil.FailErr(t, "write README.md", os.WriteFile(readmePath, []byte("# guide\n"), 0o644))
+
+	policyChecked := false
+	policyCtx := tools.WithAgentPolicy(ctx, func(_ context.Context, targets []agentpolicy.Target) error {
+		policyChecked = true
+		for _, tgt := range targets {
+			if filepath.Clean(tgt.Path) == filepath.Clean(secretPath) {
+				return errors.New("denied secret path")
+			}
+		}
+		return nil
+	})
+
+	sum := sha256.Sum256(src)
+	pin := toolcontract.SourcePin{
+		SourceID: "disk:r1/pkg/target.go",
+		SHA256:   hex.EncodeToString(sum[:]),
+		EndByte:  int64(len(src)),
+	}
+	delivered := []byte("package pkg\n\nfunc Alpha() {}\n")
+	mapping := toolcontract.StreamSourceMapping{
+		Source:          pin,
+		SourceStartByte: 0,
+		SourceEndByte:   int64(len(delivered)),
+		OutputStartByte: 0,
+		OutputEndByte:   int64(len(delivered)),
+	}
+	obs, err := evidence.ConfirmDeliveredSource("pkg/target.go", pin, src, delivered, mapping, "resp-1", "del-1")
+	testutil.FailErr(t, "confirm delivered source", err)
+
+	out := &tools.EffectSummary{}
+	run := &programRun{
+		tc: tools.ToolContext{
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "r1", Path: root}},
+				ActiveRootID: "r1",
+			},
+			Effects: tools.InvocationEffects{Out: out},
+		},
+	}
+
+	recordSourceNavReadDelivery(policyCtx, run, pin, src, obs)
+	if !policyChecked {
+		t.Fatalf("expected recordSourceNavReadDelivery to pass policy context to CheckPathPolicy")
+	}
+	if len(out.Facts.SourceNav.AreaReads) != 1 {
+		t.Fatalf("expected 1 AreaRead, got %d", len(out.Facts.SourceNav.AreaReads))
+	}
+	ar := out.Facts.SourceNav.AreaReads[0]
+	if !ar.CountsKnown || ar.DirectFiles != 2 {
+		t.Fatalf("expected CountsKnown=true DirectFiles=2 (excluding secret.go), got %+v", ar)
+	}
+	if slices.Contains(ar.SampleNames, "secret.go") || !slices.Contains(ar.SampleNames, "helper.go") {
+		t.Fatalf("policy filtering mismatch in SampleNames: %v", ar.SampleNames)
+	}
+	if !slices.Equal(ar.NearestGuides, []string{"README.md"}) {
+		t.Fatalf("NearestGuides = %v, want [README.md]", ar.NearestGuides)
+	}
+	if !slices.Equal(ar.DeclaredCallables, []string{"Alpha"}) {
+		t.Fatalf("DeclaredCallables = %v, want [Alpha] (Beta is outside delivered range)", ar.DeclaredCallables)
+	}
 }
