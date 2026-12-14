@@ -41,6 +41,8 @@ func (s *Store) AdvanceDue(ctx context.Context) error {
 
 func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.Time) error {
 	switch key.Kind {
+	case KindSamplerProbe:
+		return errors.New("sampler probes require round-robin dispatch")
 	case KindWatchExpiry:
 		return expireWatch(ctx, s, key.ID, now)
 	case KindWaitDeadline:
