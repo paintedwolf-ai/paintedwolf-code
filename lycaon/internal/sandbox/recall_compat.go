@@ -27,6 +27,17 @@ func LegacyRecallReaderView(toolName string) (string, bool) {
 	return view, ok
 }
 
+// IsKnownRecallView reports whether view is a declared recall record view.
+func IsKnownRecallView(view string) bool {
+	view = strings.TrimSpace(view)
+	for _, known := range LegacyRecallReaderViews {
+		if known == view {
+			return true
+		}
+	}
+	return false
+}
+
 // RecallViewAllowed reports whether this profile authorizes the named recall
 // record view, honoring whole-successor denial, explicit view denies, and
 // legacy wildcard denies conservatively.
@@ -121,7 +132,7 @@ func applyLegacyRecallCompatibility(
 
 	for _, rawView := range explicitViews {
 		view := strings.TrimSpace(rawView)
-		if view == "" {
+		if !IsKnownRecallView(view) {
 			continue
 		}
 		if viewGrants == nil {
