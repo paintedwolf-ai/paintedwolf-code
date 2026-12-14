@@ -61,7 +61,19 @@ func pythonInput(code string, args ...string) string {
 
 func runInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime, source string, tc tools.ToolContext) command.ProgramOutcome {
 	t.Helper()
-	raw, err := invokeInstalledPython(t, ctx, rt, source, tc)
+	return bindInstalledSession(t, rt, tc.Identity.SessionID).run(t, ctx, source, tc)
+}
+
+// Retention owns the session's recorder. All calls in that session must
+// open their parent receipts in its database.
+func bindInstalledSession(t *testing.T, rt execution.Runtime, sessionID string) stagedRuntime {
+	t.Helper()
+	return stagedRuntime{fixture: pycommandfixture.Bind(t, rt.Host.Commands, sessionID), registry: rt.Host.Registry}
+}
+
+func (rt stagedRuntime) run(t *testing.T, ctx context.Context, source string, tc tools.ToolContext) command.ProgramOutcome {
+	t.Helper()
+	raw, err := rt.invoke(t, ctx, source, &tc)
 	testutil.FailErr(t, "invoke installed command", err)
 	var result command.ProgramOutcome
 	testutil.FailErr(t, "decode installed command", json.Unmarshal([]byte(raw), &result))
@@ -393,7 +405,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 		t.Fatal("unknown profile unexpectedly resolved")
 	}
 	unknown.Effects.Out = &tools.ToolInvocationOut{}
-	_, err := invokeInstalledPython(t, ctx, rt, pythonInput(`open("unknown_profile.txt", "w").write("nope")`), unknown)
+	_, err := bindInstalledSession(t, rt, unknown.Identity.SessionID).invoke(t, ctx, pythonInput(`open("unknown_profile.txt", "w").write("nope")`), &unknown)
 	if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != "CWD_NOT_DIRECTORY" || unknown.Effects.Out.PythonReceiptID != "" || len(unknown.Effects.Out.Facts.PythonStageRuntimes) != 0 {
 		t.Fatalf("unresolved profile must fail before guest execution: err=%v, stages=%+v", err, unknown.Effects.Out.Facts.PythonStageRuntimes)
 	}
@@ -634,14 +646,4 @@ func checkInstalledSplitPreservation(t *testing.T, ctx context.Context, rt execu
 		ValidRun1:       readDirFiles(filepath.Join(splitDir, "out1")),
 		ValidRun2:       readDirFiles(filepath.Join(splitDir, "out2")),
 	}))
-}
-
-func invokeInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime, source string, tc tools.ToolContext) (string, error) {
-	t.Helper()
-	fixture := pycommandfixture.Bind(t, rt.Host.Commands, tc.Identity.SessionID)
-	tc.Host.SessionScratchDir = fixture.ScratchDir
-	tc.Host.SessionOutputDir = fixture.OutputDir
-	tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error { return nil }
-	tc.Turn.TurnOfferedToolNames = []string{"command"}
-	return pycommandfixture.Run(t, ctx, rt.Host.Registry, fixture.Recorder, source, tc)
 }

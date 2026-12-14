@@ -423,23 +423,20 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	testutil.FailErr(t, "seed input.txt", os.WriteFile(filepath.Join(wsDir, "input.txt"), []byte("hello-qual\n"), 0o644))
 
 	// Execute read + write + overflow stdout through the real registered tool.
-	writeResp := runInstalledPython(t, ctx, rt1, pythonInput(`txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-written\n"); print("Q" * 80000)`), workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	tc := workspaceTC("sess-reopen-a", "implement", "", wsDir)
+	session := bindInstalledSession(t, rt1, tc.Identity.SessionID)
+	writeResp := session.run(t, ctx, pythonInput(`txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-written\n"); print("Q" * 80000)`), tc)
 	if !writeResp.PythonRuntimes[0].CleanCompletion {
 		t.Fatalf("write+overflow run failed: %+v", writeResp)
 	}
 
 	// Execute a denied protected write in the same session.
-	denyResp := runInstalledPython(t, ctx, rt1, pythonInput(`open(".git/config", "w").write("bad")`), workspaceTC("sess-reopen-a", "implement", "", wsDir))
+	denyResp := session.run(t, ctx, pythonInput(`open(".git/config", "w").write("bad")`), tc)
 	if denyResp.PythonRuntimes[0].CleanCompletion || denyResp.StopCode != string(pythonruntime.StopEffectNotAllowed) {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
 
-	authScope := pythonevidence.ViewerScope{
-		Role:      pythonevidence.RoleCoordinator,
-		SessionID: "sess-reopen-a",
-		Actor:     "implement",
-		View:      string(workspaceTC("sess-reopen-a", "implement", "", wsDir).Source.SourceWorkspaceKind),
-	}
+	authScope := installedScope(tc)
 	artifactID := retainedPythonOutput(t, rt1.Host.Commands.PortablePython(), authScope, writeResp.PythonRuntimes[0].ExecutionID)
 	// Close the first runtime completely and reopen via a fresh execution.Build
 	// instance on the same cfgDir.

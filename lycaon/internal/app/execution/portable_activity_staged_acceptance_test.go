@@ -21,7 +21,6 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -50,6 +49,12 @@ func (rt stagedRuntime) invoke(t *testing.T, ctx context.Context, source string,
 	t.Helper()
 	args := map[string]any{"command": source, "python_runtime": command.PythonRuntimeBundled}
 	return rt.fixture.Invoke(t, ctx, "command", args, func(ctx context.Context, args map[string]any, prepared tools.ToolContext) (string, error) {
+		if tc.Identity.SessionID != prepared.Identity.SessionID || tc.Identity.ProjectID != prepared.Identity.ProjectID {
+			t.Fatal("installed program and parent receipt must share a session and project")
+		}
+		if tc.Effects.Out == nil {
+			tc.Effects.Out = &tools.ToolInvocationOut{}
+		}
 		tc.Identity.ToolCallID = prepared.Identity.ToolCallID
 		tc.Invocation = prepared.Invocation
 		tc.Host = prepared.Host
@@ -127,7 +132,7 @@ func TestPortableActivityStagedGuestA13A14A15A16A18(t *testing.T) {
 	ctx := context.Background()
 	dbPath, sessionID, conn, store := openStagedReceiptDB(t)
 	runtime.Host.Commands.PortablePython().SetReceiptStore(store)
-	rt := stagedRuntime{fixture: pycommandfixture.Bind(t, runtime.Host.Commands, sessionID), registry: runtime.Host.Registry}
+	rt := bindInstalledSession(t, runtime, sessionID)
 
 	t.Run("A13_outcomes_in_staged_guest", func(t *testing.T) {
 		runStagedA13(t, ctx, rt, sessionID)
