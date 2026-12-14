@@ -357,7 +357,7 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt stagedRuntime, sessi
 	}
 	tc.Source.EditorDocuments = &bumpingConflictEditor{acceptanceEditorStub: editor, key: "root-main:conflict.txt"}
 
-	out, desc, err = runRegisteredPythonWithOut(t, ctx, rt, pythonInput("t = open('conflict.txt').read()\nopen('conflict.txt','w').write(t + 'guest\\n')"), tc)
+	out, _, err = runRegisteredPythonWithOut(t, ctx, rt, pythonInput("t = open('conflict.txt').read()\nopen('conflict.txt','w').write(t + 'guest\\n')"), tc)
 	testutil.FailErr(t, "A16 conflict run", err)
 	if len(out.FileEdits) != 0 {
 		t.Fatalf("A16 conflict recorded unexpected edits: %+v", out.FileEdits)
@@ -454,11 +454,11 @@ type bumpingConflictEditor struct {
 }
 
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
-	b.acceptanceEditorStub.mu.Lock()
-	if d, ok := b.acceptanceEditorStub.docs[b.key]; ok {
+	b.mu.Lock()
+	if d, ok := b.docs[b.key]; ok {
 		d.Revision++
-		b.acceptanceEditorStub.docs[b.key] = d
+		b.docs[b.key] = d
 	}
-	b.acceptanceEditorStub.mu.Unlock()
+	b.mu.Unlock()
 	return b.acceptanceEditorStub.ApplyAgentEdit(ctx, projectID, edit)
 }
