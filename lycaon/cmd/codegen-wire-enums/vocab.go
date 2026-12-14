@@ -588,16 +588,6 @@ func snakeFile(name string) string {
 	return b.String()
 }
 
-func (e *EnumDef) validateSQLCheck() error {
-	if e.SQLCheck == nil {
-		return nil
-	}
-	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
-		return fmt.Errorf("sql_check needs path and column")
-	}
-	return nil
-}
-
 func snakeToExported(id string) string {
 	parts := strings.Split(id, "_")
 	var b strings.Builder
