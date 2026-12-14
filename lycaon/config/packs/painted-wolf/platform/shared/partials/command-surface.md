@@ -8,6 +8,6 @@ Only attached folders are indexed; reviewed changes outside them appear in Files
 
 For long output, read the saved copy named in the result.
 
-Built-in native utilities include `rg`, `sed`, `awk`, `jq`, `yq`{% if has_git %}, and `git`{% if root_count > 1 %} (in Git folders){% endif %}{% endif %}{% if profile_command_mutation != false %}, plus `patch` and heredoc writes{% endif %}; `CMD --help` lists supported options.
+Built-in native utilities include `rg`, `sed`, `awk`, `jq`, `yq`{% if has_git %}, and `git`{% if root_count > 1 %} (in Git folders){% endif %}{% endif %}{% if profile_command_mutation != false %}, plus `patch` and heredoc writes{% endif %}.
 
 `&` starts a session job; `$!`/`jobs` return its handle. Join with `wait %1`/`wait $!`{% if profile_command_mutation != false %}; stop with `kill %1`/`kill $!`{% endif %}.{% if profile_has_command_output %} Across calls, page `command_output` by cursor; follow `next_cursor`.{% endif %}{% if profile_has_command_stop %} Stop with `command_stop`.{% endif %}{% if profile_has_wait %} Across turns, use offered `wait` conditions.{% endif %} `ps`/`pgrep` inspect session processes{% if profile_command_mutation != false %}; `kill` signals them{% endif %}.
