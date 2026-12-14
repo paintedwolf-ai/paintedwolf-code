@@ -221,14 +221,14 @@ func authorizeStandingUse(ctx context.Context, e *StandingEngine, sw StandingWat
 	if err != nil {
 		return false, err
 	}
-	reason, err := standingAccessLoss(ctx, e, tx, sw)
+	reason, err := standingAccessLoss(ctx, tx, sw)
 	if err != nil || reason == "" {
 		return err == nil, err
 	}
 	return false, suspendStandingTx(ctx, e, tx, sw, reason)
 }
 
-func standingAccessLoss(ctx context.Context, e *StandingEngine, q db.DBTX, sw StandingWatch) (string, error) {
+func standingAccessLoss(ctx context.Context, q db.DBTX, sw StandingWatch) (string, error) {
 	ok, err := PersonAccess(ctx, q, sw.ProjectID, sw.OwnerPersonID)
 	if err != nil {
 		return "", err
