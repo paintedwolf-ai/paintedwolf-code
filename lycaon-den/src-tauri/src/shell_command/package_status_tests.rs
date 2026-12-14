@@ -90,7 +90,7 @@ fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installe
         assert!(status.managed_by_package);
         assert_eq!(
             status.unavailable_reason.as_deref(),
-            Some(PACKAGE_MANAGED_REASON)
+            Some(PACKAGE_REPAIR_REASON)
         );
         assert_eq!(fs::symlink_metadata(&path).unwrap().file_type(), before);
     }

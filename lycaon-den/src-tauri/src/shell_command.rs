@@ -18,6 +18,8 @@ const ENGINE_NAME: &str = "pw";
 const LOGS_NAME: &str = "pw-logs";
 const PACKAGE_MANAGED_REASON: &str =
     "The pw command is installed and managed by the system package.";
+const PACKAGE_REPAIR_REASON: &str =
+    "Package command entry points are missing, changed or not executable. Repair them through your package manager.";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,7 +141,7 @@ fn package_status(location: &InstallLocation, pw_link: &Path, pw_logs_link: &Pat
         pw_logs_link: pw_logs_link.display().to_string(),
         pw_target,
         pw_logs_target,
-        unavailable_reason: (!installed).then(|| "Package command entry points are missing, changed or not executable. Repair them through your package manager.".to_owned()),
+        unavailable_reason: (!installed).then(|| PACKAGE_REPAIR_REASON.to_owned()),
     }
 }
 
