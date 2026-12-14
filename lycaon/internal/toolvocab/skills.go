@@ -612,8 +612,24 @@ func evalSkillRenderedReach(
 		return true
 	}
 	for _, tool := range anyOf {
-		if reachable[tool] {
+		if offered[tool] {
 			return true
+		}
+	}
+	if offered[toolreach.LoaderTool] && len(requestable) > 0 {
+		unheld := UnheldCalls(c, checkText, offered, requestable)
+		for _, tool := range anyOf {
+			if !slices.Contains(requestable, tool) {
+				continue
+			}
+			if slices.ContainsFunc(unheld, func(call Call) bool { return call.Tool == tool }) {
+				continue
+			}
+			for _, calls := range analysis.blockCalls {
+				if LoadedBefore(c, calls, tool, len(checkText)+1) {
+					return true
+				}
+			}
 		}
 	}
 	return false

@@ -751,6 +751,7 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 			Profiles:  []sandbox.ToolProfile{prof},
 			RootCount: 1,
 			HasGit:    true,
+			WebSearch: true,
 		}, prompts.TurnProjection{
 			ProfileID: "worker",
 			Plan:      plan,
@@ -787,4 +788,51 @@ func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
 			}
 		})
 	}
+
+	// Contrast: a non-command deferred any_of_tools skill that calls the deferred
+	// tool directly without loading it first must be rejected, while sequencing
+	// request_tools(need="web_search") before the call admits it.
+	t.Run("deferred_non_command_direct_call_rejected", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"request_tools"}, []string{"web_search"}, nil)
+		direct := skills.Skill{
+			Name:     "direct-web",
+			Body:     "Run `web_search(query=\"docs\")` to inspect documentation.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if toolvocab.SkillToolsOfferedForReader(direct, r) {
+			t.Fatal("deferred non-command direct call without load-before-use was wrongly admitted")
+		}
+		sequenced := skills.Skill{
+			Name:     "sequenced-web",
+			Body:     "Call `request_tools(need=\"web_search\")`, then run `web_search(query=\"docs\")`.",
+			Metadata: map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(sequenced, r) {
+			t.Fatal("deferred non-command skill with explicit load-before-use was wrongly rejected")
+		}
+	})
+
+	// Cache key isolation: two otherwise identical skills differing only in
+	// paintedwolf.any_of_tools must not reuse a cached admission result.
+	t.Run("cache_key_isolates_paintedwolf_any_of_tools", func(t *testing.T) {
+		r := buildReader(t, allEffects, []string{"command"}, nil, nil)
+		allowed := skills.Skill{
+			Name:        "shared-cache-skill",
+			Description: "Shared description.",
+			Body:        "Inspect the workspace.",
+			Metadata:    map[string]string{"paintedwolf.any_of_tools": "command"},
+		}
+		disallowed := skills.Skill{
+			Name:        "shared-cache-skill",
+			Description: "Shared description.",
+			Body:        "Inspect the workspace.",
+			Metadata:    map[string]string{"paintedwolf.any_of_tools": "web_search"},
+		}
+		if !toolvocab.SkillToolsOfferedForReader(allowed, r) {
+			t.Fatal("offered any_of_tools skill was rejected")
+		}
+		if toolvocab.SkillToolsOfferedForReader(disallowed, r) {
+			t.Fatal("different paintedwolf.any_of_tools reused cached admission")
+		}
+	})
 }
