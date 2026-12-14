@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AgentWatch, ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
+import { LycaonApiError } from "../api/http.ts";
+import { lookupStandingWatch } from "./watch-lookup.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import {
   applyWatchRunUpdatedEvent, projectWatchesFor, refreshProjectWatches, refreshSessionWatches,
@@ -152,4 +154,30 @@ it("hydrates unaffected watches during continuous events without an unbounded re
   expect(result).toMatchObject({ hydrated: true, loading: false });
   expect(result.standingById.get("other")?.revision).toBe(1);
   expect(result.standingById.get(watch.watch_id)?.revision).toBe(3);
+});
+
+it("validates both identities on a direct lookup and keeps unrelated errors retryable", async () => {
+  const completed: StandingWatch = { ...watch, state: "completed" };
+  const projectMissing = new LycaonApiError("Unavailable", 404, "project_not_found");
+  const item = {
+    project_id: watch.project_id, watch_id: watch.watch_id, owner_kind: "person",
+    revision: completed.revision, standing_watch: completed,
+  };
+  const read = vi.fn().mockRejectedValueOnce(projectMissing)
+    .mockRejectedValueOnce(new LycaonApiError("Unavailable", 404, "watch_not_found"));
+  const client = stubClient({ getProjectWatch: read });
+  const lookup = () => lookupStandingWatch(client, watch.project_id, watch.watch_id);
+  await expect(lookup()).rejects.toBe(projectMissing);
+  await expect(lookup()).resolves.toBeUndefined();
+  for (const invalid of [
+    { ...item, project_id: "other-project" },
+    { ...item, standing_watch: { ...completed, watch_id: "other-watch" } },
+    { ...item, owner_kind: "session" },
+    { ...item, standing_watch: { ...completed, revision: 0 } },
+  ]) {
+    read.mockResolvedValueOnce(invalid);
+    await expect(lookup()).resolves.toBeUndefined();
+  }
+  read.mockResolvedValueOnce(item);
+  await expect(lookup()).resolves.toEqual(completed);
 });
