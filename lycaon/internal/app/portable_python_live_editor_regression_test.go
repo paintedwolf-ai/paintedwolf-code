@@ -74,7 +74,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	proj := mustCreateProjectHTTP(t, ts.URL, wsDir)
 	sess := mustCreateBuildSessionHTTP(t, ts.URL, proj.ID)
 	rootID := proj.Roots[0].ID
-	seedPythonProgress(t, appInst, sess.ID)
+	seedPythonProgress(t, appInst, proj.ID, sess.ID)
 
 	if _, binErr := documentcore.Binary(); binErr != nil {
 		t.Skipf("pw-document-core not configured (%v); run through ./task or set LYCAON_DOCUMENT_CORE_BINARY", binErr)
