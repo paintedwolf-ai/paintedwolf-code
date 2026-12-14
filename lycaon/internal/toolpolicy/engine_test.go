@@ -378,10 +378,13 @@ func TestEngineListForPromptFiltersDeniedRecallViewsAndDropsEmptyRecordOnlyRecal
 	if got := engDrop.ListForPrompt(t.Context(), sess, "coordinator"); len(got) != 0 {
 		t.Fatalf("record-only recall with all views denied must be dropped, got %+v", got)
 	}
-	if engDrop.IsOperationVisible(t.Context(), nil, "scan_summary") {
+	if IsOperationVisible(t.Context(), nil, sess, "scan_summary") {
+		t.Fatal("IsOperationVisible with nil engine must return false")
+	}
+	if IsOperationVisible(t.Context(), engDrop, nil, "scan_summary") {
 		t.Fatal("IsOperationVisible with nil session must return false")
 	}
-	if engDrop.IsOperationVisible(t.Context(), sess, "scan_summary") {
+	if IsOperationVisible(t.Context(), engDrop, sess, "scan_summary") {
 		t.Fatal("IsOperationVisible for denied scan_summary must return false")
 	}
 

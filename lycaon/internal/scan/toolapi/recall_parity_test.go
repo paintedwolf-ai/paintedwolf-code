@@ -293,12 +293,7 @@ func TestRecordViewHandlersRejectWhenSecurityScannersDisabledAndRejectProjectDir
 
 	acct := &stubAccounting{resp: "{}"}
 	handlers := scantoolapi.NewRecordViewHandlers(nil, scantoolapi.ResultViews{}, nil, secStore, acct)
-	tctx := tools.ToolContext{
-		Identity: tools.InvocationIdentity{SessionID: "sess-disabled"},
-		Workspace: tools.InvocationWorkspace{
-			ProjectDir: t.TempDir(),
-		},
-	}
+	tctx := scanToolContext("sess-disabled", t.TempDir())
 	for name, fn := range map[string]tools.ToolHandler{
 		"list":     handlers.List,
 		"summary":  handlers.Summary,

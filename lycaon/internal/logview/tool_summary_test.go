@@ -38,7 +38,7 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 			json.RawMessage(`{"record":{"view":"scan.findings","params":{"scan_ids":["s1"]}}}`),
 			`[recall#1] {"record":{"view":"scan.findings","data":{"findings":[1,2,3]}}}`,
 		)
-		if ev.Failed || !strings.Contains(ev.Summary, "3 findings") {
+		if ev.Err || !strings.Contains(ev.Summary, "3 findings") {
 			t.Fatalf("recall scan record event = %+v, want non-failed summary with 3 findings", ev)
 		}
 	})
@@ -50,7 +50,7 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 			json.RawMessage(`{"record":{"view":"scan.list"}}`),
 			`[recall#2] {"record":{"view":"scan.list"}}`,
 		)
-		if ev.Failed || ev.Summary != "scan" {
+		if ev.Err || ev.Summary != "scan" {
 			t.Fatalf("recall scan without data event = %+v, want non-failed summary \"scan\"", ev)
 		}
 	})
@@ -62,7 +62,7 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 			json.RawMessage(`{"query":"handle:read#1"}`),
 			`[recall#3] {"results":[]}`,
 		)
-		if ev.Failed || !strings.Contains(ev.Summary, "handle:read#1") {
+		if ev.Err || !strings.Contains(ev.Summary, "handle:read#1") {
 			t.Fatalf("generic recall with args event = %+v, want query in summary", ev)
 		}
 	})
@@ -74,7 +74,7 @@ func TestFollowEngineSummarizesRecallRecordAndGenericFallbacks(t *testing.T) {
 			json.RawMessage(`{}`),
 			`[recall#4] no matching records`,
 		)
-		if ev.Failed || ev.Summary != "no matching records" {
+		if ev.Err || ev.Summary != "no matching records" {
 			t.Fatalf("generic recall empty args event = %+v, want result line", ev)
 		}
 	})
