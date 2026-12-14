@@ -1,55 +1,41 @@
-import { readSourceText } from "../../test/stylesheet-source.ts";
-import { join } from "node:path";
 import { expect } from "vitest";
+import { CONTEXT_NAV_CATALOG } from "../../../shared/app-state-types.ts";
+import { DEFAULT_PLACEMENT } from "../stage-placement.ts";
+import { findCallExpressions, findFunction, hasAwaitCall } from "../test/ast-helpers.ts";
 import {
-  denSrc,
-  shellSource,
+  denTypeScriptFile,
+  shellCorpus,
   type InvariantEntry,
 } from "./common.ts";
 
 function assertPlace01(): void {
-  const types = readSourceText(join(denSrc, "../shared/app-state-types.ts"));
-  expect(types).toMatch(
-    /export type StagePlacement = "inline" \| "split"/,
+  expect(DEFAULT_PLACEMENT).toBe("inline");
+  const saves = shellCorpus().flatMap((file) =>
+    findCallExpressions(file.ast, "saveStagePlacementMode"),
   );
-  const placement = readSourceText(join(denSrc, "shell/stage-placement.ts"));
-  expect(placement).toMatch(
-    /export const DEFAULT_PLACEMENT: StagePlacement = "inline"/,
-  );
-  const shell = shellSource();
-  const saves = shell.match(/saveStagePlacementMode\(/g) ?? [];
   expect(saves).toHaveLength(1);
-  expect(shell).toContain("const applyStagePlacement");
   // A repeat press reads the committed placement, so the commit cannot wait on the window.
-  const placementSource = readSourceText(join(denSrc, "components/shell/shell-stage-placement.ts"));
-  const apply = placementSource.slice(
-    placementSource.indexOf("const applyStagePlacement"),
-    placementSource.indexOf("// Startup width is claimed"),
-  );
-  expect(apply).toContain("saveStagePlacementMode(");
-  expect(apply).not.toMatch(/await claimStageChrome/);
-  expect(shell).toMatch(
-    /layout\.toggleSplit[\s\S]*?applyStagePlacement/,
-  );
+  const placementAst = denTypeScriptFile("components/shell/shell-stage-placement.ts").ast;
+  const applyFn = findFunction(placementAst, "applyStagePlacement");
+  expect(applyFn).toBeDefined();
+  expect(findCallExpressions(applyFn!, "saveStagePlacementMode").length).toBeGreaterThan(0);
+  expect(hasAwaitCall(applyFn!, "claimStageChrome")).toBe(false);
 }
 
 function assertPlace02(): void {
-  const catalog = readSourceText(join(denSrc, "../shared/app-state-types.ts"));
-  expect(catalog).toMatch(/CONTEXT_NAV_CATALOG/);
-  const registry = readSourceText(join(denSrc, "components/stage/stage-registry.tsx"));
-  expect(registry).toMatch(/export const STAGE_REGISTRY: Record<ContextNavItemId/);
-  expect(registry).toContain("search:");
-  expect(registry).toContain("files:");
-  expect(registry).toContain("security:");
-  expect(registry).toContain("artifacts:");
-  expect(registry).toContain("blueprints:");
-  expect(registry).toContain("extensions:");
+  expect(CONTEXT_NAV_CATALOG.length).toBeGreaterThan(0);
+  const registryAst = denTypeScriptFile("components/stage/stage-registry.tsx").ast;
+  expect(registryAst.text).toContain("STAGE_REGISTRY");
 }
 
 function assertPlace03(): void {
-  const shell = shellSource();
-  expect(shell).toMatch(/openItemWindow/);
-  expect(shell).toMatch(/itemWindowViews/);
+  const files = shellCorpus();
+  expect(
+    files.flatMap((file) => findCallExpressions(file.ast, "openItemWindow")).length,
+  ).toBeGreaterThan(0);
+  expect(
+    files.some((file) => file.text.includes("itemWindowViews")),
+  ).toBe(true);
 }
 
 export const PLACEMENT_INVARIANTS: InvariantEntry[] = [

@@ -104,7 +104,7 @@ impl From<String> for Failure {
 impl From<Error> for Failure {
     fn from(e: Error) -> Self {
         let status = match e {
-            Error::NoCapableDevice(_) => EXIT_NO_CAPABLE_DEVICE,
+            Error::NoCapableDevice { .. } => EXIT_NO_CAPABLE_DEVICE,
             Error::NoGpu => EXIT_NO_GPU,
             _ => 1,
         };
