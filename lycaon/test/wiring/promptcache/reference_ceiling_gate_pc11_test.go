@@ -478,8 +478,9 @@ type pc11ScriptedOccurrenceSizes struct {
 
 const (
 	// Fixed-width synthetic source metadata matching invocation.SourceRevisionForRoot
-	// (UUID:epoch format) and SHA-256 root digest attached to settled tool receipts.
-	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:10"
+	// (UUID:epoch format from repochange.CurrentEpoch) and SHA-256 root digest
+	// attached to settled tool receipts.
+	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:1"
 	pc11SynthSourceRootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
@@ -1347,11 +1348,13 @@ func pc11RenderWorkerAssignmentPrompt() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render worker task preamble: %w", err)
 	}
+	// On round 1, composeWorkerTaskAssignment (internal/app/worker_assignment.go:66)
+	// runs before ChildSessionID is assigned, so WorkerName is empty in the rendered
+	// assignment block.
 	in := inject.WorkerTaskAssignmentInput{
 		Reader:      reader,
 		SessionID:   synthSessionID,
 		ProjectDir:  "/workspace",
-		WorkerName:  "worker-a",
 		AgentType:   orchestration.ProfileRepoResearcher,
 		WorkerJobID: synthJobID,
 		Scope:       scope,
@@ -1861,6 +1864,9 @@ type pc11HistTurn struct {
 // pc11EvaluateBackgroundAdoption distinguishes background scheduling from a
 // justified compaction adoption:
 //   - Never drops protected/recent rows below max(pruneProtectTailMessages, keepRecentMessages).
+//   - Starts with declared message_slice as the initial page limit and doubles
+//     up to min(MaxCompactionRows, initial*4) only when the initial prefix does
+//     not yet meet the savings floor (mirroring compaction/reduction_page.go).
 //   - Accounts for the +1 replacement summary row when checking row-bound relief (simRows+1 < curRows).
 //   - Tracks prior summary rows separately so replacing an existing summary
 //     without newly eligible non-summary material meeting summaryMessageTokens +
@@ -1872,27 +1878,52 @@ func pc11EvaluateBackgroundAdoption(
 	policy pc11DeclaredCompactionPolicy,
 ) (dropCount int, adopt bool) {
 	minRetainedRows := max(policy.pruneProtectTailMessages, policy.keepRecentMessages)
-	maxSliceRows := policy.messageSlice
-	if maxSliceRows <= 0 {
-		maxSliceRows = 80
+	initialSlice := policy.messageSlice
+	if initialSlice <= 0 {
+		initialSlice = 80
 	}
-	simHist := curHistDriver
-	simRows := curRows
-	slicedRows := 0
-	droppedNewTokens := 0
-	droppedNewRows := 0
-	for dropCount < len(histTurns) {
-		d := histTurns[dropCount]
-		if simRows-d.rows < minRetainedRows {
-			break
+	maxPageRows := min(messageview.MaxCompactionRows, initialSlice*4)
+	minRequiredTokens := policy.summaryMessageTokens + policy.sessionMinSavingsTokens
+
+	for pageLimit := initialSlice; ; {
+		drops, simRows, droppedNewTokens, droppedNewRows, exhausted := pc11SliceBackgroundPage(
+			histTurns, curHistDriver, curRows, targetRoom, minRetainedRows, pageLimit, policy.keepRecentMessages,
+		)
+		if drops == 0 || droppedNewRows == 0 {
+			return 0, false
 		}
-		if slicedRows > 0 && slicedRows+d.rows > maxSliceRows {
-			break
+		if rowTriggered && simRows+1 < curRows {
+			return drops, true
+		}
+		if !rowTriggered && droppedNewTokens >= minRequiredTokens {
+			return drops, true
+		}
+		if exhausted || pageLimit >= maxPageRows {
+			return 0, false
+		}
+		pageLimit = min(maxPageRows, max(pageLimit+1, pageLimit*2))
+	}
+}
+
+func pc11SliceBackgroundPage(
+	histTurns []pc11HistTurn,
+	curHistDriver, curRows, targetRoom, minRetainedRows, pageLimit, keepRecent int,
+) (drops, simRows, droppedNewTokens, droppedNewRows int, exhausted bool) {
+	simHist := curHistDriver
+	simRows = curRows
+	slicedRows := 0
+	for drops < len(histTurns) {
+		d := histTurns[drops]
+		if simRows-d.rows < minRetainedRows {
+			return drops, simRows, droppedNewTokens, droppedNewRows, true
+		}
+		if slicedRows > 0 && slicedRows+d.rows > pageLimit {
+			return drops, simRows, droppedNewTokens, droppedNewRows, false
 		}
 		overTokens := simHist > targetRoom
-		overRows := simRows > policy.keepRecentMessages
+		overRows := simRows > keepRecent
 		if !overTokens && !overRows {
-			break
+			return drops, simRows, droppedNewTokens, droppedNewRows, true
 		}
 		simHist -= d.capTokens
 		simRows -= d.rows
@@ -1901,19 +1932,9 @@ func pc11EvaluateBackgroundAdoption(
 			droppedNewTokens += d.capTokens
 			droppedNewRows += d.rows
 		}
-		dropCount++
+		drops++
 	}
-	if dropCount == 0 || droppedNewRows == 0 {
-		return 0, false
-	}
-	if rowTriggered {
-		return dropCount, simRows+1 < curRows
-	}
-	minRequiredTokens := policy.summaryMessageTokens + policy.sessionMinSavingsTokens
-	if droppedNewTokens >= minRequiredTokens {
-		return dropCount, true
-	}
-	return 0, false
+	return drops, simRows, droppedNewTokens, droppedNewRows, true
 }
 
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
@@ -3789,13 +3810,32 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if drops, adopt := pc11EvaluateBackgroundAdoption(justifiedTurns, 2000, 20, 500, false, policy); !adopt || drops != 2 {
 		t.Fatalf("expected justified background adoption of 2 turns, got drops=%d adopt=%v", drops, adopt)
 	}
-	// 5. Row-triggered adoption respects message_slice (80 rows max per pass).
+	// 5. Initial message_slice=80 page stops at 40 two-row turns when savings floor is met.
 	longTurns := make([]pc11HistTurn, 130) // 260 rows (> maxRows 256)
 	for i := range longTurns {
 		longTurns[i] = pc11HistTurn{capTokens: 200, rows: 2}
 	}
 	if drops, adopt := pc11EvaluateBackgroundAdoption(longTurns, 26000, 260, 50000, true, policy); !adopt || drops != 40 {
-		t.Fatalf("expected message_slice=80 to cap single-pass drop to 40 two-row turns, got drops=%d adopt=%v", drops, adopt)
+		t.Fatalf("expected initial message_slice=80 page to drop 40 two-row turns, got drops=%d adopt=%v", drops, adopt)
+	}
+	// 6. Prior summary (1 row) + whole 2-row exchanges off-by-one boundary:
+	//    1 + 39*2 = 79 <= 80, while 1 + 40*2 = 81 > 80 -> drops 40 turns (79 rows).
+	summaryPlusExchanges := make([]pc11HistTurn, 0, 130)
+	summaryPlusExchanges = append(summaryPlusExchanges, pc11HistTurn{capTokens: 512, rows: 1, isSummary: true})
+	for i := 0; i < 129; i++ {
+		summaryPlusExchanges = append(summaryPlusExchanges, pc11HistTurn{capTokens: 200, rows: 2})
+	}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(summaryPlusExchanges, 512+129*200, 1+129*2, 50000, true, policy); !adopt || drops != 40 {
+		t.Fatalf("expected prior summary + whole exchanges off-by-one boundary to drop 40 turns (79 rows), got drops=%d adopt=%v", drops, adopt)
+	}
+	// 7. Initial page growth when first 80-row prefix is below summary+min_savings:
+	//    40 two-row turns * 15 tok = 600 < 768 -> page doubles to 160 rows (80 turns = 1200 >= 768) and adopts.
+	tinyTurns := make([]pc11HistTurn, 100) // 200 rows, 15 tok/turn
+	for i := range tinyTurns {
+		tinyTurns[i] = pc11HistTurn{capTokens: 15, rows: 2}
+	}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 100, false, policy); !adopt || drops != 80 {
+		t.Fatalf("expected page growth from 80->160 rows when initial prefix < savings floor, got drops=%d adopt=%v", drops, adopt)
 	}
 
 	// Negative control: premature / extra history cut on warm step 15 where no cut
