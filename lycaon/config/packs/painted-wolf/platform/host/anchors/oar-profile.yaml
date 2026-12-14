@@ -1742,15 +1742,6 @@ host_facts:
  - name: paintedwolf.source_nav_policy
    type: string
    observation: Winning CT04 source navigation policy name for the current post-invoke tool result, or empty when none applies.
- - name: paintedwolf.source_nav_variant
-   type: string
-   observation: Variant discriminator for the winning CT04 source navigation note (missing_name, missing_boundary, write_calls, or area_context).
  - name: paintedwolf.source_nav_summary
    type: string
    observation: Screened, UTF-8 byte-bounded (at most 240 bytes) navigation summary for the winning CT04 policy.
- - name: paintedwolf.source_nav_path
-   type: string
-   observation: Target root-relative file or directory path for the winning CT04 navigation note.
- - name: paintedwolf.source_nav_pointer
-   type: string
-   observation: Optional progressive reach view pointer (for example @output/reach/<host-id>.txt) when published.

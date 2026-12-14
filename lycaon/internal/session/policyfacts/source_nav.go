@@ -69,10 +69,7 @@ func (m *Service) observeSourceNavigation(
 	}
 	if pending.HasNote() {
 		gc.Source.SourceNavPolicy = pending.Note.Policy
-		gc.Source.SourceNavVariant = pending.Note.Variant
 		gc.Source.SourceNavSummary = pending.Note.Summary
-		gc.Source.SourceNavPath = pending.Note.Path
-		gc.Source.SourceNavPointer = pending.Note.Pointer
 	}
 	return pending, true
 }

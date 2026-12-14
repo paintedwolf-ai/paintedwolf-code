@@ -2898,6 +2898,11 @@
       "emit": "guard:source_analysis",
       "summary": "Some source analysis is unavailable ({{ paintedwolf.parse_failure_count }} failure(s)): {{ paintedwolf.parse_paths }}."
     },
+    "SOURCE_AREA_CONTEXT": {
+      "category": "informational",
+      "emit": "guard:source_nav",
+      "summary": "{{ paintedwolf.source_nav_summary }}"
+    },
     "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT": {
       "branch_instruction": "If no justified recovery remains, report the limitation now and include `[verify: blocked - reason]` in your answer. This ends the turn without passing or advancing the workflow gate. {{ paintedwolf.cap }} settled attempts is a recovery ceiling, not a quota. Do not repeat unchanged failures.",
       "category": "recoverable",
@@ -2927,6 +2932,11 @@
       "category": "recoverable",
       "emit": "guard:source_parse",
       "summary": "{{ tool }} could not analyze {{ paintedwolf.path }}: {{ paintedwolf.parse_language }} parsing could not finish."
+    },
+    "SOURCE_READ_CONTEXT": {
+      "category": "informational",
+      "emit": "guard:source_nav",
+      "summary": "{{ paintedwolf.source_nav_summary }}"
     },
     "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "Do not discard the source through another command without recovery approval.",
@@ -2969,6 +2979,11 @@
       "category": "recoverable",
       "emit": "guard:source_history",
       "summary": "Content for source version is unavailable{% if paintedwolf.side %} on the {{ paintedwolf.side }} side ({{ paintedwolf.state }}){% endif %} — {{ paintedwolf.detail }}."
+    },
+    "SOURCE_WRITE_CALLS": {
+      "category": "informational",
+      "emit": "guard:source_nav",
+      "summary": "{{ paintedwolf.source_nav_summary }}"
     },
     "SPEC_POSTURE_BREAKING_REQUIRED": {
       "branch_instruction": "Capture breaking policy in Phase 0",

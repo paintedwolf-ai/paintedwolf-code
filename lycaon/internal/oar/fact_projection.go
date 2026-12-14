@@ -246,10 +246,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
 		"source_nav_policy":                   gc.Source.SourceNavPolicy,
-		"source_nav_variant":                  gc.Source.SourceNavVariant,
 		"source_nav_summary":                  gc.Source.SourceNavSummary,
-		"source_nav_path":                     gc.Source.SourceNavPath,
-		"source_nav_pointer":                  gc.Source.SourceNavPointer,
 	}
 	maps.Copy(out, counterActivation(gc))
 	maps.Copy(out, mcpActivation(gc))
