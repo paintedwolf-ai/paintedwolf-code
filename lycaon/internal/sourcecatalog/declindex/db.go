@@ -61,7 +61,7 @@ CREATE INDEX IF NOT EXISTS decl_by_path ON decl_rows(path);
 func openDB(ctx context.Context, file string) (*sql.DB, error) {
 	u := url.URL{Scheme: "file", Path: file}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf(
-		"?_txlock=immediate&_pragma=auto_vacuum(INCREMENTAL)&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
+		"?_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=auto_vacuum(INCREMENTAL)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)",
 		busyTimeoutMS, journalSizeLimit,
 	))
 	if err != nil {
