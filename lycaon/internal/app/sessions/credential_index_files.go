@@ -182,18 +182,24 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 				return err
 			}
 		} else if isCredentialCandidatePath(target.rel) && !repochange.IsPrivatePath(target.abs) {
-			observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, target.leafName, target.rel, target.leafInfo, batch)
-			if readErr != nil {
-				return readErr
+			exactMatch, exactErr := dirEntryHasExactName(target.dirRoot, target.leafName)
+			if exactErr != nil {
+				return qualifyAnchoredPathError(filepath.ToSlash(filepath.Dir(target.rel)), exactErr)
 			}
-			if observed {
-				root.credentialFiles.Add(1)
-				root.counts.totalCandidateOpens.Add(1)
-				if stats != nil {
-					stats.candidates.Add(1)
+			if exactMatch {
+				observed, readErr := i.readAnchoredFile(ctx, root, target.dirRoot, target.leafName, target.rel, target.leafInfo, batch)
+				if readErr != nil {
+					return readErr
 				}
-				seen[target.rel] = true
-				i.reportWorkUnit(root, 1)
+				if observed {
+					root.credentialFiles.Add(1)
+					root.counts.totalCandidateOpens.Add(1)
+					if stats != nil {
+						stats.candidates.Add(1)
+					}
+					seen[target.rel] = true
+					i.reportWorkUnit(root, 1)
+				}
 			}
 		}
 		flushSeeds()

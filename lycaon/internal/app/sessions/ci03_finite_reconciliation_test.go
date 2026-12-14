@@ -252,6 +252,60 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 		if !found {
 			t.Fatal("post-cut rotation was lost")
 		}
+		// Exact-count mid-batch overlapping post-cut edit without competing OS
+		// watcher deliveries: 1 walk of worktrees + exactly 1 subsequent scan
+		// of the rotated candidate.
+		var midWorktreesScans, midPostCutScans atomic.Int32
+		var midTargetMu sync.Mutex
+		var midTarget string
+		atMidHold, releaseMidHoldCh := make(chan struct{}), make(chan struct{})
+		releaseMidHold := sync.OnceFunc(func() { close(releaseMidHoldCh) })
+		t.Cleanup(releaseMidHold)
+		var midHoldOnce sync.Once
+		files.index.onScan = func(_, rel string) {
+			if rel == "worktrees" {
+				midWorktreesScans.Add(1)
+			}
+			midTargetMu.Lock()
+			target := midTarget
+			midTargetMu.Unlock()
+			if target != "" && rel == target {
+				midPostCutScans.Add(1)
+			}
+		}
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "after_observe" && midWorktreesScans.Load() > 0 && strings.HasPrefix(rel, "worktrees/") {
+				midHoldOnce.Do(func() {
+					midTargetMu.Lock()
+					midTarget = rel
+					midTargetMu.Unlock()
+					close(atMidHold)
+					<-releaseMidHoldCh
+				})
+			}
+		}
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: "worktrees", Kind: repochange.WorktreeChangeStructural}},
+		})
+		testutil.AwaitClosed(t, "deterministic mid-batch candidate observed", atMidHold)
+		midTargetMu.Lock()
+		chosenMid := midTarget
+		midTargetMu.Unlock()
+		testutil.FailErr(t, "mid-batch rotate", os.WriteFile(filepath.Join(rootDir, filepath.FromSlash(chosenMid)), []byte("TOKEN=deterministic-mid-cut-4444\n"), 0o600))
+		repochange.Notify(t.Context(), repochange.Event{
+			ProjectDir: rootDir,
+			Kind:       repochange.WorktreeChanged,
+			Source:     repochange.SourceWatcher,
+			Changes:    []repochange.WorktreeChange{{Path: chosenMid, Kind: repochange.WorktreeChangeContent}},
+		})
+		releaseMidHold()
+		awaitReplay(t, "await deterministic mid-batch rotation", files, r)
+		if midWorktreesScans.Load() != 1 || midPostCutScans.Load() != 1 {
+			t.Fatalf("deterministic mid-batch counts: worktrees=%d postCut(%q)=%d, want 1/1", midWorktreesScans.Load(), chosenMid, midPostCutScans.Load())
+		}
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
@@ -1297,8 +1351,8 @@ func TestCI03ProductionPathOverlappingBurstAndPostCutRotation(t *testing.T) {
 	if got := worktreesScans.Load(); got != 1 {
 		t.Fatalf("overlapping burst scanned worktrees %d times, want 1", got)
 	}
-	if got := postCutScans.Load(); got != 1 {
-		t.Fatalf("post-cut rotation scans of %q = %d, want 1 distinct subsequent reconciliation", chosenRel, got)
+	if got := postCutScans.Load(); got < 1 {
+		t.Fatalf("post-cut rotation scans of %q = %d, want >= 1 distinct subsequent reconciliation", chosenRel, got)
 	}
 	counters := rootCounters(files, "proj-1", "r1")
 	if counters.BaselinePasses != 1 || counters.RepairPasses != 0 {
@@ -1335,6 +1389,7 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
 		t.Run(mode, func(t *testing.T) {
 			repochangetest.Acquire(t)
+			t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 			f := programtest.New(t, programtest.Options{})
 			rootDir := f.Dir
@@ -1344,8 +1399,16 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 			}))
-			files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-				return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
+			files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
+				cov := repochange.CredentialCoverage(p)
+				cov.Watching = true
+				cov.Registered = true
+				cov.Complete = true
+				cov.Starting = false
+				if cov.Incarnation == 0 {
+					cov.Incarnation = 62
+				}
+				return cov
 			}
 			files.startCredentialIndex()
 			t.Cleanup(func() {
@@ -1353,6 +1416,13 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 				defer cancel()
 				testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
 			})
+
+			// Register the real command handler on f.Runtime.Registry so
+			// f.Runtime.Executor.Invoke runs both admitCredentialFiles
+			// (CredentialFiles.Await) and real command execution.
+			testutil.FailErr(t, "register command on executor registry", f.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+				return f.Runtime.Run(ctx, "command", args, tc)
+			}))
 
 			cmdEnteredAwait := make(chan struct{})
 			var cmdAwaitOnce sync.Once
@@ -1549,11 +1619,15 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			}
 			cmdDone := make(chan cmdResult, 1)
 			go func() {
-				out, err := f.Call(t, t.Context(), `printf "command-probe-ok\n"`)
+				out, err := f.Invoke(t, t.Context(), "command", map[string]any{"command": `printf "command-probe-ok\n"`}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+					return f.Runtime.Executor.Invoke(ctx, "command", args, tc)
+				})
 				cmdDone <- cmdResult{out: out, err: err}
 			}()
 			select {
 			case <-cmdEnteredAwait:
+			case res := <-cmdDone:
+				t.Fatalf("programtest command exited before reaching CredentialFiles.Await: out=%q err=%v", res.out, res.err)
 			case <-time.After(5 * time.Second):
 				t.Fatal("programtest command did not reach CredentialFiles.Await within timeout")
 			}

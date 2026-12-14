@@ -131,7 +131,8 @@ func (s *credentialPendingStream) recordOverflowEpoch(ev repochange.Event, evEpo
 func (s *credentialPendingStream) discardUpTo(cut repochange.Epoch) int {
 	discarded := 0
 	s.events = slices.DeleteFunc(s.events, func(item queuedCredentialEvent) bool {
-		drop := eventEpoch(item.event).BootID == cut.BootID && item.event.WorktreeEpoch <= cut.Value
+		evBoot := item.event.EpochBootID
+		drop := evBoot == "" || evBoot != cut.BootID || item.event.WorktreeEpoch <= cut.Value
 		if drop {
 			s.age.remove(item.ageSeq)
 			s.totalPaths -= eventPathCount(item.event)
@@ -142,7 +143,7 @@ func (s *credentialPendingStream) discardUpTo(cut repochange.Epoch) int {
 	if len(s.events) == 0 || s.totalPaths < 0 {
 		s.totalPaths = 0
 	}
-	if s.overflowed && s.overflowEpoch.BootID == cut.BootID && s.overflowEpoch.Value <= cut.Value {
+	if s.overflowed && (s.overflowEpoch.BootID == "" || s.overflowEpoch.BootID != cut.BootID || s.overflowEpoch.Value <= cut.Value) {
 		s.overflowed = false
 		s.overflowEpoch = repochange.Epoch{}
 		s.overflowEarliest = 0
