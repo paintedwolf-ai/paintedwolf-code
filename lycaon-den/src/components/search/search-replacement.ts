@@ -11,6 +11,7 @@ import {
 } from "../../search/search-replace-selection.ts";
 import { refreshBuffersAfterReplace } from "../../search/search-replace-buffers.ts";
 import { type ReplaceApplySummary } from "./SearchReplacePreview.tsx";
+import { API_ERROR_CODE, SEARCH_REPLACE_PREVIEW_STATE } from "../../api/vocab.generated.ts";
 
 type SearchReplacementOptions = {
   originProjectId: () => string | null;
@@ -91,7 +92,7 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       const result = await client.previewSearchReplacement(request, controller.signal);
       if (!current()) return;
       replaceRefresh.clear();
-      if (result.state === "preparing") {
+      if (result.state === SEARCH_REPLACE_PREVIEW_STATE.PREPARING) {
         setPreviewNotice("Discovering files for the replacement preview…");
         replaceRefresh.schedule(result, () => {
           if (current() && residentLive()) void runReplacePreview();
@@ -120,8 +121,8 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
       setPreviewNotice("The replacement preview could not be prepared. Try again.");
       if (
         err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
+        (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
+          err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
       ) {
         setPreviewLint(lintFromApiError(err));
         setReplacePreview(null);
@@ -179,8 +180,8 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
     } catch (err) {
       if (
         err instanceof LycaonApiError &&
-        (err.code === "search_query_invalid" ||
-          err.code === "search_pattern_invalid")
+        (err.code === API_ERROR_CODE.SEARCH_QUERY_INVALID ||
+          err.code === API_ERROR_CODE.SEARCH_PATTERN_INVALID)
       ) {
         setApiLint({
           offset: 0,

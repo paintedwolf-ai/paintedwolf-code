@@ -26,6 +26,7 @@ import {
   DockCollapseHead,
   type DockCollapse,
 } from "../primitives/DockCollapse.tsx";
+import { APPROVAL_SECRET_DESTINATION_KIND } from "../../api/vocab.generated.ts";
 
 function composerGuidanceDraft(sessionId?: string): string {
   return composerDraftForSession(sessionId).trim();
@@ -521,7 +522,7 @@ export function SubjectLocation(p: {
           <span
             class={["den-approval-card-chip", {
               "den-approval-card-chip--reader":
-                p.destinationKind === "model_provider",
+                p.destinationKind === APPROVAL_SECRET_DESTINATION_KIND.MODEL_PROVIDER,
             }]}
             data-testid="approval-location-destination-kind"
             data-destination-kind={p.destinationKind}

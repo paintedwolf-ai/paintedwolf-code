@@ -22,6 +22,7 @@ import { messageTimesPref } from "../../settings/chat/chat-prefs.ts";
 import { MessageTime } from "./TranscriptTimeRows.tsx";
 import type { PendingSend } from "../../chat/send/pending-sends.ts";
 import { useChatDestinationScope } from "../../chat/composer/chat-destination-scope.tsx";
+import { WORKER_WORKSPACE_STATE } from "../../api/vocab.generated.ts";
 
 export type MessageRecoveryHandlers = {
   /** The host rejects edit and rewind until the session is idle. */
@@ -93,7 +94,7 @@ export function UserBubble(props: {
     let expectedIncarnation: string | undefined;
     if (target.workspaceKey) {
       const descriptor = workerWorkspaceDescriptor(projectId, target.workspaceKey);
-      if (descriptor && descriptor.state !== "ready") {
+      if (descriptor && descriptor.state !== WORKER_WORKSPACE_STATE.READY) {
         chipNotices?.publish({
           severity: "warning",
           title: `${target.workerName ?? descriptor.worker_name ?? "Worker"} workspace unavailable`,

@@ -10,6 +10,7 @@ import { frameIndexAt, timelineClock, type TimelineRecording } from "../../chat/
 import { type TimelineMarker, timelineFacts, timelineMarkers, timelineMomentText } from "../../chat/visual/timeline-lanes.ts";
 import { artifactFetchPath } from "../../chat/visual/visual-artifact-model.ts";
 import { visualArtifactIntroDone } from "../../chat/visual/visual-artifact-reveal.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 type Props = {
   artifact: VisualArtifact;
@@ -74,7 +75,7 @@ export function TranscriptVisualTimeline(props: Props) {
   useArtifactDeletion(artifactId, recordingError);
   const isDeletedRecordingError = () => {
     const error = recordingError();
-    return error instanceof LycaonApiError && error.code === "artifact_deleted";
+    return error instanceof LycaonApiError && error.code === API_ERROR_CODE.ARTIFACT_DELETED;
   };
   const recording = () => {
     const result = currentResult();
