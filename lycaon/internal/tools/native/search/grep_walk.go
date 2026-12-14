@@ -105,6 +105,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 		}
 		if r.mode == modeFileList {
 			_ = reader.Close()
+			r.selected = true
 			return inv.out.text(operand, "\n")
 		}
 		data, err := inv.readAll(reader)
@@ -243,6 +244,7 @@ func (r *grepRun) noMatchIsSilent() bool {
 
 func (r *grepRun) searchFileLive(e entry, names, walked bool) error {
 	if r.mode == modeFileList {
+		r.selected = true
 		return r.inv.out.text(e.display, "\n")
 	}
 	if r.index.canPrune(r.inv, e) {
