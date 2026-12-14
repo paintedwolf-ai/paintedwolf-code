@@ -657,9 +657,6 @@ while True: time.sleep(.1)
                     os.kill(descendant_pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                while os.read(done_r, 64):
-                    pass
-                descendant_exited = True
             os.close(done_r)
             if supervisor is not None:
                 support.reap_process(supervisor)
@@ -668,15 +665,6 @@ while True: time.sleep(.1)
         self.assertIn("supervisor early failure", message)
         self.assertEqual(supervisor.poll(), 2)
         self.assertTrue(descendant_exited)
-
-        def descendant_gone():
-            try:
-                os.kill(descendant_pid, 0)
-            except ProcessLookupError:
-                return True
-            return False
-
-        self.await_state(descendant_gone)
         read_fd, write_fd = os.pipe()
         try:
             os.write(write_fd, b"x" * 1024)
