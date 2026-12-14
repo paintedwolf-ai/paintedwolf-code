@@ -15,6 +15,8 @@ func independentUses() []invariants.Exemption {
 			reviewed = append(reviewed, invariants.Exemption{Key: copyIdentity(file, binding, domain, strings.Fields(tokens)), Reason: reason})
 		}
 	}
+	review("scripts/linux_release/campaign/runtime.py", "=PROCESS_STREAMS/tuple", "stderr stdout", "The installed package harness captures both OS pipes in a fixed order even if invocation output supports additional streams.", "InvocationOutputStream")
+	review("scripts/linux_release/repository_objects.py", "=ACTIVATION_STATES/set", "completed pending", "The release repository tracks an interrupted or committed activation independently of watch scheduling.", "WatchRunStatus")
 	review("scripts/bialy/custom_model/data.py", "check_capture/any()/comparison_operator/tuple", "developer system", "The training capture must contain a nonempty system or developer instruction before it can serve as a supervised example.", "ContentAuthority")
 	review("scripts/bialy/retention_eval.py", "bootstrap/return_statement/dictionary", "high low", "Retention labels stratify benchmark examples by salience, independently of diagnostic severity.", "FindingLevel")
 	review("scripts/coordinator-benchmark/catalog_feed_search/families/cf05_generators.py", "generate_f04_case/=routes/tuple", "copy create delete rename write", "F04 fixes the ordered mutation sample. Adding a restore or batch route would remap historical seeds.", "SourceMutationKind")
