@@ -1307,10 +1307,12 @@ func pc11RenderAgentsMDIndex() (string, error) {
 	return inj.Content, nil
 }
 
-// pc11RenderSeededProgressTurnState renders the dynamic turn-state volatile
-// inject (pre_history_injects.go:187,314-335, inject.RenderTurnStateBlock) for
-// implementation_long's SeedProgress pending checklist (harness.go:297-314).
-func pc11RenderSeededProgressTurnState() (string, error) {
+// pc11RenderProgressTurnState renders the dynamic turn-state volatile inject
+// (pre_history_injects.go:187,314-335, inject.RenderTurnStateBlock) for a
+// SeedProgress checklist in the given state (pending before update_progress,
+// done on subsequent turns; suppressed on the update_progress response turn
+// itself by progress_receipt.go:14-45).
+func pc11RenderProgressTurnState(state progress.ProgressState) (string, error) {
 	const (
 		synthSessionID = "00000000-0000-4000-8000-000000000040"
 		synthScopeID   = "00000000-0000-4000-8000-000000000041"
@@ -1341,11 +1343,11 @@ func pc11RenderSeededProgressTurnState() (string, error) {
 	}
 	snap := progress.ForRequest(
 		synthScopeID,
-		progress.NewSnapshot("", progress.Row{ID: "p1", State: progress.ProgressStatePending, Label: "wiring test plan"}),
+		progress.NewSnapshot("", progress.Row{ID: "p1", State: state, Label: "wiring test plan"}),
 	)
 	snapJSON, err := literaljson.Marshal(snap)
 	if err != nil {
-		return "", fmt.Errorf("marshal seeded progress snapshot: %w", err)
+		return "", fmt.Errorf("marshal progress snapshot (%s): %w", state, err)
 	}
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
@@ -1354,10 +1356,10 @@ func pc11RenderSeededProgressTurnState() (string, error) {
 		ProgressSnapshot: string(snapJSON),
 	})
 	if err != nil {
-		return "", fmt.Errorf("render seeded progress turn state: %w", err)
+		return "", fmt.Errorf("render progress turn state (%s): %w", state, err)
 	}
 	if strings.TrimSpace(block) == "" {
-		return "", fmt.Errorf("rendered seeded progress turn state returned empty")
+		return "", fmt.Errorf("rendered progress turn state (%s) returned empty", state)
 	}
 	return block, nil
 }
@@ -2306,6 +2308,10 @@ type pc11ExecutableSourceCounts struct {
 	occ                      pc11ScriptedOccurrenceSizes
 	volatileTailBase         int
 	volatileTailWorkers      int
+	turnStatePending         int // SeedProgress pending turn-state inject (billing counter)
+	turnStateDone            int // SeedProgress done turn-state inject (billing counter)
+	fitTurnStatePending      int // host tokenest.EstimateDefault pending turn-state inject
+	fitTurnStateDone         int // host tokenest.EstimateDefault done turn-state inject
 	workerVolatileTail       int
 	hostEstOcc               pc11ScriptedOccurrenceSizes // host tokenest.EstimateDefault fallback sizes (never wire/provider)
 }
@@ -2502,9 +2508,14 @@ func measurePC11ExecutableScriptedSources(
 			return pc11ExecutableSourceCounts{}, err
 		}
 	}
-	renderedTurnState := ""
-	if workload == "implementation_long" {
-		renderedTurnState, err = pc11RenderSeededProgressTurnState()
+	renderedTurnStatePending := ""
+	renderedTurnStateDone := ""
+	if workload == "implementation_long" || workload == "worker_fanout" {
+		renderedTurnStatePending, err = pc11RenderProgressTurnState(progress.ProgressStatePending)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+		renderedTurnStateDone, err = pc11RenderProgressTurnState(progress.ProgressStateDone)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -2538,9 +2549,16 @@ func measurePC11ExecutableScriptedSources(
 			return pc11ExecutableSourceCounts{}, err
 		}
 	}
-	turnStateTokens := 0
-	if renderedTurnState != "" {
-		turnStateTokens, err = counter.Count(renderedTurnState)
+	turnStatePendingTokens := 0
+	if renderedTurnStatePending != "" {
+		turnStatePendingTokens, err = counter.Count(renderedTurnStatePending)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	turnStateDoneTokens := 0
+	if renderedTurnStateDone != "" {
+		turnStateDoneTokens, err = counter.Count(renderedTurnStateDone)
 		if err != nil {
 			return pc11ExecutableSourceCounts{}, err
 		}
@@ -2578,13 +2596,13 @@ func measurePC11ExecutableScriptedSources(
 	coordTools := askToolTok
 	coordFitTools := askFitToolTok
 	oaiToolsDelta := askOAIDelta
-	volatileBase := execStateTok + turnStateTokens
+	volatileBase := execStateTok
 	if isBuild {
 		coordPrompt = buildPromptTokens + agentsMDIndexTokens
 		coordTools = buildToolTok
 		coordFitTools = buildFitToolTok
 		oaiToolsDelta = buildOAIDelta
-		volatileBase = execStateTok + spawnInjectTok + turnStateTokens
+		volatileBase = execStateTok + spawnInjectTok
 	}
 
 	coordDriver := coordPrompt + standingAgentsMDTokens + coordTools
@@ -2626,9 +2644,13 @@ func measurePC11ExecutableScriptedSources(
 	if renderedAgentsMDIndex != "" {
 		fitAgentsMDIndex = tokenest.EstimateDefault(renderedAgentsMDIndex)
 	}
-	fitTurnState := 0
-	if renderedTurnState != "" {
-		fitTurnState = tokenest.EstimateDefault(renderedTurnState)
+	fitTurnStatePending := 0
+	if renderedTurnStatePending != "" {
+		fitTurnStatePending = tokenest.EstimateDefault(renderedTurnStatePending)
+	}
+	fitTurnStateDone := 0
+	if renderedTurnStateDone != "" {
+		fitTurnStateDone = tokenest.EstimateDefault(renderedTurnStateDone)
 	}
 	fitExecState, err := pc11CountShippedFiles(hostEst, "packs/painted-wolf/platform/guidance/execution-state.md")
 	if err != nil {
@@ -2659,10 +2681,10 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
-	fitVolatileBase := fitExecState + fitTurnState
+	fitVolatileBase := fitExecState
 	if isBuild {
 		fitStandingPrompt = fitBuildPrompt + fitAgentsMDIndex
-		fitVolatileBase = fitExecState + fitSpawnInject + fitTurnState
+		fitVolatileBase = fitExecState + fitSpawnInject
 	}
 	hostEstOcc, err := measurePC11ScriptedOccurrences(workload, windowMode, routeKind, renderedRootAgentsMD, cfg.ChunkTokenThreshold, hostEst)
 	if err != nil {
@@ -2679,6 +2701,8 @@ func measurePC11ExecutableScriptedSources(
 		fitPreHistoryAgentsMD:    fitPreHistoryAgentsMD,
 		fitVolatileTailBase:      fitVolatileBase,
 		fitVolatileTailWorkers:   fitVolatileBase + fitBoard + fitThreeWorkerRows,
+		fitTurnStatePending:      fitTurnStatePending,
+		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
 		fitFanoutPhase3Driver:    fitParkPrompt + fitPreHistoryAgentsMD + fitParkToolTok,
 		openaiToolsWrapperDelta:  oaiToolsDelta,
@@ -2691,6 +2715,8 @@ func measurePC11ExecutableScriptedSources(
 		hostEstOcc:               hostEstOcc,
 		volatileTailBase:         volatileBase,
 		volatileTailWorkers:      volatileBase + boardTok + threeWorkerRowsTok,
+		turnStatePending:         turnStatePendingTokens,
+		turnStateDone:            turnStateDoneTokens,
 		workerVolatileTail:       execStateTok + workerLegTok,
 	}, nil
 }
@@ -3806,7 +3832,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		FramingAllowanceTokens:       framingAllowance,
 		ScriptedStandingTokens:       coordStandingDriver,
 		ScriptedStandingDriverTokens: coordStandingDriver,
-		ScriptedVolatileTailTokens:   src.volatileTailBase,
+		ScriptedVolatileTailTokens:   src.volatileTailBase + src.turnStatePending,
 		MaxLiveHistoryRows:           maxLiveRows,
 		MinEligiblePrefixTokens:      profile.Bounds.MinEligible,
 		ExpectedCoordCalls:           wSpec.coordCalls,
@@ -3912,20 +3938,21 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			wsStart = pc11AdvanceWorkingSetStart(histTurns, wsStart, wsAllocRows, wsAllocTokens)
 		}
 		stepStandingMin := coordStandingMin
-		stepVolatile := src.volatileTailBase
-		fitStepVolatile := src.fitVolatileTailBase
+		stepTurnState, fitStepTurnState, provStepTurnState := pc11StepTurnStateTokens(workload, step, wSpec.coordCalls, src, providerSrc)
+		stepVolatile := src.volatileTailBase + stepTurnState
+		fitStepVolatile := src.fitVolatileTailBase + fitStepTurnState
 		providerStandingDriver := min(providerSrc.coordStandingDriver, maxForeground)
-		providerStepVolatile := providerSrc.volatileTailBase
+		providerStepVolatile := providerSrc.volatileTailBase + provStepTurnState
 		if workload == "worker_fanout" {
 			switch step {
 			case 2:
 				providerStandingDriver = min(providerSrc.fanoutPhase2Driver, maxForeground)
 			case 3, 4:
 				stepStandingMin = min(src.fanoutPhase3Min, coordStandingCap)
-				stepVolatile = src.volatileTailWorkers
-				fitStepVolatile = src.fitVolatileTailWorkers
+				stepVolatile = src.volatileTailWorkers + stepTurnState
+				fitStepVolatile = src.fitVolatileTailWorkers + fitStepTurnState
 				providerStandingDriver = min(providerSrc.fanoutPhase3Driver, maxForeground)
-				providerStepVolatile = providerSrc.volatileTailWorkers
+				providerStepVolatile = providerSrc.volatileTailWorkers + provStepTurnState
 			default:
 			}
 		}
@@ -5554,7 +5581,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				if srcErr != nil {
 					t.Fatalf("measure scripted sources for %s: %v", routeKind, srcErr)
 				}
-				fitFrameBase := min(src32k.fitStandingPromptOnly+src32k.fitPreHistoryAgentsMD+src32k.coordFitToolsOnly, plan.inputs.MaxForegroundInputTokens) + src32k.fitVolatileTailBase
+				fitFrameBase := min(src32k.fitStandingPromptOnly+src32k.fitPreHistoryAgentsMD+src32k.coordFitToolsOnly, plan.inputs.MaxForegroundInputTokens) + src32k.fitVolatileTailBase + src32k.fitTurnStatePending
 				expectedFirstCut := 0
 				var simTurns []pc11HistTurn
 				accHist := 0
@@ -5620,7 +5647,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						// on automatic_prefix, so add only the tool-schema wrapper delta here.
 						oaiEx = src32k.openaiToolsWrapperDelta
 					}
-					prevTrans = src32k.fitStandingPromptOnly + src32k.fitPreHistoryAgentsMD + src32k.fitVolatileTailBase + accFitHist
+					prevTrans = src32k.fitStandingPromptOnly + src32k.fitPreHistoryAgentsMD + src32k.fitVolatileTailBase + src32k.fitTurnStatePending + accFitHist
 					prevRep = plan.inputs.ScriptedStandingDriverTokens + ps.volatileTailTokens + accHistCap + oaiEx
 				}
 				if expectedFirstCut <= 2 || plan.firstAuthorizedCutStep != expectedFirstCut {
@@ -7077,27 +7104,57 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	if estWithNewPub-estNoView != 3*(411-356) {
 		t.Fatalf("expected covered=105 to include turn 3 (+165), got +%d", estWithNewPub-estNoView)
 	}
-	// Conservation across a mixed splice boundary (20261214T173303Z): dropping a
-	// spliced turn (411) in foreground fit must subtract 411 (not 356), leaving
-	// newDriver equal to the recomputed sum over surviving visible turns while
-	// leaving canonical splicedTurns unmodified.
+	// Conservation across a mixed splice boundary (20261214T173303Z): with positive
+	// ordinals (100..106), the 32-row ordinal grid rounds up and drops all 3
+	// unprotected turns before the trailing turn (2 spliced 411 + 1 post-publication
+	// 356 = 1178), leaving postDropDriver equal to the recomputed sum over surviving
+	// visible turns while leaving canonical splicedTurns unmodified.
 	visMixed, mixedDriver, mixedCap, mixedMin, _, mixedRows, _ := pc11VisibleTurns(splicedTurns, 0, 4, 103)
 	keptMixed, postDropDriver, _, _, _, droppedMixed := pc11DropForegroundFitTurns(
 		visMixed, mixedDriver, mixedCap, mixedMin, mixedRows,
 		mixedDriver-411, mixedRows, 2,
 	)
-	if droppedMixed != 1 {
-		t.Fatalf("expected mixed-splice drop to drop 1 spliced turn, got %d", droppedMixed)
+	if droppedMixed != 3 {
+		t.Fatalf("expected mixed-splice drop to drop 3 turns across 32-row grid boundary, got %d", droppedMixed)
 	}
 	recomputedKept := 0
 	for _, kt := range keptMixed {
 		recomputedKept += kt.fitDriverTokens()
 	}
-	if postDropDriver != recomputedKept || postDropDriver != mixedDriver-411 {
+	wantPostDrop := mixedDriver - (2*411 + 356)
+	if postDropDriver != recomputedKept || postDropDriver != wantPostDrop {
 		t.Fatalf("mixed-splice conservation failed: postDropDriver=%d recomputed=%d want=%d",
-			postDropDriver, recomputedKept, mixedDriver-411)
+			postDropDriver, recomputedKept, wantPostDrop)
 	}
 	if splicedTurns[1].fitBindingTokens != 356 {
 		t.Fatalf("canonical splicedTurns[1].fitBindingTokens mutated to %d, want 356", splicedTurns[1].fitBindingTokens)
+	}
+}
+
+// pc11StepTurnStateTokens models the SeedProgress turn-state lifecycle
+// (host_48cell_matrix_test.go:963-970,1075,1378; progress_receipt.go:14-45):
+//   - implementation_long: pending on steps 1..totalCoord-3 (seq 2..298),
+//     suppressed (0) on step totalCoord-2 (seq 299, update_progress response),
+//     done on steps totalCoord-1..totalCoord (seq 300..301).
+//   - worker_fanout: pending on steps 1..3 (seq 2..4), suppressed (0) on step 4
+//     (update_progress response).
+func pc11StepTurnStateTokens(workload string, step, totalCoord int, src, providerSrc pc11ExecutableSourceCounts) (wireTok, fitTok, provTok int) {
+	switch workload {
+	case "implementation_long":
+		switch {
+		case step <= totalCoord-3:
+			return src.turnStatePending, src.fitTurnStatePending, providerSrc.turnStatePending
+		case step == totalCoord-2:
+			return 0, 0, 0
+		default:
+			return src.turnStateDone, src.fitTurnStateDone, providerSrc.turnStateDone
+		}
+	case "worker_fanout":
+		if step < totalCoord {
+			return src.turnStatePending, src.fitTurnStatePending, providerSrc.turnStatePending
+		}
+		return 0, 0, 0
+	default:
+		return 0, 0, 0
 	}
 }
