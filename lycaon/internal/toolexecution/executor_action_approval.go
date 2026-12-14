@@ -83,9 +83,9 @@ func (e *Approvals) awaitApproval(
 	}
 	if action.Invocation.BoundStages != nil {
 		action.Presentation.Command = strings.Join(action.Invocation.BoundCommands(), " | ")
-	} else if tool == "command" || tool == "verify" || tool == "terminal_open" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassCommandSurface) {
 		action.Presentation.Command = commandsurface.PrimaryCommandLine(args, nil)
-	} else if tool == "python" {
+	} else if toolcontract.IsClass(tool, toolcontract.ClassPythonExecution) {
 		if script, _ := args["script"].(string); strings.TrimSpace(script) != "" {
 			if abs, err := tools.ApprovalFolderVariablePath(tc, script); err == nil && abs != "" {
 				action.Presentation.Command = abs
@@ -96,7 +96,7 @@ func (e *Approvals) awaitApproval(
 			action.Presentation.Command = "-m " + mod
 		}
 	}
-	if tool == "command_stop" && e.backgroundCommand != nil {
+	if tool == toolcontract.ToolCommandStop && e.backgroundCommand != nil {
 		handle, _ := args["handle"].(string)
 		action.Presentation.Command = e.backgroundCommand(tc.Identity.SessionID, handle)
 	}

@@ -228,3 +228,50 @@ func TestCommandActivityIsDeclaredByOneManifest(t *testing.T) {
 		t.Fatal("command activity declared in two manifests was merged")
 	}
 }
+
+func TestToolPropertiesValidation(t *testing.T) {
+	known := func(tool string) bool {
+		return tool == "read" || tool == "terminal_send" || tool == "python" || tool == "verify"
+	}
+	valid := nativemanifest.Config{
+		Properties: nativemanifest.ToolProperties{
+			PaginatedArguments:   map[string][]string{"read": {"offset", "limit"}},
+			KeystrokeArg:         map[string]string{"terminal_send": "input"},
+			DisplayOnlyArgs:      map[string][]string{"python": {"purpose"}},
+			ProgramResultVersion: map[string]int{"verify": 2},
+		},
+	}
+	if err := valid.ValidatePaginatedArguments(known); err != nil {
+		t.Fatalf("valid paginated_arguments failed: %v", err)
+	}
+	if err := valid.ValidateKeystrokeArg(known); err != nil {
+		t.Fatalf("valid keystroke_arg failed: %v", err)
+	}
+	if err := valid.ValidateDisplayOnlyArgs(known); err != nil {
+		t.Fatalf("valid display_only_args failed: %v", err)
+	}
+	if err := valid.ValidateProgramResultVersion(known); err != nil {
+		t.Fatalf("valid program_result_version failed: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"paginated unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"unknown": {"offset"}}}}).ValidatePaginatedArguments(known), "unknown tool"},
+		{"paginated empty list", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {}}}}).ValidatePaginatedArguments(known), "requires at least one argument"},
+		{"paginated empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {" "}}}}).ValidatePaginatedArguments(known), "empty argument name"},
+		{"paginated dup arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{PaginatedArguments: map[string][]string{"read": {"offset", "offset"}}}}).ValidatePaginatedArguments(known), "duplicate argument"},
+		{"keystroke unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"unknown": "input"}}}).ValidateKeystrokeArg(known), "unknown tool"},
+		{"keystroke empty arg", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{KeystrokeArg: map[string]string{"terminal_send": " "}}}).ValidateKeystrokeArg(known), "empty argument name"},
+		{"display unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{DisplayOnlyArgs: map[string][]string{"unknown": {"purpose"}}}}).ValidateDisplayOnlyArgs(known), "unknown tool"},
+		{"version unknown tool", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"unknown": 2}}}).ValidateProgramResultVersion(known), "unknown tool"},
+		{"version non-positive", (nativemanifest.Config{Properties: nativemanifest.ToolProperties{ProgramResultVersion: map[string]int{"verify": 0}}}).ValidateProgramResultVersion(known), "must be positive"},
+	}
+	for _, tc := range cases {
+		if tc.err == nil || !strings.Contains(tc.err.Error(), tc.want) {
+			t.Errorf("%s: got %v, want substring %q", tc.name, tc.err, tc.want)
+		}
+	}
+}

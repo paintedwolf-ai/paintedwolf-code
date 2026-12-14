@@ -23,16 +23,16 @@ func CommandSurfaceObservation(
 	if err == nil || !commandsurface.IsCommandSurfaceError(err) {
 		return nil
 	}
-	switch toolName {
-	case "command", "terminal_open":
-	default:
+	if !toolcontract.IsClass(toolName, toolcontract.ClassCommandSurface) {
 		return nil
 	}
 	rawCommand, _ := args["command"].(string)
 	vars := commandsurface.CommandRejectVars(profileID, displayCommand, rawCommand, err)
 	_, capture := args["terminal_capture"].(map[string]any)
-	vars["terminal_capture"] = toolName == "command" && capture
-	if toolName == "command" && capture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
+	contract, _ := toolcontract.Lookup(toolName)
+	hasTerminalCapture := contract.Supports(toolcontract.CapabilityTerminalCapture) && capture
+	vars["terminal_capture"] = hasTerminalCapture
+	if hasTerminalCapture && errors.Is(err, commandsurface.ErrSequenceUnsupported) {
 		vars["reason"] = "terminal_capture runs one program; `|`, `&&`, `||`, and `;` run several without terminal_capture"
 	}
 	return RejectInvalidArguments(policycode.CommandNotArgv, vars)

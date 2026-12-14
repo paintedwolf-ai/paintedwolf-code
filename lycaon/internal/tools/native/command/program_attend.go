@@ -247,8 +247,8 @@ func (r *ProgramRuntime) parkProgram(callCtx context.Context, e *programEvaluati
 	stateGitNoRepository(e)
 	stateGrepStops(e)
 	result := ParkedProgramResult{ProgramID: programID, State: "parked", Reason: reason, LeaseID: parked.LeaseID()}
-	if run.tool == "verify" {
-		result.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+		result.ResultVersion = contract.ProgramResultVersion
 	}
 	if !wakeUntil.IsZero() {
 		result.WakeAt = wakeUntil.UTC().Format(time.RFC3339)
@@ -358,8 +358,8 @@ func (r *ProgramRuntime) ReceiptResult(ctx context.Context, sessionID, programID
 		}
 		outcome.Truncated = outcome.Truncated || window.Truncated
 	}
-	if projection.ParentTool == "verify" {
-		outcome.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(projection.ParentTool); ok && contract.ProgramResultVersion > 0 {
+		outcome.ResultVersion = contract.ProgramResultVersion
 	}
 	if status := projection.Program.StatusCode; status != nil {
 		outcome.Status = *status
@@ -439,8 +439,8 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
 		}
 	}
-	if run.tool == "verify" {
-		outcome.ResultVersion = 2
+	if contract, ok := toolcontract.Lookup(run.tool); ok && contract.ProgramResultVersion > 0 {
+		outcome.ResultVersion = contract.ProgramResultVersion
 	}
 	settlement := programSettlement{outcome: outcome, comparison: result.PublicationEligible && result.PublicationBasis == toolcontract.NativeComparisonPublication}
 	if refusal != nil {

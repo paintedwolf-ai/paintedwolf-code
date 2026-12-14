@@ -107,6 +107,18 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidatePaginatedArguments(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateKeystrokeArg(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateDisplayOnlyArgs(known); err != nil {
+		return err
+	}
+	if err := cfg.ValidateProgramResultVersion(known); err != nil {
+		return err
+	}
 	// Path mutations include host-produced tools without model schemas.
 	knownOrHostProduced := func(tool string) bool {
 		return known(tool) || cfg.HasHostProducedTool(tool)
@@ -286,18 +298,35 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", SecretReferenceSurface: ")
 		b.WriteString(secretSurfaceConstant(row.SecretReferenceSurface))
 	}
-	if len(row.SecretReferenceArgs) > 0 {
-		b.WriteString(", SecretReferenceArgs: []string{")
-		for i, arg := range row.SecretReferenceArgs {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(strconv.Quote(arg))
-		}
-		b.WriteString("}")
+	writeStringListField(b, "SecretReferenceArgs", row.SecretReferenceArgs)
+	writeStringListField(b, "PaginatedArguments", row.PaginatedArguments)
+	if row.KeystrokeArg != "" {
+		b.WriteString(", KeystrokeArg: ")
+		b.WriteString(strconv.Quote(row.KeystrokeArg))
+	}
+	writeStringListField(b, "DisplayOnlyArgs", row.DisplayOnlyArgs)
+	if row.ProgramResultVersion > 0 {
+		b.WriteString(", ProgramResultVersion: ")
+		b.WriteString(strconv.Itoa(row.ProgramResultVersion))
 	}
 	b.WriteString("},\n")
 	return nil
+}
+
+func writeStringListField(b *bytes.Buffer, field string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	b.WriteString(", ")
+	b.WriteString(field)
+	b.WriteString(": []string{")
+	for i, value := range values {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Quote(value))
+	}
+	b.WriteString("}")
 }
 
 func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolRetirement) ([]byte, error) {

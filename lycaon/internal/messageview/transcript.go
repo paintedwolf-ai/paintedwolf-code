@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/lycaon/lycaon/internal/actioncard"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,7 +42,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 				call.Args = projected.callArgs[i]
 			}
 			var purposeMarks []api.RedactedSpan
-			if call.Name == "python" {
+			if toolcontract.IsClass(call.Name, toolcontract.ClassPythonExecution) {
 				purposeMarks = fieldMarks(msg.HostSecretRedaction, "tool_calls."+strconv.Itoa(i)+".args.purpose")
 			}
 			calls[i].Action = actioncard.ForCall(call, purposeMarks...)
@@ -68,7 +69,7 @@ func describeActions(projected projectedContent, callOrigin api.MessageOrigin) a
 	}
 	if result.ToolArgsRef == nil || result.Action == nil {
 		resultMarks := marks
-		if presenterResult.Tool == "python" {
+		if toolcontract.IsClass(presenterResult.Tool, toolcontract.ClassPythonExecution) {
 			resultMarks = fieldMarks(msg.HostSecretRedaction, "tool_result.tool_args.purpose")
 		}
 		result.Action = actioncard.ForResult(actioncard.ResultInput{

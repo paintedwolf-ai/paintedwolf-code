@@ -184,3 +184,51 @@ func TestFactsFromDataPublishesSecretRequestPosition(t *testing.T) {
 		})
 	}
 }
+
+func TestDiagnosticFactsFromDataNeverClassifiesOrForwardsToolProperties(t *testing.T) {
+	diag := DiagnosticFactsFromData(map[string]any{
+		"tool":                        "write",
+		"tool_changes_files":          true,
+		"paintedwolf.tool_is_task":    true,
+		"tool_payload_chunkable":      true,
+		"paintedwolf.tool_is_program": true,
+		"reason":                      "bare_repo_scope",
+	})
+	if diag["paintedwolf.bare_repo_scope"] != true {
+		t.Fatalf("diagnostic flag missing: %#v", diag)
+	}
+	for _, fact := range []string{
+		"paintedwolf.tool_changes_files",
+		"paintedwolf.tool_is_task",
+		"paintedwolf.tool_payload_chunkable",
+		"paintedwolf.tool_is_program",
+		"paintedwolf.tool_is_state",
+		"paintedwolf.tool_is_delegation",
+		"paintedwolf.tool_is_python",
+		"paintedwolf.tool_is_handoff",
+	} {
+		if val, exists := diag[fact]; exists {
+			t.Errorf("DiagnosticFactsFromData leaked tool property %s = %#v", fact, val)
+		}
+	}
+
+	// Standalone copy projection resolves properties from tool and rejects conflicting raw metadata.
+	standalone := FactsFromData(map[string]any{
+		"tool":                     "read",
+		"tool_changes_files":       true,
+		"paintedwolf.tool_is_task": true,
+	})
+	if standalone["paintedwolf.tool_changes_files"] != false || standalone["paintedwolf.tool_is_task"] != false {
+		t.Fatalf("standalone FactsFromData allowed conflicting raw metadata: %#v", standalone)
+	}
+	absent := FactsFromData(map[string]any{
+		"tool_changes_files":       true,
+		"paintedwolf.tool_is_task": true,
+	})
+	if _, leaked := absent["paintedwolf.tool_changes_files"]; leaked {
+		t.Fatalf("absent tool leaked paintedwolf.tool_changes_files: %#v", absent)
+	}
+	if _, leaked := absent["paintedwolf.tool_is_task"]; leaked {
+		t.Fatalf("absent tool leaked paintedwolf.tool_is_task: %#v", absent)
+	}
+}

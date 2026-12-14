@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
@@ -35,7 +36,7 @@ func loadAgentSourceText(ctx context.Context, tool string, tctx tools.ToolContex
 	if err != nil && base.ID == "" {
 		return sourceview.Text{}, err
 	}
-	if !base.ReadWhole && tool != "edit" && tool != "replace_lines" {
+	if !base.ReadWhole && !toolcontract.IsClass(tool, toolcontract.ClassPartialFileChange) {
 		return sourceview.Text{}, &toolrejection.ToolReject{Code: policycode.EditorDocumentReadRequired, Data: map[string]any{"path": resolved.DisplayPath, "document_id": base.ID}}
 	}
 	return sourceview.Text{Content: base.Text, Editor: &base}, nil
@@ -154,7 +155,7 @@ func landEditedText(ctx context.Context, tctx tools.ToolContext, tool string, re
 	}
 	delivery.Commit(ctx)
 	applied.Document.ReadWhole = true
-	if tool != "write" {
+	if toolcontract.IsClass(tool, toolcontract.ClassPartialFileChange) {
 		applied.Document.ReadWhole = st.Editor.ReadWhole
 		applied.Document.ReadSpans = st.Editor.ReadSpans
 	}

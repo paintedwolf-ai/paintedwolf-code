@@ -379,6 +379,9 @@ func publishProfileAndRunnerScalars(
 	allReachable := toolNameSet(append(slices.Clone(offered), requestable...))
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 	connects := command.mutation && command.externalExec
+	localListenTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)
+	loopbackConnectTools := runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)
+	producesVisual := command.externalExec || anyOfferedInClass(offeredSet, toolcontract.ClassProducesVisual)
 
 	return firstErr(
 		PublishReaderScalar(buildPub, ReaderFactProfileCommandMutation, command.mutation),
@@ -393,6 +396,9 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactProfileHasSummarize, offeredSet["summarize"] || toolcontract.CommandLanguageReachable("summarize", reachHeld)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasSurveyRepo, offeredSet["survey_repo"] || toolcontract.CommandLanguageReachable("repo-map", reachHeld)),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasTerminalCapture, command.externalExec),
+		PublishReaderScalar(buildPub, ReaderFactProfileProducesVisual, producesVisual),
+		PublishReaderScalar(buildPub, ReaderFactProgramLocalListen, anyToolInClass(localListenTools, toolcontract.ClassProgramExecution)),
+		PublishReaderScalar(buildPub, ReaderFactProgramLoopbackConnect, anyToolInClass(loopbackConnectTools, toolcontract.ClassProgramExecution)),
 		PublishReaderScalar(buildPub, ReaderFactProfileCanParkCommand, toolschema.SchemaAcceptsField(effectiveSchemas["command"], "until_complete")),
 		PublishReaderScalar(buildPub, ReaderFactProfileHasWriteTools, len(writeTools) > 0 || command.mutation),
 		PublishReaderScalar(buildPub, ReaderFactProfileMutationCapable, mutationCapable),
@@ -401,8 +407,8 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactRunnerCapabilityRequestTools, projectedSchemaTools(offered, effectiveSchemas, "capability_request", true)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerDirectIPTools, runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityDirectIP, "capability_request.direct_ip", connects)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerHostResourcesTools, projectedSchemaTools(offered, effectiveSchemas, "capability_request.host_resources", false)),
-		PublishReaderScalar(buildPub, ReaderFactRunnerLocalListenTools, runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLocalListen, "capability_request.local_listen", connects)),
-		PublishReaderScalar(buildPub, ReaderFactRunnerLoopbackConnectTools, runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityLoopbackConnect, "capability_request.loopback_connect", connects)),
+		PublishReaderScalar(buildPub, ReaderFactRunnerLocalListenTools, localListenTools),
+		PublishReaderScalar(buildPub, ReaderFactRunnerLoopbackConnectTools, loopbackConnectTools),
 		PublishReaderScalar(buildPub, ReaderFactRunnerSecretUseTools, projectedSchemaTools(offered, effectiveSchemas, "secret_use", false)),
 		PublishReaderScalar(buildPub, ReaderFactRunnerSecretVariableTools, runnerSecretVariableTools),
 		PublishReaderScalar(buildPub, ReaderFactSecretProcessEnvAdmitted, secretProcessEnvAdmitted),
@@ -414,6 +420,24 @@ func publishProfileAndRunnerScalars(
 		PublishReaderScalar(buildPub, ReaderFactToolCheckVerifyTools, verifyToolsForCheck(offeredSet, command.externalExec)),
 		PublishReaderScalar(buildPub, ReaderFactToolCheckWriteTools, writeTools),
 	)
+}
+
+func anyOfferedInClass(offered map[string]bool, class toolcontract.Class) bool {
+	for _, name := range toolcontract.ClassMembers(class) {
+		if offered[name] {
+			return true
+		}
+	}
+	return false
+}
+
+func anyToolInClass(tools []string, class toolcontract.Class) bool {
+	for _, name := range tools {
+		if toolcontract.IsClass(name, class) {
+			return true
+		}
+	}
+	return false
 }
 
 func publishRoleReaderScalars(

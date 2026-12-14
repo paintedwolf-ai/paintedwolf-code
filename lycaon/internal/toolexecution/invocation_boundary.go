@@ -94,7 +94,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)
-	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
+	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != toolcontract.ToolJqEdit && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
 			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
@@ -341,7 +341,7 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	// Process operations review their resolved instances inside the owner.
-	if tool == "process_list" || tool == "process_signal" {
+	if toolcontract.IsClass(tool, toolcontract.ClassProcessControl) {
 		return args, nil
 	}
 	if decision.RequiresApproval {

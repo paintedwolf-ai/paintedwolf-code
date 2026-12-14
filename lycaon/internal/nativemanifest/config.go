@@ -100,6 +100,20 @@ type Config struct {
 	CommandActivity CommandActivity `yaml:"command_activity"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
+	// Properties holds additive per-tool argument and result metadata.
+	Properties ToolProperties `yaml:",inline"`
+}
+
+// ToolProperties holds additive per-tool argument and result metadata.
+type ToolProperties struct {
+	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
+	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
+	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
+	KeystrokeArg map[string]string `yaml:"keystroke_arg"`
+	// DisplayOnlyArgs names arguments omitted from invocation argument digests.
+	DisplayOnlyArgs map[string][]string `yaml:"display_only_args"`
+	// ProgramResultVersion names a non-default command-program result version emitted by a tool.
+	ProgramResultVersion map[string]int `yaml:"program_result_version"`
 }
 
 // Load reads the native tool and operation manifests as one contract set.
@@ -124,7 +138,10 @@ func Load() (Config, error) {
 // absorb merges one manifest. Grouped lists combine; a name keyed in both
 // manifests is an error, because one name has one contract.
 func (c *Config) absorb(part Config) error {
-	into, from := reflect.ValueOf(c).Elem(), reflect.ValueOf(part)
+	return absorbStruct(reflect.ValueOf(c).Elem(), reflect.ValueOf(part))
+}
+
+func absorbStruct(into, from reflect.Value) error {
 	for i := range into.NumField() {
 		dst, src := into.Field(i), from.Field(i)
 		switch dst.Kind() {
@@ -146,6 +163,12 @@ func (c *Config) absorb(part Config) error {
 				}
 			}
 		case reflect.Struct:
+			if dst.Type() == reflect.TypeOf(ToolProperties{}) {
+				if err := absorbStruct(dst, src); err != nil {
+					return err
+				}
+				continue
+			}
 			if src.IsZero() {
 				continue
 			}
@@ -605,14 +628,70 @@ func (c Config) ValidateDetachAfterBudget(known func(string) bool) error {
 	return nil
 }
 
-// ValidateSocketArg checks known tool names and non-empty argument names.
-func (c Config) ValidateSocketArg(known func(string) bool) error {
-	for tool, arg := range c.SocketArg {
+func validateToolArg(field string, entries map[string]string, known func(string) bool) error {
+	for tool, arg := range entries {
 		if !known(strings.TrimSpace(tool)) {
-			return fmt.Errorf("socket_arg: unknown tool %q", tool)
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
 		}
 		if strings.TrimSpace(arg) == "" {
-			return fmt.Errorf("socket_arg[%s]: empty argument name", tool)
+			return fmt.Errorf("%s[%s]: empty argument name", field, tool)
+		}
+	}
+	return nil
+}
+
+func validateToolArgList(field string, entries map[string][]string, known func(string) bool) error {
+	for tool, args := range entries {
+		tool = strings.TrimSpace(tool)
+		if !known(tool) {
+			return fmt.Errorf("%s: unknown tool %q", field, tool)
+		}
+		if len(args) == 0 {
+			return fmt.Errorf("%s[%s]: requires at least one argument", field, tool)
+		}
+		seen := map[string]bool{}
+		for _, arg := range args {
+			arg = strings.TrimSpace(arg)
+			if arg == "" {
+				return fmt.Errorf("%s[%s]: empty argument name", field, tool)
+			}
+			if seen[arg] {
+				return fmt.Errorf("%s[%s]: duplicate argument %q", field, tool, arg)
+			}
+			seen[arg] = true
+		}
+	}
+	return nil
+}
+
+// ValidateSocketArg checks known tool names and non-empty argument names.
+func (c Config) ValidateSocketArg(known func(string) bool) error {
+	return validateToolArg("socket_arg", c.SocketArg, known)
+}
+
+// ValidatePaginatedArguments checks known tool names and non-empty unique pagination argument names.
+func (c Config) ValidatePaginatedArguments(known func(string) bool) error {
+	return validateToolArgList("paginated_arguments", c.Properties.PaginatedArguments, known)
+}
+
+// ValidateKeystrokeArg checks known tool names and non-empty keystroke argument names.
+func (c Config) ValidateKeystrokeArg(known func(string) bool) error {
+	return validateToolArg("keystroke_arg", c.Properties.KeystrokeArg, known)
+}
+
+// ValidateDisplayOnlyArgs checks known tool names and non-empty unique display-only argument names.
+func (c Config) ValidateDisplayOnlyArgs(known func(string) bool) error {
+	return validateToolArgList("display_only_args", c.Properties.DisplayOnlyArgs, known)
+}
+
+// ValidateProgramResultVersion checks known tool names and positive result versions.
+func (c Config) ValidateProgramResultVersion(known func(string) bool) error {
+	for tool, version := range c.Properties.ProgramResultVersion {
+		if !known(strings.TrimSpace(tool)) {
+			return fmt.Errorf("program_result_version: unknown tool %q", tool)
+		}
+		if version < 1 {
+			return fmt.Errorf("program_result_version[%s]: version must be positive, got %d", tool, version)
 		}
 	}
 	return nil

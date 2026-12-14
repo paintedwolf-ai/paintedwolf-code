@@ -71,6 +71,13 @@ var toolPropertyBindings = []ToolPropertyBinding{
 		Description:  "catalog tool contract owner is handoff",
 		Read:         func(c InvocationClasses) bool { return c.Handoff },
 	},
+	{
+		Property:     "changes_files",
+		FactName:     "paintedwolf.tool_changes_files",
+		SourceSymbol: ToolPropertySourceSymbol,
+		Description:  "catalog tool contract supports CapabilityFileChange",
+		Read:         func(c InvocationClasses) bool { return c.ChangesFiles },
+	},
 }
 
 // ToolPropertyBindings returns the catalog-derived tool-property OAR binding

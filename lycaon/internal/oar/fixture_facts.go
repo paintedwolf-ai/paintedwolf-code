@@ -109,6 +109,7 @@ func factsToContext(facts map[string]any) *GuardContext {
 	setBool("tool_is_program", &gc.Invocation.ToolIsProgram)
 	setBool("tool_is_task", &gc.Invocation.ToolIsTask)
 	setBool("tool_payload_chunkable", &gc.Invocation.ToolPayloadChunkable)
+	setBool("tool_changes_files", &gc.Invocation.ToolChangesFiles)
 	setBool("tool_is_delegation", &gc.Invocation.ToolIsDelegation)
 	setBool("tool_is_handoff", &gc.Invocation.ToolIsHandoff)
 	setBool("path_outside_scope", &gc.Access.PathOutsideScope)

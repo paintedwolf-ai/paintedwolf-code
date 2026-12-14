@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -46,7 +47,7 @@ func runCommandSnapshotCapture(
 	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
-	if toolName != "command" {
+	if toolName != toolcontract.ToolCommand {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_is_command_only"})
 	}
 	if field := tools.CommandCaptureConflict(args, tools.CommandSnapshotCapture); field != "" {

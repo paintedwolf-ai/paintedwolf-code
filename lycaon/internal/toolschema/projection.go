@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Function parameter roots exclude relational constraints.
@@ -101,8 +103,9 @@ func PruneAskUserSchema(schema map[string]any) map[string]any {
 // command, the profile's wait conditions, and Ask-mode ask_user. Tool metadata
 // and reader facts both narrow through it.
 func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOptions) map[string]any {
-	switch strings.TrimSpace(toolName) {
-	case "command":
+	name := strings.TrimSpace(toolName)
+	switch {
+	case toolcontract.IsClass(name, toolcontract.ClassAskReadOnlySurface):
 		if opts.CommandReadOnly {
 			rawSchema = PruneCommandReadOnlySchema(rawSchema)
 		}
@@ -113,11 +116,11 @@ func NarrowToolSchema(toolName string, rawSchema map[string]any, opts ProjectOpt
 			properties, _ := rawSchema["properties"].(map[string]any)
 			delete(properties, "progress_update")
 		}
-	case "wait":
+	case name == toolcontract.ToolWait:
 		if opts.PruneWaitConditions {
 			return PruneWaitConditionSchema(rawSchema, opts.WaitConditions)
 		}
-	case "ask_user":
+	case name == toolcontract.ToolAskUser:
 		if opts.AskMode {
 			return PruneAskUserSchema(rawSchema)
 		}

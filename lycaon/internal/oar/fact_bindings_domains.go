@@ -34,7 +34,7 @@ const (
 	CredentialSourceSymbol           = "github.com/lycaon/lycaon/internal/oar.CredentialFacts"
 	RecoveryToolsSourceSymbol        = "github.com/lycaon/lycaon/internal/tools.RegisterRecoveryFacts"
 	DiagnosticKnowledgeSourceSymbol  = "github.com/lycaon/lycaon/internal/oarcopy.PublishDiagnosticKnowledge"
-	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.FactsFromData"
+	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.DiagnosticFactsFromData"
 	NextStepsSourceSymbol            = "github.com/lycaon/lycaon/internal/oar.ResolveNextSteps"
 )
 
@@ -175,7 +175,7 @@ func bindToolProperty(binding toolcontract.ToolPropertyBinding) domainFactBindin
 	src := FactSource{Symbol: binding.SourceSymbol, Kind: SourceCatalogProperty, Description: binding.Description}
 	return bindScalar(NewFactKey[bool](binding.FactName, oarcore.TypeBool), src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 		func(gc *GuardContext) bool {
-			return binding.Read(toolcontract.InvocationClassesOf(gc.Invocation.Tool))
+			return binding.Read(gc.Invocation.ResolvedClasses())
 		})
 }
 

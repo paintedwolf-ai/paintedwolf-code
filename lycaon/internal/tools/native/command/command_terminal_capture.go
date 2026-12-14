@@ -32,7 +32,7 @@ func runCommandTerminalCapture(
 	extraWriteRoots []string,
 	toolName string,
 ) (RunOutcome, error) {
-	if toolName != "command" {
+	if contract, ok := toolcontract.Lookup(toolName); !ok || !contract.Supports(toolcontract.CapabilityTerminalCapture) {
 		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "terminal_capture_is_command_only"})
 	}
 	if field := tools.CommandCaptureConflict(args, tools.CommandTerminalCapture); field != "" {
