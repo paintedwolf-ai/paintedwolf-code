@@ -71,9 +71,9 @@ func (s *CatalogSnapshot) ResolveContinuationPolicyFor(ns providerkind.ModelIDNa
 }
 
 var (
-	catalogWriteMu       sync.Mutex
-	activeCatalog        atomic.Pointer[CatalogSnapshot]
-	directOverrideGen    atomic.Uint64
+	catalogWriteMu    sync.Mutex
+	activeCatalog     atomic.Pointer[CatalogSnapshot]
+	directOverrideGen atomic.Uint64
 )
 
 func storeActiveCatalogLocked(snap *CatalogSnapshot) {

@@ -597,7 +597,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		replayedReasoning    bool
 	}
 	validTuples := map[observedTuple]string{
-		{reasoningEffort: "", thinkingType: "", promptCacheKey: "", promptCacheRetention: "", replayedReasoning: false}:               "revA",
+		{reasoningEffort: "", thinkingType: "", promptCacheKey: "", promptCacheRetention: "", replayedReasoning: false}:                   "revA",
 		{reasoningEffort: "", thinkingType: "enabled", promptCacheKey: "sess-race", promptCacheRetention: "24h", replayedReasoning: true}: "revB",
 		{reasoningEffort: "medium", thinkingType: "", promptCacheKey: "sess-race", promptCacheRetention: "", replayedReasoning: true}:     "revC",
 	}
