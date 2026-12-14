@@ -357,8 +357,8 @@ func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeT
 type primaryDisturbanceSnapshot struct {
 	scans       []string
 	events      []repochange.Event
-	epochBefore uint64
-	epochAfter  uint64
+	epochBefore repochange.Epoch
+	epochAfter  repochange.Epoch
 	rootCount   int
 	envPath     string
 	wantEnv     []byte
@@ -366,7 +366,7 @@ type primaryDisturbanceSnapshot struct {
 
 func checkPrimaryUntouched(s primaryDisturbanceSnapshot) error {
 	if len(s.scans) != 0 || len(s.events) != 0 || s.epochAfter != s.epochBefore || s.rootCount != 1 {
-		return fmt.Errorf("primary disturbed: scans=%v events=%v epoch=%d->%d roots=%d", s.scans, s.events, s.epochBefore, s.epochAfter, s.rootCount)
+		return fmt.Errorf("primary disturbed: scans=%v events=%v epoch=%v->%v roots=%d", s.scans, s.events, s.epochBefore, s.epochAfter, s.rootCount)
 	}
 	gotEnv, err := os.ReadFile(s.envPath)
 	if err != nil {
@@ -385,8 +385,8 @@ func TestPrimaryUntouchedGuardRejectsDisturbances(t *testing.T) {
 	testutil.FailErr(t, "seed env", os.WriteFile(envPath, initialEnv, 0o600))
 
 	base := primaryDisturbanceSnapshot{
-		epochBefore: 7,
-		epochAfter:  7,
+		epochBefore: repochange.Epoch{BootID: "boot", Value: 7},
+		epochAfter:  repochange.Epoch{BootID: "boot", Value: 7},
 		rootCount:   1,
 		envPath:     envPath,
 		wantEnv:     initialEnv,
