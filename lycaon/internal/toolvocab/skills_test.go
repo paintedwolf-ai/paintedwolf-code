@@ -266,18 +266,17 @@ func TestSkillMutatingCommandFormsNeedCommandMutation(t *testing.T) {
 func TestUnreachableNamesCommandForms(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{{ID: "stock"}}, toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	corpus := "Run `edit`, `replace-lines`, `repo-map`, `summarize`, and `code_rewrite`."
+	corpus := "Run `edit`, `replace-lines`, `code-rewrite`, and `code_rewrite`."
 	for _, tc := range []struct {
 		name      string
 		reachable map[string]bool
 		want      []string
 	}{
-		{"nothing", nil, []string{"code_rewrite", "edit", "replace-lines", "repo-map", "summarize"}},
-		{"command only", map[string]bool{"command": true}, []string{"code_rewrite", "edit", "replace-lines", "repo-map", "summarize"}},
-		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code_rewrite", "repo-map", "summarize"}},
-		{"survey tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "survey_repo": true}, []string{"code_rewrite", "summarize"}},
-		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, []string{"repo-map", "summarize"}},
-		{"summarize tool", map[string]bool{"summarize": true}, []string{"code_rewrite", "edit", "replace-lines", "repo-map"}},
+		{"nothing", nil, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
+		{"command only", map[string]bool{"command": true}, []string{"code-rewrite", "code_rewrite", "edit", "replace-lines"}},
+		{"command mutation", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}, []string{"code-rewrite", "code_rewrite"}},
+		{"rewrite tool", map[string]bool{"command": true, toolcontract.ReachCommandMutation: true, "code_rewrite": true}, nil},
+		{"rewrite tool without command", map[string]bool{"code_rewrite": true}, []string{"code-rewrite", "edit", "replace-lines"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := toolvocab.UnreachableNames(catalog, corpus, tc.reachable)
@@ -290,18 +289,31 @@ func TestUnreachableNamesCommandForms(t *testing.T) {
 	if len(held) != 0 {
 		t.Fatalf("held tool reported unreachable: %v", held)
 	}
-	// The survey-repo alias of the repo-map form is gated on command and survey_repo.
-	alias := "Map the tree with `survey-repo` first."
+	// Live command-backed operations (grep) and aliases (egrep -> grep) stay gated on command reachability.
+	search := "Search the tree with `grep` first."
 	for _, tc := range []struct {
 		reachable map[string]bool
 		want      string
 	}{
-		{map[string]bool{"command": true, "survey_repo": true}, ""},
-		{map[string]bool{"command": true}, "survey-repo"},
-		{map[string]bool{"survey_repo": true}, "survey-repo"},
+		{map[string]bool{"command": true}, ""},
+		{nil, "grep"},
 	} {
-		if got := toolvocab.UnreachableNames(catalog, alias, tc.reachable); strings.Join(got, ",") != tc.want {
-			t.Fatalf("alias with %v: UnreachableNames = %v, want %q", tc.reachable, got, tc.want)
+		if got := toolvocab.UnreachableNames(catalog, search, tc.reachable); strings.Join(got, ",") != tc.want {
+			t.Fatalf("grep with %v: UnreachableNames = %v, want %q", tc.reachable, got, tc.want)
+		}
+	}
+	if !toolcontract.CommandLanguageReachable("egrep", map[string]bool{"command": true}) ||
+		toolcontract.CommandLanguageReachable("egrep", nil) {
+		t.Fatal("egrep alias must follow command reachability")
+	}
+	// Removed bare external names must not be reserved as native command forms.
+	removed := "Run `repo-map`, `survey-repo`, `summarize`, or `outline` if installed."
+	if got := toolvocab.UnreachableNames(catalog, removed, nil); len(got) != 0 {
+		t.Fatalf("removed bare external names flagged as reserved command forms: %v", got)
+	}
+	for _, name := range []string{"repo-map", "survey-repo", "summarize", "outline"} {
+		if toolcontract.CommandLanguageReachable(name, map[string]bool{"command": true}) {
+			t.Fatalf("removed bare external name %q still reported command-language reachable", name)
 		}
 	}
 }

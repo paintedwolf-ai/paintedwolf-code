@@ -1195,7 +1195,7 @@
       "branch_instruction": "{% if paintedwolf.grep_pattern_literal %}Search a narrower range of the input.{% else %}Use a fixed-string search (-F) when regular expressions are unnecessary.{% endif %}",
       "category": "recoverable",
       "emit": "guard:grep",
-      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.grep_nested_repeat %}grep: nested repetition exceeds the pattern budget.{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}{% endif %}"
+      "summary": "{% if paintedwolf.grep_input_path %}grep stopped at {{ paintedwolf.grep_input_path }} line {{ paintedwolf.grep_stop_line }}, a {{ paintedwolf.grep_record_bytes }}-byte record.{% else %}{% if paintedwolf.limit_id %}grep: {{ paintedwolf.limit_id }} limit exceeded ({{ paintedwolf.observed }} \u003e {{ paintedwolf.maximum }}).{% else %}{% if paintedwolf.max_len %}grep: pattern exceeds the {{ paintedwolf.max_len }}-byte limit.{% else %}grep: pattern budget exceeded.{% endif %}{% endif %}{% endif %}"
     },
     "GREP_PATH_NOT_FOUND": {
       "branch_instruction": "Branch on Code; pick an existing path before retrying grep",
@@ -3198,65 +3198,11 @@
       "emit": "guard:workflow",
       "summary": "The active session is not accepting a review verdict."
     },
-    "SUMMARIZE_CONTENT_TOO_LARGE": {
-      "branch_instruction": "Branch on Code; use path/paths or shrink content",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "`summarize` inline content is {{ paintedwolf.bytes }} bytes, above the {{ paintedwolf.cap }}-byte cap."
-    },
-    "SUMMARIZE_CURSOR_STALE": {
-      "branch_instruction": "Remove cursor and retry the same scope once",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "`summarize` received a cursor that is not valid for this scope and source generation."
-    },
-    "SUMMARIZE_NO_INPUT": {
-      "branch_instruction": "{% if paintedwolf.can_summarize %}Branch on Code; call `summarize` with a path (or paths/content) and retry once{% else %}Branch on Code; supply path, paths, or content when summarization is offered{% endif %}",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "`summarize` was called with no material — path, paths, and content were all missing or empty."
-    },
-    "SUMMARIZE_NO_MATERIAL": {
-      "branch_instruction": "Keep this failed gather separate from evidence that the requested material does not exist.",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "`summarize` gathered no usable material{% if paintedwolf.paths %} from {{ paintedwolf.paths }}{% endif %}{% if paintedwolf.pattern %} for pattern {{ paintedwolf.pattern }}{% endif %}."
-    },
-    "SUMMARIZE_PATHS_MISSING": {
-      "branch_instruction": "Branch on Code; fix paths and retry once",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "Some requested summarize inputs do not exist: {{ paintedwolf.missing_paths }}."
-    },
-    "SUMMARIZE_PATTERN_NEEDS_PATH": {
-      "branch_instruction": "Add path (or paths) as a sibling key alongside pattern and retry once",
-      "category": "recoverable",
-      "emit": "guard:summarize",
-      "summary": "`summarize` received pattern but no path or paths — content grep must be scoped."
-    },
     "SURFACE_CLAIM_UNGROUNDED": {
       "branch_instruction": "Return a partial result and name the missing runtime observation in remaining_risk when capture is unavailable. Preserve completed work; do not replay a mutating command merely to add a screenshot.",
       "category": "recoverable",
       "emit": "guard:worker_summary",
       "summary": "A claim about how a running UI or app behaves has no runtime surface snapshot evidence (page capture for DOM; sealed terminal_capture or held terminal_snapshot for terminal screens). Cited instead: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}"
-    },
-    "SURVEY_BUNDLE_REQUIRED": {
-      "branch_instruction": "Branch on Code; retry with a valid bundle id from your Tools section",
-      "category": "recoverable",
-      "emit": "guard:survey",
-      "summary": "{% if paintedwolf.command_form %}{{ paintedwolf.command_form }}{% else %}survey_repo{% endif %} was called without a bundle argument."
-    },
-    "SURVEY_BUNDLE_UNKNOWN": {
-      "branch_instruction": "Choose an intended listed bundle, or an offered scoped search tool for an ad-hoc query",
-      "category": "recoverable",
-      "emit": "guard:survey",
-      "summary": "{% if paintedwolf.command_form %}{{ paintedwolf.command_form }} bundle {{ paintedwolf.bundle }} is not in the catalog.{% else %}survey_repo bundle {{ paintedwolf.bundle }} is not in the catalog.{% endif %}"
-    },
-    "SURVEY_GLOB_INVALID": {
-      "branch_instruction": "Branch on Code; correct the glob and retry",
-      "category": "recoverable",
-      "emit": "guard:grep",
-      "summary": "Invalid discovery glob: {{ paintedwolf.detail }}."
     },
     "SURVEY_INVENTORY_WARMING": {
       "branch_instruction": "Branch on Code; retry later or narrow the path",

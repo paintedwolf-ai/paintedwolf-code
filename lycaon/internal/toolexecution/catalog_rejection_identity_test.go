@@ -20,7 +20,6 @@ func TestCatalogIntrinsicRejectionsKeepTheirIdentity(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tc := range []struct{ tool, code string }{
 		{"read", "READ_FILE_TOO_LARGE"},
-		{"summarize", "READ_FILE_TOO_LARGE"},
 		{"diff", "READ_FILE_TOO_LARGE"},
 		{"jq_edit", "READ_FILE_TOO_LARGE"},
 		{"edit", "EDIT_FILE_TOO_LARGE"},
