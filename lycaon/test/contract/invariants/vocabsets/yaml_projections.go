@@ -140,7 +140,9 @@ func detectionPairs(r *invariants.Run, sets []LiteralSet) []string {
 	}
 	index := slices.IndexFunc(doc.Mappings, func(m struct {
 		ID string `yaml:"id"`
-	}) bool { return m.ID == "structured-ownership-transfer" })
+	}) bool {
+		return m.ID == "structured-ownership-transfer"
+	})
 	const managed = "/detection/selection_managed_endpoint/CommandLine|contains"
 	const cluster = detectorRules + "search-cluster/rules/"
 	var issues []string

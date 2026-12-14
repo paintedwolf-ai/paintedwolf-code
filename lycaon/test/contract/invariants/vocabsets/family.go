@@ -39,7 +39,7 @@ var Family = invariants.Family{
 				invariants.Dir("lycaon-den/src"),
 				invariants.Dir("scripts"),
 			},
-			Exempt: duplicateSetExemptions,
+			Exempt: slices.Concat(duplicateSetExemptions, detectorChoices()),
 			Check:  literalSetsDoNotDuplicateAcrossFiles,
 		},
 	},
@@ -202,15 +202,23 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 			files = map[string]site{}
 			byMembers[key] = files
 		}
-		prev, exists := files[s.File]
+		participant := s.File
+		if s.Lang == "yaml" {
+			participant += "#" + s.Location
+		}
+		prev, exists := files[participant]
 		if !exists || s.Line < prev.line {
-			files[s.File] = site{file: s.File, line: s.Line}
+			files[participant] = site{file: s.File, line: s.Line}
 		}
 	}
 
 	keys := make([]string, 0, len(byMembers))
 	for k, files := range byMembers {
-		if len(files) >= 2 {
+		participants := map[string]bool{}
+		for _, entry := range files {
+			participants[entry.file] = true
+		}
+		if len(participants) >= 2 {
 			keys = append(keys, k)
 		}
 	}
@@ -226,11 +234,13 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 			continue
 		}
 		locs := make([]string, 0, len(files))
+		distinct := map[string]bool{}
 		for _, st := range files {
+			distinct[st.file] = true
 			locs = append(locs, fmt.Sprintf("%s:%d", st.file, st.line))
 		}
 		sort.Strings(locs)
 		r.Report("literal set [%s] is duplicated across %d files: %s",
-			strings.Join(members[key], ","), len(locs), strings.Join(locs, ", "))
+			strings.Join(members[key], ","), len(distinct), strings.Join(locs, ", "))
 	}
 }
