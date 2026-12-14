@@ -115,7 +115,10 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 			if err := tx.Commit(); err != nil {
 				return Checkout{}, false, err
 			}
-			c := checkoutFromRow(row)
+			c, err := checkoutFromRow(row)
+			if err != nil {
+				return Checkout{}, false, err
+			}
 			inv.recordWitness(key, c)
 			return c, false, nil
 		}
@@ -174,7 +177,10 @@ func (inv *Inventory) EnsureRegisteredCheckout(ctx context.Context, spec RepoSpe
 	if err := tx.Commit(); err != nil {
 		return Checkout{}, false, err
 	}
-	c := checkoutFromRow(inserted)
+	c, err := checkoutFromRow(inserted)
+	if err != nil {
+		return Checkout{}, false, err
+	}
 	inv.recordWitness(key, c)
 	return c, true, nil
 }

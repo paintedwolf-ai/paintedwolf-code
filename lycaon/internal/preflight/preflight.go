@@ -30,8 +30,10 @@ func severity(s Status) int {
 		return 2
 	case StatusDegraded:
 		return 1
-	default:
+	case StatusOK:
 		return 0
+	default:
+		return 3
 	}
 }
 

@@ -62,9 +62,9 @@ func TurnCloseoutReasonText(reason TurnCloseoutReason) string {
 	case TurnCloseoutBlockedLoop:
 		return "the same tool call was blocked too many times in a row"
 	case TurnCloseoutIterationCap:
-		fallthrough
-	default:
 		return "the per-turn tool-iteration limit was reached"
+	default:
+		return ""
 	}
 }
 

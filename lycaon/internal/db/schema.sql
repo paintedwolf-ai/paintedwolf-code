@@ -5028,7 +5028,11 @@ CREATE TABLE IF NOT EXISTS scan_finding_ledger (
     -- Coverage and execution identity of the scan that stopped reporting the
     -- finding; read-time state derivation uses both.
     left_target_kind TEXT NOT NULL DEFAULT '',
-    left_coverage TEXT NOT NULL DEFAULT '',
+    left_coverage TEXT NOT NULL DEFAULT '' CHECK (left_coverage = '' OR left_coverage IN (
+        -- codegen:ScanCoverageStatus:start
+        'complete', 'bounded', 'partial', 'unavailable'
+        -- codegen:ScanCoverageStatus:end
+    )),
     left_execution TEXT NOT NULL DEFAULT '',
     -- Cached ignore match, re-applied when the ignore file's digest changes.
     -- ignore_expires is a calendar day compared at read time.
@@ -5156,7 +5160,7 @@ SELECT
                  'bounded', 'partial'
                  -- codegen:ScanCoverageStatus.incomplete_observation:end
              ) THEN 'not_observed'
-        ELSE 'unverified'
+        WHEN ledger.left_coverage = '' OR ledger.left_coverage = 'unavailable' THEN 'unverified'
     END AS TEXT) AS ledger_state
 FROM scan_finding_ledger AS ledger
 JOIN scan_series AS series

@@ -77,7 +77,7 @@ func (m *queueMachine) running() int {
 func (m *queueMachine) enqueue(rt *rapid.T) {
 	id := fmt.Sprintf("job-%03d", len(m.jobs))
 	m.nextAt = m.nextAt.Add(time.Second)
-	got, err := m.queue.EnqueueWithProjectID(context.Background(), testdbseed.DefaultProjectID, api.WorkerTask{
+	got, err := m.queue.EnqueueWithProjectID(context.Background(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		ID: id, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
 		Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal, CreatedAt: m.nextAt,
 	})

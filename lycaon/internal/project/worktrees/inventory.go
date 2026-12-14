@@ -4,6 +4,7 @@ package worktrees
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -200,7 +201,7 @@ func (inv *Inventory) Get(ctx context.Context, projectID, checkoutID string) (Ch
 		}
 		return Checkout{}, err
 	}
-	return checkoutFromRow(row), nil
+	return checkoutFromRow(row)
 }
 
 // ListStored returns currently active stored checkouts for a repository without refreshing Git.
@@ -214,7 +215,11 @@ func (inv *Inventory) ListStored(ctx context.Context, projectID, repoID string) 
 	}
 	out := make([]Checkout, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, checkoutFromRow(row))
+		c, err := checkoutFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -231,7 +236,11 @@ func (inv *Inventory) ListSuperseded(ctx context.Context, projectID, repoID, che
 	}
 	out := make([]Checkout, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, checkoutFromRow(row))
+		c, err := checkoutFromRow(row)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -271,7 +280,10 @@ func VerifyLiveCheckout(ctx context.Context, database db.Handle, projectID, chec
 		}
 		return Checkout{}, err
 	}
-	c := checkoutFromRow(row)
+	c, err := checkoutFromRow(row)
+	if err != nil {
+		return Checkout{}, err
+	}
 	if c.State != CheckoutActive {
 		return c, ErrCheckoutRetired
 	}
@@ -310,13 +322,18 @@ func matchesLiveIdentity(recorded, current string) bool {
 	return recorded == current
 }
 
-func checkoutFromRow(row db.SourceWorktrees) Checkout {
+func checkoutFromRow(row db.SourceWorktrees) (Checkout, error) {
 	createdAt, _ := db.ParseTime(row.CreatedAt)
 	updatedAt, _ := db.ParseTime(row.UpdatedAt)
 	retiredAt, _ := db.ParseTime(row.RetiredAt)
-	kind := gitrepo.CheckoutLinked
-	if row.Kind == string(gitrepo.CheckoutPrimary) {
+	var kind gitrepo.CheckoutKind
+	switch gitrepo.CheckoutKind(row.Kind) {
+	case gitrepo.CheckoutPrimary:
 		kind = gitrepo.CheckoutPrimary
+	case gitrepo.CheckoutLinked:
+		kind = gitrepo.CheckoutLinked
+	default:
+		return Checkout{}, fmt.Errorf("worktrees: unknown checkout kind %q for %s", row.Kind, row.ID)
 	}
 	return Checkout{
 		ID:               row.ID,
@@ -345,7 +362,7 @@ func checkoutFromRow(row db.SourceWorktrees) Checkout {
 		CreatedAt:        createdAt,
 		UpdatedAt:        updatedAt,
 		RetiredAt:        retiredAt,
-	}
+	}, nil
 }
 
 func canonicalPath(path string) string {

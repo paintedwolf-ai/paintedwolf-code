@@ -198,6 +198,8 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 		return "agents/coordinator-surface-synthesis.md"
 	}
 	switch posture {
+	case api.SessionPostureBuild:
+		return "agents/coordinator-surface-build.md"
 	case api.SessionPostureOrchestrate:
 		return "agents/coordinator-surface-orchestrate.md"
 	case api.SessionPostureSpec:
@@ -205,7 +207,7 @@ func postureSurfaceTemplate(posture api.SessionPosture, surfaceID string) string
 	case api.SessionPostureVet:
 		return "agents/coordinator-surface-vet.md"
 	default:
-		return "agents/coordinator-surface-build.md"
+		return ""
 	}
 }
 

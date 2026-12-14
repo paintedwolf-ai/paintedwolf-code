@@ -226,11 +226,13 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 		return "file_change:" + p
 	case "manual":
 		return "run_now"
-	default:
+	case "timer", nil, "":
 		if s, ok := detail["scheduled_for"].(string); ok && s != "" {
 			return "timer:" + s
 		}
 		return "timer:" + scheduledFor.UTC().Format(time.RFC3339)
+	default:
+		return fmt.Sprintf("unknown:%v", detail["kind"])
 	}
 }
 

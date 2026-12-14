@@ -301,12 +301,16 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 	}
 	if err == nil {
 		if in.SHA256 != "" && head.ContentSha256 != "" && head.ContentSha256 != in.SHA256 {
-			if err := s.recordBatchTx(ctx, q, []preparedRecord{{RecordInput: normalizedInput(RecordInput{
+			norm, err := normalizedInput(RecordInput{
 				RecordLocation: RecordLocation{RootID: in.RootID, Path: in.Path, EntryKind: in.EntryKind},
 				ProjectID:      in.ProjectID, BranchID: in.BranchID, FileID: head.FileID,
 				Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal,
 				AfterSHA256: in.SHA256, After: in.Content, AfterSize: in.Size,
-				Cause: "open_observation", CaptureQuality: "observed", TS: in.TS}), objects: map[string]*db.UpsertSourceBlobObjectParams{in.SHA256: in.object}}}); err != nil {
+				Cause: "open_observation", CaptureQuality: "observed", TS: in.TS})
+			if err != nil {
+				return TrackedFile{}, err
+			}
+			if err := s.recordBatchTx(ctx, q, []preparedRecord{{RecordInput: norm, objects: map[string]*db.UpsertSourceBlobObjectParams{in.SHA256: in.object}}}); err != nil {
 				return TrackedFile{}, err
 			}
 			updated, err := q.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{

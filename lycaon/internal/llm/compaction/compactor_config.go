@@ -6,18 +6,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/limits"
-)
-
-// Defaults fill omitted budget fields.
-const (
-	defaultBudgetTriggerPct        = 60
-	defaultHardCeilingPct          = 85
-	defaultTargetTokensPct         = 35
-	defaultSummaryInputTokens      = 8192
-	defaultSummaryRetryInputTokens = 3072
-	defaultSummaryMessageTokens    = 512
-	defaultSummaryOutputTokens     = 1536
 )
 
 // CompactionConfig is the on-disk compaction.yaml shape.
@@ -62,12 +50,6 @@ const (
 	WindowSourceAuto     = "auto"
 	WindowSourceExplicit = "explicit"
 )
-
-// DefaultLiveBudgetPct is live_budget = true_window × pct / 100 when YAML omits or zeros the field.
-const DefaultLiveBudgetPct = 75
-
-// DefaultMaxLiveBudgetTokens caps the live budget when YAML omits or zeros the field.
-const DefaultMaxLiveBudgetTokens = 196608
 
 var (
 	bundledCompactionOnce sync.Once
@@ -120,40 +102,32 @@ func decodeCompactionConfig(data []byte, base CompactionConfig) (CompactionConfi
 }
 
 func NormalizeConfig(cfg CompactionConfig) (CompactionConfig, error) {
-	if cfg.SessionMinSavingsTokens == 0 {
-		cfg.SessionMinSavingsTokens = 256
-	}
-	if cfg.MinSavingsPct == 0 {
-		cfg.MinSavingsPct = 10
-	}
-	if cfg.SessionMinSavingsTokens < 0 || cfg.MinSavingsPct < 1 || cfg.MinSavingsPct > 100 {
+	if cfg.SessionMinSavingsTokens <= 0 || cfg.MinSavingsPct < 1 || cfg.MinSavingsPct > 100 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: savings require positive tokens and a percentage from 1 to 100")
 	}
 	if cfg.ModelContextWindow <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: model_context_window must be positive")
 	}
-	if cfg.LiveBudgetPct <= 0 {
-		cfg.LiveBudgetPct = DefaultLiveBudgetPct
+	if cfg.LiveBudgetPct <= 0 || cfg.LiveBudgetPct > 100 {
+		return CompactionConfig{}, fmt.Errorf("compaction config: live_budget_pct must be between 1 and 100")
 	}
-	if cfg.MaxLiveBudgetTokens == 0 {
-		cfg.MaxLiveBudgetTokens = DefaultMaxLiveBudgetTokens
-	}
-	if cfg.MaxLiveBudgetTokens < 0 {
+	if cfg.MaxLiveBudgetTokens <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: max_live_budget_tokens must be positive")
 	}
 	switch src := strings.TrimSpace(cfg.WindowSource); src {
-	case "":
-		cfg.WindowSource = WindowSourceAuto
 	case WindowSourceAuto, WindowSourceExplicit:
 		cfg.WindowSource = src
 	default:
 		return CompactionConfig{}, fmt.Errorf("compaction config: window_source must be %q or %q", WindowSourceAuto, WindowSourceExplicit)
 	}
-	if cfg.BudgetTriggerPct <= 0 {
-		cfg.BudgetTriggerPct = defaultBudgetTriggerPct
+	if cfg.BudgetTriggerPct <= 0 || cfg.BudgetTriggerPct > 100 {
+		return CompactionConfig{}, fmt.Errorf("compaction config: budget_trigger_pct must be between 1 and 100")
 	}
-	if cfg.TargetTokensPct <= 0 {
-		cfg.TargetTokensPct = defaultTargetTokensPct
+	if cfg.HardCeilingPct <= 0 || cfg.HardCeilingPct > 100 {
+		return CompactionConfig{}, fmt.Errorf("compaction config: hard_ceiling_pct must be between 1 and 100")
+	}
+	if cfg.TargetTokensPct <= 0 || cfg.TargetTokensPct > 100 {
+		return CompactionConfig{}, fmt.Errorf("compaction config: target_tokens_pct must be between 1 and 100")
 	}
 	if cfg.PruneProtectTailMessages <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: prune_protect_tail_messages must be positive")
@@ -185,52 +159,32 @@ func NormalizeConfig(cfg CompactionConfig) (CompactionConfig, error) {
 	if cfg.ChunkMaxPerPass <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: chunk_max_per_pass must be positive")
 	}
-	if cfg.SummaryInputTokens == 0 {
-		cfg.SummaryInputTokens = defaultSummaryInputTokens
-	}
-	if cfg.SummaryInputTokens < 0 {
+	if cfg.SummaryInputTokens <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: summary_input_tokens must be positive")
 	}
-	if cfg.SummaryRetryInputTokens == 0 {
-		cfg.SummaryRetryInputTokens = defaultSummaryRetryInputTokens
-	}
-	if cfg.SummaryRetryInputTokens < 0 || cfg.SummaryRetryInputTokens >= cfg.SummaryInputTokens {
+	if cfg.SummaryRetryInputTokens <= 0 || cfg.SummaryRetryInputTokens >= cfg.SummaryInputTokens {
 		return CompactionConfig{}, fmt.Errorf("compaction config: summary_retry_input_tokens must be positive and less than summary_input_tokens")
 	}
-	if cfg.SummaryMessageTokens == 0 {
-		cfg.SummaryMessageTokens = defaultSummaryMessageTokens
-	}
-	if cfg.SummaryMessageTokens < 0 || cfg.SummaryMessageTokens > cfg.SummaryRetryInputTokens {
+	if cfg.SummaryMessageTokens <= 0 || cfg.SummaryMessageTokens > cfg.SummaryRetryInputTokens {
 		return CompactionConfig{}, fmt.Errorf("compaction config: summary_message_tokens must be positive and no greater than summary_retry_input_tokens")
 	}
-	if cfg.SummaryOutputTokens == 0 {
-		cfg.SummaryOutputTokens = defaultSummaryOutputTokens
-	}
-	if cfg.SummaryOutputTokens < 0 {
+	if cfg.SummaryOutputTokens <= 0 {
 		return CompactionConfig{}, fmt.Errorf("compaction config: summary_output_tokens must be positive")
 	}
 	switch ChunkStrategy(cfg.ChunkStrategyDefault) {
-	case "":
-		cfg.ChunkStrategyDefault = string(ChunkStrategySummarize)
 	case ChunkStrategySummarize, ChunkStrategyTruncate:
 	default:
 		return CompactionConfig{}, fmt.Errorf("compaction config: chunk_strategy_default must be summarize or truncate")
 	}
 	// ApplyLiveBudget fills an omitted worker summary cap from the live window.
 	if cfg.MaxCitationGroundingRetries <= 0 {
-		cfg.MaxCitationGroundingRetries = limits.DefaultCitationGroundingRetries
+		return CompactionConfig{}, fmt.Errorf("compaction config: max_citation_grounding_retries must be positive")
 	}
 	deriveTokenBudgets(&cfg)
-	if cfg.ModelContextWindow > 0 && cfg.HardCeilingPct > 0 {
-		triggerPct := cfg.BudgetTriggerPct
-		if triggerPct <= 0 {
-			triggerPct = defaultBudgetTriggerPct
-		}
-		if cfg.HardCeilingPct < triggerPct {
-			triggerTokens := cfg.ModelContextWindow * triggerPct / 100
-			if cfg.HardCeilingTokens > 0 && cfg.HardCeilingTokens < triggerTokens {
-				cfg.HardCeilingTokens = triggerTokens
-			}
+	if cfg.ModelContextWindow > 0 && cfg.HardCeilingPct < cfg.BudgetTriggerPct {
+		triggerTokens := cfg.ModelContextWindow * cfg.BudgetTriggerPct / 100
+		if cfg.HardCeilingTokens > 0 && cfg.HardCeilingTokens < triggerTokens {
+			cfg.HardCeilingTokens = triggerTokens
 		}
 	}
 	return cfg, nil
@@ -239,14 +193,10 @@ func NormalizeConfig(cfg CompactionConfig) (CompactionConfig, error) {
 // CompactionTriggerTokens shares the session trigger with the context indicator.
 // It returns zero when the model window is unknown.
 func (c CompactionConfig) CompactionTriggerTokens() int {
-	if c.ModelContextWindow <= 0 {
+	if c.ModelContextWindow <= 0 || c.BudgetTriggerPct <= 0 {
 		return 0
 	}
-	pct := c.BudgetTriggerPct
-	if pct <= 0 {
-		pct = defaultBudgetTriggerPct
-	}
-	trigger := c.ModelContextWindow * pct / 100
+	trigger := c.ModelContextWindow * c.BudgetTriggerPct / 100
 	if c.HardCeilingTokens > 0 && c.HardCeilingTokens < trigger {
 		return c.HardCeilingTokens
 	}
@@ -258,30 +208,22 @@ func ShouldCompactSession(estimatedTokens, modelWindow int, cfg CompactionConfig
 	if cfg.HardCeilingTokens > 0 && estimatedTokens >= cfg.HardCeilingTokens {
 		return true
 	}
-	pct := cfg.BudgetTriggerPct
-	if pct <= 0 {
-		pct = defaultBudgetTriggerPct
-	}
-	if modelWindow <= 0 {
+	if modelWindow <= 0 || cfg.BudgetTriggerPct <= 0 {
 		return false
 	}
-	return estimatedTokens*100 >= modelWindow*pct
+	return estimatedTokens*100 >= modelWindow*cfg.BudgetTriggerPct
 }
 
 // deriveTokenBudgets fills HardCeilingTokens and TargetTokens from model_context_window
-// when not explicitly set. hard_ceiling_pct defaults to defaultHardCeilingPct.
+// when not explicitly set.
 func deriveTokenBudgets(cfg *CompactionConfig) {
 	if cfg == nil || cfg.ModelContextWindow <= 0 {
 		return
 	}
-	ceilingPct := cfg.HardCeilingPct
-	if ceilingPct <= 0 {
-		ceilingPct = defaultHardCeilingPct
+	if cfg.HardCeilingTokens <= 0 && cfg.HardCeilingPct > 0 {
+		cfg.HardCeilingTokens = cfg.ModelContextWindow * cfg.HardCeilingPct / 100
 	}
-	if cfg.HardCeilingTokens <= 0 {
-		cfg.HardCeilingTokens = cfg.ModelContextWindow * ceilingPct / 100
-	}
-	if cfg.TargetTokens <= 0 {
+	if cfg.TargetTokens <= 0 && cfg.TargetTokensPct > 0 {
 		cfg.TargetTokens = cfg.ModelContextWindow * cfg.TargetTokensPct / 100
 	}
 }

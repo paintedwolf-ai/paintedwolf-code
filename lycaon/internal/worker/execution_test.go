@@ -75,6 +75,7 @@ func TestCancelMidRun(t *testing.T) {
 	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt:          "fixture",
 		Brief:           "fixture",
+		AgentType:       "implementer",
 		ParentSessionID: "parent",
 		ProjectID:       testdbseed.DefaultProjectID,
 		ExecutionTarget: api.ExecutionTargetLocal,
@@ -136,13 +137,15 @@ func TestConcurrencyCapEnforced(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 0; i < 4; i++ {
-		_, _ = queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 			Prompt:          "fixture",
 			Brief:           "fixture",
+			AgentType:       "implementer",
 			ParentSessionID: "s",
 			ProjectID:       testdbseed.DefaultProjectID,
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
+		testutil.FailErr(t, "queue.EnqueueWithProjectID failed", err)
 	}
 
 	pollCtx, stopPolling := context.WithCancel(ctx)
@@ -189,7 +192,7 @@ func TestParentMessageCapAfterWorkers(t *testing.T) {
 	})
 
 	for i := 0; i < 5; i++ {
-		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 			ParentSessionID: parent.ID,
 			ProjectID:       testdbseed.DefaultProjectID,
 			WorkspacePath:   dir,
@@ -234,7 +237,7 @@ func TestLocalWorkerPollerRunWaitsForInflightOnCancel(t *testing.T) {
 	queue.SetRunningCancel(poller.Abort)
 
 	ctx := context.Background()
-	_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+	_, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: "parent",
