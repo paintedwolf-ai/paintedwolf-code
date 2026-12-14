@@ -725,36 +725,38 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	ptyCursor := int64(0)
 	reg := tools.NewDefaultRegistry()
 
-	testutil.FailErr(t, "register command_output", reg.Register("command_output", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	jobHandler := func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 		jobReads++
 		if args["handle"] == "missing-job" {
 			return "", &toolrejection.ToolReject{Code: "BACKGROUND_HANDLE_NOT_FOUND", Data: map[string]any{"handle": "missing-job"}}
 		}
 		return `{"handle":"job-1","cursor":"0","next_cursor":"12","chunks":[{"cursor":0,"stream":"stdout","text":"hello\n"},{"cursor":6,"stream":"stderr","text":"warn!\n"}],"running":true}`, nil
-	}))
-	testutil.FailErr(t, "register terminal_read", reg.Register("terminal_read", func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
+	}
+	ptyHandler := func(_ context.Context, args map[string]any, _ tools.ToolContext) (string, error) {
 		if args["id"] == "missing-pty" {
 			return "", &toolrejection.ToolReject{Code: "TERMINAL_NOT_FOUND", Data: map[string]any{"id": "missing-pty"}}
 		}
 		start := ptyCursor
 		ptyCursor += 5
 		return fmt.Sprintf(`{"id":"pty-1","text":"abcde","bytes_returned":5,"truncated":false,"page_continuation":true,"evicted_bytes":0,"running":true,"start_cursor":%d,"next_cursor":%d,"available_through_cursor":10}`, start, ptyCursor), nil
-	}))
+	}
 
 	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
-		JobOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
-			return reg.Run(c, "command_output", a, tc)
-		},
-		TerminalOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
-			return reg.Run(c, "terminal_read", a, tc)
-		},
+		JobOutput:      jobHandler,
+		TerminalOutput: ptyHandler,
 	}))
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
+	if _, ok := reg.Definition("command_output"); ok {
+		t.Fatal("retired standalone command_output must not be registered")
+	}
+	if _, ok := reg.Definition(terminal.ReadToolName); ok {
+		t.Fatal("retired standalone terminal_read must not be registered")
+	}
 
-	offered := []string{"recall", "command_output", "terminal_read"}
+	offered := []string{"recall"}
 	plan := toolsurface.Compile(offered, nil)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
@@ -780,8 +782,8 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 		t.Fatalf("help record = %+v, want view=help", helpWrap.Record)
 	}
 
-	// 2. Side-by-side parity: job.output with numeric 0 and string "0" cursors.
-	legacyJobRaw, err := reg.Run(callCtx, "command_output", map[string]any{"handle": "job-1", "cursor": 0}, tctx)
+	// 2. Side-by-side parity: job.output with numeric 0 and string "0" cursors vs direct domain handler.
+	legacyJobRaw, err := jobHandler(callCtx, map[string]any{"handle": "job-1", "cursor": 0}, tctx)
 	testutil.FailErr(t, "legacy command_output", err)
 
 	for _, cursorArg := range []any{0, "0"} {
@@ -954,19 +956,25 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	cmdOutTool := &command.CommandOutputTool{Registry: bg}
-	testutil.FailErr(t, "register command_output", reg.Register("command_output", cmdOutTool.Run))
+	ptyReadFn := terminal.ReadHandler(bg)
 	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
+	if _, ok := reg.Definition("command_output"); ok {
+		t.Fatal("retired standalone command_output must not be registered")
+	}
+	if _, ok := reg.Definition(terminal.ReadToolName); ok {
+		t.Fatal("retired standalone terminal_read must not be registered")
+	}
 
 	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
 		JobOutput:      cmdOutTool.Run,
-		TerminalOutput: terminal.ReadHandler(bg),
+		TerminalOutput: ptyReadFn,
 	}))
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
 
-	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
+	offered := []string{"recall", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
 	makeCtx := func(sid, parent string, offer []string, p toolsurface.Plan, grants map[string]bool) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
@@ -988,10 +996,10 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	workerCtx, workerTC := makeCtx(workerSess, recallSess, offered, plan, outputGrants)
 
 	t.Run("job", func(t *testing.T) {
-		runRealJobPreRemovalParity(t, ctx, bg, reg, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
+		runRealJobPreRemovalParity(t, ctx, bg, reg, cmdOutTool.Run, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
 	})
 	t.Run("pty", func(t *testing.T) {
-		runRealPTYPreRemovalParity(t, dir, reg, outRecall, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
+		runRealPTYPreRemovalParity(t, dir, reg, ptyReadFn, outRecall, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
 	})
 }
 
@@ -1000,6 +1008,7 @@ func runRealJobPreRemovalParity(
 	ctx context.Context,
 	bg *bgprocess.Registry,
 	reg *tools.DefaultRegistry,
+	jobDomain DomainReaderFunc,
 	outRecall, legacySess, recallSess string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
@@ -1052,7 +1061,7 @@ func runRealJobPreRemovalParity(
 	_, err = reg.Run(recallCtx, "recall", map[string]any{"query": hRecall}, recallTC)
 	testutil.FailErr(t, "generic recall query", err)
 
-	rawLeg1, err := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
+	rawLeg1, err := jobDomain(legacyCtx, map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
 	testutil.FailErr(t, "legacy command_output phase 1", err)
 	rawRec1, err := reg.Run(recallCtx, "recall", map[string]any{
 		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": "0"}},
@@ -1111,7 +1120,7 @@ func runRealJobPreRemovalParity(
 	<-doneRecall
 
 	// Phase 2: read with exact next_cursor and verify exit delivery parity.
-	rawLeg2, err := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": legObj1["next_cursor"]}, legacyTC)
+	rawLeg2, err := jobDomain(legacyCtx, map[string]any{"handle": hLegacy, "cursor": legObj1["next_cursor"]}, legacyTC)
 	testutil.FailErr(t, "legacy command_output phase 2", err)
 	rawRec2, err := reg.Run(recallCtx, "recall", map[string]any{
 		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": hRecall, "cursor": recObj1["next_cursor"]}},
@@ -1134,6 +1143,7 @@ func runRealPTYPreRemovalParity(
 	t *testing.T,
 	dir string,
 	reg *tools.DefaultRegistry,
+	ptyDomain DomainReaderFunc,
 	outRecall string,
 	legacyCtx context.Context, legacyTC tools.ToolContext,
 	recallCtx context.Context, recallTC tools.ToolContext,
@@ -1186,7 +1196,7 @@ func runRealPTYPreRemovalParity(
 	}
 
 	// Paginated first read (max_bytes=1024) on both independent PTYs.
-	rawTLeg1, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}, legacyTC)
+	rawTLeg1, err := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}, legacyTC)
 	testutil.FailErr(t, "legacy terminal_read page 1", err)
 	rawTRec1, err := reg.Run(recallCtx, "recall", map[string]any{
 		"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 150, "timeout_ms": 2000, "max_bytes": 1024}},
@@ -1207,7 +1217,7 @@ func runRealPTYPreRemovalParity(
 
 	// Drain remainder of READY banner on both and verify exactly-once cursor
 	// continuation (page 2 starts at page 1's next_cursor, never re-reading page 1).
-	rawTLeg2, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 100, "timeout_ms": 2000}, legacyTC)
+	rawTLeg2, err := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 100, "timeout_ms": 2000}, legacyTC)
 	testutil.FailErr(t, "legacy drain", err)
 	rawTRec2, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 100, "timeout_ms": 2000}}}, recallTC)
 	testutil.FailErr(t, "recall drain", err)
@@ -1219,7 +1229,7 @@ func runRealPTYPreRemovalParity(
 			tLeg1.NextCursor, tLeg2.StartCursor, tRec1.NextCursor, tRec2.StartCursor)
 	}
 
-	rawTTimeoutLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 40, "timeout_ms": 80}, legacyTC)
+	rawTTimeoutLeg, err := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 40, "timeout_ms": 80}, legacyTC)
 	testutil.FailErr(t, "legacy quiet timeout", err)
 	rawTTimeoutRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 40, "timeout_ms": 80}}}, recallTC)
 	testutil.FailErr(t, "recall quiet timeout", err)
@@ -1253,7 +1263,7 @@ func runRealPTYPreRemovalParity(
 		return last
 	}
 	tExitLeg := readUntilExit(func() (terminal.TerminalReadResult, error) {
-		raw, rErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000}, legacyTC)
+		raw, rErr := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 2000}, legacyTC)
 		if rErr != nil {
 			return terminal.TerminalReadResult{}, rErr
 		}
@@ -1328,18 +1338,25 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	ptyReadFn := terminal.ReadHandler(bg)
 
 	reg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register command_output", reg.Register("command_output", func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+	jobDomain := func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
 		legacyJobDispatches.Add(1)
 		return cmdOutTool.Run(c, a, tc)
-	}))
+	}
 	testutil.FailErr(t, "register terminal tools", RegisterTerminalSessionTools(reg, bg))
-	// Wrap terminal_read to count legacy dispatches explicitly.
-	testutil.FailErr(t, "override terminal_read", reg.Register(terminal.ReadToolName, func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+	ptyDomain := func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
 		legacyPTYDispatches.Add(1)
 		return ptyReadFn(c, a, tc)
-	}))
+	}
 	heldTool := &heldtools.ResultTool{Registry: held}
-	testutil.FailErr(t, "register held_result", reg.Register("held_result", heldTool.Run))
+	if _, ok := reg.Definition("command_output"); ok {
+		t.Fatal("retired standalone command_output must not be registered")
+	}
+	if _, ok := reg.Definition(terminal.ReadToolName); ok {
+		t.Fatal("retired standalone terminal_read must not be registered")
+	}
+	if _, ok := reg.Definition("held_result"); ok {
+		t.Fatal("retired standalone held_result must not be registered")
+	}
 
 	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
@@ -1357,7 +1374,7 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	}))
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
 
-	offered := []string{"recall", "held_result", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
+	offered := []string{"recall", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
 	makeCtx := func(sid string) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
@@ -1376,12 +1393,12 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 	recallCtx, recallTC := makeCtx(recallSess)
 
 	t.Run("job_async_settlement_and_refusal_exit_claims", func(t *testing.T) {
-		runRealJobAsyncSettlementAndClaimsA7(t, ctx, bg, reg, held, settledCh, completedCh, &obsMu, exitObs,
+		runRealJobAsyncSettlementAndClaimsA7(t, ctx, bg, reg, jobDomain, heldTool.Run, held, settledCh, completedCh, &obsMu, exitObs,
 			outLegacy, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
 			&legacyJobDispatches, &recallJobDispatches)
 	})
 	t.Run("pty_async_settlement_and_one_consumption_replay", func(t *testing.T) {
-		runRealPTYAsyncSettlementAndReplayA7(t, dir, reg, held, settledCh, outLegacy, outRecall,
+		runRealPTYAsyncSettlementAndReplayA7(t, dir, reg, ptyDomain, heldTool.Run, held, settledCh, outLegacy, outRecall,
 			legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC,
 			&legacyPTYDispatches, &recallPTYDispatches)
 	})
@@ -1409,7 +1426,7 @@ func awaitHeldHandles(t *testing.T, settledCh <-chan string, want ...string) []s
 	return order
 }
 
-func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRegistry, tc tools.ToolContext, handle string, viaRecall bool) map[string]any {
+func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRegistry, heldDomain DomainReaderFunc, tc tools.ToolContext, handle string, viaRecall bool) map[string]any {
 	t.Helper()
 	var obj map[string]any
 	if viaRecall {
@@ -1424,9 +1441,9 @@ func replayHeldResultMap(t *testing.T, ctx context.Context, reg *tools.DefaultRe
 		}
 		obj = m
 	} else {
-		raw, err := reg.Run(ctx, "held_result", map[string]any{"handle": handle}, tc)
-		testutil.FailErr(t, "held_result", err)
-		testutil.FailErr(t, "decode held_result", json.Unmarshal([]byte(raw), &obj))
+		raw, err := heldDomain(ctx, map[string]any{"handle": handle}, tc)
+		testutil.FailErr(t, "held.call domain reader", err)
+		testutil.FailErr(t, "decode held.call domain reader", json.Unmarshal([]byte(raw), &obj))
 	}
 	delete(obj, "elapsed_ms")
 	return obj
@@ -1437,6 +1454,7 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	ctx context.Context,
 	bg *bgprocess.Registry,
 	reg *tools.DefaultRegistry,
+	jobDomain, heldDomain DomainReaderFunc,
 	held *heldcall.Registry,
 	settledCh, completedCh <-chan string,
 	obsMu *sync.Mutex,
@@ -1531,7 +1549,7 @@ func runRealJobAsyncSettlementAndClaimsA7(
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: "command_output", ArgsDigest: "leg-job", Budget: 15 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
 		<-legGate
-		raw, runErr := reg.Run(legacyCtx, "command_output", map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
+		raw, runErr := jobDomain(legacyCtx, map[string]any{"handle": hLegacy, "cursor": 0}, legacyTC)
 		if runErr != nil {
 			return heldcall.Settled{Tool: "command_output", Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1565,10 +1583,10 @@ func runRealJobAsyncSettlementAndClaimsA7(
 	}
 
 	// In-memory heldcall.Registry retrieval via held_result & recall(held.call).
-	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
-	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
-	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
-	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
+	legR1 := replayHeldResultMap(t, legacyCtx, reg, heldDomain, legacyTC, legHeld.Handle, false)
+	legR2 := replayHeldResultMap(t, legacyCtx, reg, heldDomain, legacyTC, legHeld.Handle, true)
+	recR1 := replayHeldResultMap(t, recallCtx, reg, heldDomain, recallTC, recHeld.Handle, true)
+	recR2 := replayHeldResultMap(t, recallCtx, reg, heldDomain, recallTC, recHeld.Handle, false)
 
 	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
 		t.Fatalf("in-memory heldcall retrieval diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
@@ -1600,6 +1618,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	t *testing.T,
 	dir string,
 	reg *tools.DefaultRegistry,
+	ptyDomain, heldDomain DomainReaderFunc,
 	held *heldcall.Registry,
 	settledCh <-chan string,
 	outLegacy, outRecall, legacySess, recallSess string,
@@ -1670,7 +1689,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 		ProjectID: testdbseed.DefaultProjectID, SessionID: legacySess, Tool: terminal.ReadToolName, ArgsDigest: "leg-pty", Budget: 20 * time.Millisecond,
 	}, func(_ context.Context) heldcall.Settled {
 		close(legStarted)
-		raw, runErr := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 5000}, cloneTC(legacyTC))
+		raw, runErr := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 150, "timeout_ms": 5000}, cloneTC(legacyTC))
 		if runErr != nil {
 			return heldcall.Settled{Tool: terminal.ReadToolName, Content: runErr.Error(), Outcome: api.ToolResultOutcomeError}
 		}
@@ -1721,10 +1740,10 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	awaitHeldHandles(t, settledCh, legHeld.Handle)
 
 	// In-memory heldcall.Registry retrieval via held_result & recall(held.call).
-	legR1 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, false)
-	legR2 := replayHeldResultMap(t, legacyCtx, reg, legacyTC, legHeld.Handle, true)
-	recR1 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, true)
-	recR2 := replayHeldResultMap(t, recallCtx, reg, recallTC, recHeld.Handle, false)
+	legR1 := replayHeldResultMap(t, legacyCtx, reg, heldDomain, legacyTC, legHeld.Handle, false)
+	legR2 := replayHeldResultMap(t, legacyCtx, reg, heldDomain, legacyTC, legHeld.Handle, true)
+	recR1 := replayHeldResultMap(t, recallCtx, reg, heldDomain, recallTC, recHeld.Handle, true)
+	recR2 := replayHeldResultMap(t, recallCtx, reg, heldDomain, recallTC, recHeld.Handle, false)
 	if !reflect.DeepEqual(legR1, legR2) || !reflect.DeepEqual(recR1, recR2) {
 		t.Fatalf("in-memory heldcall PTY retrieval diverged:\nleg1=%#v\nleg2=%#v\nrec1=%#v\nrec2=%#v", legR1, legR2, recR1, recR2)
 	}
@@ -1748,7 +1767,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 	}
 
 	// Follow-up fresh read proves one-consumption: starts at settled NextCursor with 0 bytes returned.
-	rawFollowLeg, err := reg.Run(legacyCtx, terminal.ReadToolName, map[string]any{"id": ptyLeg.ID, "idle_ms": 50, "timeout_ms": 500}, legacyTC)
+	rawFollowLeg, err := ptyDomain(legacyCtx, map[string]any{"id": ptyLeg.ID, "idle_ms": 50, "timeout_ms": 500}, legacyTC)
 	testutil.FailErr(t, "legacy follow-up read", err)
 	rawFollowRec, err := reg.Run(recallCtx, "recall", map[string]any{"record": map[string]any{"view": "terminal.output", "params": map[string]any{"id": ptyRec.ID, "idle_ms": 50, "timeout_ms": 500}}}, recallTC)
 	testutil.FailErr(t, "recall follow-up read", err)

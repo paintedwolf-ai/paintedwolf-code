@@ -200,38 +200,46 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	s1Ctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "held_result"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"held.call": true, "terminal.output": true},
+		},
 	}
 
-	// 1. Live registry path succeeds when authorized and fails closed when revoked.
+	// Verify retired standalone held_result is NOT registered on live registries.
 	liveReg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "RegisterWithOutcomes live", RegisterWithOutcomes(liveReg, heldReg, outcomes, auth))
-	liveRaw, err := liveReg.Run(ctx, "held_result", map[string]any{"handle": handle, "wait_ms": 2000}, s1Ctx)
-	testutil.FailErr(t, "live authorized held_result", err)
+	if _, ok := liveReg.Definition("held_result"); ok {
+		t.Fatal("retired standalone held_result must not be registered on live registry")
+	}
+
+	// 1. Live ResultTool domain reader succeeds when authorized and fails closed when revoked.
+	liveTool := &ResultTool{Registry: heldReg, Outcomes: outcomes, OutcomeAuth: auth}
+	liveRaw, err := liveTool.Run(ctx, map[string]any{"handle": handle, "wait_ms": 2000}, s1Ctx)
+	testutil.FailErr(t, "live authorized held.call reader", err)
 	if !strings.Contains(liveRaw, "LIVE_AND_DURABLE") {
-		t.Fatalf("unexpected live held_result: %s", liveRaw)
+		t.Fatalf("unexpected live held.call result: %s", liveRaw)
 	}
 	authorized = false
-	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	_, err = liveTool.Run(ctx, map[string]any{"handle": handle}, s1Ctx)
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
-		t.Fatalf("live held_result must enforce current view authorization when revoked, got %v", err)
+		t.Fatalf("live held.call reader must enforce current view authorization when revoked, got %v", err)
 	}
 
 	// 2. Post-restart empty heldcall.Registry falls back to durable OutcomeStore with same auth.
 	freshHeld := heldcall.New(nil, nil)
 	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dir)
-	restartReg := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "RegisterWithOutcomes restart", RegisterWithOutcomes(restartReg, freshHeld, freshOutcomes, auth))
-	_, err = restartReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	restartTool := &ResultTool{Registry: freshHeld, Outcomes: freshOutcomes, OutcomeAuth: auth}
+	_, err = restartTool.Run(ctx, map[string]any{"handle": handle}, s1Ctx)
 	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
-		t.Fatalf("post-restart durable held_result must deny revoked caller, got %v", err)
+		t.Fatalf("post-restart durable held.call reader must deny revoked caller, got %v", err)
 	}
 	authorized = true
-	durableRaw, err := restartReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
-	testutil.FailErr(t, "post-restart authorized held_result", err)
+	durableRaw, err := restartTool.Run(ctx, map[string]any{"handle": handle}, s1Ctx)
+	testutil.FailErr(t, "post-restart authorized held.call reader", err)
 	if !strings.Contains(durableRaw, "LIVE_AND_DURABLE") || !strings.Contains(durableRaw, `"state":"settled"`) {
-		t.Fatalf("unexpected post-restart durable held_result: %s", durableRaw)
+		t.Fatalf("unexpected post-restart durable held.call result: %s", durableRaw)
 	}
 
 	// 3. Prune outcome row while live held call is still in heldReg:
@@ -240,12 +248,12 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	outcomes.SetLimits(4<<20, 1)
 	testutil.FailErr(t, "PruneSessionOutcomes while live", outcomes.PruneSessionOutcomes(ctx, "s1"))
 	authorized = false
-	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	_, err = liveTool.Run(ctx, map[string]any{"handle": handle}, s1Ctx)
 	if !errors.As(err, &rej) || rej.Code != "RECALL_RECORD_FORBIDDEN" {
 		t.Fatalf("pruned live protected call must still enforce revoked auth, got %v", err)
 	}
 	authorized = true
-	_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": handle}, s1Ctx)
+	_, err = liveTool.Run(ctx, map[string]any{"handle": handle}, s1Ctx)
 	if !errors.As(err, &rej) || rej.Code != invocation.OutcomeUnavailableCode {
 		t.Fatalf("pruned live protected call must fail closed with INVOCATION_OUTCOME_UNAVAILABLE, got %v", err)
 	}
@@ -258,7 +266,7 @@ func TestHeldResultDurableFallbackAndLiveAuthorizationParity(t *testing.T) {
 	})
 	testutil.FailErr(t, "hold no-target call", err)
 	if noTargetOut.Handle != "" {
-		_, err = liveReg.Run(ctx, "held_result", map[string]any{"handle": noTargetOut.Handle}, s1Ctx)
+		_, err = liveTool.Run(ctx, map[string]any{"handle": noTargetOut.Handle}, s1Ctx)
 		if !errors.As(err, &rej) || rej.Code != invocation.OutcomeUnavailableCode {
 			t.Fatalf("live protected call without TargetHandle must fail closed, got %v", err)
 		}

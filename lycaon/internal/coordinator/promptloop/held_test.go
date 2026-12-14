@@ -254,6 +254,8 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
 			RecallViewGrants:     map[string]bool{"job.output": true, "terminal.output": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
 		},
 	}
 
@@ -367,6 +369,8 @@ func runJobOutputSettlementRecoveryA7(
 	revokedTC.Turn = tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"recall"},
 		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
+		TurnRootCount:        1,
+		TurnRootCountKnown:   true,
 	}
 	revokedOut := loop.Batch.executeOneToolCall(ctx, sess, sessionID, "recall job.output revoked", nil,
 		tc, revokedTC, nil, "asst-job-rec", api.CoordinatorRunContext{}, false)

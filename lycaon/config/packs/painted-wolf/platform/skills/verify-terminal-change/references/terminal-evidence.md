@@ -25,7 +25,7 @@ Maintained sources of truth: `docs/tools.md` (Interactive exec) and `docs/ground
 1. Open with argv and an explicit working directory. Pin rows and columns when layout or wrapping is under review.
 2. Read the initial virtual screen, cursor, dimensions, and busy state.
 3. Send one bounded interaction at a time. Prefer named controls such as `Tab`, `Enter`, `Esc`, arrows, and `Ctrl-C`; send literal text only when it is non-secret.
-4. Use `recall(record={view:"terminal.output",params:{id:"<id>"}})` for incremental output and `terminal_snapshot` for the assertable settled screen.
+4. {% if profile_has_recall_terminal_output %}Use `recall(record={view:"terminal.output",params:{id:"<id>"}})` for incremental output and {% if profile_has_terminal_snapshot %}`terminal_snapshot`{% else %}the available terminal view{% endif %} for the assertable settled screen.{% elif profile_has_terminal_snapshot %}Use `terminal_snapshot` for the assertable settled screen.{% else %}Inspect the terminal output via the available terminal controls.{% endif %}
 5. Retain snapshots before and after a transition when ordering or focus movement matters.
 6. Close the handle after the receipt is captured.
 
