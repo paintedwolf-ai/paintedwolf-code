@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -541,5 +542,56 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) {
 			root.epoch = cursor
 		}
 		root.counts.epochOnlySteps += int64(drained)
+	}
+}
+
+func eventEpoch(event repochange.Event) repochange.Epoch {
+	return repochange.Epoch{BootID: event.EpochBootID, Value: event.WorktreeEpoch}
+}
+
+func compareUint(a, b uint64) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// changed queues or synchronously advances a shared-stream watcher event.
+func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
+	i.handleChanged(ctx, event, false)
+}
+
+// credentialChanged queues or synchronously advances a credential-only event.
+func (i *credentialIndex) credentialChanged(ctx context.Context, event repochange.Event) {
+	i.handleChanged(ctx, event, true)
+}
+
+func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Event, isCredStream bool) {
+	var syncRecords []credentialStepRecord
+	i.mu.Lock()
+	now := i.now()
+	for _, root := range i.roots {
+		// Idle failed or unready roots get a full pass at their next admission/recovery.
+		if root.withdrawn || (!root.ready && !root.running) || (!root.running && root.err != nil) || !sameCredentialRootDir(root.path, event.ProjectDir) {
+			continue
+		}
+		if rec, advanced := tryAdvanceIrrelevantLocked(root, event, isCredStream); advanced {
+			i.signal(root)
+			syncRecords = append(syncRecords, rec)
+			continue
+		}
+		if isCredStream {
+			root.credPending.enqueue(event, now)
+		} else {
+			root.pending.enqueue(event, now)
+		}
+		i.schedule(ctx, root)
+	}
+	i.mu.Unlock()
+	for _, rec := range syncRecords {
+		i.recordStep(rec)
 	}
 }

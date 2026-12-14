@@ -7,12 +7,68 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
+
+func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
+	r := &credentialRoot{
+		projectID:      row.ProjectID,
+		id:             row.ID,
+		path:           row.Path,
+		label:          row.Label,
+		fsIdentity:     fsIdentity,
+		known:          map[string]bool{},
+		committedKnown: map[string]struct{}{},
+		settled:        make(chan struct{}),
+	}
+	if !hasValidRootFSIdentity(fsIdentity) {
+		r.fsIdentity = nil
+		r.err = errCredentialRootIdentityChanged
+		r.failure.kind = credentialFailureTransient
+		r.failure.transientExhausted = true
+	}
+	return r
+}
+
+func credentialRootKey(projectID, rootID string) string { return projectID + "\x00" + rootID }
+
+func (r *credentialRoot) key() string { return credentialRootKey(r.projectID, r.id) }
+
+func (r *credentialRoot) applyKnownCommittedLocked(muts []knownMutation) {
+	if r.committedKnown == nil {
+		r.committedKnown = map[string]struct{}{}
+	}
+	for _, mut := range muts {
+		if mut.exists {
+			r.committedKnown[mut.path] = struct{}{}
+		} else {
+			delete(r.committedKnown, mut.path)
+		}
+	}
+}
+
+func (r *credentialRoot) hasKnownMatchLocked(norm string) bool {
+	if len(r.committedKnown) == 0 {
+		return false
+	}
+	if _, ok := r.committedKnown[norm]; ok {
+		return true
+	}
+	target := strings.ToLower(norm)
+	prefix := target + "/"
+	for known := range r.committedKnown {
+		alias := strings.ToLower(known)
+		if alias == target || strings.HasPrefix(alias, prefix) {
+			return true
+		}
+	}
+	return false
+}
 
 func hasValidRootFSIdentity(info fs.FileInfo) bool {
 	return info != nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0

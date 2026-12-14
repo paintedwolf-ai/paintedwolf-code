@@ -5,12 +5,10 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -157,61 +155,6 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 		roots:     map[string]*credentialRoot{},
 		forgotten: map[string]struct{}{},
 	}
-}
-
-func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
-	r := &credentialRoot{
-		projectID:      row.ProjectID,
-		id:             row.ID,
-		path:           row.Path,
-		label:          row.Label,
-		fsIdentity:     fsIdentity,
-		known:          map[string]bool{},
-		committedKnown: map[string]struct{}{},
-		settled:        make(chan struct{}),
-	}
-	if !hasValidRootFSIdentity(fsIdentity) {
-		r.fsIdentity = nil
-		r.err = errCredentialRootIdentityChanged
-		r.failure.kind = credentialFailureTransient
-		r.failure.transientExhausted = true
-	}
-	return r
-}
-
-func credentialRootKey(projectID, rootID string) string { return projectID + "\x00" + rootID }
-
-func (r *credentialRoot) key() string { return credentialRootKey(r.projectID, r.id) }
-
-func (r *credentialRoot) applyKnownCommittedLocked(muts []knownMutation) {
-	if r.committedKnown == nil {
-		r.committedKnown = map[string]struct{}{}
-	}
-	for _, mut := range muts {
-		if mut.exists {
-			r.committedKnown[mut.path] = struct{}{}
-		} else {
-			delete(r.committedKnown, mut.path)
-		}
-	}
-}
-
-func (r *credentialRoot) hasKnownMatchLocked(norm string) bool {
-	if len(r.committedKnown) == 0 {
-		return false
-	}
-	if _, ok := r.committedKnown[norm]; ok {
-		return true
-	}
-	target := strings.ToLower(norm)
-	prefix := target + "/"
-	for known := range r.committedKnown {
-		alias := strings.ToLower(known)
-		if alias == target || strings.HasPrefix(alias, prefix) {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *credentialFiles) indexing() bool {
@@ -874,55 +817,4 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	}, rec.slogAttrs()...)...)
 	i.recordStep(rec)
 	return err
-}
-
-func eventEpoch(event repochange.Event) repochange.Epoch {
-	return repochange.Epoch{BootID: event.EpochBootID, Value: event.WorktreeEpoch}
-}
-
-// changed queues or synchronously advances a shared-stream watcher event.
-func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
-	i.handleChanged(ctx, event, false)
-}
-
-// credentialChanged queues or synchronously advances a credential-only event.
-func (i *credentialIndex) credentialChanged(ctx context.Context, event repochange.Event) {
-	i.handleChanged(ctx, event, true)
-}
-
-func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Event, isCredStream bool) {
-	var syncRecords []credentialStepRecord
-	i.mu.Lock()
-	now := i.now()
-	for _, root := range i.roots {
-		// Idle failed or unready roots get a full pass at their next admission/recovery.
-		if root.withdrawn || (!root.ready && !root.running) || (!root.running && root.err != nil) || !sameCredentialRootDir(root.path, event.ProjectDir) {
-			continue
-		}
-		if rec, advanced := tryAdvanceIrrelevantLocked(root, event, isCredStream); advanced {
-			i.signal(root)
-			syncRecords = append(syncRecords, rec)
-			continue
-		}
-		if isCredStream {
-			root.credPending.enqueue(event, now)
-		} else {
-			root.pending.enqueue(event, now)
-		}
-		i.schedule(ctx, root)
-	}
-	i.mu.Unlock()
-	for _, rec := range syncRecords {
-		i.recordStep(rec)
-	}
-}
-
-func compareUint(a, b uint64) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
