@@ -2375,6 +2375,12 @@ func pc11RenderCoordinatorStandingPrompt(
 	if err != nil {
 		return 0, fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
 	}
+	if surfaceID == "observe_investigate" {
+		// worker_tool_plan.go:180-182: Ask mode without an active workflow run
+		// omits ask_user and update_progress from the offered tool plan and
+		// therefore from rendered standing tool procedures.
+		plan = plan.Without("ask_user", "update_progress")
+	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		Profiles:  toolProfiles,
 		RootCount: 1,
