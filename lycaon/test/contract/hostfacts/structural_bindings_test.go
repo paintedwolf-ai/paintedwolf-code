@@ -269,6 +269,10 @@ func assertMixedAuthorityAssignmentPartition(t *testing.T, bindings *oar.Binding
 			authReg = &regs[i]
 		case oar.AuthorityDiagnostic:
 			diagReg = &regs[i]
+		case oar.AuthorityEngine:
+			t.Errorf("paintedwolf.assignment must not use engine authority: %+v", regs[i])
+		default:
+			t.Errorf("paintedwolf.assignment has unexpected authority %v", regs[i].Authority)
 		}
 	}
 	if authReg == nil || diagReg == nil {
