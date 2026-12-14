@@ -20,13 +20,13 @@ struct MockEngine {
     project_fetches: Arc<AtomicUsize>,
     sse_sender: Arc<Mutex<Option<std::net::TcpStream>>>,
     stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<std::io::Result<()>>>,
 }
 
 impl MockEngine {
     fn start(token: &str) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock engine");
         let port = listener.local_addr().expect("mock addr").port();
-        listener.set_nonblocking(true).expect("nonblocking");
 
         let projects: Arc<Mutex<HashMap<String, Vec<String>>>> =
             Arc::new(Mutex::new(HashMap::new()));
@@ -42,11 +42,13 @@ impl MockEngine {
         let sse_t = sse_sender.clone();
         let stop_t = stop.clone();
 
-        thread::spawn(move || {
+        let handle = thread::spawn(move || -> std::io::Result<()> {
             while !stop_t.load(Ordering::Acquire) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let _ = stream.set_nonblocking(false);
+                        if stop_t.load(Ordering::Acquire) {
+                            break;
+                        }
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut reader = BufReader::new(stream.try_clone().expect("clone stream"));
                         let mut req_line = String::new();
@@ -117,12 +119,15 @@ impl MockEngine {
                             }
                         }
                     }
-                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(5));
+                    Err(err) => {
+                        if stop_t.load(Ordering::Acquire) {
+                            break;
+                        }
+                        return Err(err);
                     }
-                    Err(_) => break,
                 }
             }
+            Ok(())
         });
 
         Self {
@@ -133,6 +138,7 @@ impl MockEngine {
             project_fetches,
             sse_sender,
             stop,
+            handle: Some(handle),
         }
     }
 
@@ -176,6 +182,22 @@ impl Drop for MockEngine {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         let _ = self.sse_sender.lock().unwrap().take();
+        let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(handle) = self.handle.take() {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(err)) => {
+                    if !thread::panicking() {
+                        panic!("mock engine accept failed unexpectedly: {err}");
+                    }
+                }
+                Err(payload) => {
+                    if !thread::panicking() {
+                        std::panic::resume_unwind(payload);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -189,12 +211,26 @@ fn wait_for_watcher(cache: &ProjectRootsCache) {
     panic!("SSE watcher did not connect in time");
 }
 
-/// read_path_bytes for /etc/passwd with a forged project ID is refused;
+fn wait_for_invalidation(cache: &ProjectRootsCache, seq_before: u64) {
+    for _ in 0..100 {
+        if cache.inner.lock().unwrap().invalidation_seq != seq_before {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("SSE project update did not advance invalidation_seq in time");
+}
+
+/// read_path_bytes for an outside file with a forged or real project ID is refused;
 /// only engine-provided roots apply.
 #[test]
 fn c11_w1_forged_project_id_refuses_outside_read() {
     let engine = MockEngine::start("secret-token");
     let dir = TempDir::new("c11-w1");
+    let outside_dir = TempDir::new("c11-w1-outside");
+    let outside_file = outside_dir.path().join("outside-secret.txt");
+    std::fs::write(&outside_file, b"outside-secret").unwrap();
+    let outside_path = outside_file.to_string_lossy().to_string();
     let root = dir.path().to_string_lossy().to_string();
     engine.set_roots("proj-real", vec![root]);
 
@@ -202,20 +238,20 @@ fn c11_w1_forged_project_id_refuses_outside_read() {
     let sidecar = engine.sidecar();
 
     // Forged project ID is rejected by the engine.
-    let err = read_path_bytes_for_project(&cache, &sidecar, "/etc/passwd", "forged-project-id", 4096)
+    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "forged-project-id", 4096)
         .unwrap_err();
     assert_eq!(err.code, "unsupported_attachment");
     assert!(err.message.contains("project not found"), "got {:?}", err);
 
-    // Even with a real project ID, /etc/passwd is outside engine-provided roots.
-    let err = read_path_bytes_for_project(&cache, &sidecar, "/etc/passwd", "proj-real", 4096)
+    // Even with a real project ID, a file outside engine-provided roots is refused.
+    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "proj-real", 4096)
         .unwrap_err();
     assert_eq!(err.code, "unsupported_attachment");
     assert!(err.message.contains("outside"), "got {:?}", err);
 
     // Path-traversal project IDs are rejected before contacting the engine.
     let before = engine.fetches();
-    let err = read_path_bytes_for_project(&cache, &sidecar, "/etc/passwd", "../other", 4096)
+    let err = read_path_bytes_for_project(&cache, &sidecar, &outside_path, "../other", 4096)
         .unwrap_err();
     assert_eq!(err.code, "unsupported_attachment");
     assert_eq!(engine.fetches(), before);
@@ -312,19 +348,10 @@ fn all_four_commands_honor_cache_refresh_and_revoked_roots() {
     );
 
     // Project changes: revoke root A, attach root B, and emit SSE project event.
+    let seq_before = cache.inner.lock().unwrap().invalidation_seq;
     engine.set_roots("proj-1", vec![root_b.path().to_string_lossy().to_string()]);
     engine.emit_project_event("proj-1", "updated");
-
-    // Wait briefly for SSE invalidation to take effect (or drive deterministic check).
-    let mut invalidated = false;
-    for _ in 0..100 {
-        if read_path_bytes_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", 1024).is_err() {
-            invalidated = true;
-            break;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    assert!(invalidated, "SSE project update must invalidate revoked root");
+    wait_for_invalidation(&cache, seq_before);
 
     // Revoked root A is refused across all four commands.
     assert!(read_path_bytes_for_project(&cache, &sidecar, &file_a.to_string_lossy(), "proj-1", 1024).is_err());
