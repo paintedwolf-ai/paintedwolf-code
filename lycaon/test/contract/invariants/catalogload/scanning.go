@@ -81,7 +81,15 @@ var scanning = []invariants.Invariant{{
 			levels = append(levels, string(l))
 		}
 		reg := recall.NewStockRecordRegistry()
-		helpRes, err := reg.Dispatch(context.Background(), recall.Caller{SessionID: "contract"}, func(_ context.Context, _ recall.Caller, _ string) bool { return true }, recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}})
+		allowAll := func(_ context.Context, _ recall.Caller, _ string) bool { return true }
+		helpRes, err := reg.DispatchWithVisibilityAndGate(
+			context.Background(),
+			recall.Caller{SessionID: "contract"},
+			allowAll,
+			allowAll,
+			func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
+			recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
+		)
 		r.Must(err)
 		detail, _ := helpRes.Data.(recall.HelpViewDetail)
 		r.Diff("scan.findings level", levels, schemaEnum(r, detail.Schema, "properties", "level", "enum"))

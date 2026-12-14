@@ -64,10 +64,18 @@ func TestScanToolsContractAllowlistAndRegistration(t *testing.T) {
 			t.Fatalf("recall record view %q not registered", view)
 		}
 	}
-	helpRes, err := recordReg.Dispatch(context.Background(), recall.Caller{SessionID: "contract"}, func(context.Context, recall.Caller, string) bool { return true }, recall.RecordRequest{
-		View:   recall.RecordViewHelp,
-		Params: map[string]any{"view": "scan.summary"},
-	})
+	allowAll := func(context.Context, recall.Caller, string) bool { return true }
+	helpRes, err := recordReg.DispatchWithVisibilityAndGate(
+		context.Background(),
+		recall.Caller{SessionID: "contract"},
+		allowAll,
+		allowAll,
+		func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
+		recall.RecordRequest{
+			View:   recall.RecordViewHelp,
+			Params: map[string]any{"view": "scan.summary"},
+		},
+	)
 	contractcheck.FailErr(t, "help(scan.summary)", err)
 	summaryDetail, _ := helpRes.Data.(recall.HelpViewDetail)
 	summaryMeta := tools.ToolMeta{ArgsSchema: summaryDetail.Schema}

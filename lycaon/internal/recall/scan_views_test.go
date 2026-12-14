@@ -109,12 +109,18 @@ func TestScanViewPermissionsAndRecordOnlyProjection(t *testing.T) {
 		t.Fatal("scan.findings must remain denied when scan_query is explicitly denied")
 	}
 
+	authFor := func(d recall.RecordSurfaceDecision) recall.RecordAuthorizer {
+		return func(_ context.Context, _ recall.Caller, view string) bool {
+			return d.AuthorizedViews[view]
+		}
+	}
+
 	// Help discovery must omit denied scan.findings and deny direct detail lookup.
 	helpRes, err := reg.DispatchWithVisibilityAndGate(
 		context.Background(),
 		recall.Caller{SessionID: "sess-1"},
-		decision.Authorizer(),
-		nil,
+		authFor(decision),
+		authFor(decision),
 		func(context.Context, recall.Caller, string, string, map[string]any) error { return nil },
 		recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.findings"}},
 	)
@@ -140,14 +146,23 @@ func TestScanViewPermissionsAndRecordOnlyProjection(t *testing.T) {
 		t.Fatalf("unexpected authorized views: %+v", recordOnly.AuthorizedViews)
 	}
 
-	// Help detail for authorized scan.summary succeeds and returns a valid canonical call.
-	detailRes, err := reg.Dispatch(
+	// Help detail for authorized scan.summary succeeds side-effect-free and returns a valid canonical call.
+	gateCalls := 0
+	detailRes, err := reg.DispatchWithVisibilityAndGate(
 		context.Background(),
 		recall.Caller{SessionID: "sess-1"},
-		recordOnly.Authorizer(),
+		authFor(recordOnly),
+		authFor(recordOnly),
+		func(context.Context, recall.Caller, string, string, map[string]any) error {
+			gateCalls++
+			return nil
+		},
 		recall.RecordRequest{View: recall.RecordViewHelp, Params: map[string]any{"view": "scan.summary"}},
 	)
 	testutil.FailErr(t, "help(scan.summary)", err)
+	if gateCalls != 0 {
+		t.Fatalf("help(scan.summary) invoked operation gate %d times, want 0 (side-effect-free)", gateCalls)
+	}
 	detail, ok := detailRes.Data.(recall.HelpViewDetail)
 	if !ok || detail.CanonicalCall == nil || detail.CanonicalCall.Record.View != "scan.summary" {
 		t.Fatalf("unexpected help detail: %+v", detailRes.Data)
