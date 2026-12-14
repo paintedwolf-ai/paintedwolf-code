@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -20,11 +22,13 @@ import (
 func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	repochangetest.Watch(t, root)
-	repochangetest.Acquire(t)
-
 	gatePath := filepath.Join(root, "gate.go")
 	testutil.FailErr(t, "write initial gate.go", os.WriteFile(gatePath, []byte("package gate\n\nfunc V() bool { return true }\n"), 0o600))
+
+	repochangetest.Watch(t, root)
+	if st := repochange.SettleRootStatus(ctx, root, 10*time.Second); st != repochange.SettleQuiet {
+		t.Fatalf("initial watcher baseline did not settle: %v", st)
+	}
 
 	ledger := sourceledger.New(testdbfixture.Open(t, "store.db"), t.TempDir(), sourceledger.Timing{})
 	t.Cleanup(func() { _ = ledger.Snapshots.Close() })
