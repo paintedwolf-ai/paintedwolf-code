@@ -118,10 +118,11 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		_, _ = h.Policy.FormatDoomLoopReject(cctx, sessID, tool, nil, 1, "")
 		h.EvalCount++
 		// Repeat with handle and without handle.
-		if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
-			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "command_output", map[string]any{"handle": "cmd-1"}, 9, "")
+		if slices.Contains(cell.Auth.Offered, "recall") || cell.IsBoundary {
+			jobOutputArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
+			refH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, "recall", jobOutputArgs, 9, "")
 			h.EvalCount++
-			h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "command_output"))
+			h.recordRefusal(&out, oar.AnchorToolRejected, "doom.repeat[handle]", cell, refH, slices.Contains(cell.Auth.Offered, "recall"))
 		}
 		refNoH, _ := h.Policy.FormatDoomLoopReject(cctx, sessID, tool, map[string]any{"query": "x"}, 9, "")
 		h.EvalCount++
@@ -334,7 +335,7 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 		hasCapRunner := cell.Reach.AcceptsField("command", "capability_request") || cell.Reach.AcceptsField("verify", "capability_request")
 		hasCmd := slices.Contains(cell.Auth.Offered, "command")
 		terminalTool := ""
-		for _, tool := range []string{"terminal_read", "terminal_send", "terminal_open", "terminal_snapshot", "terminal_close"} {
+		for _, tool := range []string{"terminal_send", "terminal_open", "terminal_snapshot", "terminal_close"} {
 			if cell.Reach.Status(tool) == toolreach.Callable {
 				terminalTool = tool
 				break
@@ -375,8 +376,8 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 						continue
 					}
 					toolName := "command"
-					if rIdx == len(refusalSets)-1 && slices.Contains(cell.Auth.Offered, "command_output") {
-						toolName = "command_output"
+					if rIdx == len(refusalSets)-1 && slices.Contains(cell.Auth.Offered, "recall") {
+						toolName = "recall"
 					}
 					_ = h.takeAdvisories()
 					_, _ = h.Policy.AfterTool(cctx, sess, toolName, map[string]any{"command": "run"}, "ok", 1, guidance.ToolResultFacts{
@@ -403,11 +404,12 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
 			h.EvalCount++
 			h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn", cell, hasCmd)
-			if slices.Contains(cell.Auth.Offered, "command_output") || cell.IsBoundary {
+			if slices.Contains(cell.Auth.Offered, "recall") || cell.IsBoundary {
 				_ = h.takeAdvisories()
-				_, _ = h.Policy.AfterTool(cctx, sess, "command_output", map[string]any{"handle": "cmd-1"}, "ok", 4, guidance.ToolResultFacts{})
+				jobOutputArgs := map[string]any{"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": "cmd-1", "cursor": 0}}}
+				_, _ = h.Policy.AfterTool(cctx, sess, "recall", jobOutputArgs, "ok", 4, guidance.ToolResultFacts{})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "command_output"))
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/doom_warn_handle", cell, slices.Contains(cell.Auth.Offered, "recall"))
 			}
 		}
 	}
