@@ -364,16 +364,10 @@ func collectUnleasedPacksLocked(
 	return removed, nil
 }
 
-func copyFileAtomicReadOnly(ctx context.Context, src, dst string) (int64, bool, error) {
-	srcRoot, err := os.OpenRoot(filepath.Dir(src))
-	if err != nil {
-		return 0, false, err
-	}
-	defer func() { _ = srcRoot.Close() }()
-	return copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, filepath.Base(src), dst, maxStoreObjectBytes)
-}
+var storeObjectCopyMaxBytes = maxStoreObjectBytes
 
-func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, dst string, maxBytes int64) (int64, bool, error) {
+func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, dst string) (int64, bool, error) {
+	maxBytes := storeObjectCopyMaxBytes
 	in, openedInfo, err := openRegularFromRoot(srcRoot, rel)
 	if err != nil {
 		return 0, false, err

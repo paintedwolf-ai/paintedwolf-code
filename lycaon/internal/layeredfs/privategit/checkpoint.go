@@ -101,11 +101,11 @@ func captureCheckpointGitState(
 		tipOIDs = append(tipOIDs, headOID)
 	}
 
-	idxBytes, _, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
+	idxBytes, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
 	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
 		return nil, idxErr
 	}
-	cfgBytes, _, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
+	cfgBytes, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
 	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
 		return nil, cfgErr
 	}

@@ -257,52 +257,67 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.bin")
 	testutil.FailErr(t, "write outside", os.WriteFile(outside, []byte("secret-payload"), 0o600))
 
-	t.Run("copyFileAtomicReadOnly rejects symlink and oversized input", func(t *testing.T) {
+	t.Run("copyFileAtomicReadOnlyFromRoot rejects symlink and oversized input", func(t *testing.T) {
 		srcDir := t.TempDir()
 		dstDir := t.TempDir()
 		link := filepath.Join(srcDir, "link")
 		testutil.FailErr(t, "symlink src", os.Symlink(outside, link))
-		if _, _, err := copyFileAtomicReadOnly(ctx, link, filepath.Join(dstDir, "out")); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("copyFileAtomicReadOnly symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		srcRoot, err := os.OpenRoot(srcDir)
+		testutil.FailErr(t, "open root", err)
+		defer func() { _ = srcRoot.Close() }()
+		if _, _, err := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, "link", filepath.Join(dstDir, "out")); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("copyFileAtomicReadOnlyFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 
 		bigPath := filepath.Join(srcDir, "big")
 		testutil.FailErr(t, "write big", os.WriteFile(bigPath, []byte("0123456789abcdef"), 0o644))
-		srcRoot, err := os.OpenRoot(srcDir)
-		testutil.FailErr(t, "open root", err)
-		defer func() { _ = srcRoot.Close() }()
-		if _, _, err := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, "big", filepath.Join(dstDir, "big-out"), 8); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		origLimit := storeObjectCopyMaxBytes
+		storeObjectCopyMaxBytes = 8
+		t.Cleanup(func() { storeObjectCopyMaxBytes = origLimit })
+		if _, _, err := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, "big", filepath.Join(dstDir, "big-out")); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("copyFileAtomicReadOnlyFromRoot oversized err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 
-	t.Run("importStoreLooseFromDir rejects symlinked loose object", func(t *testing.T) {
+	t.Run("importStoreLooseFromRoot rejects symlinked loose object", func(t *testing.T) {
 		store, err := NewRetainedObjectStore(t.TempDir())
 		testutil.FailErr(t, "open store", err)
 		srcObj := t.TempDir()
 		shard := filepath.Join(srcObj, "ab")
 		testutil.FailErr(t, "mkdir shard", os.MkdirAll(shard, 0o755))
 		testutil.FailErr(t, "symlink loose", os.Symlink(outside, filepath.Join(shard, strings.Repeat("c", 38))))
+		srcRoot, exists, err := openHostObjectRoot(srcObj)
+		testutil.FailErr(t, "open host object root", err)
+		if !exists {
+			t.Fatal("openHostObjectRoot returned exists=false for temp objects dir")
+		}
+		defer func() { _ = srcRoot.Close() }()
 		metrics := &InitMetrics{}
-		if _, err := importStoreLooseFromDir(ctx, store, srcObj, metrics, map[string]int64{}); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("importStoreLooseFromDir symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		if _, err := importStoreLooseFromRoot(ctx, store, srcRoot, metrics, map[string]int64{}); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("importStoreLooseFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 
-	t.Run("importStorePacksFromDir rejects symlinked pack and idx", func(t *testing.T) {
+	t.Run("importStorePacksFromRoot rejects symlinked pack and idx", func(t *testing.T) {
 		store, err := NewRetainedObjectStore(t.TempDir())
 		testutil.FailErr(t, "open store", err)
 		srcObj := t.TempDir()
 		packDir := filepath.Join(srcObj, "pack")
 		testutil.FailErr(t, "mkdir pack", os.MkdirAll(packDir, 0o755))
 		testutil.FailErr(t, "symlink pack", os.Symlink(outside, filepath.Join(packDir, "pack-"+strings.Repeat("a", 40)+".pack")))
+		srcRoot, exists, err := openHostObjectRoot(srcObj)
+		testutil.FailErr(t, "open host object root", err)
+		if !exists {
+			t.Fatal("openHostObjectRoot returned exists=false for temp objects dir")
+		}
+		defer func() { _ = srcRoot.Close() }()
 		metrics := &InitMetrics{}
-		if _, _, _, err := importStorePacksFromDir(ctx, store, srcObj, metrics); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("importStorePacksFromDir symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		if _, _, _, err := importStorePacksFromRoot(ctx, store, srcRoot, metrics); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("importStorePacksFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 
-	t.Run("parsePackIndexOIDsFromRoot and listPackIndexOIDsFromRoot reject symlinked idx", func(t *testing.T) {
+	t.Run("parsePackIndexOIDsFromRoot rejects symlinked idx", func(t *testing.T) {
 		dir := t.TempDir()
 		packDir := filepath.Join(dir, "pack")
 		testutil.FailErr(t, "mkdir pack", os.MkdirAll(packDir, 0o755))
@@ -313,9 +328,6 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 		defer func() { _ = objRoot.Close() }()
 		if _, _, err := parsePackIndexOIDsFromRoot(ctx, dir, objRoot, filepath.Join("pack", "pack-test.idx")); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("parsePackIndexOIDsFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
-		}
-		if _, err := listPackIndexOIDsFromRoot(ctx, dir, objRoot, filepath.Join("pack", "pack-test.idx")); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("listPackIndexOIDsFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
 }

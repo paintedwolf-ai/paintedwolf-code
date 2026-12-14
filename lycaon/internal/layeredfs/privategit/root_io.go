@@ -21,16 +21,17 @@ const (
 
 // readBoundedRegularFromDir opens dir as an os.Root and reads a single local regular file
 // without following symlinks, enforcing maxBytes.
-func readBoundedRegularFromDir(dir, name string, maxBytes int64) ([]byte, fs.FileInfo, error) {
+func readBoundedRegularFromDir(dir, name string, maxBytes int64) ([]byte, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, nil, ErrUnauthorizedGitTarget
+		return nil, ErrUnauthorizedGitTarget
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	return readBoundedRegularFromRoot(root, name, maxBytes)
+	raw, _, err := readBoundedRegularFromRoot(root, name, maxBytes)
+	return raw, err
 }
 
 // readBoundedRegularFromRoot verifies that rel (and every parent directory component within root)
