@@ -1077,7 +1077,7 @@ export function isLocalRuntimeStateUsable(value: string | undefined): boolean {
   return isLocalRuntimeState(value) && (LOCAL_RUNTIME_STATE_GROUPS[value] as readonly LocalRuntimeStateGroup[]).includes("usable");
 }
 
-export type ManagedSecretOriginGroup = "person_supplied" | "project_entered";
+export type ManagedSecretOriginGroup = "jar" | "person_supplied" | "project_entered";
 
 /** The groups each ManagedSecretOrigin value belongs to. */
 export const MANAGED_SECRET_ORIGIN_GROUPS = {
@@ -1087,13 +1087,21 @@ export const MANAGED_SECRET_ORIGIN_GROUPS = {
   file_marked: ["person_supplied", "project_entered"],
   composer_marked: ["person_supplied"],
   settings_entered: ["person_supplied", "project_entered"],
-  cookie_jar: [],
-  token_jar: [],
+  cookie_jar: ["jar"],
+  token_jar: ["jar"],
 } as const satisfies Record<ManagedSecretOrigin, readonly ManagedSecretOriginGroup[]>;
 
 /** Whether value is a ManagedSecretOrigin this build knows. */
 export function isManagedSecretOrigin(value: string | undefined): value is ManagedSecretOrigin {
   return value !== undefined && Object.hasOwn(MANAGED_SECRET_ORIGIN_GROUPS, value);
+}
+
+/**
+ * jar: The host captured a response jar whose value cannot be replaced
+ * manually.
+ */
+export function isManagedSecretOriginJar(value: string | undefined): boolean {
+  return isManagedSecretOrigin(value) && (MANAGED_SECRET_ORIGIN_GROUPS[value] as readonly ManagedSecretOriginGroup[]).includes("jar");
 }
 
 /**
