@@ -130,14 +130,41 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 		ProjectID: "proj-1", SessionID: "sess-det-seam", CallID: "call-det-diverge-cred", Role: string(observability.CallRoleCoordinator),
 	}))
 
-	// 3. Hold a credential publication via debouncer to verify publication_wait
-	// attribution before releasing it.
-	restoreDebounce := repochange.UseDebounce(t.Context(), 10*time.Second)
-	var restoreOnce sync.Once
-	releaseDebounce := func() { restoreOnce.Do(restoreDebounce) }
-	t.Cleanup(releaseDebounce)
+	// 3. Hold an in-flight credential publication via a blocking credential
+	// observer so beginCredentialPublication advances the credential epoch and
+	// holds CredentialPublicationAfter until released, proving publication_wait
+	// attribution on the separate credential stream.
+	pubEntered := make(chan struct{})
+	releasePub := make(chan struct{})
+	var releaseOnce sync.Once
+	releasePublication := func() { releaseOnce.Do(func() { close(releasePub) }) }
+	t.Cleanup(releasePublication)
+	var holdOnce sync.Once
+	unregBlocker := repochange.RegisterCredentialObserver(func(_ context.Context, _ repochange.Event) {
+		holdOnce.Do(func() {
+			close(pubEntered)
+			<-releasePub
+		})
+	})
+	t.Cleanup(unregBlocker)
 
-	repochange.NotifyCredentialChangesDebounced(ctx, root, []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
+	pubDone := make(chan struct{})
+	go func() {
+		defer close(pubDone)
+		repochange.NotifyCredential(ctx, repochange.Event{
+			ProjectDir:    root,
+			Kind:          repochange.WorktreeChanged,
+			Paths:         []string{"build/.env"},
+			Source:        repochange.SourceWatcher,
+			ProducerCause: repochange.CauseWatcherEvent,
+		})
+	}()
+	select {
+	case <-pubEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for credential publication observer entry")
+	}
+
 	awaitDone := make(chan error, 1)
 	go func() {
 		awaitDone <- files.Await(ctx, tools.CredentialWait{
@@ -157,7 +184,9 @@ func TestCI00CI01DeterministicDualStreamTracingPublicationWaitAndGap(t *testing.
 		t.Fatalf("Await returned before held credential publication was released: err=%v", err)
 	default:
 	}
-	releaseDebounce()
+	releasePublication()
+	<-pubDone
+	unregBlocker()
 	testutil.FailErr(t, "await held credential publication", <-awaitDone)
 
 	// 4. Inject an actual credential gap alongside a shared event and verify the

@@ -345,10 +345,6 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 	return roots, nil
 }
 
-func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, admitted []db.ProjectRoots) []*credentialRoot {
-	return i.reconcileRootsWithRegistrations(ctx, projectID, admitted, nil)
-}
-
 func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
 	covs := make(map[string]repochange.CredentialWatchCoverage, len(admitted))
 	for _, row := range admitted {
@@ -612,13 +608,6 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 		i.settle(root, step, endCov, err)
 		i.mu.Unlock()
 	}
-}
-
-// next chooses the root's next step (sampling coverage outside i.mu is the
-// caller's responsibility in production; tests calling next under i.mu use the
-// configured coverage callback).
-func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
-	return i.nextLocked(root, i.sampleCoverage(root.path))
 }
 
 // nextLocked chooses the root's next step. It requires i.mu.
