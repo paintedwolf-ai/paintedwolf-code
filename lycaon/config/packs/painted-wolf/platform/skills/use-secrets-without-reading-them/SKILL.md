@@ -20,7 +20,7 @@ Prefer existing integrations and ambient sign-in. Use this workflow only when cr
 5. Put the secret directly in the sink:{% if runner_secret_variable_tools %}{% if profile_command_network_egress != false %} `curl -u "admin:$NAME"` or `curl -H "Authorization: Bearer $NAME"`,{% endif %}{% if secret_process_env_admitted %} `DATABASE_PASSWORD="$NAME" ./migrate` for a child process (prefix assignment feeds child env, not the same command's args),{% endif %}{% endif %} a config file ({% if profile_command_mutation %}`edit` or `jq-edit` over a placeholder{% else %}file edit over a placeholder{% endif %}), or an MCP string argument. Here-docs and `printf` never resolve secrets; never echo, decode, hash, or print values.
 6. Approvals govern destination, not visibility; branch on structured rejections without asking to reveal values.
 7. Verify via an independent consumer (positive case + negative case with a second random chat-scoped secret). Length, slice, pattern, comparison, and arithmetic on opaque variables are refused.
-8. Revoke test secrets after verification; generate replacements first when rotating. Details: [verify and revoke](references/verify-and-revoke.md).
+8. Revoke test secrets after verification; stage replacements before routine rotation. See [shared consumers](references/rotate_a_dependency.md). Details: [verify and revoke](references/verify-and-revoke.md).
 9. Report names, scopes, references, outcomes, and cleanup — never values or fragments.
 
 ## Boundaries

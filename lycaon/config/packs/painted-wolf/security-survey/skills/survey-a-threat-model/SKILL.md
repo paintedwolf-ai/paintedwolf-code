@@ -1,9 +1,11 @@
 ---
 name: survey-a-threat-model
-description: Map a system’s threat model from source and classify claims against it; not scanner-finding triage.
+description: Model trust boundaries in source or review a diff for security regressions and classify findings against the project’s threat model.
 ---
 
 # Survey a threat model
+
+For a scoped diff or code review, follow [review a change](references/review_a_change.md) within the requested scope.
 
 1. Orient from the survey ladder:{% if profile_has_summarize %} named scope → `summarize`;{% endif %}{% if profile_has_survey_repo %} unknown destination → {% if profile_has_command %}`repo-map` in `command`{% else %}`survey_repo`{% endif %}.{% endif %}{% if profile_has_scan_summary and profile_has_scan_query and profile_has_scan_list %} When the host supplies workflow scan ids, use exactly those with `scan_summary` / `scan_query`; never replace them with project-ambient rows from `scan_list`.{% endif %}
 2. Infer or restate the **target** threat model from this repo: system kind, who can reach it, how authentication works. Read `SECURITY.md` / deploy docs when present. Do not assume a public web app. Record the model as `claim: model` findings (facts, not issues).
