@@ -313,7 +313,7 @@ func writeReaderFamiliesSection(
 		regs := bindings.FamilyBindings(fam.Pattern)
 		source, roles, captureCol, err := formatReaderBindings(regs, resolver)
 		if err != nil {
-			return fmt.Errorf("Reader family %s: %w", fam.Pattern, err)
+			return fmt.Errorf("reader family %s: %w", fam.Pattern, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForFamily(fam.Pattern))
 		fmt.Fprintf(b, "| `%s` | %s | %s | `%s` | %s | %s | %s | %s |\n",
@@ -340,7 +340,7 @@ func writeReaderScalarsSection(
 		regs := bindings.ScalarBindings(name)
 		source, roles, captureCol, err := formatReaderBindings(regs, resolver)
 		if err != nil {
-			return fmt.Errorf("Reader scalar %s: %w", name, err)
+			return fmt.Errorf("reader scalar %s: %w", name, err)
 		}
 		consCol := formatReaderConsumers(consumers.ConsumersForScalar(name))
 		fmt.Fprintf(b, "| `%s` | `%s` | %s | %s | %s | %s |\n",
