@@ -48,9 +48,9 @@ func (r *RegistrySummarizer) beginUtilityCall(ctx context.Context, p modelcall.P
 	if p != nil {
 		attempt.provider = p.ID()
 	}
-	if ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
 		attempt.settled = true
-		return attempt, nil
+		return attempt, err
 	}
 	var err error
 	attempt.callID, err = r.openSummarizerReceipt(attempt.books, attempt.provider, model) //nolint:contextcheck // books is ctx with cancellation stripped
