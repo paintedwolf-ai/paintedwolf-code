@@ -74,16 +74,9 @@ type PhaseClock struct {
 
 type callIdentityKey struct{}
 
-var (
-	spanSequence     atomic.Uint64
-	phaseClockMu     sync.RWMutex
-	activePhaseClock = PhaseClock{Now: time.Now, After: time.After}
-)
+var spanSequence atomic.Uint64
 
-func currentPhaseClock() PhaseClock {
-	phaseClockMu.RLock()
-	clock := activePhaseClock
-	phaseClockMu.RUnlock()
+func normalizePhaseClock(clock PhaseClock) PhaseClock {
 	if clock.Now == nil {
 		clock.Now = time.Now
 	}
@@ -160,10 +153,10 @@ type PhaseSpan struct {
 
 // BeginBlockingPhase opens a child phase span, emits entered, and schedules 5s/30s wait heartbeats.
 func BeginBlockingPhase(ctx context.Context, phase string, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
-	return beginPhase(ctx, phase, true, heartbeatAttrs, attrs...)
+	return beginBlockingPhaseWithClock(ctx, phase, PhaseClock{}, heartbeatAttrs, attrs...)
 }
 
-func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
+func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseClock, heartbeatAttrs func() []any, attrs ...any) (context.Context, *PhaseSpan) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -171,7 +164,7 @@ func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs
 	child := parent
 	child.ParentSpanID = parent.SpanID
 	child.SpanID = NextSpanID()
-	clock := currentPhaseClock()
+	clock = normalizePhaseClock(clock)
 	childCtx := WithCallIdentity(ctx, child)
 	span := &PhaseSpan{
 		ctx:       context.WithoutCancel(childCtx),
@@ -182,9 +175,7 @@ func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs
 		baseAttrs: append([]any(nil), attrs...),
 	}
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
-	if blocking {
-		span.startHeartbeat(childCtx, heartbeatAttrs)
-	}
+	span.startHeartbeat(childCtx, heartbeatAttrs)
 	return childCtx, span
 }
 
