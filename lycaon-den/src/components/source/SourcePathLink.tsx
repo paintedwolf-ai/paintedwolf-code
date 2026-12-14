@@ -1,8 +1,8 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
 import {
-  SOURCE_SOURCE_ENTRY_KIND_MISSING,
-  SOURCE_SOURCE_ENTRY_KIND_UNKNOWN,
+  SOURCE_ENTRY_KIND_MISSING,
+  SOURCE_ENTRY_KIND_UNKNOWN,
   openSourceLocation,
   sourceEntryKind,
   type OpenSourceLocationArgs,
