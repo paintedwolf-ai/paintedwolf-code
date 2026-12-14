@@ -140,7 +140,7 @@ func TestAssessmentRepairsKeepEveryIndependentDefect(t *testing.T) {
 	facts.Seal()
 	review := api.CoverageReview{Revision: facts.Revision, Assessments: []api.CoverageAssessment{
 		{ID: "area", Disposition: Satisfied, Reason: " ", CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "scan#1"}}},
-		{ID: "unknown"},
+		{ID: "unknown", Disposition: Covered, Obligations: []string{"area"}, Reason: "reviewed", CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "scan#2"}}},
 	}}
 	err := Validate(facts, review)
 	var refusal *ValidationError
@@ -152,12 +152,22 @@ func TestAssessmentRepairsKeepEveryIndependentDefect(t *testing.T) {
 		if expected, ok := want[issue.Kind]; !ok || issue.FactID != expected || !issue.Repairable {
 			t.Fatalf("unexpected repair: %+v", issue)
 		}
-		if issue.Kind == "unknown_fact" && !slices.Equal(issue.Expected, []string{"area", "gap"}) {
-			t.Fatalf("incorrect current ids: %+v", issue)
+		switch issue.Kind {
+		case "unknown_fact":
+			if issue.FieldPath != "assessments[1].id" || issue.Actual != "unknown" {
+				t.Fatalf("misdirected replacement: %+v", issue)
+			}
+		case "missing_assessment":
+			review.Assessments[1].ID = issue.FactID
+		case "missing_reason":
+			review.Assessments[0].Reason = "reviewed"
 		}
 		delete(want, issue.Kind)
 	}
 	if len(want) != 0 {
 		t.Fatalf("missing repairs %v", want)
+	}
+	if err := Validate(facts, review); err != nil {
+		t.Fatalf("repaired review: %v", err)
 	}
 }
