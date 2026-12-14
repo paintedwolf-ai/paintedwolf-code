@@ -1,3 +1,4 @@
+import { SOURCE_RETAINED_COMPARISON } from "./vocab.generated.ts";
 import type { LycaonClient } from "./client.ts";
 import type { SourceComparisonTarget } from "./http-capabilities/source-history.ts";
 import { SourceComparisonSession, type ComparisonBoundary } from "./source-comparison-session.ts";
@@ -29,7 +30,7 @@ export function sourceReaderAccess(client: LycaonClient, projectId: string,
   if (!cache) { cache = new Map(); readers.set(client, cache); }
   const reference = request.kind === "reference" ? request : undefined;
   const source = request.kind === "reference" ? request.source : request;
-  const transient = source.kind === "current" || source.kind === "text" || source.kind === "scope" || source.kind === "commit" || source.kind === "retained" && source.comparison === "current";
+  const transient = source.kind === "current" || source.kind === "text" || source.kind === "scope" || source.kind === "commit" || source.kind === "retained" && source.comparison === SOURCE_RETAINED_COMPARISON.CURRENT;
   const key = `${projectId}\0${reference?.session_id ?? sessionId ?? ""}\0${reference?.view.id ?? (transient ? `snapshot:${++requestSerial}` : JSON.stringify(source))}`;
   const held = cache.get(key);
   if (held) { cache.delete(key); cache.set(key, held); return held.access; }

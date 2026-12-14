@@ -1,3 +1,4 @@
+import { CONTRIBUTION_RESULT_TREATMENT } from "../../api/vocab.generated.ts";
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from "solid-js";
 import type {
   ContributionChoice,
@@ -95,7 +96,7 @@ export function ContributionCommandFlow(props: Props) {
       setError(dispatchFailureMessage(result) ?? "The command could not be run.");
       return;
     }
-    if (props.command.result_treatment === "output" && result.output != null) {
+    if (props.command.result_treatment === CONTRIBUTION_RESULT_TREATMENT.OUTPUT && result.output != null) {
       setOutput(result.output);
       return;
     }

@@ -1,3 +1,4 @@
+import { WATCH_CONDITION_KIND } from "../../api/vocab.generated.ts";
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AgentWatch, AgentWatchReceipt } from "../../api/types.ts";
@@ -65,7 +66,7 @@ function canWakeWatch(watch: AgentWatch): boolean {
   }
   if (
     watch.repeat &&
-    watch.conditions.some((c) => c.kind === "timer")
+    watch.conditions.some((c) => c.kind === WATCH_CONDITION_KIND.TIMER)
   ) {
     return false;
   }
