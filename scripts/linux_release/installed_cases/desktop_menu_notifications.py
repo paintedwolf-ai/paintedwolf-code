@@ -188,21 +188,10 @@ def _verify_point_in_x11_window(
     )
     if geo.returncode != 0:
         raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
-    parsed: dict[str, int] = {}
-    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip().upper()
-        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
-            try:
-                parsed[key] = int(value.strip())
-            except ValueError:
-                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
-    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
-        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
-    win_x, win_y = parsed["X"], parsed["Y"]
-    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    try:
+        win_x, win_y, win_w, win_h = _x11_ownership.window_rectangle(geo)
+    except ValueError:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
     if win_w <= 0 or win_h <= 0:
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point

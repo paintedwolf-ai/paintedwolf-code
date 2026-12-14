@@ -56,6 +56,7 @@ from wait_watch.driver import (  # noqa: E402
     _host_identity,
     _make_wait_watch_app_factory,
 )
+from wait_watch.native_den import accessibility_denied  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     DenObserver,
     RenderedInputObserver,
@@ -1099,7 +1100,7 @@ def _run_native_den_macos(
 
     if proc.returncode != 0:
         err_text = (proc.stderr or proc.stdout or "").strip()
-        if any(tok in err_text for tok in ("-1719", "-25211", "TCC_ACCESSIBILITY_DENIED", "not allowed assistive access")):
+        if accessibility_denied(err_text):
             reason = "macOS Accessibility/TCC permission denied in gui/501 session"
         elif any(tok in err_text for tok in ("-1743", "not authorized to send Apple events")):
             reason = "macOS Automation/AppleEvents TCC permission denied in gui/501 session"

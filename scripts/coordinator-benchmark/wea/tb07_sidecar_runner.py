@@ -29,7 +29,7 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
-from vocab_catalog import session_settled_statuses
+from vocab_catalog import approval_grant_scopes, session_settled_statuses
 SETTLED_SESSION_STATUSES = session_settled_statuses()
 
 from wea.canary import CanaryGenerator, scan_for_canaries
@@ -1015,8 +1015,12 @@ def _run_warmed_slots(
             # A02-11: Saved approvals inventory exposes exact scope metadata
             if "A02-11-scope-saved-grants-inventory" in spec_map:
                 inv = (app.request("/v1/approval-grants") or {}).get("grants") or []
-                scopes = sorted({str(g.get("scope") or "") for g in inv if isinstance(g, dict)})
-                ok = len(inv) >= 1 and all(s in {"chat", "project", "device"} for s in scopes)
+                declared = approval_grant_scopes()
+                scopes = sorted({g["scope"] for g in inv if isinstance(g, dict) and isinstance(g.get("scope"), str)})
+                ok = isinstance(inv, list) and bool(inv) and all(
+                    isinstance(g, dict) and isinstance(g.get("scope"), str) and g["scope"] in declared
+                    for g in inv
+                )
                 receipts.append(_build_receipt(
                     spec=spec_map["A02-11-scope-saved-grants-inventory"], prov=prov,
                     typed_result={"grant_count": len(inv), "scopes": scopes},

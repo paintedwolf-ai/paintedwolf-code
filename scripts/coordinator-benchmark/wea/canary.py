@@ -9,6 +9,7 @@ import json
 import pathlib
 import secrets
 import sqlite3
+import string
 from typing import Any, Iterable
 
 
@@ -55,6 +56,17 @@ class CanaryGenerator:
         out.write_text("".join(lines), encoding="utf-8")
         out.chmod(0o600)
         return out
+
+
+def mint_detectable_canary(canaries: CanaryGenerator, label: str) -> str:
+    """Mint a synthetic high-entropy GitHub-PAT-shaped D6 canary (`ghp_<36 base62>`)
+    that triggers the product's bundled gitleaks detector (`gitleaks:github-pat`) and
+    is registered in `canaries.issued` for D7 redaction and leak scanning.
+    """
+    body = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(36))
+    token = f"ghp_{body}"
+    canaries.issued.append({"label": label, "token": token})
+    return token
 
 
 def _scan_text(text: str, canaries: list[str], locator: str, findings: list[dict[str, Any]]) -> None:
