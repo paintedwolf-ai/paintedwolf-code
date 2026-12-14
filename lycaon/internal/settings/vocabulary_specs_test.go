@@ -199,12 +199,13 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 	}
 
 	hostDeviceGrant := hitl.ApprovalGrant{
-		ID:        "grant-host-device",
-		Scope:     hitl.ApprovalGrantScopeDevice,
-		ProjectID: "proj-1",
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
-		Witness:   hitl.BoundaryWitness(hitl.Contained{}),
-		GrantedAt: now,
+		ID:                "grant-host-device",
+		Scope:             hitl.ApprovalGrantScopeDevice,
+		ProjectID:         "proj-1",
+		Predicate:         hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
+		Witness:           hitl.BoundaryWitness(hitl.Contained{}),
+		GrantedByPersonID: "person-1",
+		GrantedAt:         now,
 	}
 	if applied, err := gateImpl.ApplyGrant(hostDeviceGrant); err != nil || !applied {
 		t.Fatalf("ApplyGrant(host device) = (%v, %v), want (true, nil)", applied, err)
