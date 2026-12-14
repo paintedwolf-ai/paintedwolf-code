@@ -159,6 +159,9 @@ func pyRecordUse(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, 
 	if s.harnessResponse(n) {
 		return "direct harness response"
 	}
+	if s.chatReply(n, keys, rel) {
+		return "concrete chat fixture response"
+	}
 	// Serialization alone proves neither a transport nor a record shape.
 	return ""
 }
