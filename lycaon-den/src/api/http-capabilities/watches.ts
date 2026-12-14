@@ -7,7 +7,7 @@ import type {
   KeepWatchRequest,
   KeepWatchResponse,
   ProjectWatch,
-  ProjectWatchListResponse,
+  ProjectWatchSnapshot,
   StandingWatch,
   StandingWatchRevisionRequest,
   UpdateStandingWatchRequest,
@@ -17,10 +17,10 @@ import type {
 } from "../types.ts";
 
 export interface WatchesClient {
-  listProjectWatches(
+  getProjectWatchSnapshot(
     projectId: string,
     opts?: { owner?: "agent" | "person" | "all" },
-  ): Promise<ProjectWatchListResponse>;
+  ): Promise<ProjectWatchSnapshot>;
   createStandingWatch(
     projectId: string,
     req: CreateStandingWatchRequest,
@@ -68,7 +68,7 @@ export interface WatchesClient {
 
 export function createWatchesClient(j: JsonRequester): WatchesClient {
   return {
-    listProjectWatches: (projectId, opts) =>
+    getProjectWatchSnapshot: (projectId, opts) =>
       j(
         `/v1/projects/${encodeURIComponent(projectId)}/watches${formatQuery({
           owner: opts?.owner,

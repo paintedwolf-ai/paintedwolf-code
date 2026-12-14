@@ -1741,8 +1741,8 @@ components:
       $ref: components/schemas/watches.yaml#/components/schemas/StandingWatch
     ProjectWatch:
       $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatch
-    ProjectWatchListResponse:
-      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchListResponse
+    ProjectWatchSnapshot:
+      $ref: components/schemas/watches.yaml#/components/schemas/ProjectWatchSnapshot
     AgentWatchListResponse:
       $ref: components/schemas/watches.yaml#/components/schemas/AgentWatchListResponse
     WatchRunListResponse:

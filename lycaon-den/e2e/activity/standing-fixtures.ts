@@ -1,7 +1,7 @@
 import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import type { ProjectWatchListResponse, StandingWatch } from "../../src/api/types.ts";
+import type { ProjectWatchSnapshot, StandingWatch } from "../../src/api/types.ts";
 import {
   activateProject, apiAttachProjectRoot, apiConfig, apiCreateProjectWithRoot,
   apiJson, apiPostPrompt, e2eTempDir, e2eUniqueLabel, expectShellReady, gotoShell,
@@ -33,7 +33,7 @@ export async function openActivity(page: Page, projectId: string, navigation: "o
 }
 
 export function readWatches(request: APIRequestContext, projectId: string) {
-  return apiJson<ProjectWatchListResponse>(request, "GET", `/v1/projects/${projectId}/watches`);
+  return apiJson<ProjectWatchSnapshot>(request, "GET", `/v1/projects/${projectId}/watches`);
 }
 
 export async function perProjectWatch(request: APIRequestContext, projectId: string, name: string) {
