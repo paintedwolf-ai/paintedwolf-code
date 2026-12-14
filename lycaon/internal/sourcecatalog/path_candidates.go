@@ -566,46 +566,6 @@ func (it *PathCandidateIterator) LastEmittedPath() string       { return it.last
 func (it *PathCandidateIterator) Invalidated() bool             { return it.invalidated }
 func (it *PathCandidateIterator) Frontier() []LiveFrontierScope { return slices.Clone(it.frontier) }
 
-// SubtreeEntryCount returns the total count of indexed descendant entries under
-// the queried subtree (respecting MaxDepth when set) and whether the root
-// generation is measured (complete with no bounded/refused directories).
-func (it *PathCandidateIterator) SubtreeEntryCount(ctx context.Context) (int64, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, false, err
-	}
-	if it == nil || it.reader == nil || it.proof.Retired || !it.proof.AncestorsValid {
-		return 0, false, nil
-	}
-	if it.status.State != StateReady || !it.status.Complete || it.status.Refreshing || it.status.Error != "" {
-		return 0, false, nil
-	}
-	cov, err := it.reader.Coverage(ctx)
-	if err != nil {
-		return 0, false, err
-	}
-	if !cov.DiscoveryComplete || cov.Refreshing || cov.Error != "" || cov.BoundedDirectories > 0 {
-		return 0, false, nil
-	}
-	clauses := []string{"indexed=1", "path<>?"}
-	args := []any{it.compiled.subtree}
-	if it.compiled.subtree != "." {
-		clauses = append(clauses, "path>=? AND path<?")
-		args = append(args, it.compiled.subtree+"/", it.compiled.subtree+"0")
-	}
-	if it.compiled.hasMaxDepth {
-		clauses = append(clauses, "depth<=?")
-		args = append(args, it.compiled.maxDepth)
-	}
-	var count int64
-	// #nosec G202 -- clauses are internal fixed templates; all values are bound.
-	err = it.reader.tx.QueryRowContext(ctx, "SELECT count(*) FROM nodes WHERE "+strings.Join(clauses, " AND "), args...).Scan(&count)
-	it.recordExamined(1)
-	if err != nil {
-		return 0, false, err
-	}
-	return count, true, nil
-}
-
 // RecordFrontierVisit records live traversal visits against the iterator and
 // root telemetry counters without affecting catalog pass counters.
 func (it *PathCandidateIterator) RecordFrontierVisit(n int64) {
