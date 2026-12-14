@@ -122,7 +122,7 @@ func TestAPIConformance(t *testing.T) {
 
 	sweep.handler, sweep.notices = h.Server, conformanceNotices(t)
 	settleSourceWatcher(t, h.Server.WaitForBackground, hub, projectDir)
-	effects := openConformanceEffects(t, h, hub, projectDir)
+	effects := openConformanceEffects(t, h, hub, projectDir, conformanceDebounce)
 	sweep.effects, sweep.keyRows = effects, effects
 	bindConformanceFixtures(sweep.values, project, sess, "README.md")
 	sweep.values.bind("/v1/providers/{provider_id}", "", provider)
