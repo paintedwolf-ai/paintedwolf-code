@@ -81,7 +81,8 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 		Roots: []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}}, SnapshotComplete: true,
 	}))
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -157,7 +158,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}))
 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: branch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -166,7 +168,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	expectedKey := workeridentity.WorkspaceKey(proj.ID, "", jobID)
 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "implementer",
+		Prompt:    "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary, WorkspaceRoot: goneBranch,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
@@ -174,7 +177,8 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
 
 	sharedJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
-		Prompt: "s", Brief: "s", ProjectID: proj.ID, ParentSessionID: sess.ID,
+		AgentType: "repo-researcher",
+		Prompt:    "s", Brief: "s", ProjectID: proj.ID, ParentSessionID: sess.ID,
 		WorkspacePath: primary,
 		Scope:         &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
 	})
