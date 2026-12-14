@@ -40,32 +40,32 @@ type boardToolView struct {
 }
 
 type boardToolWorker struct {
-	WorkerID           string                               `json:"worker_id,omitempty"`
-	Name               string                               `json:"name"`
-	AgentType          string                               `json:"agent_type"`
-	ChildSessionID     string                               `json:"child_session_id,omitempty"`
-	LatestJobID        string                               `json:"latest_job_id,omitempty"`
-	Round              int                                  `json:"round,omitempty"`
-	ScopeMode          string                               `json:"scope_mode,omitempty"`
-	WorkspaceState     string                               `json:"workspace_state,omitempty"`
-	State              api.WorkerState                      `json:"state"`
-	Reason             api.WorkerStateReason                `json:"reason,omitempty"`
-	StateLabel         string                               `json:"state_label,omitempty"`
-	About              string                               `json:"about,omitempty"`
-	Question           string                               `json:"question,omitempty"`
-	ParkedReason       string                               `json:"parked_reason,omitempty"`
-	ParkedUntilAt      string                               `json:"parked_until_at,omitempty"`
-	ResultHandle       string                               `json:"result_handle,omitempty"`
-	ResultDisposition  api.WorkerResultDisposition          `json:"result_disposition,omitempty"`
-	ShelveReason       string                               `json:"shelve_reason,omitempty"`
-	DispositionLabel   string                               `json:"disposition_label,omitempty"`
-	WorkspaceLabel     string                               `json:"workspace_label,omitempty"`
-	UnreadMessageCount int                                  `json:"unread_message_count,omitempty"`
-	UpdatedAt          string                               `json:"updated_at,omitempty"`
-	ReadPaths          []string                             `json:"read_paths,omitempty"`
-	ReadOmitted        int                                  `json:"read_omitted,omitempty"`
-	Changed            *api.ChangedPathSummary `json:"changed,omitempty"`
-	Reservations       []string                             `json:"reservations,omitempty"`
+	WorkerID           string                      `json:"worker_id,omitempty"`
+	Name               string                      `json:"name"`
+	AgentType          string                      `json:"agent_type"`
+	ChildSessionID     string                      `json:"child_session_id,omitempty"`
+	LatestJobID        string                      `json:"latest_job_id,omitempty"`
+	Round              int                         `json:"round,omitempty"`
+	ScopeMode          string                      `json:"scope_mode,omitempty"`
+	WorkspaceState     string                      `json:"workspace_state,omitempty"`
+	State              api.WorkerState             `json:"state"`
+	Reason             api.WorkerStateReason       `json:"reason,omitempty"`
+	StateLabel         string                      `json:"state_label,omitempty"`
+	About              string                      `json:"about,omitempty"`
+	Question           string                      `json:"question,omitempty"`
+	ParkedReason       string                      `json:"parked_reason,omitempty"`
+	ParkedUntilAt      string                      `json:"parked_until_at,omitempty"`
+	ResultHandle       string                      `json:"result_handle,omitempty"`
+	ResultDisposition  api.WorkerResultDisposition `json:"result_disposition,omitempty"`
+	ShelveReason       string                      `json:"shelve_reason,omitempty"`
+	DispositionLabel   string                      `json:"disposition_label,omitempty"`
+	WorkspaceLabel     string                      `json:"workspace_label,omitempty"`
+	UnreadMessageCount int                         `json:"unread_message_count,omitempty"`
+	UpdatedAt          string                      `json:"updated_at,omitempty"`
+	ReadPaths          []string                    `json:"read_paths,omitempty"`
+	ReadOmitted        int                         `json:"read_omitted,omitempty"`
+	Changed            *api.ChangedPathSummary     `json:"changed,omitempty"`
+	Reservations       []string                    `json:"reservations,omitempty"`
 }
 
 type boardToolOverlayMergePlan struct {
@@ -77,18 +77,18 @@ type boardToolOverlayMergePlan struct {
 }
 
 type boardToolOverlayMergePlanEntry struct {
-	OverlayID            string                               `json:"overlay_id"`
-	Worker               string                               `json:"worker"`
-	AgentType            string                               `json:"agent_type,omitempty"`
-	Changed              *api.ChangedPathSummary `json:"changed,omitempty"`
-	CleanPaths           []string                             `json:"clean_paths,omitempty"`
-	CleanPathsOmitted    int                                  `json:"clean_paths_omitted,omitempty"`
-	ConflictPaths        []string                             `json:"conflict_paths,omitempty"`
-	ConflictPathsOmitted int                                  `json:"conflict_paths_omitted,omitempty"`
-	PromoteOrder         api.WorkerPromoteOrderKind           `json:"promote_order,omitempty"`
-	PromoteAfter         []string                             `json:"promote_after,omitempty"`
-	BlockedBy            []string                             `json:"blocked_by,omitempty"`
-	PreviewStale         bool                                 `json:"preview_stale,omitempty"`
+	OverlayID            string                     `json:"overlay_id"`
+	Worker               string                     `json:"worker"`
+	AgentType            string                     `json:"agent_type,omitempty"`
+	Changed              *api.ChangedPathSummary    `json:"changed,omitempty"`
+	CleanPaths           []string                   `json:"clean_paths,omitempty"`
+	CleanPathsOmitted    int                        `json:"clean_paths_omitted,omitempty"`
+	ConflictPaths        []string                   `json:"conflict_paths,omitempty"`
+	ConflictPathsOmitted int                        `json:"conflict_paths_omitted,omitempty"`
+	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
+	PromoteAfter         []string                   `json:"promote_after,omitempty"`
+	BlockedBy            []string                   `json:"blocked_by,omitempty"`
+	PreviewStale         bool                       `json:"preview_stale,omitempty"`
 }
 
 func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {

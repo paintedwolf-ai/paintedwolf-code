@@ -360,12 +360,12 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
-				OverlayID            string                               `json:"overlay_id"`
+				OverlayID            string                  `json:"overlay_id"`
 				Changed              *api.ChangedPathSummary `json:"changed"`
-				CleanPaths           []string                             `json:"clean_paths"`
-				CleanPathsOmitted    int                                  `json:"clean_paths_omitted"`
-				ConflictPaths        []string                             `json:"conflict_paths"`
-				ConflictPathsOmitted int                                  `json:"conflict_paths_omitted"`
+				CleanPaths           []string                `json:"clean_paths"`
+				CleanPathsOmitted    int                     `json:"clean_paths_omitted"`
+				ConflictPaths        []string                `json:"conflict_paths"`
+				ConflictPathsOmitted int                     `json:"conflict_paths_omitted"`
 			} `json:"entries"`
 		} `json:"overlay_merge_plan"`
 	}

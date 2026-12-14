@@ -20,10 +20,10 @@ const maxSummaryExcerptBytes = 600
 type WorkerCompletionProof struct {
 	ChangedPaths   []string                `json:"changed_paths,omitempty"`
 	Changed        *api.ChangedPathSummary `json:"changed,omitempty"`
-	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
+	WorkspaceDirty bool                    `json:"workspace_dirty,omitempty"`
+	MutationTools  []string                `json:"mutation_tools,omitempty"`
+	SurveyTools    []string                `json:"survey_tools,omitempty"`
+	ReceiptCount   int                     `json:"receipt_count,omitempty"`
 	// VisualArtifactIDs excludes live recordings.
 	VisualArtifactIDs []string `json:"visual_artifact_ids,omitempty"`
 	// InvocationReceipts retain observed validation outcomes.
