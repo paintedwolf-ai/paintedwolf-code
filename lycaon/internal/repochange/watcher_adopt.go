@@ -15,32 +15,11 @@ const (
 	adoptReadChunk    = 64
 )
 
-func (w *worktreeWatcher) isWatched(path string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_, ok := w.watched[path]
-	return ok
-}
-
-// adoptCreatedTree registers watches on a newly created directory and its
-// already-present descendants through a root-confined handle, reading in
-// bounded chunks and charging every inspected entry (including excluded names)
-// against maxAdoptedChanges so wide directories never trigger unbounded I/O.
 type adoptedBoundaryDir struct{ abs, rel string }
-
-func (w *worktreeWatcher) adoptCreatedTree(absDir, relDir string) []WorktreeChange {
-	changes, _, _ := w.adoptCreatedTreeInternal(absDir, relDir)
-	return changes
-}
 
 func (w *worktreeWatcher) adoptCreatedTreeWithBoundaries(absDir, relDir string) ([]WorktreeChange, []adoptedBoundaryDir) {
 	changes, _, boundaries := w.adoptCreatedTreeInternal(absDir, relDir)
 	return changes, boundaries
-}
-
-func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]WorktreeChange, int) {
-	changes, inspected, _ := w.adoptCreatedTreeInternal(absDir, relDir)
-	return changes, inspected
 }
 
 func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]WorktreeChange, int, []adoptedBoundaryDir) {

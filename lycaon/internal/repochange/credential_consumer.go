@@ -793,14 +793,6 @@ func (w *worktreeWatcher) releaseSubtreeFor(path string, consumer watchConsumers
 	}
 }
 
-// releaseConsumer clears one consumer's ownership across every watched path,
-// releasing physical watches only when no other consumer still needs them.
-func (w *worktreeWatcher) releaseConsumer(consumer watchConsumers) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.releaseConsumerLocked(consumer)
-}
-
 func (w *worktreeWatcher) releaseConsumerLocked(consumer watchConsumers) {
 	for watched, cost := range w.watched {
 		owners := w.consumersOfLocked(watched) &^ consumer

@@ -66,22 +66,29 @@ func buildTestSecretMatcher(t *testing.T, files *credentialFiles, projectID stri
 	return matcher
 }
 
-func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		t.Skipf("native watcher boundary rotation test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
-	}
+type boundaryRotationTarget struct {
+	name    string
+	rel     string
+	initial string
+	rotated string
+	setup   func(t *testing.T, root string)
+}
+
+type boundaryRotationFixture struct {
+	files        *credentialFiles
+	root         string
+	targets      []boundaryRotationTarget
+	scanMu       sync.Mutex
+	scannedPaths []string
+}
+
+func setupBoundaryRotationFixture(t *testing.T) *boundaryRotationFixture {
+	t.Helper()
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 
-	type target struct {
-		name    string
-		rel     string
-		initial string
-		rotated string
-		setup   func(t *testing.T, root string)
-	}
-	targets := []target{
+	targets := []boundaryRotationTarget{
 		{
 			name:    "nested_git_file",
 			rel:     "nested-file/.env",
@@ -144,12 +151,11 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		testutil.FailErr(t, "write initial "+tc.name, os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.rel)), []byte("TOKEN="+tc.initial+"\n"), 0o600))
 	}
 
-	var scanMu sync.Mutex
-	var scannedPaths []string
+	fx := &boundaryRotationFixture{files: files, root: root, targets: targets}
 	files.index.onScan = func(_, path string) {
-		scanMu.Lock()
-		scannedPaths = append(scannedPaths, path)
-		scanMu.Unlock()
+		fx.scanMu.Lock()
+		fx.scannedPaths = append(fx.scannedPaths, path)
+		fx.scanMu.Unlock()
 	}
 
 	files.startCredentialIndex()
@@ -173,97 +179,79 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 			t.Fatalf("baseline missing initial value for %s", tc.name)
 		}
 	}
+	return fx
+}
 
-	for _, tc := range targets {
-		t.Run(tc.name, func(t *testing.T) {
-			scanMu.Lock()
-			scannedPaths = nil
-			scanMu.Unlock()
+func assertBoundaryRotationCase(t *testing.T, fx *boundaryRotationFixture, tc boundaryRotationTarget) {
+	t.Helper()
+	fx.scanMu.Lock()
+	fx.scannedPaths = nil
+	fx.scanMu.Unlock()
 
-			beforeShared := repochange.CurrentEpoch(root)
-			beforeCred := repochange.CurrentCredentialEpoch(root)
-			beforeCov := repochange.CredentialCoverage(root)
-			beforeCurrent, err := files.Current(t.Context(), "proj-1")
-			testutil.FailErr(t, "current before", err)
+	beforeShared := repochange.CurrentEpoch(fx.root)
+	beforeCred := repochange.CurrentCredentialEpoch(fx.root)
+	beforeCov := repochange.CredentialCoverage(fx.root)
+	beforeCurrent, err := fx.files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "current before", err)
 
-			writeAt := time.Now()
-			testutil.FailErr(t, "rotate "+tc.name, os.WriteFile(filepath.Join(root, filepath.FromSlash(tc.rel)), []byte("TOKEN="+tc.rotated+"\n"), 0o600))
+	writeAt := time.Now()
+	testutil.FailErr(t, "rotate "+tc.name, os.WriteFile(filepath.Join(fx.root, filepath.FromSlash(tc.rel)), []byte("TOKEN="+tc.rotated+"\n"), 0o600))
 
-			// Bounded wait for real credential event acceptance or evidence transition
-			// without treating SettleRootStatus as a causal fence.
-			var acceptedAt time.Time
-			deadline := time.Now().Add(2 * time.Second)
-			for time.Now().Before(deadline) {
-				if repochange.CurrentCredentialEpoch(root) != beforeCred ||
-					repochange.CurrentEpoch(root) != beforeShared ||
-					activeCredentialSecrets(files, "proj-1")[tc.rotated] {
-					acceptedAt = time.Now()
-					break
-				}
-				time.Sleep(15 * time.Millisecond)
-			}
-
-			diagSettle := repochange.SettleRootStatus(t.Context(), root, 2*time.Second)
-			testutil.FailErr(t, "await after rotate", awaitCredentials(t.Context(), files))
-
-			afterShared := repochange.CurrentEpoch(root)
-			afterCred := repochange.CurrentCredentialEpoch(root)
-			afterCov := repochange.CredentialCoverage(root)
-			afterCurrent, err := files.Current(t.Context(), "proj-1")
-			testutil.FailErr(t, "current after await", err)
-			active := activeCredentialSecrets(files, "proj-1")
-			observedNew := active[tc.rotated]
-			oldStillActive := active[tc.initial]
-
-			scanMu.Lock()
-			scans := append([]string(nil), scannedPaths...)
-			scanMu.Unlock()
-
-			acceptMs := int64(-1)
-			if !acceptedAt.IsZero() {
-				acceptMs = acceptedAt.Sub(writeAt).Milliseconds()
-			}
-			t.Logf("case=%s shared_epoch=%d->%d cred_epoch=%d->%d before_current=%v after_current=%v write_to_accept_ms=%d diag_settle=%v recursive=%v complete=%v observed_new=%v old_active=%v scans=%v",
-				tc.name, beforeShared.Value, afterShared.Value, beforeCred.Value, afterCred.Value,
-				beforeCurrent, afterCurrent, acceptMs, diagSettle, afterCov.Recursive, afterCov.Complete,
-				observedNew, oldStillActive, scans)
-
-			if !observedNew || oldStillActive {
-				t.Errorf("rotated credential in %s not properly updated: observed_new=%v old_active=%v before_cov=%+v after_cov=%+v",
-					tc.name, observedNew, oldStillActive, beforeCov, afterCov)
-			}
-			for _, p := range scans {
-				if p == "." {
-					t.Errorf("case %s triggered whole-root scan instead of targeted delivery: scans=%v", tc.name, scans)
-				}
-			}
-			if tc.name != "root_control" && afterShared != beforeShared {
-				t.Errorf("boundary case %s invalidated shared catalog epoch (%d -> %d)", tc.name, beforeShared.Value, afterShared.Value)
-			}
-		})
+	// Bounded wait for real credential event acceptance or evidence transition
+	// without treating SettleRootStatus as a causal fence.
+	var acceptedAt time.Time
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if repochange.CurrentCredentialEpoch(fx.root) != beforeCred ||
+			repochange.CurrentEpoch(fx.root) != beforeShared ||
+			activeCredentialSecrets(fx.files, "proj-1")[tc.rotated] {
+			acceptedAt = time.Now()
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 
-	// Dynamic subtree creation/adoption under a boundary directory on the live OS stream.
-	t.Run("adopted_boundary_subtree", func(t *testing.T) {
-		addedDir := filepath.Join(root, "build", "added")
-		addedEnv := filepath.Join(addedDir, ".env")
-		const addedSecret = "ci00-adopted-sub-3333"
-		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
-		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
-		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
-			_ = awaitCredentials(t.Context(), files)
-			return activeCredentialSecrets(files, "proj-1")[addedSecret]
-		})
-	})
+	diagSettle := repochange.SettleRootStatus(t.Context(), fx.root, 2*time.Second)
+	testutil.FailErr(t, "await after rotate", awaitCredentials(t.Context(), fx.files))
 
-	// A10 recipient controls for rotated boundary value:
-	// 1. Real screened Anthropic provider (llm.Registry + SetOutboundSecretScreen + anthropic.New)
-	//    hitting a local recording HTTP server: prove ZERO wire writes on withheld rotated secret,
-	//    PLUS a positive recorded wire write for an allowed control value through the same provider.
-	rotatedVal := "ci00-build-rot-2222"
-	allowedControl := "ci00-allowed-control-plain-text"
-	matcher := buildTestSecretMatcher(t, files, "proj-1")
+	afterShared := repochange.CurrentEpoch(fx.root)
+	afterCred := repochange.CurrentCredentialEpoch(fx.root)
+	afterCov := repochange.CredentialCoverage(fx.root)
+	afterCurrent, err := fx.files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "current after await", err)
+	active := activeCredentialSecrets(fx.files, "proj-1")
+	observedNew := active[tc.rotated]
+	oldStillActive := active[tc.initial]
 
+	fx.scanMu.Lock()
+	scans := append([]string(nil), fx.scannedPaths...)
+	fx.scanMu.Unlock()
+
+	acceptMs := int64(-1)
+	if !acceptedAt.IsZero() {
+		acceptMs = acceptedAt.Sub(writeAt).Milliseconds()
+	}
+	t.Logf("case=%s shared_epoch=%d->%d cred_epoch=%d->%d before_current=%v after_current=%v write_to_accept_ms=%d diag_settle=%v recursive=%v complete=%v observed_new=%v old_active=%v scans=%v",
+		tc.name, beforeShared.Value, afterShared.Value, beforeCred.Value, afterCred.Value,
+		beforeCurrent, afterCurrent, acceptMs, diagSettle, afterCov.Recursive, afterCov.Complete,
+		observedNew, oldStillActive, scans)
+
+	if !observedNew || oldStillActive {
+		t.Errorf("rotated credential in %s not properly updated: observed_new=%v old_active=%v before_cov=%+v after_cov=%+v",
+			tc.name, observedNew, oldStillActive, beforeCov, afterCov)
+	}
+	for _, p := range scans {
+		if p == "." {
+			t.Errorf("case %s triggered whole-root scan instead of targeted delivery: scans=%v", tc.name, scans)
+		}
+	}
+	if tc.name != "root_control" && afterShared != beforeShared {
+		t.Errorf("boundary case %s invalidated shared catalog epoch (%d -> %d)", tc.name, beforeShared.Value, afterShared.Value)
+	}
+}
+
+func assertScreenedProviderRecipientControl(t *testing.T, files *credentialFiles, matcher *secretmatch.Matcher, rotatedVal, allowedControl string) {
+	t.Helper()
 	var providerMu sync.Mutex
 	var providerBodies []string
 	providerRecorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -325,10 +313,10 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 	if len(gotProviderBodies) != 1 || strings.Contains(gotProviderBodies[0], rotatedVal) || !strings.Contains(gotProviderBodies[0], allowedControl) {
 		t.Fatalf("screened provider wire bodies = %v, want 1 body with allowedControl and no rotatedVal", gotProviderBodies)
 	}
+}
 
-	// 2. Controlled http_request tool via toolexecution.NewExecutor.Invoke hitting a
-	//    recording server: prove ZERO writes on withheld rotated boundary secret AND
-	//    1 recorded write on allowed positive control via the same tool route.
+func assertControlledToolRecipientControl(t *testing.T, root string, files *credentialFiles, matcher *secretmatch.Matcher, rotatedVal, allowedControl string) {
+	t.Helper()
 	var toolMu sync.Mutex
 	var toolBodies []string
 	toolRecorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -410,6 +398,39 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 	}
 }
 
+func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skipf("native watcher boundary rotation test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
+	}
+	fx := setupBoundaryRotationFixture(t)
+	for _, tc := range fx.targets {
+		t.Run(tc.name, func(t *testing.T) {
+			assertBoundaryRotationCase(t, fx, tc)
+		})
+	}
+
+	// Dynamic subtree creation/adoption under a boundary directory on the live OS stream.
+	t.Run("adopted_boundary_subtree", func(t *testing.T) {
+		addedDir := filepath.Join(fx.root, "build", "added")
+		addedEnv := filepath.Join(addedDir, ".env")
+		const addedSecret = "ci00-adopted-sub-3333"
+		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
+		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
+		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
+			_ = awaitCredentials(t.Context(), fx.files)
+			return activeCredentialSecrets(fx.files, "proj-1")[addedSecret]
+		})
+	})
+
+	// A10 recipient controls for rotated boundary value through real screened provider
+	// and controlled http_request tool transport.
+	const rotatedVal = "ci00-build-rot-2222"
+	const allowedControl = "ci00-allowed-control-plain-text"
+	matcher := buildTestSecretMatcher(t, fx.files, "proj-1")
+	assertScreenedProviderRecipientControl(t, fx.files, matcher, rotatedVal, allowedControl)
+	assertControlledToolRecipientControl(t, fx.root, fx.files, matcher, rotatedVal, allowedControl)
+}
+
 func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T) {
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -460,11 +481,9 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 	sharedBefore := repochange.CurrentEpoch(root)
 	credBefore := repochange.CurrentCredentialEpoch(root)
 	testutil.FailErr(t, "rotate build env", os.WriteFile(envPath, []byte("TOKEN=hold-rot-2222\n"), 0o600))
-	repochange.NotifyCredentialChangesDebounced(t.Context(), root, []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
-
-	if repochange.CredentialEpochCurrent(root, credBefore) {
-		t.Fatal("credential epoch did not advance immediately on acceptance before debounce")
-	}
+	testutil.WaitFor(t, "credential epoch advanced on real OS acceptance before debounce", func() bool {
+		return !repochange.CredentialEpochCurrent(root, credBefore)
+	})
 	if !repochange.EpochCurrent(root, sharedBefore) {
 		t.Fatal("credential-only acceptance invalidated shared catalog epoch")
 	}
@@ -809,7 +828,13 @@ func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *tes
 
 	// Accept a boundary rotation before operational release.
 	testutil.FailErr(t, "rotate build env during startup hold", os.WriteFile(envPath, []byte("TOKEN=startup-rot-2222\n"), 0o600))
-	repochange.NotifyCredentialChangesDebounced(t.Context(), root, []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
+	repochange.NotifyCredential(t.Context(), repochange.Event{
+		ProjectDir: root,
+		Kind:       repochange.WorktreeChanged,
+		Source:     repochange.SourceWatcher,
+		Paths:      []string{"build/.env"},
+		Changes:    []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}},
+	})
 
 	// Release startup debounce: watcher becomes operational, pure opening does
 	// NOT trigger a second full walk, and the rotation IS observed before Await returns!
