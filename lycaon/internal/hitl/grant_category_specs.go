@@ -166,15 +166,6 @@ func buildApprovalGrantCategoryIndex() map[string]ApprovalGrantCategorySpec {
 	return idx
 }
 
-// AllApprovalGrantCategories returns every declared approval grant category in registry order.
-func AllApprovalGrantCategories() []string {
-	out := make([]string, len(approvalGrantCategoryRegistry))
-	for i, spec := range approvalGrantCategoryRegistry {
-		out[i] = spec.Category
-	}
-	return out
-}
-
 // ApprovalGrantCategorySpecFor returns the declared specification for category.
 func ApprovalGrantCategorySpecFor(category string) (ApprovalGrantCategorySpec, bool) {
 	spec, ok := approvalGrantCategoryIndex[category]

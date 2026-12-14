@@ -82,15 +82,6 @@ func buildApprovalTargetIndex() map[api.ApprovalTargetKind]approvalTargetSpec {
 	return idx
 }
 
-// AllApprovalTargetKinds returns every declared approval target kind in registry order.
-func AllApprovalTargetKinds() []api.ApprovalTargetKind {
-	out := make([]api.ApprovalTargetKind, len(approvalTargetRegistry))
-	for i, spec := range approvalTargetRegistry {
-		out[i] = spec.Kind
-	}
-	return out
-}
-
 func requiredCoverageAxis(target ApprovalTarget) (coverageAxis, bool) {
 	spec, ok := approvalTargetIndex[target.Kind]
 	if !ok {

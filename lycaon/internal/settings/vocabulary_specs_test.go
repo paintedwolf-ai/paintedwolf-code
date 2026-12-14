@@ -9,6 +9,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestApprovalConfigHasContentReflectsAllFields(t *testing.T) {
@@ -54,12 +56,26 @@ func TestApprovalConfigHasContentReflectsAllFields(t *testing.T) {
 }
 
 func TestGrantCategoryConsumersFollowDeclaredSpecs(t *testing.T) {
+	wireCats, err := enumvalues.Of[api.ApprovalGrantCategory]()
+	if err != nil {
+		t.Fatalf("enumvalues.Of[ApprovalGrantCategory]: %v", err)
+	}
+	allCats := make([]string, 0, len(wireCats)+4)
+	for _, c := range wireCats {
+		allCats = append(allCats, string(c))
+	}
+	allCats = append(allCats,
+		hitl.ApprovalGrantCategoryCommand,
+		hitl.ApprovalGrantCategorySocketCapability,
+		hitl.ApprovalGrantCategoryControlPlane,
+		hitl.ApprovalGrantCategoryTrustDestination,
+	)
 	g := &RuleApprovalGate{}
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{Tool: "tool"},
 		Scope:      hitl.ActionScope{ProjectID: "proj-1", SessionID: "chat-1"},
 	}
-	for _, cat := range hitl.AllApprovalGrantCategories() {
+	for _, cat := range allCats {
 		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)
 		if !ok {
 			t.Fatalf("missing spec for %q", cat)

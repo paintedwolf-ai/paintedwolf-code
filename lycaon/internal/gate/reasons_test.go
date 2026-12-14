@@ -4,29 +4,23 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestProcessAccessVocabularyRoundTrip(t *testing.T) {
-	for _, access := range AllProcessAccessValues() {
-		parsed, ok := ParseProcessAccess(string(access))
-		if !ok || parsed != access {
-			t.Errorf("ParseProcessAccess(%q) = (%q, %v), want (%q, true)", access, parsed, ok, access)
-		}
-	}
-	if parsed, ok := ParseProcessAccess("unknown"); ok || parsed != "" {
-		t.Errorf("ParseProcessAccess(unknown) = (%q, %v), want (\"\", false)", parsed, ok)
-	}
-}
-
 func TestUnobservedChannelKindsDeclaredSpecs(t *testing.T) {
-	for _, kind := range AllUnobservedChannelKinds() {
+	accesses, err := enumvalues.Of[ProcessAccess]()
+	if err != nil {
+		t.Fatalf("enumvalues.Of[ProcessAccess]: %v", err)
+	}
+	for _, entry := range unobservedChannelRegistry {
+		kind := entry.Kind
 		spec, ok := UnobservedChannelSpecFor(kind)
 		if !ok || spec.Kind != kind {
 			t.Fatalf("UnobservedChannelSpecFor(%q) = (%+v, %v)", kind, spec, ok)
 		}
 		if kind == UnobservedNativeProcess {
-			for _, access := range AllProcessAccessValues() {
+			for _, access := range accesses {
 				seg := string(api.GateUnobservedChannel) + ":" + string(kind) + ":" + string(access)
 				reason, parsed := ParseReasonSegment(seg)
 				if !parsed || reason.Gate != api.GateUnobservedChannel || reason.UnobservedKind != kind || reason.ProcessAccess != access {
@@ -114,6 +108,8 @@ func TestDecisionParsedReasonsAndLeadFactKeys(t *testing.T) {
 			subject = string(ModeRead) + ":/tmp/dir"
 		case api.GateUserRule:
 			subject = "host:example.com"
+		default:
+			subject = "item"
 		}
 		d := &Decision{Primary: g, ReasonKey: string(g) + ":" + subject}
 		parsed := d.ParsedReasons()

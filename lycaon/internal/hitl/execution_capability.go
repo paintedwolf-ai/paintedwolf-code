@@ -63,15 +63,6 @@ func buildExecutionCapabilityIndex() map[ExecutionCapability]ExecutionCapability
 	return idx
 }
 
-// AllExecutionCapabilities returns every declared execution capability in registry order.
-func AllExecutionCapabilities() []ExecutionCapability {
-	out := make([]ExecutionCapability, len(executionCapabilityRegistry))
-	for i, spec := range executionCapabilityRegistry {
-		out[i] = spec.Capability
-	}
-	return out
-}
-
 // ExecutionCapabilitySpecFor returns the declared specification for capability.
 func ExecutionCapabilitySpecFor(capability string) (ExecutionCapabilitySpec, bool) {
 	spec, ok := executionCapabilityIndex[ExecutionCapability(capability)]
