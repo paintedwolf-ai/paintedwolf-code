@@ -166,13 +166,11 @@ func (r *deltaBoundaryReconciler) isExistingAdmittedRegularFile(ctx context.Cont
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		info, err := r.rootHandle.Lstat(filepath.FromSlash(dir))
-		if err != nil || !info.IsDir() {
+		if !isConfinedRealDir(r.rootHandle, dir) {
 			return false, nil
 		}
 	}
-	info, err := r.rootHandle.Lstat(filepath.FromSlash(rel))
-	if err != nil || !info.Mode().IsRegular() {
+	if !isConfinedRegularFile(r.rootHandle, rel) {
 		return false, nil
 	}
 	if entry, ok := c.overrides[rel]; ok {
@@ -183,6 +181,16 @@ func (r *deltaBoundaryReconciler) isExistingAdmittedRegularFile(ctx context.Cont
 		return false, err
 	}
 	return found, nil
+}
+
+func isConfinedRealDir(rootHandle *os.Root, rel string) bool {
+	info, err := rootHandle.Lstat(filepath.FromSlash(rel))
+	return err == nil && info.IsDir()
+}
+
+func isConfinedRegularFile(rootHandle *os.Root, rel string) bool {
+	info, err := rootHandle.Lstat(filepath.FromSlash(rel))
+	return err == nil && info.Mode().IsRegular()
 }
 
 // probeAncestors walks rel's ancestors top-down from "." to path.Dir(rel),

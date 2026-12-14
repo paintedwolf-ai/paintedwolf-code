@@ -101,253 +101,266 @@ func sortedBoundaries(in []Boundary) []Boundary {
 }
 
 func TestDeltaBeneathCarriedBoundaryMatchesDirectCapture(t *testing.T) {
-	t.Run("root_directory_cap_write_does_not_leak", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"f0.go", "f1.go", "f2.go", "f3.go"} {
-			writeSource(t, root, name, "package root // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.FileCount != 0 || first.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("initial root = (files=%d admission=%q boundaries=%+v), want 0 scope_bounded", first.FileCount, first.AdmissionMode, first.Boundaries)
-		}
+	t.Run("root_directory_cap_write_does_not_leak", verifyDeltaRootDirCapWrite)
+	t.Run("nested_directory_cap_write_does_not_leak", verifyDeltaNestedDirCapWrite)
+	t.Run("deep_nested_directory_cap_file_and_dir_events", verifyDeltaDeepNestedDirCapEvents)
+	t.Run("delete_lifts_root_directory_cap", verifyDeltaDeleteLiftsRootDirCap)
+	t.Run("delete_lifts_nested_directory_cap", verifyDeltaDeleteLiftsNestedDirCap)
+	t.Run("rename_and_remove_bounded_directory", verifyDeltaRenameAndRemoveBoundedDir)
+	t.Run("subtree_cap_edit_and_lift", verifyDeltaSubtreeCapEditAndLift)
+	t.Run("walk_budget_edit_and_lift", verifyDeltaWalkBudgetEditAndLift)
+	t.Run("ancestor_budget_enforced_when_nested_directory_cap_lifts", verifyDeltaAncestorBudgetOnNestedLift)
+	t.Run("root_directory_cap_crossed_from_unbounded", verifyDeltaRootDirCapCrossed)
+	t.Run("nested_directory_cap_crossed_from_unbounded", verifyDeltaNestedDirCapCrossed)
+	t.Run("cap_lifted_then_crossed_again", verifyDeltaCapLiftedThenCrossedAgain)
+}
 
-		writeSource(t, root, "f0.go", "package root // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "f0.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaRootDirCapWrite(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"f0.go", "f1.go", "f2.go", "f3.go"} {
+		writeSource(t, root, name, "package root // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 0 || first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial root = (files=%d admission=%q boundaries=%+v), want 0 scope_bounded", first.FileCount, first.AdmissionMode, first.Boundaries)
+	}
 
-	t.Run("nested_directory_cap_write_does_not_leak", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.FileCount != 1 {
-			t.Fatalf("initial files = %d, want 1 (src/keep.go)", first.FileCount)
-		}
+	writeSource(t, root, "f0.go", "package root // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "f0.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		writeSource(t, root, "data/f0.go", "package data // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "data/f0.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaNestedDirCapWrite(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 1 {
+		t.Fatalf("initial files = %d, want 1 (src/keep.go)", first.FileCount)
+	}
 
-	t.Run("deep_nested_directory_cap_file_and_dir_events", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"a/b/f0.go", "a/b/f1.go", "a/b/f2.go", "a/b/sub/deep.go"} {
-			writeSource(t, root, name, "package ab // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
+	writeSource(t, root, "data/f0.go", "package data // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "data/f0.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		writeSource(t, root, "a/b/sub/deep.go", "package ab // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "a/b/sub/deep.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
+func verifyDeltaDeepNestedDirCapEvents(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"a/b/f0.go", "a/b/f1.go", "a/b/f2.go", "a/b/sub/deep.go"} {
+		writeSource(t, root, name, "package ab // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
 
-		writeSource(t, root, "a/b/sub/extra.go", "package ab // extra\n")
-		third := publishControlledDelta(t, store, root, scope, second, "a/b/sub")
-		assertSnapshotMatchesDirect(t, store, third, root, scope)
-	})
+	writeSource(t, root, "a/b/sub/deep.go", "package ab // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "a/b/sub/deep.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
 
-	t.Run("delete_lifts_root_directory_cap", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"f0.go", "f1.go", "f2.go", "f3.go"} {
-			writeSource(t, root, name, "package root // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
+	writeSource(t, root, "a/b/sub/extra.go", "package ab // extra\n")
+	third := publishControlledDelta(t, store, root, scope, second, "a/b/sub")
+	assertSnapshotMatchesDirect(t, store, third, root, scope)
+}
 
-		testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "f2.go")))
-		testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "f3.go")))
-		second := publishControlledDelta(t, store, root, scope, first, "f2.go", "f3.go")
-		if second.FileCount != 2 || second.AdmissionMode != AdmissionScope {
-			t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 2 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaDeleteLiftsRootDirCap(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"f0.go", "f1.go", "f2.go", "f3.go"} {
+		writeSource(t, root, name, "package root // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
 
-	t.Run("delete_lifts_nested_directory_cap", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
+	testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "f2.go")))
+	testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "f3.go")))
+	second := publishControlledDelta(t, store, root, scope, first, "f2.go", "f3.go")
+	if second.FileCount != 2 || second.AdmissionMode != AdmissionScope {
+		t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 2 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		testutil.FailErr(t, "remove data/f2", os.Remove(filepath.Join(root, "data", "f2.go")))
-		testutil.FailErr(t, "remove data/f3", os.Remove(filepath.Join(root, "data", "f3.go")))
-		second := publishControlledDelta(t, store, root, scope, first, "data/f2.go", "data/f3.go")
-		if second.FileCount != 3 || second.AdmissionMode != AdmissionScope {
-			t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 3 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaDeleteLiftsNestedDirCap(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
 
-	t.Run("rename_and_remove_bounded_directory", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
+	testutil.FailErr(t, "remove data/f2", os.Remove(filepath.Join(root, "data", "f2.go")))
+	testutil.FailErr(t, "remove data/f3", os.Remove(filepath.Join(root, "data", "f3.go")))
+	second := publishControlledDelta(t, store, root, scope, first, "data/f2.go", "data/f3.go")
+	if second.FileCount != 3 || second.AdmissionMode != AdmissionScope {
+		t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 3 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		testutil.FailErr(t, "rename data", os.Rename(filepath.Join(root, "data"), filepath.Join(root, "moved")))
-		second := publishControlledDelta(t, store, root, scope, first, "data", "moved")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
+func verifyDeltaRenameAndRemoveBoundedDir(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
 
-		testutil.FailErr(t, "remove moved", os.RemoveAll(filepath.Join(root, "moved")))
-		third := publishControlledDelta(t, store, root, scope, second, "moved")
-		if third.AdmissionMode != AdmissionScope || len(third.Boundaries) != 0 {
-			t.Fatalf("after remove = (admission=%q boundaries=%+v), want scope with no boundaries", third.AdmissionMode, third.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, third, root, scope)
-	})
+	testutil.FailErr(t, "rename data", os.Rename(filepath.Join(root, "data"), filepath.Join(root, "moved")))
+	second := publishControlledDelta(t, store, root, scope, first, "data", "moved")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
 
-	t.Run("subtree_cap_edit_and_lift", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 100, SubtreeEntries: 3, WalkEntries: 100})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
-		}
+	testutil.FailErr(t, "remove moved", os.RemoveAll(filepath.Join(root, "moved")))
+	third := publishControlledDelta(t, store, root, scope, second, "moved")
+	if third.AdmissionMode != AdmissionScope || len(third.Boundaries) != 0 {
+		t.Fatalf("after remove = (admission=%q boundaries=%+v), want scope with no boundaries", third.AdmissionMode, third.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, third, root, scope)
+}
 
-		writeSource(t, root, "data/f3.go", "package data // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
+func verifyDeltaSubtreeCapEditAndLift(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 100, SubtreeEntries: 3, WalkEntries: 100})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
+	}
 
-		testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "data", "f2.go")))
-		testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "data", "f3.go")))
-		third := publishControlledDelta(t, store, root, scope, second, "data/f2.go", "data/f3.go")
-		if third.AdmissionMode != AdmissionScope {
-			t.Fatalf("after lift admission = %q boundaries=%+v, want scope", third.AdmissionMode, third.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, third, root, scope)
-	})
+	writeSource(t, root, "data/f3.go", "package data // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
 
-	t.Run("walk_budget_edit_and_lift", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"a/f0.go", "a/f1.go", "z/z0.go", "z/z1.go"} {
-			writeSource(t, root, name, "package walk // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 100, SubtreeEntries: 100, WalkEntries: 4})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
-		}
+	testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "data", "f2.go")))
+	testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "data", "f3.go")))
+	third := publishControlledDelta(t, store, root, scope, second, "data/f2.go", "data/f3.go")
+	if third.AdmissionMode != AdmissionScope {
+		t.Fatalf("after lift admission = %q boundaries=%+v, want scope", third.AdmissionMode, third.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, third, root, scope)
+}
 
-		writeSource(t, root, "z/z1.go", "package walk // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "z/z1.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
+func verifyDeltaWalkBudgetEditAndLift(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"a/f0.go", "a/f1.go", "z/z0.go", "z/z1.go"} {
+		writeSource(t, root, name, "package walk // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 100, SubtreeEntries: 100, WalkEntries: 4})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
+	}
 
-		testutil.FailErr(t, "remove z", os.RemoveAll(filepath.Join(root, "z")))
-		third := publishControlledDelta(t, store, root, scope, second, "z")
-		if third.AdmissionMode != AdmissionScope {
-			t.Fatalf("after lift admission = %q boundaries=%+v, want scope", third.AdmissionMode, third.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, third, root, scope)
-	})
+	writeSource(t, root, "z/z1.go", "package walk // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "z/z1.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
 
-	t.Run("ancestor_budget_enforced_when_nested_directory_cap_lifts", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"a/keep0.go", "a/keep1.go", "a/keep2.go", "a/b/f0.go", "a/b/f1.go", "a/b/f2.go", "a/b/f3.go"} {
-			writeSource(t, root, name, "package ab // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 4, WalkEntries: 100})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
-		}
+	testutil.FailErr(t, "remove z", os.RemoveAll(filepath.Join(root, "z")))
+	third := publishControlledDelta(t, store, root, scope, second, "z")
+	if third.AdmissionMode != AdmissionScope {
+		t.Fatalf("after lift admission = %q boundaries=%+v, want scope", third.AdmissionMode, third.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, third, root, scope)
+}
 
-		// Removing a/b/f3.go brings a/b to 3 entries (within DirectoryEntries=3),
-		// so entering a/b now exceeds ancestor a's SubtreeEntries=4.
-		testutil.FailErr(t, "remove a/b/f3.go", os.Remove(filepath.Join(root, "a", "b", "f3.go")))
-		second := publishControlledDelta(t, store, root, scope, first, "a/b/f3.go")
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaAncestorBudgetOnNestedLift(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"a/keep0.go", "a/keep1.go", "a/keep2.go", "a/b/f0.go", "a/b/f1.go", "a/b/f2.go", "a/b/f3.go"} {
+		writeSource(t, root, name, "package ab // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 4, WalkEntries: 100})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
+	}
 
-	t.Run("root_directory_cap_crossed_from_unbounded", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		for _, name := range []string{"f0.go", "f1.go", "f2.go"} {
-			writeSource(t, root, name, "package root // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.FileCount != 3 || first.AdmissionMode != AdmissionScope {
-			t.Fatalf("initial = (files=%d admission=%q), want 3 scope", first.FileCount, first.AdmissionMode)
-		}
+	// Removing a/b/f3.go brings a/b to 3 entries (within DirectoryEntries=3),
+	// so entering a/b now exceeds ancestor a's SubtreeEntries=4.
+	testutil.FailErr(t, "remove a/b/f3.go", os.Remove(filepath.Join(root, "a", "b", "f3.go")))
+	second := publishControlledDelta(t, store, root, scope, first, "a/b/f3.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		writeSource(t, root, "f3.go", "package root // f3.go\n")
-		second := publishControlledDelta(t, store, root, scope, first, "f3.go")
-		if second.FileCount != 0 || second.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("after crossing root cap = (files=%d admission=%q boundaries=%+v), want 0 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaRootDirCapCrossed(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"f0.go", "f1.go", "f2.go"} {
+		writeSource(t, root, name, "package root // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 3 || first.AdmissionMode != AdmissionScope {
+		t.Fatalf("initial = (files=%d admission=%q), want 3 scope", first.FileCount, first.AdmissionMode)
+	}
 
-	t.Run("nested_directory_cap_crossed_from_unbounded", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.FileCount != 4 || first.AdmissionMode != AdmissionScope {
-			t.Fatalf("initial = (files=%d admission=%q), want 4 scope", first.FileCount, first.AdmissionMode)
-		}
+	writeSource(t, root, "f3.go", "package root // f3.go\n")
+	second := publishControlledDelta(t, store, root, scope, first, "f3.go")
+	if second.FileCount != 0 || second.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("after crossing root cap = (files=%d admission=%q boundaries=%+v), want 0 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		writeSource(t, root, "data/f3.go", "package data // f3.go\n")
-		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
-		if second.FileCount != 1 || second.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("after crossing nested cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
-	})
+func verifyDeltaNestedDirCapCrossed(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 4 || first.AdmissionMode != AdmissionScope {
+		t.Fatalf("initial = (files=%d admission=%q), want 4 scope", first.FileCount, first.AdmissionMode)
+	}
 
-	t.Run("cap_lifted_then_crossed_again", func(t *testing.T) {
-		store := openSnapshotStore(t)
-		root := t.TempDir()
-		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
-			writeSource(t, root, name, "package data // "+name+"\n")
-		}
-		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 100, WalkEntries: 100})
-		first := publishInitialSnapshot(t, store, root, scope)
-		if first.FileCount != 1 || first.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("initial = (files=%d admission=%q), want 1 scope_bounded", first.FileCount, first.AdmissionMode)
-		}
+	writeSource(t, root, "data/f3.go", "package data // f3.go\n")
+	second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
+	if second.FileCount != 1 || second.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("after crossing nested cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
 
-		testutil.FailErr(t, "remove data/f3.go", os.Remove(filepath.Join(root, "data", "f3.go")))
-		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
-		if second.FileCount != 4 || second.AdmissionMode != AdmissionScope {
-			t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 4 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, second, root, scope)
+func verifyDeltaCapLiftedThenCrossedAgain(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "src/keep.go", "package src\n")
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+		writeSource(t, root, name, "package data // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 100, WalkEntries: 100})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 1 || first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial = (files=%d admission=%q), want 1 scope_bounded", first.FileCount, first.AdmissionMode)
+	}
 
-		writeSource(t, root, "data/f4.go", "package data // f4.go\n")
-		third := publishControlledDelta(t, store, root, scope, second, "data/f4.go")
-		if third.FileCount != 1 || third.AdmissionMode != AdmissionScopeBounded {
-			t.Fatalf("after re-crossing cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", third.FileCount, third.AdmissionMode, third.Boundaries)
-		}
-		assertSnapshotMatchesDirect(t, store, third, root, scope)
-	})
+	testutil.FailErr(t, "remove data/f3.go", os.Remove(filepath.Join(root, "data", "f3.go")))
+	second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
+	if second.FileCount != 4 || second.AdmissionMode != AdmissionScope {
+		t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 4 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+
+	writeSource(t, root, "data/f4.go", "package data // f4.go\n")
+	third := publishControlledDelta(t, store, root, scope, second, "data/f4.go")
+	if third.FileCount != 1 || third.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("after re-crossing cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", third.FileCount, third.AdmissionMode, third.Boundaries)
+	}
+	assertSnapshotMatchesDirect(t, store, third, root, scope)
 }
