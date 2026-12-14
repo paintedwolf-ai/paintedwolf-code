@@ -16,7 +16,7 @@ func RecallViewReachKey(view string) string {
 
 // BuiltinRecallViewContracts returns the declared stock recall record view contracts.
 func BuiltinRecallViewContracts() []RecallViewContract {
-	return []RecallViewContract{
+	return append([]RecallViewContract{
 		{
 			Name:      "held.call",
 			Operation: "held_result",
@@ -95,6 +95,11 @@ func BuiltinRecallViewContracts() []RecallViewContract {
 				"additionalProperties": false,
 			},
 		},
+	}, builtinScanRecallViewContracts()...)
+}
+
+func builtinScanRecallViewContracts() []RecallViewContract {
+	return []RecallViewContract{
 		{
 			Name:      "scan.list",
 			Operation: "scan_list",
