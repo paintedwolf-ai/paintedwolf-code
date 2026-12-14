@@ -42,8 +42,8 @@ func oarContentSegment(
 		Content:   content,
 		Role:      oarContentRole(role, authority),
 		Origin:    oarContentOrigin(origin),
-		Authority: authority,
-		TrustTier: trustTier,
+		Authority: string(authority.Effective()),
+		TrustTier: string(trustTier.Effective()),
 		Source:    source,
 	}
 }
