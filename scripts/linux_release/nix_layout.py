@@ -68,11 +68,12 @@ def seal(output: Path, architecture: str, version: str, nix_store: Path) -> dict
         path = root / item["path"]
         elf_architecture(path, architecture)
         if item["mode"] & 0o111:
-            executables.append({"path": str(path), "sha256": item["sha256"], "size": item["size"]})
+            executables.append(payload_inventory.Executable(path=str(path), sha256=item["sha256"], size=item["size"]))
     payload_inventory.validate_payload(payload, executables, str(root))
-    manifest = {"format_version": FORMAT_VERSION, "package": "painted-wolf-code", "version": version,
-                "architecture": architecture, "install_root": str(root),
-                "executables": executables, "payload": payload}
+    manifest = payload_inventory.PackageManifest(
+        format_version=FORMAT_VERSION, package="painted-wolf-code", version=version,
+        architecture=architecture, install_root=str(root), executables=executables, payload=payload,
+    )
     write_metadata(root / "manifest.json", manifest)
     nix_apparmor.write("engine", root / "bin/pw", output)
     return manifest

@@ -19,7 +19,7 @@ from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
-from .support_matrix import package_extensions, setup_packages
+from .support_matrix import native_dispatch, package_extensions, setup_packages
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -222,11 +222,11 @@ def retain_generation(receipt: dict, directory: Path, base_url: str, catalog: Pa
 
 
 def repository_publishers():
-    publishers = {"deb": repository_r2.publish_r2, "rpm": repository_r2.publish_r2,
-                  "pacman": pacman_r2.publish_r2}
-    if publishers.keys() != package_extensions().keys():
-        raise ValueError("every supported package family requires an explicit repository publisher")
-    return publishers
+    return native_dispatch(
+        deb=repository_r2.publish_r2,
+        rpm=repository_r2.publish_r2,
+        pacman=pacman_r2.publish_r2,
+    )
 
 
 def publish(generations: list[Path], artifacts: Path, version: str, source_commit: str, channels: list[str], base_url: str,

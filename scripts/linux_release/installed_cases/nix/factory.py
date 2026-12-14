@@ -7,6 +7,7 @@ import re
 import stat
 import subprocess
 
+from ...installed_evidence import ReleaseSnapshot
 from ...support_matrix import support
 from ..records import CaseUnavailable
 
@@ -71,7 +72,7 @@ def revision():
 
 
 def observe(binding, snapshot):
-    if (not isinstance(snapshot, dict) or set(snapshot) != {'kind', 'value', 'channel'}
+    if (not isinstance(snapshot, dict) or set(snapshot) != ReleaseSnapshot.__required_keys__
             or snapshot['kind'] != 'nixos-revision' or snapshot["channel"] not in support()["nixos_factory_channels"]
             or not isinstance(snapshot['value'], str) or not re.fullmatch('[0-9a-f]{40}', snapshot['value'])):
         raise ValueError('NixOS observation requires an independently selected channel and revision')

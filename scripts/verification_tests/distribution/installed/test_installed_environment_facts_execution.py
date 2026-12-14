@@ -186,7 +186,12 @@ class InventoryAndRepositoryTests(unittest.TestCase):
             (root / 'run').mkdir()
             (root / 'run/current-system').symlink_to(root / 'etc/nix')
             with mapped(root):
-                records = environment.repository_files('nix')
+                with self.assertRaises(ValueError):
+                    environment.repository_files('nix')
+                extra = [*environment.support()['installations'], {'id': 'new-installer'}]
+                with patch.object(environment, 'support', return_value={'installations': extra}), self.assertRaises(ValueError):
+                    environment.repository_files('new-installer')
+                records = environment.repository_files('nixos-system')
             self.assertEqual(records[str(root / 'run/current-system')], {'link_target': str(root / 'etc/nix')})
             self.assertEqual(records[str(root / 'etc/nix/nix.conf')]['bytes'], 36)
             (root / 'etc/pacman.conf').write_bytes(b'x' * ((1 << 20) + 1))

@@ -7,8 +7,16 @@ from pathlib import Path
 import platform
 import shlex
 import subprocess
+from typing import TypedDict
 
-from ..support_matrix import support
+from ..support_matrix import native_dispatch, support
+
+
+class CompletedQuery(TypedDict):
+    arguments: list[str]
+    exit_code: int
+    stdout: str
+    stderr: str
 
 
 def query(arguments: list[str]) -> dict:
@@ -19,8 +27,8 @@ def query(arguments: list[str]) -> dict:
         return {"arguments": arguments, "exit_code": None, "error": type(error).__name__}
     if len(result.stdout) + len(result.stderr) > 16 << 20:
         raise ValueError("platform observation exceeded its output bound")
-    return {"arguments": arguments, "exit_code": result.returncode,
-            "stdout": result.stdout.decode("utf-8", "replace"), "stderr": result.stderr.decode("utf-8", "replace")}
+    return CompletedQuery(arguments=arguments, exit_code=result.returncode,
+                          stdout=result.stdout.decode("utf-8", "replace"), stderr=result.stderr.decode("utf-8", "replace"))
 
 
 def properties(text: str) -> dict:
@@ -185,10 +193,21 @@ def read_optional(path: Path) -> str | None:
 
 def repository_files(installation: str) -> dict:
     import hashlib
-    roots = {"deb": [Path("/etc/apt/sources.list"), Path("/etc/apt/sources.list.d")],
-             "rpm": [Path("/etc/yum.repos.d")], "pacman": [Path("/etc/pacman.conf"), Path("/etc/pacman.d/mirrorlist")]}
+    roots = native_dispatch(
+        deb=[Path("/etc/apt/sources.list"), Path("/etc/apt/sources.list.d")],
+        rpm=[Path("/etc/yum.repos.d")],
+        pacman=[Path("/etc/pacman.conf"), Path("/etc/pacman.d/mirrorlist")],
+    )
     records = {}
-    for root in roots.get(installation, [Path("/etc/nix/nix.conf"), Path("/run/current-system")]):
+    if installation not in {row["id"] for row in support()["installations"]}:
+        raise ValueError("unknown installation for repository observation")
+    if installation in roots:
+        selected = roots[installation]
+    elif installation in {"nixos-system", "nix-package", "nix-profile", "home-manager", "nix-run"}:
+        selected = [Path("/etc/nix/nix.conf"), Path("/run/current-system")]
+    else:
+        raise ValueError("installation lacks repository observation support")
+    for root in selected:
         if root.is_symlink():
             records[str(root)] = {"link_target": str(root.resolve(strict=True))}
             continue

@@ -85,11 +85,11 @@ def admit(catalog: dict, campaign: object, final_artifacts: object,
             or any(not isinstance(key, str) or not key for key in facts)):
         raise ValueError("catalog recorded_environment_facts must name distinct fields")
     expected_artifacts = evidence.artifacts(final_artifacts, source_commit)
-    document = evidence.object_fields(campaign, {"format_version", "source_commit", "artifacts", "results"})
+    document = evidence.object_fields(campaign, evidence.Campaign.__required_keys__)
     if type(document["format_version"]) is not int or document["format_version"] != 1:
         raise ValueError("unsupported installed campaign format")
-    actual_artifacts = evidence.artifacts({key: document[key] for key in
-                                          ("format_version", "source_commit", "artifacts")}, source_commit)
+    manifest = {key: document[key] for key in evidence.FinalArtifacts.__required_keys__}
+    actual_artifacts = evidence.artifacts(manifest, source_commit)
     if actual_artifacts != expected_artifacts:
         raise ValueError("campaign artifacts differ from the final release artifact set")
     if not isinstance(document["results"], list):
@@ -99,8 +99,7 @@ def admit(catalog: dict, campaign: object, final_artifacts: object,
     capabilities = {item["id"] for item in catalog["capabilities"]}
     actual, used_artifacts = {}, set()
     for value in document["results"]:
-        item = evidence.object_fields(value, {"row_id", "source_commit", "artifact_id", "tier",
-                                             "execution", "status", "cases", "environment_facts", "variants"})
+        item = evidence.object_fields(value, evidence.RowResult.__required_keys__)
         key, artifact_id = item["row_id"], item["artifact_id"]
         if not isinstance(key, str) or key not in known or key in actual:
             raise ValueError("unknown or duplicate support row")

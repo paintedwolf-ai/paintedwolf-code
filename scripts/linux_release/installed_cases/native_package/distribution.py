@@ -36,6 +36,7 @@ from ..development.nix_source_owner import observation as nix_source_build
 from .native import command, current_package, owner_commands
 from .. import update_source_panel
 from ..products import require_owned_guest
+from ...support_matrix import native_dispatch
 from ..records import CaseFailed, CaseUnavailable, retain
 
 PACKAGE = "paintedwolf-repository-fixture"
@@ -57,12 +58,6 @@ UPDATE_CASES = frozenset({
 CASES = frozenset({("distribution", case) for case in DISTRIBUTION_CASES}
                   | {("updates", case) for case in UPDATE_CASES})
 
-REQUIRED_TOOLS = {
-    "deb": ("gpg", "gpgv", "gpgconf", "dpkg-deb", "dpkg-query", "apt-ftparchive", "apt-get", "openssl", "sudo"),
-    "rpm": ("gpg", "gpgv", "gpgconf", "rpm", "rpmkeys", "rpmsign", "rpmbuild", "createrepo_c", "dnf", "openssl", "sudo"),
-    "pacman": ("gpg", "gpgv", "gpgconf", "makepkg", "pacman", "repo-add", "sudo"),
-}
-
 # Specific stderr/diagnostic tokens distinguishing intended package-manager refusals
 # from unrelated setup, missing-binary, or environment errors.
 SIGNATURE_REFUSAL_TOKENS = (
@@ -83,9 +78,14 @@ UNAVAILABLE_REFUSAL_TOKENS = (
 
 
 def _require_tools(family: str) -> None:
-    if family not in REQUIRED_TOOLS:
+    required_tools = native_dispatch(
+        deb=("gpg", "gpgv", "gpgconf", "dpkg-deb", "dpkg-query", "apt-ftparchive", "apt-get", "openssl", "sudo"),
+        rpm=("gpg", "gpgv", "gpgconf", "rpm", "rpmkeys", "rpmsign", "rpmbuild", "createrepo_c", "dnf", "openssl", "sudo"),
+        pacman=("gpg", "gpgv", "gpgconf", "makepkg", "pacman", "repo-add", "sudo"),
+    )
+    if family not in required_tools:
         raise CaseUnavailable(f"unsupported native package family: {family}")
-    missing = [tool for tool in REQUIRED_TOOLS[family] if shutil.which(tool) is None]
+    missing = [tool for tool in required_tools[family] if shutil.which(tool) is None]
     if missing:
         raise CaseUnavailable("missing required repository tools: " + ", ".join(missing))
 

@@ -8,6 +8,8 @@ import re
 import shutil
 import tempfile
 
+from ..installed_evidence import FinalArtifacts, InstalledArtifact
+from ..native_package_records import CandidateInventory, CandidatePackage, CandidateSelection, DiagnosticPackage, NixSourceSelection, PartialDiagnostics
 from ..support_matrix import architectures, package_extensions
 from .artifact_bundle import download
 from .provenance import artifact_for_run
@@ -62,8 +64,7 @@ def package_rows(root, source, controller, architecture, partial):
     native=architectures()[architecture]['machine']
     if partial:
         report=read(root/'diagnostics.json')
-        expected={'format_version','scope','source_commit','source_tree','controller_commit',
-                  'complete_candidate','installed_qualified','publication_authority','packages'}
+        expected=PartialDiagnostics.__required_keys__
         if (not isinstance(report,dict) or set(report)!=expected or type(report['format_version']) is not int
                 or report['format_version']!=1 or report['scope']!='partial-build-diagnostics'
                 or report['source_commit']!=source['source_commit'] or report['source_tree']!=source['source_tree']
@@ -74,7 +75,7 @@ def package_rows(root, source, controller, architecture, partial):
             raise ValueError('partial package diagnostics exceed their fixed producer inventory')
         rows=[]
         for row in report['packages']:
-            if not isinstance(row,dict) or set(row)!={'file','source_path','sha256','bytes'}:
+            if not isinstance(row,dict) or set(row)!=DiagnosticPackage.__required_keys__:
                 raise ValueError('partial package diagnostic row has an unknown shape')
             original=Path(row['source_path'])
             family=original.parent.name
@@ -91,7 +92,7 @@ def package_rows(root, source, controller, architecture, partial):
     else:
         verify_preparation(root,'prepared-linux-'+native,source['source_commit'],source['source_tree'])
         report=read(root/'candidate-packages.json')
-        expected={'format_version','source_commit','version','platform','architecture','packages','qualification_status','published'}
+        expected=CandidateInventory.__required_keys__
         if (not isinstance(report,dict) or set(report)!=expected or type(report['format_version']) is not int
                 or report['format_version']!=1 or report['source_commit']!=source['source_commit']
                 or report['version']!=source['version'] or report['architecture']!=native
@@ -101,7 +102,7 @@ def package_rows(root, source, controller, architecture, partial):
         rows=report['packages']
         if not isinstance(rows,list):
             raise ValueError('native candidate packages must be a list')
-        if any(not isinstance(row,dict) or set(row)!={'family','file','architecture','sha256','bytes'}
+        if any(not isinstance(row,dict) or set(row)!=CandidatePackage.__required_keys__
                or row['architecture']!=native for row in rows):
             raise ValueError('native candidate package rows differ from their selected CPU')
     if not isinstance(rows,list) or not rows or len(rows)>len(extensions):
@@ -146,16 +147,18 @@ def prepare(api, repository, repository_id, run_id, artifact_id, controller, sou
                 copied=file_identity(target)
                 if copied['sha256']!=actual['sha256'] or copied['bytes']!=actual['bytes']:
                     raise ValueError('candidate package changed during installed fixture retention')
-                artifacts.append({'id':artifact_id,'installation':row['family'],'architecture':architecture,
-                                  'source_commit':source_commit,'identity':{'kind':'file','sha256':actual['sha256']}})
-            final={'format_version':1,'source_commit':source_commit,'artifacts':artifacts}
-            report={'format_version':1,'source':source,'provenance':selected,'partial':partial,
-                    'qualification_authority':False,'publication_authority':False}
+                artifacts.append(InstalledArtifact(
+                    id=artifact_id, installation=row['family'], architecture=architecture, source_commit=source_commit,
+                    identity={'kind':'file','sha256':actual['sha256']},
+                ))
+            final=FinalArtifacts(format_version=1, source_commit=source_commit, artifacts=artifacts)
+            report=CandidateSelection(format_version=1, source=source, provenance=selected, partial=partial,
+                                      qualification_authority=False, publication_authority=False)
             if with_nix_source_build and not partial:
                 from .nix_source_build import select as select_nix_build
                 proof = select_nix_build(api, selected, source, architecture, Path(temporary) / 'nix-stamp')
                 if proof is not None:
-                    report['nix_source_build'] = proof
+                    report = NixSourceSelection(**report, nix_source_build=proof)
             for name,value in [('final-artifacts.json',final),('candidate-selection.json',report)]:
                 (output/name).write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
             return report
