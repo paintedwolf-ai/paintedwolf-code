@@ -2,8 +2,8 @@ import { sizeActivity } from "./activity/geometry.ts";
 import type { WatchRun, WatchRunListResponse } from "../src/api/types.ts";
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
-  apiConfig, apiCreateProjectWithRoot, apiJson, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
-  settledChatSessionId, webE2e,
+  apiConfig, apiJson, bootstrapActiveProject, bootstrapChatSession, e2eTempDir, e2eUniqueLabel,
+  liveChatStage, settledChatSessionId, waitForSessionReady, webE2e,
 } from "./helpers.ts";
 import {
   clearStandingWatches, openActivity, perProjectWatch, projectWithFolders,
@@ -21,11 +21,23 @@ async function tabTo(page: Page, target: Locator) {
   await expect(target).toBeFocused();
 }
 
-async function allowMockModel(page: Page, editor: Locator) {
+async function allowMockModel(page: Page, editor: Locator, chat?: string) {
   const settings = editor.getByRole("button", { name: /Run settings/ });
   if (await settings.getAttribute("aria-expanded") !== "true") {
     await tabTo(page, settings);
     await page.keyboard.press("Enter");
+  }
+  if (chat) {
+    const target = editor.getByLabel("Target", { exact: true });
+    await tabTo(page, target);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await expect(target).toContainText("Existing chat");
+    const id = editor.getByLabel("Session ID");
+    await tabTo(page, id);
+    await page.keyboard.type(chat);
+    await expect(id).toHaveValue(chat);
   }
   const allow = editor.getByRole("checkbox", { name: /Allow unpriced/ });
   if (!(await allow.isChecked())) {
@@ -45,14 +57,18 @@ async function save(page: Page, editor: Locator) {
 
 webE2e.describe("Activity standing watches", () => {
   webE2e("saves and cancels by keyboard in a timer-only project", async ({ page, request }) => {
-    const project = await apiCreateProjectWithRoot(request, e2eTempDir(request, "timer"), e2eUniqueLabel("Timers"));
+    // Creating a chat requires a primary root. Keep a usable target after detaching the last folder.
+    const project = await bootstrapActiveProject(page, request, e2eTempDir(request, "timer"), e2eUniqueLabel("Timers"));
+    const chat = await settledChatSessionId(page);
+    await waitForSessionReady(request, chat);
     const { apiUrl, token } = apiConfig();
     const detached = await request.delete(`${apiUrl}/v1/projects/${project.id}/roots/${project.roots[0]!.id}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(detached.ok(), await detached.text()).toBeTruthy();
     try {
-      const stage = await openActivity(page, project.id);
+      await page.getByTestId("project-running-entry").press("Enter");
+      const stage = page.getByTestId("project-running-view");
       const create = stage.getByTestId("activity-new-standing-watch");
       await expect(create).toBeEnabled();
       await create.press("Enter");
@@ -66,12 +82,12 @@ webE2e.describe("Activity standing watches", () => {
       await page.keyboard.press("Enter");
       await page.keyboard.type("Report changes.");
       await expect(editor.getByLabel("Condition 1 interval minutes")).toHaveValue("60");
-      await allowMockModel(page, editor);
+      await allowMockModel(page, editor, chat);
       await save(page, editor);
       const stored = await perProjectWatch(request, project.id, "Timer checks");
       expect(stored).toMatchObject({
         prompt: "Check status.\nReport changes.", daily_run_cap: 8, min_gap_minutes: 15,
-        run_spend_limit_nano_usd: 2_000_000_000, allow_unpriced: true, target: { kind: "new_chat" },
+        run_spend_limit_nano_usd: 2_000_000_000, allow_unpriced: true, target: { kind: "existing_chat", session_id: chat },
         conditions: [{ kind: "timer", every_minutes: 60 }],
       });
       await expect(stage.getByTestId(`standing-watch-row-${stored!.watch_id}`)).toBeVisible();
@@ -178,7 +194,7 @@ webE2e.describe("Activity standing watches", () => {
           const disclosure = activity.getByTestId(`standing-watch-select-${kept.watch_id}`);
           if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
           await activity.getByTestId(`standing-watch-history-chat-${run.run_id}`).click();
-          expect(await settledChatSessionId(page)).toBe(chat);
+          await expect(liveChatStage(page).getByTestId("chat-stream")).toHaveAttribute("data-session-id", chat!, { timeout: 60_000 });
         }
       } finally {
         await clearStandingWatches(request, project.id);
