@@ -4,11 +4,14 @@ import hashlib
 import os
 import pathlib
 from focused_outcomes import read_json
+from vocab_catalog import load_tool_schema_properties, platform_catalog_directory
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 DIRECTORY = ROOT / 'lycaon/test/fixtures/eval/portable-command'
 SUITE = DIRECTORY / 'suite.json'
 PROFILES = {'implement', 'worker_readonly', 'explore_readonly', 'plan_review_readonly'}
+COMMAND_SCHEMA = platform_catalog_directory() / 'tools/schemas/command.yaml'
+PROGRESS_FIELDS = frozenset(load_tool_schema_properties(COMMAND_SCHEMA)['progress_update']['properties'])
 STOPS = {None, 'rejected', 'conflict', 'cancelled', 'incomplete', 'budget', 'interrupted'}
 
 
@@ -101,10 +104,9 @@ def validate_case(case):
             raise ValueError('empty fixture program')
         if 'progress_update' in turn:
             pu = turn['progress_update']
-            allowed = {'replace', 'add', 'update', 'remove', 'acknowledge_results'}
-            if (not isinstance(pu, dict) or not pu or not set(pu) <= allowed
+            if (not isinstance(pu, dict) or not pu or not set(pu) <= PROGRESS_FIELDS
                     or ('replace' in pu and set(pu) - {'replace', 'acknowledge_results'})):
-                raise ValueError('progress_update must match update_progress DML schema')
+                raise ValueError('progress_update must match the command envelope')
     if type(expected['status']) is not int or expected['host_stop'] not in STOPS:
         raise ValueError('invalid expected status/host stop')
     if type(expected['complete']) is not bool:
