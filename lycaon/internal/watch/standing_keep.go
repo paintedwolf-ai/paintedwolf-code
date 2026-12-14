@@ -51,9 +51,16 @@ func (e *StandingEngine) replayKeep(ctx context.Context, q db.DBTX, reg Registra
 	return sw, *receipt, nil
 }
 
-func (e *StandingEngine) prepareKeepReplacement(ctx context.Context, actorPersonID string, draft *StandingDraft, in *StandingWatchInput, baseRevision int) (string, standingAction, error) {
+func (e *StandingEngine) prepareKeepInput(ctx context.Context, actorPersonID string, agentReg Registration, in *StandingWatchInput, baseRevision int, now time.Time) (string, standingAction, error) {
+	if in.ClearGate && in.Gate != nil {
+		return "", "", invalidField("clear_gate", "cannot both set and clear the gate")
+	}
+	zone, err := keepTimeZone(agentReg.Conditions, in.TimeZone)
+	if err != nil {
+		return "", "", err
+	}
 	var replacesID string
-	if draft != nil {
+	if draft := agentReg.Standing; draft != nil {
 		replacesID = strings.TrimSpace(draft.Replaces)
 		if in.Name == "" {
 			in.Name = draft.Name
@@ -80,6 +87,13 @@ func (e *StandingEngine) prepareKeepReplacement(ctx context.Context, actorPerson
 			}
 		}
 		inheritKeepSettings(in, basis)
+	}
+	if in.TimeZone == "" {
+		in.TimeZone = zone
+	}
+	_, _, defTZ := lookupProjectDefaults(ctx, e, nil)
+	if err := prepareKeepConditions(in, agentReg, now, defTZ); err != nil {
+		return "", "", err
 	}
 	return replacesID, action, nil
 }
@@ -206,22 +220,8 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 			return StandingWatch{}, CancelReceipt{}, err
 		}
 	}
-	if in.ClearGate && in.Gate != nil {
-		return StandingWatch{}, CancelReceipt{}, invalidField("clear_gate", "cannot both set and clear the gate")
-	}
-	zone, err := keepTimeZone(agentReg.Conditions, in.TimeZone)
+	replacesID, action, err := e.prepareKeepInput(ctx, actorPersonID, agentReg, &in, baseRevision, now)
 	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	replacesID, action, err := e.prepareKeepReplacement(ctx, actorPersonID, agentReg.Standing, &in, baseRevision)
-	if err != nil {
-		return StandingWatch{}, CancelReceipt{}, err
-	}
-	if in.TimeZone == "" {
-		in.TimeZone = zone
-	}
-	_, _, defTZ := lookupProjectDefaults(ctx, e, nil)
-	if err := prepareKeepConditions(&in, agentReg, now, defTZ); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	prepared, err := normalizeStandingInput(ctx, e, in, now)
