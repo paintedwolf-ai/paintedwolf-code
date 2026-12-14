@@ -386,32 +386,9 @@ class CF08SidecarRunner:
                     drifted_keys.add((rid, action.rel_path))
                     drifted_hashes[(rid, action.rel_path)] = file_sha256(target)
 
-            # Remove deleted paths from drifted_keys for check_replace (we check deleted explicitly below)
-            # because deleted files return reason="source_not_found" with empty observed_sha256.
-            apply_files: list[dict[str, object]] = []
-            for pf in preview.get("files") or []:
-                if isinstance(pf, dict):
-                    apply_files.append(
-                        {
-                            "root_id": str(pf["root_id"]),
-                            "path": str(pf["path"]),
-                            "sha256": str(pf["sha256"]),
-                            "hunks": list(range(len(pf.get("hunks") or []))),
-                        }
-                    )
-            apply_resp = self._transport.request(
-                "/v1/search/replace/apply",
-                {
-                    "operation_id": str(uuid.uuid4()),
-                    "query": spec.pattern,
-                    "replacement": spec.replacement,
-                    "origin_project_id": pid,
-                    "regex": spec.regex,
-                    "case_sensitive": spec.case_sensitive,
-                    "whole_word": spec.whole_word,
-                    "files": apply_files,
-                },
-                method="POST",
+            apply_resp = self._driver.apply_preview_files(
+                preview, query=spec.pattern, replacement=spec.replacement, origin_project_id=pid,
+                regex=spec.regex, case_sensitive=spec.case_sensitive, whole_word=spec.whole_word,
             )
 
             for item in apply_resp.get("files") or []:

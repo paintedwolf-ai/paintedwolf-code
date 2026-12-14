@@ -57,6 +57,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
 )
 from application_environment import sidecar_overrides
@@ -416,7 +417,7 @@ def run_slot_c02(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         admission_obs=admission_obs,
         rendered_obs=rendered_obs,
         den_obs=den_obs,
-        correlation={"session_id": session_id, "workspace_id": project_id, "handle": handle_retry or handle_a, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, workspace_id=project_id, handle=handle_retry or handle_a, clock_domain="system"),
         assertions=assertions,
         barrier_error=barrier_error,
     )
@@ -562,7 +563,7 @@ def run_slot_c03(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         admission_obs=admission_obs,
         rendered_obs=rendered_obs,
         den_obs=den_obs,
-        correlation={"session_id": session_id, "workspace_id": project_id, "handle": watch_handle or proc_handle, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, workspace_id=project_id, handle=watch_handle or proc_handle, clock_domain="system"),
         assertions=assertions,
         barrier_error=barrier_error,
     )
@@ -689,7 +690,7 @@ def run_slot_c05(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         admission_obs=admission_obs,
         rendered_obs=rendered_obs,
         den_obs=den_obs,
-        correlation={"session_id": session_id, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, workspace_id=project_id, clock_domain="system"),
         assertions=assertions,
         barrier_error=barrier_error,
     )
@@ -1032,15 +1033,15 @@ def run_slot_c06(out_dir: pathlib.Path, *, engine_bin: pathlib.Path | None, seed
         admission_obs=admission_obs,
         rendered_obs=rendered_obs,
         den_obs=den_obs,
-        correlation={
-            "session_id": session_id,
-            "workspace_id": project_id,
-            "handle": handle,
-            "invocation_id": prod_ids.get("invocation_id") or "",
-            "occurrence_id": prod_ids.get("occurrence_id") or "",
-            "claim_id": prod_ids.get("claim_id") or "",
-            "clock_domain": "system",
-        },
+        correlation=Correlation(
+            session_id=session_id,
+            workspace_id=project_id,
+            handle=handle,
+            invocation_id=prod_ids.get("invocation_id") or "",
+            occurrence_id=prod_ids.get("occurrence_id") or "",
+            claim_id=prod_ids.get("claim_id") or "",
+            clock_domain="system",
+        ),
         assertions=assertions,
         barrier_error=barrier_error,
         expectations=expectations,
