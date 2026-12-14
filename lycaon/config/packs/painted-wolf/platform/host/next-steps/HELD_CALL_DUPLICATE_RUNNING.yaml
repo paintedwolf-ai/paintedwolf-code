@@ -1,5 +1,8 @@
 steps:
-  - tool: "held_result"
+  - tool: "recall"
+    args:
+      record:
+        view: "held.call"
     say: "Wait on the handle or read it with {% if load %}{{ load }}, then {% endif %}{{ call }}."
     otherwise: "Wait for the running held call to finish before starting a duplicate."
   - tool: "held_stop"

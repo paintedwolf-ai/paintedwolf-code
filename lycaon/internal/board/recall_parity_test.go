@@ -53,7 +53,12 @@ func TestSharedFindingsRealDomainSideBySideParity(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "child", ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "read_findings"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"shared.findings": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
 	// 1. Page all 19 ordered summaries via NextRequest with exact payload parity.
@@ -118,6 +123,7 @@ func TestSharedFindingsRealDomainSideBySideParity(t *testing.T) {
 	// 4. Denied shared.findings stays denied via help and guessed finding_id.
 	deniedCtx := tctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "help"},
 	}, deniedCtx)

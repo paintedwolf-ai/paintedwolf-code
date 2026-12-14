@@ -2,7 +2,6 @@ id: plan_write_only
 description: Plan markdown writes only under plan_write scope
 command_effects: [read_only, mutation]
 tools:
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -11,8 +10,6 @@ tools:
   recall: sticky
   record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   restore_version: sticky
@@ -31,3 +28,6 @@ deny_tools:
 write_scope: plan_write
 wait_conditions: [process_done, output_idle, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
+recall_views:
+  - shared.findings
+  - workflow.review

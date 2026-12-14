@@ -56,7 +56,12 @@ func TestHeldCallRealDomainSideBySideParity(t *testing.T) {
 	s1Ctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "held_result"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"held.call": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
 	assertParity := func(label string, args map[string]any) map[string]any {
@@ -118,6 +123,7 @@ func TestHeldCallRealDomainSideBySideParity(t *testing.T) {
 	// 5. Denied held.call remains denied via help and guessed handle.
 	deniedCtx := s1Ctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	helpOut, err := toolReg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "help"},
 	}, deniedCtx)

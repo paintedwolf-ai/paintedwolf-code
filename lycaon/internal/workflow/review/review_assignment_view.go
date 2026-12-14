@@ -18,20 +18,7 @@ func rejectReviewView(reason, field string) error {
 	return &toolrejection.ToolReject{Code: ReadReviewInvalidCode, Data: map[string]any{"reason": reason, "field": field}}
 }
 
-// RegisterReadReviewTool registers read_review on reg.
-func RegisterReadReviewTool(reg *tools.DefaultRegistry, view func(context.Context, map[string]any, tools.ToolContext) (string, error)) error {
-	if reg == nil {
-		return nil
-	}
-	return reg.Register(ReadReviewTool, func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-		if view == nil {
-			return "", rejectReviewView("review_unavailable", "view")
-		}
-		return view(ctx, args, tctx)
-	})
-}
-
-// View exposes bounded workflow review context through read_review.
+// View exposes bounded workflow review context through recall record view workflow.review.
 func (m *Assignments) View(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 	if m == nil || m.Runs == nil || m.WorkerTasks == nil {
 		return "", rejectReviewView("review_unavailable", "view")

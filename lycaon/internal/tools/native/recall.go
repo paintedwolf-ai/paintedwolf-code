@@ -29,12 +29,26 @@ const (
 )
 
 func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext, svc *recall.Service) (string, error) {
+	if tctx.Turn.RecallExplicitlyDenied {
+		return "", &toolrejection.ToolReject{
+			Code:      recallScopeNotPermitted,
+			Retryable: false,
+			Data:      map[string]any{"reason": "recall is explicitly denied by profile"},
+		}
+	}
 	if err := recall.ValidateSelectorExclusivity(args); err != nil {
 		return "", recallReject(err)
 	}
 	recordReq, err := recall.ParseAndValidateRecordArgs(args)
 	if err != nil {
 		return "", recallReject(err)
+	}
+	if tctx.Turn.RecallRecordOnly && recordReq == nil {
+		return "", &toolrejection.ToolReject{
+			Code:      recallScopeNotPermitted,
+			Retryable: false,
+			Data:      map[string]any{"reason": "recall is restricted to record views"},
+		}
 	}
 	windowReq, err := parseWindowArgs(args)
 	if err != nil {

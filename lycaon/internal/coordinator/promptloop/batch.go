@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -172,6 +173,12 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
+	refreshed.Turn.RecallViewGrants = maps.Clone(base.Turn.RecallViewGrants)
+	refreshed.Turn.RecallViewDenies = maps.Clone(base.Turn.RecallViewDenies)
+	refreshed.Turn.RecallRecordOnly = base.Turn.RecallRecordOnly
+	refreshed.Turn.RecallExplicitlyDenied = base.Turn.RecallExplicitlyDenied
+	refreshed.Turn.TurnRootCount = base.Turn.TurnRootCount
+	refreshed.Turn.TurnRootCountKnown = base.Turn.TurnRootCountKnown
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
 	refreshed.Turn.Reader = base.Turn.Reader
@@ -280,15 +287,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		machine = st.machine
 	}
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
-	if st != nil {
-		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
-		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
-		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
-		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
-		baseToolCtx.Turn.Reader = st.reader
-		baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
-		ctx = tools.WithAgentPolicy(ctx, st.output.policyCheck)
-	}
+	ctx = applyTurnStateToToolContext(ctx, &baseToolCtx, st)
 	taskAllowlist := taskSpawnAllowlistForTurn(frame)
 	var lastToolTS time.Time
 	assistantCommitted := false
@@ -402,6 +401,25 @@ func (l *toolBatch) executeToolCallsInTurn(
 		}
 	}
 	return result, nil
+}
+
+func applyTurnStateToToolContext(ctx context.Context, baseToolCtx *tools.ToolContext, st *promptLoopTurnState) context.Context {
+	if st == nil {
+		return ctx
+	}
+	baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+	baseToolCtx.Turn.TurnPrograms = st.turnPrograms
+	baseToolCtx.Turn.RecallViewGrants = maps.Clone(st.recallViewGrants)
+	baseToolCtx.Turn.RecallViewDenies = maps.Clone(st.recallViewDenies)
+	baseToolCtx.Turn.RecallRecordOnly = st.recallRecordOnly
+	baseToolCtx.Turn.RecallExplicitlyDenied = st.recallExplicitlyDenied
+	baseToolCtx.Turn.TurnRootCount = st.turnRootCount
+	baseToolCtx.Turn.TurnRootCountKnown = st.turnRootCountKnown
+	baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
+	baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
+	baseToolCtx.Turn.Reader = st.reader
+	baseToolCtx.Source.ModelSourceContext = st.output.sourceContext
+	return tools.WithAgentPolicy(ctx, st.output.policyCheck)
 }
 
 // batchHolds are the host-managed waits a batch may run under.

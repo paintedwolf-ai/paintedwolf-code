@@ -5,8 +5,6 @@ tools:
   recall: sticky
   record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
   request_decision: sticky
   message_coordinator: sticky
   complete_leg: sticky
@@ -17,9 +15,6 @@ tools:
   wait: sticky
 deny_tools:
   - write
-  - edit
-  - replace_lines
-  - jq_edit
   - grep
   - command
   - secret_*
@@ -30,3 +25,6 @@ deny_tools:
   - scan_pack
   - task
 wait_conditions: [http_ready, port_ready]
+recall_views:
+  - shared.findings
+  - workflow.review

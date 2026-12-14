@@ -101,6 +101,8 @@ func (b *Boundary) WithToolProfileSnapshot(ctx context.Context, profileID string
 	prof.StickyTools = maps.Clone(prof.StickyTools)
 	prof.DeferredTools = maps.Clone(prof.DeferredTools)
 	prof.DenyTools = append([]string(nil), prof.DenyTools...)
+	prof.RecallViewGrants = maps.Clone(prof.RecallViewGrants)
+	prof.RecallViewDenies = maps.Clone(prof.RecallViewDenies)
 	prof.MCPDeny = append([]string(nil), prof.MCPDeny...)
 	prof.ReadGlobs = append([]string(nil), prof.ReadGlobs...)
 	prof.WriteGlobs = append([]string(nil), prof.WriteGlobs...)
@@ -255,6 +257,29 @@ func (b *Boundary) ProfileAllowsTool(profileID, toolName string) bool {
 		return false
 	}
 	return b.AssertToolAllowed(context.Background(), profileID, toolName, ToolAccessProfile) == nil
+}
+
+// RecallRecordOnly reports whether profileID projects recall in record-only mode
+// within the session/project catalog bound to ctx.
+func (b *Boundary) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if b == nil {
+		return false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	return ok && prof.RecallRecordOnlyProjection()
+}
+
+// RecallViewPolicy returns the profile's translated recall view grants/denies,
+// record-only flag, and whole-successor denial within the catalog bound to ctx.
+func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if b == nil {
+		return nil, nil, false, false
+	}
+	prof, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return nil, nil, false, false
+	}
+	return maps.Clone(prof.RecallViewGrants), maps.Clone(prof.RecallViewDenies), prof.RecallRecordOnlyProjection(), prof.ToolDenied("recall")
 }
 
 // AssertToolAllowed checks tool profile allow/deny lists.

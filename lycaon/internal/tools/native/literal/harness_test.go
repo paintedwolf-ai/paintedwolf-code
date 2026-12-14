@@ -122,7 +122,7 @@ func newHarness(t *testing.T, files map[string]string) *harness {
 	seed(t, resolved, files)
 	boundary := nativefixture.Boundary(t)
 	pins := &pinLog{}
-	owners, err := NewOwners(native.ExecutionRevisions{Boundary: boundary}, pins, DomainOwners{})
+	owners, err := NewOwners(native.ExecutionRevisions{Boundary: boundary}, pins)
 	testutil.FailErr(t, "build owners", err)
 	owners.volumes = fixtureVolume
 	return &harness{t: t, boundary: boundary, root: resolved, tc: nativefixture.Context(resolved), owners: owners, pins: pins, cwd: "."}

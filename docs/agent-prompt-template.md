@@ -46,7 +46,7 @@ The loaded schema set and the reachable capability set are different facts. Sche
 
 Rendered copy is read as claims by grammar, never by wording. A backticked tool name or call claims reach, whatever the sentence around it says, so copy naming a tool the reader may not reach is guarded by the fact that makes it reachable. A call to a requestable tool follows an exact `request_tools` call in the same paragraph or list item. Arguments are claims only inside a call, and host values that are not tools render outside backticks. The host binds exact call strings; the pack owns the words. A render-time check applies this grammar to every shipped template, kick, inject and skill in each host state.
 
-Tool schemas own arguments and limits; prompts show required signatures, not a second argument catalog. Teaching stays explicit where schemas are not enough: the survey ladder, when to start with `summarize`, how to read anchors and digests, and recovery after a sandbox refusal.
+Tool schemas own arguments and limits; prompts show required signatures, not a second argument catalog. Teaching stays explicit where schemas are not enough: bounded orientation through `command`, how to cite observed windows, and recovery after a sandbox refusal.
 
 Skills are task procedures under host policy and user scope, never extra authority. The stable prompt teaches the `skills_read` procedure without listing skills; the tool resolves a plain-language need to one skill and opens it. Pack skill bodies and references render over the caller's surface variables, so they mention optional tools only when the caller has them; project skills stay literal.
 

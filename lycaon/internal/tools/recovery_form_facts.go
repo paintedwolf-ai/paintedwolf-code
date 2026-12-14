@@ -124,16 +124,16 @@ func registerWriteAndArchiveFormRecoveryFacts(
 	put("archive_tar_extract_call", func() any { return admittedCall(tarExtract...) })
 	put("archive_forms_loadable_without_schema", func() any { return loaderOnly(unzipStream, tarList, tarExtract) })
 
-	editMut := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "NEW"}
-	replaceMut := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "NEW"}
-	put("admitted_mutation_forms", func() any { return admittedCalls(editMut, replaceMut) })
-	put("mutation_forms_loadable_without_schema", func() any { return loaderOnly(editMut, replaceMut) })
+	patchMut := []string{"patch", "-p1", "-i", "PATCH"}
+	sedMut := []string{"sed", "-i", "s/OLD/NEW/", "FILE"}
+	teeMut := []string{"tee", "FILE"}
+	put("admitted_mutation_forms", func() any { return admittedCalls(patchMut, sedMut, teeMut) })
+	put("mutation_forms_loadable_without_schema", func() any { return loaderOnly(patchMut, sedMut, teeMut) })
 
-	editSecret := []string{"edit", "--path", "FILE", "--old-string", "OLD", "--new-string", "KEY=<reference>"}
-	replaceSecret := []string{"replace-lines", "--path", "FILE", "--start", "1", "--end", "1", "--content", "KEY=<reference>"}
-	jqSecret := []string{"jq-edit", "--path", "FILE", "--query", ".key = $value", "--arg", "value", "<reference>"}
-	put("admitted_secret_config_forms", func() any { return admittedCalls(editSecret, replaceSecret) })
-	put("secret_jq_edit_call", func() any { return admittedCall(jqSecret...) })
+	sedSecret := []string{"sed", "-i", "s/OLD/KEY=<reference>/", "FILE"}
+	yqSecret := []string{"yq", "-i", ".key = \"<reference>\"", "FILE"}
+	put("admitted_secret_config_forms", func() any { return admittedCalls(sedSecret) })
+	put("secret_jq_edit_call", func() any { return admittedCall(yqSecret...) })
 	put("secret_external_command_admitted", func() any {
 		return cmdFieldAdmitted && request.ProgramMode("external", "dispatch")
 	})
@@ -141,7 +141,7 @@ func registerWriteAndArchiveFormRecoveryFacts(
 		return cmdFieldAdmitted || request.Status("verify") == toolreach.Callable
 	})
 	put("secret_forms_loadable_without_schema", func() any {
-		return loaderOnly(editSecret, replaceSecret, jqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
+		return loaderOnly(sedSecret, yqSecret) || (cmdLoaderOnly && request.ProgramMode("external", "dispatch"))
 	})
 }
 
@@ -196,7 +196,7 @@ func registerSingleProgramReachFacts(
 ) {
 	callableAdmitted := cmdCallable && cmdFieldAdmitted
 	put("command_jq_edit_reachable", func() any {
-		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "jq-edit", "--path", "FILE", "--query", ".")
+		return cmdFieldAdmitted && request.ProgramInvocation(ctx, "yq", "-i", ".", "FILE")
 	})
 	put("command_git_config_reachable", func() any {
 		return callableAdmitted &&
@@ -214,5 +214,4 @@ func registerSingleProgramReachFacts(
 	put("command_grep_reachable", func() any {
 		return callableAdmitted && request.ProgramInvocation(ctx, "grep", "-n", "PATTERN", "FILE")
 	})
-	put("command_repo_map_reachable", func() any { return callableAdmitted && request.ProgramInvocation(ctx, "repo-map") })
 }

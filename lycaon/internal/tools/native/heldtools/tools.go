@@ -223,18 +223,16 @@ func (t *ResultTool) loadDurableHeldOutcome(ctx context.Context, handle string, 
 	return string(encoded), nil
 }
 
-// Register adds the held-call tools to a registry.
+// Register adds the held-call control tool to a registry.
+// Held call results are read via recall record view "held.call".
 func Register(reg *tools.DefaultRegistry, held *heldcall.Registry) error {
-	return RegisterWithOutcomes(reg, held, nil, nil)
+	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)
 }
 
-// RegisterWithOutcomes adds held-call tools backed by both the live heldcall
-// registry and the durable private invocation outcome store + authorizer.
-func RegisterWithOutcomes(reg *tools.DefaultRegistry, held *heldcall.Registry, outcomes *invocation.OutcomeStore, auth invocation.OutcomeAuthorizer) error {
-	if err := reg.Register("held_result", (&ResultTool{Registry: held, Outcomes: outcomes, OutcomeAuth: auth}).Run); err != nil {
-		return err
-	}
-	return reg.Register("held_stop", (&StopTool{Registry: held}).Run)
+// RegisterWithOutcomes adds the held-call control tool to a registry;
+// held.call reads are bound directly onto recall via ResultTool with outcomes.
+func RegisterWithOutcomes(reg *tools.DefaultRegistry, held *heldcall.Registry, _ *invocation.OutcomeStore, _ invocation.OutcomeAuthorizer) error {
+	return Register(reg, held)
 }
 
 func heldSubject(status heldcall.Status) string {
