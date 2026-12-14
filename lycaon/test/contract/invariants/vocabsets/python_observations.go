@@ -59,7 +59,10 @@ func (s pySource) childBuffers(n *gotreesitter.Node) bool {
 		}
 	}
 	name := s.text(s.field(assign, "left"))
-	block := assign.Parent().Parent()
+	block := assign.Parent()
+	if s.kind(block) == "expression_statement" {
+		block = block.Parent()
+	}
 	if s.kind(block) != "block" {
 		return false
 	}
@@ -93,7 +96,20 @@ func (s pySource) childBuffers(n *gotreesitter.Node) bool {
 		}
 		if p.StartByte() > n.EndByte() && s.kind(p) == "identifier" && s.text(p) == name {
 			switch s.kind(p.Parent()) {
-			case "attribute", "subscript", "for_in_clause":
+			case "attribute":
+				switch s.text(s.field(p.Parent(), "attribute")) {
+				case "values", "items":
+				default:
+					ambiguous = true
+				}
+			case "subscript":
+				if s.text(s.field(p.Parent(), "value")) != name {
+					ambiguous = true
+				}
+			case "for_in_clause":
+				if s.text(s.field(p.Parent(), "right")) != name {
+					ambiguous = true
+				}
 			default:
 				ambiguous = true
 			}
