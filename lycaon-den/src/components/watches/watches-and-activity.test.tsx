@@ -1281,8 +1281,9 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
     const onSelectSW = vi.fn();
     const onPrefill = vi.fn();
 
+    const actions = createActivityActions(() => liveClient);
     render(() => (
-      <ActivityLiveSection actions={createActivityActions(() => liveClient)}
+      <ActivityLiveSection actions={actions}
         runningGroups={[
           {
             sessionId: SESS_ID,
@@ -1361,12 +1362,16 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
 
     fireEvent.click(screen.getByTestId("activity-watch-cancel-watch-keepable"));
     flush();
+    expect(liveCancelWatch).toHaveBeenCalledWith(SESS_ID, plainKeepable.handle);
+    expect(screen.getByTestId<HTMLButtonElement>("activity-watch-cancel-watch-keepable").disabled).toBe(true);
+    expect(screen.getByTestId<HTMLButtonElement>("activity-proposal-keep-watch-prop-live").disabled).toBe(false);
     await waitFor(() => {
       expect(
         screen.getByTestId("activity-watch-error-watch-keepable").textContent,
       ).toBe("cancel failed");
     });
 
+    expect(screen.getByTestId<HTMLButtonElement>("activity-watch-cancel-watch-keepable").disabled).toBe(false);
     fireEvent.click(screen.getByTestId("activity-proposal-edit-watch-prop-live"));
     flush();
     expect(onPrefill).toHaveBeenCalledWith(proposalReplace);
