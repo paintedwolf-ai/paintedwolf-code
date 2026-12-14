@@ -183,7 +183,7 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 		t.Fatal("expected next_worker_done to settle lease")
 	}
 
-	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation; bound the join so a regression fails fast.
+	// The recheck must observe settlement and exit before shutdown.
 	clock.Advance(25 * time.Millisecond)
 	joinCtx, cancelJoin := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelJoin()
