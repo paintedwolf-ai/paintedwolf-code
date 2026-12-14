@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
-	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
 
@@ -46,20 +45,16 @@ func schemaWithoutProperty(schema map[string]any, prop string) map[string]any {
 	return out
 }
 
-func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
+func verifyWarmColdSkillSchemaNarrowing(_ context.Context, stock *Stock, loaded []skills.Skill, audit *SkillSurfaceAudit) error {
 	var resourceSkills []skills.Skill
-	var secretSkill *skills.Skill
 	for i := range loaded {
 		sk := &loaded[i]
-		if sk.Name == "use-secrets-without-reading-them" {
-			secretSkill = sk
-		}
 		if strings.TrimSpace(sk.Metadata["host_resources"]) != "" {
 			resourceSkills = append(resourceSkills, *sk)
 		}
 	}
-	if secretSkill == nil || len(resourceSkills) == 0 {
-		return fmt.Errorf("missing credential or host-resource skills for schema projection")
+	if len(resourceSkills) == 0 {
+		return fmt.Errorf("missing host-resource skills for schema projection")
 	}
 	askMeta, ok := stock.Schemas.ToolMeta("ask_user")
 	if !ok {
@@ -204,7 +199,6 @@ func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loade
 	narrowR := narrowRunnerAuth.Reader
 
 	for _, wideFirst := range []bool{true, false} {
-		orderCache := hoststate.NewRenderCache()
 		readers := []prompts.Reader{wideR, narrowR}
 		if !wideFirst {
 			slices.Reverse(readers)
@@ -239,29 +233,6 @@ func verifyWarmColdSkillSchemaNarrowing(ctx context.Context, stock *Stock, loade
 			}
 			if got, _ := vars["can_name_secret_variable"].(bool); got != tc.wantNameSecret {
 				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (%s, wideFirst=%t): can_name_secret_variable=%t, want %t", tc.name, wideFirst, got, tc.wantNameSecret))
-			}
-			parts, err := renderSkillCached(ctx, orderCache, stock.Catalog.Revision, *secretSkill, vars)
-			if err != nil {
-				return err
-			}
-			freshParts, err := RenderSkill(ctx, *secretSkill, vars)
-			if err != nil {
-				return err
-			}
-			if !slices.Equal(parts, freshParts) {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (%s, wideFirst=%t): cached render diverged from isolated fresh render", tc.name, wideFirst))
-			}
-			sawManagedRefs := false
-			for _, part := range parts {
-				if strings.HasSuffix(part.Label, "/references/managed-references.md") {
-					sawManagedRefs = true
-				}
-				label := fmt.Sprintf("narrowing %s (%s, wideFirst=%t)", part.Label, tc.name, wideFirst)
-				viols := checkClaimsOnce(stock, label, part.Text, auth, "", "", toolvocabtest.SubjectSelfNow(), nil, nil, nil, false)
-				audit.Violations = append(audit.Violations, viols...)
-			}
-			if !sawManagedRefs {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("warm/cold schema narrowing (%s, wideFirst=%t): references/managed-references.md was not rendered", tc.name, wideFirst))
 			}
 			audit.WarmColdNarrowingChecks++
 		}

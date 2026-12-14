@@ -192,7 +192,6 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		cache = hoststate.NewRenderCache()
 	}
 
-	injRenderer := prompts.NewInjectRenderer(stock.Engine())
 	seenRenderAuth := map[string]bool{}
 	seenReaderFP := map[string]bool{}
 	seenPreloadFP := map[string]bool{}
@@ -240,7 +239,6 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 		varsWithCfg["configuration"] = map[string]any{}
 
 		var admitted []skills.Skill
-		renderedBody := make(map[string]string, len(activeSkills))
 		for _, sk := range activeSkills {
 			if sk.Project {
 				continue
@@ -272,9 +270,6 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			if rErr != nil {
 				return rErr
 			}
-			if len(parts) > 0 {
-				renderedBody[sk.Name] = parts[0].Text
-			}
 			pairKey := fmt.Sprintf("%s\x00%s\x00%s\x00%v/%v/%v/%v/%v/%v/%v/%v/%v",
 				catalogRev, sk.Name, auth.Digest, vars["can_git_read"], vars["can_any_git_read"], vars["can_git_commit"],
 				vars["has_git"], vars["has_any_git_root"], vars["root_count"], vars["can_ask_user_secret"],
@@ -291,13 +286,12 @@ func auditStockSkillSurfacesUncached(ctx context.Context, stock *Stock, cache *h
 			}
 		}
 
-		preloadKey := profileID + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
-		var preloadInj *prompts.InjectRenderer
-		if !seenPreloadFP[preloadKey] {
+		preloadKey := profileID + "|" + auth.Digest + "|" + auth.Reader.Fingerprint() + "|" + catalogRev + "|" + skillNamesKey(admitted)
+		checkInjections := !seenPreloadFP[preloadKey]
+		if checkInjections {
 			seenPreloadFP[preloadKey] = true
-			preloadInj = injRenderer
 		}
-		verifySkillDiscoveryAndPreloads(ctx, preloadInj, label, profileID, auth, admitted, renderedBody, &audit)
+		verifySkillDiscoveryAndPreloads(label, auth, admitted, checkInjections, &audit)
 		return nil
 	}
 
@@ -518,12 +512,10 @@ func renderSkillCachedWithDigest(
 }
 
 func verifySkillDiscoveryAndPreloads(
-	ctx context.Context,
-	injRenderer *prompts.InjectRenderer,
-	label, profileID string,
+	label string,
 	auth hoststate.TurnAuthority,
 	admitted []skills.Skill,
-	renderedBody map[string]string,
+	checkInjections bool,
 	audit *SkillSurfaceAudit,
 ) {
 	surface := prompts.AgentPromptSurface{FullCatalog: true}
@@ -561,10 +553,10 @@ func verifySkillDiscoveryAndPreloads(
 		audit.Violations = append(audit.Violations, fmt.Sprintf("%s discovery listing omitted admitted skills %v", label, sortedKeys(admittedSet)))
 	}
 
-	if len(admitted) == 0 || injRenderer == nil {
+	if len(admitted) == 0 || !checkInjections {
 		return
 	}
-	verifySkillInjections(ctx, injRenderer, label, profileID, auth, admitted, renderedBody, audit)
+	verifySkillInjections(label, auth, admitted, audit)
 }
 
 // StockSkills loads the stock pack skills with their bundled resources; a
