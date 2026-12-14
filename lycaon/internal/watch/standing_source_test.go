@@ -9,7 +9,6 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/invocation"
-	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -22,37 +21,11 @@ import (
 func bindSourceCalls(t *testing.T, h *standingHarness, run watch.WatchRun) {
 	t.Helper()
 	ctx := t.Context()
-	st := sessionstore.NewSQL(h.db)
-	st.SetDataDir(t.TempDir())
-	_, _, err := st.Submissions.PutPromptSubmission(ctx, sessionstore.PromptSubmission{
-		ID: run.RunID, ProjectID: h.projectID, SessionID: run.SessionID, SubmittedBy: h.ownerID,
-		Origin: sessionstore.PromptSubmissionOriginUser, InputDigest: "watch", InputJSON: `{}`,
-	})
-	testutil.FailErr(t, "persist run submission", err)
-	turn, err := st.Turns.BeginTurn(ctx, sessionstore.TurnStart{
-		ProjectID: h.projectID, SessionID: run.SessionID, Origin: sessionstore.TurnOriginUser, SubmissionIDs: []string{run.RunID}, InputJSON: `{}`,
-	})
-	testutil.FailErr(t, "begin submitted turn", err)
-	out, err := st.Turns.SettleModelOutput(ctx, sessionstore.ModelOutput{ID: "source-plan", TurnAttemptID: turn.Attempt.ID, SessionID: run.SessionID, Iteration: 1, MessageID: "source-message", Content: "Plan"})
-	testutil.FailErr(t, "settle tool plan", err)
-	testutil.FailErr(t, "project tool plan", st.Transcript.AppendMessages(ctx, run.SessionID, api.Message{ID: out.MessageID, Role: api.MessageRoleAssistant, Content: out.Content}))
-	recorder := invocation.NewSQLRecorder(h.db)
-	for _, call := range []struct{ id, tool string }{{"write", "command"}, {"format", "command"}, {"delegate", "task"}} {
-		contract, ok := toolcontract.Lookup(call.tool)
-		if !ok {
-			t.Fatalf("unknown tool %s", call.tool)
-		}
-		_, err = recorder.Begin(ctx, invocation.Start{
-			ProjectID: h.projectID, SessionID: run.SessionID, AssistantMessageID: out.MessageID,
-			ToolCallID: call.id, ToolName: call.tool, Contract: contract, Args: map[string]any{},
-		})
-		testutil.FailErr(t, "begin source invocation", err)
-	}
+	watch.BindSourceInvocations(t, h.db, h.projectID, h.ownerID, run)
 	testutil.FailErr(t, "delegate work", worker.NewSQLStore(h.db).InsertTask(ctx, api.WorkerTask{
 		ID: "source-job", ParentSessionID: run.SessionID, SourceToolCallID: "delegate", ProjectID: h.projectID,
-		AgentType: "implementer", Prompt: "Review", Brief: "Review",
+		ExecutionTarget: api.ExecutionTargetLocal, AgentType: "implementer", Prompt: "Review", Brief: "Review",
 	}))
-	testutil.FailErr(t, "settle source turn", st.Turns.SettleTurn(ctx, turn.Turn.ID, turn.Attempt.ID, sessionstore.TurnStatusComplete, out.ID, "{}", ""))
 	var bound string
 	testutil.FailErr(t, "read delegated run", h.db.QueryRowContext(ctx, `SELECT run_id FROM watch_run_workers WHERE job_id='source-job'`).Scan(&bound))
 	if bound != run.RunID {
