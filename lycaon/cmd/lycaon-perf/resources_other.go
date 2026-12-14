@@ -8,6 +8,6 @@ import (
 	"runtime"
 )
 
-func currentFDCount(context.Context, int) (int, error) {
-	return 0, fmt.Errorf("process descriptor measurement is unsupported on %s", runtime.GOOS)
+func readPlatformFDOutput(context.Context, int) (string, error) {
+	return "", fmt.Errorf("process descriptor measurement is unsupported on %s", runtime.GOOS)
 }
