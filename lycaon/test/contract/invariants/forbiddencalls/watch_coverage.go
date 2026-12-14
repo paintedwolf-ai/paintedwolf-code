@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
-	"path"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -18,12 +17,13 @@ var watchCoverage = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/repochange", "EpochCurrent")},
 	Exempt:  epochTrustExemptions,
 	Check: func(r *invariants.Run) {
+		repochangePkg := r.Go().Pkg("internal/repochange")
 		var funcs []*epochFunc
 		for _, f := range r.GoFiles(invariants.Production, "internal", "cmd", "pkg", "config") {
 			if isDoorTestSupport(f) {
 				continue
 			}
-			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f.Rel, fn)) })
+			f.Funcs(func(fn *ast.FuncDecl) { funcs = append(funcs, inspectEpochFunc(f, repochangePkg, fn)) })
 		}
 		consults := coverageConsultingFuncs(funcs)
 		for _, fn := range funcs {
@@ -34,18 +34,33 @@ var watchCoverage = []invariants.Invariant{{
 	},
 }}
 
+type epochCall struct {
+	name     string // called function or method name
+	pkgPath  string // resolved import path for package-qualified calls, "" otherwise
+	isMethod bool   // true for selector calls whose receiver is not an imported package
+}
+
 type epochFunc struct {
 	key            string // repo-relative file:FuncName
 	name           string // function name alone, for call resolution
 	pkg            string // repo-relative package directory
+	pkgPath        string // full import path of declaring package
+	file           *invariants.GoFile
+	isMethod       bool
 	comparesEpochs bool
 	consults       bool
-	calls          []string
+	calls          []epochCall
 }
 
-func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
-	info := &epochFunc{key: fmt.Sprintf("%s:%s", rel, fn.Name.Name), name: fn.Name.Name,
-		pkg: path.Dir(rel)}
+func inspectEpochFunc(f *invariants.GoFile, repochangePkg string, fn *ast.FuncDecl) *epochFunc {
+	info := &epochFunc{
+		key:      fmt.Sprintf("%s:%s", f.Rel, fn.Name.Name),
+		name:     fn.Name.Name,
+		pkg:      f.Dir,
+		pkgPath:  f.Pkg,
+		file:     f,
+		isMethod: fn.Recv != nil && len(fn.Recv.List) > 0,
+	}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.BinaryExpr:
@@ -55,6 +70,17 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 				info.comparesEpochs = true
 			}
 		case *ast.CallExpr:
+			if pkgPath, selName, ok := f.Qualified(node.Fun); ok {
+				switch {
+				case pkgPath == repochangePkg && selName == "EpochCurrent":
+					info.comparesEpochs = true
+				case pkgPath == repochangePkg && (selName == "Coverage" || selName == "DirWatched"):
+					info.consults = true
+				case selName != "":
+					info.calls = append(info.calls, epochCall{name: selName, pkgPath: pkgPath})
+				}
+				return true
+			}
 			name, pkg := epochCallName(node)
 			switch {
 			case pkg == "repochange" && name == "EpochCurrent":
@@ -62,7 +88,8 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 			case pkg == "repochange" && (name == "Coverage" || name == "DirWatched"):
 				info.consults = true
 			case name != "":
-				info.calls = append(info.calls, name)
+				_, isSel := node.Fun.(*ast.SelectorExpr)
+				info.calls = append(info.calls, epochCall{name: name, isMethod: isSel})
 			}
 		}
 		return true
@@ -70,20 +97,41 @@ func inspectEpochFunc(rel string, fn *ast.FuncDecl) *epochFunc {
 	return info
 }
 
-// coverageConsultingFuncs follows local calls and unambiguous cross-package names to Coverage.
+// coverageConsultingFuncs follows same-package calls, import-resolved package
+// calls, and unambiguous method calls into packages imported by the caller file.
 func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
-	byPkg := map[string]*epochFunc{}
-	byName := map[string][]*epochFunc{}
+	byPkgFunc := map[string][]*epochFunc{}
+	byPkgMethod := map[string][]*epochFunc{}
+	methodsByName := map[string][]*epochFunc{}
 	for _, fn := range funcs {
-		byPkg[fn.pkg+"."+fn.name] = fn
-		byName[fn.name] = append(byName[fn.name], fn)
-	}
-	resolve := func(from *epochFunc, callee string) *epochFunc {
-		if target, ok := byPkg[from.pkg+"."+callee]; ok {
-			return target
+		if fn.isMethod {
+			byPkgMethod[fn.pkgPath+"."+fn.name] = append(byPkgMethod[fn.pkgPath+"."+fn.name], fn)
+			methodsByName[fn.name] = append(methodsByName[fn.name], fn)
+		} else {
+			byPkgFunc[fn.pkgPath+"."+fn.name] = append(byPkgFunc[fn.pkgPath+"."+fn.name], fn)
 		}
-		if candidates := byName[callee]; len(candidates) == 1 {
-			return candidates[0]
+	}
+	resolve := func(from *epochFunc, call epochCall) []*epochFunc {
+		if call.pkgPath != "" {
+			return byPkgFunc[call.pkgPath+"."+call.name]
+		}
+		if !call.isMethod {
+			if targets := byPkgFunc[from.pkgPath+"."+call.name]; len(targets) > 0 {
+				return targets
+			}
+			return nil
+		}
+		if targets := byPkgMethod[from.pkgPath+"."+call.name]; len(targets) > 0 {
+			return targets
+		}
+		var imported []*epochFunc
+		for _, cand := range methodsByName[call.name] {
+			if from.file.Imports(cand.pkgPath) {
+				imported = append(imported, cand)
+			}
+		}
+		if len(imported) == 1 {
+			return imported
 		}
 		return nil
 	}
@@ -99,10 +147,15 @@ func coverageConsultingFuncs(funcs []*epochFunc) map[*epochFunc]bool {
 			if consults[fn] {
 				continue
 			}
-			for _, callee := range fn.calls {
-				if target := resolve(fn, callee); target != nil && consults[target] {
-					consults[fn] = true
-					changed = true
+			for _, call := range fn.calls {
+				for _, target := range resolve(fn, call) {
+					if consults[target] {
+						consults[fn] = true
+						changed = true
+						break
+					}
+				}
+				if consults[fn] {
 					break
 				}
 			}
@@ -171,6 +224,7 @@ var epochTrustExemptions = []invariants.Exemption{
 	{Key: "internal/editordoc/replica_commit.go:acceptReplica", Reason: "compares CRDT replica identity epoch, not filesystem watch state"},
 	{Key: "internal/editordoc/service.go:projectionVector", Reason: "compares retained CRDT replica identity to select a differential update; source freshness is established by the observed document open"},
 	{Key: "internal/editordoc/rewind_semantic.go:semanticRewindUndos", Reason: "compares retained CRDT identity epochs"},
+	{Key: "internal/sourceledger/comparison_authorship.go:attachComparisonAttribution", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
 	{Key: "internal/sourceledger/publication_authorship.go:recordPublicationAuthorship", Reason: "compares CRDT identity epochs on retained document versions, not filesystem observation freshness"},
 	{Key: "internal/sourceledger/recorded_text_authors.go:recordedTextAuthors", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},
 	{Key: "internal/sourceledger/recorded_text_edits.go:recordedTextEdits", Reason: "compares CRDT identity epochs on immutable retained versions, not filesystem observation freshness"},

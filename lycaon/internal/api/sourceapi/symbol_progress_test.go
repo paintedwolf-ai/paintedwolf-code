@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -222,5 +223,30 @@ func TestSymbolProgressInvalidatesMembership(t *testing.T) {
 	testutil.FailErr(t, "new generation search", err)
 	if len(next.Hits) != 2 || len(next.Issues) != 0 {
 		t.Fatalf("new generation hits=%d issues=%+v", len(next.Hits), next.Issues)
+	}
+}
+
+func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 2)
+	entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+	testutil.FailErr(t, "acquire progress", err)
+	// Simulate a resumed discovery slice detecting an earlier-page change under
+	// incomplete watch coverage without advancing the root epoch.
+	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+		return nil, projectsource.DeclarationCoverage{
+			Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}},
+		}, nil
+	}
+	release()
+
+	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "refreshing slice", err)
+	if len(first.Hits) != 0 || len(first.Issues) != 1 || first.Issues[0].Reason != search.IssueCatalogRefreshing {
+		t.Fatalf("expected catalog_refreshing without stale splice: %+v", first)
+	}
+	second, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
+	testutil.FailErr(t, "recovered slice", err)
+	if len(second.Hits) != 2 || len(second.Issues) != 0 {
+		t.Fatalf("expected clean recovery without endless refreshing: hits=%d issues=%+v", len(second.Hits), second.Issues)
 	}
 }

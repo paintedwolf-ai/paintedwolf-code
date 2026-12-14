@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -148,5 +149,192 @@ func TestDeclarationCandidatesCanceledRetryKeepsFrontier(t *testing.T) {
 	testutil.FailErr(t, "resume discovery", err)
 	if len(next.Hits) != 1 || next.Hits[0].Path != "002.go" || next.Limited {
 		t.Fatalf("resumed=%+v", next)
+	}
+}
+
+func TestDeclarationCandidatesDetectEarlierPageChangeUnderIncompleteCoverage(t *testing.T) {
+	t.Run("same-length content edit", func(t *testing.T) {
+		e, leg := candidateFixture(t, 4)
+		root := leg.PathRoots[0].Path
+		if repochange.Coverage(root).Complete {
+			t.Fatalf("expected incomplete watch coverage for unwatched temp root")
+		}
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		before := *leg.Progress
+		epochBefore := repochange.CurrentEpoch(root)
+		// Same byte length as the initial file, without advancing repochange epoch.
+		testutil.FailErr(t, "overwrite earlier page", os.WriteFile(filepath.Join(root, "000.go"), []byte("package p\nfunc Others() {}\n// Others Others\n"), 0600))
+		if repochange.CurrentEpoch(root) != epochBefore {
+			t.Fatalf("epoch moved unexpectedly under incomplete coverage")
+		}
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page after edit", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing without splice: next=%+v progress=%+v", next, leg.Progress)
+		}
+	})
+
+	t.Run("earlier non-matching file gains match", func(t *testing.T) {
+		root := t.TempDir()
+		testutil.FailErr(t, "write non-matching", os.WriteFile(filepath.Join(root, "000.go"), []byte("package p\nfunc Others() {}\n"), 0600))
+		for i := 1; i < 4; i++ {
+			testutil.FailErr(t, "write candidate", os.WriteFile(filepath.Join(root, fmt.Sprintf("%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
+		}
+		c := sourcecatalog.New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+		testutil.FailErr(t, "prepare candidates", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r", Path: root}))
+		e := NewCodeExecutor(decide.Reranker{})
+		e.catalog = c
+		leg := &CodePlanLeg{Query: TextExpr{Text: "Target", Phrase: true}, PathRoots: []CodeRoot{{ProjectID: "p", RootID: "r", Path: root}}, Lines: true, Candidates: true, Cap: 2, Progress: &CodeProgress{}, Wall: time.Minute}
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		before := *leg.Progress
+		testutil.FailErr(t, "add target to earlier file", os.WriteFile(filepath.Join(root, "000.go"), []byte("package p\nfunc Target() {}\n"), 0600))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing for earlier file gaining match: next=%+v", next)
+		}
+	})
+
+	t.Run("file added in earlier directory", func(t *testing.T) {
+		e, leg := candidateFixture(t, 4)
+		root := leg.PathRoots[0].Path
+		_, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		before := *leg.Progress
+		testutil.FailErr(t, "add file in earlier dir", os.WriteFile(filepath.Join(root, "000a.go"), []byte("package p\nfunc Target() {}\n"), 0600))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing for added file: next=%+v", next)
+		}
+	})
+
+	t.Run("file deleted on earlier page", func(t *testing.T) {
+		e, leg := candidateFixture(t, 4)
+		root := leg.PathRoots[0].Path
+		_, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page", err)
+		before := *leg.Progress
+		testutil.FailErr(t, "delete earlier file", os.Remove(filepath.Join(root, "000.go")))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing for deleted file: next=%+v", next)
+		}
+	})
+
+	t.Run("finished root changed under incomplete coverage", func(t *testing.T) {
+		root0 := t.TempDir()
+		root1 := t.TempDir()
+		testutil.FailErr(t, "write root0", os.WriteFile(filepath.Join(root0, "000.go"), []byte("package p\nfunc Target() {}\n"), 0600))
+		for i := range 3 {
+			testutil.FailErr(t, "write root1", os.WriteFile(filepath.Join(root1, fmt.Sprintf("%03d.go", i)), []byte("package p\nfunc Target() {}\n"), 0600))
+		}
+		c := sourcecatalog.New()
+		t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
+		testutil.FailErr(t, "index root0", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r0", Path: root0}))
+		testutil.FailErr(t, "index root1", catalogtest.AwaitIndex(t.Context(), c, "p", sourcecatalog.Root{ID: "r1", Path: root1}))
+		e := NewCodeExecutor(decide.Reranker{})
+		e.catalog = c
+		leg := &CodePlanLeg{
+			Query: TextExpr{Text: "Target", Phrase: true},
+			PathRoots: []CodeRoot{
+				{ProjectID: "p", RootID: "r0", Path: root0},
+				{ProjectID: "p", RootID: "r1", Path: root1},
+			},
+			Lines: true, Candidates: true, Cap: 2, Progress: &CodeProgress{}, Wall: time.Minute,
+		}
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first slice across roots", err)
+		if len(first.Hits) != 2 || !first.Limited || leg.Progress.Root != 1 {
+			t.Fatalf("first=%+v progress=%+v", first, leg.Progress)
+		}
+		before := *leg.Progress
+		testutil.FailErr(t, "edit finished root0", os.WriteFile(filepath.Join(root0, "000.go"), []byte("package p\nfunc Others() {}\n"), 0600))
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second slice after finished root edit", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing for edited finished root: next=%+v progress=%+v", next, leg.Progress)
+		}
+	})
+}
+
+func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		watch bool
+	}{
+		{name: "complete watch coverage", watch: true},
+		{name: "incomplete watch coverage", watch: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, leg := candidateFixture(t, 5)
+			root := leg.PathRoots[0].Path
+			if tc.watch {
+				repochangetest.Watch(t, root)
+			}
+			seen := map[string]bool{}
+			for attempt, want := range []int{2, 2, 1} {
+				report, err := e.Run(t.Context(), PlanLeg{Code: leg})
+				testutil.FailErr(t, "advance discovery", err)
+				if len(report.Hits) != want || report.Limited != (attempt < 2) || len(report.Issues) != 0 {
+					t.Fatalf("attempt %d report=%+v", attempt, report)
+				}
+				for _, hit := range report.Hits {
+					if seen[hit.Path] {
+						t.Fatalf("revisited %s", hit.Path)
+					}
+					seen[hit.Path] = true
+				}
+			}
+			if leg.Progress.Root != 1 || len(seen) != 5 {
+				t.Fatalf("frontier=%+v seen=%v", leg.Progress, seen)
+			}
+		})
+	}
+
+	t.Run("watch coverage lost mid-scan", func(t *testing.T) {
+		e, leg := candidateFixture(t, 4)
+		root := leg.PathRoots[0].Path
+		repochangetest.Watch(t, root)
+		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "first page under complete watch", err)
+		if len(first.Hits) != 2 || !first.Limited {
+			t.Fatalf("first=%+v", first)
+		}
+		before := *leg.Progress
+		repochange.CloseRoot(root)
+		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
+		testutil.FailErr(t, "second page after watch close", err)
+		if len(next.Hits) != 0 || len(next.Issues) != 1 || next.Issues[0].Reason != IssueCatalogRefreshing || *leg.Progress != before {
+			t.Fatalf("expected refreshing when watch coverage drops mid-scan: next=%+v progress=%+v", next, leg.Progress)
+		}
+	})
+}
+
+func TestDeclarationCandidatesIncompleteCoverageBudgetOverflowReportsPartial(t *testing.T) {
+	prev := candidateRevalidateByteLimit
+	candidateRevalidateByteLimit = 10
+	t.Cleanup(func() { candidateRevalidateByteLimit = prev })
+
+	e, leg := candidateFixture(t, 4)
+	first, err := e.Run(t.Context(), PlanLeg{Code: leg})
+	testutil.FailErr(t, "first page", err)
+	if len(first.Hits) != 2 || !first.Limited {
+		t.Fatalf("first=%+v", first)
+	}
+	second, err := e.Run(t.Context(), PlanLeg{Code: leg})
+	testutil.FailErr(t, "second page under budget overflow", err)
+	if len(second.Hits) != 2 || len(second.Issues) != 1 || second.Issues[0].Reason != IssueSymbolBudget {
+		t.Fatalf("expected truthful partial progress without endless refreshing: second=%+v", second)
 	}
 }

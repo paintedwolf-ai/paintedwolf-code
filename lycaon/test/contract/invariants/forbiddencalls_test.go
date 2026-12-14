@@ -151,6 +151,70 @@ func TestEpochComparisonDistinguishesPresenceFromFreshness(t *testing.T) {
 	}
 }
 
+// An unrelated receiver method in an unimported package must never satisfy
+// watch-coverage consultation for a time.Time comparison, regardless of how
+// many unrelated packages declare that method name. Genuine same-package and
+// imported cross-package coverage delegation still pass.
+func TestEpochCoverageCallResolutionIgnoresUnimportedMethods(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Bare(invariantstest.Rule(t, forbiddencalls.Family, "epoch-fast-paths-consult-watch-coverage"))
+	base := map[string]string{
+		"lycaon/internal/repochange/notify.go": "package repochange\n\nfunc EpochCurrent(root string, epoch any) bool { return false }\nfunc Coverage(root string) bool { return false }\n",
+		"lycaon/internal/hooks/hooks.go": "package hooks\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"type Service struct{}\n\nfunc (*Service) After() { _ = repochange.Coverage(\"\") }\n",
+		"lycaon/internal/guard/guard.go": "package guard\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+			"func Check(root string) bool { return repochange.Coverage(root) }\n\n" +
+			"type Checker struct{}\n\nfunc (*Checker) Verify(root string) bool { return repochange.Coverage(root) }\n",
+	}
+	timeProbe := map[string]string{
+		"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"time\"\n\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+			"func stale(root string, epoch any, deadline, now time.Time) bool {\n\tif deadline.After(now) {\n\t\treturn repochange.EpochCurrent(root, epoch)\n\t}\n\treturn false\n}\n",
+	}
+	for name, tc := range map[string]struct {
+		extra map[string]string
+		want  invariantstest.Outcome
+	}{
+		"time.After with single unrelated After": {
+			extra: timeProbe,
+			want:  invariantstest.Violates,
+		},
+		"time.After with two unrelated Afters": {
+			extra: invariantstest.With(timeProbe, map[string]string{
+				"lycaon/internal/listener/listener.go": "package listener\n\ntype Listener struct{}\n\nfunc (*Listener) After() {}\n",
+			}),
+			want: invariantstest.Violates,
+		},
+		"same-package helper delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport \"github.com/lycaon/lycaon/internal/repochange\"\n\n" +
+					"func covered(root string) bool { return repochange.Coverage(root) }\n\n" +
+					"func fresh(root string, epoch any) bool { return covered(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"imported package function delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(root string, epoch any) bool { return guard.Check(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+		"imported package method delegation": {
+			extra: map[string]string{
+				"lycaon/internal/probe/probe.go": "package probe\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/guard\"\n\t\"github.com/lycaon/lycaon/internal/repochange\"\n)\n\n" +
+					"func fresh(g *guard.Checker, root string, epoch any) bool { return g.Verify(root) && repochange.EpochCurrent(root, epoch) }\n",
+			},
+			want: invariantstest.Passes,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			files := invariantstest.With(base, tc.extra)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, 1)
+		})
+	}
+}
+
 // pongoStub stands in for the template module: the render methods of
 // *Template are what the ceiling rule derives and watches.
 var pongoStub = map[string]string{

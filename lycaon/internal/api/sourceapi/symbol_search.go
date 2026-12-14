@@ -199,7 +199,7 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		})
 		result.Incomplete = true
 	}
-	if !symbolEpochsCurrent(entry.stamp) {
+	if !symbolEpochsCurrent(entry.stamp) || hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
 		entry.reset("", nil)
 		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationCatalogRefreshing}}}}
 	}
@@ -241,6 +241,15 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 		}, len(out.hits)))
 	}
 	return out
+}
+
+func hasDeclarationGap(gaps []projectsource.DeclarationGap, reason projectsource.DeclarationGapReason) bool {
+	for _, gap := range gaps {
+		if gap.Reason == reason {
+			return true
+		}
+	}
+	return false
 }
 
 // symbolProjects groups the leg's roots by project, keeping first appearance
