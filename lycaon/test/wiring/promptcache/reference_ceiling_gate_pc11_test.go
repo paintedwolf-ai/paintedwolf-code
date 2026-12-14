@@ -2963,8 +2963,12 @@ func (t pc11HistTurn) fitDriverTokens() int {
 
 // pc11VisibleTurns projects canonical transcript turns through the in-memory
 // foreground held-fit cutoff (request_fit.go:245 applyFitCut), always retaining
-// compaction summaries and protected user-intent rows.
-func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart int) (vis []pc11HistTurn, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra int) {
+// compaction summaries and protected user-intent rows. When hasCompactionView
+// is true, retained non-summary turns before wsStart come from view.Messages
+// (projection.go:152-164) and contribute unprojected driverTokens() to
+// turn_request.go:184's TranscriptEstimate, while turns at/after wsStart come
+// from canonical tail and contribute publisher-projected fitDriverTokens().
+func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart int, hasCompactionView bool) (vis []pc11HistTurn, visFitDriver, visTranscriptEst, visCap, visMin, visProviderCap, visRows, visOAIToolExtra int) {
 	if heldFitStart < 0 {
 		heldFitStart = 0
 	}
@@ -2978,6 +2982,11 @@ func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart int) (vis []pc11His
 		}
 		vis = append(vis, t)
 		visFitDriver += t.fitDriverTokens()
+		if hasCompactionView && i < wsStart && !t.isSummary {
+			visTranscriptEst += t.driverTokens()
+		} else {
+			visTranscriptEst += t.fitDriverTokens()
+		}
 		visCap += t.capTokens
 		visMin += t.minTokens
 		if t.providerUsageCap > 0 {
@@ -2988,7 +2997,7 @@ func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart int) (vis []pc11His
 		visRows += t.rows
 		visOAIToolExtra += t.oaiToolExtra
 	}
-	return vis, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra
+	return vis, visFitDriver, visTranscriptEst, visCap, visMin, visProviderCap, visRows, visOAIToolExtra
 }
 
 func pc11AdvanceHeldFitStart(canonical []pc11HistTurn, heldFitStart, droppedCount int) int {
@@ -3810,19 +3819,24 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		calibratedActive := step > 1 && !(workload == "restart_mid_session" && step == 151)
-		// Background compaction is scheduled asynchronously by Fit during call step-1
-		// (projection.go:225-238) on durable canonical history (curHistDriver, curRows)
-		// and its CompactionView becomes visible on call step. By contrast, hard row
-		// tail bounds (loadBoundedCanonicalPromptHistory, projection.go:186-215) check
-		// curRows+stepRows+workflowBoundaryChromeRows immediately on call step.
-		workingTokens := curHistDriver
-		workingRows := curRows
-		coveredThroughOrd := nextOrd - 1
+		// Host per-call chronology (verified against projection.go + compaction.go +
+		// stream.go:424): after call step-1 finishes, OBSERVE_TOKENS(step-1) records
+		// (prevReportedPrompt, prevTranscriptEst), tool execution persists call step-1's
+		// rows (stepNewBinding, stepRows), and Schedule -> BG_PAGE evaluates durable
+		// SQLite history (workingTokens = curHistDriver + stepNewBinding,
+		// workingRows = curRows + stepRows) using call step-1's calibration, publishing
+		// any new CompactionView before FIT_REQ(step).
+		workingTokens := curHistDriver + stepNewBinding
+		workingRows := curRows + stepRows
+		coveredThroughOrd := nextOrd + stepRows - 1
 		budgetEst := pc11BackgroundBudgetTokens(calibratedActive, workingTokens, prevReportedPrompt, prevTranscriptEst, manifest.Window.EffectiveLiveBudgetTokens)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
-			curRows+workflowBoundaryChromeRows, curRows+stepRows+workflowBoundaryChromeRows, maxLiveRows, compPolicy,
+			workingRows+workflowBoundaryChromeRows, workingRows+workflowBoundaryChromeRows, maxLiveRows, compPolicy,
 		)
+		if step == 1 {
+			backgroundEligible = false
+		}
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
@@ -3948,7 +3962,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// Foreground request fit operates on the visible held-fit slice of canonical
 		// history plus any active disjoint omission notices (request_fit.go:153-162,
 		// 245,338-341,457-514), advancing heldFitStart without mutating durable histTurns.
-		visTurns, visFitDriver, visCap, visMin, visProviderCap, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart)
+		visTurns, visFitDriver, visTranscriptEst, visCap, visMin, visProviderCap, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart, wsStart, priorContinuation != nil)
 		omissionIntervals := pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
 		omissionBindTok, omissionWireTok, omErr := pc11MeasureOmissionNotices(omissionIntervals, counter)
 		if omErr != nil {
@@ -3999,6 +4013,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					}
 					visOAIToolExtra += vt.oaiToolExtra
 				}
+				// Recompute visTranscriptEst against updated heldFitStart/wsStart.
+				_, _, visTranscriptEst, _, _, _, _, _ = pc11VisibleTurns(histTurns, heldFitStart, wsStart, priorContinuation != nil)
 				if !authorizedCut {
 					authorizedCut = true
 					cutCount++
@@ -4094,7 +4110,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				return pc11ScriptedWorkloadPlan{}, omErr
 			}
 		}
-		prevTranscriptEst = src.fitStandingPromptOnly + src.fitPreHistoryAgentsMD + fitStepVolatile + visFitDriver + omissionBindTok + stepNewFitBinding
+		prevTranscriptEst = src.fitStandingPromptOnly + src.fitPreHistoryAgentsMD + fitStepVolatile + visTranscriptEst + omissionBindTok + stepNewFitBinding
 		prevReportedPrompt = providerStandingDriver + providerStepVolatile + visProviderCap + providerOmissionWireTok + stepNewProviderCap + oaiToolExtra
 
 		stepNewCapBilled := stepNewCap
@@ -5441,14 +5457,19 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						man32k.Window.PhysicalWindowTokens, man32k.Window.ExpectedHeadroom, man32k.Window.ExpectedOutputReserve,
 						prevRep, prevTrans, src32k.coordFitToolsOnly,
 					)
-					budgetEst := pc11BackgroundBudgetTokens(calActive, accHist, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
+					workingTok := accHist + stepBind
+					workingRowCnt := accRows + stepRows
+					budgetEst := pc11BackgroundBudgetTokens(calActive, workingTok, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
-						accRows+2, accRows+stepRows+2, plan.inputs.MaxLiveHistoryRows, compPolicy,
+						workingRowCnt+2, workingRowCnt+2, plan.inputs.MaxLiveHistoryRows, compPolicy,
 					)
+					if ps.occurrenceIndex == 1 {
+						bgElig = false
+					}
 					adoptBg := false
 					if !fgFit && bgElig {
-						_, adoptBg, _, _ = pc11EvaluateBackgroundCompactionAttempt(accHist, accRows, targetTokens, rowTrig, simTurns, wsStart, compPolicy)
+						_, adoptBg, _, _ = pc11EvaluateBackgroundCompactionAttempt(workingTok, workingRowCnt, targetTokens, rowTrig, simTurns, wsStart, compPolicy)
 					}
 					if fgFit || adoptBg {
 						expectedFirstCut = ps.occurrenceIndex
@@ -6110,7 +6131,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		{capTokens: 30, oaiToolExtra: 0, rows: 1}, // Boot 1 checkpoint assistant (no tool calls)
 		{capTokens: 25, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
 	}
-	if _, _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2); extra != 0 {
+	if _, _, _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2, 0, false); extra != 0 {
 		t.Fatalf("pc11VisibleTurns after dropping tool turn and keeping checkpoint+Boot2 = %d, want 0", extra)
 	}
 	//    (h) Absolute ordinal-grid anchor vs relative position rounding
@@ -6896,5 +6917,24 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	// Verify billing counter actually changed wire billing caps (not a no-op).
 	if planStd.steps[2].newHistoryCapTokens == planAlt.steps[2].newHistoryCapTokens {
 		t.Fatalf("expected alt billing counter to change wire newHistoryCapTokens, got identical %d", planStd.steps[2].newHistoryCapTokens)
+	}
+
+	// 4. Post-compaction spliced view.Messages TranscriptEstimate control
+	//    (projection.go:152-164, turn_request.go:184): turns before wsStart
+	//    contribute unprojected bindingTokens (411) when a CompactionView is
+	//    active, while turns at/after wsStart contribute fitBindingTokens (356).
+	splicedTurns := []pc11HistTurn{
+		{capTokens: 765, bindingTokens: 765, fitBindingTokens: 1200, rows: 2, isSummary: true},
+		{capTokens: 379, bindingTokens: 411, fitBindingTokens: 356, rows: 2},
+		{capTokens: 379, bindingTokens: 411, fitBindingTokens: 356, rows: 2},
+		{capTokens: 379, bindingTokens: 411, fitBindingTokens: 356, rows: 2},
+	}
+	_, fitNoView, estNoView, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 3, false)
+	_, fitWithView, estWithView, _, _, _, _, _ := pc11VisibleTurns(splicedTurns, 0, 3, true)
+	if fitNoView != fitWithView {
+		t.Fatalf("expected fitDriverTokens unchanged across view splice: %d vs %d", fitNoView, fitWithView)
+	}
+	if estWithView-estNoView != 2*(411-356) {
+		t.Fatalf("expected +2*(411-356)=+110 TranscriptEstimate delta for 2 turns before wsStart, got +%d", estWithView-estNoView)
 	}
 }
