@@ -2592,13 +2592,7 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 	}
 	var reader prompts.Reader
 	if isWorker {
-		reader, err = prompts.NewReader(prompts.HostFacts{
-			Profiles:  toolProfiles,
-			RootCount: 1,
-		}, prompts.TurnProjection{
-			ProfileID: orchestration.ProfileRepoResearcher,
-			Offered:   offered,
-		})
+		reader, err = prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
 	} else {
 		plan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
 		if pErr != nil {
@@ -2634,25 +2628,26 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 		repo = api.RepoBrief{
 			Languages:   []string{"Go"},
 			FileCount:   40,
-			Layout:      api.RepoLayout{TopLevel: []string{"AGENTS.md", "docs/", "pkg/"}},
+			Layout:      api.RepoLayout{TopLevel: []string{"docs/", "pkg/"}},
 			GeneratedAt: fixedNow,
 		}
 	default:
 		repo = api.RepoBrief{
 			Languages:   []string{"Go"},
 			FileCount:   299,
-			Layout:      api.RepoLayout{TopLevel: []string{"AGENTS.md", "docs/", "pkg/"}},
+			Layout:      api.RepoLayout{TopLevel: []string{"docs/", "pkg/"}},
 			GeneratedAt: fixedNow,
 		}
 	}
-	// Pin host facts deterministically to the scripted capture environment rather
-	// than probing runtime.GOOS/GOARCH or PATH on the replay host (20261214T185008Z).
+	// Pin host facts deterministically to the Linux capture provenance
+	// (linux/amd64, go 1.27.5) rather than probing runtime.GOOS/GOARCH or PATH
+	// on the replay host (20261214T185008Z, 20261214T185609Z).
 	hostSlice := &api.BoardHostSlice{
-		OS:              "darwin",
-		Arch:            "arm64",
+		OS:              "linux",
+		Arch:            "amd64",
 		ExecutionTarget: api.ExecutionTargetLocal,
 		Shell:           true,
-		Toolchains:      []string{"go 1.27"},
+		Toolchains:      []string{"go 1.27.5"},
 	}
 	snap := api.BoardSnapshot{
 		Repo:        repo,
@@ -2906,13 +2901,16 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	renderedWorkerBoard, err := pc11RenderBoardOrientationInject(workload, "", true, workerTools)
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
-	}
-	workerBoardTok, err := counter.Count(renderedWorkerBoard)
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
+	workerBoardTok := 0
+	if workload == "worker_fanout" {
+		renderedWorkerBoard, wErr := pc11RenderBoardOrientationInject(workload, "", true, workerTools)
+		if wErr != nil {
+			return pc11ExecutableSourceCounts{}, wErr
+		}
+		workerBoardTok, err = counter.Count(renderedWorkerBoard)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
 	}
 	var renderedActiveWorkflow string
 	if isBuild {
@@ -3665,6 +3663,27 @@ func pc11EvaluateBackgroundCompactionAttempt(
 	return 0, false, false, "insufficient_savings"
 }
 
+// pc11SettleBackgroundAttempt mirrors attempt_control.go:129-161 (settlePage +
+// settleSynthesis):
+//   - successful adoption (deterministic or synthesisPublished==true) clears
+//     suppression (0);
+//   - settlePage no-reduction outcomes (under_target, protected_history,
+//     insufficient_reclaimable_space) settle attemptNoReduction immediately;
+//   - insufficient_savings hands off to synthesis fallback; if synthesis
+//     publishes (synthesisPublished==true) no suppression is recorded, whereas
+//     if synthesis also publishes nothing (e.g. host_48cell_matrix_test.go:1018,1352
+//     sets UtilityCallsDisabled) settleSynthesis settles attemptNoReduction and
+//     suppresses repeat attempts for attemptResumeRows (32) appended rows.
+func pc11SettleBackgroundAttempt(coveredThroughOrd int, adopt, suppress bool, attemptReason string, synthesisPublished bool) int {
+	if adopt || synthesisPublished {
+		return 0
+	}
+	if suppress || attemptReason == "insufficient_savings" {
+		return coveredThroughOrd
+	}
+	return 0
+}
+
 func pc11EvaluateBackgroundAdoptionBounded(
 	histTurns []pc11HistTurn,
 	eligibleCount, curHistDriver, curRows, targetRoom int,
@@ -4389,7 +4408,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				workingTokens, workingRows, targetTokens, rowTriggered, histTurns, wsStart, evalPolicy,
 			)
 			if adopt {
-				attemptSuppressedOrd = 0
+				attemptSuppressedOrd = pc11SettleBackgroundAttempt(coveredThroughOrd, true, suppress, attemptReason, false)
 				droppedTurns := make([]pc11HistTurn, 0, dropCount)
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
 				droppedSoFar := 0
@@ -4466,16 +4485,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					ReplacementRows: pc11CompactionReplacementRows,
 					RetainedRows:    curRows,
 				})
-			} else if suppress || attemptReason == "insufficient_savings" {
-				// attempt_control.go:136-145: settlePage settles under_target,
-				// protected_history, and insufficient_reclaimable_space as
-				// attemptNoReduction (suppressing retries for attemptResumeRows=32
-				// rows). When settlePage skips insufficient_savings, the runner
-				// invokes synthesis fallback, and attempt_control.go:149-161
-				// (settleSynthesis) settles attemptNoReduction with
-				// reason="insufficient_savings" when synthesis also publishes
-				// nothing (suppressing retries for 32 appended rows).
-				attemptSuppressedOrd = coveredThroughOrd
+			} else if nextSup := pc11SettleBackgroundAttempt(coveredThroughOrd, false, suppress, attemptReason, false); nextSup > 0 {
+				// host_48cell_matrix_test.go:1018,1352 wires UtilityCallsDisabled,
+				// so synthesis fallback publishes nothing (synthesisPublished=false)
+				// and settleSynthesis records attemptNoReduction.
+				attemptSuppressedOrd = nextSup
 			}
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
@@ -7587,6 +7601,28 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	}
 	if splicedTurns[1].fitBindingTokens != 356 {
 		t.Fatalf("canonical splicedTurns[1].fitBindingTokens mutated to %d, want 356", splicedTurns[1].fitBindingTokens)
+	}
+
+	// 7. Synthesis settlement vs post-synthesis no-reduction (20261214T185408Z,
+	//    20261214T185609Z, attempt_control.go:149-161):
+	//    - successful synthesis (insufficient_savings handed off to synthesis
+	//      which publishes -> synthesisPublished=true) clears suppression
+	//      immediately (no 32-row suppression),
+	//    - post-synthesis no-reduction (synthesisPublished=false, e.g.
+	//      UtilityCallsDisabled) settles attemptNoReduction and suppresses
+	//      until >= 32 appended rows.
+	if sup := pc11SettleBackgroundAttempt(129, false, false, "insufficient_savings", true); sup != 0 || !pc11AttemptAdmitted(sup, 131) {
+		t.Fatalf("successful synthesis must not suppress retries: sup=%d admitted=%t", sup, pc11AttemptAdmitted(sup, 131))
+	}
+	postSynthSup := pc11SettleBackgroundAttempt(129, false, false, "insufficient_savings", false)
+	if postSynthSup != 129 {
+		t.Fatalf("post-synthesis insufficient_savings should record passOrd=129, got %d", postSynthSup)
+	}
+	if pc11AttemptAdmitted(postSynthSup, 129+31) {
+		t.Fatalf("post-synthesis suppression must block at +31 rows (< 32)")
+	}
+	if !pc11AttemptAdmitted(postSynthSup, 129+32) {
+		t.Fatalf("post-synthesis suppression must resume at +32 rows (>= 32)")
 	}
 }
 
