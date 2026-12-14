@@ -117,6 +117,19 @@
   ],
   "capabilities": [
     {
+      "id": "command-search",
+      "outcome": "Diagnostic-only installed indexed command search, native fzf filter/refusal, and pipeline composition",
+      "tier": "installed-functional",
+      "issues": [
+        3668
+      ],
+      "cases": [
+        "a10-linked-checkout-search",
+        "a13-native-fzf-filter-and-refusal",
+        "a14-composition-pipelines"
+      ]
+    },
+    {
       "id": "conversation",
       "outcome": "Chats, workflows, approvals, provider onboarding and MCP",
       "tier": "installed-functional",

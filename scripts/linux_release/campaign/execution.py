@@ -65,6 +65,7 @@ def within_budget(budget: int, call):
 SECURITY = {"session", "vault", "confinement", "processes", "browser"}
 NIX = {"updates", "development", "distribution"}
 FAMILIES = {"documents": "products", "installation": "packages", "conversation": "conversation",
+            "command-search": "command_search",
             "git": "desktop", "files": "workspace", "external-files": "desktop", "clipboard": "desktop",
             "input": "desktop", "windowing": "desktop", "accessibility": "desktop",
             "notifications": "desktop", "networking": "desktop", "recovery": "desktop", "performance": "performance",
