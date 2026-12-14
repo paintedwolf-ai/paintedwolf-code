@@ -99,9 +99,9 @@ func oarContentAuthority(authority api.ContentAuthority) string {
 		return "user"
 	case api.ContentAuthorityUnknown, "":
 		return "unknown"
-	default:
-		return "none"
+	case api.ContentAuthorityNone:
 	}
+	return "none"
 }
 
 // oarContentTrustTier maps a declared tier to its OAR value. A tier outside the
