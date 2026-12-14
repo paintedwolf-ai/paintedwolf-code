@@ -16,6 +16,11 @@ var Family = invariants.Family{
 	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
+			Name:"policy-dependencies-follow-compiled-reads",
+			Anchors:[]invariants.Anchor{invariants.Dir("lycaon/config/packs/painted-wolf")},
+			Check:policyDependenciesFollowReads,
+		},
+		{
 			Name: "literal-sets-do-not-copy-declared-vocabularies",
 			Anchors: []invariants.Anchor{
 				invariants.Dir("docs/openapi/vocab"),

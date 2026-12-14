@@ -13,6 +13,7 @@ import (
 func extractYAMLSets(r *invariants.Run) []LiteralSet {
 	files := r.Tree("lycaon/config", ".yaml", ".yml")
 	r.Expect(len(files), "YAML files under lycaon/config")
+	dependencies:=dependencyReads(r)
 	var out []LiteralSet
 	for _, f := range files {
 		rel := "lycaon/config/" + f.Rel
@@ -21,6 +22,11 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
 		walkYAMLNode(&doc, rel, "", "", &out)
+	}
+	for i, set := range out {
+		if set.Location=="/requires_facts" && dependencies.proved[set.File] {
+			out[i].NonSet="compiler-checked policy reads"
+		}
 	}
 	return out
 }
