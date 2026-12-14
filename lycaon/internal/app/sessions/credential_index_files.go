@@ -74,14 +74,18 @@ func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, pat
 	batch := &credentialBatch{files: i.files, projectID: root.projectID, stats: stats, now: i.now}
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	for _, path := range paths {
-		if err := i.scan(ctx, root, path, batch, stats); err != nil {
+		if err := i.scan(ctx, root, path, batch); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, stats *credentialStepStats) error {
+func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
 	path = filepath.ToSlash(filepath.Clean(path))
 	if filepath.IsAbs(path) || path == ".." || strings.HasPrefix(path, "../") {
 		return errors.New("credential index path leaves root")
@@ -137,7 +141,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 		if !entry.Type().IsRegular() || entry.Type()&os.ModeSymlink != 0 || !protectedpath.IsCredentialFile(rel) || repochange.IsPrivatePath(abs) {
 			return nil
 		}
-		if err := i.read(ctx, root, rel, batch, stats); err != nil {
+		if err := i.read(ctx, root, rel, batch); err != nil {
 			return err
 		}
 		root.credentialFiles.Add(1)
@@ -162,7 +166,11 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 	return nil
 }
 
-func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch, stats *credentialStepStats) error {
+func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, path string, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
 	readStarted := i.now()
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root.path, Rel: path})
 	if errors.Is(err, fs.ErrNotExist) {
@@ -200,10 +208,14 @@ func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, path s
 		stats.readNS.Add(elapsed)
 		stats.harvestNS.Add(elapsed)
 	}
-	return i.observe(ctx, root, path, raw, batch, stats)
+	return i.observe(ctx, root, path, raw, batch)
 }
 
-func (i *credentialIndex) observe(ctx context.Context, root *credentialRoot, path string, raw []byte, batch *credentialBatch, stats *credentialStepStats) error {
+func (i *credentialIndex) observe(ctx context.Context, root *credentialRoot, path string, raw []byte, batch *credentialBatch) error {
+	var stats *credentialStepStats
+	if batch != nil {
+		stats = batch.stats
+	}
 	authoredStarted := i.now()
 	held := i.files.managedFingerprints(root.projectID)
 	authored, err := i.files.queries.ListCredentialAuthoredValues(ctx, db.ListCredentialAuthoredValuesParams{ProjectID: root.projectID, RootID: root.id, Path: path})
