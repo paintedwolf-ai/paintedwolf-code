@@ -671,7 +671,7 @@ func pc11RenderScriptedCompactionReplacement(
 	prior *messageview.Continuation,
 	dropped []pc11HistTurn,
 	counter promptcachesim.UnitCounter,
-) (next *messageview.Continuation, bindingTok, wireTok int, err error) {
+) (next *messageview.Continuation, bindingTok, fitBindingTok, wireTok int, err error) {
 	const checkpointBridge = "Prior conversation compacted. Continuation context follows."
 	record := &messageview.Continuation{
 		Format: messageview.ContinuationFormat,
@@ -744,12 +744,12 @@ func pc11RenderScriptedCompactionReplacement(
 	// schemas in ctx to render the recovery hints and recall(...) addresses.
 	recallReach, err := pc11RecallToolReach()
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
 	renderCtx := toolreach.WithRequest(context.Background(), recallReach)
 	rendered, err := compaction.RenderContinuation(renderCtx, record, true, 0)
 	if err != nil {
-		return nil, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
 	}
 	// Unprojected canonical binding estimate (compaction.go:76).
 	bindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
@@ -804,18 +804,23 @@ func pc11RenderScriptedCompactionReplacement(
 	}
 	if ckptCount != 1 || contCount != 1 || ckptIdx < 0 || contIdx <= ckptIdx ||
 		strings.TrimSpace(projCkpt) == "" || strings.TrimSpace(projCont) == "" {
-		return nil, 0, 0, fmt.Errorf("transcript.ProjectFor continuation replacement invalid (ckptCount=%d idx=%d len=%d, contCount=%d idx=%d len=%d)",
+		return nil, 0, 0, 0, fmt.Errorf("transcript.ProjectFor continuation replacement invalid (ckptCount=%d idx=%d len=%d, contCount=%d idx=%d len=%d)",
 			ckptCount, ckptIdx, len(projCkpt), contCount, contIdx, len(projCont))
 	}
+	// Keep all three measurement domains strictly separate:
+	//   - bindingTok: unprojected canonical EstimateDefault (compaction.go:76)
+	//   - fitBindingTok: publisher-projected EstimateDefault (compaction/tokens.go:132, request_fit.go:103)
+	//   - wireTok: simulator billing counter.Count (never feeds fit boundaries)
+	fitBindingTok = tokenest.EstimateDefault(projCkpt) + tokenest.EstimateDefault(projCont)
 	wCkpt, err := counter.Count(projCkpt)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
 	wCont, err := counter.Count(projCont)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, 0, err
 	}
-	return record, bindingTok, wCkpt + wCont, nil
+	return record, bindingTok, fitBindingTok, wCkpt + wCont, nil
 }
 
 // pc11DisjointOmissionIntervals computes the disjoint omitted canonical ordinal
@@ -3612,7 +3617,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					estSlice = append(estSlice, histTurns[i])
 				}
 			}
-			_, repBindTok, _, repErr := pc11RenderScriptedCompactionReplacement(
+			_, repBindTok, _, _, repErr := pc11RenderScriptedCompactionReplacement(
 				manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, estSlice, counter,
 			)
 			if repErr != nil {
@@ -3645,8 +3650,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					updated = append(updated, turn)
 				}
 				var nextCont *messageview.Continuation
-				var repWireTok int
-				nextCont, repBindTok, repWireTok, repErr = pc11RenderScriptedCompactionReplacement(
+				var repFitBindTok, repWireTok int
+				nextCont, repBindTok, repFitBindTok, repWireTok, repErr = pc11RenderScriptedCompactionReplacement(
 					manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, droppedTurns, counter,
 				)
 				if repErr != nil {
@@ -3659,12 +3664,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					firstCutStep = step
 				}
 				// Place the 2-row compaction replacement ahead of page.retained
-				// (session_reduction.go:22-23,63).
+				// (session_reduction.go:22-23,63). Keep canonical binding,
+				// publisher-projected fit binding, and simulator wire tokens distinct.
 				summaryTurn := pc11HistTurn{
 					capTokens:        repWireTok,
 					minTokens:        0,
 					bindingTokens:    repBindTok,
-					fitBindingTokens: repWireTok,
+					fitBindingTokens: repFitBindTok,
 					rows:             pc11CompactionReplacementRows,
 					isSummary:        true,
 				}
@@ -3717,10 +3723,17 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			beforeRows := visRows
 			var droppedCount, nextHeld int
 			var fitErr error
+			// DeterministicFitWithReserve (deterministic_fit.go:35-38) runs after
+			// the current step's incoming exchange (stepRows) is already appended
+			// to projection.history, so those stepRows occupy part of the
+			// keepRecentMessages (16) recent-tail floor. Because visTurns here is
+			// pre-append, reserve keepRecentMessages - stepRows prior body rows so
+			// total retained body rows (prior + stepRows) equals keepRecentMessages.
+			preAppendMinTailRows := max(0, compPolicy.keepRecentMessages-stepRows)
 			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount, nextHeld, omissionBindTok, omissionWireTok, fitErr = pc11ForegroundFitWithOmissionRefit(
 				histTurns, heldFitStart, workflowBoundaryChromeRows,
 				visTurns, visFitDriver, visCap, visMin, visRows,
-				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, omissionWireTok, targetRows, max(0, compPolicy.keepRecentMessages-stepRows),
+				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, omissionWireTok, targetRows, preAppendMinTailRows,
 				counter,
 			)
 			if fitErr != nil {
@@ -5897,7 +5910,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		{capTokens: 380, bindingTokens: 356, startOrd: 4, readIdx: 1, rows: 2},
 		{capTokens: 380, bindingTokens: 356, startOrd: 6, readIdx: 2, rows: 2},
 	}
-	cont1, smallBind, smallWire, contErr := pc11RenderScriptedCompactionReplacement(24576, nil, page1Turns, contCounter)
+	cont1, smallBind, _, smallWire, contErr := pc11RenderScriptedCompactionReplacement(24576, nil, page1Turns, contCounter)
 	testutil.FailErr(t, "render page 1 continuation", contErr)
 	if cont1.ThroughOrd != 7 || cont1.RemovedRows != 4 || cont1.Reason != "references_only" || len(cont1.Sources) != 4 {
 		t.Fatalf("page 1 continuation metadata mismatch: %+v", cont1)
@@ -5907,7 +5920,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	for i := 3; i <= 12; i++ {
 		page2Turns = append(page2Turns, pc11HistTurn{capTokens: 380, bindingTokens: 356, startOrd: 4 + (i-1)*2, readIdx: i, rows: 2})
 	}
-	cont2, largeBind, largeWire, contErr := pc11RenderScriptedCompactionReplacement(98304, cont1, page2Turns, contCounter)
+	cont2, largeBind, _, largeWire, contErr := pc11RenderScriptedCompactionReplacement(98304, cont1, page2Turns, contCounter)
 	testutil.FailErr(t, "render page 2 continuation", contErr)
 	if cont2.ThroughOrd != 27 || cont2.RemovedRows != 24 || len(cont2.Sources) != 24 {
 		t.Fatalf("page 2 continuation must merge prior sources and advance ThroughOrd/RemovedRows: %+v", cont2)
@@ -5936,7 +5949,7 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	if cid, path, modIdx, readIdx, ok := pc11ScriptedModReadParams("restart_mid_session", 152, 300); !ok || cid != "call_rb_151" || path != "pkg/mod151.go" || modIdx != 151 || readIdx != 150 {
 		t.Fatalf("restart step 152 params = (%q,%q,%d,%d,%v), want (call_rb_151,pkg/mod151.go,151,150,true)", cid, path, modIdx, readIdx, ok)
 	}
-	boot2Cont, _, _, boot2ContErr := pc11RenderScriptedCompactionReplacement(
+	boot2Cont, _, _, _, boot2ContErr := pc11RenderScriptedCompactionReplacement(
 		24576, nil, []pc11HistTurn{{capTokens: 200, bindingTokens: 180, startOrd: 302, modIdx: 151, readIdx: 150, rows: 2}}, contCounter,
 	)
 	testutil.FailErr(t, "render boot2 continuation", boot2ContErr)
@@ -6457,7 +6470,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		{capTokens: 350, bindingTokens: 370, startOrd: 4, modIdx: 1, readIdx: 1, rows: 2},
 		{capTokens: 350, bindingTokens: 370, startOrd: 6, modIdx: 2, readIdx: 2, rows: 2},
 	}
-	cont, bindTok, wireTok, err := pc11RenderScriptedCompactionReplacement(131072, nil, dropped, counter)
+	cont, bindTok, fitBindTok, wireTok, err := pc11RenderScriptedCompactionReplacement(131072, nil, dropped, counter)
 	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement", err)
 	// 2 dropped read turns -> 4 sources (assistant + tool per turn).
 	if len(cont.Sources) != 4 || cont.Sources[0].HasRecordedDetail() || !cont.Sources[1].HasRecordedDetail() ||
@@ -6467,8 +6480,23 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		cont.Sources[1].Execution.ExitCode == nil || *cont.Sources[1].Execution.ExitCode != 0 {
 		t.Fatalf("continuation sources missing assistant/tool pair or recorded execution details: %+v", cont.Sources)
 	}
-	if bindTok <= 0 || wireTok <= bindTok {
-		t.Fatalf("expected projected continuation wireTok (%d) > unprojected bindTok (%d) > 0", wireTok, bindTok)
+	if bindTok <= 0 || fitBindTok <= bindTok || wireTok <= 0 {
+		t.Fatalf("expected projected fitBindTok (%d) > unprojected bindTok (%d) > 0 and wireTok (%d) > 0", fitBindTok, bindTok, wireTok)
+	}
+	// Unit-separation control (20261214T162417Z): changing simulator billing counter
+	// units changes wireTok ONLY and must leave canonical bindingTok and projected
+	// fitBindingTok bit-for-bit identical so billing units never shift a fit boundary.
+	altCounter := promptcachesim.NewFixtureCounter("pc11-cmd-proj-alt-char2", func(s string) int {
+		return max(1, len(s)/2)
+	})
+	_, altBindTok, altFitBindTok, altWireTok, err := pc11RenderScriptedCompactionReplacement(131072, nil, dropped, altCounter)
+	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement alt counter", err)
+	if altBindTok != bindTok || altFitBindTok != fitBindTok {
+		t.Fatalf("changing billing counter shifted host binding/fit units: bind %d->%d, fitBind %d->%d",
+			bindTok, altBindTok, fitBindTok, altFitBindTok)
+	}
+	if altWireTok == wireTok {
+		t.Fatalf("expected alt billing counter to change wireTok, got identical %d", altWireTok)
 	}
 	// Verify recall toolreach carries projected schemas enabling query/history/record
 	// recovery clauses (compaction/continuation-record.md:23,30) and renders strictly
