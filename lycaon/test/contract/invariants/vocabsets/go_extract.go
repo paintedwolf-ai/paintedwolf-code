@@ -43,6 +43,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 			out = append(out, LiteralSet{
 				File:    rel,
 				Domain:  goDomain(info, lit, vocabs, r.Go().Module),
+				Exhaustive: goValueProjection(info,lit),
 				NonSet:  goNonSet(info, lit, parents, r.Go().Module),
 				Line:    fset.Position(lit.Pos()).Line,
 				Lang:    "go",
@@ -79,6 +80,24 @@ func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabI
 		return name
 	}
 	return ""
+}
+
+// A keyed value table can project a whole declared domain. Membership
+// maps and empty markers remain selections. completeProjection separately
+// requires the resolved key type and equality with all declared members.
+func goValueProjection(info *types.Info,lit *ast.CompositeLit) bool {
+	if info==nil || info.TypeOf(lit)==nil {return false}
+	m,ok:=info.TypeOf(lit).Underlying().(*types.Map)
+	if !ok {return false}
+	switch elem:=m.Elem().Underlying().(type) {
+	case *types.Basic:
+		return elem.Kind()!=types.Invalid && elem.Kind()!=types.Bool
+	case *types.Struct:
+		return elem.NumFields()>0
+	case *types.Signature:
+		return true
+	}
+	return false
 }
 
 // Only directly consumed command arguments are positional. A slice stored

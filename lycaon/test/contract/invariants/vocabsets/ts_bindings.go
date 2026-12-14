@@ -90,6 +90,9 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 		for parent != nil && (parent.Type(lang) == "pair" || parent.Type(lang) == "object") {
 			parent = parent.Parent()
 		}
+		if parent!=nil && parent.Type(lang)=="as_expression" && parent.ChildCount()==3 && parent.Child(2).Text(src)=="const" {
+			parent=parent.Parent()
+		}
 	}
 	if parent == nil || parent.Type(lang) != "variable_declarator" {
 		return "", false
