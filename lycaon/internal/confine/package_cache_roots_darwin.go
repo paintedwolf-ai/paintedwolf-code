@@ -19,7 +19,7 @@ func platformRoots(home string) platformRootLayout {
 
 func platformCacheDataRoots(home string) []string {
 	layout := platformRoots(home)
-	return slices.Concat(layout.Cache, layout.Data, layout.State)
+	return slices.Concat(layout.Cache[:2], layout.Data, layout.State, layout.Cache[2:])
 }
 
 func preparePackageCacheDataRoots(Confinement, func(fseffect.Location, os.FileMode) (int, error)) error {

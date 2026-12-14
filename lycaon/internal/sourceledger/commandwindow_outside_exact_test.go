@@ -654,10 +654,9 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 
 	// Verify child session, job ID, file ID, and parent root chat location across all 3 paths.
 	rows, err := store.sqlDB.QueryContext(ctx,
-		`SELECT o.session_id, o.job_id, e.file_id, f.path
+		`SELECT o.session_id, o.job_id, e.file_id, e.path
 		 FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
-		 JOIN source_files f ON f.id = e.file_id
 		 WHERE o.command_window_id = ?`, workerWin.ID)
 	testutil.FailErr(t, "query worker window effects", err)
 	defer func() { _ = rows.Close() }()

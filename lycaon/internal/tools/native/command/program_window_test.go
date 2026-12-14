@@ -1102,10 +1102,9 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	}
 	var sessID, jobID, fileID, recordedPath string
 	testutil.FailErr(t, "query worker window effect", f.Database.QueryRowContext(t.Context(),
-		`SELECT o.session_id, o.job_id, e.file_id, f.path
+		`SELECT o.session_id, o.job_id, e.file_id, e.path
 		 FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
-		 JOIN source_files f ON f.id = e.file_id
 		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&sessID, &jobID, &fileID, &recordedPath))
 	wantRel, _ := projectroot.OutsideRel(outFile)
 	if sessID != workerSess || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
