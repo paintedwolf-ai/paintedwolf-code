@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // CredentialStore validates stored identifiers against its catalog.
@@ -104,15 +106,15 @@ func (s *CredentialStore) Configured(id string) bool {
 	return strings.TrimSpace(os.Getenv(entry.APIKeyEnv)) != ""
 }
 
-func (s *CredentialStore) CredentialSource(id string) string {
+func (s *CredentialStore) CredentialSource(id string) wire.WebResearchCredentialSource {
 	if key, ok := s.Get(id); ok && strings.TrimSpace(key.Value()) != "" {
-		return "stored"
+		return wire.WebResearchCredentialSourceStored
 	}
 	entry, ok := s.catalog.byIDForSlot(id)
 	if ok && entry.APIKeyEnv != "" && strings.TrimSpace(os.Getenv(entry.APIKeyEnv)) != "" {
-		return "environment"
+		return wire.WebResearchCredentialSourceEnvironment
 	}
-	return "none"
+	return wire.WebResearchCredentialSourceNone
 }
 
 func (c *Catalog) byIDForSlot(slot string) (CatalogEntry, bool) {

@@ -148,14 +148,14 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	if !has(p.Argv, "--amend") && len(p.Argv.Operands()) == 0 && !has(p.Argv, "-a") {
 		if _, err := os.Stat(filepath.Join(repo.GitDir, "MERGE_HEAD")); err == nil {
 			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: "merge", Action: "continue", Message: msg})
-			if opErr == nil && res.Status == "completed" {
+			if opErr == nil && res.Status == git.OperationCompleted {
 				clearStaged(p.owners, tc.ChatSessionID(), repo.Root)
 			}
 			return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)
 		}
 		if seq := activeSequence(repo.GitDir); seq != "" {
 			res, opErr := mut.Operate(ctx, tc, git.OperationRequest{Kind: seq, Action: "continue"})
-			if opErr == nil && res.Status == "completed" {
+			if opErr == nil && res.Status == git.OperationCompleted {
 				clearStaged(p.owners, tc.ChatSessionID(), repo.Root)
 			}
 			return settleOperate(ctx, p, res, out, stderr, has(p.Argv, "-q"), opErr)

@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ModelThinking is the resolved thinking treatment for one (provider, model).
@@ -30,7 +31,7 @@ func ResolveModelThinkingWith(rules *providerprofile.CatalogRules, profile provi
 		rules = providerprofile.ActiveCatalogRules()
 	}
 	declared, _ := thinkingDeclarationWith(rules, profile.ModelIDNamespace, entry, model)
-	if declared != nil && declared.State != "supported" {
+	if declared != nil && declared.State != api.ThinkingCapabilityStateSupported {
 		return ModelThinking{Style: modelinfo.ThinkStyleNone}
 	}
 	rule, ruleOK := rules.MatchThinkingRuleFor(profile.ModelIDNamespace, model)
@@ -100,17 +101,17 @@ func ResolveThinkingCapabilitiesWith(rules *providerprofile.CatalogRules, profil
 		rules = providerprofile.ActiveCatalogRules()
 	}
 	declared, source := thinkingDeclarationWith(rules, profile.ModelIDNamespace, entry, model)
-	if declared != nil && declared.State != "supported" {
+	if declared != nil && declared.State != api.ThinkingCapabilityStateSupported {
 		out := *declared.Clone()
 		out.Source = source
 		return out
 	}
 	mt := ResolveModelThinkingWith(rules, profile, entry, model)
 	if mt.Style == modelinfo.ThinkStyleNone {
-		return modelinfo.ThinkingCapabilities{State: "unsupported", Source: "transport"}
+		return modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnsupported, Source: "transport"}
 	}
 	if declared == nil {
-		return modelinfo.ThinkingCapabilities{State: "unknown"}
+		return modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnknown}
 	}
 	out := *declared.Clone()
 	out.Source = source
@@ -153,7 +154,7 @@ func thinkingDeclarationWith(rules *providerprofile.CatalogRules, ns providerkin
 		return entry.DiscoveredThinking, "provider-discovery"
 	}
 	if modelinfo.Refused(entry.EffectiveCapabilities().Reasoning) {
-		return &modelinfo.ThinkingCapabilities{State: "unsupported"}, "model-capabilities"
+		return &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnsupported}, "model-capabilities"
 	}
 	if rule, ok := rules.MatchThinkingRuleFor(ns, model); ok && rule.Controls != nil {
 		return rule.Controls, "model-rule"

@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/responserecovery"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,8 +41,8 @@ func (l *modelTurn) recoverRejectedResponse(
 	}
 	reject, blocked := l.Closeout.evaluateContentAnchor(contentOutputReach(ctx, st, req), sess, oar.AnchorContentOutput, oar.ContentObservation{
 		Segments:           oarModelOutputSegments(completion.Content),
-		ToolCallUnparsed:   decision.Code == "TOOL_CALL_UNPARSED",
-		InvalidResponse:    decision.Code == "MODEL_RESPONSE_INVALID",
+		ToolCallUnparsed:   decision.Code == toolrejection.ToolCallUnparsedCode,
+		InvalidResponse:    decision.Code == toolrejection.ModelResponseInvalidCode,
 		ToolCallDiagnostic: decision.Diagnostic,
 	}, "", nil)
 	if !blocked || reject == nil {

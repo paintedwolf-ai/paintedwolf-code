@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // GateVerdicts that satisfy a gate when anchors are present.
@@ -51,7 +52,7 @@ func EvidenceAnchored(rec evidence.Record) (bool, string) {
 		if strings.TrimSpace(coverage) == "" {
 			return false, "missing coverage_status anchor"
 		}
-		if coverage != "complete" {
+		if api.ScanCoverageStatus(coverage) != api.ScanCoverageComplete {
 			return false, "security scan coverage is " + coverage
 		}
 		if fingerprint, _ := rec.Artifacts["execution_fingerprint"].(string); strings.TrimSpace(fingerprint) == "" {
