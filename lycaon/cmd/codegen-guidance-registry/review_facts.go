@@ -123,3 +123,44 @@ func generateOARReviewBindingsSource(entries []reviewFactEntry) ([]byte, error) 
 	}
 	return source, nil
 }
+
+func syncGeneratedFile(target string, want []byte, check bool) error {
+	if check {
+		have, err := os.ReadFile(target) // #nosec G304 -- generated path under moduleRoot
+		if err != nil || !bytes.Equal(have, want) {
+			return fmt.Errorf("stale %s — run ./task codegen:guidance-registry", target)
+		}
+		return nil
+	}
+	if err := os.WriteFile(target, want, 0o600); err != nil {
+		return err
+	}
+	fmt.Println("wrote", target)
+	return nil
+}
+
+func goFieldNameForFact(name string) string {
+	raw := strings.FieldsFunc(name, func(r rune) bool {
+		return r == '_' || r == '.'
+	})
+	var b strings.Builder
+	for _, part := range raw {
+		switch part {
+		case "id":
+			b.WriteString("ID")
+		case "ip":
+			b.WriteString("IP")
+		case "mib":
+			b.WriteString("MiB")
+		case "http":
+			b.WriteString("HTTP")
+		case "url":
+			b.WriteString("URL")
+		default:
+			if len(part) > 0 {
+				b.WriteString(strings.ToUpper(part[:1]) + part[1:])
+			}
+		}
+	}
+	return b.String()
+}
