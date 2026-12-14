@@ -63,13 +63,6 @@ type Config struct {
 	ExecutionCapabilities map[string][]string `yaml:"execution_capabilities"`
 	Families              map[string][]string `yaml:"families"`
 	ResourceImplied       map[string][]string `yaml:"resource_implied"`
-	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
-	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
-	// RootlessCallArgs names, for a tool callable with no folder attached, the
-	// arguments a call may carry and still read no project root.
-	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
-	// ChunkablePayload names tools whose arguments can be split across calls.
-	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
 	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
@@ -109,6 +102,13 @@ type Config struct {
 
 // ToolProperties holds additive per-tool argument and result metadata.
 type ToolProperties struct {
+	// GrantIdentityNeutralArgs names arguments a grant identity ignores.
+	GrantIdentityNeutralArgs map[string][]string `yaml:"grant_identity_neutral_args"`
+	// RootlessCallArgs names, for a tool callable with no folder attached, the
+	// arguments a call may carry and still read no project root.
+	RootlessCallArgs map[string][]string `yaml:"rootless_call_args"`
+	// ChunkablePayload names tools whose arguments can be split across calls.
+	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// PaginatedArguments names pagination arguments checked on unpaginated survey overflow.
 	PaginatedArguments map[string][]string `yaml:"paginated_arguments"`
 	// KeystrokeArg names the argument carrying terminal keystrokes for decoding and masking.
@@ -598,7 +598,7 @@ func (c Config) HasHostProducedTool(name string) bool {
 
 // ValidateChunkablePayload checks known tool names and uniqueness.
 func (c Config) ValidateChunkablePayload(known func(string) bool) error {
-	return validateToolList("chunkable_payload", c.ChunkablePayload, known)
+	return validateToolList("chunkable_payload", c.Properties.ChunkablePayload, known)
 }
 
 // ValidateSurveyNeutral checks known tool names and uniqueness.
@@ -787,12 +787,12 @@ func validateToolList(field string, tools []string, known func(string) bool) err
 
 // ValidateGrantIdentityNeutralArgs validates ignored grant-identity arguments.
 func (c Config) ValidateGrantIdentityNeutralArgs(known func(string) bool) error {
-	return validateToolArgMap("grant_identity_neutral_args", c.GrantIdentityNeutralArgs, known)
+	return validateToolArgMap("grant_identity_neutral_args", c.Properties.GrantIdentityNeutralArgs, known)
 }
 
 // ValidateRootlessCallArgs validates the arguments a rootless call may carry.
 func (c Config) ValidateRootlessCallArgs(known func(string) bool) error {
-	return validateToolArgMap("rootless_call_args", c.RootlessCallArgs, known)
+	return validateToolArgMap("rootless_call_args", c.Properties.RootlessCallArgs, known)
 }
 
 func validateToolArgMap(field string, table map[string][]string, known func(string) bool) error {
@@ -832,11 +832,11 @@ func validateToolArgMap(field string, table map[string][]string, known func(stri
 
 // GrantIdentityNeutralArgRows returns the sorted tool → sorted-argument table.
 func (c Config) GrantIdentityNeutralArgRows() []ToolArgRow {
-	return toolArgRows(c.GrantIdentityNeutralArgs)
+	return toolArgRows(c.Properties.GrantIdentityNeutralArgs)
 }
 
 // RootlessCallArgRows returns the sorted tool → sorted-argument table.
-func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.RootlessCallArgs) }
+func (c Config) RootlessCallArgRows() []ToolArgRow { return toolArgRows(c.Properties.RootlessCallArgs) }
 
 func toolArgRows(table map[string][]string) []ToolArgRow {
 	rows := make([]ToolArgRow, 0, len(table))

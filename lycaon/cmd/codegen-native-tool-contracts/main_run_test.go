@@ -114,7 +114,7 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 		{
 			name: "chunkable payload",
 			mutate: func(cfg *nativemanifest.Config) {
-				cfg.ChunkablePayload = append(cfg.ChunkablePayload, "missing_tool")
+				cfg.Properties.ChunkablePayload = append(cfg.Properties.ChunkablePayload, "missing_tool")
 			},
 			want: "chunkable_payload",
 		},
@@ -156,14 +156,14 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 		{
 			name: "grant identity neutral arguments",
 			mutate: func(cfg *nativemanifest.Config) {
-				cfg.GrantIdentityNeutralArgs["missing_tool"] = []string{"path"}
+				cfg.Properties.GrantIdentityNeutralArgs["missing_tool"] = []string{"path"}
 			},
 			want: "grant_identity_neutral_args",
 		},
 		{
 			name: "rootless call arguments",
 			mutate: func(cfg *nativemanifest.Config) {
-				cfg.RootlessCallArgs["missing_tool"] = []string{"content"}
+				cfg.Properties.RootlessCallArgs["missing_tool"] = []string{"content"}
 			},
 			want: "rootless_call_args",
 		},
