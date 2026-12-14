@@ -59,7 +59,7 @@ import {
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { NotificationStack } from "../NotificationStack.tsx";
-import { createProjectOpening } from "./project-opening.ts";
+import { createProjectOpening, handleCLIOpenEvent } from "./project-opening.ts";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { SplitDivider } from "./SplitDivider.tsx";
 import { StageSplitHost } from "./StageSplitHost.tsx";
@@ -72,7 +72,6 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
-import { CLI_OPEN_ACTION } from "../../api/vocab.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();
@@ -458,11 +457,7 @@ export function Shell(props: ShellProps) {
   // External opens use the folder-open path.
   createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
     void focusAppWindow();
-    if (ev.action === CLI_OPEN_ACTION.OPEN && ev.project_id) {
-      openProject(ev.project_id);
-    } else if (ev.action === CLI_OPEN_ACTION.CREATE) {
-      void proposeFolderAsProject(ev.path, { forceNew: true });
-    }
+    handleCLIOpenEvent(ev, { openProject, proposeFolderAsProject });
   }), { schedule: true });
 
   const { showPromoteNudge, showNoFolderBanner } = observeProjectNudges();
