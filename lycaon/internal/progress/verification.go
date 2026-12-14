@@ -28,12 +28,15 @@ var verificationArtifactKinds = []VerificationArtifactKind{
 	VerificationArtifactFile, VerificationArtifactSourceTree, VerificationArtifactDeployment,
 }
 
+// VerificationPredicateKind names an objective's check.
+type VerificationPredicateKind string
+
 // Predicate kinds name the check an objective passes by.
 const (
-	VerificationPredicatePageCount  = "page_count"
-	VerificationPredicateTransition = "transition"
-	VerificationPredicateSuite      = "suite"
-	VerificationPredicateExitStatus = "exit_status"
+	VerificationPredicatePageCount  VerificationPredicateKind = "page_count"
+	VerificationPredicateTransition VerificationPredicateKind = "transition"
+	VerificationPredicateSuite      VerificationPredicateKind = "suite"
+	VerificationPredicateExitStatus VerificationPredicateKind = "exit_status"
 )
 
 // VerificationMethod names the host adapter that produced an observation.
@@ -64,7 +67,7 @@ type verificationPredicate struct {
 	expected func(string) error
 }
 
-var verificationPredicates = map[string]verificationPredicate{
+var verificationPredicates = map[VerificationPredicateKind]verificationPredicate{
 	VerificationPredicatePageCount: {
 		method: VerificationMethodStructuralPDF, unmeasured: "no_structural_measurement",
 		measured:  func(o VerificationObservation) bool { return o.Count >= 1 },
@@ -106,53 +109,6 @@ type VerificationObjective struct {
 	ItemID    string                `json:"item_id"`
 	Artifact  VerificationArtifact  `json:"artifact"`
 	Predicate VerificationPredicate `json:"predicate"`
-}
-
-// VerificationArtifactKind names what an objective's artifact is. The
-// update_progress tool schema offers these values.
-type VerificationArtifactKind string
-
-const (
-	ArtifactFile       VerificationArtifactKind = "file"
-	ArtifactSourceTree VerificationArtifactKind = "source_tree"
-	ArtifactDeployment VerificationArtifactKind = "deployment"
-)
-
-// verificationArtifactKinds are every artifact kind an objective may name.
-var verificationArtifactKinds = []VerificationArtifactKind{ArtifactFile, ArtifactSourceTree, ArtifactDeployment}
-
-// VerificationPredicateKind names an objective's check. The update_progress
-// tool schema offers these values.
-type VerificationPredicateKind string
-
-const (
-	PredicatePageCount  VerificationPredicateKind = "page_count"
-	PredicateTransition VerificationPredicateKind = "transition"
-	PredicateSuite      VerificationPredicateKind = "suite"
-	PredicateExitStatus VerificationPredicateKind = "exit_status"
-)
-
-// VerificationMethod names the host adapter that produced an observation.
-type VerificationMethod string
-
-const (
-	MethodManualInspection  VerificationMethod = "manual_inspection"
-	MethodStructuralPDF     VerificationMethod = "structural_pdf"
-	MethodBrowserTransition VerificationMethod = "browser_transition"
-	MethodTestSuite         VerificationMethod = "test_suite"
-	MethodChildExit         VerificationMethod = "child_exit"
-)
-
-// verificationPredicates declares each check: the adapter whose observation
-// can satisfy it and the reason recorded when none did.
-var verificationPredicates = map[VerificationPredicateKind]struct {
-	method     VerificationMethod
-	unobserved string
-}{
-	PredicatePageCount:  {MethodStructuralPDF, "no_structural_measurement"},
-	PredicateTransition: {MethodBrowserTransition, "no_transition_observed"},
-	PredicateSuite:      {MethodTestSuite, "no_tests_executed"},
-	PredicateExitStatus: {MethodChildExit, "no_child_exit_status"},
 }
 
 type VerificationArtifact struct {
@@ -403,5 +359,5 @@ func (v *VerificationRecord) summary() *api.ProgressVerification {
 	if v == nil {
 		return nil
 	}
-	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: v.Objective.Predicate.Kind}
+	return &api.ProgressVerification{Status: string(v.Decision.Status), Reason: v.Decision.Reason, ReceiptID: v.Decision.ReceiptID, Subject: v.Objective.Artifact.Identity, Version: v.Objective.Artifact.Version, Assertion: string(v.Objective.Predicate.Kind)}
 }
