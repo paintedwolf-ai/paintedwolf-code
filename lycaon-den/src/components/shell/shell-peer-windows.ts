@@ -15,7 +15,7 @@ import { mainWorkspaceViewPresents } from "../../platform/windows/workspace-view
 import { editorDocumentParticipantsFor } from "../../files/documents/editor-document.ts";
 import { type FileBufferKey } from "../../files/components/project-files-model.ts";
 import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
-import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type PeerWindowDependencies = Pick<ShellScope,
   "shell" | "appStore" | "projects" | "activeProjectId" | "activeProject" | "stageAvailable" | "projectSessions" | "activeChat"> & {
@@ -62,7 +62,7 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
       contextStage: stageId,
       contextTitle: stageId ? stageLabelFor(stageId) : null,
       activeFile:
-        activeBuf && stageId === "files"
+        activeBuf && stageId === CONTEXT_NAV_ITEM_ID.FILES
           ? {
               rootId: activeBuf.rootId,
               path: activeBuf.path,

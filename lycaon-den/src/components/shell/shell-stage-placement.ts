@@ -13,7 +13,7 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
-import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type StagePlacementDependencies = Pick<ShellScope, "shell" | "isPeerWindow" | "activeProjectId" | "readyChat" | "nav" | "stageAvailable">
   & Pick<ShellPaneVisibility, "windowNavUserCollapsed"> & Pick<ShellNavigation, "navigationIntent">
@@ -79,7 +79,7 @@ export function createShellStagePlacement({ shell, isPeerWindow, activeProjectId
       ]);
     });
     if (!projectId || !current() || placement !== "split") return;
-    if (stageId === "search") ensureSearch(projectId);
+    if (stageId === CONTEXT_NAV_ITEM_ID.SEARCH) ensureSearch(projectId);
     if (conversation) {
       await resumeConversation(conversation);
       return;
@@ -173,7 +173,7 @@ export function createStageAvailability(props: Pick<ShellScope, "appStore" | "sh
 
   const setSecurityScannersFeature = (enabled: boolean) => {
     setSecurityScannersFeatureOn(enabled);
-    if (!enabled && nav() === "security") {
+    if (!enabled && nav() === CONTEXT_NAV_ITEM_ID.SECURITY) {
       setNav("projects");
     }
   };

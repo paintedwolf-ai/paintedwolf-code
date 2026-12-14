@@ -1,6 +1,6 @@
 import { createEditorPreference } from "./editor-preference.ts";
 import { DEN_FILES_TREE_LEVELS } from "../../../shared/app-state-types.ts";
-import type { EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
+import { EDITOR_LINE_LAYOUT, type EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
 import type {
   DenEditorAgentActivityKinds,
   DenEditorIndentStyle,
@@ -363,13 +363,13 @@ export async function saveEditorRevealInTree(value: boolean): Promise<void> {
 
 /** Pretty keeps the stored Wrap choice, so turning Pretty off returns to it. */
 export async function saveEditorLineLayout(value: EditorLineLayout): Promise<void> {
-  setPretty(value === "pretty");
-  if (value === "pretty") {
+  setPretty(value === EDITOR_LINE_LAYOUT.PRETTY);
+  if (value === EDITOR_LINE_LAYOUT.PRETTY) {
     await patchEditor({ pretty: true });
     return;
   }
-  setWordWrap(value === "wrap");
-  await patchEditor({ pretty: false, wordWrap: value === "wrap" });
+  setWordWrap(value === EDITOR_LINE_LAYOUT.WRAP);
+  await patchEditor({ pretty: false, wordWrap: value === EDITOR_LINE_LAYOUT.WRAP });
 }
 export async function saveEditorLineNumbers(value: boolean): Promise<void> {
   setLineNumbers(value);

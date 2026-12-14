@@ -46,7 +46,7 @@ import { ProjectChatsView } from "../project/ProjectChatsView.tsx";
 import { ProjectContextView } from "../project/ProjectContextView.tsx";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { stageDefinition } from "../stage/stage-registry.tsx";
-import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "activeChat"> & {
   surfaceKey: string;
@@ -152,9 +152,9 @@ export function WorkspaceStage(props: Props) {
   const itemSubject = windowSubject();
   const ProjectStage = (stageProps: { stage: ContextNavItemId; projectId: string | null }) => {
     const { stage, projectId } = stageProps;
-    if (stage !== "search" && !projectId) return null;
+    if (stage !== CONTEXT_NAV_ITEM_ID.SEARCH && !projectId) return null;
     const searchOrigin = () => projectId ?? searchArgs()?.originProjectId ?? null;
-    const pid = () => stage === "search" ? searchOrigin() : projectId;
+    const pid = () => stage === CONTEXT_NAV_ITEM_ID.SEARCH ? searchOrigin() : projectId;
     const definition = stageDefinition(stage);
     return definition.render({
       get projectId() {
@@ -204,7 +204,7 @@ export function WorkspaceStage(props: Props) {
         onOpenSettings: (section) => openSettings(section),
         onSearchNavigate: (target) => void navigateFromSearch(target),
         onOpenInNewWindow:
-          stage === "files" &&
+          stage === CONTEXT_NAV_ITEM_ID.FILES &&
           projectId &&
           isTauriRuntime()
             ? (key, position) =>
@@ -213,12 +213,12 @@ export function WorkspaceStage(props: Props) {
                   : void detachStageToWindow("files")
             : undefined,
         onOpenFileInNewWindow:
-          stage === "files" && projectId && isTauriRuntime()
+          stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()
             ? (rootId, path, title) =>
                 openFileWindow({ rootId, path, title })
             : undefined,
         fileTabWindowDrag:
-          stage === "files" && projectId && isTauriRuntime()
+          stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && isTauriRuntime()
             ? {
                 begin: beginFileWindowDrag,
                 move: moveItemWindowDrag,
@@ -229,7 +229,7 @@ export function WorkspaceStage(props: Props) {
             : undefined,
         restoreFilesHotExit: itemSubject?.kind !== "file",
         onFileTabMovedOut:
-          stage === "files" && projectId && itemSubject?.kind === "file"
+          stage === CONTEXT_NAV_ITEM_ID.FILES && projectId && itemSubject?.kind === "file"
             ? () => {
                 if (projectFilesState(projectId).order.length > 0) return;
                 suppressFilesHotExitWrite(projectId);
@@ -380,7 +380,7 @@ export function WorkspaceStage(props: Props) {
     return null;
   }
   const id = identity.stage as ContextNavItemId;
-  if (id === "files") {
+  if (id === CONTEXT_NAV_ITEM_ID.FILES) {
     return (
       <div class="den-resident-stage-content" data-boot="ready">
         <ProjectStage stage={id} projectId={identity.projectId} />

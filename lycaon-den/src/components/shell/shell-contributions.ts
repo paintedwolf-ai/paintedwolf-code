@@ -27,7 +27,7 @@ import { runComposerPrefillEffect } from "../../chat/composer/add-to-chat.ts";
 import { contributionCommand, dispatchContributionCommand, registerUIEffectSink, registerCommandContextProvider, reportDispatchFailure, crossbarCommands, type CrossbarCommandState } from "../../contributions/dispatch.ts";
 import { attachAppMenuCommands, invalidateAppMenuProjection, nativeAppMenuProjection, publishNativeAppMenu } from "../../platform/desktop/app-menu.ts";
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
-import { CONTEXT_NAV_CATALOG, NAVIGATE_DESTINATIONS, type ContextNavItemId, type ShellView } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, NAVIGATE_DESTINATION, NAVIGATE_DESTINATIONS, type ContextNavItemId, type ShellView } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** The contribution `active_view` each navigation target presents; every target names its view. */
 const CONTRIBUTION_SHELL_VIEW = {
@@ -80,22 +80,22 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     const fixed = NAVIGATE_DESTINATIONS.find((known) => known === destination);
     if (fixed == null) return;
     switch (fixed) {
-      case "files":
+      case NAVIGATE_DESTINATION.FILES:
         openStageWithPlacement("files", "routed");
         return;
-      case "home":
+      case NAVIGATE_DESTINATION.HOME:
         invokeCommand("go.home");
         return;
-      case "chat":
+      case NAVIGATE_DESTINATION.CHAT:
         invokeCommand("go.chat");
         return;
-      case "composer":
+      case NAVIGATE_DESTINATION.COMPOSER:
         invokeCommand("go.composer");
         return;
-      case "sidebar":
+      case NAVIGATE_DESTINATION.SIDEBAR:
         invokeCommand("go.sidebar");
         return;
-      case "all_chats":
+      case NAVIGATE_DESTINATION.ALL_CHATS:
         invokeCommand("go.allChats");
         return;
       default:
@@ -107,7 +107,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
   const editorCommandTarget = () => {
     const projectId = options.shell.state.activeProjectId;
     const buffer = activeFileBuffer();
-    if (!projectId || !buffer || buffer.kind !== "text" || stageColumnStageId() !== "files" ||
+    if (!projectId || !buffer || buffer.kind !== "text" || stageColumnStageId() !== CONTEXT_NAV_ITEM_ID.FILES ||
       selectedFileVersion(projectId, buffer.key) != null) return null;
     const view = mountedFilesEditorView(projectId, buffer.key);
     return view ? filesCommandContext(buffer, view) : null;
@@ -120,7 +120,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
     return (
       projectId != null &&
       buffer != null &&
-      stageColumnStageId() === "files" &&
+      stageColumnStageId() === CONTEXT_NAV_ITEM_ID.FILES &&
       selectedFileVersion(projectId, buffer.key) != null
     );
   };
@@ -156,7 +156,7 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       contextCollapsed: contextHidden(),
       conversationCollapsed: (hiddenSplitPanePref() === "conversation"),
       splitLive: splitLive(),
-      filesStageActive: stageColumnStageId() === "files",
+      filesStageActive: stageColumnStageId() === CONTEXT_NAV_ITEM_ID.FILES,
       outsideFilePickerAvailable: outsideFilePickerAvailable(),
       filesTreeCollapsed: filesTreeCollapsed(),
       fileSummariesOn: fileSummariesEnabled(),

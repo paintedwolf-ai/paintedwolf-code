@@ -23,7 +23,7 @@ import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellPeerWindows } from "./shell-peer-windows.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellStagePlacement } from "./shell-stage-placement.ts";
-import { type ContextNavItemId, CONTEXT_NAV_CATALOG, type FocusRegionId } from "../../../shared/shell-vocabulary.generated.ts";
+import { CONTEXT_NAV_CATALOG, CONTEXT_NAV_ITEM_ID, FOCUS_REGION_ID, type ContextNavItemId, type FocusRegionId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Dependencies = Pick<ShellScope,
   "activeProjectId" | "activeChat" | "readyChat" | "appStore" | "nav" | "setNav" | "showProjects" | "stageAvailable"
@@ -51,7 +51,7 @@ type Dependencies = Pick<ShellScope,
  */
 export function registerShellCommands(deps: Dependencies) {
   onCleanup(attachDispatcher());
-  createEffect(() => deps.stageColumnStageId() === "files", setFilesStageActive);
+  createEffect(() => deps.stageColumnStageId() === CONTEXT_NAV_ITEM_ID.FILES, setFilesStageActive);
   const on = (id: string, handler: () => void) => onCleanup(registerCommandHandler(id, handler));
 
   on("go.nextRegion", () => cycleFocusRegion(1));
@@ -154,7 +154,7 @@ export function registerShellCommands(deps: Dependencies) {
     }
     if (region === "files") {
       if (deps.splitLive()) setSplitFocusRegion("stage");
-      if (deps.nav() !== "files") {
+      if (deps.nav() !== CONTEXT_NAV_ITEM_ID.FILES) {
         deps.goToContextStage("files");
         deps.setPendingRegionFocus("files");
       }
@@ -193,7 +193,7 @@ export function registerShellCommands(deps: Dependencies) {
       deps.closeCrossbar();
       deps.goToContextStage(stage);
       queueMicrotask(() => {
-        if (stage === "files") {
+        if (stage === CONTEXT_NAV_ITEM_ID.FILES) {
           goFocus("files");
         } else {
           goFocus("context");
@@ -354,7 +354,7 @@ export function createShellFocusRequest() {
     if (!region) return null;
     const version = focusRegionsVersion();
     const mounted = isFocusRegionMounted(region) ||
-      (region === "files" && isFocusRegionMounted("filesTree"));
+      (region === FOCUS_REGION_ID.FILES && isFocusRegionMounted("filesTree"));
     return mounted ? { region, version } : null;
   }, (request) => {
     if (!request) return;
@@ -364,7 +364,7 @@ export function createShellFocusRequest() {
     queueMicrotask(() => {
       queueMicrotask(() => {
         if (!active || pendingRegionFocus() !== region) return;
-        if (focusRegion(region) || (region === "files" && focusRegion("filesTree"))) {
+        if (focusRegion(region) || (region === FOCUS_REGION_ID.FILES && focusRegion("filesTree"))) {
           setPendingRegionFocus(null);
         }
       });
