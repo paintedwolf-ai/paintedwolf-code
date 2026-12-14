@@ -4,15 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/credentialstore"
-	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/credentialstore"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -154,7 +153,7 @@ func searchSettingsFingerprint(settings Settings, explicitProvider string) strin
 	fingerprint.WriteByte(';')
 	if p := strings.TrimSpace(explicitProvider); p != "" {
 		id := strings.ToLower(p)
-		if id != string(api.WebSearchProviderDirect) {
+		if id != string(wire.WebSearchProviderDirect) {
 			fingerprint.WriteString("explicit:")
 			appendProviderFingerprint(&fingerprint, id, settings)
 			return hashSearchFingerprint(fingerprint.String())

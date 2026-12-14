@@ -79,7 +79,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 		return nil, err
 	}
 	if approval.Denied {
-		return ruleDenyDecision(eval, approval), nil
+		return ruleDenyDecision(eval, approval)
 	}
 	if approval.Required() && !hitl.CurrentActionReviewCovers(action, approval.Decision, approval.DetectionCitation, approval.MatchedRules) {
 		return &platform.PolicyDecision{
@@ -93,14 +93,28 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 }
 
 // ruleDenyDecision is the policy decision for an action a deny rule refuses.
-func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) *platform.PolicyDecision {
+func ruleDenyDecision(eval platform.PolicyContext, approval *hitl.ApprovalResult) (*platform.PolicyDecision, error) {
+	if approval == nil || approval.DenyCode.IsZero() {
+		return nil, &toolprofiles.InvalidPolicyDecisionError{Tool: eval.ToolName, ProfileID: eval.ProfileID}
+	}
 	return &platform.PolicyDecision{
 		Blocked:     true,
 		RejectCode:  approval.DenyCode,
 		RejectData:  denyRejectData(eval, approval),
 		BlockReason: approval.DenyCode.String(),
 		Approval:    approval,
+	}, nil
+}
+
+// A malformed block is a policy error. Only validated refusals reach the
+// authorization ledger and the rejection renderer.
+func (e *Approvals) rejectPolicyBlock(ctx context.Context, eval platform.PolicyContext, decision *platform.PolicyDecision) error {
+	rej, err := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
+	if err != nil {
+		return err
 	}
+	e.recordToolDenied(ctx, eval, decision, decision.Approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, eval.ToolName, eval.ProfileID, eval.ToolArgs, rej)
 }
 
 // stageDenyRule refuses a program stage that a deny rule names, before the
@@ -117,9 +131,11 @@ func (e *Executor) stageDenyRule(ctx context.Context, tool, profileID string, ar
 	if err != nil || !approval.Denied {
 		return err
 	}
-	decision := ruleDenyDecision(eval, approval)
-	e.Approvals.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
+	}
+	return e.Approvals.rejectPolicyBlock(ctx, eval, decision)
 }
 
 func executionBoundaryDigestForPolicy(confReq confine.Request) string {
