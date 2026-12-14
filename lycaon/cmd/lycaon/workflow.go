@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -155,10 +156,9 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 func toCLIDiags(in []api.ComposeValidationError) []cliDiagnostic {
 	out := make([]cliDiagnostic, 0, len(in))
 	for _, d := range in {
-		path, field := splitFieldPath(d.Field)
 		out = append(out, cliDiagnostic{
-			Path:        path,
-			Field:       field,
+			Path:        d.Path,
+			Field:       d.Field,
 			Code:        d.Code,
 			Message:     d.Message,
 			Replacement: d.Replacement,
@@ -167,15 +167,13 @@ func toCLIDiags(in []api.ComposeValidationError) []cliDiagnostic {
 	return out
 }
 
-func splitFieldPath(field string) (path, rest string) {
-	if i := strings.Index(field, ": "); i >= 0 {
-		return field[:i], field[i+2:]
-	}
-	return "", field
+// diagLocation names the catalog file and the field within it, whichever are set.
+func diagLocation(d api.ComposeValidationError) string {
+	return strings.Join(slices.DeleteFunc([]string{d.Path, d.Field}, func(s string) bool { return s == "" }), ": ")
 }
 
 func printHumanDiag(d api.ComposeValidationError) {
-	fmt.Fprintf(os.Stderr, "%s: %s\n", d.Field, d.Code)
+	fmt.Fprintf(os.Stderr, "%s: %s\n", diagLocation(d), d.Code)
 	if d.Message != "" {
 		fmt.Fprintf(os.Stderr, "  %s\n", d.Message)
 	}

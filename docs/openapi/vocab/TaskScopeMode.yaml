@@ -1,0 +1,8 @@
+# TaskScopeMode: whether a worker reads or writes through an overlay. On the
+# wire in TaskScope.mode and stored in worker_jobs.scope_mode.
+name: TaskScopeMode
+go_const_prefix: TaskScopeMode
+description: Selects read-only or write-overlay worker behavior.
+values:
+  - id: read
+  - id: write

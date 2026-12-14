@@ -35,7 +35,7 @@ Evaluation is deterministic over an admitted rule set and a frozen fact snapshot
 
 Identity is the document's `namespace` and `id`, independent of file and package names, and the `id` is the stable `Code:`. The documents loaded together form one rule set: duplicate identities across packs are load errors, even when `own` or `disabled` would hide one. Configuration cannot disable or downgrade a rule whose `mandatory` is true. Codes are agent-public; a meaning is never reused, and deprecation names its successor.
 
-The world is closed. Unknown fields, facts, values, effects or parameters fail validation, and a rule names every non-core fact it reads in `requires_facts`, so a fact this host does not provide fails the load by name. Host metadata the standard leaves to implementations (provenance channel, rejection category, copy scenarios, audience, deprecation) rides in `x-paintedwolf-` fields, which other engines ignore and which never affect a decision.
+The world is closed. Unknown fields, facts, values, effects or parameters fail validation, and a rule names every non-core fact it reads in `requires_facts`, so a fact this host does not provide fails the load by name. Host metadata the standard leaves to implementations (provenance channel, rejection category, copy scenarios, audience, review identity, deprecation) rides in `x-paintedwolf-` fields, which other engines ignore and which never affect a decision.
 
 Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) bind facts through the standard's copy grammar. A `kind: hint` document carries static copy for a code the host raises itself and is never evaluated; a deprecated code stays a hint after its rule stops deciding, so its meaning stays known.
 

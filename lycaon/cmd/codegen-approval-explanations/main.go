@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -32,13 +31,9 @@ func main() {
 		pathByKey[ent.Key] = onDisk(ent.Path.String())
 	}
 
-	expected := &approvals.Config{Explanations: map[string]approvals.ExplanationEntry{}}
-	for _, key := range approvals.GateableKeys() {
-		entry, ok := stock.Explanations[key]
-		if !ok {
-			entry = defaultEntry(key)
-		}
-		expected.Explanations[key] = enrichEntry(key, entry)
+	expected, err := declaredExplanations(stock)
+	if err != nil {
+		fatal(err)
 	}
 
 	if err := approvals.ValidateConfig(expected); err != nil {
@@ -46,15 +41,6 @@ func main() {
 	}
 
 	if *check {
-		for _, key := range approvals.GateableKeys() {
-			got, ok := stock.Explanations[key]
-			if !ok {
-				fatal(fmt.Errorf("missing approval explanation %q — run ./task codegen:approval-explanations", key))
-			}
-			if !reflect.DeepEqual(got, expected.Explanations[key]) {
-				fatal(fmt.Errorf("stale approval explanation %q — run ./task codegen:approval-explanations", key))
-			}
-		}
 		return
 	}
 
@@ -80,277 +66,23 @@ func onDisk(rel string) string {
 	return filepath.Join("config", filepath.FromSlash(rel))
 }
 
-func defaultEntry(key string) approvals.ExplanationEntry {
-	spec, ok := entrySpecs[key]
-	if !ok {
-		spec = entrySpecs[approvals.FallbackExplanationKey]
+// declaredExplanations returns the declared explanation of every gateable key.
+// The pack explain.yaml files are the only copy source; a key without a
+// complete declaration is refused.
+func declaredExplanations(stock *approvals.Config) (*approvals.Config, error) {
+	out := &approvals.Config{Explanations: map[string]approvals.ExplanationEntry{}}
+	for _, key := range approvals.GateableKeys() {
+		entry, ok := stock.Explanations[key]
+		if !ok {
+			return nil, fmt.Errorf("approval explanation %q is not declared; add %s/%s/%s",
+				key, config.PlatformApprovals, key, approvalregistry.ExplainManifestName)
+		}
+		if entry.Tool != key || strings.TrimSpace(entry.TierHint) == "" {
+			return nil, fmt.Errorf("approval explanation %q must declare tool %q and a tier_hint", key, key)
+		}
+		out.Explanations[key] = entry
 	}
-	return approvals.ExplanationEntry{
-		Tool:        key,
-		TierHint:    spec.tier,
-		WhatChanges: spec.what,
-		WhoAffected: spec.who,
-		IfWrong:     spec.ifWrong,
-		AllowLine:   spec.allow,
-		Scenarios: []approvals.ScenarioEntry{
-			{
-				ID:   "default",
-				Vars: spec.vars,
-			},
-		},
-	}
-}
-
-func enrichEntry(key string, entry approvals.ExplanationEntry) approvals.ExplanationEntry {
-	spec, ok := entrySpecs[key]
-	if !ok {
-		spec = entrySpecs[approvals.FallbackExplanationKey]
-	}
-	if strings.TrimSpace(entry.Tool) == "" {
-		entry.Tool = key
-	}
-	if strings.TrimSpace(entry.TierHint) == "" {
-		entry.TierHint = spec.tier
-	}
-	if strings.TrimSpace(entry.WhatChanges) == "" {
-		entry.WhatChanges = spec.what
-	}
-	if strings.TrimSpace(entry.WhoAffected) == "" {
-		entry.WhoAffected = spec.who
-	}
-	if strings.TrimSpace(entry.IfWrong) == "" {
-		entry.IfWrong = spec.ifWrong
-	}
-	if strings.TrimSpace(entry.AllowLine) == "" {
-		entry.AllowLine = spec.allow
-	}
-	if len(entry.Scenarios) == 0 {
-		entry.Scenarios = []approvals.ScenarioEntry{{
-			ID:   "default",
-			Vars: spec.vars,
-		}}
-	}
-	return entry
-}
-
-type spec struct {
-	tier    string
-	what    string
-	who     string
-	ifWrong string
-	allow   string
-	vars    map[string]any
-}
-
-var entrySpecs = map[string]spec{
-	"process_signal": {
-		tier:    "recoverable",
-		what:    "Signal the selected host process instances.",
-		who:     "The selected processes and any work they have not finished.",
-		ifWrong: "Signals can interrupt work or lose unsaved data. The host rechecks each process instance before signaling.",
-		allow:   "signaling the selected processes",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	approvals.KeyCommand: {
-		tier:    "recoverable",
-		what:    "Run shell command: {{ command }}.",
-		who:     "This project — output and side effects stay on your machine until shared.",
-		ifWrong: "Usually reversible locally; review the exact command before allowing.",
-		allow:   "running `{{ command }}`",
-		vars:    map[string]any{"command": "npm run build", "project": "my-app"},
-	},
-	approvals.KeyCommandDestructive: {
-		tier:    "irreversible",
-		what:    "Runs a permanent or high-impact shell command that can cross the sandbox boundary (beyond attached folders, temp, and allowed cache locations).",
-		who:     "Systems outside allowed write roots — remotes, shared services, or data you cannot trivially restore.",
-		ifWrong: "Often cannot be undone from here once it completes.",
-		allow:   "running `{{ command }}`",
-		vars:    map[string]any{"command": "git push origin main", "project": "my-app"},
-	},
-	"command_stop": {
-		tier:    "recoverable",
-		what:    "{% if command %}Stop the background command: {{ command }}.{% else %}Stop the selected background command.{% endif %}",
-		who:     "The running command and any work it has not finished.",
-		ifWrong: "Stopping it interrupts the process tree; partial work may need review.",
-		allow:   "{% if command %}stopping `{{ command }}`{% else %}stopping the selected background command{% endif %}",
-		vars:    map[string]any{"command": "npm run dev", "project": "my-app"},
-	},
-	approvals.KeyMCPCall: {
-		tier:    "recoverable",
-		what:    "Call external action {{ provider }}.{{ tool }}.",
-		who:     "The connected service and anything it can reach on your behalf.",
-		ifWrong: "External effects may persist even if local files are unchanged.",
-		allow:   "the `{{ tool }}` action",
-		vars:    map[string]any{"provider": "docs", "tool": "search_docs"},
-	},
-	approvals.KeyPathOutsideProject: {
-		tier:    "irreversible",
-		what:    "Change files outside attached folders at {{ path }}.",
-		who:     "Paths outside the attached folder boundary.",
-		ifWrong: "Not confined to project undo — may affect other repos or system files.",
-		allow:   "changing files outside attached folders",
-		vars:    map[string]any{"path": "/etc/hosts", "project": "my-app"},
-	},
-	approvals.FallbackExplanationKey: {
-		tier:    "irreversible",
-		what:    "Run {{ tool }} with the proposed arguments.",
-		who:     "This project or connected systems the action can reach.",
-		ifWrong: "May be difficult to undo — review before allowing.",
-		allow:   "this action",
-		vars:    map[string]any{"tool": "custom_tool", "project": "my-app"},
-	},
-	"git_commit": {
-		tier:    "recoverable",
-		what:    "Record a commit in this repository's local history.",
-		who:     "Your project — the commit becomes part of local git history.",
-		ifWrong: "Reversible locally with reset or amend; not shared until you push.",
-		allow:   "recording commits in this repository",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"git_restore": {
-		tier:    "recoverable",
-		what:    "Restore working-tree files from git history.",
-		who:     "Uncommitted or tracked files in this project.",
-		ifWrong: "Local changes can be lost — recoverable from reflog in many cases.",
-		allow:   "restoring files from git",
-		vars:    map[string]any{"path": "src/app.ts", "project": "my-app"},
-	},
-	"chmod": {
-		tier:    "recoverable",
-		what:    "Change file permissions on {{ path }}.",
-		who:     "The named path in this project.",
-		ifWrong: "Permissions can break access until changed back.",
-		allow:   "changing permissions on project files",
-		vars:    map[string]any{"path": "scripts/run.sh", "project": "my-app"},
-	},
-	"copy": {
-		tier:    "recoverable",
-		what:    "Copy files within the project.",
-		who:     "Source and destination paths in this project.",
-		ifWrong: "Overwrites are usually reversible via git if tracked.",
-		allow:   "copying files in this project",
-		vars:    map[string]any{"path": "src/a.ts", "project": "my-app"},
-	},
-	"move": {
-		tier:    "recoverable",
-		what:    "Move or rename paths in the project.",
-		who:     "The affected files and directories in this project.",
-		ifWrong: "Usually reversible via git when paths are tracked.",
-		allow:   "moving files in this project",
-		vars:    map[string]any{"path": "src/old.ts", "project": "my-app"},
-	},
-	"mkdir": {
-		tier:    "recoverable",
-		what:    "Create directories in the project.",
-		who:     "The project working tree.",
-		ifWrong: "Empty dirs are easy to remove; tracked content stays in git history.",
-		allow:   "creating directories in this project",
-		vars:    map[string]any{"path": "src/new", "project": "my-app"},
-	},
-	"delete": {
-		tier:    "recoverable",
-		what:    "Delete {{ path }} from the working tree.",
-		who:     "The named path in this project.",
-		ifWrong: "Recoverable from git when the file was tracked.",
-		allow:   "deleting files in this project",
-		vars:    map[string]any{"path": "tmp/scratch.txt", "project": "my-app"},
-	},
-	"extract_archive": {
-		tier:    "recoverable",
-		what:    "Extract an archive into the project.",
-		who:     "Destination paths in this project — existing files may be overwritten.",
-		ifWrong: "Overwrites may be reversible via git for tracked paths.",
-		allow:   "extracting archives in this project",
-		vars:    map[string]any{"path": "vendor/pkg", "project": "my-app"},
-	},
-	"web_search": {
-		tier:    "recoverable",
-		what:    "Search the public web for information.",
-		who:     "External search providers — read-only network access.",
-		ifWrong: "No local mutation; queries leave your network.",
-		allow:   "web search requests",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"fetch_url": {
-		tier:    "recoverable",
-		what:    "Fetch content from a URL.",
-		who:     "The remote host — read-only network access.",
-		ifWrong: "No local mutation; the request leaves your network.",
-		allow:   "fetching URLs",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"task": {
-		tier:    "recoverable",
-		what:    "Dispatch a worker to perform assigned work.",
-		who:     "This session — a write-mode worker may mutate files allowed by its tool profile and confinement.",
-		ifWrong: "Worker changes land in overlays until you promote or discard.",
-		allow:   "dispatching workers in this session",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"render_view": {
-		tier:    "recoverable",
-		what:    "Rasterize authored HTML or SVG into a visual mockup.",
-		who:     "This session — a sandboxed headless browser renders markup to an image artifact.",
-		ifWrong: "No project files change; the mockup is session-scoped and can be discarded.",
-		allow:   "rendering visual mockups",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"capture_page": {
-		tier:    "recoverable",
-		what:    "Capture a screenshot and structural snapshot of a page.",
-		who:     "This session — a headless browser visits the target URL or served path.",
-		ifWrong: "Network/local page access leaves your machine; no project files are mutated.",
-		allow:   "capturing page screenshots",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"measure_page": {
-		tier:    "recoverable",
-		what:    "Measure render-tree geometry for a page.",
-		who:     "This session — a headless browser collects layout numbers from the target page.",
-		ifWrong: "Read-only measurement; no project files are mutated.",
-		allow:   "measuring page geometry",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"chown": {
-		tier:    "irreversible",
-		what:    "Change ownership on {{ path }}.",
-		who:     "The named path — ownership affects who can access the file.",
-		ifWrong: "Ownership changes can lock you out until reversed with sufficient privileges.",
-		allow:   "changing file ownership",
-		vars:    map[string]any{"path": "data/db", "project": "my-app"},
-	},
-	"workflow_persist": {
-		tier:    "irreversible",
-		what:    "Persist workflow state to disk.",
-		who:     "Project workflow configuration and run records.",
-		ifWrong: "Saved workflow artifacts affect future runs.",
-		allow:   "persisting workflow state",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"workflow_compose": {
-		tier:    "irreversible",
-		what:    "Compose a new workflow definition.",
-		who:     "Project workflow catalog and future session behavior.",
-		ifWrong: "New workflows change what the agent can start later.",
-		allow:   "composing workflows",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"workflow_compose_from_template": {
-		tier:    "irreversible",
-		what:    "Create a workflow from a template.",
-		who:     "Project workflow catalog and future session behavior.",
-		ifWrong: "Adds a durable workflow the agent can invoke again.",
-		allow:   "creating workflows from templates",
-		vars:    map[string]any{"project": "my-app"},
-	},
-	"workflow_advance": {
-		tier:    "irreversible",
-		what:    "Advance the active workflow phase.",
-		who:     "The running workflow — gates and downstream phases may unlock.",
-		ifWrong: "Phase transitions can be hard to walk back once committed.",
-		allow:   "advancing workflow phases",
-		vars:    map[string]any{"project": "my-app"},
-	},
+	return out, nil
 }
 
 func fatal(err error) {

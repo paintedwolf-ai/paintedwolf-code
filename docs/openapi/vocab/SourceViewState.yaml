@@ -1,0 +1,8 @@
+# SourceViewState — preparation state of one source tree or comparison view.
+name: SourceViewState
+description: Preparation state of one source tree or comparison view.
+go_const_prefix: SourceViewState
+values:
+  - id: preparing
+  - id: ready
+  - id: failed

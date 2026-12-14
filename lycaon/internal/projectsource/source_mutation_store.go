@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -47,7 +48,7 @@ func (s *SourceMutationJournal) load(ctx context.Context, id string) (*sourceMut
 	if err := json.Unmarshal([]byte(planJSON.String), &row.Plan); err != nil {
 		return nil, false, err
 	}
-	row.Status, row.Response = sourceMutationStatus(status), json.RawMessage(response.String)
+	row.Status, row.Response = SourceMutationStatus(status), json.RawMessage(response.String)
 	row.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
 	row.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
 	return row, true, nil
@@ -117,14 +118,14 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 		defer s.stateMu.Unlock()
 		rows := make([]*sourceMutationRow, 0)
 		for _, row := range s.memory {
-			if row.Status == sourceMutationPrepared || row.Status == sourceMutationFileApplied {
+			if row.Status == SourceMutationPrepared || row.Status == SourceMutationFileApplied {
 				copy := *row
 				rows = append(rows, &copy)
 			}
 		}
 		return rows, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_mutations WHERE status IN ('prepared','file_applied') ORDER BY created_at,id`)
+	rows, err := s.db.QueryContext(ctx, inFlightMutationIDsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +160,7 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 // ObservationScope reads the same durable plans used to recover publication.
 // Completed or failed-before-application operations cannot suppress observations.
 func (s *SourceMutationJournal) ObservationScope(ctx context.Context, tx *sql.Tx, projectID string) (sourceledger.MutationObservationScope, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT plan_json FROM source_mutations WHERE project_id=? AND status IN (?,?)`, projectID, sourceMutationPrepared, sourceMutationFileApplied)
+	rows, err := tx.QueryContext(ctx, `SELECT plan_json FROM source_mutations WHERE project_id=? AND status IN (?,?)`, projectID, SourceMutationPrepared, SourceMutationFileApplied)
 	if err != nil {
 		return nil, err
 	}
@@ -222,5 +223,8 @@ func (s *SourceMutationJournal) CommittedSourceResult(ctx context.Context, id st
 	if err != nil || !found {
 		return nil, false, err
 	}
-	return row.Response, row.Status == sourceMutationCommitted, nil
+	return row.Response, row.Status == SourceMutationCommitted, nil
 }
+
+//go:embed in_flight_mutation_i_ds.sql
+var inFlightMutationIDsSQL string

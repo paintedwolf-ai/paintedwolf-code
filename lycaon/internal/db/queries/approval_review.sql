@@ -12,17 +12,15 @@ WITH RECURSIVE ancestors(id, parent_session_id) AS (
 )
 SELECT chat.id AS chat_id,
        CAST(COALESCE((SELECT m.id FROM messages m
-           WHERE m.session_id = chat.id AND m.role = 'user'
-             AND m.origin = 'user' AND m.visibility <> 'internal'
-             AND m.kind <> 'workflow_boundary'
-             AND m.workflow_boundary_json IS NULL
+           WHERE m.session_id = chat.id AND
+             -- codegen:UserInstructionMessage@m:start
+             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary')
+             -- codegen:UserInstructionMessage@m:end
            ORDER BY m.ord DESC LIMIT 1), '') AS TEXT) AS message_id,
        CAST(COALESCE((SELECT c.id FROM checkpoints c
            JOIN checkpoint_resolution_ordinals r ON r.checkpoint_id = c.id
            WHERE c.session_id IN (SELECT f.id FROM family f)
-             AND c.status = 'rejected' AND c.resolved_by = 'human'
-             AND (COALESCE(json_extract(c.result_json, '$.tool.Comments'), '') <> ''
-                  OR COALESCE(json_extract(c.result_json, '$.content_apply.guidance'), '') <> '')
+             AND c.status = 'rejected' AND c.resolved_by = 'human' AND c.carries_guidance = 1
            ORDER BY r.ordinal DESC LIMIT 1), '') AS TEXT) AS direction_id
 FROM chat;
 
@@ -40,17 +38,15 @@ WITH RECURSIVE ancestors(id, parent_session_id) AS (
 ), intent AS (
 SELECT chat.id AS chat_id,
        CAST(COALESCE((SELECT m.id FROM messages m
-           WHERE m.session_id = chat.id AND m.role = 'user'
-             AND m.origin = 'user' AND m.visibility <> 'internal'
-             AND m.kind <> 'workflow_boundary'
-             AND m.workflow_boundary_json IS NULL
+           WHERE m.session_id = chat.id AND
+             -- codegen:UserInstructionMessage@m:start
+             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary')
+             -- codegen:UserInstructionMessage@m:end
            ORDER BY m.ord DESC LIMIT 1), '') AS TEXT) AS message_id,
        CAST(COALESCE((SELECT c.id FROM checkpoints c
            JOIN checkpoint_resolution_ordinals r ON r.checkpoint_id = c.id
            WHERE c.session_id IN (SELECT f.id FROM family f)
-             AND c.status = 'rejected' AND c.resolved_by = 'human'
-             AND (COALESCE(json_extract(c.result_json, '$.tool.Comments'), '') <> ''
-                  OR COALESCE(json_extract(c.result_json, '$.content_apply.guidance'), '') <> '')
+             AND c.status = 'rejected' AND c.resolved_by = 'human' AND c.carries_guidance = 1
            ORDER BY r.ordinal DESC LIMIT 1), '') AS TEXT) AS direction_id
 FROM chat
 )

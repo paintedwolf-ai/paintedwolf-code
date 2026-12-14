@@ -48,7 +48,7 @@ func TestBundledOptionsManifestLoadValidation(t *testing.T) {
 	if diags := workflowvalidation.ValidateBundled(reg, manifests, ruleConfigs); len(diags) > 0 {
 		t.Fatalf("workflowvalidation.ValidateBundled failed: %v", diags)
 	}
-	options, err := manifests.Get("options", "1.0.0")
+	options, err := manifests.Get("options", "1.0.1")
 	testutil.FailErr(t, "manifests.Get options failed", err)
 	if options.Topology != "decision-research-fanout" {
 		t.Fatalf("topology = %q want decision-research-fanout", options.Topology)

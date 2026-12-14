@@ -34,7 +34,7 @@ function assertPlace01(): void {
 }
 
 function assertPlace02(): void {
-  const catalog = readSourceText(join(denSrc, "../shared/app-state-types.ts"));
+  const catalog = readSourceText(join(denSrc, "../shared/shell-vocabulary.generated.ts"));
   expect(catalog).toMatch(/CONTEXT_NAV_CATALOG/);
   const registry = readSourceText(join(denSrc, "components/stage/stage-registry.tsx"));
   expect(registry).toMatch(/export const STAGE_REGISTRY: Record<ContextNavItemId/);

@@ -34,7 +34,7 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 
 	ctx := r.Context()
 	if req.Mode != nil {
-		if *req.Mode != api.SessionModeAgent || (req.Op != "send" && req.Op != "fire_now") {
+		if *req.Mode != api.SessionModeAgent || (req.Op != api.QueueMutateOpSend && req.Op != api.QueueMutateOpFireNow) {
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "Queued sends can only carry an upgrade to Agent mode.")
 			return
 		}
@@ -48,38 +48,38 @@ func (s *Queue) HandleUpdateSessionQueue(w http.ResponseWriter, r *http.Request)
 		err   error
 	)
 	switch req.Op {
-	case "reorder":
+	case api.QueueMutateOpReorder:
 		draft, err = s.Sessions.Chats.Drafts.Reorder(ctx, id, req.ExpectedRevision, req.ItemIDs)
-	case "link":
+	case api.QueueMutateOpLink:
 		draft, err = s.Sessions.Chats.Drafts.Link(ctx, id, req.ExpectedRevision, req.ItemIDs)
-	case "unlink":
+	case api.QueueMutateOpUnlink:
 		draft, err = s.Sessions.Chats.Drafts.Unlink(ctx, id, req.ExpectedRevision, req.ItemIDs)
-	case "remove":
+	case api.QueueMutateOpRemove:
 		if len(req.ItemIDs) == 0 {
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "remove requires item_ids")
 			return
 		}
 		draft, err = s.Sessions.Chats.Drafts.Remove(ctx, id, req.ExpectedRevision, req.ItemIDs)
-	case "update":
+	case api.QueueMutateOpUpdate:
 		if len(req.ItemIDs) != 1 || req.Text == nil {
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "update requires one item id and text")
 			return
 		}
 		draft, err = s.Sessions.Chats.Drafts.UpdateText(ctx, id, req.ExpectedRevision, req.ItemIDs[0], *req.Text)
-	case "hold":
+	case api.QueueMutateOpHold:
 		if req.Hold == nil {
 			s.responses.Fail(w, api.ApiErrorCodeInvalidRequest, "hold requires hold")
 			return
 		}
 		draft, err = s.Sessions.Chats.Drafts.SetHold(ctx, id, req.ExpectedRevision, *req.Hold)
-	case "fire_now":
+	case api.QueueMutateOpFireNow:
 		draft, err = s.Sessions.Chats.Drafts.FireNow(ctx, id, req.ExpectedRevision, req.ItemIDs)
-	case "send":
+	case api.QueueMutateOpSend:
 		draft, err = s.Sessions.Chats.Drafts.Send(ctx, id, req.ExpectedRevision)
-	case "cancel_send":
+	case api.QueueMutateOpCancelSend:
 		draft, err = s.Sessions.Chats.Drafts.CancelSend(ctx, id, req.ExpectedRevision)
 	default:
-		s.responses.FailReason(w, api.ApiErrorCodeInvalidRequest, "unknown op: "+req.Op)
+		s.responses.FailReason(w, api.ApiErrorCodeInvalidRequest, "unknown op: "+string(req.Op))
 		return
 	}
 	if err != nil {

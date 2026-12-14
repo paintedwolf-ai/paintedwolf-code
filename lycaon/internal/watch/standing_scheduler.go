@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string) (WatchRun, error) {
@@ -186,7 +188,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) map[string]bool {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running')`)
+	rRows, rErr := s.db.QueryContext(ctx, busyStandingRunProjectsSQL)
 	if rErr != nil {
 		return projects
 	}
@@ -241,7 +243,7 @@ func reconcileMissedStandingTimersOnStart(ctx context.Context, e *StandingEngine
 			"kind": "timer", "scheduled_for": latest.UTC().Format(time.RFC3339), "catch_up": true, "missed_count": missedCount,
 		}, now)
 	}
-	if isAtOnlyStandingWatch(sw.Conditions) {
+	if isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -391,7 +393,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err != nil {
 		return err
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE watch_id = ? AND status = 'pending'`, nowStr, sw.WatchID); err != nil {
 			return err
 		}
@@ -424,7 +426,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
-	if status != RunPending && isAtOnlyStandingWatch(sw.Conditions) {
+	if status != RunPending && isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, scheduledFor, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -563,7 +565,7 @@ func enqueueStandingChangeRun(ctx context.Context, e *StandingEngine, sw Standin
 			}
 			return commitStandingTx(e, tx)
 		}
-		if sw.Target.Kind == "existing_chat" {
+		if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE run_id = ?`, nowStr, pendingID); err != nil {
 				return err
 			}
@@ -732,13 +734,7 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	var matched int
 	if sessionID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-			SELECT session_id FROM standing_watch_chat_provenance WHERE watch_id = ? AND session_id = ?
-			UNION ALL
-			SELECT st.id FROM sessions st JOIN standing_watch_chat_provenance p ON p.session_id = st.parent_session_id WHERE p.watch_id = ? AND st.id = ?
-			UNION ALL
-			SELECT r.session_id FROM watch_runs r WHERE r.watch_id = ? AND r.session_id = ? AND r.status IN ('running', 'waiting_for_owner')
-		)`, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
+		err := s.db.QueryRowContext(ctx, standingRunSessionSQL, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
 		if err == nil && matched > 0 {
 			return true
 		}
@@ -753,3 +749,9 @@ func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID
 	}
 	return false
 }
+
+//go:embed standing_run_session.sql
+var standingRunSessionSQL string
+
+//go:embed busy_standing_run_projects.sql
+var busyStandingRunProjectsSQL string
