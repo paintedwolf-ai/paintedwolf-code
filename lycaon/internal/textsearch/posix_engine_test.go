@@ -129,3 +129,19 @@ func TestPOSIXEngineRefusesAndMeters(t *testing.T) {
 		t.Fatalf("input bytes: %v", err)
 	}
 }
+
+func TestNamedClassesMatchASCIIByteExpansion(t *testing.T) {
+	engine, err := NewPOSIXEngine()
+	testutil.FailErr(t, "create POSIX engine", err)
+	for name, member := range posixClasses {
+		pattern, err := engine.Compile(t.Context(), "[[:"+name+":]]", true)
+		testutil.FailErr(t, name, err)
+		for i := range 128 {
+			match, err := pattern.Find(t.Context(), []byte{byte(i)}, 0)
+			testutil.FailErr(t, name, err)
+			if (len(match) > 0) != member(byte(i)) {
+				t.Errorf("class %s, byte %d: match=%v, membership=%v", name, i, match, member(byte(i)))
+			}
+		}
+	}
+}
