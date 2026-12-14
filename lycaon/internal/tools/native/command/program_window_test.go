@@ -906,9 +906,9 @@ func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
-	share := filepath.Join(home, ".local", "share")
-	target := filepath.Join(share, "my-project")
-	sibling := filepath.Join(share, "ambient-sibling")
+	base := filepath.Join(home, "outside-base")
+	target := filepath.Join(base, "target-proj")
+	sibling := filepath.Join(base, "unrelated-sibling")
 	ordinaryOutside := filepath.Join(home, "ordinary-outside")
 	for _, dir := range []string{target, sibling, ordinaryOutside} {
 		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(dir, 0o700))
@@ -1053,7 +1053,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	f.Session = workerSess
 	workerBranch := fspath.CanonicalPath(t.TempDir())
 	scratchDir := fspath.CanonicalPath(f.ScratchDir)
-	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
+	target := filepath.Join(home, "outside-worker", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
 
 	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {

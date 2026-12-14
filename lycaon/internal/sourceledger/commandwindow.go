@@ -703,7 +703,7 @@ type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
 	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
-	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, explicit bool, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error
+	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }
 

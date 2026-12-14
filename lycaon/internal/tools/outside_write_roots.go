@@ -23,18 +23,16 @@ type outsideWriteCandidate struct {
 	explicit  bool
 }
 
-// OutsideWriteRoots keeps non-overlapping recordable folders and explicit
-// exact-file targets within the confinement profile, session scratch included,
-// using the single confine.OutsideRecordingPolicy.
+// OutsideWriteRoots sources observation candidates positively from current-action
+// intent — validated ExplicitWriteTargets, non-standing programmatic
+// GrantedWriteRoots, and session scratch — filtered through the single
+// location-independent confine.OutsideRecordingPolicy and verified against the
+// confinement write profile.
 //
-// When this invocation declared ExplicitWriteTargets, inherited unrelated
-// GrantedWriteRoots do not widen observation beyond those explicit targets
-// (and session scratch). When ExplicitWriteTargets is empty, StandingWriteRoots
-// (retained from prior calls or reviewed parents) never select a folder for
-// observation — for either ordinary or user-data folders — while session
-// scratch and programmatic action-scoped roots remain observed. A grant of a
-// whole shared temp location is returned in unobserved instead of being
-// compared.
+// StandingWriteRoots (retained from prior calls or reviewed parents) and
+// ambient OS default write roots never select a folder for observation on their
+// own. A current-action grant of a whole shared temp location is returned in
+// unobserved instead of being compared.
 func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved []string) {
 	if tc.Source.OutsideRoot.ID == "" {
 		return nil, nil
@@ -55,7 +53,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 
 	if len(tc.Files.ExplicitWriteTargets) > 0 {
 		for _, target := range tc.Files.ExplicitWriteTargets {
-			decision := policy.Decide(target.Path, true)
+			decision := policy.Decide(target.Path)
 			if decision.Reason == confine.OutsideRecordingExcludedSharedTemp {
 				if !slices.Contains(unobserved, decision.Canonical) {
 					unobserved = append(unobserved, decision.Canonical)
@@ -72,11 +70,6 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 				byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: target.ExactFile, explicit: true}
 			}
 		}
-		if tc.Host.SessionScratchDir != "" {
-			if decision := policy.Decide(tc.Host.SessionScratchDir, false); decision.Allowed {
-				byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}
-			}
-		}
 	} else {
 		standing := make([]string, 0, len(tc.Files.StandingWriteRoots))
 		for _, root := range tc.Files.StandingWriteRoots {
@@ -84,14 +77,11 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 				standing = append(standing, canonical)
 			}
 		}
-		scratchCanonical := ""
-		if tc.Host.SessionScratchDir != "" {
-			scratchCanonical = fspath.CanonicalPath(tc.Host.SessionScratchDir)
-		}
-		for _, root := range profile {
-			decision := policy.Decide(root, false)
+		for _, root := range tc.Files.GrantedWriteRoots {
+			decision := policy.Decide(root)
 			if decision.Reason == confine.OutsideRecordingExcludedSharedTemp {
-				if !slices.Contains(unobserved, decision.Canonical) {
+				if !slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) &&
+					!slices.Contains(unobserved, decision.Canonical) {
 					unobserved = append(unobserved, decision.Canonical)
 				}
 				continue
@@ -99,14 +89,20 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 			if !decision.Allowed {
 				continue
 			}
-			if scratchCanonical != "" && confine.PathEqual(decision.Canonical, scratchCanonical) {
-				byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}
-				continue
-			}
 			if slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) {
 				continue
 			}
+			if !confine.PathWithinRoots(decision.Canonical, profile) {
+				continue
+			}
 			byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}
+		}
+	}
+	if tc.Host.SessionScratchDir != "" {
+		if decision := policy.Decide(tc.Host.SessionScratchDir); decision.Allowed {
+			if _, exists := byPath[decision.Canonical]; !exists {
+				byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}
+			}
 		}
 	}
 

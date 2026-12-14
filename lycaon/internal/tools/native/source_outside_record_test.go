@@ -17,10 +17,19 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func installBundledProtectedPaths(t *testing.T) {
+	t.Helper()
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+}
+
 func TestOutsideWritesRecordInTheOutsideNamespace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the outside namespace covers host paths with a single root")
 	}
+	installBundledProtectedPaths(t)
 	root := t.TempDir()
 	tctx := nativefixture.Context(root)
 	tctx.Identity.ProjectID = "proj-outside"
@@ -46,6 +55,7 @@ func TestOutsideWritesRecordInTheOutsideNamespace(t *testing.T) {
 }
 
 func TestProjectPathsAndProgramTempStayOutOfTheOutsideNamespace(t *testing.T) {
+	installBundledProtectedPaths(t)
 	root := t.TempDir()
 	tctx := nativefixture.Context(root)
 	tctx.Identity.ProjectID = "proj-outside"
@@ -67,14 +77,21 @@ func TestProjectPathsAndProgramTempStayOutOfTheOutsideNamespace(t *testing.T) {
 	}
 }
 
-func TestNativeWriteToStrictUserDataDescendantRecordsWhileProtectedStaysExcluded(t *testing.T) {
+func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the outside namespace covers host paths with a single root")
 	}
 	home := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("HOME", home)
-	cat, err := sensitivepath.Load(sensitivepath.Bundled())
-	testutil.FailErr(t, "load bundled sensitivepath", err)
+	xdgData := filepath.Join(home, "cfg-data")
+	t.Setenv("XDG_DATA_HOME", xdgData)
+
+	protectedVault := filepath.Join(home, "vault-root", "secrets")
+	overlayDir := t.TempDir()
+	overlayYAML := "version: 1\nlocations:\n  - id: synthetic-vault\n    title: Synthetic vault\n    mode: any\n    protected: true\n    paths: [" + protectedVault + "]\n"
+	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
+	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
+	testutil.FailErr(t, "load sensitivepath", err)
 	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
 	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
 
@@ -83,25 +100,29 @@ func TestNativeWriteToStrictUserDataDescendantRecordsWhileProtectedStaysExcluded
 	tctx.Identity.ProjectID = "proj-outside"
 	tctx.Source.OutsideRoot = projectroot.OutsideRef("outside-root")
 
-	userNote := filepath.Join(home, ".local", "share", "my-project", "note.txt")
-	testutil.FailErr(t, "mkdir user dir", os.MkdirAll(filepath.Dir(userNote), 0o700))
-	in, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: userNote})
-	if !ok || in.RootID != "outside-root" {
-		t.Fatalf("strict user-data native write = (%q, %v), want outside-root", in.RootID, ok)
+	for _, note := range []string{
+		filepath.Join(home, "work-ordinary", "target-a", "note.txt"),
+		filepath.Join(xdgData, "target-b", "note.txt"),
+	} {
+		testutil.FailErr(t, "mkdir user dir", os.MkdirAll(filepath.Dir(note), 0o700))
+		in, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: note})
+		if !ok || in.RootID != "outside-root" {
+			t.Fatalf("outside native write %s = (%q, %v), want outside-root", note, in.RootID, ok)
+		}
 	}
 
-	protectedPKI := filepath.Join(home, ".local", "share", "pki", "cert9.db")
-	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedPKI}); ok {
-		t.Fatal("protected ~/.local/share/pki native write must not enter source history")
+	protectedFile := filepath.Join(protectedVault, "token.dat")
+	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedFile}); ok {
+		t.Fatal("protected catalog native write must not enter source history")
 	}
-	protectedStore := filepath.Join(home, ".local", "share", "pnpm", "store", "pkg")
+	protectedStore := filepath.Join(xdgData, "pnpm", "store", "pkg")
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedStore}); ok {
 		t.Fatal("protected pnpm/store native write must not enter source history")
 	}
 
-	// Missing policy source fails closed for strict user-data descendants.
+	// Missing policy source fails closed uniformly for every outside path.
 	confine.SetProtectedObservationPathsSource(nil)
-	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: userNote}); ok {
-		t.Fatal("strict user-data native write must fail closed when policy source is unavailable")
+	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: filepath.Join(home, "work-ordinary", "target-a", "note.txt")}); ok {
+		t.Fatal("outside native write must fail closed when policy source is unavailable")
 	}
 }

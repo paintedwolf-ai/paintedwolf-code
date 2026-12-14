@@ -252,7 +252,7 @@ func nearestExistingAncestor(path string) (string, os.FileInfo, error) {
 // snapshotted.
 func liveOutsideSpec(spec OutsideRootSpec, sessionScratch string) (OutsideRootSpec, bool) {
 	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: sessionScratch})
-	if !policy.Decide(spec.Path, spec.Explicit).Allowed {
+	if !policy.Decide(spec.Path).Allowed {
 		return OutsideRootSpec{}, false
 	}
 	live := spec
@@ -286,7 +286,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 			continue
 		}
 		if folder.spec.ExactFile {
-			state, err := captureExactFileState(ctx, folder.spec.Path, folder.spec.Explicit, nil, policy)
+			state, err := captureExactFileState(ctx, folder.spec.Path, nil, policy)
 			if err != nil {
 				slog.InfoContext(ctx, "command window outside exact baseline", "window_id", w.id, "path", folder.spec.Path, "err", err)
 				w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path,
@@ -437,7 +437,7 @@ func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWind
 	var changedAbs []string
 	err := s.snapshots.Diff(ctx, comparison.start.ID, comparison.end.ID, func(change sourcesnapshot.Change) error {
 		absPath := filepath.Join(change.RootPath(), filepath.FromSlash(change.Path()))
-		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath, spec.Explicit).Allowed {
+		if isOmittedPath(absPath, spec.Omit) || !policy.Decide(absPath).Allowed {
 			return nil
 		}
 		changedAbs = append(changedAbs, absPath)
