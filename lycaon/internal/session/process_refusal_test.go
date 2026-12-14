@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -518,7 +519,32 @@ func TestRecallPostInvokeSandboxRefusalRoutingIsolation(t *testing.T) {
 		t.Fatalf("job.output routing leaked cross-domain policy: %+v", jobFacts)
 	}
 
-	// 3. Unrelated recall (query, held.call, flat legacy args) fires neither terminal nor command refusal policies.
+	// 2b. Actual runtime providerwire RawSizedJSONObject args route identically.
+	rawTermArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"terminal.output","params":{"id":"term-raw"}}}`, false, true)
+	_, rawTermFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-term"}, "recall", rawTermArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !rawTermFacts.HasCode(isolation.CodeTerminalOperationRefused) || rawTermFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+		t.Fatalf("raw providerwire terminal.output routing mismatch: %+v", rawTermFacts)
+	}
+	rawJobArgs, _, _, _ := providerwire.DecodeToolCallArguments(`{"record":{"view":"job.output","params":{"handle":"cmd-raw","cursor":0}}}`, false, true)
+	_, rawJobFacts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "iso-raw-job"}, "recall", rawJobArgs, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+	if !rawJobFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || rawJobFacts.HasCode(isolation.CodeTerminalOperationRefused) {
+		t.Fatalf("raw providerwire job.output routing mismatch: %+v", rawJobFacts)
+	}
+
+	// 3. Withheld views cannot trigger sandbox advice merely by naming them in record.view.
+	withheldCtx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"recall", "command", "command_stop", "terminal_open"}).
+		WithRecallViews(map[string]bool{"held.call": true}))
+	for label, args := range map[string]map[string]any{
+		"withheld_terminal": termArgs,
+		"withheld_job":      jobArgs,
+	} {
+		_, withheldFacts := mgr.ToolPolicy.AfterTool(withheldCtx, &api.Session{ID: "iso-" + label}, "recall", args, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+		if withheldFacts.HasCode(isolation.CodeTerminalOperationRefused) || withheldFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+			t.Fatalf("withheld view (%s) triggered sandbox refusal policy: %+v", label, withheldFacts)
+		}
+	}
+
+	// 4. Unrelated recall (query, held.call, flat legacy args) fires neither terminal nor command refusal policies.
 	for label, args := range map[string]map[string]any{
 		"query":     {"query": "something"},
 		"held.call": {"record": map[string]any{"view": "held.call", "params": map[string]any{"handle": "h-1"}}},

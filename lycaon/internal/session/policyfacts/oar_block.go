@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,14 +23,6 @@ func (m *Service) Block(ctx context.Context, anchor string, sess *api.Session, t
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	if tool == "recall" {
-		if view := recallViewFromToolArgs(args); view != "" {
-			if gc.ObservationData == nil {
-				gc.ObservationData = map[string]any{}
-			}
-			gc.ObservationData["tool_recall_view"] = view
-		}
-	}
 	if m.MCP != nil {
 		oar.ObserveMCPStructuralPre(gc, tool, m.MCP)
 	}
@@ -218,7 +212,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
 	if tool == "recall" {
-		if view := recallViewFromToolArgs(args); view != "" {
+		if view := authorizedPostInvokeRecallView(ctx, args); view != "" {
 			if gc.ObservationData == nil {
 				gc.ObservationData = map[string]any{}
 			}
@@ -285,14 +279,6 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 	}
 	gc := oar.NewGuardContext()
 	m.FillSessionFacts(ctx, gc, sess, tool, args)
-	if tool == "recall" {
-		if view := recallViewFromToolArgs(args); view != "" {
-			if gc.ObservationData == nil {
-				gc.ObservationData = map[string]any{}
-			}
-			gc.ObservationData["tool_recall_view"] = view
-		}
-	}
 	gc.SetContentObservation(observation)
 	res, err := m.Pipeline.EvaluateBlock(ctx, anchor, gc)
 	if err != nil {
@@ -304,19 +290,14 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 	return m.feedback.RenderResult(ctx, anchor, res)
 }
 
-func recallViewFromToolArgs(args map[string]any) string {
-	if args == nil {
+func authorizedPostInvokeRecallView(ctx context.Context, args map[string]any) string {
+	req, err := recall.ParseAndValidateRecordArgs(args)
+	if err != nil || req == nil || strings.TrimSpace(req.View) == "" {
 		return ""
 	}
-	var rec map[string]any
-	switch v := args["record"].(type) {
-	case map[string]any:
-		rec = v
-	case interface{ RawJSONObject() (map[string]any, int) }:
-		rec, _ = v.RawJSONObject()
-	default:
+	view := strings.TrimSpace(req.View)
+	if reach := toolreach.FromContext(ctx); reach.Known() && !reach.RecallViewAllowed(view) {
 		return ""
 	}
-	view, _ := rec["view"].(string)
-	return strings.TrimSpace(view)
+	return view
 }
