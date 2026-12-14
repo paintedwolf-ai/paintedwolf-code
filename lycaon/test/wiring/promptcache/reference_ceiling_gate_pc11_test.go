@@ -584,10 +584,10 @@ func pc11ProjectToolMetas(
 	}
 	watchConditions := slices.Clone(prof.WatchConditions)
 	waitConditions := slices.Clone(prof.WaitConditions)
-	// executor_tool_metadata.go:160-166 (ProfileCanPark): checks whether "wait"
-	// is visible to the profile (prof.Tools["wait"]), not merely on the current
-	// surface's immediate floor.
-	profileHasWait := prof.Tools["wait"] || prof.StickyTools["wait"]
+	// executor_tool_metadata.go:160-166,206-222 (ProfileCanPark / toolVisibleForFilter):
+	// checks profile visibility (allowed and not denied) plus wait_conditions
+	// (process_done) via toolschema.CanParkCommand.
+	profileHasWait := !slices.Contains(prof.DenyTools, "wait") && (prof.Tools["wait"] || prof.StickyTools["wait"] || prof.DeferredTools["wait"])
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
 	canPark := toolschema.CanParkCommand(profileID, profileHasWait, waitConditions)
 	opts := toolschema.ProjectOptions{
@@ -7895,20 +7895,37 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	requireBoolVar(askVars, "observe_investigate", "profile_command_external_exec", false)
 	requireBoolVar(buildVars, "implement_investigate", "profile_command_mutation", true)
 	requireBoolVar(buildVars, "implement_investigate", "profile_command_external_exec", true)
-	// ProfileCanPark control (executor_tool_metadata.go:160-166): coordinator
-	// Build retains command park fields even when wait is deferred (not in
-	// implement_investigate floor), while explore_readonly prunes them.
+	// ProfileCanPark control (executor_tool_metadata.go:160-166, toolschema/projection.go:337-342):
+	// PruneCommandParkSchema deletes until_complete. Both coordinator (where wait
+	// is deferred on implement_investigate) and explore_readonly declare wait: sticky
+	// and process_done, so both retain until_complete; a profile lacking process_done
+	// or wait visibility prunes until_complete.
 	_, buildCoordProj, err := pc11ProjectToolMetas(catalog, toolProfiles, prompts.CoordinatorProfileID, buildList, false)
 	testutil.FailErr(t, "pc11ProjectToolMetas coordinator build", err)
 	buildCmdProps, ok := buildCoordProj["command"]["properties"].(map[string]any)
 	if !ok {
 		t.Fatalf("coordinator build command schema missing properties map")
 	}
-	if _, hasPark := buildCmdProps["park_after_seconds"]; !hasPark {
-		t.Fatalf("coordinator build command schema must retain park_after_seconds (wait is visible in coordinator profile)")
+	if _, hasUntilComplete := buildCmdProps["until_complete"]; !hasUntilComplete {
+		t.Fatalf("coordinator build command schema must retain until_complete (wait + process_done visible in coordinator profile)")
 	}
-	if _, hasPark := workerCmdProps["park_after_seconds"]; hasPark {
-		t.Fatalf("explore_readonly command schema must prune park_after_seconds")
+	if _, hasUntilComplete := workerCmdProps["until_complete"]; !hasUntilComplete {
+		t.Fatalf("explore_readonly command schema must retain until_complete (wait + process_done visible in explore_readonly profile)")
+	}
+	noParkProfiles := slices.Clone(toolProfiles)
+	for i := range noParkProfiles {
+		if noParkProfiles[i].ID == "explore_readonly" {
+			noParkProfiles[i].WaitConditions = nil
+		}
+	}
+	_, noParkProj, err := pc11ProjectToolMetas(catalog, noParkProfiles, "explore_readonly", []string{"command"}, false)
+	testutil.FailErr(t, "pc11ProjectToolMetas no-park profile", err)
+	noParkCmdProps, ok := noParkProj["command"]["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("no-park command schema missing properties map")
+	}
+	if _, hasUntilComplete := noParkCmdProps["until_complete"]; hasUntilComplete {
+		t.Fatalf("profile without process_done wait_conditions must prune until_complete")
 	}
 	// RunStateRunning overlay control (surface/profile.go:73-75,262-265):
 	// binding the running workflow overlay increases standing prompt tokens.
