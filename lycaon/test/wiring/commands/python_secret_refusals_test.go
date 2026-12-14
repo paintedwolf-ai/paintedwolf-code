@@ -60,7 +60,7 @@ func TestPythonRefusalsUseNativeSecretHistory(t *testing.T) {
 			defer server.Close()
 			grantPythonReceiver(t, run, server)
 			code := "import requests\nrequests.get(" + strconv.Quote(server.URL) + ",headers={'X-Api-Key':" + strconv.Quote(ref) + "})"
-			run.script.Steps = []wiring.CitableStep{pythonCall(code)}
+			run.script.Steps = []wiring.CitableStep{pythonFile(t, run, code)}
 			promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check refused request")
 			assertPythonContainment(t, run, sinkSentinel, wantStop)
 			if received.Load() != 0 {
@@ -108,7 +108,7 @@ func TestPythonRefusesReferencesOutsideRequestSlots(t *testing.T) {
 			defer receiver.Close()
 			grantPythonReceiver(t, run, receiver)
 			ref := run.generatedReference(t, sess, secretcap.ScopeChat)
-			run.script.Steps = []wiring.CitableStep{pythonCall(strings.Join([]string{"import requests", "url=" + strconv.Quote(receiver.URL), "ref=" + strconv.Quote(ref), tc.call}, "\n"))}
+			run.script.Steps = []wiring.CitableStep{pythonFile(t, run, strings.Join([]string{"import requests", "url=" + strconv.Quote(receiver.URL), "ref=" + strconv.Quote(ref), tc.call}, "\n"))}
 			promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check request slots")
 			assertPythonContainment(t, run, sinkSentinel, "SECRET_REFERENCE_OUTSIDE_SINK")
 			if count.Load() != 0 {

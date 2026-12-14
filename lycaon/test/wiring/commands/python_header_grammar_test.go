@@ -23,8 +23,8 @@ func TestPythonHeaderValidationSharesReferenceGrammar(t *testing.T) {
 	}
 	wire, err := json.Marshal(cases)
 	testutil.FailErr(t, "encode header grammar fixtures", err)
-	const code = `import json,requests,sys
-for item in json.loads(sys.argv[1]):
+	const code = `import json,requests
+for item in json.load(open("grammar.json")):
     try:
         requests.models.check_header_validity((item["Name"],"value"))
         accepted=True
@@ -32,7 +32,8 @@ for item in json.loads(sys.argv[1]):
         accepted=False
     assert accepted == item["Reference"]
 print("grammar-checked")`
-	run.script.Steps = []wiring.CitableStep{pythonCall(code, string(wire))}
+	run.seed(t, "grammar.json", string(wire))
+	run.script.Steps = []wiring.CitableStep{pythonCall(code)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check header validation")
 	resultProgram, result := lastPythonStage(t, run)
 	if !result.CleanCompletion || !strings.Contains(resultProgram.Stdout, "grammar-checked") {

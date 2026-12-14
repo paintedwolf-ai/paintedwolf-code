@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -29,11 +30,20 @@ func putPythonVariable(t *testing.T, run *secretSinkRun, sess *wire.Session, nam
 	return result.Metadata, err
 }
 
-func guestStdout(t *testing.T, run *secretSinkRun, tc tools.ToolContext, code string, args ...string) string {
+func guestCommand(t *testing.T, run *secretSinkRun, tc tools.ToolContext, code string) string {
 	t.Helper()
 	tc.Identity.ToolCallID = uuid.NewString()
-	answer, err := pycommandfixture.Run(t, t.Context(), run.h.ToolRegistry, run.h.Sessions.Invocations, pythonSource(code, args...), tc)
+	tc.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
+	tc.Source.SourceWorkspaceKind = wire.SourceWorkspaceKindProject
+	answer, err := pycommandfixture.Run(t, t.Context(), run.h.ToolRegistry, run.h.Sessions.Invocations, pythonSource(code), tc)
 	testutil.FailErr(t, "invoke bundled Python", err)
+	return answer
+}
+
+func guestStdout(t *testing.T, run *secretSinkRun, tc tools.ToolContext, code string) string {
+	t.Helper()
+	answer := guestCommand(t, run, tc, code)
 	resp := run.h.SettledCommandOutcome(t, tc.Identity.SessionID, answer)
 	if strings.Contains(answer, sinkSentinel) || strings.Contains(resp.Stdout+resp.Stderr, sinkSentinel) || resp.Status != 0 || len(resp.PythonRuntimes) != 1 || !resp.PythonRuntimes[0].CleanCompletion {
 		t.Fatalf("guest outcome: exit %d, stop %s, stderr bytes %d", resp.Status, resp.StopCode, len(resp.Stderr))
@@ -59,9 +69,9 @@ func TestPythonSecretEnvironmentP4(t *testing.T) {
 	if got := guestStdout(t, run, tc, keys); got != "['GRAFANA_ADMIN_PASSWORD', 'GRAFANA_PASS', 'PYTHONDONTWRITEBYTECODE', 'TEMP', 'TMP', 'TMPDIR', 'output', 'scratch']\n" {
 		t.Fatal("stored explicit and derived names missing from guest")
 	}
-	const inspect = `import os, sys
+	const inspect = `import os
 ref = os.environ["GRAFANA_PASS"]
-assert ref == sys.argv[1] == os.getenv("GRAFANA_PASS") == os.environ.get("GRAFANA_PASS")
+assert ref == open("expected-ref.txt").read() == os.getenv("GRAFANA_PASS") == os.environ.get("GRAFANA_PASS")
 assert len(ref) == 59 and ref[:2] == "{{"
 assert os.getenv("NOPE") is None
 try:
@@ -69,13 +79,15 @@ try:
 except KeyError:
     print("OK", "GRAFANA_ADMIN_PASSWORD" in os.environ)
 `
-	if guestStdout(t, run, tc, inspect, chat.Reference) != "OK True\n" {
+	run.seed(t, "expected-ref.txt", chat.Reference)
+	if guestStdout(t, run, tc, inspect) != "OK True\n" {
 		t.Fatal("chat shadowing, opacity or absent variable differs")
 	}
 	sibling, err := run.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: sess.ProjectID}, sess.ProjectID)
 	testutil.FailErr(t, "create sibling chat", err)
 	siblingTC := run.h.CoordinatorToolContext(t, t.Context(), sibling, run.dir)
-	if guestStdout(t, run, siblingTC, inspect, project.Reference) != "OK False\n" {
+	run.seed(t, "expected-ref.txt", project.Reference)
+	if guestStdout(t, run, siblingTC, inspect) != "OK False\n" {
 		t.Fatal("sibling saw a chat binding")
 	}
 	otherProject := uuid.NewString()
@@ -137,10 +149,8 @@ func TestPythonSecretVariableQueryPosition(t *testing.T) {
 	testutil.FailErr(t, "create guest variable", err)
 	target, requests := startSecretUseRecorder(t, run)
 	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
-	tc.Identity.ToolCallID = uuid.NewString()
 	code := fmt.Sprintf(`import os, requests; requests.get(%q, params={"t": os.environ["GRAFANA_PASS"]})`, target)
-	result, err := pycommandfixture.Run(t, t.Context(), run.h.ToolRegistry, run.h.Sessions.Invocations, pythonSource(code), tc)
-	testutil.FailErr(t, "invoke Python with query parameter", err)
+	result := guestCommand(t, run, tc, code)
 	stop := run.h.SettledCommandOutcome(t, run.session, result).Refusal
 	if stop == nil || stop.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || stop.Details["secret_request_position"] != "url" {
 		t.Fatal("query parameter did not return the typed URL refusal")

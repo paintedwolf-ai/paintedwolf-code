@@ -118,8 +118,8 @@ func TestPythonManagedRedirectOnAdmittedRoute(t *testing.T) {
 					value = run.generatedReference(t, sess, secretcap.ScopeChat)
 				}
 				if tool == "python" {
-					const code = "import requests,sys\nr=requests.get(sys.argv[1],headers={'X-Fixture':sys.argv[2]})\nassert r.text=='ordinary redirect arrived' and len(r.history)==1\nprint('arrived')"
-					run.script.Steps = []wiring.CitableStep{pythonCall(code, from.URL+"/start", value)}
+					const code = "import requests, json\nurl, value = json.load(open('inputs.json'))\nr=requests.get(url,headers={'X-Fixture':value})\nassert r.text=='ordinary redirect arrived' and len(r.history)==1\nprint('arrived')"
+					run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, code, from.URL+"/start", value)}
 				} else {
 					run.script.Steps = []wiring.CitableStep{{Command: "curl -sL -H 'X-Fixture: " + value + "' " + from.URL + "/start"}}
 				}

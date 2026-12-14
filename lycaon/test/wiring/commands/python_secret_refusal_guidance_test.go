@@ -78,7 +78,7 @@ func TestPythonSecretRefusalReadoutsAtBothEntries(t *testing.T) {
 					statement = fmt.Sprintf("requests.get(%q, headers={'X-Api-Key': %q})", receiver.URL, ref)
 				}
 				code := "import requests\ndef test_request():\n    " + statement + "\n"
-				step := pythonCall(code + "test_request()")
+				step := pythonFile(t, run, code+"test_request()")
 				if tool == "pytest" {
 					run.seed(t, "test_refusal.py", code)
 					step = wiring.CitableStep{Command: "pytest -q test_refusal.py"}

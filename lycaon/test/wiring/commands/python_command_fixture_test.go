@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +25,21 @@ func pythonCall(code string, args ...string) wiring.CitableStep {
 
 func bundledPythonStep(source string) wiring.CitableStep {
 	return wiring.CitableStep{Tool: "command", Args: map[string]any{"command": source, "python_runtime": command.PythonRuntimeBundled}}
+}
+
+// Managed references belong in the guest's data or script, never in command argv.
+func pythonFile(t *testing.T, run *secretSinkRun, source string) wiring.CitableStep {
+	t.Helper()
+	run.seed(t, "probe.py", source)
+	return bundledPythonStep("python3 probe.py")
+}
+
+func pythonWithInputs(t *testing.T, run *secretSinkRun, source string, values ...string) wiring.CitableStep {
+	t.Helper()
+	data, err := json.Marshal(values)
+	testutil.FailErr(t, "encode guest inputs", err)
+	run.seed(t, "inputs.json", string(data))
+	return pythonFile(t, run, source)
 }
 
 // These scenarios mix single-stage Python programs with other commands.
@@ -59,7 +75,7 @@ func lastPythonStage(t *testing.T, run *secretSinkRun) (command.ProgramOutcome, 
 		}
 		program := run.h.SettledCommandOutcome(t, run.session, msg.ToolResult.Content)
 		if len(program.PythonRuntimes) != 1 {
-			t.Fatalf("program %s has %d Python stages, want one", program.ProgramID, len(program.PythonRuntimes))
+			t.Fatalf("program %s has %d Python stages, want one (status=%d stop=%s)", program.ProgramID, len(program.PythonRuntimes), program.Status, program.StopCode)
 		}
 		stage := program.PythonRuntimes[0]
 		if stage.ProgramID != program.ProgramID || stage.InitiatingTool != msg.ToolResult.Tool || stage.StageExecutionID == "" || stage.RuntimeKind != command.PythonRuntimeBundled || stage.ExecutionID == "" {

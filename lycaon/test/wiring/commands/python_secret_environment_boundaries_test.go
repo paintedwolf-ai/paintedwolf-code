@@ -22,7 +22,8 @@ func TestPythonSecretEnvironmentStoreOutage(t *testing.T) {
 	})
 	text := strings.Join(result.toolText, "\n")
 	if !strings.Contains(text, "SECRET_STORE_UNAVAILABLE") || result.sentinelLeaks || len(result.seen) != 0 {
-		t.Fatal("stored Python result did not withhold invocation with the store outage code")
+		codes := regexp.MustCompile("[A-Z]+(?:_[A-Z]+)+").FindAllString(text, 4)
+		t.Fatalf("expected a store outage before guest launch: results=%d codes=%v leaks=%v deliveries=%d", len(result.toolText), codes, result.sentinelLeaks, len(result.seen))
 	}
 	for _, detail := range []string{"guest-executed", "no such column", "SQL logic error", "unavailable_fixture_variable", "managed_secrets.variable"} {
 		if strings.Contains(text, detail) {
