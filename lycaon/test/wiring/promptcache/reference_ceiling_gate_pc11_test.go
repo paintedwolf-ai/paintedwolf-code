@@ -2083,6 +2083,16 @@ func pc11MeasureModReadTurns(
 		openaiToolCallDelta, mod001RawJSON, nil
 }
 
+// pc11ScriptedWorkerCharter is the single shared scripted worker charter used
+// by both pc11RenderWorkerAssignmentPrompt and pc11CountWorkerRoundInject
+// (20261214T190649Z-round-charter.md).
+func pc11ScriptedWorkerCharter() api.WorkerTaskCharter {
+	return api.WorkerTaskCharter{
+		Goal:     "Inspect worker_a.go and report WorkerAnchorA.",
+		DoneWhen: []string{"Return grounded results for the focused assignment."},
+	}
+}
+
 func pc11RenderWorkerAssignmentPrompt() (string, error) {
 	const (
 		synthSessionID = "00000000-0000-4000-8000-000000000031"
@@ -2117,10 +2127,7 @@ func pc11RenderWorkerAssignmentPrompt() (string, error) {
 		AgentType:   orchestration.ProfileRepoResearcher,
 		WorkerJobID: synthJobID,
 		Scope:       scope,
-		Charter: api.WorkerTaskCharter{
-			Goal:     "Inspect worker_a.go and report WorkerAnchorA.",
-			DoneWhen: []string{"Return grounded results for the focused assignment."},
-		},
+		Charter:     pc11ScriptedWorkerCharter(),
 	}
 	assignment, err := inject.RenderWorkerTaskAssignment(context.Background(), renderer, in)
 	if err != nil {
@@ -3169,9 +3176,7 @@ func pc11CountWorkerRoundInject(counter promptcachesim.UnitCounter) (int, error)
 	renderer := prompts.NewInjectRenderer(engine)
 	block := inject.RenderWorkerRoundBlock(context.Background(), renderer, synthWorkerSessionID, inject.WorkerRoundFrame{
 		Ordinal: 1,
-		Charter: spawn.Charter{
-			Goal: "Inspect worker_a.go and report WorkerAnchorA.",
-		},
+		Charter: pc11ScriptedWorkerCharter(),
 	})
 	content := strings.TrimSpace(block.Header + "\n\n" + block.Messages)
 	if block.Header == "" || content == "" {
