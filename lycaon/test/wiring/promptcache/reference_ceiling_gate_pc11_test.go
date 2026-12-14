@@ -2084,8 +2084,7 @@ func pc11MeasureModReadTurns(
 }
 
 // pc11ScriptedWorkerCharter is the single shared scripted worker charter used
-// by both pc11RenderWorkerAssignmentPrompt and pc11CountWorkerRoundInject
-// (20261214T190649Z-round-charter.md).
+// by both pc11RenderWorkerAssignmentPrompt and pc11CountWorkerRoundInject.
 func pc11ScriptedWorkerCharter() api.WorkerTaskCharter {
 	return api.WorkerTaskCharter{
 		Goal:     "Inspect worker_a.go and report WorkerAnchorA.",
@@ -2358,7 +2357,7 @@ type pc11ExecutableSourceCounts struct {
 
 // pc11HostEstimateCounter wraps tokenest.EstimateDefault as a UnitCounter so
 // host foreground-fit and canonical transcript estimates stay strictly decoupled
-// from simulator billing-unit counters (20261214T162417Z).
+// from simulator billing-unit counters.
 func pc11HostEstimateCounter() promptcachesim.UnitCounter {
 	return promptcachesim.NewFixtureCounter("pc11-host-tokenest", tokenest.EstimateDefault)
 }
@@ -2370,6 +2369,41 @@ func pc11ProviderUsageCounter() promptcachesim.UnitCounter {
 	return promptcachesim.NewFixtureCounter("pc11-provider-usage-char4", func(s string) int {
 		return max(1, len(s)/4)
 	})
+}
+
+// pc11CompileSurfaceToolPlan compiles the host tool plan for surfaceID using
+// surface.CompileToolPlan so Ask surfaces (observe_investigate) automatically
+// receive applyAskCatalogCeiling and workflow-inactive ask_user/update_progress
+// clamping (surface/profile.go:352-374).
+func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("load tool profiles: %w", err)
+	}
+	mode := api.SessionModeAgent
+	if surfaceID == "observe_investigate" {
+		mode = api.SessionModeAsk
+	}
+	plan, err := surface.CompileToolPlan(surface.TurnProfile{
+		SurfaceID:   surfaceID,
+		SessionMode: mode,
+	}, 1)
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("compile surface tool plan %s: %w", surfaceID, err)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  toolProfiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: surfaceID,
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
+	}
+	return reader, nil
 }
 
 // pc11RenderCoordinatorStandingPrompt renders the actual coordinator standing
@@ -2386,31 +2420,9 @@ func pc11RenderCoordinatorStandingPrompt(
 	if root == "" {
 		return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 	}
-	toolProfiles, err := sandbox.LoadToolProfiles()
+	reader, err := pc11CompileSurfaceToolPlan(surfaceID)
 	if err != nil {
-		return 0, fmt.Errorf("load tool profiles: %w", err)
-	}
-	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
-	if err != nil {
-		return 0, fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
-	}
-	if surfaceID == "observe_investigate" {
-		// worker_tool_plan.go:180-182: Ask mode without an active workflow run
-		// omits ask_user and update_progress from the offered tool plan and
-		// therefore from rendered standing tool procedures.
-		plan = plan.Without("ask_user", "update_progress")
-	}
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles:  toolProfiles,
-		RootCount: 1,
-	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: surfaceID,
-		Plan:      plan,
-		Offered:   plan.ImmediateNames(),
-	})
-	if err != nil {
-		return 0, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
+		return 0, err
 	}
 	occ := map[string]any{
 		"project_dir":    "/workspace",
@@ -2633,12 +2645,16 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 		}
 		reader, err = prompts.DeclaredReader(stockCatalog, orchestration.ProfileRepoResearcher)
 	} else {
-		plan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
+		mode := api.SessionModeAgent
+		if surfaceID == "observe_investigate" {
+			mode = api.SessionModeAsk
+		}
+		plan, pErr := surface.CompileToolPlan(surface.TurnProfile{
+			SurfaceID:   surfaceID,
+			SessionMode: mode,
+		}, 1)
 		if pErr != nil {
 			return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, pErr)
-		}
-		if surfaceID == "observe_investigate" {
-			plan = plan.Without("ask_user", "update_progress")
 		}
 		reader, err = prompts.NewReader(prompts.HostFacts{
 			Profiles:  toolProfiles,
@@ -2690,7 +2706,7 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 	}
 	// Pin host facts deterministically to the Linux capture provenance
 	// (linux/amd64, go 1.27.5) rather than probing runtime.GOOS/GOARCH or PATH
-	// on the replay host (20261214T185008Z, 20261214T185609Z).
+	// on the replay host.
 	hostSlice := &api.BoardHostSlice{
 		OS:              "linux",
 		Arch:            "amd64",
@@ -3568,7 +3584,7 @@ func pc11VisibleTurns(canonical []pc11HistTurn, heldFitStart, wsStart, viewCover
 		if inSplicedView {
 			// Preserve the spliced view.Messages cost on the visible copy (without
 			// mutating canonical histTurns) so foreground drop loops subtract the
-			// exact same token count that was added to visFitDriver (20261214T173303Z).
+			// exact same token count that was added to visFitDriver.
 			visTurn.fitBindingTokens = t.driverTokens()
 		}
 		vis = append(vis, visTurn)
@@ -4256,7 +4272,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	// Resolve the fixture provider usage counter (host_48cell_matrix_test.go:828)
 	// independently of the caller's billing counter so reported-usage calibration
 	// matches the loopback provider on both routes AND cannot shift when simulator
-	// billing units change (20261214T163214Z).
+	// billing units change.
 	providerCounter := pc11ProviderUsageCounter()
 	providerSrc := src
 	if providerCounter.Identity != counter.Identity {
@@ -7299,7 +7315,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if buildCmdWire <= askWire || buildCmdFit <= askFit {
 		t.Fatalf("expected build command projection (%d/%d) > ask (%d/%d)", buildCmdWire, buildCmdFit, askWire, askFit)
 	}
-	// 1b. Tool-identity verification (20261214T180712Z): bundled skills are
+	// 1b. Tool-identity verification: bundled skills are
 	//     discovered so skills_read stays offered on observe_investigate and
 	//     implement_investigate, while implement_park omits it by surface floor.
 	askList, buildList, parkList, _, err := pc11LoadActiveToolLists()
@@ -7326,26 +7342,17 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("expected ProjectProviderToolMeta to compact update_progress.objective, got progFit=%d", progFit)
 	}
 
-	// 1c. Bundled stock skills & implement-spawn projection (20261214T182808Z):
+	// 1c. Bundled stock skills & implement-spawn projection:
 	//     ResolveStockCatalog isolates bundled skills from local device extension
 	//     state, filters per-surface via SkillToolsOfferedForReader, and returns
 	//     a deterministic sorted list; RenderImplementSpawnInject renders the real
 	//     spawn guidance when task is offered.
-	toolProfiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles", err)
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
-		sPlan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
-		testutil.FailErr(t, "CompileSurfacePlan "+surfaceID, pErr)
-		if surfaceID == "observe_investigate" {
-			sPlan = sPlan.Without("ask_user", "update_progress")
+		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
+		testutil.FailErr(t, "pc11CompileSurfaceToolPlan "+surfaceID, rErr)
+		if surfaceID == "observe_investigate" && rdr.ToolAddressable("task") {
+			t.Fatalf("observe_investigate in Ask mode must clamp deferred task via applyAskCatalogCeiling")
 		}
-		rdr, rErr := prompts.NewReader(prompts.HostFacts{Profiles: toolProfiles, RootCount: 1}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID,
-			SurfaceID: surfaceID,
-			Plan:      sPlan,
-			Offered:   sPlan.ImmediateNames(),
-		})
-		testutil.FailErr(t, "NewReader "+surfaceID, rErr)
 		skItems, sErr := pc11LoadStockSkillsForReader(rdr)
 		testutil.FailErr(t, "pc11LoadStockSkillsForReader "+surfaceID, sErr)
 		if len(skItems) == 0 {
@@ -7378,7 +7385,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if len(buildBoard) <= len(askBoard) {
 		t.Fatalf("expected build board orientation (%d chars) > ask (%d chars)", len(buildBoard), len(askBoard))
 	}
-	// Replay-host independence control (20261214T185008Z): altering PATH on the
+	// Replay-host independence control: altering PATH on the
 	// evaluating machine must not change the rendered offline board orientation.
 	t.Setenv("PATH", "/nonexistent-pc11-path-control")
 	askBoardAltEnv, err := pc11RenderBoardOrientationInject("review_short", "observe_investigate", false, askList)
@@ -7474,7 +7481,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if bindTok <= 0 || fitBindTok <= bindTok || wireTok <= 0 {
 		t.Fatalf("expected projected fitBindTok (%d) > unprojected bindTok (%d) > 0 and wireTok (%d) > 0", fitBindTok, bindTok, wireTok)
 	}
-	// Unit-separation control (20261214T162417Z): changing simulator billing counter
+	// Unit-separation control: changing simulator billing counter
 	// units changes wireTok ONLY and must leave canonical bindingTok and projected
 	// fitBindingTok bit-for-bit identical so billing units never shift a fit boundary.
 	altCounter := promptcachesim.NewFixtureCounter("pc11-cmd-proj-alt-char2", func(s string) int {
@@ -7516,11 +7523,11 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 
 // TestPC11BackgroundUnderTargetAndBillingInvariance verifies:
 //  1. Canonical under_target suppression (compaction.go:80-90, compactor.go:119-122,
-//     attempt_control.go:136-145, 20261214T163409Z): high calibrated usage with
+//     attempt_control.go:136-145): high calibrated usage with
 //     nonempty eligible history, no row pressure, and canonical tokens <= targetTokens
 //     returns reason="under_target" and suppresses repeat attempts for 32 rows;
 //     row pressure overrides maxTokens to workingTokens-1 so adoption can proceed.
-//  2. Downstream billing-unit invariance (20261214T163214Z): replacing the simulator
+//  2. Downstream billing-unit invariance: replacing the simulator
 //     billing counter (char/2) in buildPC11ScriptedWorkloadPlanFromManifest changes
 //     wire billing caps ONLY and leaves authorizedCutSteps bit-for-bit identical.
 func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
@@ -7575,7 +7582,7 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	}
 
 	// 2. Reclaimable-space vs insufficient-savings suppression distinction
-	//    (session_reduction.go:34-37,64-80; attempt_control.go:136-145; 20261214T164005Z):
+	//    (session_reduction.go:34-37,64-80; attempt_control.go:136-145):
 	//    - Small eligible slice (200 tokens < minReplacement + 256): fails even minimal
 	//      replacement -> insufficient_reclaimable_space, DOES suppress retries.
 	//    - Larger eligible slice (600 tokens: clears minimal replacement + 256, but fails
@@ -7635,7 +7642,7 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 
 	// 4. Post-compaction spliced view.Messages shared transcript estimate control
 	//    (working_set.go:233-252 planViewSplice, projection.go:155-164,293-300,
-	//    request_fit.go:103, turn_request.go:184, 20261214T172237Z, 20261214T173035Z):
+	//    request_fit.go:103, turn_request.go:184):
 	//    - Turns before wsStart with endOrd <= viewCoveredThroughOrd come from
 	//      view.Messages (unprojected driverTokens = 411) for BOTH request_fit and
 	//      turn_request.
@@ -7662,7 +7669,7 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 	if estWithNewPub-estNoView != 3*(411-356) {
 		t.Fatalf("expected covered=105 to include turn 3 (+165), got +%d", estWithNewPub-estNoView)
 	}
-	// Conservation across a mixed splice boundary (20261214T173303Z): with positive
+	// Conservation across a mixed splice boundary: with positive
 	// ordinals (100..106), the 32-row ordinal grid rounds up and drops all 3
 	// unprotected turns before the trailing turn (2 spliced 411 + 1 post-publication
 	// 356 = 1178), leaving postDropDriver equal to the recomputed sum over surviving
@@ -7688,8 +7695,7 @@ func TestPC11BackgroundUnderTargetAndBillingInvariance(t *testing.T) {
 		t.Fatalf("canonical splicedTurns[1].fitBindingTokens mutated to %d, want 356", splicedTurns[1].fitBindingTokens)
 	}
 
-	// 7. Synthesis settlement vs post-synthesis no-reduction (20261214T185408Z,
-	//    20261214T185609Z, attempt_control.go:149-161):
+	// 7. Synthesis settlement vs post-synthesis no-reduction (attempt_control.go:149-161):
 	//    - successful synthesis (insufficient_savings handed off to synthesis
 	//      which publishes -> synthesisPublished=true) clears suppression
 	//      immediately (no 32-row suppression),
