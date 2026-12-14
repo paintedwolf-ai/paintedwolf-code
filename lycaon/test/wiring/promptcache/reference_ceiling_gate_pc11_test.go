@@ -32,6 +32,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -447,8 +449,26 @@ func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt strin
 		"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001."
 }
 
-func pc11CountToolSchemaTokens(catalog *toolschema.Config, counter promptcachesim.UnitCounter, names []string) (int, error) {
-	total := 0
+// pc11CountProjectedToolSchemas applies host Ask/Build tool clamping
+// (ask_tool_plan.go:42 clampAskMode, toolschema/projection.go:96-125) and
+// returns three separate counts:
+//   - wireTokens: billed Anthropic schema count ({"name","description","input_schema"})
+//   - fitTokens: foreground fit tool estimate (modelcall/request_budget.go:61-65)
+//   - oaiDelta: OpenAI {"type":"function","function":{...}} wrapper delta (wire_openai.go:88)
+func pc11CountProjectedToolSchemas(
+	catalog *toolschema.Config,
+	counter promptcachesim.UnitCounter,
+	names []string,
+	askMode bool,
+) (wireTokens, fitTokens, oaiDelta int, err error) {
+	opts := toolschema.ProjectOptions{}
+	if askMode {
+		opts = toolschema.ProjectOptions{
+			CommandReadOnly:     true,
+			CommandHideProgress: true,
+			AskMode:             true,
+		}
+	}
 	var unresolved []string
 	for _, name := range names {
 		meta, ok := catalog.ToolMeta(name)
@@ -456,24 +476,198 @@ func pc11CountToolSchemaTokens(catalog *toolschema.Config, counter promptcachesi
 			unresolved = append(unresolved, name)
 			continue
 		}
-		raw, err := json.Marshal(map[string]any{
+		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user") {
+			// clampAskMode drops non-Ask tools (e.g. update_progress) and headless
+			// Ask sessions omit ask_user, yielding the exact 11 projected Ask tools.
+			continue
+		}
+		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, meta.ArgsSchema, opts)
+		raw, mErr := json.Marshal(map[string]any{
 			"name":         meta.Name,
 			"description":  meta.Description,
-			"input_schema": meta.ArgsSchema,
+			"input_schema": projArgs,
 		})
-		if err != nil {
-			return 0, fmt.Errorf("marshal tool schema %q: %w", name, err)
+		if mErr != nil {
+			return 0, 0, 0, fmt.Errorf("marshal projected tool schema %q: %w", name, mErr)
 		}
-		n, err := counter.Count(string(raw))
-		if err != nil {
-			return 0, fmt.Errorf("count tool schema %q: %w", name, err)
+		nWire, cErr := counter.Count(string(raw))
+		if cErr != nil {
+			return 0, 0, 0, fmt.Errorf("count projected tool schema %q: %w", name, cErr)
 		}
-		total += n
+		wireTokens += nWire
+
+		// modelcall/request_budget.go:61-65: name + description + 16 + marshaled args.
+		argsBytes, aErr := json.Marshal(projArgs)
+		if aErr != nil {
+			return 0, 0, 0, fmt.Errorf("marshal projected args schema %q: %w", name, aErr)
+		}
+		fitTokens += tokenest.EstimateDefault(meta.Name) + tokenest.EstimateDefault(meta.Description) + 16 + tokenest.EstimateDefault(string(argsBytes))
+
+		wrapped, wErr := json.Marshal(map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        meta.Name,
+				"description": meta.Description,
+				"parameters":  projArgs,
+			},
+		})
+		if wErr != nil {
+			return 0, 0, 0, fmt.Errorf("marshal openai tool schema %q: %w", name, wErr)
+		}
+		nWrap, wrapErr := counter.Count(string(wrapped))
+		if wrapErr != nil {
+			return 0, 0, 0, fmt.Errorf("count openai tool schema %q: %w", name, wrapErr)
+		}
+		if nWrap > nWire {
+			oaiDelta += nWrap - nWire
+		}
 	}
 	if len(unresolved) > 0 {
-		return 0, fmt.Errorf("unresolved tool schema(s) in bundled catalog: %v", unresolved)
+		return 0, 0, 0, fmt.Errorf("unresolved tool schema(s) in bundled catalog: %v", unresolved)
 	}
-	return total, nil
+	return wireTokens, fitTokens, oaiDelta, nil
+}
+
+// pc11RenderScriptedCompactionReplacement independently renders the 2-row
+// compaction replacement (checkpoint bridge + compaction.RenderContinuation,
+// compactor.go:142-175,212-214, session_reduction.go:54-64,143-173,
+// continuation_render.go:15-23) strictly from the actual dropped scripted turns
+// and any prior continuation — zero fabricated summary prose or truncated counts.
+func pc11RenderScriptedCompactionReplacement(
+	windowTokens int,
+	prior *messageview.Continuation,
+	dropped []pc11HistTurn,
+	counter promptcachesim.UnitCounter,
+) (next *messageview.Continuation, bindingTok, wireTok int, err error) {
+	const checkpointBridge = "Prior conversation compacted. Continuation context follows."
+	record := &messageview.Continuation{
+		Format: messageview.ContinuationFormat,
+		Window: windowTokens,
+		Reason: "summarized",
+	}
+	if prior != nil {
+		record.ThroughOrd = prior.ThroughOrd
+		record.RemovedRows = prior.RemovedRows
+		record.RecordedRows = prior.RecordedRows
+		record.SummaryThroughOrd = prior.SummaryThroughOrd
+		record.Sources = append(record.Sources, prior.Sources...)
+	}
+	for _, t := range dropped {
+		if t.isSummary {
+			continue
+		}
+		hiOrd := int64(t.startOrd + max(1, t.rows) - 1)
+		if hiOrd > record.ThroughOrd {
+			record.ThroughOrd = hiOrd
+		}
+		record.RemovedRows += t.rows
+		if t.readIdx > 0 {
+			src := messageview.ContinuationSource{
+				MessageID:   fmt.Sprintf("00000000-0000-4000-8000-%012d", hiOrd),
+				Ord:         hiOrd,
+				Command:     fmt.Sprintf("cat pkg/mod%03d.go", t.readIdx),
+				Tool:        "command",
+				Handles:     []string{fmt.Sprintf("read#%d", t.readIdx), fmt.Sprintf("command#%d", t.readIdx)},
+				Disposition: "reference",
+				Tokens:      t.driverTokens(),
+			}
+			record.Sources = append(record.Sources, src)
+			if prior == nil || hiOrd > prior.ThroughOrd {
+				record.RecordedRows++
+			}
+		}
+	}
+	if record.SummaryThroughOrd < record.ThroughOrd {
+		record.Reason = "references_only"
+	}
+	rendered, err := compaction.RenderContinuation(context.Background(), record, true, 0)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("render scripted continuation: %w", err)
+	}
+	bindingTok = tokenest.EstimateDefault(checkpointBridge) + tokenest.EstimateDefault(rendered)
+	wCkpt, err := counter.Count(checkpointBridge)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	wCont, err := counter.Count(rendered)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	return record, bindingTok, wCkpt + wCont, nil
+}
+
+// pc11DisjointOmissionIntervals computes the disjoint omitted canonical ordinal
+// intervals created when foreground fit drops turns [0..heldFitStart) around
+// pinned user-intent rows (request_fit.go:338-341,457-514). For example, on
+// implementation_long with leading chrome rows (ord 1-2) and pinned opener
+// (ord 3), dropping turns starting at ord 4..15 produces two disjoint intervals:
+// [1, 2] and [4, 15].
+func pc11DisjointOmissionIntervals(leadingChromeRows int, canonical []pc11HistTurn, heldFitStart int) [][2]int64 {
+	if heldFitStart <= 0 || len(canonical) == 0 {
+		return nil
+	}
+	end := min(heldFitStart, len(canonical))
+	var intervals [][2]int64
+	if leadingChromeRows > 0 {
+		intervals = append(intervals, [2]int64{1, int64(leadingChromeRows)})
+	}
+	var curFrom, curThrough int64
+	for i := 0; i < end; i++ {
+		t := canonical[i]
+		if t.isSummary || t.isProtectedIntent || t.startOrd <= 0 || t.rows <= 0 {
+			if curFrom > 0 {
+				intervals = append(intervals, [2]int64{curFrom, curThrough})
+				curFrom, curThrough = 0, 0
+			}
+			continue
+		}
+		lo := int64(t.startOrd)
+		hi := int64(t.startOrd + t.rows - 1)
+		if curFrom == 0 {
+			curFrom, curThrough = lo, hi
+		} else if lo == curThrough+1 {
+			curThrough = hi
+		} else {
+			intervals = append(intervals, [2]int64{curFrom, curThrough})
+			curFrom, curThrough = lo, hi
+		}
+	}
+	if curFrom > 0 {
+		intervals = append(intervals, [2]int64{curFrom, curThrough})
+	}
+	return intervals
+}
+
+// pc11MeasureOmissionNotices renders and counts disjoint foreground omission
+// notices using the exact omission_notice.go:246-248 guidance template.
+func pc11MeasureOmissionNotices(intervals [][2]int64, counter promptcachesim.UnitCounter) (bindingTok, wireTok int, err error) {
+	if len(intervals) == 0 {
+		return 0, 0, nil
+	}
+	reach := toolreach.Offered([]string{"recall"})
+	for _, iv := range intervals {
+		text, rErr := guidance.RenderGuidanceWithReach(
+			context.Background(),
+			reach,
+			guidance.CompactionContinuationRecordRef,
+			map[string]any{
+				"level":               "references",
+				"through_ord":         iv[1],
+				"omitted_from_ord":    iv[0],
+				"omitted_through_ord": iv[1],
+			},
+		)
+		if rErr != nil {
+			return 0, 0, fmt.Errorf("render omission notice [%d..%d]: %w", iv[0], iv[1], rErr)
+		}
+		bindingTok += tokenest.EstimateDefault(text)
+		n, cErr := counter.Count(text)
+		if cErr != nil {
+			return 0, 0, cErr
+		}
+		wireTok += n
+	}
+	return bindingTok, wireTok, nil
 }
 
 type pc11ScriptedOccurrenceSizes struct {
@@ -553,6 +747,17 @@ func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText stri
 // transcript.ProjectFor (projectCommandResult) path, returning every projected
 // tool content block and the underlying raw command JSON (with handle tags).
 func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, error) {
+	return pc11ProjectCommandResultBlocksForRead(callID, "", stdout, 1)
+}
+
+// pc11ProjectCommandResultBlocksForRead builds a bound command tool message
+// with per-read handles and source-range coverage (program_observation.go:54-78,
+// batch_commit.go:58-61: "[read#N <path>:1-<lines>]\n[command#N]\n") and
+// projects it through transcript.ProjectFor.
+func pc11ProjectCommandResultBlocksForRead(callID, relPath, stdout string, readIdx int) ([]string, string, error) {
+	if readIdx <= 0 {
+		readIdx = 1
+	}
 	const (
 		invID  = "00000000-0000-4000-8000-000000000001"
 		progID = "00000000-0000-4000-8000-000000000002"
@@ -588,13 +793,20 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		return nil, "", fmt.Errorf("marshal bound command result: %w", err)
 	}
 	rawBody := string(rawBytes)
+	cmdHandle := fmt.Sprintf("command#%d", readIdx)
+	readHandle := fmt.Sprintf("read#%d", readIdx)
 	var handles []string
 	if stdout != "" {
-		handles = []string{"command#1", "read#1"}
-		rawBody = guidance.PrependHandleTag(guidance.PrependHandleTag(rawBody, "read#1"), "command#1")
+		handles = []string{readHandle, cmdHandle}
+		rawBody = guidance.PrependHandleTag(rawBody, cmdHandle)
+		if relPath != "" && lineCount > 0 {
+			rawBody = fmt.Sprintf("[%s %s:1-%d]\n%s", readHandle, relPath, lineCount, rawBody)
+		} else {
+			rawBody = guidance.PrependHandleTag(rawBody, readHandle)
+		}
 	} else {
-		handles = []string{"command#1"}
-		rawBody = guidance.PrependHandleTag(rawBody, "command#1")
+		handles = []string{cmdHandle}
+		rawBody = guidance.PrependHandleTag(rawBody, cmdHandle)
 	}
 	msg := api.Message{
 		ID:              msgID,
@@ -726,7 +938,16 @@ func pc11InstallScopedAnchorRegistry(t *testing.T) {
 	testutil.FailErr(t, "load anchor registry", err)
 	previous := anchor.DefaultRegistry()
 	anchor.SetDefaultRegistry(reg)
-	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		t.Fatal("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
+	t.Cleanup(func() {
+		guidance.SetGuidanceRenderer(nil)
+		anchor.SetDefaultRegistry(previous)
+	})
 }
 
 // pc11RenderRootAgentsMD renders root workspace AGENTS.md through the real
@@ -1326,11 +1547,11 @@ func pc11MeasureModReadTurns(
 	mod001Use := "command:" + mod001Args
 	mod002Use := "command:" + mod002Args
 
-	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_001", mod001File)
+	mod001Blocks, mod001RawJSON, err := pc11ProjectCommandResultBlocksForRead("call_h48_001", "pkg/mod001.go", mod001File, 1)
 	if err != nil {
 		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
-	mod002Blocks, mod002RawJSON, err := pc11ProjectCommandResultBlocks("call_h48_002", mod002File)
+	mod002Blocks, mod002RawJSON, err := pc11ProjectCommandResultBlocksForRead("call_h48_002", "pkg/mod002.go", mod002File, 2)
 	if err != nil {
 		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
@@ -1592,7 +1813,8 @@ type pc11ExecutableSourceCounts struct {
 	coordStandingMin         int
 	coordStandingDriver      int
 	coordStandingPromptOnly  int // standing prompt without tools (in req.Messages)
-	coordStandingToolsOnly   int // active tool schemas (in req.Tools, excluded from TranscriptEstimate)
+	coordStandingToolsOnly   int // active tool schemas wire count (in req.Tools, excluded from TranscriptEstimate)
+	coordFitToolsOnly        int // active tool schemas foreground fit count (modelcall/request_budget.go:61-65)
 	openaiToolsWrapperDelta  int // wire_openai.go:88 {"type":"function","function":...} delta for active tools
 	preHistoryAgentsMDTokens int // root AGENTS.md (in projection.frame on BOTH routes)
 	fanoutPhase2Driver       int
@@ -1747,24 +1969,24 @@ func measurePC11ExecutableScriptedSources(
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	askToolTok, err := pc11CountToolSchemaTokens(catalog, counter, askTools)
+	askToolTok, askFitToolTok, askOAIDelta, err := pc11CountProjectedToolSchemas(catalog, counter, askTools, true)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	buildToolTok, err := pc11CountToolSchemaTokens(catalog, counter, buildTools)
+	buildToolTok, buildFitToolTok, buildOAIDelta, err := pc11CountProjectedToolSchemas(catalog, counter, buildTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
 	buildPlusTaskTools := append(append([]string(nil), buildTools...), "task")
-	buildPlusTaskTok, err := pc11CountToolSchemaTokens(catalog, counter, buildPlusTaskTools)
+	buildPlusTaskTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, buildPlusTaskTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	parkToolTok, err := pc11CountToolSchemaTokens(catalog, counter, parkTools)
+	parkToolTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, parkTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
-	workerToolTok, err := pc11CountToolSchemaTokens(catalog, counter, workerTools)
+	workerToolTok, _, _, err := pc11CountProjectedToolSchemas(catalog, counter, workerTools, false)
 	if err != nil {
 		return pc11ExecutableSourceCounts{}, err
 	}
@@ -1829,10 +2051,14 @@ func measurePC11ExecutableScriptedSources(
 	isBuild := workload == "implementation_long" || workload == "worker_fanout"
 	coordPrompt := askPromptTokens
 	coordTools := askToolTok
+	coordFitTools := askFitToolTok
+	oaiToolsDelta := askOAIDelta
 	volatileBase := execStateTok
 	if isBuild {
 		coordPrompt = buildPromptTokens
 		coordTools = buildToolTok
+		coordFitTools = buildFitToolTok
+		oaiToolsDelta = buildOAIDelta
 		volatileBase = execStateTok + spawnInjectTok
 	}
 
@@ -1845,42 +2071,12 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 
-	// OpenAI wire_openai.go:88 counts each tool wrapped as {"type":"function","function":{...}}.
-	activeTools := askTools
-	if isBuild {
-		activeTools = buildTools
-	}
-	oaiToolsDelta := 0
-	for _, name := range activeTools {
-		if meta, ok := catalog.ToolMeta(name); ok {
-			raw, mErr := json.Marshal(map[string]any{
-				"name":         meta.Name,
-				"description":  meta.Description,
-				"input_schema": meta.ArgsSchema,
-			})
-			wrapped, wErr := json.Marshal(map[string]any{
-				"type": "function",
-				"function": map[string]any{
-					"name":        meta.Name,
-					"description": meta.Description,
-					"parameters":  meta.ArgsSchema,
-				},
-			})
-			if mErr == nil && wErr == nil {
-				nRaw, rErr := counter.Count(string(raw))
-				nWrap, wrapErr := counter.Count(string(wrapped))
-				if rErr == nil && wrapErr == nil && nWrap > nRaw {
-					oaiToolsDelta += nWrap - nRaw
-				}
-			}
-		}
-	}
-
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:         coordMin,
 		coordStandingDriver:      coordDriver,
 		coordStandingPromptOnly:  coordPrompt,
 		coordStandingToolsOnly:   coordTools,
+		coordFitToolsOnly:        coordFitTools,
 		openaiToolsWrapperDelta:  oaiToolsDelta,
 		preHistoryAgentsMDTokens: preHistoryAgentsMDTokens,
 		fanoutPhase2Driver:       buildPromptTokens + standingAgentsMDTokens + buildPlusTaskTok,
@@ -2191,6 +2387,8 @@ type pc11HistTurn struct {
 	bindingTokens     int // unprojected canonical EstimateMessagesTokens (compaction.go:76)
 	fitBindingTokens  int // publisher-projected EstimateMessagesTokens (request_fit.go:103)
 	oaiToolExtra      int // OpenAI tool_call JSON framing delta for this turn (0 if no tool calls)
+	startOrd          int // canonical transcript start ordinal (0 for synthetic summary rows)
+	readIdx           int // 1-based scripted mod read index (0 for non-read turns)
 	rows              int
 	isSummary         bool
 	isProtectedIntent bool
@@ -2416,20 +2614,26 @@ func pc11ForegroundFitTrigger(
 	calibratedActive bool,
 	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 ) (triggered bool, targetRoom int) {
-	return pc11ForegroundFitTriggerCalibrated(
+	trig, fgBudget, fgReserve := pc11ForegroundFitTriggerCalibrated(
 		calibratedActive, frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual,
 		0, 0, 0,
 	)
+	if !trig {
+		return false, 0
+	}
+	return true, max(0, fgBudget-fgReserve)
 }
 
 // pc11ForegroundFitTriggerCalibrated evaluates request_fit.go:101-108,131-162
 // with independent fixture integer calibration (adding tools into TranscriptEstimate
-// before scaling, then applying the +10% composition-change margin).
+// before scaling, then applying the +10% composition-change margin). Returns
+// (triggered, fgBudget, fgReserve) where fgBudget is the pre-append history
+// capacity before subtracting fgReserve.
 func pc11ForegroundFitTriggerCalibrated(
 	calibratedActive bool,
 	frameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual int,
 	prevReportedPrompt, prevTranscriptEst, toolsTokens int,
-) (triggered bool, targetRoom int) {
+) (triggered bool, fgBudget, fgReserve int) {
 	scale := func(x int) int {
 		if !calibratedActive || prevReportedPrompt <= 0 || prevTranscriptEst <= 0 {
 			return x
@@ -2475,10 +2679,10 @@ func pc11ForegroundFitTriggerCalibrated(
 		}
 		histReserve := min(max(2048, capacity/16), capacity/4)
 		// Subtract stepNewCap so callers dropping from pre-append curHistDriver
-		// leave room for stepNewCap within capacity - histReserve.
-		return true, max(0, capacity-histReserve-stepNewCap)
+		// leave room for stepNewCap within capacity.
+		return true, max(0, capacity-stepNewCap), histReserve
 	}
-	return false, 0
+	return false, 0, 0
 }
 
 // pc11SliceBackgroundPage selects up to pageLimit rows of eligible unprotected
@@ -2523,76 +2727,149 @@ func pc11SliceBackgroundPage(
 }
 
 // pc11DropForegroundFitTurns drops oldest non-protected turns while over
-// fgTargetRoom or targetRows, preserving every isProtectedIntent turn and the
-// latest trailing unprotected exchange. Returns droppedCount == 0 when no
-// droppable turn exists (no rewrite authorized).
+// fgTargetRoom or targetRows, preserving every isProtectedIntent turn, summary
+// head, and the latest trailing unprotected exchange.
 func pc11DropForegroundFitTurns(
 	histTurns []pc11HistTurn,
 	curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, minTailRows int,
 ) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount int) {
-	kept = make([]pc11HistTurn, 0, len(histTurns))
-	newDriver, newCap, newMin, newRows = curHistDriver, curHistCap, curHistMin, curRows
+	return pc11DropForegroundFitTurnsWithReserve(
+		histTurns, curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, 0, targetRows, minTailRows,
+	)
+}
+
+// pc11DropForegroundFitTurnsWithReserve models DeterministicFitWithReserve
+// (deterministic_fit.go:9,137-220):
+//   - Distinguishes minimum drop (newDriver <= fgBudget) from reserve target
+//     (newDriver <= max(0, fgBudget - fgReserve)).
+//   - With positive canonical startOrd on body turns, aligns the drop to the
+//     nearest absolute ordinal multiple of fitDropBlockMessages (32) strictly
+//     past minimum, falling back to target when reserve > 0 and the anchor falls
+//     short (deterministic_fit.go:140-158,211-218).
+//   - Without positive ordinals, rounds upward by relative row position.
+//   - Never drops past blockCap (minTailRows body floor), protected intent,
+//     summary head, or the last trailing unprotected exchange.
+func pc11DropForegroundFitTurnsWithReserve(
+	histTurns []pc11HistTurn,
+	curHistDriver, curHistCap, curHistMin, curRows, fgBudget, fgReserve, targetRows, minTailRows int,
+) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount int) {
 	const fitDropBlockMessages = 32
-	lastUnprotected := -1
+	// Collect droppable body turn indices (excluding summary head and protected intent).
+	droppable := make([]int, 0, len(histTurns))
 	bodyRows := 0
-	for i := len(histTurns) - 1; i >= 0; i-- {
-		if !histTurns[i].isProtectedIntent && !histTurns[i].isSummary {
-			bodyRows += histTurns[i].rows
-			if lastUnprotected < 0 {
-				lastUnprotected = i
-			}
+	for i, turn := range histTurns {
+		if !turn.isProtectedIntent && !turn.isSummary {
+			droppable = append(droppable, i)
+			bodyRows += turn.rows
 		}
 	}
-	// First drop until within (fgTargetRoom, targetRows).
-	droppedRows := 0
-	for i, turn := range histTurns {
-		overTokens := newDriver > fgTargetRoom
-		overRows := newRows > targetRows && newRows-turn.rows >= minTailRows
-		if !turn.isProtectedIntent && !turn.isSummary && i != lastUnprotected && (overTokens || overRows) {
-			newDriver -= turn.fitDriverTokens()
-			newCap -= turn.capTokens
-			newMin -= turn.minTokens
-			newRows -= turn.rows
-			droppedRows += turn.rows
-			droppedCount++
-			continue
-		}
-		kept = append(kept, turn)
+	if len(droppable) <= 1 {
+		return append([]pc11HistTurn(nil), histTurns...), curHistDriver, curHistCap, curHistMin, curRows, 0
+	}
+	// Preserve the last trailing unprotected exchange.
+	maxDropIdx := len(droppable) - 1
+	// Compute minimum drop (to satisfy fgBudget and targetRows) and reserve target.
+	simDriver := curHistDriver
+	simRows := curRows
+	minimum := 0
+	for minimum < maxDropIdx {
+		t := histTurns[droppable[minimum]]
+		overTokens := simDriver > fgBudget
+		overRows := simRows > targetRows && simRows-t.rows >= minTailRows
 		if !overTokens && !overRows {
-			kept = append(kept, histTurns[i+1:]...)
 			break
 		}
+		simDriver -= t.fitDriverTokens()
+		simRows -= t.rows
+		minimum++
 	}
-	// DeterministicFitWithReserve (deterministic_fit.go:9,140-219) rounds a required
-	// front drop up to the next fitDropBlockMessages (32) boundary, clamped by the
-	// keep-recent floor (minTailRows) so the retained prefix holds across appends.
-	if droppedRows > 0 && bodyRows > minTailRows {
-		targetGridRows := min(bodyRows-minTailRows, ((droppedRows+fitDropBlockMessages-1)/fitDropBlockMessages)*fitDropBlockMessages)
-		if targetGridRows > droppedRows {
-			lastKeptUnprot := -1
-			for i := len(kept) - 1; i >= 0; i-- {
-				if !kept[i].isProtectedIntent && !kept[i].isSummary {
-					lastKeptUnprot = i
-					break
-				}
-			}
-			gridKept := make([]pc11HistTurn, 0, len(kept))
-			for i, turn := range kept {
-				if !turn.isProtectedIntent && !turn.isSummary && i != lastKeptUnprot && droppedRows+turn.rows <= targetGridRows {
-					newDriver -= turn.fitDriverTokens()
-					newCap -= turn.capTokens
-					newMin -= turn.minTokens
-					newRows -= turn.rows
-					droppedRows += turn.rows
-					droppedCount++
-					continue
-				}
-				gridKept = append(gridKept, turn)
-			}
-			kept = gridKept
+	if minimum == 0 {
+		return append([]pc11HistTurn(nil), histTurns...), curHistDriver, curHistCap, curHistMin, curRows, 0
+	}
+	target := minimum
+	if fgReserve > 0 {
+		reserveBudget := max(0, fgBudget-fgReserve)
+		for target < maxDropIdx && simDriver > reserveBudget {
+			t := histTurns[droppable[target]]
+			simDriver -= t.fitDriverTokens()
+			simRows -= t.rows
+			target++
 		}
 	}
-	return kept, newDriver, newCap, newMin, newRows, droppedCount
+	// Compute blockCap (largest drop leaving at least minTailRows body rows).
+	blockCap := 0
+	remBodyRows := bodyRows
+	for blockCap < maxDropIdx {
+		r := histTurns[droppable[blockCap]].rows
+		if remBodyRows-r < minTailRows {
+			break
+		}
+		remBodyRows -= r
+		blockCap++
+	}
+	chosen := target
+	if target < blockCap {
+		var blocked int
+		targetTurn := histTurns[droppable[target]]
+		if targetTurn.startOrd > 0 {
+			// Nearest absolute ordinal multiple of 32 strictly past minimum
+			// (deterministic_fit.go:144-157).
+			anchor := ((targetTurn.startOrd + fitDropBlockMessages/2) / fitDropBlockMessages) * fitDropBlockMessages
+			for {
+				at := maxDropIdx
+				for j := 0; j < maxDropIdx; j++ {
+					if ord := histTurns[droppable[j]].startOrd; ord >= anchor && ord > 0 {
+						at = j
+						break
+					}
+				}
+				if at > minimum || at == maxDropIdx {
+					blocked = at
+					break
+				}
+				anchor += fitDropBlockMessages
+			}
+		} else {
+			// Fallback without ordinals: round dropped rows upward to 32-row boundary.
+			droppedRows := 0
+			for j := 0; j < target; j++ {
+				droppedRows += histTurns[droppable[j]].rows
+			}
+			wantRows := ((droppedRows + fitDropBlockMessages - 1) / fitDropBlockMessages) * fitDropBlockMessages
+			blocked = target
+			accRows := droppedRows
+			for blocked < maxDropIdx && accRows+histTurns[droppable[blocked]].rows <= wantRows {
+				accRows += histTurns[droppable[blocked]].rows
+				blocked++
+			}
+		}
+		if fgReserve > 0 && blocked < target {
+			chosen = target
+		} else if blocked > blockCap {
+			chosen = blockCap
+		} else {
+			chosen = max(minimum, blocked)
+		}
+	}
+	// Apply the chosen drop count across droppable indices.
+	dropSet := make(map[int]bool, chosen)
+	newDriver, newCap, newMin, newRows = curHistDriver, curHistCap, curHistMin, curRows
+	for j := 0; j < chosen; j++ {
+		idx := droppable[j]
+		dropSet[idx] = true
+		t := histTurns[idx]
+		newDriver -= t.fitDriverTokens()
+		newCap -= t.capTokens
+		newMin -= t.minTokens
+		newRows -= t.rows
+	}
+	kept = make([]pc11HistTurn, 0, len(histTurns)-chosen)
+	for i, turn := range histTurns {
+		if !dropSet[i] {
+			kept = append(kept, turn)
+		}
+	}
+	return kept, newDriver, newCap, newMin, newRows, chosen
 }
 
 // pc11ScriptedStepInputRows returns the number of canonical transcript rows
@@ -2727,6 +3004,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	instructionPinBudget := min(8192, max(256, hardCeiling/5))
 	trimNoticeTokens := tokenest.EstimateDefault(guidance.ContextTrimNotice)
 	heldFitStart := 0
+	nextOrd := 1 + workflowBoundaryChromeRows
+	var priorContinuation *messageview.Continuation
 	prevReportedPrompt := 0
 	prevTranscriptEst := 0
 
@@ -2774,11 +3053,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
 		// Foreground fit measures projection.frame (standing prompt + pre-history
-		// AGENTS.md + volatile tail + active tools) on BOTH routes (request_fit.go:131-133)
-		// and applies the +10% composition-change margin whenever in-memory provider
-		// calibration is active (compaction_token_observation.go:21): false on Boot 1
-		// step 1 and on Boot 2 step 151 immediately after host restart.
-		fitFrameInput := min(src.coordStandingPromptOnly+src.preHistoryAgentsMDTokens+src.coordStandingToolsOnly, maxForeground) + stepVolatile
+		// AGENTS.md + volatile tail + modelcall/request_budget.go:61-65 fit tool estimate)
+		// on BOTH routes (request_fit.go:131-133) and applies the +10% composition-change
+		// margin whenever in-memory provider calibration is active.
+		fitFrameInput := min(src.coordStandingPromptOnly+src.preHistoryAgentsMDTokens+src.coordFitToolsOnly, maxForeground) + stepVolatile
 		if workload == "worker_fanout" {
 			fitFrameInput = stepStandingDriver + stepVolatile
 		}
@@ -2807,34 +3085,35 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				RetainedRows:    curRows,
 			})
 		} else if backgroundEligible {
+			// Preview the first eligible slice of unprotected turns to render the real
+			// 2-row compaction replacement (checkpoint bridge + RenderContinuation).
+			estSlice := make([]pc11HistTurn, 0, min(len(histTurns), compPolicy.messageSlice/2))
+			for i := 0; i < min(len(histTurns), wsStart) && len(estSlice) < max(1, compPolicy.messageSlice/2); i++ {
+				if !histTurns[i].isProtectedIntent {
+					estSlice = append(estSlice, histTurns[i])
+				}
+			}
+			_, repBindTok, repWireTok, repErr := pc11RenderScriptedCompactionReplacement(
+				manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, estSlice, counter,
+			)
+			if repErr != nil {
+				return pc11ScriptedWorkloadPlan{}, repErr
+			}
+			evalPolicy := compPolicy
+			evalPolicy.summaryMessageTokens = repBindTok
 			bgTargetRoom := min(
 				max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead),
-				max(0, targetTokens-compPolicy.summaryMessageTokens-stepNewCap),
+				max(0, targetTokens-repBindTok-stepNewCap),
 			)
-			dropCount, adopt := pc11EvaluateBackgroundAdoptionBounded(histTurns, wsStart, curHistDriver, curRows, bgTargetRoom, rowTriggered, compPolicy)
+			dropCount, adopt := pc11EvaluateBackgroundAdoptionBounded(histTurns, wsStart, curHistDriver, curRows, bgTargetRoom, rowTriggered, evalPolicy)
 			if adopt {
-				authorizedCut = true
-				cutCount++
-				if firstCutStep == 0 {
-					firstCutStep = step
-				}
-				// Drop the first dropCount unprotected turns while preserving every
-				// isProtectedIntent turn in retained, placing the 2-row compaction
-				// replacement ahead of page.retained (session_reduction.go:22-23,63).
-				summaryTurn := pc11HistTurn{
-					capTokens:        compPolicy.summaryMessageTokens,
-					minTokens:        0,
-					bindingTokens:    compPolicy.summaryMessageTokens,
-					fitBindingTokens: compPolicy.summaryMessageTokens,
-					rows:             pc11CompactionReplacementRows,
-					isSummary:        true,
-				}
+				droppedTurns := make([]pc11HistTurn, 0, dropCount)
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
-				updated = append(updated, summaryTurn)
 				droppedSoFar := 0
 				droppedRows := 0
 				for _, turn := range histTurns {
 					if !turn.isProtectedIntent && droppedSoFar < dropCount {
+						droppedTurns = append(droppedTurns, turn)
 						curHistDriver -= turn.driverTokens()
 						curHistCap -= turn.capTokens
 						curHistMin -= turn.minTokens
@@ -2845,15 +3124,39 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					}
 					updated = append(updated, turn)
 				}
+				var nextCont *messageview.Continuation
+				nextCont, repBindTok, repWireTok, repErr = pc11RenderScriptedCompactionReplacement(
+					manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, droppedTurns, counter,
+				)
+				if repErr != nil {
+					return pc11ScriptedWorkloadPlan{}, repErr
+				}
+				priorContinuation = nextCont
+				authorizedCut = true
+				cutCount++
+				if firstCutStep == 0 {
+					firstCutStep = step
+				}
+				// Place the 2-row compaction replacement ahead of page.retained
+				// (session_reduction.go:22-23,63).
+				summaryTurn := pc11HistTurn{
+					capTokens:        repWireTok,
+					minTokens:        0,
+					bindingTokens:    repBindTok,
+					fitBindingTokens: repBindTok,
+					rows:             pc11CompactionReplacementRows,
+					isSummary:        true,
+				}
+				histTurns = append([]pc11HistTurn{summaryTurn}, updated...)
 				// CompactionView covers through coveredThroughOrd post-FilterPromptHistory,
 				// so initial workflow boundary chrome rows are never reloaded again, and
-				// the new view generation invalidates any prior in-memory heldFit cutoff.
+				// the new view generation invalidates any prior in-memory heldFit cutoff
+				// and retires prior foreground omission notices.
 				workflowBoundaryChromeRows = 0
-				histTurns = updated
 				heldFitStart = 0
 				wsStart = max(1, wsStart-dropCount+1)
-				curHistDriver += compPolicy.summaryMessageTokens
-				curHistCap += compPolicy.summaryMessageTokens
+				curHistDriver += repBindTok
+				curHistCap += repWireTok
 				curRows += pc11CompactionReplacementRows
 				triggerName := "background_pct"
 				if rowTriggered {
@@ -2870,26 +3173,36 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		// Foreground request fit operates on the visible held-fit slice of canonical
-		// history (request_fit.go:153-162,245), advancing heldFitStart without mutating
-		// durable canonical histTurns.
+		// history plus any active disjoint omission notices (request_fit.go:153-162,
+		// 245,338-341,457-514), advancing heldFitStart without mutating durable histTurns.
 		visTurns, visFitDriver, visCap, visMin, visRows, visOAIToolExtra := pc11VisibleTurns(histTurns, heldFitStart)
-		fgFit, fgTargetRoom := pc11ForegroundFitTriggerCalibrated(
-			calibratedActive, fitFrameInput, visFitDriver, stepNewFitBinding, hardCeiling, physicalResidual,
-			prevReportedPrompt, prevTranscriptEst, src.coordStandingToolsOnly,
+		omissionIntervals := pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
+		omissionBindTok, omissionWireTok, omErr := pc11MeasureOmissionNotices(omissionIntervals, counter)
+		if omErr != nil {
+			return pc11ScriptedWorkloadPlan{}, omErr
+		}
+		fgFit, fgBudget, fgReserve := pc11ForegroundFitTriggerCalibrated(
+			calibratedActive, fitFrameInput, visFitDriver+omissionBindTok, stepNewFitBinding, hardCeiling, physicalResidual,
+			prevReportedPrompt, prevTranscriptEst, src.coordFitToolsOnly,
 		)
 		if fgFit {
 			// DeterministicFitWithReserve reserves the transient trim notice cost
-			// before sizing the body drop (deterministic_fit.go:30).
-			fgTargetRoom = max(0, fgTargetRoom-trimNoticeTokens)
+			// plus active omission notices before sizing the body drop.
+			fgBudget = max(0, fgBudget-trimNoticeTokens-omissionBindTok)
 			targetRows := maxLiveRows - stepRows
 			beforeRows := visRows
 			var droppedCount int
-			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount = pc11DropForegroundFitTurns(
-				visTurns, visFitDriver, visCap, visMin, visRows, fgTargetRoom, targetRows, compPolicy.keepRecentMessages,
+			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount = pc11DropForegroundFitTurnsWithReserve(
+				visTurns, visFitDriver, visCap, visMin, visRows, fgBudget, fgReserve, targetRows, compPolicy.keepRecentMessages,
 			)
 			// Require actual drop progress (never dropping protected intent or summary head).
 			if droppedCount > 0 {
 				heldFitStart = pc11AdvanceHeldFitStart(histTurns, heldFitStart, droppedCount)
+				omissionIntervals = pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
+				omissionBindTok, omissionWireTok, omErr = pc11MeasureOmissionNotices(omissionIntervals, counter)
+				if omErr != nil {
+					return pc11ScriptedWorkloadPlan{}, omErr
+				}
 				visOAIToolExtra = 0
 				for _, vt := range visTurns {
 					visOAIToolExtra += vt.oaiToolExtra
@@ -2915,7 +3228,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		if authorizedCut {
-			retCap = visCap
+			retCap = visCap + omissionWireTok
 			retMin = visMin
 		}
 		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, src.occ)
@@ -2926,20 +3239,32 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			ckptCap := src.occ.restartCkptTok
 			boot2Cap := src.occ.restartBoot2PromptTok
 			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, bindingTokens: ckptCap, fitBindingTokens: ckptCap, oaiToolExtra: 0, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, bindingTokens: boot2Cap, fitBindingTokens: boot2Cap, oaiToolExtra: 0, rows: 1, isProtectedIntent: true},
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, bindingTokens: ckptCap, fitBindingTokens: ckptCap, oaiToolExtra: 0, startOrd: nextOrd, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, bindingTokens: boot2Cap, fitBindingTokens: boot2Cap, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
 			)
 		} else {
+			readIdx := 0
+			if (workload == "implementation_long" && step >= 2 && step <= wSpec.coordCalls-4) ||
+				(workload == "restart_mid_session" && step >= 2 && step != 151 && step <= wSpec.coordCalls-2) ||
+				(workload == "review_short" && step >= 2 && step <= wSpec.coordCalls-2) {
+				readIdx = step - 1
+				if workload == "restart_mid_session" && step > 151 {
+					readIdx = step - 2
+				}
+			}
 			histTurns = append(histTurns, pc11HistTurn{
 				capTokens:         stepNewCap,
 				minTokens:         stepNewMin,
 				bindingTokens:     stepNewBinding,
 				fitBindingTokens:  stepNewFitBinding,
 				oaiToolExtra:      stepOAIToolExtra,
+				startOrd:          nextOrd,
+				readIdx:           readIdx,
 				rows:              stepRows,
 				isProtectedIntent: step == 1,
 			})
 		}
+		nextOrd += stepRows
 		curHistDriver += stepNewBinding
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
@@ -2951,8 +3276,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		if routeKind == "automatic_prefix" {
 			oaiToolExtra = visOAIToolExtra + stepOAIToolExtra + src.openaiToolsWrapperDelta
 		}
-		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + visFitDriver + stepNewFitBinding
-		prevReportedPrompt = stepStandingDriver + stepVolatile + visCap + stepNewCap + oaiToolExtra
+		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + visFitDriver + omissionBindTok + stepNewFitBinding
+		prevReportedPrompt = stepStandingDriver + stepVolatile + visCap + omissionWireTok + stepNewCap + oaiToolExtra
 
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                     modelcall.ProducerCoordinator,
@@ -4255,7 +4580,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				if srcErr != nil {
 					t.Fatalf("measure scripted sources for %s: %v", routeKind, srcErr)
 				}
-				fitFrameBase := min(src32k.coordStandingPromptOnly+src32k.preHistoryAgentsMDTokens+src32k.coordStandingToolsOnly, plan.inputs.MaxForegroundInputTokens) + plan.inputs.ScriptedVolatileTailTokens
+				fitFrameBase := min(src32k.coordStandingPromptOnly+src32k.preHistoryAgentsMDTokens+src32k.coordFitToolsOnly, plan.inputs.MaxForegroundInputTokens) + plan.inputs.ScriptedVolatileTailTokens
 				expectedFirstCut := 0
 				var simTurns []pc11HistTurn
 				accHist := 0
@@ -4282,9 +4607,9 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					if stepFitBind <= 0 {
 						stepFitBind = stepBind
 					}
-					fgFit, _ := pc11ForegroundFitTriggerCalibrated(
+					fgFit, _, _ := pc11ForegroundFitTriggerCalibrated(
 						calActive, fitFrameBase, accFitHist, stepFitBind, hardCeiling, plan.inputs.PhysicalResidualTokens,
-						prevRep, prevTrans, src32k.coordStandingToolsOnly,
+						prevRep, prevTrans, src32k.coordFitToolsOnly,
 					)
 					budgetEst := pc11BackgroundBudgetTokens(calActive, accHist, prevRep, prevTrans, man32k.Window.EffectiveLiveBudgetTokens)
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
@@ -4837,6 +5162,7 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 // compaction cutoff rebuild (authorized ONLY when Boot 1 compacted).
 func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	pc11InstallScopedAnchorRegistry(t)
+	pc11InstallScopedAnchorRegistry(t)
 	// 1. Active working-set allocation holds cutoff while within (rows, tokens)
 	//    and advances by lessReserve() once exceeded.
 	wsRows, wsTokens := pc11ActiveWorkingSetAlloc(24576, 24576, 8601)
@@ -4961,6 +5287,87 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	}
 	if _, _, _, _, _, extra := pc11VisibleTurns(visWithReboot, 2); extra != 0 {
 		t.Fatalf("pc11VisibleTurns after dropping tool turn and keeping checkpoint+Boot2 = %d, want 0", extra)
+	}
+	//    (h) Absolute ordinal-grid anchor vs relative position rounding
+	//        (deterministic_fit.go:137-220):
+	//        - With non-aligned startOrd=20 (30 turns of 2 rows: ords 20..78), minimum=2
+	//          (drop to fit budget) and target=3 (ord=26 -> nearest multiple of 32 is 32,
+	//          at turn index 6), whereas position-rounding without ordinals rounds 6 rows
+	//          up to 32 rows (index 16).
+	//        - When fgReserve > 0 and nearest ordinal anchor falls below target (ord=36 ->
+	//          nearest multiple 32 < target), fallback keeps target (never under-dropping).
+	ordTurns := make([]pc11HistTurn, 30)
+	noOrdTurns := make([]pc11HistTurn, 30)
+	for i := range ordTurns {
+		ordTurns[i] = pc11HistTurn{capTokens: 100, fitBindingTokens: 100, startOrd: 20 + i*2, rows: 2}
+		noOrdTurns[i] = pc11HistTurn{capTokens: 100, fitBindingTokens: 100, startOrd: 0, rows: 2}
+	}
+	_, _, _, _, _, droppedOrd := pc11DropForegroundFitTurnsWithReserve(ordTurns, 3000, 3000, 3000, 60, 2800, 100, 256, 16)
+	_, _, _, _, _, droppedNoOrd := pc11DropForegroundFitTurnsWithReserve(noOrdTurns, 3000, 3000, 3000, 60, 2800, 100, 256, 16)
+	if droppedOrd != 6 || droppedNoOrd != 16 {
+		t.Fatalf("ordinal grid vs position rounding: got droppedOrd=%d droppedNoOrd=%d, want 6 and 16", droppedOrd, droppedNoOrd)
+	}
+	// Reserve fallback: target=8 (ord=36 -> nearest multiple 32 is index 6 < target=8),
+	// so with fgReserve > 0 it must fall back to target=8 rather than under-dropping to 6.
+	_, _, _, _, _, droppedFallback := pc11DropForegroundFitTurnsWithReserve(ordTurns, 3000, 3000, 3000, 60, 2800, 600, 256, 16)
+	if droppedFallback != 8 {
+		t.Fatalf("ordinal grid reserve fallback: got dropped=%d, want 8 (target)", droppedFallback)
+	}
+	//    (i) Split-range disjoint omission intervals flanking pinned opener (ord 3)
+	//        with leading chrome rows (ord 1-2) (request_fit.go:338-341,457-514).
+	splitCanonical := []pc11HistTurn{
+		{startOrd: 3, rows: 1, isProtectedIntent: true},
+		{startOrd: 4, rows: 2},
+		{startOrd: 6, rows: 2},
+		{startOrd: 8, rows: 2},
+		{startOrd: 10, rows: 2},
+		{startOrd: 12, rows: 2},
+		{startOrd: 14, rows: 2},
+		{startOrd: 16, rows: 2},
+	}
+	splitIntervals := pc11DisjointOmissionIntervals(2, splitCanonical, 7)
+	if len(splitIntervals) != 2 || splitIntervals[0] != [2]int64{1, 2} || splitIntervals[1] != [2]int64{4, 15} {
+		t.Fatalf("disjoint omission intervals = %v, want [[1 2] [4 15]]", splitIntervals)
+	}
+	// Retiring heldFitStart=0 on background adoption clears omission intervals.
+	if cleared := pc11DisjointOmissionIntervals(0, splitCanonical, 0); len(cleared) != 0 {
+		t.Fatalf("expected 0 omission intervals after adoption reset, got %v", cleared)
+	}
+	//    (j) Rendered compaction replacement derives from actual dropped scripted turns
+	//        and carries prior continuation forward across two successive distinct pages
+	//        (continuation_render.go:15-23, session_reduction.go:54-64,143-173).
+	contCounter := promptcachesim.NewFixtureCounter("pc11-cont-char4", func(s string) int { return max(1, len(s)/4) })
+	page1Turns := []pc11HistTurn{
+		{capTokens: 380, bindingTokens: 356, startOrd: 4, readIdx: 1, rows: 2},
+		{capTokens: 380, bindingTokens: 356, startOrd: 6, readIdx: 2, rows: 2},
+	}
+	cont1, smallBind, smallWire, contErr := pc11RenderScriptedCompactionReplacement(24576, nil, page1Turns, contCounter)
+	testutil.FailErr(t, "render page 1 continuation", contErr)
+	if cont1.ThroughOrd != 7 || cont1.RemovedRows != 4 || cont1.Reason != "references_only" || len(cont1.Sources) != 2 {
+		t.Fatalf("page 1 continuation metadata mismatch: %+v", cont1)
+	}
+	page2Turns := make([]pc11HistTurn, 0, 11)
+	page2Turns = append(page2Turns, pc11HistTurn{capTokens: smallWire, bindingTokens: smallBind, rows: pc11CompactionReplacementRows, isSummary: true})
+	for i := 3; i <= 12; i++ {
+		page2Turns = append(page2Turns, pc11HistTurn{capTokens: 380, bindingTokens: 356, startOrd: 4 + (i-1)*2, readIdx: i, rows: 2})
+	}
+	cont2, largeBind, largeWire, contErr := pc11RenderScriptedCompactionReplacement(98304, cont1, page2Turns, contCounter)
+	testutil.FailErr(t, "render page 2 continuation", contErr)
+	if cont2.ThroughOrd != 27 || cont2.RemovedRows != 24 || len(cont2.Sources) != 12 {
+		t.Fatalf("page 2 continuation must merge prior sources and advance ThroughOrd/RemovedRows: %+v", cont2)
+	}
+	if largeBind <= smallBind || largeWire <= smallWire {
+		t.Fatalf("rendered continuation cost must vary with accumulated sources: page1=(%d,%d) page2=(%d,%d)",
+			smallBind, smallWire, largeBind, largeWire)
+	}
+	//    (k) Per-read handles and source coverage grow across digit transitions
+	//        (read#9 -> read#10 -> read#100) in canonical and projected forms.
+	_, raw9, readErr := pc11ProjectCommandResultBlocksForRead("call_009", "pkg/mod009.go", "package p\nfunc f(){}\n", 9)
+	testutil.FailErr(t, "read#9", readErr)
+	_, raw100, readErr := pc11ProjectCommandResultBlocksForRead("call_100", "pkg/mod100.go", "package p\nfunc f(){}\n", 100)
+	testutil.FailErr(t, "read#100", readErr)
+	if !strings.Contains(raw9, "[read#9 pkg/mod009.go:1-2]") || !strings.Contains(raw100, "[read#100 pkg/mod100.go:1-2]") || len(raw100) <= len(raw9) {
+		t.Fatalf("per-read handle/coverage transition failed: len9=%d len100=%d", len(raw9), len(raw100))
 	}
 	openerPlusWork := []pc11HistTurn{
 		{capTokens: 1056, rows: 1, isProtectedIntent: true},
