@@ -361,7 +361,7 @@ func TestTurnReachRecordAuthorizerRequiresCallableAndHonorsDenies(t *testing.T) 
 	// Negative 2: granted shared.findings but recall is deferred/unoffered (0 calls).
 	grantedCtx := loadableCtx
 	grantedCtx.Turn.RecallViewGrants = map[string]bool{"shared.findings": true}
-	deferredRecallCtx := toolreach.WithRequest(t.Context(), toolreach.FromToolSurface(toolsurface.Compile(nil, []string{"recall"})))
+	deferredRecallCtx := toolreach.WithRequest(t.Context(), toolreach.Freeze(nil, toolsurface.Compile(nil, []string{"recall"})))
 	_, err = reg.Run(deferredRecallCtx, recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "shared.findings", "params": map[string]any{"findings_after": 0}},
 	}, grantedCtx)

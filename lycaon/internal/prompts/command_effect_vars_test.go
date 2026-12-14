@@ -227,14 +227,14 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	askReader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
 		ID:             prompts.CoordinatorProfileID,
-		Tools:          toolSetMap([]string{"command", "source_history", "task", "request_tools"}),
+		Tools:          toolSetMap([]string{"command", "recall", "task", "request_tools"}),
 		CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
 	}},
 		RootCount: 1,
 		HasGit:    true,
 		WebSearch: true}, prompts.TurnProjection{ProfileID: prompts.CoordinatorProfileID,
-		Plan:    toolsurface.Compile([]string{"command", "source_history", "task", "request_tools"}, nil),
-		Offered: []string{"command", "source_history", "task", "request_tools"}})
+		Plan:    toolsurface.Compile([]string{"command", "recall", "task", "request_tools"}, nil),
+		Offered: []string{"command", "recall", "task", "request_tools"}})
 	testutil.FailErr(t, "new ask coordinator reader", err)
 	askVars, err := prompts.Vars(askReader, nil)
 	testutil.FailErr(t, "ask coordinator vars", err)
@@ -250,7 +250,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: configlayout.FindModuleRoot()})
-	allTools := []string{"command", "command_output", "command_stop", "source_history", "task", "request_tools", "wait"}
+	allTools := []string{"command", "command_output", "command_stop", "recall", "task", "request_tools", "wait"}
 
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()
@@ -312,14 +312,14 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	}
 
 	noFolderOut, _ := renderAsk(t, []string{"wait"}, nil, 0, false)
-	for _, forbidden := range []string{"`command`", "`source_history`", "`task`", "Git status"} {
+	for _, forbidden := range []string{"`command`", "`recall`", "`source_history`", "`task`", "Git status"} {
 		if strings.Contains(noFolderOut, forbidden) {
 			t.Fatalf("no-folder render leaked unreachable %q:\n%s", forbidden, noFolderOut)
 		}
 	}
 
 	// 2. Single Git root vs non-Git root vs multi-root (varying only has_git / root_count).
-	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 1, false)
+	nonGitAsk, nonGitCmd := renderAsk(t, []string{"command", "recall", "task"}, nil, 1, false)
 	if !strings.Contains(nonGitAsk, "`command`") {
 		t.Fatalf("non-Git Ask render missing file-read guidance:\n%s", nonGitAsk)
 	}
@@ -329,7 +329,7 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 		}
 	}
 
-	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "source_history", "task"}, nil, 2, true)
+	multiGitAsk, multiGitCmd := renderAsk(t, []string{"command", "recall", "task"}, nil, 2, true)
 	if multiGitAsk == floorOut {
 		t.Fatal("changing from one Git root to multiple roots did not change Ask guidance")
 	}

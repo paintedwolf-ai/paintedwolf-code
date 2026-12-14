@@ -20,10 +20,10 @@ import (
 func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, argProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
-	// git_status's schema as it stands once a timeout_ms parameter is
+	// web_search's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"git_status": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
+		"web_search": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
 	}
 	schema := func(tool string) (map[string]any, bool) {
 		s, ok := schemas[tool]
@@ -34,22 +34,22 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 		want []toolvocabtest.ArgClaim
 	}{
 		"call with an unknown argument": {
-			text: "Call `git_status(path=\"a.go\", wait_ms=500)` first.",
-			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "wait_ms"}},
+			text: "Call `web_search(query=\"a.go\", wait_ms=500)` first.",
+			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "wait_ms"}},
 		},
 		"colon form and dotted path": {
-			text: "Pass `git_status(depth: 2)`; `git_status.since` is ignored.",
-			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "depth"}, {Tool: "git_status", Arg: "since"}},
+			text: "Pass `web_search(depth: 2)`; `web_search.since` is ignored.",
+			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "depth"}, {Tool: "web_search", Arg: "since"}},
 		},
-		"accepted arguments":             {text: "Use `git_status(path=\"a=b\", mode=diff)` or `git_status.path`."},
+		"accepted arguments":             {text: "Use `web_search(query=\"a=b\", mode=diff)` or `web_search.query`."},
 		"unknown tool is not attributed": {text: "Call `frobnicate(wait_ms=1)`."},
 		"dropped argument": {
-			text: "Call `git_status(path=\"a.go\", timeout_ms=500)`; raise `git_status.timeout_ms` when slow.",
-			want: []toolvocabtest.ArgClaim{{Tool: "git_status", Arg: "timeout_ms"}},
+			text: "Call `web_search(query=\"a.go\", timeout_ms=500)`; raise `web_search.timeout_ms` when slow.",
+			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "timeout_ms"}},
 		},
-		"own argument":                   {text: "Call `git_status(mode=diff)`."},
+		"own argument":                   {text: "Call `web_search(mode=diff)`."},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
-		"prose parentheses":              {text: "The status (see git_status) has no arguments here."},
+		"prose parentheses":              {text: "The search (see web_search) has no arguments here."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := toolvocabtest.UnacceptedArgs(catalog, tc.text, schema); !reflect.DeepEqual(got, tc.want) {
@@ -191,7 +191,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 
 func argProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "git_status": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "web_search": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }

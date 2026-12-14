@@ -46,7 +46,7 @@ func TestSkillProcedureRejectsRetiredOperationNames(t *testing.T) {
 	for _, op := range []string{"list_dir", "grep", "read", "write"} {
 		t.Run("live_op/"+op, func(t *testing.T) {
 			sk := skills.Skill{Name: "op-" + op, Body: "Run `" + op + "` to inspect or update the tree."}
-			if skillOffered(t, sk, map[string]bool{"recall": true, "source_history": true}) {
+			if skillOffered(t, sk, map[string]bool{"recall": true, "web_search": true}) {
 				t.Fatalf("command operation %q escaped the offered-tools gate", op)
 			}
 			if !skillOffered(t, sk, map[string]bool{"command": true, toolcontract.ReachCommandMutation: true}) {
@@ -267,7 +267,7 @@ func TestSkillGuardedMentionsResolvePerReader(t *testing.T) {
 	// An unguarded mention is a hard requirement, so the skill is not offered
 	// to a reader without the tool at all — validation stays silent because
 	// the runtime never renders it for that reader.
-	if skillOffered(t, unguarded, map[string]bool{"recall": true, "source_history": true}) {
+	if skillOffered(t, unguarded, map[string]bool{"recall": true, "web_search": true}) {
 		t.Fatal("unguarded tool mention escaped the offered-tools gate")
 	}
 	if err := validateWith(t, catalog, "explore_readonly", unguarded); err != nil {

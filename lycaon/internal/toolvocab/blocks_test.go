@@ -28,21 +28,21 @@ func TestBlocksSplitParagraphsListItemsAndSkipFences(t *testing.T) {
 
 func TestUnheldCallsNeedAnEarlierExactLoaderInTheBlock(t *testing.T) {
 	cat, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{
-		{ID: "loader", Tools: map[string]bool{"request_tools": true, "recall": true, "git_status": true}},
+		{ID: "loader", Tools: map[string]bool{"request_tools": true, "recall": true, "web_search": true}},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
 	offered := map[string]bool{"request_tools": true, "recall": true}
-	requestable := []string{"git_status"}
+	requestable := []string{"web_search"}
 	for text, unheld := range map[string]bool{
-		"Call `request_tools(need=\"git_status\")`, then `git_status(path=\"a\")`.":       false,
-		"Call `request_tools(need: \"git_status\")` then `git_status(path=\"a(b)\")`.":    false,
-		"Mention `git_status` and call `recall(query=\"x\")`.":                            false,
-		"Call `git_status(path=\"a\")`.":                                                  true,
-		"Call `git_status(path=\"a\")` after `request_tools(need=\"git_status\")`.":       true,
-		"Call `request_tools(need=\"status of a file\")`, then `git_status(path=\"a\")`.": true,
-		"Call `request_tools(need=\"recall\")`, then `git_status(path=\"a\")`.":           true,
-		"`request_tools(need=\"git_status\")`\n\n`git_status(path=\"a\")`":                true,
-		"- `request_tools(need=\"git_status\")`\n- `git_status(path=\"a\")`":              true,
+		"Call `request_tools(need=\"web_search\")`, then `web_search(query=\"a\")`.":     false,
+		"Call `request_tools(need: \"web_search\")` then `web_search(query=\"a(b)\")`.":  false,
+		"Mention `web_search` and call `recall(query=\"x\")`.":                           false,
+		"Call `web_search(query=\"a\")`.":                                                true,
+		"Call `web_search(query=\"a\")` after `request_tools(need=\"web_search\")`.":     true,
+		"Call `request_tools(need=\"search the web\")`, then `web_search(query=\"a\")`.": true,
+		"Call `request_tools(need=\"recall\")`, then `web_search(query=\"a\")`.":         true,
+		"`request_tools(need=\"web_search\")`\n\n`web_search(query=\"a\")`":              true,
+		"- `request_tools(need=\"web_search\")`\n- `web_search(query=\"a\")`":            true,
 	} {
 		if got := len(toolvocab.UnheldCalls(cat, text, offered, requestable)) > 0; got != unheld {
 			t.Errorf("%q: unheld=%t, want %t", text, got, unheld)
