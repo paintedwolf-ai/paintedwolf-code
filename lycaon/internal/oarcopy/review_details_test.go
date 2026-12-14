@@ -1,4 +1,4 @@
-package toolrejection
+package oarcopy
 
 import (
 	"slices"
