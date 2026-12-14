@@ -159,13 +159,25 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 		ViewDenies:             viewDenies,
 	})
 	if !surface.OfferRecall {
-		return tools.ToolMeta{}, false
+		hasCustomGrant := false
+		for view, granted := range viewGrants {
+			if granted && !viewDenies[view] {
+				hasCustomGrant = true
+				break
+			}
+		}
+		if !(recordOnly && hasCustomGrant) {
+			return tools.ToolMeta{}, false
+		}
+		surface.OfferRecall = true
+		surface.RecordOnly = true
 	}
 	enriched := e.enrichToolMeta(ctx, meta, filter)
 	if surface.RecordOnly {
 		enriched.ArgsSchema = recall.ProjectRecordOnlySchema(enriched.ArgsSchema)
 	}
-	views := make([]string, 0, len(surface.AuthorizedViews))
+	views := make([]string, 0, len(surface.AuthorizedViews)+len(viewGrants))
+	seen := make(map[string]bool, len(surface.AuthorizedViews)+len(viewGrants))
 	for view, allowed := range surface.AuthorizedViews {
 		if !allowed {
 			continue
@@ -177,7 +189,15 @@ func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, f
 				continue
 			}
 		}
+		seen[view] = true
 		views = append(views, view)
+	}
+	for view, granted := range viewGrants {
+		if granted && !viewDenies[view] && !seen[view] {
+			if _, inStock := viewOps[view]; !inStock {
+				views = append(views, view)
+			}
+		}
 	}
 	slices.Sort(views)
 	enriched.RecallViews = views
