@@ -4,7 +4,7 @@ kind: invariant
 on: coordinator.closeout_check
 selector: {}
 requires_facts: [paintedwolf.batch_closed, paintedwolf.batch_phase, paintedwolf.closeout_has_answer, paintedwolf.closeout_surface, paintedwolf.is_host_cycle_turn, paintedwolf.last_assistant, paintedwolf.pending_overlay_promote, paintedwolf.progress_has_open_steps, paintedwolf.surface_may_finish, paintedwolf.task_envelope_echo, paintedwolf.workers_idle]
-when: '!paintedwolf.batch_closed && paintedwolf.last_assistant != "" && paintedwolf.task_envelope_echo && !(paintedwolf.is_host_cycle_turn && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish))) && !(paintedwolf.workers_idle && !paintedwolf.closeout_has_answer && ((paintedwolf.batch_phase == "synthesize") || (paintedwolf.closeout_surface && paintedwolf.surface_may_finish)))'
+when: '!paintedwolf.batch_closed && paintedwolf.workers_idle && !paintedwolf.progress_has_open_steps && !paintedwolf.pending_overlay_promote && paintedwolf.last_assistant != "" && paintedwolf.task_envelope_echo && !(paintedwolf.is_host_cycle_turn && ((paintedwolf.workers_idle && paintedwolf.progress_has_open_steps) || !(paintedwolf.workers_idle && !paintedwolf.pending_overlay_promote && paintedwolf.surface_may_finish))) && !(paintedwolf.workers_idle && !paintedwolf.closeout_has_answer && ((paintedwolf.batch_phase == "synthesize") || (paintedwolf.closeout_surface && paintedwolf.surface_may_finish)))'
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
