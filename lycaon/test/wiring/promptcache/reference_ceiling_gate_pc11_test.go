@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/packboard"
-	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -2646,9 +2645,14 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 			GeneratedAt: fixedNow,
 		}
 	}
-	hostSlice := platform.BoardHost(api.ExecutionTargetLocal)
-	if hostSlice != nil && len(hostSlice.Toolchains) == 0 {
-		hostSlice.Toolchains = packboard.Toolchains(context.Background(), repo.Languages)
+	// Pin host facts deterministically to the scripted capture environment rather
+	// than probing runtime.GOOS/GOARCH or PATH on the replay host (20261214T185008Z).
+	hostSlice := &api.BoardHostSlice{
+		OS:              "darwin",
+		Arch:            "arm64",
+		ExecutionTarget: api.ExecutionTargetLocal,
+		Shell:           true,
+		Toolchains:      []string{"go 1.27"},
 	}
 	snap := api.BoardSnapshot{
 		Repo:        repo,
@@ -4381,7 +4385,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			// Pure canonical compaction.go:80-90 + compactor.go:119-122 + attempt_control.go:136-145:
 			// checks under_target (workingTokens <= maxTokens) before selecting a replacement,
 			// never deducting simulator wire stepNewCap or standing framing.
-			dropCount, adopt, suppress, _ := pc11EvaluateBackgroundCompactionAttempt(
+			dropCount, adopt, suppress, attemptReason := pc11EvaluateBackgroundCompactionAttempt(
 				workingTokens, workingRows, targetTokens, rowTriggered, histTurns, wsStart, evalPolicy,
 			)
 			if adopt {
@@ -4462,10 +4466,15 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					ReplacementRows: pc11CompactionReplacementRows,
 					RetainedRows:    curRows,
 				})
-			} else if suppress {
-				// attempt_control.go:136-145: under_target and protected_history
-				// settle as attemptNoReduction and suppress repeat attempts for
-				// attemptResumeRows (32) appended rows; insufficient_savings does NOT.
+			} else if suppress || attemptReason == "insufficient_savings" {
+				// attempt_control.go:136-145: settlePage settles under_target,
+				// protected_history, and insufficient_reclaimable_space as
+				// attemptNoReduction (suppressing retries for attemptResumeRows=32
+				// rows). When settlePage skips insufficient_savings, the runner
+				// invokes synthesis fallback, and attempt_control.go:149-161
+				// (settleSynthesis) settles attemptNoReduction with
+				// reason="insufficient_savings" when synthesis also publishes
+				// nothing (suppressing retries for 32 appended rows).
 				attemptSuppressedOrd = coveredThroughOrd
 			}
 		}
@@ -7269,6 +7278,14 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if len(buildBoard) <= len(askBoard) {
 		t.Fatalf("expected build board orientation (%d chars) > ask (%d chars)", len(buildBoard), len(askBoard))
+	}
+	// Replay-host independence control (20261214T185008Z): altering PATH on the
+	// evaluating machine must not change the rendered offline board orientation.
+	t.Setenv("PATH", "/nonexistent-pc11-path-control")
+	askBoardAltEnv, err := pc11RenderBoardOrientationInject("review_short", "observe_investigate", false, askList)
+	testutil.FailErr(t, "pc11RenderBoardOrientationInject ask alt PATH", err)
+	if askBoardAltEnv != askBoard {
+		t.Fatalf("board orientation must be invariant to replay-host PATH: len %d vs %d", len(askBoardAltEnv), len(askBoard))
 	}
 	wfBlock, err := pc11RenderActiveWorkflowInject("implement_investigate", buildList)
 	testutil.FailErr(t, "pc11RenderActiveWorkflowInject", err)
