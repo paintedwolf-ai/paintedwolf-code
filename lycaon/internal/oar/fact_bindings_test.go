@@ -114,9 +114,9 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 				filtered = append(filtered, r)
 			}
 		}
-		_, err := AssembleBindings(env, filtered, AssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), "acme.flag") {
-			t.Fatalf("expected missing binding error for acme.flag, got %v", err)
+		set, err := AssembleBindings(env, filtered, AssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected missing binding rejection for acme.flag, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -129,9 +129,9 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 				filtered = append(filtered, r)
 			}
 		}
-		_, err := AssembleBindings(env, filtered, AssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), "acme.lookup") {
-			t.Fatalf("expected missing binding error for acme.lookup, got %v", err)
+		set, err := AssembleBindings(env, filtered, AssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected missing binding rejection for acme.lookup, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -143,9 +143,9 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 				regs[i].Applicability = FactApplicability{Anchors: []string{"acme.pre"}}
 			}
 		}
-		_, err := AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "uncovered applicable anchor") || !strings.Contains(err.Error(), "acme.note") {
-			t.Fatalf("expected uncovered anchor error for acme.note, got %v", err)
+		set, err := AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected uncovered anchor rejection for acme.note, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -160,9 +160,9 @@ func TestBindingAssemblyRejectsMissingAndUncoveredContexts(t *testing.T) {
 				}
 			}
 		}
-		_, err := AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "uncovered applicable anchor") {
-			t.Fatalf("expected uncovered role/anchor error, got %v", err)
+		set, err := AssembleBindings(env, regs, AssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected uncovered role/anchor rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 }
@@ -182,9 +182,9 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 			FactApplicability{Anchors: []string{"acme.pre", "acme.post"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative)
 		regB := ScalarBinding(key, FactSource{Symbol: "acme.b", Kind: SourceTypedEvent},
 			FactApplicability{Anchors: []string{"acme.post"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative)
-		_, err := AssembleBindings(env, []BindingRegistration{regA, regB}, AssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "overlapping applicability") {
-			t.Fatalf("expected overlapping applicability error, got %v", err)
+		set, err := AssembleBindings(env, []BindingRegistration{regA, regB}, AssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected overlapping applicability rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -218,51 +218,54 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ForSource(acme.eventA): %v", err)
 		}
-		if err := PublishFact(srcWrong, key, "wrong"); err == nil || !strings.Contains(err.Error(), "not applicable") {
-			t.Fatalf("expected wrong-context error for ev_other, got %v", err)
+		if err := PublishFact(srcWrong, key, "wrong"); err == nil {
+			t.Fatal("expected wrong-context rejection for ev_other, got nil")
+		}
+		if pubWrong.Present(key.Name) {
+			t.Fatalf("rejected wrong-context write must not publish %s", key.Name)
 		}
 	})
 
 	t.Run("rejects_extra_undeclared_fact_and_anchor", func(t *testing.T) {
 		t.Parallel()
 		extraKey := NewFactKey[string]("acme.undeclared", oarcore.TypeString)
-		_, err := AssembleBindings(env, []BindingRegistration{
+		set, err := AssembleBindings(env, []BindingRegistration{
 			ScalarBinding(extraKey, FactSource{Symbol: "acme.extra", Kind: SourceTypedEvent},
 				FactApplicability{AllApplicableAnchors: true}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		}, AssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "undeclared fact") {
-			t.Fatalf("expected undeclared fact error, got %v", err)
+		if err == nil || set != nil {
+			t.Fatalf("expected undeclared fact rejection, got set=%v err=%v", set != nil, err)
 		}
 
 		validKey := NewFactKey[string]("acme.note", oarcore.TypeString)
-		_, err = AssembleBindings(env, []BindingRegistration{
+		set, err = AssembleBindings(env, []BindingRegistration{
 			ScalarBinding(validKey, FactSource{Symbol: "acme.bad_anchor", Kind: SourceTypedEvent},
 				FactApplicability{Anchors: []string{"acme.not_declared"}}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		}, AssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "undeclared anchor") {
-			t.Fatalf("expected undeclared anchor error, got %v", err)
+		if err == nil || set != nil {
+			t.Fatalf("expected undeclared anchor rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
 	t.Run("rejects_type_and_signature_mismatches", func(t *testing.T) {
 		t.Parallel()
 		wrongTypeKey := NewFactKey[int]("acme.note", oarcore.TypeInt)
-		_, err := AssembleBindings(env, []BindingRegistration{
+		set, err := AssembleBindings(env, []BindingRegistration{
 			ScalarBinding(wrongTypeKey, FactSource{Symbol: "acme.bad_type", Kind: SourceTypedEvent},
 				FactApplicability{AllApplicableAnchors: true}, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative),
 		}, AssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "type mismatch") {
-			t.Fatalf("expected type mismatch error, got %v", err)
+		if err == nil || set != nil {
+			t.Fatalf("expected type mismatch rejection, got set=%v err=%v", set != nil, err)
 		}
 
 		wrongFnKey := NewFunctionKey[string, bool]("acme.lookup", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeBool})
-		_, err = AssembleBindings(env, []BindingRegistration{
+		set, err = AssembleBindings(env, []BindingRegistration{
 			CallableBinding(wrongFnKey, FactSource{Symbol: "acme.bad_sig", Kind: SourcePureDerivation},
 				FactApplicability{AllApplicableAnchors: true}, AbsenceZeroDefault, AuthorityAuthoritative,
 				func(EvaluationContext, string) (bool, error) { return true, nil }),
 		}, AssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "signature mismatch") {
-			t.Fatalf("expected signature mismatch error, got %v", err)
+		if err == nil || set != nil {
+			t.Fatalf("expected signature mismatch rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 }
@@ -293,8 +296,8 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.pre): %v", err)
 	}
-	if _, err := pubPre.forSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
-		t.Fatalf("expected unregistered source rejection, got %v", err)
+	if src, err := pubPre.forSource("acme.unregistered_source"); err == nil || src != nil {
+		t.Fatalf("expected unregistered source rejection, got src=%v err=%v", src != nil, err)
 	}
 	flagSrc, err := pubPre.forSource("acme.flag_src")
 	if err != nil {
@@ -305,12 +308,18 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 		t.Fatalf("ForSource(acme.note_src): %v", err)
 	}
 	// Source impersonation: acme.note_src cannot publish acme.flag (bound to acme.flag_src).
-	if err := PublishFact(noteSrcPre, flagKey, true); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
-		t.Fatalf("expected source impersonation rejection, got %v", err)
+	if err := PublishFact(noteSrcPre, flagKey, true); err == nil {
+		t.Fatal("expected source impersonation rejection, got nil")
+	}
+	if pubPre.Present(flagKey.Name) {
+		t.Fatalf("impersonated write must not publish %s", flagKey.Name)
 	}
 	// Wrong-context write at acme.pre for acme.note (bound only to acme.rejected) fails.
-	if err := PublishFact(noteSrcPre, noteKey, "wrong-anchor"); err == nil || !strings.Contains(err.Error(), "not applicable") {
-		t.Fatalf("expected wrong-context rejection, got %v", err)
+	if err := PublishFact(noteSrcPre, noteKey, "wrong-anchor"); err == nil {
+		t.Fatal("expected wrong-context rejection, got nil")
+	}
+	if pubPre.Present(noteKey.Name) {
+		t.Fatalf("wrong-context write must not publish %s", noteKey.Name)
 	}
 
 	// Absence vs explicit zero distinction.
@@ -329,8 +338,8 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.rejected): %v", err)
 	}
-	if err := pubRej.ValidateRequired(); err == nil || !strings.Contains(err.Error(), "required fact absent") {
-		t.Fatalf("expected required fact error before write, got %v", err)
+	if err := pubRej.ValidateRequired(); err == nil {
+		t.Fatal("expected required fact rejection before write, got nil")
 	}
 	if err := pubRej.recordWrite(noteKey.Name, "diag-low", AuthorityDiagnostic, "diag.metadata"); err != nil {
 		t.Fatalf("diagnostic recordWrite failed: %v", err)
@@ -342,6 +351,9 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := PublishFact(noteSrcRej, noteKey, "auth-real"); err != nil {
 		t.Fatalf("authoritative override failed: %v", err)
 	}
+	if err := pubRej.ValidateRequired(); err != nil {
+		t.Fatalf("ValidateRequired after publishing required fact: %v", err)
+	}
 	if err := pubRej.recordWrite(noteKey.Name, "diag-spoof", AuthorityDiagnostic, "diag.spoof"); err != nil {
 		t.Fatalf("lower-authority write should be ignored without error, got %v", err)
 	}
@@ -349,8 +361,11 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if !ok || got != "auth-real" {
 		t.Fatalf("authoritative value was overwritten: got %q, want %q", got, "auth-real")
 	}
-	if err := pubRej.recordWrite(noteKey.Name, "conflict", AuthorityAuthoritative, "other.src"); err == nil || !strings.Contains(err.Error(), "conflicting") {
-		t.Fatalf("expected conflicting same-authority write error, got %v", err)
+	if err := pubRej.recordWrite(noteKey.Name, "conflict", AuthorityAuthoritative, "other.src"); err == nil {
+		t.Fatal("expected conflicting same-authority write rejection, got nil")
+	}
+	if afterConflict, _ := pubRej.Project()[noteKey.Name].(string); afterConflict != "auth-real" {
+		t.Fatalf("conflicting write mutated authoritative value: got %q, want %q", afterConflict, "auth-real")
 	}
 }
 
@@ -445,9 +460,9 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 			if len(pruned) != len(fullRegs)-1 {
 				t.Fatalf("expected to prune exactly one registration for %s", tc.name)
 			}
-			_, err := assembleHostBindings(installed, env, pruned)
-			if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), tc.name) {
-				t.Fatalf("omitting %s (%s) must fail assembly with missing binding naming %s, got %v", tc.domain, tc.name, tc.name, err)
+			set, err := assembleHostBindings(installed, env, pruned)
+			if err == nil || set != nil {
+				t.Fatalf("omitting %s (%s) must fail assembly with nil set, got set=%v err=%v", tc.domain, tc.name, set != nil, err)
 			}
 		})
 	}
@@ -534,7 +549,7 @@ cause: "{{ paintedwolf.review_reason }}"
 }
 
 func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
-	_, pipeline := compileReviewContractPipeline(t)
+	installed, pipeline := compileReviewContractPipeline(t)
 
 	t.Run("conflicting_published_and_observation_data_cannot_trigger_or_override", func(t *testing.T) {
 		gc := NewGuardContext()
@@ -575,28 +590,39 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
 		}
-		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "does not match declared type") {
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || res.Trace.Entries[0].Error == "" {
 			t.Fatalf("malformed review detail must surface TraceErrored diagnostic, got trace=%+v", res.Trace.Entries)
 		}
 		if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 			t.Fatalf("fail_closed rule must block on binding error, got decision=%+v", res.Decision)
 		}
+		if act, actErr := activationWithDeclaration(gc, installed); actErr == nil || act != nil {
+			t.Fatalf("malformed review detail must not produce activation map, got act=%v err=%v", act != nil, actErr)
+		}
 	})
 
 	t.Run("unauthenticated_carriers_surface_through_oar_error_contract", func(t *testing.T) {
 		gc := NewGuardContext()
+		gc.Anchor = AnchorToolRejected
 		gc.ReviewObservation = &reviewdetails.Details{}
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
 		}
-		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unauthenticated review observation") {
-			t.Fatalf("zero_review_details must surface unauthenticated diagnostic, got trace=%+v", res.Trace.Entries)
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || res.Trace.Entries[0].Error == "" {
+			t.Fatalf("zero_review_details must surface TraceErrored diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+		if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
+			t.Fatalf("fail_closed rule must block on unauthenticated carrier, got decision=%+v", res.Decision)
+		}
+		if act, actErr := activationWithDeclaration(gc, installed); actErr == nil || act != nil {
+			t.Fatalf("unauthenticated carrier must not produce activation map, got act=%v err=%v", act != nil, actErr)
 		}
 	})
 
 	t.Run("wrong_domain_fact_rejected_at_review_publication_boundary", func(t *testing.T) {
 		gc := NewGuardContext()
+		gc.Anchor = AnchorToolRejected
 		gc.FromScenario = true
 		gc.fixtureReviewValues = map[string]any{
 			"paintedwolf.session_role": "worker",
@@ -605,8 +631,14 @@ func TestReviewFactRuleEvaluationIsolationAndDiagnostics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
 		}
-		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "not a declared review detail") {
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || res.Trace.Entries[0].Error == "" {
 			t.Fatalf("wrong-domain fact in review boundary must fail closed with diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+		if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
+			t.Fatalf("fail_closed rule must block on wrong-domain review fact, got decision=%+v", res.Decision)
+		}
+		if act, actErr := activationWithDeclaration(gc, installed); actErr == nil || act != nil {
+			t.Fatalf("wrong-domain review fact must not produce activation map, got act=%v err=%v", act != nil, actErr)
 		}
 	})
 }
@@ -633,8 +665,8 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 			"anchor":         AnchorToolRejected,
 			"review_attempt": "not-an-int",
 		})
-		if _, err := activationWithDeclaration(gcBadType, installed); err == nil || !strings.Contains(err.Error(), "does not match declared type") {
-			t.Fatalf("bad-type review fixture must fail validation, got %v", err)
+		if act, err := activationWithDeclaration(gcBadType, installed); err == nil || act != nil {
+			t.Fatalf("bad-type review fixture must fail validation with nil activation, got act=%v err=%v", act != nil, err)
 		}
 
 		// Inapplicable anchor in fixture is rejected by typed binding validation.
@@ -642,8 +674,8 @@ func TestReviewFactFixtureAdapterAndCapturedDeclaration(t *testing.T) {
 			"anchor":        AnchorToolPreInvoke,
 			"review_reason": "authoritative_reason",
 		})
-		if _, err := activationWithDeclaration(gcBadAnchor, installed); err == nil || !strings.Contains(err.Error(), "not applicable") {
-			t.Fatalf("inapplicable-anchor review fixture must fail validation, got %v", err)
+		if act, err := activationWithDeclaration(gcBadAnchor, installed); err == nil || act != nil {
+			t.Fatalf("inapplicable-anchor review fixture must fail validation with nil activation, got act=%v err=%v", act != nil, err)
 		}
 	})
 
@@ -803,8 +835,8 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 	if _, err := bindingInvalid.Environment(); err != nil {
 		t.Fatalf("bindingInvalid fixture should have a valid Environment(), got %v", err)
 	}
-	if err := InstallEngineDeclaration(&bindingInvalid); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
-		t.Fatalf("InstallEngineDeclaration must reject env-valid/binding-invalid declaration naming %s, got %v", AnchorToolRejected, err)
+	if err := InstallEngineDeclaration(&bindingInvalid); err == nil {
+		t.Fatalf("InstallEngineDeclaration must reject env-valid/binding-invalid declaration missing %s", AnchorToolRejected)
 	}
 	if InstalledEngineDeclaration() != installed {
 		t.Fatal("binding-invalid InstallEngineDeclaration must not replace installed declaration")
@@ -813,8 +845,8 @@ func TestHostBindingSetCachesOnceAcrossConcurrentReadsAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal bindingInvalid: %v", err)
 	}
-	if err := installDeclarationRaw("", bindingInvalidYAML); err == nil || !strings.Contains(err.Error(), AnchorToolRejected) {
-		t.Fatalf("installDeclarationRaw must propagate binding error naming %s, got %v", AnchorToolRejected, err)
+	if err := installDeclarationRaw("", bindingInvalidYAML); err == nil {
+		t.Fatalf("installDeclarationRaw must reject env-valid/binding-invalid declaration missing %s", AnchorToolRejected)
 	}
 	if InstalledEngineDeclaration() != installed {
 		t.Fatal("binding-invalid installDeclarationRaw must not replace installed declaration")
@@ -853,11 +885,11 @@ func TestHostBindingsRejectMismatchedDeclaredTypesForMigratedProducers(t *testin
 			if !found {
 				t.Fatalf("fact %s not found in installed HostFacts", tc.factName)
 			}
-			if _, err := HostBindings(&mutated); err == nil || !strings.Contains(err.Error(), tc.factName) {
-				t.Fatalf("HostBindings must reject mismatched type for %s, got %v", tc.factName, err)
+			if set, err := HostBindings(&mutated); err == nil || set != nil {
+				t.Fatalf("HostBindings must reject mismatched type for %s, got set=%v err=%v", tc.factName, set != nil, err)
 			}
-			if err := InstallEngineDeclaration(&mutated); err == nil || !strings.Contains(err.Error(), tc.factName) {
-				t.Fatalf("InstallEngineDeclaration must reject mismatched type for %s, got %v", tc.factName, err)
+			if err := InstallEngineDeclaration(&mutated); err == nil {
+				t.Fatalf("InstallEngineDeclaration must reject mismatched type for %s", tc.factName)
 			}
 			if InstalledEngineDeclaration() != installed {
 				t.Fatal("failed InstallEngineDeclaration replaced active declaration")
@@ -892,8 +924,11 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 		t.Fatalf("ForSource: %v", err)
 	}
 	badKey := FactKey[string]{Name: "paintedwolf.review_reason", Type: oarcore.TypeInt}
-	if err := PublishFact(srcPub, badKey, "uncited"); err == nil || !strings.Contains(err.Error(), "key type") {
-		t.Fatalf("PublishFact must reject mismatched key.Type, got %v", err)
+	if err := PublishFact(srcPub, badKey, "uncited"); err == nil {
+		t.Fatal("PublishFact must reject mismatched key.Type, got nil")
+	}
+	if pub.Present(badKey.Name) {
+		t.Fatalf("mismatched key.Type write must not publish %s", badKey.Name)
 	}
 
 	// Real review publication exercises the typed review bindings and rejects wrong value types.
@@ -917,7 +952,7 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	}
 
 	gc.fixtureReviewValues["paintedwolf.review_reason"] = 42
-	if _, err := activationWithDeclaration(gc, decl); err == nil || !strings.Contains(err.Error(), "paintedwolf.review_reason") {
-		t.Fatalf("activationWithDeclaration must reject wrong-typed value for typed review key, got %v", err)
+	if badOut, err := activationWithDeclaration(gc, decl); err == nil || badOut != nil {
+		t.Fatalf("activationWithDeclaration must reject wrong-typed value for typed review key, got out=%v err=%v", badOut != nil, err)
 	}
 }

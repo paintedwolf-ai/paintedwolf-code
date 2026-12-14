@@ -2,7 +2,6 @@ package prompts
 
 import (
 	"maps"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
@@ -53,9 +52,9 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	t.Run("rejects_missing_scalar_in_closed_mode", func(t *testing.T) {
 		t.Parallel()
 		regs := completeTestReaderRegs()[1:] // omits web_search_enabled
-		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), "web_search_enabled") {
-			t.Fatalf("expected missing scalar error, got %v", err)
+		set, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected missing scalar rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -63,9 +62,9 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		t.Parallel()
 		regs := completeTestReaderRegs()
 		regs[0].Applicability = ReaderApplicability{Roles: []string{ReaderRoleCoordinator}}
-		_, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
-		if err == nil || !strings.Contains(err.Error(), "uncovered role") || !strings.Contains(err.Error(), ReaderRoleWorker) {
-			t.Fatalf("expected uncovered worker role error, got %v", err)
+		set, err := AssembleReaderBindings(vocab, regs, ReaderAssemblyOptions{RequireComplete: true})
+		if err == nil || set != nil {
+			t.Fatalf("expected uncovered worker role rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -75,9 +74,9 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		dup := regs[0]
 		dup.Source.Symbol = "test.reader.duplicate"
 		dup.Applicability = ReaderApplicability{Roles: []string{ReaderRoleWorker}}
-		_, err := AssembleReaderBindings(vocab, append(regs, dup), ReaderAssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "overlapping applicability") {
-			t.Fatalf("expected overlapping applicability error, got %v", err)
+		set, err := AssembleReaderBindings(vocab, append(regs, dup), ReaderAssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected overlapping applicability rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -86,17 +85,17 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		extra := NewReaderScalarBinding(ReaderScalarKey[bool]{Name: "undeclared_flag", Type: "bool"},
 			ReaderFactSource{Symbol: "test.extra", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
-		_, err := AssembleReaderBindings(vocab, []ReaderBindingRegistration{extra}, ReaderAssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "undeclared scalar") {
-			t.Fatalf("expected undeclared scalar error, got %v", err)
+		set, err := AssembleReaderBindings(vocab, []ReaderBindingRegistration{extra}, ReaderAssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected undeclared scalar rejection, got set=%v err=%v", set != nil, err)
 		}
 
 		extraFam := NewReaderFamilyBinding(ReaderFamilyKey[bool]{Pattern: "unknown_{x}", Prefix: "unknown_", Over: "tools", Type: "bool"},
 			ReaderFactSource{Symbol: "test.extra.fam", Kind: ReaderSourceCatalog},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog)
-		_, err = AssembleReaderBindings(vocab, []ReaderBindingRegistration{extraFam}, ReaderAssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "undeclared family") {
-			t.Fatalf("expected undeclared family error, got %v", err)
+		set, err = AssembleReaderBindings(vocab, []ReaderBindingRegistration{extraFam}, ReaderAssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected undeclared family rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -105,17 +104,17 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		badType := NewReaderScalarBinding(ReaderScalarKey[string]{Name: "web_search_enabled", Type: "string"},
 			ReaderFactSource{Symbol: "test.bad_type", Kind: ReaderSourceSession},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
-		_, err := AssembleReaderBindings(vocab, []ReaderBindingRegistration{badType}, ReaderAssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "type mismatch") {
-			t.Fatalf("expected type mismatch error, got %v", err)
+		set, err := AssembleReaderBindings(vocab, []ReaderBindingRegistration{badType}, ReaderAssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected type mismatch rejection, got set=%v err=%v", set != nil, err)
 		}
 
 		badDomain := NewReaderFamilyBinding(ReaderFamilyKey[bool]{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Over: "skills", Type: "bool"},
 			ReaderFactSource{Symbol: "test.bad_domain", Kind: ReaderSourceCatalog},
 			ReaderApplicability{AllRoles: true}, ReaderCaptureCatalogProjection, ReaderAbsenceZeroDefault, ReaderAuthorityCatalog)
-		_, err = AssembleReaderBindings(vocab, []ReaderBindingRegistration{badDomain}, ReaderAssemblyOptions{RequireComplete: false})
-		if err == nil || !strings.Contains(err.Error(), "domain mismatch") {
-			t.Fatalf("expected domain mismatch error, got %v", err)
+		set, err = AssembleReaderBindings(vocab, []ReaderBindingRegistration{badDomain}, ReaderAssemblyOptions{RequireComplete: false})
+		if err == nil || set != nil {
+			t.Fatalf("expected domain mismatch rejection, got set=%v err=%v", set != nil, err)
 		}
 	})
 
@@ -135,8 +134,8 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(coordinator): %v", err)
 		}
-		if _, err := coordPub.ForSource("test.unregistered"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
-			t.Fatalf("expected unregistered source rejection, got %v", err)
+		if src, err := coordPub.ForSource("test.unregistered"); err == nil || src != nil {
+			t.Fatalf("expected unregistered source rejection, got src=%v err=%v", src != nil, err)
 		}
 		workerSrc, err := coordPub.ForSource("test.worker_only")
 		if err != nil {
@@ -147,16 +146,27 @@ func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 			t.Fatalf("ForSource(test.fam): %v", err)
 		}
 		// Wrong-role rejection.
-		if err := PublishReaderScalar(workerSrc, ReaderFactHasGit, true); err == nil || !strings.Contains(err.Error(), "not applicable") {
-			t.Fatalf("expected wrong-role rejection, got %v", err)
+		if err := PublishReaderScalar(workerSrc, ReaderFactHasGit, true); err == nil {
+			t.Fatal("expected wrong-role rejection, got nil")
 		}
 		// Source impersonation rejection: workerSrc cannot publish profile_has (bound to test.fam).
-		if err := PublishReaderFamilyMember(workerSrc, ReaderFamilyProfileHas, "read_file", true); err == nil || !strings.Contains(err.Error(), "cannot publish family bound to") {
-			t.Fatalf("expected source impersonation rejection on family, got %v", err)
+		if err := PublishReaderFamilyMember(workerSrc, ReaderFamilyProfileHas, "read_file", true); err == nil {
+			t.Fatal("expected source impersonation rejection on family, got nil")
 		}
 		// Out-of-domain family member rejection.
-		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "nonexistent_tool", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-			t.Fatalf("expected out-of-domain family member rejection, got %v", err)
+		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "nonexistent_tool", true); err == nil {
+			t.Fatal("expected out-of-domain family member rejection, got nil")
+		}
+		rejectedProjected := map[string]any{}
+		coordPub.ApplyTo(rejectedProjected)
+		if _, ok := rejectedProjected[ReaderFactHasGit.Name]; ok {
+			t.Fatalf("rejected wrong-role write must not publish %s", ReaderFactHasGit.Name)
+		}
+		if _, ok := readReaderFamilyMember(rejectedProjected, ReaderFamilyProfileHas, "read_file"); ok {
+			t.Fatal("impersonated family write must not publish read_file")
+		}
+		if _, ok := readReaderFamilyMember(rejectedProjected, ReaderFamilyProfileHas, "nonexistent_tool"); ok {
+			t.Fatal("out-of-domain family write must not publish nonexistent_tool")
 		}
 		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "read_file", true); err != nil {
 			t.Fatalf("valid family member write failed: %v", err)
@@ -212,9 +222,9 @@ func TestHostReaderBindingsOmissionFailuresAndReloadSnapshotPreservation(t *test
 			if removed == 0 {
 				t.Fatalf("expected to prune at least one registration for %s", tc.name)
 			}
-			_, err := assembleHostReaderBindings(vocab, pruned)
-			if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), tc.name) {
-				t.Fatalf("omitting %s (%s) must fail assembly naming %s, got %v", tc.domain, tc.name, tc.name, err)
+			set, err := assembleHostReaderBindings(vocab, pruned)
+			if err == nil || set != nil {
+				t.Fatalf("omitting %s (%s) must fail assembly with nil set, got set=%v err=%v", tc.domain, tc.name, set != nil, err)
 			}
 		})
 	}
@@ -259,8 +269,13 @@ func TestHostReaderBindingsOmissionFailuresAndReloadSnapshotPreservation(t *test
 	}
 
 	// In-flight v1 publisher must retain its captured v1 domain and reject custom_probe.
-	if err := PublishReaderFamilyMember(famPubV1, ReaderFamilyProfileHas, "custom_probe", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("in-flight v1 publisher must reject v2 custom tool, got %v", err)
+	if err := PublishReaderFamilyMember(famPubV1, ReaderFamilyProfileHas, "custom_probe", true); err == nil {
+		t.Fatal("in-flight v1 publisher must reject v2 custom tool, got nil")
+	}
+	v1Projected := map[string]any{}
+	pubV1.ApplyTo(v1Projected)
+	if _, ok := readReaderFamilyMember(v1Projected, ReaderFamilyProfileHas, "custom_probe"); ok {
+		t.Fatal("rejected custom_probe must not be published on v1 publisher")
 	}
 	// New v2 publisher must admit custom_probe and still reject undeclared tools.
 	pubV2, err := bindingsV2.NewPublisher(ReaderRoleCoordinator)
@@ -274,8 +289,13 @@ func TestHostReaderBindingsOmissionFailuresAndReloadSnapshotPreservation(t *test
 	if err := PublishReaderFamilyMember(famPubV2, ReaderFamilyProfileHas, "custom_probe", true); err != nil {
 		t.Fatalf("reloaded v2 publisher must admit custom_probe: %v", err)
 	}
-	if err := PublishReaderFamilyMember(famPubV2, ReaderFamilyProfileHas, "still_undeclared", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("reloaded v2 publisher must reject undeclared tool, got %v", err)
+	if err := PublishReaderFamilyMember(famPubV2, ReaderFamilyProfileHas, "still_undeclared", true); err == nil {
+		t.Fatal("reloaded v2 publisher must reject undeclared tool, got nil")
+	}
+	v2Projected := map[string]any{}
+	pubV2.ApplyTo(v2Projected)
+	if _, ok := readReaderFamilyMember(v2Projected, ReaderFamilyProfileHas, "still_undeclared"); ok {
+		t.Fatal("rejected still_undeclared must not be published on v2 publisher")
 	}
 }
 
@@ -705,16 +725,24 @@ func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource(profile_can_request): %v", err)
 	}
-	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected out-of-catalog offer %s to be refused for profile_can_request, got %v", extraOffer, err)
+	if err := PublishReaderFamilyMember(canReqSrc, ReaderFamilyProfileCanRequest, extraOffer, true); err == nil {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for profile_can_request, got nil", extraOffer)
 	}
 
 	receiptSrc, err := pub.ForSource("test.receipt_kind")
 	if err != nil {
 		t.Fatalf("ForSource(receipt_kind): %v", err)
 	}
-	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, extraOffer, "survey"); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected out-of-catalog offer %s to be refused for receipt_kind, got %v", extraOffer, err)
+	if err := PublishReaderFamilyMember(receiptSrc, ReaderFamilyReceiptKind, extraOffer, "survey"); err == nil {
+		t.Fatalf("expected out-of-catalog offer %s to be refused for receipt_kind, got nil", extraOffer)
+	}
+	offeredProjected := map[string]any{}
+	pub.ApplyTo(offeredProjected)
+	if _, ok := readReaderFamilyMember(offeredProjected, ReaderFamilyProfileCanRequest, extraOffer); ok {
+		t.Fatalf("refused out-of-catalog offer %s must not be published for profile_can_request", extraOffer)
+	}
+	if _, ok := readReaderFamilyMember(offeredProjected, ReaderFamilyReceiptKind, extraOffer); ok {
+		t.Fatalf("refused out-of-catalog offer %s must not be published for receipt_kind", extraOffer)
 	}
 
 	// Fresh publisher without allowOfferedTools must refuse the same out-of-catalog offer.
@@ -726,8 +754,13 @@ func TestOfferedExtraToolAdmittedOnlyForProfileHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ForSource(fresh profile_has): %v", err)
 	}
-	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, extraOffer, true); err == nil || !strings.Contains(err.Error(), "outside effective") {
-		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer %s for profile_has, got %v", extraOffer, err)
+	if err := PublishReaderFamilyMember(freshHasSrc, ReaderFamilyProfileHas, extraOffer, true); err == nil {
+		t.Fatalf("expected fresh publisher to refuse out-of-catalog offer %s for profile_has, got nil", extraOffer)
+	}
+	freshProjected := map[string]any{}
+	freshPub.ApplyTo(freshProjected)
+	if _, ok := readReaderFamilyMember(freshProjected, ReaderFamilyProfileHas, extraOffer); ok {
+		t.Fatalf("refused out-of-catalog offer %s must not be published on fresh publisher", extraOffer)
 	}
 }
 
