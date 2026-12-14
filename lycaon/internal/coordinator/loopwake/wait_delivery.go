@@ -27,6 +27,7 @@ type WaitDelivery struct {
 type waitWinner struct {
 	handoff        actionoutcome.Handoff
 	LeaseID        string
+	ProjectID      string
 	Condition      awaitstore.Condition
 	activity       WaitLease
 	deliveryActive atomic.Bool

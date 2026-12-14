@@ -30,7 +30,7 @@ type LoopDeps struct {
 	DetachDispatch         func(context.Context) context.Context
 	RunPrompt              func(ctx context.Context, in HostWakeActionableInput) (*promptresult.Result, error)
 	RunWaitResume          func(ctx context.Context, sessionID string, delivery WaitDelivery) (*promptresult.Result, error)
-	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure)
+	OnRecoveredWaitFailure func(ctx context.Context, failure RecoveredWaitFailure) error
 	GetSession             func(ctx context.Context, sessionID string) (*api.Session, error)
 	Limits                 func(context.Context, *api.Session) settings.SessionLimits
 	WorkflowSource         *WorkflowDomains

@@ -376,7 +376,7 @@ func TestWaitLeaseDeliveryTracksExactHandleUntilAdmission(t *testing.T) {
 	loop.Waits.WaitReportPending(ctx, "sess", "handle")
 	loop.Waits.WaitReportPending(ctx, "sess", "handle")
 	activity := loop.Waits.beginWaitDelivery(ctx, "sess", "call")
-	loop.Deliveries.rememberWaitDelivery(ctx, "sess", "lease", awaitstore.Condition{
+	loop.Deliveries.rememberWaitDelivery(ctx, "sess", "", "lease", awaitstore.Condition{
 		Kind: string(WaitTriggerProcessDone), Handles: []string{"handle"}, Outcome: "satisfied",
 	}, activity)
 	loop.Waits.breakSleep(ctx, "sess", string(WaitTriggerProcessDone), false)
