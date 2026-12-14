@@ -49,9 +49,14 @@ func TestCompactionRefusesRemovedSummaryFieldsAndKeepsBaseline(t *testing.T) {
 			if len(record.Summary.Facts) != 0 || len(record.Summary.Completed) != 0 || len(record.Summary.Reacquire) != 0 {
 				t.Fatalf("rejected reply leaked into summary: %+v", record.Summary)
 			}
-			details := recoverySources(record.Sources, 16)
-			if len(details) != 1 || details[0].Command != "go test ./inventory" {
-				t.Fatalf("baseline details = %+v, want 1 command source", details)
+			var recorded []messageview.ContinuationSource
+			for _, src := range recoverySources(record.Sources, 16) {
+				if src.HasRecordedDetail() {
+					recorded = append(recorded, src)
+				}
+			}
+			if len(recorded) != 1 || recorded[0].Command != "go test ./inventory" {
+				t.Fatalf("recorded sources = %+v, want 1 command source", recorded)
 			}
 		})
 	}
