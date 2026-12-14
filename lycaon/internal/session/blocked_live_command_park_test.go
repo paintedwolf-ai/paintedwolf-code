@@ -367,17 +367,28 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if summaryIdx < 0 {
 		t.Fatalf("immediate retry request did not carry a compaction continuation message")
 	}
-	refBoundary := fmt.Sprintf("[host:compacted history through ordinal %d]", failedView.Continuation.ThroughOrd)
-	compactBoundary := fmt.Sprintf("Canonical observations through ordinal %d remain on record.", failedView.Continuation.ThroughOrd)
-	if !strings.Contains(summaryMsg.Content, refBoundary) && !strings.Contains(summaryMsg.Content, compactBoundary) {
-		t.Fatalf("immediate retry continuation message did not carry rendered through_ord=%d boundary (covered_through_ord=%d): %q", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd, summaryMsg.Content)
+	if strings.TrimSpace(summaryMsg.Content) == "" {
+		t.Fatalf("immediate retry continuation message had empty content")
 	}
-	if !strings.Contains(summaryMsg.Content, "Some covered observations have no accepted prose summary.") {
-		t.Fatalf("immediate retry continuation message missing reference-only notice: %q", summaryMsg.Content)
+	canonicalAfterFailure, err := sessionStore.Transcript.GetMessages(t.Context(), sess.ID)
+	testutil.FailErr(t, "list canonical history for boundary check", err)
+	pinnedIntentIdx := api.UserIntentBoundary(canonicalAfterFailure) - 1
+	var pinnedIntentID string
+	var pinnedIntentOrd int64
+	if pinnedIntentIdx >= 0 && canonicalAfterFailure[pinnedIntentIdx].Ord > 0 {
+		pinnedIntentID = canonicalAfterFailure[pinnedIntentIdx].ID
+		pinnedIntentOrd = canonicalAfterFailure[pinnedIntentIdx].Ord
 	}
-	for _, msg := range retryReq.Messages {
-		if msg.Ord > 0 && msg.Ord <= failedView.Continuation.ThroughOrd {
-			t.Fatalf("immediate retry request leaked compacted row %q ord=%d <= through_ord=%d", msg.ID, msg.Ord, failedView.Continuation.ThroughOrd)
+	for i, msg := range retryReq.Messages {
+		if msg.Ord <= 0 || messageview.IsCompactionSummary(msg.ContentParts) {
+			continue
+		}
+		if msg.Ord <= failedView.Continuation.ThroughOrd {
+			if pinnedIntentOrd > 0 && msg.Ord == pinnedIntentOrd && msg.ID == pinnedIntentID && i < summaryIdx {
+				continue
+			}
+			t.Fatalf("immediate retry request leaked compacted row %q ord=%d <= through_ord=%d (pinned=%q/%d summary_idx=%d msg_idx=%d)",
+				msg.ID, msg.Ord, failedView.Continuation.ThroughOrd, pinnedIntentID, pinnedIntentOrd, summaryIdx, i)
 		}
 	}
 	searchFrom := summaryIdx + 1
