@@ -7,22 +7,28 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
-const declarationFileSuffix = ".db"
+const (
+	declarationFileSuffix = ".db"
+	defaultMaxOpenStores  = 8
+)
 
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host      Host
-	mu        sync.Mutex
-	stores    map[string]*Store
-	extractor DeclarationExtractor
+	host        Host
+	mu          sync.Mutex
+	stores      map[string]*Store
+	extractor   DeclarationExtractor
+	openDBCount atomic.Int64
 }
 
 // NewManager constructs a declaration store manager bound to host callbacks.
@@ -84,6 +90,7 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 			return nil, pagedview.ErrExpired
 		}
 		if !existing.IsRetired() {
+			existing.lastUsedNano.Store(time.Now().UnixNano())
 			m.mu.Unlock()
 			return existing, nil
 		}
@@ -110,17 +117,61 @@ func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, err
 			return nil, pagedview.ErrExpired
 		}
 		if !existing.IsRetired() {
+			existing.lastUsedNano.Store(time.Now().UnixNano())
 			return existing, nil
 		}
 	}
 	s := &Store{
+		manager:   m,
 		projectID: projectID,
 		rootID:    rootID,
 		rootPath:  rootPath,
 		file:      file,
 	}
+	s.lastUsedNano.Store(time.Now().UnixNano())
 	m.stores[key] = s
 	return s, nil
+}
+
+func (m *Manager) maxOpenStores() int {
+	if m != nil && m.host.MaxOpenStores > 0 {
+		return m.host.MaxOpenStores
+	}
+	return defaultMaxOpenStores
+}
+
+// evictIdleDBs closes least-recently-used idle SQLite DB handles above
+// maxOpenStores while retaining Store lifecycle and invalidation metadata in
+// m.stores. Never acquires Store.mu while holding dbMu or vice versa.
+func (m *Manager) evictIdleDBs(keep *Store) {
+	if m == nil {
+		return
+	}
+	limit := int64(m.maxOpenStores())
+	if m.openDBCount.Load() <= limit {
+		return
+	}
+	type cand struct {
+		store    *Store
+		lastUsed int64
+	}
+	m.mu.Lock()
+	cands := make([]cand, 0, len(m.stores))
+	for _, s := range m.stores {
+		if s != nil && s != keep {
+			cands = append(cands, cand{store: s, lastUsed: s.lastUsedNano.Load()})
+		}
+	}
+	m.mu.Unlock()
+	sort.Slice(cands, func(i, j int) bool {
+		return cands[i].lastUsed < cands[j].lastUsed
+	})
+	for _, c := range cands {
+		if m.openDBCount.Load() <= limit {
+			break
+		}
+		c.store.tryCloseIdleDB()
+	}
 }
 
 // Invalidate marks affected stores dirty using a caller-supplied root matcher.
@@ -168,7 +219,22 @@ func (m *Manager) Drain(ctx context.Context) error {
 		case <-done:
 		}
 	}
+	m.closeIdleDBs()
 	return nil
+}
+
+func (m *Manager) closeIdleDBs() {
+	m.mu.Lock()
+	stores := make([]*Store, 0, len(m.stores))
+	for _, s := range m.stores {
+		if s != nil {
+			stores = append(stores, s)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range stores {
+		s.tryCloseIdleDB()
+	}
 }
 
 // retire stops warming, closes pooled DBs, optionally unlinks DB files, and
@@ -280,10 +346,12 @@ func (m *Manager) SuspendProject(projectID string) {
 // Store owns one root's derived SQLite declaration inventory and coalesces
 // background warming for that root.
 type Store struct {
-	projectID string
-	rootID    string
-	rootPath  string
-	file      string
+	manager      *Manager
+	projectID    string
+	rootID       string
+	rootPath     string
+	file         string
+	lastUsedNano atomic.Int64
 
 	// writeMu serializes SQLite write transactions and parser-version resets.
 	writeMu sync.Mutex
@@ -466,6 +534,38 @@ func (s *Store) broadcastIdleLocked() {
 	}
 }
 
+func (s *Store) noteDBOpenedLocked() {
+	if s.manager != nil {
+		s.manager.openDBCount.Add(1)
+	}
+}
+
+func (s *Store) noteDBClosedLocked() {
+	if s.manager != nil {
+		s.manager.openDBCount.Add(-1)
+	}
+}
+
+func (s *Store) tryCloseIdleDB() bool {
+	s.dbMu.Lock()
+	if s.dbUsers > 0 || s.dbSwitching || s.dbClosing || s.db == nil {
+		s.dbMu.Unlock()
+		return false
+	}
+	toClose := s.db
+	s.db = nil
+	s.dbParserVersion = ""
+	s.dbClosing = true
+	s.noteDBClosedLocked()
+	s.dbMu.Unlock()
+	_ = toClose.Close()
+	s.dbMu.Lock()
+	s.dbClosing = false
+	s.broadcastIdleLocked()
+	s.dbMu.Unlock()
+	return true
+}
+
 func (s *Store) drainAndCloseDB() {
 	for {
 		s.dbMu.Lock()
@@ -475,6 +575,7 @@ func (s *Store) drainAndCloseDB() {
 			s.dbParserVersion = ""
 			if toClose != nil {
 				s.dbClosing = true
+				s.noteDBClosedLocked()
 				s.dbMu.Unlock()
 				_ = toClose.Close()
 				s.dbMu.Lock()
@@ -497,12 +598,14 @@ func (s *Store) releaseDB() {
 	s.dbMu.Lock()
 	s.dbUsers--
 	var toClose *sql.DB
-	if s.dbUsers == 0 {
+	idleNow := s.dbUsers == 0
+	if idleNow {
 		if s.IsRetired() && s.db != nil && !s.dbSwitching && !s.dbClosing {
 			toClose = s.db
 			s.db = nil
 			s.dbParserVersion = ""
 			s.dbClosing = true
+			s.noteDBClosedLocked()
 		} else {
 			s.broadcastIdleLocked()
 		}
@@ -514,6 +617,10 @@ func (s *Store) releaseDB() {
 		s.dbClosing = false
 		s.broadcastIdleLocked()
 		s.dbMu.Unlock()
+		return
+	}
+	if idleNow && s.manager != nil && s.manager.openDBCount.Load() > int64(s.manager.maxOpenStores()) {
+		s.manager.evictIdleDBs(nil)
 	}
 }
 
@@ -528,7 +635,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 			s.dbMu.Unlock()
 			return nil, metaRecord{}, nil, pagedview.ErrExpired
 		}
-		if s.dbSwitching {
+		if s.dbSwitching || s.dbClosing {
 			idle := s.waitIdleLocked()
 			s.dbMu.Unlock()
 			select {
@@ -541,6 +648,7 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		if s.db != nil && s.dbParserVersion == parserVersion {
 			db := s.db
 			s.dbUsers++
+			s.lastUsedNano.Store(time.Now().UnixNano())
 			s.dbMu.Unlock()
 
 			meta, err := readMeta(ctx, db)
@@ -594,12 +702,17 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 		}
 		s.db = db
 		s.dbParserVersion = parserVersion
+		openedNew := existingDB == nil
+		if openedNew {
+			s.noteDBOpenedLocked()
+		}
 		if s.IsRetired() {
 			toClose := s.db
 			s.db = nil
 			s.dbParserVersion = ""
 			if toClose != nil {
 				s.dbClosing = true
+				s.noteDBClosedLocked()
 				s.dbMu.Unlock()
 				_ = toClose.Close()
 				s.dbMu.Lock()
@@ -613,8 +726,12 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 			return nil, metaRecord{}, nil, pagedview.ErrExpired
 		}
 		s.dbUsers++
+		s.lastUsedNano.Store(time.Now().UnixNano())
 		s.broadcastIdleLocked()
 		s.dbMu.Unlock()
+		if openedNew && s.manager != nil {
+			s.manager.evictIdleDBs(s)
+		}
 		return db, meta, s.releaseDB, nil
 	}
 }
