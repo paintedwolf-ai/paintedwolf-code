@@ -184,7 +184,8 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SpillHostDir = s.hostDataDirFor(task)
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
-	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID); entriesErr == nil {
+	entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID)
+	if entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, mergePaths)
 	}
 	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID)
@@ -197,7 +198,11 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
-	s.attachSourceEvidence(ctx, task, &out)
+	if entriesErr != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
+	} else {
+		s.attachSourceEvidence(ctx, task, &out, entries)
+	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
 	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
@@ -239,7 +244,7 @@ func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask
 	return msgs
 }
 
-func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult) {
+func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry) {
 	if s == nil || out == nil || task == nil {
 		return
 	}
@@ -247,7 +252,7 @@ func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.Worke
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace observations are unavailable."}
 		return
 	}
-	proof := session.OverlaySourceProofWithWorkspaces(ctx, s.Evidence.Workspaces, task, s.overlayMessages(ctx, task), s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	proof := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
 	if s.Reports.SourceRuns != nil {
 		runs, err := s.Reports.SourceRuns(ctx, task.ChildSessionID)
 		if err != nil {
