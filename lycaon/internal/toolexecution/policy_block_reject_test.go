@@ -414,6 +414,14 @@ func (m *recordingCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID 
 	}, nil
 }
 
+func (m *recordingCheckpointMgr) SessionApprovalDenied(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (m *recordingCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
 func TestExecutorInvalidBlockedPolicyDecisionThroughBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
