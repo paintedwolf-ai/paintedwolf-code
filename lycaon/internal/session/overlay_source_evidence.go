@@ -40,8 +40,7 @@ func OverlayObservationAssessmentWithWorkspaces(
 	if !ok || tracker == nil {
 		return OverlayObservationAssessment{}, false
 	}
-	_, assessment := EvaluateOverlaySourceObservations(
-		workercompletion.WorkerCompletionProof{},
+	assessment := evaluateOverlaySourceObservations(
 		tracker,
 		binding,
 		checkpointID,
@@ -49,18 +48,14 @@ func OverlayObservationAssessmentWithWorkspaces(
 	return assessment, true
 }
 
-// EvaluateOverlaySourceObservations evaluates whether observed source changes across any
+// evaluateOverlaySourceObservations evaluates whether observed source changes across any
 // directory/root, watcher overflow uncertainty, or incomplete attribution with advanced scope
 // generation invalidate a worker's verification receipts.
-func EvaluateOverlaySourceObservations(
-	proof workercompletion.WorkerCompletionProof,
+func evaluateOverlaySourceObservations(
 	tracker *observation.Tracker,
 	binding observation.VerificationBinding,
 	currentCheckpointID string,
-) (workercompletion.WorkerCompletionProof, OverlayObservationAssessment) {
-	if tracker == nil {
-		return proof, OverlayObservationAssessment{}
-	}
+) OverlayObservationAssessment {
 	freshness := tracker.EvaluateReceiptFreshness(binding, currentCheckpointID)
 	var notice *observation.TrunkChangedNotice
 	if n, ok := tracker.PendingTrunkChangedNotice(); ok {
@@ -69,24 +64,7 @@ func EvaluateOverlaySourceObservations(
 		notice = n
 	}
 	hints := tracker.BuildPromotionPreviewHintsForBinding(binding)
-	if freshness.Stale && len(proof.InvocationReceipts) > 0 {
-		updated := make([]workercompletion.WorkerInvocationReceipt, len(proof.InvocationReceipts))
-		copy(updated, proof.InvocationReceipts)
-		matched := false
-		for i := range updated {
-			if binding.ReceiptID == "" || updated[i].ID == binding.ReceiptID || updated[i].CheckID == binding.ReceiptID {
-				updated[i].SourceRevision = "stale:" + freshness.StaleReason + ":" + updated[i].SourceRevision
-				matched = true
-			}
-		}
-		if !matched {
-			for i := range updated {
-				updated[i].SourceRevision = "stale:" + freshness.StaleReason + ":" + updated[i].SourceRevision
-			}
-		}
-		proof.InvocationReceipts = updated
-	}
-	return proof, OverlayObservationAssessment{
+	return OverlayObservationAssessment{
 		Freshness:               freshness,
 		VerificationInvalidated: freshness.Stale,
 		StaleSourcePaths:        freshness.InvalidatingPaths,
@@ -134,13 +112,16 @@ func OverlaySourceProofForEntries(
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
 	if workspaces != nil {
-		if tracker, binding, checkpointID, ok := workspaces.LatestBindingFor(
+		if tracker, _, checkpointID, ok := workspaces.LatestBindingFor(
 			task.ID,
 			task.ChildSessionID,
 			task.WorkspaceRoot,
 			task.WorkspacePath,
 		); ok && tracker != nil {
-			proof, _ = EvaluateOverlaySourceObservations(proof, tracker, binding, checkpointID)
+			proof = proof.WithObservationFreshness(func(checkID string) bool {
+				check, found := workspaces.BindingForCheck(task.ID, task.ChildSessionID, task.WorkspaceRoot, checkID)
+				return found && check.ReceiptID == checkID && !tracker.EvaluateReceiptFreshness(check, checkpointID).Stale
+			})
 		}
 	}
 	return proof

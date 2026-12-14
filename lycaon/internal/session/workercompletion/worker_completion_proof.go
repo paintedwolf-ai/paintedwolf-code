@@ -125,24 +125,29 @@ func collectInvocationReceipts(msgs []api.Message) []WorkerInvocationReceipt {
 
 // WithSourceRuns projects a process's terminal result over its launch-only receipt.
 func (p WorkerCompletionProof) WithSourceRuns(runs []WorkerInvocationReceipt) WorkerCompletionProof {
-	p.InvocationReceipts = append([]WorkerInvocationReceipt(nil), p.InvocationReceipts...)
-	indices := make(map[string]int)
-	for i, receipt := range p.InvocationReceipts {
-		if receipt.CheckID != "" {
-			indices[receipt.CheckID] = i
+	// A launch can appear in the transcript while an older check exists only
+	// in the terminal ledger. Preserve settlement order when joining them.
+	last := make(map[string]int, len(runs))
+	for i, run := range runs {
+		if run.CheckID != "" && run.Verdict != "" {
+			last[run.CheckID] = i
 		}
 	}
-	for _, run := range runs {
-		if run.CheckID == "" || run.Verdict == "" {
-			continue
-		}
-		if i, ok := indices[run.CheckID]; ok {
-			p.InvocationReceipts[i] = run
-		} else {
-			indices[run.CheckID] = len(p.InvocationReceipts)
-			p.InvocationReceipts = append(p.InvocationReceipts, run)
+	if len(last) == 0 {
+		return p
+	}
+	joined := make([]WorkerInvocationReceipt, 0, len(p.InvocationReceipts)+len(last))
+	for _, receipt := range p.InvocationReceipts {
+		if _, replaced := last[receipt.CheckID]; !replaced {
+			joined = append(joined, receipt)
 		}
 	}
+	for i, run := range runs {
+		if index, ok := last[run.CheckID]; ok && index == i {
+			joined = append(joined, run)
+		}
+	}
+	p.InvocationReceipts = joined
 	return p
 }
 

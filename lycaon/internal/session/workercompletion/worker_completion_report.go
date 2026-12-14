@@ -349,7 +349,7 @@ func EnrichWorkerCompletionReport(report WorkerCompletionReport, proof WorkerCom
 func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligation {
 	assessment := proof.Verification
 	blocked := assessment.Valid() && assessment.Method == verification.Blocked
-	if (proof.Changed == nil || proof.Changed.Empty()) && !(proof.WorkspaceDirty && blocked) {
+	if (proof.Changed == nil || proof.Changed.Empty()) && !blocked {
 		return nil
 	}
 	obligation := EvidenceObligation{
