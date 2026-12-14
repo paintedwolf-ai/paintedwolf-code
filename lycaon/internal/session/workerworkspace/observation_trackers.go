@@ -19,8 +19,6 @@ type WorkspaceObservationState struct {
 	CapabilitiesBound                                              bool
 	ViewCapabilities                                               observation.ViewCapabilityDescriptor
 	Bindings                                                       map[string]observation.VerificationBinding
-	LatestBinding                                                  observation.VerificationBinding
-	HasBinding                                                     bool
 	// invalidating records that the branch's mounted view hears this tracker's trunk invalidations.
 	invalidating bool
 }
@@ -185,26 +183,6 @@ func (r *WorkspaceTrackerRegistry) BindingForCheck(jobID, sessionID, workspaceRo
 	}
 	binding, ok := st.Bindings[strings.TrimSpace(checkID)]
 	return binding, ok
-}
-
-// LatestBindingFor returns the tracker, latest verification binding, and checkpoint ID for a task/session.
-func (r *WorkspaceTrackerRegistry) LatestBindingFor(
-	jobID, sessionID, workspaceRoot, workspacePath string,
-) (*observation.Tracker, observation.VerificationBinding, string, bool) {
-	if r == nil {
-		return nil, observation.VerificationBinding{}, "", false
-	}
-	r.obsMu.RLock()
-	defer r.obsMu.RUnlock()
-	st := lookupStateLocked(r, jobID, sessionID, cleanOptionalPath(workspaceRoot), cleanOptionalPath(workspacePath))
-	if st == nil || st.Tracker == nil {
-		return nil, observation.VerificationBinding{}, "", false
-	}
-	binding := st.LatestBinding
-	if !st.HasBinding {
-		binding = st.Tracker.BindVerificationReceipt("", st.CheckpointID, nil)
-	}
-	return st.Tracker, binding, st.CheckpointID, true
 }
 
 func lookupStateLocked(r *WorkspaceTrackerRegistry, keys ...string) *WorkspaceObservationState {

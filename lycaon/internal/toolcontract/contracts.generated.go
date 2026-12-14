@@ -686,3 +686,6 @@ var compiledRetirements = map[string]Retirement{
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},
 	"write":                       {Successors: []string{"command"}},
 }
+
+// ScanInspectionTools lists scan drilldowns that accept scan identifiers.
+func ScanInspectionTools() []string { return []string{"scan_summary", "scan_query"} }
