@@ -58,14 +58,6 @@ const (
 	ExecutionTargetRunner ExecutionTarget = "runner"
 )
 
-// TaskScopeMode selects read-only or write-overlay worker behavior.
-type TaskScopeMode string
-
-const (
-	TaskScopeModeRead  TaskScopeMode = "read"
-	TaskScopeModeWrite TaskScopeMode = "write"
-)
-
 // WorkerTaskCharter is a bounded worker assignment.
 type WorkerTaskCharter struct {
 	SharedContext string   `json:"shared_context,omitempty"`
@@ -150,19 +142,6 @@ func (s TaskScope) Summary() string {
 	}
 	return mode + " · focus: " + s.Paths[0] + " (+ " + strconv.Itoa(len(s.Paths)-1) + " more)"
 }
-
-// WorkerMergeStatus tracks the observable write-overlay lifecycle.
-type WorkerMergeStatus string
-
-const (
-	WorkerMergeStatusPending  WorkerMergeStatus = "pending"
-	WorkerMergeStatusApplying WorkerMergeStatus = "applying"
-	WorkerMergeStatusMerged   WorkerMergeStatus = "merged"
-	WorkerMergeStatusRebasing WorkerMergeStatus = "rebasing"
-	WorkerMergeStatusOrphaned WorkerMergeStatus = "orphaned"
-	WorkerMergeStatusRejected WorkerMergeStatus = "rejected"
-	WorkerMergeStatusAborted  WorkerMergeStatus = "aborted"
-)
 
 // WorkerPromotePathOutcome tracks one observed path through promotion.
 type WorkerPromotePathOutcome string

@@ -2892,11 +2892,11 @@ func (v ContributionConfigurationProperty) MarshalJSON() ([]byte, error) {
 
 // ContributionEditorAction
 type ContributionEditorAction struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TargetKind     string `json:"target_kind"`
-	TargetRequired bool   `json:"target_required,omitempty"`
-	Preset         string `json:"preset"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	TargetKind     string             `json:"target_kind"`
+	TargetRequired bool               `json:"target_required,omitempty"`
+	Preset         EditorActionPreset `json:"preset"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.
@@ -6724,9 +6724,8 @@ type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
 	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
-	Prompt string `json:"prompt"`
-	// Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-	ResponseType string `json:"response_type,omitempty"`
+	Prompt       string               `json:"prompt"`
+	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
 	Options []string `json:"options,omitempty"`
 	// Whether a free-text answer outside options is accepted (choice asks).
@@ -8638,17 +8637,17 @@ type SearchHistogramBucket struct {
 // SearchHit
 type SearchHit struct {
 	// Stable identity for the same indexed row or source coordinate across pages and refreshed generations.
-	HitID           string  `json:"hit_id"`
-	HitKind         string  `json:"hit_kind"`
-	Source          string  `json:"source"`
-	Score           float64 `json:"score,omitempty"`
-	SessionID       string  `json:"session_id,omitempty"`
-	SourceRef       string  `json:"source_ref,omitempty"`
-	LegID           string  `json:"leg_id,omitempty"`
-	Handle          string  `json:"handle,omitempty"`
-	ParentSessionID string  `json:"parent_session_id,omitempty"`
-	WorkerID        string  `json:"worker_id,omitempty"`
-	ProjectID       string  `json:"project_id"`
+	HitID           string        `json:"hit_id"`
+	HitKind         SearchHitKind `json:"hit_kind"`
+	Source          string        `json:"source"`
+	Score           float64       `json:"score,omitempty"`
+	SessionID       string        `json:"session_id,omitempty"`
+	SourceRef       string        `json:"source_ref,omitempty"`
+	LegID           string        `json:"leg_id,omitempty"`
+	Handle          string        `json:"handle,omitempty"`
+	ParentSessionID string        `json:"parent_session_id,omitempty"`
+	WorkerID        string        `json:"worker_id,omitempty"`
+	ProjectID       string        `json:"project_id"`
 	// Attached root for live file and code hits, when known.
 	RootID      string `json:"root_id,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
@@ -9960,8 +9959,8 @@ func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
 
 // SourceComparisonIntent
 type SourceComparisonIntent struct {
-	Mode     string                 `json:"mode"`
-	Expanded []SourceComparisonFold `json:"expanded,omitempty"`
+	Mode     SourceComparisonDisplayMode `json:"mode"`
+	Expanded []SourceComparisonFold      `json:"expanded,omitempty"`
 }
 
 // SourceComparisonLocation

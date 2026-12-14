@@ -503,6 +503,35 @@
         "canceled"
       ]
     },
+    "CodeScanStatus": {
+      "values": [
+        "pending",
+        "running",
+        "complete",
+        "failed",
+        "timed_out",
+        "canceled",
+        "superseded"
+      ],
+      "groups": {
+        "active": [
+          "pending",
+          "running"
+        ],
+        "answers_request": [
+          "pending",
+          "running",
+          "complete"
+        ],
+        "terminal": [
+          "complete",
+          "failed",
+          "timed_out",
+          "canceled",
+          "superseded"
+        ]
+      }
+    },
     "CommandActivityPhase": {
       "values": [
         "inspect",
@@ -664,6 +693,29 @@
         "direct_ip"
       ]
     },
+    "ContentAuthority": {
+      "values": [
+        "system",
+        "developer",
+        "user",
+        "none",
+        "unknown"
+      ],
+      "groups": {
+        "instruction": [
+          "system",
+          "developer",
+          "user"
+        ]
+      }
+    },
+    "ContentTrustTier": {
+      "values": [
+        "trusted",
+        "untrusted",
+        "unknown"
+      ]
+    },
     "ContinuationAction": {
       "values": [
         "plan_approval",
@@ -702,6 +754,14 @@
         "failed"
       ]
     },
+    "ContributionResultTreatment": {
+      "values": [
+        "output",
+        "discard",
+        "effect",
+        "receipt"
+      ]
+    },
     "CoordinatorBatchPhase": {
       "values": [
         "dispatch",
@@ -709,6 +769,28 @@
         "synthesize",
         "closed"
       ]
+    },
+    "CoverageDisposition": {
+      "values": [
+        "satisfied",
+        "covered",
+        "immaterial",
+        "material_open",
+        "essential_open"
+      ],
+      "groups": {
+        "gap": [
+          "covered",
+          "immaterial",
+          "material_open",
+          "essential_open"
+        ],
+        "obligation": [
+          "satisfied",
+          "material_open",
+          "essential_open"
+        ]
+      }
     },
     "DraftStatus": {
       "values": [
@@ -729,6 +811,14 @@
           "committed"
         ]
       }
+    },
+    "EditorActionPreset": {
+      "values": [
+        "inspect_file",
+        "edit_file",
+        "edit_sibling",
+        "fix_finding"
+      ]
     },
     "ElevatedAccessEffect": {
       "values": [
@@ -804,6 +894,24 @@
         "unchanged"
       ]
     },
+    "FeedbackResponseType": {
+      "values": [
+        "text",
+        "single_choice",
+        "multi_choice",
+        "secret"
+      ],
+      "groups": {
+        "artifact_compatible": [
+          "text",
+          "single_choice"
+        ],
+        "choice": [
+          "single_choice",
+          "multi_choice"
+        ]
+      }
+    },
     "FindingDisposition": {
       "values": [
         "fix",
@@ -851,14 +959,7 @@
         "not_observed",
         "ignored",
         "unverified"
-      ],
-      "groups": {
-        "recorded": [
-          "open",
-          "reopened",
-          "fixed"
-        ]
-      }
+      ]
     },
     "FindingLevel": {
       "values": [
@@ -979,6 +1080,13 @@
         "retained"
       ]
     },
+    "ManagedSecretFormat": {
+      "values": [
+        "base64url",
+        "hex",
+        "alphanumeric"
+      ]
+    },
     "ManagedSecretOrigin": {
       "values": [
         "generated",
@@ -1006,6 +1114,12 @@
           "settings_entered"
         ]
       }
+    },
+    "ManagedSecretScope": {
+      "values": [
+        "chat",
+        "project"
+      ]
     },
     "McpCheckRowStatus": {
       "values": [
@@ -1131,20 +1245,6 @@
         "owner"
       ]
     },
-    "ProgressItemState": {
-      "values": [
-        "pending",
-        "done",
-        "na",
-        "optional"
-      ],
-      "groups": {
-        "initial": [
-          "pending",
-          "optional"
-        ]
-      }
-    },
     "ProgressState": {
       "values": [
         "pending",
@@ -1179,6 +1279,29 @@
         "info"
       ]
     },
+    "SearchHitKind": {
+      "values": [
+        "evidence",
+        "message",
+        "claim",
+        "finding",
+        "web",
+        "code",
+        "file",
+        "symbol",
+        "tool",
+        "network",
+        "artifact",
+        "outcome"
+      ],
+      "groups": {
+        "code_leg": [
+          "code",
+          "file",
+          "symbol"
+        ]
+      }
+    },
     "SecretIgnoreStatus": {
       "values": [
         "active",
@@ -1192,6 +1315,14 @@
       "values": [
         "agent",
         "ask"
+      ]
+    },
+    "SessionPosture": {
+      "values": [
+        "spec",
+        "build",
+        "orchestrate",
+        "vet"
       ]
     },
     "SessionStatus": {
@@ -1255,6 +1386,27 @@
         "running",
         "ended",
         "interrupted"
+      ]
+    },
+    "SourceComparisonDisplayMode": {
+      "values": [
+        "changes",
+        "split",
+        "full",
+        "before",
+        "after"
+      ],
+      "groups": {
+        "interleaved": [
+          "changes",
+          "full"
+        ]
+      }
+    },
+    "SourceComparisonLineSide": {
+      "values": [
+        "before",
+        "after"
       ]
     },
     "SourceContentAvailability": {
@@ -1366,6 +1518,13 @@
         "absent"
       ]
     },
+    "SourceVerdict": {
+      "values": [
+        "passed",
+        "failed",
+        "unverifiable"
+      ]
+    },
     "SourceVersionState": {
       "values": [
         "content",
@@ -1419,6 +1578,12 @@
       "values": [
         "project",
         "worker"
+      ]
+    },
+    "TaskScopeMode": {
+      "values": [
+        "read",
+        "write"
       ]
     },
     "ThinkingCapabilityState": {
@@ -1510,6 +1675,37 @@
         "waiting",
         "blocked"
       ]
+    },
+    "WorkerMergeStatus": {
+      "values": [
+        "pending",
+        "applying",
+        "merged",
+        "rebasing",
+        "orphaned",
+        "rejected",
+        "aborted"
+      ],
+      "groups": {
+        "in_flight": [
+          "pending",
+          "applying",
+          "rebasing"
+        ],
+        "refused": [
+          "orphaned",
+          "rejected"
+        ],
+        "unclaimed": [
+          "pending",
+          "rebasing"
+        ],
+        "unlanded": [
+          "orphaned",
+          "rejected",
+          "aborted"
+        ]
+      }
     },
     "WorkerRosterWorkspaceState": {
       "values": [

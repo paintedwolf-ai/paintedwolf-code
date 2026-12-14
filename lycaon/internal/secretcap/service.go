@@ -18,13 +18,6 @@ import (
 )
 
 const (
-	ScopeChat    = "chat"
-	ScopeProject = "project"
-
-	FormatBase64URL    = "base64url"
-	FormatHex          = "hex"
-	FormatAlphanumeric = "alphanumeric"
-
 	StateActive          = "active"
 	StateRevoked         = "revoked"
 	StateAgentUseExpired = "agent_use_expired"
