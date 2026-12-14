@@ -75,7 +75,6 @@ export function createShellPeerWindows({ shell, appStore, projects, activeProjec
                 title: itemSubject.path.split("/").pop() || "File",
               }
             : null,
-      filesStageWithoutEditor: stageId === "files" && activeBuf == null,
       splitFocusRegion: splitLive() ? currentSplitFocusRegion() : null,
       splitLive: splitLive(),
     });
