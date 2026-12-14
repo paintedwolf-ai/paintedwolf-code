@@ -122,7 +122,8 @@ func CallIdentityFromContext(ctx context.Context) CallIdentity {
 	return id
 }
 
-// WithIndependentCall starts a new call identity with its own CallID and no inherited parent span.
+// WithIndependentCall starts a new call identity with its own CallID, no
+// inherited parent span, and no inherited foreground preparation monitor.
 func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID string) (context.Context, CallIdentity) {
 	id := CallIdentity{
 		SessionID: strings.TrimSpace(sessionID),
@@ -131,7 +132,10 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 		Purpose:   strings.TrimSpace(purpose),
 		SpanID:    NextSpanID(),
 	}
-	return WithCallIdentity(ctx, id), id
+	ctx = WithCallIdentity(ctx, id)
+	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
+	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
+	return ctx, id
 }
 
 // PhaseSpan tracks one instrumented execution or wait phase with optional periodic heartbeats.
@@ -148,6 +152,7 @@ type PhaseSpan struct {
 	stopCh   chan struct{}
 	doneCh   chan struct{}
 	waited   atomic.Bool
+	monitor  *PrepProgressMonitor
 
 	endOnce sync.Once
 }
@@ -165,8 +170,15 @@ func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseC
 	child := parent
 	child.ParentSpanID = parent.SpanID
 	child.SpanID = NextSpanID()
-	clock = normalizePhaseClock(clock)
 	childCtx := WithCallIdentity(ctx, child)
+	var mon *PrepProgressMonitor
+	if m := PrepProgressMonitorFromContext(ctx); m != nil && m.ownsContext(childCtx) {
+		mon = m
+		if clock.Now == nil && clock.After == nil {
+			clock = m.clock
+		}
+	}
+	clock = normalizePhaseClock(clock)
 	span := &PhaseSpan{
 		ctx:       context.WithoutCancel(childCtx),
 		phase:     phase,
@@ -174,11 +186,12 @@ func beginBlockingPhaseWithClock(ctx context.Context, phase string, clock PhaseC
 		clock:     clock,
 		started:   clock.Now(),
 		baseAttrs: append([]any(nil), attrs...),
+		monitor:   mon,
 	}
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
-	if mon := PrepProgressMonitorFromContext(ctx); mon != nil {
+	if mon != nil {
 		ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
-		mon.EnterChild(phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
+		mon.EnterChild(child.SpanID, phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
 	}
 	span.startHeartbeat(childCtx, heartbeatAttrs)
 	return childCtx, span
@@ -257,6 +270,9 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 		return
 	}
 	s.endOnce.Do(func() {
+		if s.monitor != nil {
+			s.monitor.ExitChild(s.identity.SpanID)
+		}
 		s.stopHeartbeat()
 		elapsed := max(int64(0), s.clock.Now().Sub(s.started).Milliseconds())
 		state := PhaseStateCompleted

@@ -66,16 +66,36 @@ type PrepStallSnapshot struct {
 	Cancel        func()
 }
 
+type prepPhaseFrame struct {
+	spanID      string
+	phase       string
+	ownerJobSeq uint64
+	ownerCallID string
+	ownerRole   string
+	joinedJobID string
+}
+
 type (
 	prepMonitorKey       struct{}
 	prepStallObserverKey struct{}
 )
 
 // WithPrepStallObserver attaches a callback invoked when a required local
-// preparation child crosses PrepStallThreshold without progress.
+// preparation child crosses PrepStallThreshold without progress. Existing
+// observers on ctx are preserved and invoked alongside fn.
 func WithPrepStallObserver(ctx context.Context, fn func(PrepStallSnapshot)) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if fn == nil {
+		return ctx
+	}
+	if prev := prepStallObserverFromContext(ctx); prev != nil {
+		combined := func(snap PrepStallSnapshot) {
+			prev(snap)
+			fn(snap)
+		}
+		return context.WithValue(ctx, prepStallObserverKey{}, combined)
 	}
 	return context.WithValue(ctx, prepStallObserverKey{}, fn)
 }
@@ -97,12 +117,9 @@ type PrepProgressMonitor struct {
 	onStalled func(PrepStallSnapshot)
 
 	mu           sync.Mutex
-	activePhase  string
+	rootPhase    string
+	stack        []prepPhaseFrame
 	seenPhases   map[string]bool
-	ownerJobSeq  uint64
-	ownerCallID  string
-	ownerRole    string
-	joinedJobID  string
 	lastProgress time.Time
 	stalled      bool
 	stopped      bool
@@ -117,10 +134,12 @@ type PrepProgressMonitor struct {
 // 30s stalled and 90s no-progress local cancellation contract. Any shorter
 // existing deadline on ctx is preserved.
 func BeginPrepProgressMonitor(ctx context.Context, rootPhase string) (context.Context, *PrepProgressMonitor) {
-	return beginPrepProgressMonitorWithClock(ctx, rootPhase, PhaseClock{})
+	return BeginPrepProgressMonitorWithClock(ctx, rootPhase, PhaseClock{})
 }
 
-func beginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, clock PhaseClock) (context.Context, *PrepProgressMonitor) {
+// BeginPrepProgressMonitorWithClock creates a cancelable preparation monitor
+// using an explicit per-monitor PhaseClock (defaulting to stdlib time).
+func BeginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, clock PhaseClock) (context.Context, *PrepProgressMonitor) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -136,7 +155,7 @@ func beginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, cl
 		identity:     CallIdentityFromContext(ctx),
 		cancel:       cancel,
 		onStalled:    prepStallObserverFromContext(ctx),
-		activePhase:  phase,
+		rootPhase:    phase,
 		seenPhases:   map[string]bool{phase: true},
 		lastProgress: now,
 		wakeCh:       make(chan struct{}, 1),
@@ -157,10 +176,25 @@ func PrepProgressMonitorFromContext(ctx context.Context) *PrepProgressMonitor {
 	return m
 }
 
-// EnterChild records entry into a required local preparation child phase.
-// Only a forward phase transition (a phase not previously entered in this
-// attempt) resets the no-progress clock; repeated restarts do not reset it.
-func (m *PrepProgressMonitor) EnterChild(phase string, ownerJobSeq uint64, ownerCallID, ownerRole, joinedJobID string) {
+func (m *PrepProgressMonitor) ownsContext(ctx context.Context) bool {
+	if m == nil {
+		return false
+	}
+	caller := CallIdentityFromContext(ctx)
+	if caller.Role == CallRoleUtility || caller.Role == CallRoleBackground {
+		return false
+	}
+	if m.identity.CallID != "" && caller.CallID != "" && caller.CallID != m.identity.CallID {
+		return false
+	}
+	return true
+}
+
+// EnterChild pushes a required local preparation child phase onto the attempt's
+// dependency stack. Only a forward phase transition (a phase not previously
+// entered in this attempt) resets the no-progress clock; repeated restarts do
+// not reset it.
+func (m *PrepProgressMonitor) EnterChild(spanID, phase string, ownerJobSeq uint64, ownerCallID, ownerRole, joinedJobID string) {
 	if m == nil {
 		return
 	}
@@ -173,11 +207,14 @@ func (m *PrepProgressMonitor) EnterChild(phase string, ownerJobSeq uint64, owner
 		m.mu.Unlock()
 		return
 	}
-	m.activePhase = phase
-	m.ownerJobSeq = ownerJobSeq
-	m.ownerCallID = strings.TrimSpace(ownerCallID)
-	m.ownerRole = strings.TrimSpace(ownerRole)
-	m.joinedJobID = strings.TrimSpace(joinedJobID)
+	m.stack = append(m.stack, prepPhaseFrame{
+		spanID:      strings.TrimSpace(spanID),
+		phase:       phase,
+		ownerJobSeq: ownerJobSeq,
+		ownerCallID: strings.TrimSpace(ownerCallID),
+		ownerRole:   strings.TrimSpace(ownerRole),
+		joinedJobID: strings.TrimSpace(joinedJobID),
+	})
 	forward := !m.seenPhases[phase]
 	if forward {
 		m.seenPhases[phase] = true
@@ -190,20 +227,55 @@ func (m *PrepProgressMonitor) EnterChild(phase string, ownerJobSeq uint64, owner
 	}
 }
 
+// ExitChild pops the completed child frame from the attempt's dependency stack,
+// restoring the still-waiting parent phase without resetting the no-progress clock.
+func (m *PrepProgressMonitor) ExitChild(spanID string) {
+	if m == nil {
+		return
+	}
+	spanID = strings.TrimSpace(spanID)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped || len(m.stack) == 0 {
+		return
+	}
+	for i := len(m.stack) - 1; i >= 0; i-- {
+		if m.stack[i].spanID == spanID {
+			m.stack = append(m.stack[:i], m.stack[i+1:]...)
+			return
+		}
+	}
+}
+
+func (m *PrepProgressMonitor) activeFrameLocked() prepPhaseFrame {
+	if len(m.stack) > 0 {
+		return m.stack[len(m.stack)-1]
+	}
+	return prepPhaseFrame{phase: m.rootPhase}
+}
+
+func (m *PrepProgressMonitor) hasJoinedJobLocked(jobID string) bool {
+	for i := len(m.stack) - 1; i >= 0; i-- {
+		if m.stack[i].joinedJobID == jobID {
+			return true
+		}
+	}
+	return false
+}
+
 // RecordWorkUnit resets the no-progress clock for completed work units on a
-// required job actually joined by this attempt (or empty jobID for direct
-// attempt-owned work). Unrelated job completions are ignored.
+// non-empty required jobID actually joined by this attempt. Empty jobIDs and
+// unrelated jobs are always ignored.
 func (m *PrepProgressMonitor) RecordWorkUnit(jobID string, completedUnits int64) bool {
 	if m == nil || completedUnits <= 0 {
 		return false
 	}
 	jobID = strings.TrimSpace(jobID)
-	m.mu.Lock()
-	if m.stopped {
-		m.mu.Unlock()
+	if jobID == "" {
 		return false
 	}
-	if jobID != "" && m.joinedJobID != jobID {
+	m.mu.Lock()
+	if m.stopped || !m.hasJoinedJobLocked(jobID) {
 		m.mu.Unlock()
 		return false
 	}
@@ -215,12 +287,17 @@ func (m *PrepProgressMonitor) RecordWorkUnit(jobID string, completedUnits int64)
 }
 
 // RecordPrepWorkUnit records completed work units on the context's active
-// preparation monitor, if present and matching the joined required job.
+// preparation monitor when the caller owns the monitor and jobID matches an
+// active joined required job.
 func RecordPrepWorkUnit(ctx context.Context, jobID string, completedUnits int64) bool {
-	return PrepProgressMonitorFromContext(ctx).RecordWorkUnit(jobID, completedUnits)
+	mon := PrepProgressMonitorFromContext(ctx)
+	if mon == nil || !mon.ownsContext(ctx) {
+		return false
+	}
+	return mon.RecordWorkUnit(jobID, completedUnits)
 }
 
-// Stop halts the monitor goroutine without canceling the parent context.
+// Stop halts the monitor goroutine and invalidates any stale stall callbacks.
 func (m *PrepProgressMonitor) Stop() {
 	if m == nil {
 		return
@@ -287,37 +364,46 @@ func (m *PrepProgressMonitor) evaluate(ctx context.Context) bool {
 		return true
 	}
 	noProgress := max(time.Duration(0), m.clock.Now().Sub(m.lastProgress))
-	phase := m.activePhase
-	ownerSeq, ownerCallID, ownerRole, joinedJobID := m.ownerJobSeq, m.ownerCallID, m.ownerRole, m.joinedJobID
+	active := m.activeFrameLocked()
 	if noProgress >= PrepNoProgressCancelTimeout {
 		m.stopped = true
 		m.mu.Unlock()
 		stallErr := &LocalPreparationStalledError{
-			Phase:         phase,
-			OwnerJobSeq:   ownerSeq,
-			OwnerCallID:   ownerCallID,
-			OwnerRole:     ownerRole,
+			Phase:         active.phase,
+			OwnerJobSeq:   active.ownerJobSeq,
+			OwnerCallID:   active.ownerCallID,
+			OwnerRole:     active.ownerRole,
 			NoProgressFor: noProgress,
 		}
 		m.cancel(stallErr)
-		m.emitState(ctx, slog.LevelWarn, PhaseStateCanceled, PhaseResultCanceled, phase, ownerSeq, ownerCallID, ownerRole, noProgress, true)
+		m.emitState(ctx, slog.LevelWarn, PhaseStateCanceled, PhaseResultCanceled, active, noProgress, true)
 		return true
 	}
 	if !m.stalled && noProgress >= PrepStallThreshold {
 		m.stalled = true
 		onStalled := m.onStalled
 		m.mu.Unlock()
-		m.emitState(ctx, slog.LevelWarn, PhaseStateStalled, "", phase, ownerSeq, ownerCallID, ownerRole, noProgress, false)
+		m.emitState(ctx, slog.LevelWarn, PhaseStateStalled, "", active, noProgress, false)
 		if onStalled != nil {
-			onStalled(PrepStallSnapshot{
-				Phase:         phase,
-				OwnerJobSeq:   ownerSeq,
-				OwnerCallID:   ownerCallID,
-				OwnerRole:     ownerRole,
-				JoinedJobID:   joinedJobID,
+			snap := PrepStallSnapshot{
+				Phase:         active.phase,
+				OwnerJobSeq:   active.ownerJobSeq,
+				OwnerCallID:   active.ownerCallID,
+				OwnerRole:     active.ownerRole,
+				JoinedJobID:   active.joinedJobID,
 				NoProgressFor: noProgress,
-				Cancel:        func() { m.cancel(context.Canceled) },
-			})
+				Cancel: func() {
+					m.mu.Lock()
+					stopped := m.stopped
+					m.mu.Unlock()
+					if stopped {
+						return
+					}
+					m.cancel(context.Canceled)
+				},
+			}
+			// Run observer asynchronously so a slow observer never blocks the 90s deadline.
+			go onStalled(snap)
 		}
 		return false
 	}
@@ -330,15 +416,13 @@ func (m *PrepProgressMonitor) emitState(
 	level slog.Level,
 	state PhaseState,
 	result PhaseResult,
-	phase string,
-	ownerSeq uint64,
-	ownerCallID, ownerRole string,
+	active prepPhaseFrame,
 	noProgress time.Duration,
 	canceledByStall bool,
 ) {
 	fields := make([]any, 0, 24)
 	fields = append(fields,
-		"phase", phase,
+		"phase", active.phase,
 		"state", string(state),
 		"no_progress_ms", noProgress.Milliseconds(),
 		"cancelable", true,
@@ -349,14 +433,14 @@ func (m *PrepProgressMonitor) emitState(
 	if canceledByStall {
 		fields = append(fields, "local_preparation_stalled", true, "retryable", true)
 	}
-	if ownerSeq != 0 {
-		fields = append(fields, "owner_job_seq", ownerSeq)
+	if active.ownerJobSeq != 0 {
+		fields = append(fields, "owner_job_seq", active.ownerJobSeq)
 	}
-	if ownerCallID != "" {
-		fields = append(fields, "owner_call_id", ownerCallID)
+	if active.ownerCallID != "" {
+		fields = append(fields, "owner_call_id", active.ownerCallID)
 	}
-	if ownerRole != "" {
-		fields = append(fields, "owner_role", ownerRole)
+	if active.ownerRole != "" {
+		fields = append(fields, "owner_role", active.ownerRole)
 	}
 	fields = appendIdentityAttrs(fields, m.identity)
 	slog.Log(context.WithoutCancel(ctx), level, "host phase", dedupeKeyValues(fields)...)
