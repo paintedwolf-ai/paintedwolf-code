@@ -649,7 +649,7 @@ describe("ProjectRunningView", () => {
     const first = deferred<StandingWatch>();
     const second = deferred<StandingWatch>();
     const client = stubClient({
-      pauseStandingWatch: (_project, id) => id === standingId ? first.promise : second.promise,
+      pauseStandingWatch: (_project: string, id: string) => id === standingId ? first.promise : second.promise,
       deleteStandingWatch: async () => undefined,
     });
     render(() => <ProjectRunningView projectId={projectId} appStore={appStore} client={client} onOpenSession={vi.fn()} />);

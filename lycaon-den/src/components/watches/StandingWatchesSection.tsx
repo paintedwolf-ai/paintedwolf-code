@@ -141,7 +141,7 @@ export function StandingWatchesSection(props: Props) {
               return (
                 <li class="den-stage-activity-row" data-activity-row={`watch:${id()}`} data-testid={`standing-watch-row-${id()}`}>
                   <div class="den-stage-activity-row-main">
-                    <button type="button" class="den-stage-activity-disclosure" aria-expanded={selected()}
+                    <button type="button" class="den-stage-activity-disclosure" aria-expanded={selected() ? "true" : "false"}
                       data-testid={`standing-watch-select-${id()}`} data-activity-action="history"
                       onClick={() => props.onSelectWatch(selected() ? null : id())}>
                       <span class="flex items-center gap-den-1 text-den-body font-medium text-den-text-primary" data-testid={`standing-watch-name-${id()}`}>
