@@ -147,6 +147,7 @@ type credentialIndex struct {
 	stop             func()
 	onScan           func(rootPath, path string)
 	onAnchoredHook   func(stage, rel string)
+	onSampleCurrent  func(rootID string)
 	onStep           func(credentialStepRecord)
 	onWait           func(rootID, waitMode string)
 	onPubWait        func(stream string)
@@ -229,9 +230,21 @@ func (r *credentialRoot) countersLocked() credentialRootCounters {
 
 func sameRootFSIdentity(recorded, current fs.FileInfo) bool {
 	if recorded == nil || current == nil {
-		return true
+		return false
 	}
 	return os.SameFile(recorded, current)
+}
+
+func sameSampledCoverage(a, b repochange.CredentialWatchCoverage) bool {
+	return a.Watching == b.Watching &&
+		a.Registered == b.Registered &&
+		a.Complete == b.Complete &&
+		a.StableIncomplete == b.StableIncomplete &&
+		a.Faulted == b.Faulted &&
+		a.Overflowed == b.Overflowed &&
+		a.Starting == b.Starting &&
+		a.Incarnation == b.Incarnation &&
+		a.LossEpoch == b.LossEpoch
 }
 
 func (c *credentialFiles) indexing() bool {
@@ -357,12 +370,26 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	}
 	i.mu.Unlock()
 
+	sampled := make(map[string]*credentialRoot, len(checkRoots))
 	covs := make(map[*credentialRoot]repochange.CredentialWatchCoverage, len(checkRoots))
 	infos := make(map[*credentialRoot]fs.FileInfo, len(checkRoots))
 	for _, root := range checkRoots {
+		sampled[root.key()] = root
 		covs[root] = i.sampleCoverage(root.path)
-		if info, statErr := os.Lstat(root.path); statErr == nil {
+		if info, statErr := os.Lstat(root.path); statErr == nil && info.IsDir() {
 			infos[root] = info
+		}
+		if i.onSampleCurrent != nil {
+			i.onSampleCurrent(root.id)
+		}
+	}
+	// Re-sample coverage on multi-root projects so a watcher health change on an
+	// earlier root during multi-root sampling cannot be hidden by its earlier sample.
+	if len(checkRoots) > 1 {
+		for _, root := range checkRoots {
+			if !sameSampledCoverage(covs[root], i.sampleCoverage(root.path)) {
+				return false, nil
+			}
 		}
 	}
 
@@ -371,8 +398,23 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 	if _, forgotten := i.forgotten[projectID]; forgotten {
 		return true, nil
 	}
+	// Revalidate the full current membership and lifetime set for projectID,
+	// including any roots added or replaced while i.mu was released.
+	liveCount := 0
+	for key, root := range i.roots {
+		if root.projectID != projectID || root.withdrawn {
+			continue
+		}
+		liveCount++
+		if sampled[key] != root {
+			return false, nil
+		}
+	}
+	if liveCount != len(checkRoots) {
+		return false, nil
+	}
 	for _, root := range checkRoots {
-		if root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) || !i.currentLocked(root, covs[root]) {
+		if i.roots[root.key()] != root || root.withdrawn || !sameRootFSIdentity(root.fsIdentity, infos[root]) || !i.currentLocked(root, covs[root]) {
 			return false, nil
 		}
 	}
@@ -446,7 +488,7 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 	for _, row := range admitted {
 		key := credentialRootKey(row.ProjectID, row.ID)
 		covs[key] = i.sampleCoverage(row.Path)
-		if info, err := os.Lstat(row.Path); err == nil {
+		if info, err := os.Lstat(row.Path); err == nil && info.IsDir() {
 			infos[key] = info
 		}
 	}
@@ -467,7 +509,25 @@ func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, p
 		key := credentialRootKey(row.ProjectID, row.ID)
 		attached[key] = true
 		root := i.roots[key]
-		if root == nil || root.path != row.Path || !sameRootFSIdentity(root.fsIdentity, infos[key]) {
+		needsReplace := root == nil || root.path != row.Path
+		if !needsReplace {
+			currentInfo := infos[key]
+			switch {
+			case root.fsIdentity != nil && currentInfo != nil && !os.SameFile(root.fsIdentity, currentInfo):
+				// A different directory now occupies the same path: start a fresh lifetime.
+				needsReplace = true
+			case root.fsIdentity == nil && currentInfo != nil:
+				// Previously missing/inaccessible root now exists: start a fresh lifetime.
+				needsReplace = true
+			case root.fsIdentity != nil && currentInfo == nil && root.err == nil:
+				// Previously healthy root disappeared or became inaccessible: invalidate once
+				// without repeatedly replacing an already-failed root.
+				root.ready = false
+				root.full = true
+				root.fullReq = credentialFullRequest{reason: reasonFullRequested, cause: "root_identity_lost"}
+			}
+		}
+		if needsReplace {
 			replacement := newCredentialRoot(row, infos[key])
 			if regs != nil {
 				replacement.unregisterWatch = regs[key]
