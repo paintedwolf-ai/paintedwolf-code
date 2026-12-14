@@ -24,11 +24,11 @@ func (s *Service) classBytes(ctx context.Context, class, projectID string) (int6
 	}
 	var size int64
 	switch class {
-	case "recordings":
+	case ClassRecordings:
 		err = s.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) bytes FROM artifacts WHERE retention_class='recording' AND deleted_at IS NULL AND (?='' OR project_id=?) GROUP BY project_id,content_hash)`, projectID, projectID).Scan(&size)
-	case "checkpoints":
+	case ClassCheckpoints:
 		err = s.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r JOIN checkpoint_anchors a USING(session_id,anchor_id) WHERE r.sha256=b.sha256 AND (?='' OR a.project_id=?))`, projectID, projectID).Scan(&size)
-	case "source_revisions":
+	case ClassSourceRevisions:
 		err = s.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(stored_size),0) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored' AND (?='' OR v.project_id=?))`, projectID, projectID).Scan(&size)
 	default:
 		err = s.Database.QueryRowContext(ctx, `WITH candidate AS (`+query+`) SELECT COALESCE(SUM(logical_bytes),0) FROM candidate WHERE (?='' OR project_id=?)`, projectID, projectID).Scan(&size)
@@ -58,7 +58,7 @@ func (s *Service) refreshUsage(ctx context.Context) error {
 		{"checkpoint_content", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
 		{"source_content", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(size),0) FROM source_blob_objects b WHERE NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`},
 		{"model_and_evidence", `SELECT COALESCE(SUM(stored_size),0),COALESCE(SUM(byte_size),0) FROM content_blob_objects`},
-		{"recordings", `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=0)`},
+		{ClassRecordings, `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=0)`},
 		{"artifacts", `SELECT COALESCE(SUM(stored),0),COALESCE(SUM(bytes),0) FROM (SELECT MAX(stored_size) stored,MAX(byte_size) bytes FROM artifacts WHERE deleted_at IS NULL GROUP BY project_id,content_hash HAVING MAX(retention_class='artifact')=1)`},
 	}
 	for _, item := range queries {

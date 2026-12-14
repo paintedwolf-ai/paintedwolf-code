@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,77 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
-
-var zeroToolUtilityAllowlist = []string{
-	"compaction/chunk-summary-system",
-	"compaction/resume-user",
-	"compaction/session-summary-system",
-	"curator/system",
-	"curator/user",
-	"utility/activity-change-system",
-	"utility/activity-change-user",
-	"utility/commit-message-system",
-	"utility/pick-seeds-system",
-	"utility/pick-seeds-user",
-	"utility/project-name-system",
-	"utility/rationale-system",
-	"utility/rationale-user",
-	"utility/session-title-system",
-	"utility/step-change-system",
-	"utility/step-change-user",
-	"utility/today-line",
-	"utility/verify-detect-system",
-	"utility/worker-result-system",
-	"utility/worker-result-user",
-}
-
-var zeroToolUtilitySet = func() map[string]bool {
-	out := make(map[string]bool, len(zeroToolUtilityAllowlist))
-	for _, ref := range zeroToolUtilityAllowlist {
-		out[ref] = true
-	}
-	return out
-}()
-
-// ZeroToolUtilityTemplates returns the sorted allowlist of zero-tool LLM utility prompt refs.
-func ZeroToolUtilityTemplates() []string {
-	return slices.Clone(zeroToolUtilityAllowlist)
-}
-
-// IsZeroToolUtilityTemplate reports whether ref is in the zero-tool utility prompt allowlist.
-func IsZeroToolUtilityTemplate(ref string) bool {
-	return zeroToolUtilitySet[strings.TrimSpace(ref)]
-}
-
-var structuralGuidanceAllowlist = []string{
-	"enrich/overlay-parent-rejected",
-	"reject/_reject",
-	"reject/spec-posture-block",
-	"survey/grep-empty-structural",
-	"survey/grep-empty-text",
-	"survey/grep-scope-dense",
-	"survey/jq-zoom",
-	"utility/catalog-discovery",
-	"utility/source-remove-permanent",
-}
-
-var structuralGuidanceSet = func() map[string]bool {
-	out := make(map[string]bool, len(structuralGuidanceAllowlist))
-	for _, ref := range structuralGuidanceAllowlist {
-		out[ref] = true
-	}
-	return out
-}()
-
-// StructuralGuidanceFragments returns the sorted allowlist of reader-free structural guidance refs.
-func StructuralGuidanceFragments() []string {
-	return slices.Clone(structuralGuidanceAllowlist)
-}
-
-// IsStructuralGuidanceFragment reports whether ref is an allowlisted reader-free structural fragment.
-func IsStructuralGuidanceFragment(ref string) bool {
-	return structuralGuidanceSet[strings.TrimSpace(ref)]
-}
 
 var declaredReachGuidanceFacts = map[string]bool{
 	"can_sed_read":              true,

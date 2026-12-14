@@ -1,6 +1,5 @@
 import { For, Show, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import { tauriDragRegionProps } from "../../platform/runtime.ts";
 import type { StageTabRail as StageTabRailState } from "../../shell/stage-tab-rail.ts";
@@ -29,6 +28,7 @@ import { ShellHeaderTitlebar } from "./ShellHeaderTitlebar.tsx";
 import { StageBackChip, type StageBack } from "./StageBackChip.tsx";
 import { StageErrorBoundary } from "./StageErrorBoundary.tsx";
 import { nativeWindowEdgeAttributes, type WindowEdgeClaim } from "./window-edges.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Entering a stage lands in its editor, then the files tree, then its first control. */
 const STAGE_ENTRY_PRIORITY = [

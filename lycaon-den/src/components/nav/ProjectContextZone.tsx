@@ -2,7 +2,6 @@ import { windowMenuItems } from "../window-menu-items.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { For, Show, createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js";
 import { createContextReorder } from "./context-reorder.ts";
-import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import {
   contextNavVisiblePref,
   reorderContextNavVisible,
@@ -21,6 +20,7 @@ import { STAGE_REGISTRY, stageDefinition } from "../stage/stage-registry.tsx";
 import { NavSelectionDot, navRow } from "./NavSelectionDot.tsx";
 import { requestFirstTimeTip } from "../../first-time-tips/first-time-tips-service.ts";
 import { standingWatchNeedsAttentionFor } from "../../watches/watches-store.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type Props = {
   projectId?: string | null;

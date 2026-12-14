@@ -1,20 +1,7 @@
 /** Claimable focus targets with identity-safe replacement. */
 import { createSignal } from "solid-js";
 import { createClaimable, type Claimable } from "../platform/interaction/claimable.ts";
-
-export const FOCUS_REGION_IDS = [
-  "sidebar",
-  "chat",
-  "context",
-  "composer",
-  "filesTree",
-  "filesTabs",
-  "files",
-  "find",
-  "settings",
-] as const;
-
-export type FocusRegionId = (typeof FOCUS_REGION_IDS)[number];
+import { FOCUS_REGION_IDS, type FocusRegionId } from "../../shared/shell-vocabulary.generated.ts";
 
 function emptyRegions(): Record<FocusRegionId, Claimable<HTMLElement>> {
   return {

@@ -21,7 +21,7 @@ const PurposeSectionID = "purpose"
 // either rationale template changes. The manifest names the question, not the
 // asking profile, so an approval and a later step asking it of the same
 // material share one result.
-var purposeTemplate = Template{ID: "action_purpose", Version: "2"}
+var purposeTemplate = Template{ID: "action_purpose", Version: "2", AdmitsReasoning: true}
 
 // Limits match what the approval card has always submitted.
 const (

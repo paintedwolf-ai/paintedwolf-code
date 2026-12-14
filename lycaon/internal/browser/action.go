@@ -51,6 +51,9 @@ type ActionOffset struct {
 	Y float64 `json:"y"`
 }
 
+// ActionClick is the click drive step's type.
+const ActionClick = "click"
+
 // CaptureAction is one bounded drive step. Pointer and keyboard steps reach the
 // page as trusted browser input at the point the target actually receives.
 type CaptureAction struct {
@@ -76,7 +79,7 @@ func (a CaptureAction) kind() string {
 }
 
 func runAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
-	if !effectSteps[act.kind()] {
+	if !stepKinds[act.kind()].sendsInput {
 		res, err := dispatchAction(page, drive, act)
 		if err != nil {
 			return res, err
@@ -96,7 +99,7 @@ func runAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMes
 
 func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {
 	switch act.kind() {
-	case "click":
+	case ActionClick:
 		return clickAction(page, drive, act)
 	case "hover":
 		return hoverAction(page, drive, act)
@@ -123,18 +126,6 @@ func dispatchAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.R
 	default:
 		return nil, fmt.Errorf("unknown action type %q", act.Type)
 	}
-}
-
-// stepTimeoutMS is the deadline the host gives a step's driver call; zero
-// for a step that waits on no target.
-func stepTimeoutMS(kind string) int {
-	switch kind {
-	case "wait_for":
-		return waitForTimeoutMS
-	case "click", "hover", "drag", "scroll", "fill", "type", "select":
-		return targetTimeoutMS
-	}
-	return 0
 }
 
 func withTimeout(opts map[string]any, timeoutMS int) map[string]any {

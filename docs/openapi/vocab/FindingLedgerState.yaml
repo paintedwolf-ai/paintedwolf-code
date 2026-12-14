@@ -1,7 +1,6 @@
-# FindingLedgerState — a finding's current ledger state.
-#
-# open, reopened, and fixed are stored; not_observed, unverified, and ignored
-# are derived at read time. Ignored displaces only open and reopened.
+# FindingLedgerState — a finding's current ledger state. Which states the
+# ledger stores and which are present findings are declared as groups here;
+# the scan_finding_ledger CHECK and view read them.
 name: FindingLedgerState
 go_const_prefix: FindingLedger
 description: >-
@@ -13,32 +12,46 @@ ts_labels:
   type_import: ../api/types.ts
   doc: >-
     Chip labels for the ledger's state vocabulary.
+groups:
+  recorded: The ledger stores this state; the others are derived at read time.
+  present: The scanner still reports the finding, so an unexpired ignore entry displaces it.
+ranks:
+  state_sort: Order of the ledger's state column, most actionable first.
 values:
   - id: open
+    rank: {state_sort: 1}
+    groups: [recorded, present]
     comment: >-
       the scanner's authoritative set still reports the finding.
     label: Open
   - id: reopened
+    rank: {state_sort: 0}
+    groups: [recorded, present]
     comment: >-
       the series recorded the finding as fixed and then observed it again.
     label: Reopened
   - id: fixed
+    rank: {state_sort: 5}
+    groups: [recorded]
     comment: >-
       the finding left under complete coverage and an unchanged scanner
       execution identity. Engine evidence of a change, never proof of
       correctness.
     label: Fixed
   - id: not_observed
+    rank: {state_sort: 3}
     comment: >-
       the finding left under bounded or partial coverage, so its absence
       establishes nothing.
     label: Not observed
   - id: ignored
+    rank: {state_sort: 4}
     comment: >-
       an entry in the project's ignore file matches the finding and has not
       expired. The scanner still reports it; the project decided not to act.
     label: Ignored
   - id: unverified
+    rank: {state_sort: 2}
     comment: >-
       the finding left while the scanner's execution identity was moving, so
       the pass behind its absence no longer applies. The next full pass

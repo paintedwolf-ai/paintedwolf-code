@@ -1,6 +1,9 @@
 package evidence
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 func mergePathFidelity(current, incoming string) string {
 	if fidelityRank(current) >= fidelityRank(incoming) {
@@ -9,17 +12,16 @@ func mergePathFidelity(current, incoming string) string {
 	return incoming
 }
 
+// fidelityTiers lists the declared trust tiers from most to least trusted.
+// Rank and validity derive from this order.
+var fidelityTiers = []string{FidelityStructured, FidelityScraped, FidelityOpaque}
+
+// fidelityRank is 0 for an empty or undeclared tier, below every declared one.
 func fidelityRank(tier string) int {
-	switch tier {
-	case FidelityStructured:
-		return 3
-	case FidelityScraped:
-		return 2
-	case FidelityOpaque:
-		return 1
-	default:
-		return 0
+	if i := slices.Index(fidelityTiers, tier); i >= 0 {
+		return len(fidelityTiers) - i
 	}
+	return 0
 }
 
 // RecordFidelity returns the effective trust tier for a ledger record.

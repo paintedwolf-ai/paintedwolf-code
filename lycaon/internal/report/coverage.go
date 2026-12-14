@@ -12,15 +12,18 @@ import (
 func notCoveredItems(input ReportInput) []string {
 	var out []string
 	reviewed := input.CoverageFacts != nil && input.CoverageReview != nil && reviewcoverage.Validate(*input.CoverageFacts, *input.CoverageReview) == nil
-	for _, kind := range gapOrder {
+	for _, spec := range gapKinds {
+		if spec.Effect == gapDisclosedOnly {
+			continue
+		}
 		for _, g := range input.Gaps {
-			if g.Kind != kind || g.Count == 0 {
+			if g.Kind != spec.Kind || g.Count == 0 {
 				continue
 			}
-			if reviewed && (kind == GapScansMoved || kind == GapLegsPartial || kind == GapWorkersPartial) {
+			if reviewed && spec.Effect == gapLeavesMostly {
 				continue
 			}
-			if kind == GapClaimsOpen && input.openClaimsAssessed() {
+			if spec.Effect == gapNeedsAssessment && input.openClaimsAssessed() {
 				continue
 			}
 			if item := gapItem(g); item != "" {
@@ -41,7 +44,7 @@ func notCoveredItems(input ReportInput) []string {
 func scannerLimitItems(input ReportInput) []string {
 	var out []string
 	for _, g := range input.Gaps {
-		if g.Kind == GapScansStanding && g.Count > 0 {
+		if gapEffectOf(g.Kind) == gapDisclosedOnly && g.Count > 0 {
 			out = append(out, gapItem(g))
 		}
 	}
@@ -78,7 +81,7 @@ func coverageAssessmentText(input ReportInput, a api.CoverageAssessment) string 
 			for _, f := range rows {
 				if f.ID == a.ID {
 					subject = f.Subject
-					if f.Kind == "review_question" && f.Question != "" {
+					if reviewcoverage.IsQuestion(f) && f.Question != "" {
 						subject = f.Question + " (" + f.Subject + ")"
 					}
 					if len(f.Paths) > 0 {

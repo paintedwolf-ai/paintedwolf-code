@@ -60,8 +60,12 @@ func TestOARLoadWithSecretDetector(t *testing.T) {
 	p, err := oar.LoadEngineDeclaration(profile)
 	testutil.FailErr(t, "LoadEngineDeclaration", err)
 	prev := oar.InstalledEngineDeclaration()
-	oar.InstallEngineDeclaration(p)
-	t.Cleanup(func() { oar.InstallEngineDeclaration(prev) })
+	testutil.FailErr(t, "InstallEngineDeclaration", oar.InstallEngineDeclaration(p))
+	t.Cleanup(func() {
+		if prev != nil {
+			_ = oar.InstallEngineDeclaration(prev)
+		}
+	})
 
 	reg := oar.NewDetectorRegistry()
 	reg.Register(oar.SecretMatchDetector{})

@@ -20,7 +20,7 @@ import (
 // permission. The direct InvokeNative below does not reenter this once barrier.
 func (d *ProgramDispatcher) publishAcceptedDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
 	d.run.publicationOnce.Do(func() {
-		d.run.publicationErr = preparationFailure(d.publishDocuments(ctx, parent), toolcontract.NoEffect)
+		d.run.publicationErr = preparationFailure(d.publishDocuments(ctx, parent), toolcontract.EffectNone)
 	})
 	return d.run.publicationErr
 }
@@ -119,7 +119,7 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 				if err != nil {
 					certainty := toolcontract.EffectUnknown
 					if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) {
-						certainty = toolcontract.NoEffect
+						certainty = toolcontract.EffectNone
 					}
 					err = preparationFailure(err, certainty)
 					return ownerFailure(err), err

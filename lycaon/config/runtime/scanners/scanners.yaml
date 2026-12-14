@@ -1,5 +1,8 @@
 # Code scanner catalog.
 # Labels are user-facing; ids stay internal.
+# claim_last: pending jobs of this scanner are claimed after every other
+# scanner's, so cheaper scans run first when scan slots are limited. Only this
+# bundled catalog sets it; user overlays that set it are rejected.
 
 scanners:
   - id: lycaon-sca
@@ -37,6 +40,7 @@ scanners:
     scope_kind: source_host_floor
     categories: [sast, security]
     config: config/runtime/scanners/opengrep-gates.yaml
+    claim_last: true
     runtime:
       soft_limit_sec: 900
       hard_limit_sec: 0

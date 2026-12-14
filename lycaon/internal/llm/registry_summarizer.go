@@ -31,9 +31,9 @@ type RegistrySummarizer struct {
 	Fallback   compaction.Summarizer
 	// Cost records utility-call usage.
 	Cost cost.CostTracker
-	// Purpose labels utility calls.
+	// Purpose labels utility calls in captures and cost rows only.
 	Purpose string
-	// Class controls fallback behavior.
+	// Class controls fallback, urgency and health behaviour.
 	Class UtilityClass
 	// Plane coordinates utility calls.
 	Plane *UtilityPlane
@@ -51,14 +51,13 @@ func (r *RegistrySummarizer) SummarizeRequired(ctx context.Context, systemPrompt
 	return r.summarize(ctx, systemPrompt, userPrompt, maxTokens, false)
 }
 
+// utilityClass is the caller's declared class. A summarizer built without one
+// is a quality projection: it improves output the turn can already compute.
 func (r *RegistrySummarizer) utilityClass() UtilityClass {
 	if r != nil && r.Class != "" {
 		return r.Class
 	}
-	if r == nil {
-		return UtilityClassQuality
-	}
-	return ClassForPurpose(r.Purpose)
+	return UtilityClassQuality
 }
 
 func (r *RegistrySummarizer) summarize(ctx context.Context, systemPrompt, userPrompt string, maxTokens int, allowFallback bool) (string, error) {

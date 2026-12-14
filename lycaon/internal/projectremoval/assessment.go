@@ -53,11 +53,11 @@ func (o *Owner) referenceEvidence(ctx context.Context, removedID string) (eviden
 		}
 		check, suggestions := o.checkProject(p)
 		out.Checks = append(out.Checks, check)
-		identities = append(identities, p.ID, strconv.Itoa(p.RootsGeneration), check.Name, check.State, check.Revision, check.Reason, strconv.Itoa(len(p.Roots)))
+		identities = append(identities, p.ID, strconv.Itoa(p.RootsGeneration), check.Name, string(check.State), check.Revision, check.Reason, strconv.Itoa(len(p.Roots)))
 		for _, root := range p.Roots {
 			identities = append(identities, root.ID, root.Path, string(root.Kind))
 		}
-		if check.State != "checked" {
+		if check.State != wire.ProjectRemovalCheckStateChecked {
 			out.Complete = false
 		}
 		seen := map[string]bool{}
@@ -73,10 +73,10 @@ func (o *Owner) referenceEvidence(ctx context.Context, removedID string) (eviden
 }
 
 func (o *Owner) checkProject(p project.Project) (wire.ProjectRemovalCheck, extpacks.SuggestionManifest) {
-	check := wire.ProjectRemovalCheck{ProjectID: p.ID, Name: p.Name, State: "unknown"}
+	check := wire.ProjectRemovalCheck{ProjectID: p.ID, Name: p.Name, State: wire.ProjectRemovalCheckStateUnknown}
 	empty := extpacks.EmptySuggestion()
 	if len(p.Roots) == 0 {
-		check.State, check.Revision = "checked", "no_roots"
+		check.State, check.Revision = wire.ProjectRemovalCheckStateChecked, "no_roots"
 		return check, empty
 	}
 	if o.SuggestionsApply == nil || !o.SuggestionsApply(p) {
@@ -85,13 +85,13 @@ func (o *Owner) checkProject(p project.Project) (wire.ProjectRemovalCheck, extpa
 	}
 	combined := empty
 	revisions := []string{}
-	check.State = "checked"
+	check.State = wire.ProjectRemovalCheckStateChecked
 	for _, root := range p.Roots {
 		source, manifest := checkRoot(p, root)
-		revisions = append(revisions, digest(source.ProjectID, source.State, source.Revision, source.Reason))
+		revisions = append(revisions, digest(source.ProjectID, string(source.State), source.Revision, source.Reason))
 		combined.Suggest = append(combined.Suggest, manifest.Suggest...)
-		if source.State != "checked" {
-			check.State = "unknown"
+		if source.State != wire.ProjectRemovalCheckStateChecked {
+			check.State = wire.ProjectRemovalCheckStateUnknown
 			if check.Reason == "" {
 				check.Reason = source.Reason
 			}
@@ -102,7 +102,7 @@ func (o *Owner) checkProject(p project.Project) (wire.ProjectRemovalCheck, extpa
 }
 
 func checkRoot(p project.Project, root project.Root) (wire.ProjectRemovalCheck, extpacks.SuggestionManifest) {
-	check := wire.ProjectRemovalCheck{ProjectID: p.ID, State: "unknown", Revision: root.ID}
+	check := wire.ProjectRemovalCheck{ProjectID: p.ID, State: wire.ProjectRemovalCheckStateUnknown, Revision: root.ID}
 	empty := extpacks.EmptySuggestion()
 	overlay, err := project.ResolveProjectOverlay(&p, root.ID)
 	if err != nil {
@@ -134,7 +134,7 @@ func checkRoot(p project.Project, root project.Root) (wire.ProjectRemovalCheck, 
 			return check, empty
 		}
 	}
-	check.State, check.Revision = "checked", digest(string(data))
+	check.State, check.Revision = wire.ProjectRemovalCheckStateChecked, digest(string(data))
 	return check, manifest
 }
 
