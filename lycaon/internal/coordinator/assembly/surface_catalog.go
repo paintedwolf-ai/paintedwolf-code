@@ -145,14 +145,14 @@ func (e *promptSurface) renderSystemPromptWithEngine(
 	return pe.Render(ctx, templateRef, vars)
 }
 
-// workerHostValues adds the limits a worker's report is checked against to a
-// copy of vars. Every persona session other than the coordinator is a worker.
+// Only a child reports to a parent. A root can run a worker persona
+// without having a recipient whose window determines its brief limit.
 func (e *promptSurface) workerHostValues(ctx context.Context, sess *api.Session, vars map[string]any) (map[string]any, error) {
 	out := maps.Clone(vars)
 	if out == nil {
 		out = map[string]any{}
 	}
-	if limit := e.deps.WorkerSummaryMaxChars; limit != nil && !surface.IsCoordinatorSession(sess) {
+	if limit := e.deps.WorkerSummaryMaxChars; limit != nil && sess.IsWorkerChild() {
 		n, err := limit(ctx, sess)
 		if err != nil {
 			return nil, err

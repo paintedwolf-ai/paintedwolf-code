@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
@@ -102,16 +103,34 @@ func OverlaySourceProofWithWorkspaces(
 	workspaces *workerworkspace.Service,
 	task *api.WorkerTask,
 	childMessages []api.Message,
+	runs []workercompletion.WorkerInvocationReceipt,
+	declaredCommand string,
+	current workercompletion.SourceRevision,
+) (workercompletion.WorkerCompletionProof, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	entries, err := InspectOverlayChangedEntries(ctx, task, nil, "")
+	if err != nil {
+		return workercompletion.WorkerCompletionProof{}, err
+	}
+	return OverlaySourceProofForEntries(workspaces, task, entries, childMessages, runs, declaredCommand, current), nil
+}
+
+// OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.
+func OverlaySourceProofForEntries(
+	workspaces *workerworkspace.Service,
+	task *api.WorkerTask,
+	entries []workercompletion.ChangedEntry,
+	childMessages []api.Message,
+	runs []workercompletion.WorkerInvocationReceipt,
 	declaredCommand string,
 	current workercompletion.SourceRevision,
 ) workercompletion.WorkerCompletionProof {
-	if task == nil {
-		return workercompletion.WorkerCompletionProof{}
+	suggested := task.EffectiveScope().Paths
+	if len(suggested) == 0 {
+		suggested = task.Files
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(
-		childMessages, OverlayWorkspaceChangedPaths(ctx, task, nil, ""),
-		current,
-	)
+	proof := workercompletion.BuildWorkerCompletionProofWithEntries(childMessages, entries, suggested, current).WithSourceRuns(runs)
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
 	if workspaces != nil {
@@ -130,8 +149,8 @@ func OverlaySourceProofWithWorkspaces(
 // OverlaySourceProofForWorkspaces returns a SourceProof function bound to the scoped workspaces service.
 func OverlaySourceProofForWorkspaces(
 	workspaces *workerworkspace.Service,
-) func(context.Context, *api.WorkerTask, []api.Message, string, workercompletion.SourceRevision) workercompletion.WorkerCompletionProof {
-	return func(ctx context.Context, task *api.WorkerTask, childMessages []api.Message, declaredCommand string, current workercompletion.SourceRevision) workercompletion.WorkerCompletionProof {
-		return OverlaySourceProofWithWorkspaces(ctx, workspaces, task, childMessages, declaredCommand, current)
+) func(context.Context, *api.WorkerTask, []workercompletion.WorkerInvocationReceipt, string, workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+	return func(ctx context.Context, task *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, declaredCommand string, current workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+		return OverlaySourceProofWithWorkspaces(ctx, workspaces, task, nil, runs, declaredCommand, current)
 	}
 }
