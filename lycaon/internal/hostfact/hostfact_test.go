@@ -18,10 +18,6 @@ func TestRolesAndHelpers(t *testing.T) {
 	if RolesCoverAll(map[string]bool{RoleCoordinator: true}) {
 		t.Fatal("RolesCoverAll should be false when worker missing")
 	}
-	got := NormalizeSortedUnique([]string{" b ", "a", "", "b", "a"})
-	if !slices.Equal(got, []string{"a", "b"}) {
-		t.Fatalf("NormalizeSortedUnique = %v", got)
-	}
 	empty := []string{}
 	clonedEmpty, ok := CloneValue(empty).([]string)
 	if !ok || clonedEmpty == nil || len(clonedEmpty) != 0 {

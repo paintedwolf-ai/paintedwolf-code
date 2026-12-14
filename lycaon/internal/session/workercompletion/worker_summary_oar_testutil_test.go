@@ -1,6 +1,7 @@
 package workercompletion_test
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -32,7 +33,12 @@ func workerTestOARPipeline(t *testing.T) *oar.GuardPipeline {
 			workerTestPipelineErr = err
 			return
 		}
-		declaration, err := oar.LoadEngineDeclaration(profile)
+		raw, err := os.ReadFile(profile)
+		if err != nil {
+			workerTestPipelineErr = err
+			return
+		}
+		declaration, err := oar.ParseEngineDeclaration(raw)
 		if err != nil {
 			workerTestPipelineErr = err
 			return

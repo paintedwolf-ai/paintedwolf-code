@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -94,7 +95,11 @@ var loadFuzzEnvOnce = sync.OnceValues(func() (*fuzzWorkerEnv, error) {
 		return nil, err
 	}
 	declPath := filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	decl, err := oar.LoadEngineDeclaration(declPath)
+	raw, err := os.ReadFile(declPath)
+	if err != nil {
+		return nil, err
+	}
+	decl, err := oar.ParseEngineDeclaration(raw)
 	if err != nil {
 		return nil, err
 	}

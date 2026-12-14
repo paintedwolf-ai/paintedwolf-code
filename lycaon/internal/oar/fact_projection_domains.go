@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
@@ -160,8 +161,24 @@ func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) 
 		if value == nil {
 			return "", true
 		}
-		s, ok := value.(string)
-		return s, ok
+		switch v := value.(type) {
+		case string:
+			return v, true
+		case int:
+			return strconv.Itoa(v), true
+		case int64:
+			return strconv.FormatInt(v, 10), true
+		case int32:
+			return strconv.FormatInt(int64(v), 10), true
+		case uint:
+			return strconv.FormatUint(uint64(v), 10), true
+		case uint64:
+			return strconv.FormatUint(v, 10), true
+		case uint32:
+			return strconv.FormatUint(uint64(v), 10), true
+		default:
+			return nil, false
+		}
 	case oarcore.TypeInt:
 		switch n := value.(type) {
 		case int:

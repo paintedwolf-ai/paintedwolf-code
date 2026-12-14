@@ -160,15 +160,6 @@ func (d *EngineDeclaration) requireAnchorStages() error {
 	return nil
 }
 
-// LoadEngineDeclaration reads and validates a declaration file.
-func LoadEngineDeclaration(path string) (*EngineDeclaration, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 — host config path supplied by the caller.
-	if err != nil {
-		return nil, fmt.Errorf("oar engine declaration: read %s: %w", path, err)
-	}
-	return ParseEngineDeclaration(raw)
-}
-
 // profileMapDocument is the anchor profile map as the published document.
 func (d *EngineDeclaration) profileMapDocument() map[string]any {
 	core := map[string]any{}
