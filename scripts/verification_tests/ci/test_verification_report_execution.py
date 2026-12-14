@@ -287,9 +287,9 @@ class VerificationReportTests(unittest.TestCase):
             out.write_text("before\n```json\n{\"a\": 1}\n```\nafter\n", encoding="utf-8")
             failure = {"stage": "test:full", "subject": "example/md", "status": "failed",
                        "tests": ["TestFence"], "output": str(out), "log": None}
-            lines = ci.summary_lines(failure)
-            text = "\n".join(lines)
+            text = ci.render_summary("failure", {}, [failure], [], 0)
             self.assertIn("````text", text)
+            self.assertLessEqual(len(text.encode("utf-8")), ci.STEP_SUMMARY_MAX_BYTES)
             _assert_balanced_markdown(self, text)
             # Empty file and tiny excerpt cap edge cases.
             empty = root / "empty.log"
@@ -309,7 +309,37 @@ class VerificationReportTests(unittest.TestCase):
             one_big.write_text("m" * 2000 + "\n", encoding="utf-8")
             clipped_lines = ci.excerpt({"output": str(one_big), "log": None}, max_bytes=300)
             self.assertLessEqual(len("\n".join(clipped_lines).encode("utf-8")), 300)
-            # Pathologically tiny summary cap still obeys exact byte bound without unclosed fences.
-            tiny_summary = ci.render_summary("failure", {}, [failure], [], 0, max_bytes=64)
-            self.assertLessEqual(len(tiny_summary.encode("utf-8")), 64)
-            _assert_balanced_markdown(self, tiny_summary)
+
+    def test_oversized_metadata_falls_back_to_short_intact_summary_without_slicing(self):
+        huge_record = {
+            "targets": [f"target-{i:04d}-" + ("t" * 200) for i in range(2000)],
+            "started_at": 100.0,
+            "finished_at": 160.0,
+            "status": "failed",
+        }
+        failure = {"stage": "test:full", "subject": "example/pkg", "status": "failed",
+                   "tests": ["TestMeta"], "output": None, "log": None}
+        # Huge targets metadata exceeds the full 256 KiB cap: falls back cleanly without slicing.
+        fallback = ci.render_summary("failure", huge_record, [failure], [], 0)
+        self.assertEqual(fallback, ci.FALLBACK_SUMMARY)
+        self.assertLessEqual(len(fallback.encode("utf-8")), ci.STEP_SUMMARY_MAX_BYTES)
+        self.assertIn("uploaded verification artifacts", fallback)
+        _assert_balanced_markdown(self, fallback)
+        # Header fits alone, but header + Not passed + notice + footer exceeds cap: falls back cleanly.
+        tight_cap = 320
+        near_limit_record = {
+            "targets": ["x" * 100],
+            "started_at": 100.0,
+            "finished_at": 160.0,
+            "status": "failed",
+        }
+        measured = [{"stage": "test:full", "package": "example/pkg", "peak_bytes": 100 * ci.MIB,
+                     "limit_bytes": 512 * ci.MIB, "ratio": 0.2, "source": "wait4_ru_maxrss", "lower_bound": False}]
+        tight = ci.render_summary("failure", near_limit_record, [failure], measured, 1, max_bytes=tight_cap)
+        self.assertEqual(tight, ci.FALLBACK_SUMMARY)
+        self.assertLessEqual(len(tight.encode("utf-8")), tight_cap)
+        _assert_balanced_markdown(self, tight)
+        # Even a cap smaller than FALLBACK_SUMMARY never slices Markdown mid-string.
+        empty_fallback = ci.render_summary("failure", huge_record, [failure], [], 0, max_bytes=64)
+        self.assertEqual(empty_fallback, "")
+        self.assertLessEqual(len(empty_fallback.encode("utf-8")), 64)
