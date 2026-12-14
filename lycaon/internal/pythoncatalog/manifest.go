@@ -1,6 +1,6 @@
 // Package pythoncatalog defines the Portable Python image manifest contract,
 // launch package catalog, read-only pip inventory formatting, diagnostics,
-// direct tool argument validation, and CLI parsing/routing rules.
+// and CLI parsing/routing rules.
 package pythoncatalog
 
 import (

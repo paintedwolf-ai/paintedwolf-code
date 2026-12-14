@@ -274,7 +274,7 @@ class ChangedCoverageTests(unittest.TestCase):
         measure.assert_called_once()
         self.assertEqual(measure.call_args.args[:3], ("changes-go-portable-python-installed", {host}, {app}))
         selection = measure.call_args.kwargs["selection"][1]
-        self.assertRegex("TestDirectPythonHostStopRendersAlongsideSettledEvidence", selection)
+        self.assertRegex("TestBundledPythonHostStopRendersAlongsideSettledEvidence", selection)
         self.assertRegex("TestManagedPythonHeldDeclineAndStalePublication", selection)
         self.assertEqual(measure.call_args.kwargs["extra_env"]["PW_QUAL_ENGINE_ROOT"], "/prepared/python")
 

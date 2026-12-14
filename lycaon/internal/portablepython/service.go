@@ -432,10 +432,6 @@ type StageAttribution struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
-	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
-	// and populates Mode, Code, Script, Module, CWD, and Args.
-	RawArgs map[string]any
-
 	ExecutionID        string
 	CallID             string
 	Stage              StageAttribution
@@ -453,7 +449,6 @@ type ToolRequest struct {
 	Script       string
 	Module       string
 	CLI          string
-	consoleEntry string
 	CWD          string
 	Args         []string
 	Env          map[string]string
@@ -515,8 +510,7 @@ type ToolResponse struct {
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
 }
 
-// ExecuteTool validates direct tool arguments (when RawArgs is supplied),
-// handles manifest-backed read-only pip inventory and on-demand help,
+// ExecuteTool handles manifest-backed read-only pip inventory and on-demand help,
 // dispatches unshadowed `python -m http.server` to StartPreviewListener, and
 // executes code/script/module/cli/stdin inside real CPython/WASI with full
 // overlay settlement, admission observation, and host-mediated requests.Session.
@@ -525,19 +519,10 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return nil, errors.New("portable python service is not initialized")
 	}
 
-	if req.RawArgs != nil {
-		validated, err := pythoncatalog.ValidateDirectToolArgs(req.RawArgs)
-		if err != nil {
-			return nil, err
-		}
-		req.Mode = catalogModeToRuntimeMode(validated.Mode)
-		req.Code = validated.Code
-		req.Script = validated.Script
-		req.Module = validated.Module
-		req.CWD = validated.Cwd
-		req.Args = validated.Args
+	entry := pythonruntime.Invocation{Mode: req.Mode, Code: req.Code, Script: req.Script, Module: req.Module, CLI: req.CLI}
+	if err := entry.Validate(); err != nil {
+		return nil, err
 	}
-
 	execID := strings.TrimSpace(req.ExecutionID)
 	if execID == "" {
 		execID = s.newDurableExecutionID()
@@ -545,14 +530,14 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 
 	// 1. Read-only pip inventory and on-demand package help directly from the
 	// verified manifest (no WASI startup required).
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "pip" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "pip" {
 		resp, err := s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 		if err == nil {
 			deliverFastPathStreams(req, resp)
 		}
 		return resp, err
 	}
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "portablepython.help" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "portablepython.help" {
 		var help string
 		if len(req.Args) == 0 {
 			help = s.PackageHelp()
@@ -575,19 +560,19 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		if err != nil {
 			return nil, fmt.Errorf("open verified Python packages: %w", err)
 		}
-		entry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
+		consoleEntry, diagnostic := s.catalogManifest.ConsoleEntry(root.FS(), req.CLI)
 		if err := root.Close(); err != nil {
 			return nil, fmt.Errorf("close verified Python packages: %w", err)
 		}
 		if diagnostic != nil {
 			return &ToolResponse{ExecutionID: execID, ExitCode: 1, Diagnostic: diagnostic, Stderr: diagnostic.Format(), Stop: &pythonruntime.TerminalStop{Code: "COMMAND_OPERAND_INVALID", Reason: diagnostic.Message}}, nil
 		}
-		req.consoleEntry = entry
+		entry.ConsoleEntry = consoleEntry
 	}
-	return s.executeToolInvocation(ctx, req, execID)
+	return s.executeToolInvocation(ctx, req, execID, entry)
 }
 
-func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string) (*ToolResponse, error) {
+func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, execID string, inv pythonruntime.Invocation) (*ToolResponse, error) {
 	var memAdm *pythonadmission.MemoryEvidenceStore
 	admEvidence := req.Admission.AdmissionEvidence
 	if admEvidence == nil {
@@ -645,7 +630,7 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Evidence:       admEvidence,
 	})
 
-	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == "http.server" {
+	if req.Mode == pythonruntime.ModeModule && req.Module == "http.server" {
 		selected, _ := pythonadmission.CheckStdlibHTTPServerSelected(execCtx, overlay, req.CWD)
 		if selected {
 			startedAt := s.clock.Now().UTC()
@@ -674,33 +659,15 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	}
 
 	streams := s.prepareInvocationStreams(req, streamingStage, explicitOutputLimit, stopLatch)
-	inv := pythonruntime.Invocation{
-		ExecutionID:      execID,
-		Actor:            req.Actor,
-		View:             req.View,
-		InterpreterFlags: append([]string(nil), req.Stage.InterpreterFlags...),
-		Surface:          req.Surface,
-		Mode:             req.Mode,
-		Code:             req.Code,
-		Script:           req.Script,
-		Module:           req.Module,
-		CLI:              req.CLI,
-		ConsoleEntry:     req.consoleEntry,
-		CWD:              guestCWD,
-		Args:             req.Args,
-		Env:              req.Env,
-		Stdin:            req.Stdin,
-		Stdout:           streams.stdout,
-		Stderr:           streams.stderr,
-		Limits:           limits,
-		Workspace:        overlay,
-		Observer:         observer,
-		StopLatch:        stopLatch,
-		ExtraSysMounts: map[string]experimentalsys.FS{
-			GuestHTTPBridgeMount: httpBridgeFS,
-		},
-		HTTPBridgePath: GuestHTTPBridgePath,
-	}
+	inv.ExecutionID = execID
+	inv.Actor, inv.View, inv.Surface = req.Actor, req.View, req.Surface
+	inv.InterpreterFlags = append([]string(nil), req.Stage.InterpreterFlags...)
+	inv.CWD, inv.Args, inv.Env = guestCWD, req.Args, req.Env
+	inv.Stdin, inv.Stdout, inv.Stderr = req.Stdin, streams.stdout, streams.stderr
+	inv.Limits, inv.Workspace = limits, overlay
+	inv.Observer, inv.StopLatch = observer, stopLatch
+	inv.ExtraSysMounts = map[string]experimentalsys.FS{GuestHTTPBridgeMount: httpBridgeFS}
+	inv.HTTPBridgePath = GuestHTTPBridgePath
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
@@ -924,19 +891,4 @@ func buildDocumentStore(req ToolRequest) (pythondocuments.DocumentStore, []pytho
 		}
 	}
 	return store, specs
-}
-
-func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.ExecutionMode {
-	switch m {
-	case pythoncatalog.ModeCode:
-		return pythonruntime.ModeCode
-	case pythoncatalog.ModeScript:
-		return pythonruntime.ModeScript
-	case pythoncatalog.ModeModule:
-		return pythonruntime.ModeModule
-	case pythoncatalog.ModeStdin:
-		return pythonruntime.ModeStdin
-	default:
-		return pythonruntime.ExecutionMode(m)
-	}
 }

@@ -103,7 +103,7 @@ func newPythonCommandFixture(t *testing.T, runner command.PythonRunner) *program
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
 		return []sandbox.ToolProfile{{
 			ID:             "fixture",
-			Tools:          map[string]bool{"command": true, "python": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
+			Tools:          map[string]bool{"command": true, "verify": true, "summarize": true, "survey_repo": true, "code_rewrite": true},
 			CommandEffects: classes,
 		}}
 	})
@@ -137,28 +137,30 @@ func (s *fileStage) Publish(context.Context) (commandprogram.OutputPublished, er
 func (s *fileStage) Abandon(context.Context) error { return nil }
 
 func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
-	for _, stop := range []command.PythonExecutionResponse{
-		{StopCode: "SANDBOX_TRY_LOOPBACK_CONNECT", Port: 7413},
-		{StopCode: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: "Upgrade"},
+	for _, stop := range []*toolrejection.ToolReject{
+		{Code: "SANDBOX_TRY_LOOPBACK_CONNECT", Data: map[string]any{"port": uint16(7413)}},
+		{Code: "HTTP_REQUEST_HEADER_CONTROLLED", Data: map[string]any{"controlled_header": "Upgrade"}},
 	} {
-		t.Run(stop.StopCode, func(t *testing.T) {
+		t.Run(stop.Code, func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
-				return stop, nil
+				return command.PythonExecutionResponse{StopReject: stop}, nil
 			}}
 			fx := newPythonCommandFixture(t, runner)
 			raw, err := fx.Call(t, t.Context(), "pytest -q")
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.StopCode {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.Code {
 				t.Fatal("pytest did not preserve the native stop")
 			}
 			port, hasPort := out.Refusal.Details["port"]
-			if hasPort != (stop.Port != 0) || (hasPort && port != float64(stop.Port)) {
+			wantPort, wantsPort := stop.Data["port"].(uint16)
+			if hasPort != wantsPort || (hasPort && port != float64(wantPort)) {
 				t.Fatalf("refusal port = %v, present = %t", port, hasPort)
 			}
 			header, hasHeader := out.Refusal.Details["controlled_header"]
-			if hasHeader != (stop.ControlledHeader != "") || (hasHeader && header != stop.ControlledHeader) {
+			wantHeader, wantsHeader := stop.Data["controlled_header"]
+			if hasHeader != wantsHeader || (hasHeader && header != wantHeader) {
 				t.Fatalf("refusal header = %v, present = %t", header, hasHeader)
 			}
 		})
@@ -168,69 +170,86 @@ func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 func TestCommandPythonUsesAuthorizedEnvironment(t *testing.T) {
 	interpreter, err := exec.LookPath("python3")
 	testutil.FailErr(t, "locate test interpreter", err)
-	for _, offered := range []bool{false, true} {
-		runner := &recordingPythonRunner{}
-		fx := newPythonCommandFixture(t, runner)
-		fx.Configure = func(tc *tools.ToolContext) {
-			tc.Turn.TurnOfferedToolNames = []string{"command"}
-			if offered {
-				tc.Turn.TurnOfferedToolNames = append(tc.Turn.TurnOfferedToolNames, "python")
+	for _, active := range []bool{false, true} {
+		t.Run(fmt.Sprintf("active=%t", active), func(t *testing.T) {
+			runner := &recordingPythonRunner{}
+			fx := newPythonCommandFixture(t, runner)
+			fx.Configure = func(tc *tools.ToolContext) {
+				tc.Turn.TurnOfferedToolNames = []string{"command"}
 			}
-		}
-		bin := filepath.Join(fx.Dir, ".venv", "bin")
-		testutil.FailErr(t, "create environment", os.MkdirAll(bin, 0755))
-		for _, alias := range []string{"python", "python3"} {
-			testutil.FailErr(t, "install interpreter marker", os.WriteFile(filepath.Join(bin, alias), []byte("#!/bin/sh\necho selected-"+alias+" >&2\nexec '"+interpreter+"' \"$@\"\n"), 0755))
-		}
-		testutil.FailErr(t, "install local module", os.WriteFile(filepath.Join(fx.Dir, "fixture.py"), []byte("print('local-fixture')\n"), 0600))
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		for _, tc := range []struct {
-			src, want, marker string
-			status            int
-		}{
-			{`python -c 'print(31)'`, "31", "selected-python", 0},
-			{"python3 <<'PYCODE'\nprint(42)\nPYCODE", "42", "selected-python3", 0},
-			{"python3 -m fixture", "local-fixture", "selected-python3", 0},
-			{"python fixture.py", "local-fixture", "selected-python", 0},
-			{"external -- python3 fixture.py", "local-fixture", "selected-python3", 0},
-			{"./.venv/bin/python fixture.py", "local-fixture", "selected-python", 0},
-			{"python3 -m nonexistent_preview_module", "No module named", "selected-python3", 1},
-		} {
-			out, err := fx.Call(t, t.Context(), tc.src)
-			testutil.FailErr(t, "run selected interpreter", err)
-			var outcome command.ProgramOutcome
-			testutil.FailErr(t, "decode Python result", json.Unmarshal([]byte(out), &outcome))
-			if outcome.Refusal != nil || outcome.Status != tc.status || !strings.Contains(outcome.Stdout+outcome.Stderr, tc.want) || strings.Count(outcome.Stderr, tc.marker) != 1 || runner.count() != 0 {
-				t.Fatalf("offered=%t command=%s: %s", offered, tc.src, out)
+			root := filepath.Join(fx.Dir, ".venv")
+			bin := filepath.Join(root, "bin")
+			if active {
+				t.Setenv("VIRTUAL_ENV", root)
+			} else {
+				t.Setenv("VIRTUAL_ENV", "")
 			}
-		}
-		// An Ask call cannot run an arbitrary installed process. A subsequent
-		// Agent call on the same fixture gets ordinary external admission.
-		fx.Configure = func(tc *tools.ToolContext) {
-			tc.Source.AskMode = true
-			tc.Source.ReadOnly = true
-			tc.Turn.TurnOfferedToolNames = []string{"python", "command"}
-		}
-		out, err := fx.Call(t, t.Context(), "python3 fixture.py")
-		testutil.FailErr(t, "run read-only control", err)
-		var denied command.ProgramOutcome
-		testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
-		if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "PYTHON_TOOL_REQUIRED" {
-			t.Fatalf("read-only external execution: %s", out)
-		}
-		fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }
-		out, err = fx.Call(t, t.Context(), "python3 fixture.py")
-		testutil.FailErr(t, "run after mode switch", err)
-		if !strings.Contains(out, "local-fixture") || runner.count() != 0 {
-			t.Fatalf("unexpected environment after mode switch: %s", out)
-		}
-		out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
-		testutil.FailErr(t, "run missing interpreter", err)
-		var missing command.ProgramOutcome
-		testutil.FailErr(t, "decode missing interpreter", json.Unmarshal([]byte(out), &missing))
-		if missing.Status != 127 || missing.Refusal != nil || missing.ExecutedChildren != 1 || runner.count() != 0 {
-			t.Fatalf("missing interpreter: %s", out)
-		}
+			testutil.FailErr(t, "create environment", os.MkdirAll(bin, 0755))
+			for _, alias := range []string{"python", "python3"} {
+				testutil.FailErr(t, "install interpreter marker", os.WriteFile(filepath.Join(bin, alias), []byte("#!/bin/sh\necho selected-"+alias+" >&2\nexec '"+interpreter+"' \"$@\"\n"), 0755))
+			}
+			testutil.FailErr(t, "install local module", os.WriteFile(filepath.Join(fx.Dir, "fixture.py"), []byte("print('local-fixture')\n"), 0600))
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			// Only an activated environment takes precedence over bundled inline code.
+			bundled := 0
+			for _, tc := range []struct {
+				src, want, marker string
+				status            int
+				inline            bool
+			}{
+				{`python -c 'print(31)'`, "31", "selected-python", 0, true},
+				{"python3 <<'PYCODE'\nprint(42)\nPYCODE", "42", "selected-python3", 0, true},
+				{"python3 -m fixture", "local-fixture", "selected-python3", 0, false},
+				{"python fixture.py", "local-fixture", "selected-python", 0, false},
+				{"external -- python3 fixture.py", "local-fixture", "selected-python3", 0, false},
+				{"./.venv/bin/python fixture.py", "local-fixture", "selected-python", 0, false},
+				{"python3 -m nonexistent_preview_module", "No module named", "selected-python3", 1, false},
+			} {
+				out, err := fx.Call(t, t.Context(), tc.src)
+				testutil.FailErr(t, "run selected interpreter", err)
+				outcome := decodeOutcome(t, out)
+				if tc.inline && !active {
+					bundled++
+					if outcome.Refusal != nil || outcome.Status != 0 || outcome.Stdout != "wasi\n" || outcome.Stderr != "" || runner.count() != bundled {
+						t.Fatalf("dormant environment intercepted %q: %s", tc.src, out)
+					}
+					continue
+				}
+				if tc.inline && (len(outcome.PythonRuntimes) != 1 || outcome.PythonRuntimes[0].RuntimeKind != "active_venv" || outcome.PythonRuntimes[0].ActiveVenv != root) {
+					t.Fatalf("missing active environment identity: %s", out)
+				}
+				if outcome.Refusal != nil || outcome.Status != tc.status || !strings.Contains(outcome.Stdout+outcome.Stderr, tc.want) || strings.Count(outcome.Stderr, tc.marker) != 1 || runner.count() != bundled {
+					t.Fatalf("command=%s: %s", tc.src, out)
+				}
+			}
+			// An Ask call cannot run an arbitrary installed process. A subsequent
+			// Agent call on the same fixture gets ordinary external admission.
+			fx.Configure = func(tc *tools.ToolContext) {
+				tc.Source.AskMode = true
+				tc.Source.ReadOnly = true
+				tc.Turn.TurnOfferedToolNames = []string{"command"}
+			}
+			out, err := fx.Call(t, t.Context(), "python3 fixture.py")
+			testutil.FailErr(t, "run read-only control", err)
+			var denied command.ProgramOutcome
+			testutil.FailErr(t, "decode read-only control", json.Unmarshal([]byte(out), &denied))
+			if denied.Refusal == nil || strings.Contains(denied.Stdout, "local-fixture") || denied.StopCode == "" || runner.count() != bundled {
+				t.Fatalf("read-only external execution: %s", out)
+			}
+			fx.Configure = func(tc *tools.ToolContext) { tc.Turn.TurnOfferedToolNames = []string{"command"} }
+			out, err = fx.Call(t, t.Context(), "python3 fixture.py")
+			testutil.FailErr(t, "run after mode switch", err)
+			if agent := decodeOutcome(t, out); agent.Refusal != nil || agent.Status != 0 || strings.TrimSpace(agent.Stdout) != "local-fixture" || runner.count() != bundled {
+				t.Fatalf("unexpected environment after mode switch: %s", out)
+			}
+			out, err = fx.Call(t, t.Context(), "./missing/bin/python3 fixture.py")
+			testutil.FailErr(t, "run missing interpreter", err)
+			var missing command.ProgramOutcome
+			testutil.FailErr(t, "decode missing interpreter", json.Unmarshal([]byte(out), &missing))
+			if missing.Status != 127 || missing.Refusal != nil || missing.ExecutedChildren != 1 || runner.count() != bundled {
+				t.Fatalf("missing interpreter: %s", out)
+			}
+		})
 	}
 }
 
@@ -240,7 +259,7 @@ func TestPortablePythonReadOnlyUsesFrozenCommandEffects(t *testing.T) {
 	classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "compile read-only profile effects", err)
 	fx.Runtime.Boundary.SetProfileSource(func(context.Context, string) []sandbox.ToolProfile {
-		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true, "python": true}, CommandEffects: classes}}
+		return []sandbox.ToolProfile{{ID: "fixture", Tools: map[string]bool{"command": true}, CommandEffects: classes}}
 	})
 	testutil.FailErr(t, "create command working directory", os.Mkdir(filepath.Join(fx.Dir, "nested"), 0o755))
 	out, err := fx.Call(t, t.Context(), "cd nested && pytest -q")
@@ -327,8 +346,8 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 		stop command.PythonExecutionResponse
 		want map[string]any
 	}{
-		{"protected redirect", command.PythonExecutionResponse{StopCode: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
-		{"outside slot", command.PythonExecutionResponse{StopCode: toolrejection.SecretReferenceOutsideSinkCode, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
+		{"protected redirect", command.PythonExecutionResponse{StopReject: &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED", Data: map[string]any{"redirects": hops.Facts(), "redirect_secret_references": refs}}}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
+		{"outside slot", command.PythonExecutionResponse{StopReject: &toolrejection.ToolReject{Code: toolrejection.SecretReferenceOutsideSinkCode, Data: map[string]any{"secret_request_position": "json_key"}}}, map[string]any{"secret_request_position": "json_key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
@@ -339,7 +358,7 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 			testutil.FailErr(t, "run managed pytest refusal", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopCode || out.Refusal.Details["python_guest"] != true {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopReject.Code || out.Refusal.Details["python_guest"] != true {
 				t.Fatal("command refusal lost its code or Python provenance")
 			}
 			for _, key := range []string{"redirects", "redirect_secret_references", "secret_request_position"} {
@@ -800,9 +819,7 @@ func TestPythonIncompleteStreamGuardPreservesGuestStopEffectsAndReceipt(t *testi
 						ExecutionID:     "py-exec-stop",
 						ReceiptID:       "py-rcpt-stop",
 						EffectCertainty: tc.certainty,
-						BeforeEffect:    tc.beforeEffect,
-						StopCode:        string(pythonruntime.StopWorkLimitExceeded),
-						StopMsg:         "guest work limit exceeded",
+						StopReject:      &toolrejection.ToolReject{Code: string(pythonruntime.StopWorkLimitExceeded), BeforeEffect: tc.beforeEffect},
 					}, nil
 				},
 			}
@@ -1250,6 +1267,10 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 		{name: "stderr partial write error preserves guest stop", onStderr: true, stopCode: string(pythonruntime.StopWorkLimitExceeded)},
 	} {
 		t.Run(tcCase.name, func(t *testing.T) {
+			var stop *toolrejection.ToolReject
+			if tcCase.stopCode != "" {
+				stop = &toolrejection.ToolReject{Code: tcCase.stopCode}
+			}
 			sinkErr := errors.New("downstream broken after prefix")
 			fw := &partialFailWriter{err: sinkErr}
 			runner := stubPythonRunner{
@@ -1263,8 +1284,7 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 							StageStderrErr:  werr,
 							ExecutionID:     "py-exec-nodbl",
 							ReceiptID:       "py-rcpt-nodbl",
-							StopCode:        tcCase.stopCode,
-							StopMsg:         "guest stop",
+							StopReject:      stop,
 						}, nil
 					}
 					_, werr := io.WriteString(req.Stdout, "stdout-prefix-data")
@@ -1275,8 +1295,7 @@ func TestPythonStageNeverDoubleWritesOnPartialWriteError(t *testing.T) {
 						StageStdoutErr:  werr,
 						ExecutionID:     "py-exec-nodbl",
 						ReceiptID:       "py-rcpt-nodbl",
-						StopCode:        tcCase.stopCode,
-						StopMsg:         "guest stop",
+						StopReject:      stop,
 					}, nil
 				},
 			}
@@ -1503,8 +1522,7 @@ func TestPythonCommandSettlementDerivesDeterministicReceiptAndPreservesParent(t 
 					ExitCode:    1,
 					ExecutionID: "exec-failed-subst",
 					ReceiptID:   "rcpt-failed-subst",
-					StopCode:    "PYTHON_WORK_LIMIT_EXCEEDED",
-					StopMsg:     "work limit exceeded",
+					StopReject:  &toolrejection.ToolReject{Code: string(pythonruntime.StopWorkLimitExceeded)},
 				}, nil
 			},
 		}

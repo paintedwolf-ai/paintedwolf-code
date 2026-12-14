@@ -22,13 +22,11 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -60,20 +58,13 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatal("DiscoverImageDir returned empty path")
 	}
 
-	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "configure strict egress posture", approvalStore.PutGlobal(settings.ApprovalConfig{
-		Posture: gate.PostureStrict,
-	}))
 	t.Cleanup(func() {
 		confine.SetEgressRuleEvaluator(nil)
 		confine.SetEgressPostureResolver(nil)
 		confine.SetApprovalsDisabledSource(nil)
 	})
 
-	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
-	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
+	rt, _ := buildQualificationRuntime(t, os.Getenv(configdir.EnvConfigDir))
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
 		t.Fatal("discovered runtime was reported unavailable")
@@ -89,27 +80,19 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 
 	// 1. Basic print(1) through the normal registered session tool.
-	raw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
-		"code": "print(1)",
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-installed-1",
-			Agent:      "implement",
-			ToolCallID: "call-installed-1",
-		},
-	})
-	testutil.FailErr(t, "execute registered python tool from app execution runtime", err)
-
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode python tool response", json.Unmarshal([]byte(raw), &resp))
-	if !resp.CleanCompletion || resp.ExitCode != 0 || strings.TrimSpace(resp.Stdout) != "1" {
-		t.Fatalf("unexpected python tool response from app execution runtime: %+v", resp)
+	tc := workspaceTC("sess-installed-1", "implement", "", t.TempDir())
+	session := bindInstalledSession(t, rt, tc.Identity.SessionID)
+	resp := session.run(t, t.Context(), pythonInput("print(1)"), tc)
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 || strings.TrimSpace(resp.Stdout) != "1" {
+		t.Fatalf("unexpected bundled stage: %+v", resp)
 	}
-	if resp.EvidenceSummary == nil || !resp.EvidenceSummary.Visible {
-		t.Fatalf("expected non-nil visible EvidenceSummary, got %+v", resp.EvidenceSummary)
+	projection, err := rt.Host.Commands.PythonDenProjection(resp.PythonRuntimes[0].ExecutionID, installedScope(tc))
+	testutil.FailErr(t, "project Python evidence", err)
+	if !projection.Visible {
+		t.Fatal("missing visible Python evidence")
 	}
 
-	checkInstalledRetainedStdout(t, rt, svc)
+	checkInstalledRetainedStdout(t, session, svc, tc)
 
 	// 3. Prove BOTH a permitted outbound POST AND a refused outbound POST from
 	// the installed session through the native HTTP authority.
@@ -154,20 +137,11 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	_ = deniedURL
 
 	// 3a. Permitted outbound POST succeeds and delivers JSON body.
-	postRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`,
-		"args": []any{allowedSrv.URL + "/submit"},
-	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
-			SessionID:  "sess-installed-http",
-			Agent:      "implement",
-			ToolCallID: "call-installed-post-ok",
-		},
-	})
-	testutil.FailErr(t, "execute permitted outbound POST from installed session", err)
-	var postResp portablepython.ToolResponse
-	testutil.FailErr(t, "decode permitted POST response", json.Unmarshal([]byte(postRaw), &postResp))
-	if !postResp.CleanCompletion || postResp.ExitCode != 0 {
+	tc = workspaceTC("sess-installed-http", "implement", "", t.TempDir())
+	tc.Local = fixture.Tool.Local
+	httpSession := bindInstalledSession(t, rt, tc.Identity.SessionID)
+	postResp := httpSession.run(t, t.Context(), pythonInput(`import requests, sys; r = requests.post(sys.argv[1], json={"msg": "hello-installed-session"}); print(r.status_code, r.text)`, allowedSrv.URL+"/submit"), tc)
+	if !postResp.PythonRuntimes[0].CleanCompletion || postResp.Status != 0 {
 		t.Fatalf("permitted outbound POST failed: %+v", postResp)
 	}
 	if !strings.Contains(postResp.Stdout, "200") || !strings.Contains(postResp.Stdout, `"posted":true`) {
@@ -177,21 +151,9 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatalf("allowed server observed hits=%d body=%q", allowedHits.Load(), gotPostBody)
 	}
 
-	// 3b. Refused outbound POST stops with COMMAND_EFFECT_NOT_ALLOWED and 0 hits.
-	denyRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`,
-		"args": []any{deniedSrv.URL + "/blocked"},
-	}, tools.ToolContext{
-		Local: fixture.Tool.Local, Identity: tools.InvocationIdentity{
-			SessionID:  "sess-installed-http",
-			Agent:      "implement",
-			ToolCallID: "call-installed-post-deny",
-		},
-	})
-	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
-	var denyResp portablepython.ToolResponse
-	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+	// 3b. Refused outbound POST stops with HTTP_REQUEST_HOST_DENIED and 0 hits.
+	denyResp := httpSession.run(t, t.Context(), pythonInput(`import requests, sys; requests.post(sys.argv[1], json={"msg": "blocked"})`, deniedSrv.URL+"/blocked"), tc)
+	if denyResp.PythonRuntimes[0].CleanCompletion || denyResp.Refusal == nil || denyResp.StopCode != "HTTP_REQUEST_HOST_DENIED" {
 		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {
@@ -199,36 +161,19 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	}
 }
 
-func checkInstalledRetainedStdout(t *testing.T, rt execution.Runtime, svc *portablepython.Service) {
+func checkInstalledRetainedStdout(t *testing.T, session stagedRuntime, svc *portablepython.Service, tc tools.ToolContext) {
 	t.Helper()
 	// 2. Verify overflow stdout is persisted via the real disk-backed blobstore RetainedStreamPort.
-	bigRaw, err := rt.Host.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `print("B" * 80000)`,
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-installed-1",
-			Agent:      "implement",
-			ToolCallID: "call-installed-big",
-		},
-	})
-	testutil.FailErr(t, "execute big output python tool from app execution runtime", err)
-	var bigResp portablepython.ToolResponse
-	testutil.FailErr(t, "decode big output response", json.Unmarshal([]byte(bigRaw), &bigResp))
-	if !bigResp.StdoutTruncated || bigResp.RetainedStdoutArtifactID == "" {
-		t.Fatalf("expected truncated stdout with retained artifact ID, got %+v", bigResp)
-	}
-	art, err := svc.RetainedStore().Get(context.Background(), pythonevidence.ViewerScope{
-		Role:      pythonevidence.RoleCoordinator,
-		SessionID: "sess-installed-1",
-		Actor:     "implement",
-		View:      "workspace",
-	}, bigResp.RetainedStdoutArtifactID)
+	resp := session.run(t, t.Context(), pythonInput(`print("B" * 80000)`), tc)
+	scope := installedScope(tc)
+	id := retainedPythonOutput(t, svc, scope, resp.PythonRuntimes[0].ExecutionID)
+	art, err := svc.RetainedStore().Get(t.Context(), scope, id)
 	testutil.FailErr(t, "load disk-backed retained stdout artifact", err)
 	if art.StreamRef == nil || art.StreamRef.Blob.ID == "" {
 		t.Fatalf("expected real disk-backed StreamRef with Blob.ID, got %+v", art.StreamRef)
 	}
-	if len(art.Data) < 80000 {
-		t.Fatalf("retained blob bytes = %d, want >= 80000", len(art.Data))
+	if string(art.Data) != strings.Repeat("B", 80000)+"\n" {
+		t.Fatalf("retained blob differs, got %d bytes", len(art.Data))
 	}
 }
 
@@ -275,4 +220,20 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("startup warnings = %d, want 1", count)
 	}
+}
+
+func installedScope(tc tools.ToolContext) pythonevidence.ViewerScope {
+	return pythonevidence.ViewerScope{Role: pythonevidence.RoleCoordinator, SessionID: tc.Identity.SessionID, Actor: tc.Identity.Agent, View: string(tc.Source.SourceWorkspaceKind)}
+}
+func retainedPythonOutput(t *testing.T, svc *portablepython.Service, scope pythonevidence.ViewerScope, executionID string) string {
+	t.Helper()
+	items, err := svc.RetainedStore().ListByExecution(scope, executionID)
+	testutil.FailErr(t, "list retained guest streams", err)
+	for _, item := range items {
+		if item.ByteLength >= 80000 && item.ArtifactID != "" && item.ExecutionID == executionID {
+			return item.ArtifactID
+		}
+	}
+	t.Fatalf("missing retained guest stream for %s", executionID)
+	return ""
 }

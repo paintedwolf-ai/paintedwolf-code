@@ -13,7 +13,8 @@ import (
 )
 
 func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPRequest, opts httpaction.ExchangeOptions) (httpaction.Exchange, error) {
-	prepared, err := prepareGuestRequest(req)
+	entry := a.authority.entryTool()
+	prepared, err := prepareGuestRequest(entry, req)
 	if err != nil {
 		return httpaction.Exchange{}, err
 	}
@@ -29,7 +30,7 @@ func (a *GuestHTTPAdapter) performPrepared(ctx context.Context, req GuestHTTPReq
 		}
 		res, err := resolve(ctx, args, secretcap.ResolveContext{
 			ProjectID: tc.Identity.ProjectID, ChatSessionID: tc.ChatSessionID(), SessionID: tc.Identity.SessionID,
-			ToolCallID: tc.Identity.ToolCallID, ToolName: "python", Slots: requestSlots,
+			ToolCallID: tc.Identity.ToolCallID, ToolName: entry, Slots: requestSlots,
 		})
 		if err != nil {
 			if reject, ok := toolrejection.SecretCapabilityReject(err); ok {

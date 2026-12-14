@@ -65,3 +65,30 @@ func TestProf9ConcurrentAdmissionUsesOneOrderedHistory(t *testing.T) {
 		t.Fatalf("[OAR-FIRE-4] activity crossed sessions: %#v", result.Decision)
 	}
 }
+
+func TestProgramInvocationAndGuestOccurrenceAreIndependent(t *testing.T) {
+	for _, tc := range []struct {
+		tool    string
+		program bool
+		guest   bool
+	}{
+		{"command", true, true},
+		{"command", true, false},
+		{"verify", true, false},
+		{"read", false, false},
+	} {
+		gc := NewGuardContext()
+		gc.ObserveToolCall(tc.tool, nil)
+		gc.DeriveToolClassFacts()
+		gc.ObservationData = map[string]any{
+			"tool": "child", "tool_is_program": !tc.program, "python_guest": tc.guest, "command_execution": "partial",
+		}
+		facts := activation(gc)
+		if facts["paintedwolf.tool_is_program"] != tc.program ||
+			facts["paintedwolf.command_surface"] != (tc.tool == "command") ||
+			facts["paintedwolf.python_guest"] != tc.guest ||
+			facts["paintedwolf.execution_outcome"] != "partial" {
+			t.Errorf("wrong recovery facts for %+v: %v", tc, facts)
+		}
+	}
+}

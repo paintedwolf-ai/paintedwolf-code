@@ -3,7 +3,7 @@
 
 Launches the REAL staged `pw` sidecar binary (`serve`) with
 PW_PORTABLE_PYTHON_IMAGE_DIR and PW_PORTABLE_PYTHON_ENGINE_DIR UNSET,
-invokes the registered `python` tool on the frozen workbook workload
+invokes the registered `command` tool with bundled Python on the frozen workbook workload
 (`config/repos.yaml` -> `repositories.xlsx`) via a local deterministic
 loopback provider, captures raw requests/responses/receipts, and
 independently verifies:
@@ -33,6 +33,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from python_stage import bundled_script, parse_execution_response, settled_receipt
+
 def sha256_file(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
@@ -41,19 +43,6 @@ def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def parse_execution_response(text: str) -> dict | None:
-    for candidate in (text, *text.splitlines()):
-        if not candidate.lstrip().startswith("{"):
-            continue
-        try:
-            result = json.loads(candidate)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(result, dict) and result.get("execution_id"):
-            return result
-    return None
 
 
 def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
@@ -117,10 +106,7 @@ def start_deterministic_provider(req_log_path: Path, tool_result_path: Path):
                                 "content": "",
                                 "tool_calls": [
                                     {
-                                        "function": {
-                                            "name": "python",
-                                            "arguments": {"script": "workbook.py"},
-                                        }
+                                        "function": bundled_script("workbook.py")
                                     }
                                 ],
                             },
@@ -478,7 +464,7 @@ def main():
                 try:
                     client.req("POST", f"/v1/sessions/{sess_id}/prompts", {
                         "operation_id": op_id,
-                        "text": "Run workbook.py using the python tool to generate repositories.xlsx.",
+                        "text": "Run workbook.py using bundled Python in command to generate repositories.xlsx.",
                     })
                     break
                 except RuntimeError as exc:
@@ -554,13 +540,7 @@ def main():
         # Copy persisted receipts from cfg_dir (portable-python/receipts/*).
         receipts_out = out_dir / f"{label}-receipts"
         receipts_out.mkdir(parents=True, exist_ok=True)
-        exec_records = []
-        for p in cfg_dir.rglob("executions.jsonl"):
-            shutil.copy2(p, receipts_out / "executions.jsonl")
-            for line in p.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    exec_records.append(json.loads(line))
-        for fname in ("admissions.jsonl", "publications.jsonl"):
+        for fname in ("executions.jsonl", "admissions.jsonl", "publications.jsonl"):
             for p in cfg_dir.rglob(fname):
                 shutil.copy2(p, receipts_out / fname)
 
@@ -573,28 +553,20 @@ def main():
         tool_result_text = tool_result_file.read_text(encoding="utf-8") if tool_result_file.exists() else ""
         tool_result_json = parse_execution_response(tool_result_text)
 
-        completed_recs = [r for r in exec_records if r.get("clean_completion") is True and r.get("exit_code") == 0]
-        if not completed_recs:
-            raise AssertionError(f"no clean_completion execution receipt found in {receipts_out / 'executions.jsonl'}")
-        last_rec = completed_recs[-1]
+        if not isinstance(tool_result_json, dict):
+            raise AssertionError(f"could not parse JSON command outcome from tool_result_text: {tool_result_text[:300]!r}")
+        last_rec = settled_receipt(receipts_out, tool_result_json, sess_id)
         if last_rec.get("actor") != "implement":
             raise AssertionError(f"unexpected workbook execution profile: {last_rec.get('actor')}")
         if last_rec.get("runtime_image_id") != image_id:
             raise AssertionError(f"receipt runtime_image_id={last_rec.get('runtime_image_id')} != staged image_id={image_id}")
 
-        if not isinstance(tool_result_json, dict):
-            raise AssertionError(f"could not parse JSON ToolResponse from tool_result_text: {tool_result_text[:300]!r}")
         observed_backend = str(tool_result_json.get("backend") or "")
         observed_engine_tag = str(tool_result_json.get("engine_tag") or "")
         if observed_backend != "native-aot":
             raise AssertionError(f"tool response backend={observed_backend!r} want 'native-aot'")
         if observed_engine_tag != engine_tag:
             raise AssertionError(f"tool response engine_tag={observed_engine_tag!r} want {engine_tag!r}")
-        if tool_result_json.get("execution_id") != last_rec.get("execution_id"):
-            raise AssertionError("tool response and persisted receipt identify different executions")
-        if tool_result_json.get("clean_completion") is not True or tool_result_json.get("exit_code") != 0:
-            raise AssertionError(f"tool response did not complete cleanly: {tool_result_json}")
-
         verdict = {
             "status": "PASS",
             "label": label,

@@ -706,13 +706,12 @@ func resolveRejectedInvocation(
 	data = maps.Clone(v.data)
 	args = maps.Clone(v.args)
 	if code == "HTTP_REQUEST_FAILED" {
-		guest, _ := data["python_guest"].(bool)
-		if guest {
-			if slices.Contains(cell.Auth.Offered, "python") || cell.IsBoundary {
-				return "python", args, data, slices.Contains(cell.Auth.Offered, "python")
-			}
-		} else if NativeHTTPAvailable(cell.Auth) || cell.IsBoundary {
-			return "command", args, data, NativeHTTPAvailable(cell.Auth)
+		available := NativeHTTPAvailable(cell.Auth)
+		if guest, _ := data["python_guest"].(bool); guest {
+			available = GuestHTTPAvailable(cell.Auth)
+		}
+		if available || cell.IsBoundary {
+			return "command", args, data, available
 		}
 		return "", nil, nil, false
 	}

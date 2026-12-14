@@ -7,22 +7,32 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/test/wiring"
 )
 
 func TestPythonSecretEnvironmentStoreOutage(t *testing.T) {
-	result, _ := runWithCreatedSecret(t, "service token", "SERVICE_TOKEN", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
-		requirePythonSecretGuest(t, run)
-		// Only the private fixture's binding query is taken offline. The
-		// transcript and tool pipeline remain available to store the refusal.
-		_, err := run.h.DB.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
-		testutil.FailErr(t, "make the fixture binding query unavailable", err)
-		return []wiring.CitableStep{pythonCall(fmt.Sprintf(`import requests; requests.get(%q); print("guest-executed")`, target))}
+	run, sess := newSecretSinkRun(t)
+	requirePythonSecretGuest(t, run)
+	_, err := putPythonVariable(t, run, sess, "service token", "SERVICE_TOKEN", secretcap.ScopeChat)
+	testutil.FailErr(t, "seed credential", err)
+	target, seen := startSecretUseRecorder(t, run)
+	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
+	// The command and its receipts must remain operational during a binding outage.
+	store := testdbfixture.Open(t, "bindings.db")
+	bindings := new(toolexecution.Secrets)
+	bindings.SetSecretResolver(secretcap.NewWithStore(store, nil, nil))
+	_, err = store.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
+	testutil.FailErr(t, "make the fixture binding query unavailable", err)
+	ctx := toolexecution.WithSecretBindingLoader(t.Context(), func() (map[string]string, error) {
+		return bindings.SecretBindings(t.Context(), sess.ProjectID, sess.ID)
 	})
-	text := strings.Join(result.toolText, "\n")
-	if !strings.Contains(text, "SECRET_STORE_UNAVAILABLE") || result.sentinelLeaks || len(result.seen) != 0 {
-		t.Fatal("stored Python result did not withhold invocation with the store outage code")
+	text := guestCommand(t, ctx, run, tc, fmt.Sprintf("import requests; requests.get(%q); print('guest-executed')", target))
+	out := run.h.SettledCommandOutcome(t, run.session, text)
+	if out.Refusal == nil || out.Refusal.Code != "SECRET_STORE_UNAVAILABLE" || len(out.PythonRuntimes) != 0 || len(seen()) != 0 || strings.Contains(text, sinkSentinel) {
+		t.Fatalf("expected binding outage before guest launch: stop=%s stages=%d deliveries=%d", out.StopCode, len(out.PythonRuntimes), len(seen()))
 	}
 	for _, detail := range []string{"guest-executed", "no such column", "SQL logic error", "unavailable_fixture_variable", "managed_secrets.variable"} {
 		if strings.Contains(text, detail) {

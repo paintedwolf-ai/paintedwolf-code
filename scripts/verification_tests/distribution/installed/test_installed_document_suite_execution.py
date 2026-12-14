@@ -91,13 +91,67 @@ class RasterTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_normal_python_witness_binds_selected_tag_marker_and_clean_completion(self):
-        body={"backend":"native-aot","engine_tag":"selected","exit_code":0,"stdout":"unique\n","clean_completion":True}
-        for update,expected in (({},True),({"engine_tag":"other"},False),({"stdout":"foreign"},False),({"clean_completion":False},False)):
-            with patch.object(recovery,"submit",return_value=(FACTS,dict(body,**update))):
-                self.assertEqual(recovery.python_case(None,None,"pdf","code","selected",marker="unique")["passed"],expected)
-        with patch.object(recovery,"submit",return_value=(FACTS,{"stop":{"code":"PYTHON_WORK_LIMIT_EXCEEDED"}})):
-            self.assertTrue(recovery.python_case(None,None,"fuel","code","selected",stop="PYTHON_WORK_LIMIT_EXCEEDED")["passed"])
+    stage = dict(backend="native-aot", engine_tag="selected", exit_code=0, clean_completion=True,
+                 program_id="program", stage_execution_id="stage", execution_id="guest", receipt_id="guest",
+                 initiating_tool="command", runtime_kind="bundled", requested_selection="bundled")
+
+    def test_completed_stage_matches_program_receipt_engine_and_marker(self):
+        body = dict(state="completed", status=0, program_id="program", stdout="unique\n", python_runtimes=[self.stage])
+        with patch.object(recovery, "submit", return_value=(FACTS, body)) as submit:
+            case = recovery.python_case(None, None, "pdf", "print('unique')", "selected", marker="unique")
+        self.assertTrue(case["passed"])
+        self.assertEqual(case["receipt_id"], "guest")
+        tool, args = submit.call_args.args[-2:]
+        self.assertEqual((tool, args["python_runtime"]), ("command", "bundled"))
+        self.assertIn("print('unique')", args["command"])
+        self.assertTrue(args["progress_update"]["replace"])
+        for change in ({"engine_tag": "other"}, {"backend": "other"}, {"clean_completion": False},
+                       {"runtime_kind": "path"}, {"program_id": "other"}, {"receipt_id": "other"}):
+            row = dict(body, python_runtimes=[dict(self.stage, **change)])
+            with self.subTest(change=change), patch.object(recovery, "submit", return_value=(FACTS, row)):
+                self.assertFalse(recovery.python_case(None, None, "pdf", "code", "selected", marker="unique")["passed"])
+        for row in (dict(body, stdout="foreign"), dict(body, status=1), dict(body, python_runtimes=[]),
+                    dict(self.stage, stdout="unique")):
+            with patch.object(recovery, "submit", return_value=(FACTS, row)):
+                self.assertFalse(recovery.python_case(None, None, "pdf", "code", "selected", marker="unique")["passed"])
+
+    def test_streamed_output_requires_a_complete_retained_line(self):
+        total = 1_100_001
+        window = dict(stream="stdout", total_bytes=total, omitted_bytes=total, ref="out", output_path="$output/program.stdout",
+                      complete=True, truncated=True)
+        body = dict(state="completed", status=0, program_id="program", stdout="", stdout_ref="out",
+                    python_runtimes=[self.stage])
+        for change, expected in (({}, True), ({"complete": False}, False), ({"ref": "another"}, False),
+                                 ({"omitted_bytes": 0}, False), ({"total_bytes": total - 1}, False)):
+            result = dict(body, outputs=[dict(window, **change)])
+            with self.subTest(change=change), patch.object(recovery, "submit", return_value=(FACTS, result)):
+                case = recovery.python_case(None, None, "output", "code", "selected", output_bytes=total)
+                self.assertEqual(case["passed"], expected)
+                self.assertEqual(case["output_retained"], expected)
+
+    def test_recovery_reopens_the_previous_program_copy(self):
+        program = "924f2240-3978-44a9-808a-c674956f1252"
+        with patch.object(recovery, "submit", return_value=(FACTS, {})) as submit:
+            recovery.python_case(None, None, "after-output", "print('ok')", "selected", readback=program)
+            self.assertIn(f'< "$output/{program}.stdout"', submit.call_args.args[-1]["command"])
+            with self.assertRaises(ValueError):
+                recovery.python_case(None, None, "after-output", "code", "selected", readback="../foreign")
+            self.assertEqual(submit.call_count, 1)
+
+    def test_resource_refusal_must_come_from_the_selected_guest(self):
+        for stop in ("PYTHON_WORK_LIMIT_EXCEEDED", "PYTHON_MEMORY_LIMIT_EXCEEDED"):
+            stage = dict(self.stage, clean_completion=False, stop_code=stop)
+            body = dict(state="rejected", program_id="program", refusal={"code": stop},
+                        stop_code=stop, python_runtimes=[stage])
+            for update, expected in (({}, True), ({"python_runtimes": []}, False), ({"stop_code": "other"}, False),
+                                     ({"state": "refused"}, False),
+                                     ({"python_runtimes": [dict(stage, engine_tag="other")]}, False)):
+                with self.subTest(stop=stop, update=update), patch.object(
+                        recovery, "submit", return_value=(dict(FACTS, outcome="rejected", codes=[stop]), dict(body, **update))):
+                    case = recovery.python_case(None, None, "limit", "code", "selected", stop=stop)
+                    self.assertEqual(case["passed"], expected)
+
+    def test_rejected_image(self):
         with patch.object(recovery,"submit",return_value=(dict(FACTS,outcome="rejected",codes=["IMAGE_CORRUPTED"]),{})):
             self.assertTrue(recovery.expect_png_rejection(None,None,"empty.png","IMAGE_CORRUPTED")["passed"])
 
@@ -146,20 +200,20 @@ class TurnTests(unittest.TestCase):
             with patch.object(turn, "fixture_call_ids",side_effect=values), \
                     patch.object(turn.time, "monotonic",side_effect=[0,0,101]), \
                     patch.object(turn.time, "sleep"), patch.object(turn,"invocations",return_value=[]), self.assertRaises(ValueError):
-                turn.submit(ui,SimpleNamespace(),"python",{})
+                turn.submit(ui,SimpleNamespace(),"command",{})
         for raw in ("rejected guidance", "[]"):
             row={"tool_call_id":"one","message_id":"m","outcome":"rejected","codes":["typed"],"content":raw}
             with patch.object(turn,"fixture_call_ids",side_effect=[set(),{"one"}]), \
                     patch.object(turn,"invocations",return_value=[row]), patch.object(turn,"_wait_session_idle",return_value=(True,"idle")):
-                facts, body=turn.submit(ui,SimpleNamespace(),"python",{})
+                facts, body=turn.submit(ui,SimpleNamespace(),"command",{})
             self.assertEqual(body, {})
             self.assertEqual(facts["codes"], ["typed"])
 
     def test_provider_preserves_ordinary_no_tool_completion_and_sets_fixture_call_id(self):
-        fixture = turn.DocumentProvider([{"name":"python","arguments":{}}])
+        fixture = turn.DocumentProvider([{"name":"command","arguments":{}}])
         fixture.call_id = "document-id"
         args={"model":"installed-qualification","messages":[{"role":"user","content":"do it"}],
-              "tools":[{"type":"function","function":{"name":"python"}}]}
+              "tools":[{"type":"function","function":{"name":"command"}}]}
         message=fixture.completion(args)["choices"][0]["message"]
         self.assertEqual(message["tool_calls"][0]["id"], "document-id")
         args["messages"].extend([message,{"role":"tool","tool_call_id":"document-id","content":"done"}])

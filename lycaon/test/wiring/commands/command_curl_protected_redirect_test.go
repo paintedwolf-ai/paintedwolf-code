@@ -118,8 +118,8 @@ func TestPythonManagedRedirectOnAdmittedRoute(t *testing.T) {
 					value = run.generatedReference(t, sess, secretcap.ScopeChat)
 				}
 				if tool == "python" {
-					const code = "import requests,sys\nr=requests.get(sys.argv[1],headers={'X-Fixture':sys.argv[2]})\nassert r.text=='ordinary redirect arrived' and len(r.history)==1\nprint('arrived')"
-					run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{from.URL + "/start", value}}}}
+					const code = "import requests, json\nurl, value = json.load(open('inputs.json'))\nr=requests.get(url,headers={'X-Fixture':value})\nassert r.text=='ordinary redirect arrived' and len(r.history)==1\nprint('arrived')"
+					run.script.Steps = []wiring.CitableStep{pythonWithInputs(t, run, code, from.URL+"/start", value)}
 				} else {
 					run.script.Steps = []wiring.CitableStep{{Command: "curl -sL -H 'X-Fixture: " + value + "' " + from.URL + "/start"}}
 				}
@@ -133,13 +133,13 @@ func TestPythonManagedRedirectOnAdmittedRoute(t *testing.T) {
 					t.Fatalf("first requests=%d, second connections=%d, second requests=%d", first.Load()-startFirst, connections.Load()-startConnections, requests.Load()-startRequests)
 				}
 				if tool == "python" {
-					response := lastPythonResponse(t, run)
+					responseProgram, response := lastPythonStage(t, run)
 					if protected {
 						if response.Stop == nil || string(response.Stop.Code) != wantStop || !slices.Equal(response.Stop.RedirectSecretReferences, []string{value}) {
 							t.Fatal("the admitted route lost the protected Python stop")
 						}
 						assertPythonContainment(t, run, sinkSentinel, wantStop)
-					} else if !response.CleanCompletion || strings.TrimSpace(response.Stdout) != "arrived" {
+					} else if !response.CleanCompletion || strings.TrimSpace(responseProgram.Stdout) != "arrived" {
 						t.Fatal("the ordinary Python redirect did not complete")
 					}
 				} else if got := run.outcomes(t); len(got) != 1 || got[0].stopCode != wantStop {
@@ -170,10 +170,10 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 			run, _ := newSecretSinkRun(t)
 			grantPythonReceiver(t, run, from, to)
 			const code = "import requests,sys\ntry:\n requests.get(sys.argv[1])\nexcept requests.RequestException as e:\n print(type(e).__name__)"
-			run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{from.URL}}}, {Command: "curl -sL " + from.URL}}
+			run.script.Steps = []wiring.CitableStep{pythonCall(code, from.URL), {Command: "curl -sL " + from.URL}}
 			session := &commandProgramSession{h: run.h, session: run.session, dir: run.dir}
 			promptAnsweringCards(t, session, "check the transport of an ordinary redirect")
-			python := lastPythonResponse(t, run)
+			pythonProgram, python := lastPythonStage(t, run)
 			curl := session.outcome(t, "call-c")
 			var pythonStop string
 			if python.Stop != nil {
@@ -182,8 +182,8 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 			if accepted.Load() != 0 || curl.StopCode != tc.stop || pythonStop != tc.stop {
 				t.Fatalf("second connections=%d, curl stop=%q status=%d, Python stop=%q", accepted.Load(), curl.StopCode, curl.Status, pythonStop)
 			}
-			if tc.stop == "" && (strings.TrimSpace(python.Stdout) != "RequestException" || curl.Status != 52) {
-				t.Fatalf("generic transport failure: guest exception=%q curl status=%d", strings.TrimSpace(python.Stdout), curl.Status)
+			if tc.stop == "" && (strings.TrimSpace(pythonProgram.Stdout) != "RequestException" || curl.Status != 52) {
+				t.Fatalf("generic transport failure: guest exception=%q curl status=%d", strings.TrimSpace(pythonProgram.Stdout), curl.Status)
 			}
 		})
 	}

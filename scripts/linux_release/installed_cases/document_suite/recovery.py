@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shlex
 import struct
 import uuid
 import zlib
@@ -21,19 +22,61 @@ def png(width, height):
             + chunk(b"IDAT", zlib.compress(row * height)) + chunk(b"IEND", b""))
 
 
-def python_case(turn, provider, label, code, tag, *, marker=None, stop=None):
-    facts, result = submit(turn, provider, "python", {"code": code})
-    stopped = result.get("stop") or {}
-    stop_code = stopped.get("code") if isinstance(stopped, dict) else None
+def retained_output(result, total):
+    """A streamed command keeps the long line outside its inline response."""
+    outputs = result.get("outputs")
+    if not isinstance(outputs, list):
+        return False
+    windows = [row for row in outputs if isinstance(row, dict) and row.get("stream") == "stdout"]
+    if len(windows) != 1:
+        return False
+    window = windows[0]
+    return bool(window.get("complete") is True and window.get("truncated") is True
+                and window.get("total_bytes") == total == window.get("omitted_bytes")
+                and window.get("output_path") == f'$output/{result.get("program_id")}.stdout'
+                and window.get("ref") == result.get("stdout_ref")
+                and window.get("ref") and len(result.get("stdout", "").encode()) < total)
+
+
+def python_case(turn, provider, label, code, tag, *, marker=None, stop=None, output_bytes=None, readback=None):
+    delimiter = "DOCUMENT_INPUT"
+    while delimiter in code.splitlines():
+        delimiter += "_"
+    source = f"python3 - <<'{delimiter}'\n{code}\n{delimiter}"
+    if readback is not None:
+        program = uuid.UUID(readback)
+        source = f'python3 -c {shlex.quote(code)} < "$output/{program}.stdout"'
+    facts, result = submit(turn, provider, "command", {
+        "command": source,
+        "python_runtime": "bundled",
+        "progress_update": {"replace": [{"label": "Check document processing and recovery"}]},
+    })
+    stages = result.get("python_runtimes")
+    stage = (stages[0] if isinstance(stages, list) and len(stages) == 1 and isinstance(stages[0], dict)
+             else {})
+    installed = (stage.get("backend") == "native-aot" and stage.get("engine_tag") == tag
+                 and stage.get("initiating_tool") == "command" and stage.get("runtime_kind") == "bundled"
+                 and stage.get("requested_selection") == "bundled"
+                 and all(isinstance(stage.get(key), str) and stage[key].strip()
+                         for key in ("program_id", "stage_execution_id", "execution_id"))
+                 and stage["program_id"] == result.get("program_id") and stage["execution_id"] == stage.get("receipt_id"))
     stdout = result.get("stdout")
-    success = (marker is not None and isinstance(stdout, str) and stdout.strip() == marker and
-               result.get("exit_code") == 0 and result.get("clean_completion") is True and
-               result.get("backend") == "native-aot" and result.get("engine_tag") == tag and
-               facts["outcome"] == "completed")
-    refused = stop is not None and (stop == stop_code or stop in facts["codes"])
+    matched = marker is not None and isinstance(stdout, str) and stdout.strip() == marker
+    retained = output_bytes is not None and isinstance(stdout, str) and retained_output(result, output_bytes)
+    success = (installed and (matched or retained)
+               and facts["outcome"] == "completed" and result.get("state") == "completed" and result.get("status") == 0
+               and not result.get("stop_code") and not result.get("refusal") and not stage.get("stop_code")
+               and stage.get("clean_completion") is True and stage.get("exit_code") == 0)
+    refusal = result.get("refusal")
+    refused = (installed and stop is not None and facts["outcome"] == "rejected" and stop in facts["codes"]
+               and result.get("state") == "rejected"
+               and isinstance(refusal, dict) and refusal.get("code") == stop == result.get("stop_code")
+               and stage.get("stop_code") == stop and stage.get("clean_completion") is False)
     return dict(facts, label=label, passed=facts["idle"] and (success or refused),
-                marker_matched=success, stop_code=stop_code, backend=result.get("backend"),
-                engine_tag=result.get("engine_tag"), exit_code=result.get("exit_code"))
+                marker_matched=success and matched, output_retained=success and retained,
+                stop_code=stage.get("stop_code"), backend=stage.get("backend"),
+                engine_tag=stage.get("engine_tag"), exit_code=stage.get("exit_code"),
+                program_id=stage.get("program_id"), receipt_id=stage.get("receipt_id"))
 
 
 def expect_png_rejection(turn, provider, name, code):
@@ -60,15 +103,23 @@ except MemoryError:
 else:
     raise AssertionError("expected allocation refusal")
 """ % memory_marker
+    output_size = 1_100_000
     limits = [
-        ("output", "print('x' * 1100000)", "PYTHON_OUTPUT_LIMIT_EXCEEDED", None),
-        ("fuel", "n=0\nfor i in range(100000000): n+=i", "PYTHON_WORK_LIMIT_EXCEEDED", None),
-        ("memory", memory, "PYTHON_MEMORY_LIMIT_EXCEEDED", memory_marker),
+        ("output", f"print('.' * {output_size})", {"output_bytes": output_size + 1}),
+        ("fuel", "n=0\nfor i in range(100000000): n+=i", {"stop": "PYTHON_WORK_LIMIT_EXCEEDED"}),
+        ("memory", memory, {"stop": "PYTHON_MEMORY_LIMIT_EXCEEDED", "marker": memory_marker}),
     ]
-    for name, script, stop, witness in limits:
-        cases.append(python_case(turn, provider, name, script, tag, stop=stop, marker=witness))
+    for name, script, witness in limits:
+        case = python_case(turn, provider, name, script, tag, **witness)
+        cases.append(case)
         marker = token + "-after-" + name
-        cases.append(python_case(turn, provider, "after-" + name, document_script("pdf", marker), tag, marker=marker))
+        recovery = document_script("pdf", marker)
+        readback = None
+        if name == "output" and case.get("passed"):
+            readback = case["program_id"]
+            recovery = (f"import sys\nassert sys.stdin.buffer.read() == b'.' * {output_size} + b'\\n'\n"
+                        + recovery)
+        cases.append(python_case(turn, provider, "after-" + name, recovery, tag, marker=marker, readback=readback))
     (turn.workspace / "oversized-document.png").write_bytes(png(4097, 1))
     cases.append(expect_png_rejection(turn, provider, "oversized-document.png", "IMAGE_DIMENSIONS_EXCEEDED"))
     marker = token + "-after-oversized"

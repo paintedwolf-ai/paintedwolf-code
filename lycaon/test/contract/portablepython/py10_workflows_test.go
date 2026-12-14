@@ -94,7 +94,8 @@ func runPY10Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 		Actor:        "coordinator",
 		View:         "primary",
 		Surface:      "implement_investigate",
-		RawArgs:      map[string]any{"code": code},
+		Mode:         pythonruntime.ModeCode,
+		Code:         code,
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 	})
@@ -867,7 +868,8 @@ func TestPY10_AuthoritySettlementCancelAndLimits(t *testing.T) {
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 import json
 from openpyxl import Workbook
 data = json.load(open("chart_data.json", "r", encoding="utf-8"))
@@ -876,7 +878,7 @@ ws = wb.active
 ws["A1"] = data["title"]
 ws["B1"] = data["series"][0]["values"][0]
 wb.save("from_draft.xlsx")
-`},
+`,
 			Roots:        roots,
 			Editor:       editor,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
@@ -904,12 +906,13 @@ wb.save("from_draft.xlsx")
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 from openpyxl import Workbook
 wb = Workbook()
 wb.active["A1"] = "should-not-write"
 wb.save("denied_out.xlsx")
-`},
+`,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
@@ -949,13 +952,14 @@ wb.save("denied_out.xlsx")
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 from openpyxl import Workbook
 wb = Workbook()
 wb.active["A1"] = "staged-then-aborted"
 wb.save("aborted.xlsx")
 raise RuntimeError("py10 boom before settlement")
-`},
+`,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 		})
@@ -986,7 +990,8 @@ raise RuntimeError("py10 boom before settlement")
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": "x = 0\nwhile True:\n    x += 1\n"},
+			Mode:         pythonruntime.ModeCode,
+			Code:         "x = 0\nwhile True:\n    x += 1\n",
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 		})
@@ -1006,7 +1011,8 @@ raise RuntimeError("py10 boom before settlement")
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": "s = 0\nfor i in range(10_000_000):\n    s += i\n"},
+			Mode:         pythonruntime.ModeCode,
+			Code:         "s = 0\nfor i in range(10_000_000):\n    s += i\n",
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Limits:       pythonruntime.ResourceLimits{MaxGuestWork: 20_000_000},

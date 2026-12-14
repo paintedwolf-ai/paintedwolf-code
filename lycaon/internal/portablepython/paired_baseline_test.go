@@ -394,9 +394,9 @@ func runPairedPythonSample(ctx context.Context, t *testing.T, svc *portablepytho
 		MutationDoor: door,
 	}
 	if def.script != "" {
-		req.RawArgs = map[string]any{"script": def.script}
+		req.Mode, req.Script = pythonruntime.ModeScript, def.script
 	} else {
-		req.RawArgs = map[string]any{"code": def.code}
+		req.Mode, req.Code = pythonruntime.ModeCode, def.code
 	}
 	t0 := time.Now()
 	resp, err := svc.ExecuteTool(ctx, req)

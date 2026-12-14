@@ -51,10 +51,10 @@ url,seed=sys.argv[1:]
 assert requests.post(url+"/short",data=bytes((0,255,254))).status_code==200
 assert requests.post(url+"/large",data=hashlib.shake_256(bytes.fromhex(seed)).digest(1<<20)).status_code==200
 print("binary-transferred")`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{server.URL, hex.EncodeToString(seed)}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code, server.URL, hex.EncodeToString(seed))}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "verify binary request bytes")
-	result := lastPythonResponse(t, run)
-	if correct.Load() != 2 || !result.CleanCompletion || !strings.Contains(result.Stdout, "binary-transferred") {
+	resultProgram, result := lastPythonStage(t, run)
+	if correct.Load() != 2 || !result.CleanCompletion || !strings.Contains(resultProgram.Stdout, "binary-transferred") {
 		t.Fatal("both byte-for-byte comparisons must complete")
 	}
 	check := func(data []byte) {
@@ -66,7 +66,7 @@ print("binary-transferred")`
 	}
 	var input []byte
 	err = run.h.DB.QueryRowContext(t.Context(), `SELECT json_extract(call.value, '$.args') FROM messages, json_each(messages.tool_calls_json) call
-WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'python'`, run.session).Scan(&input)
+WHERE messages.session_id = ? AND json_extract(call.value, '$.name') = 'command' AND json_extract(call.value, '$.args.python_runtime') = 'bundled'`, run.session).Scan(&input)
 	testutil.FailErr(t, "read stored Python call arguments", err)
 	if !bytes.Contains(input, []byte("binary-transferred")) {
 		t.Fatal("missing stored Python source")
@@ -131,10 +131,10 @@ doc='['+'1.00, '*32768+r'"\u0061"]'
 assert requests.post(u+'/form',data=form,headers={'Content-Type':'application/x-www-form-urlencoded'}).status_code==204
 assert requests.post(u+'/json',data=doc,headers={'Content-Type':'application/json'}).status_code==204
 print('ordinary-bodies-complete')`
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{srv.URL}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code, srv.URL)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "verify ordinary prepared request bytes")
-	out := lastPythonResponse(t, run)
-	if hits.Load() != 2 || !out.CleanCompletion || !strings.Contains(out.Stdout, "ordinary-bodies-complete") {
+	outProgram, out := lastPythonStage(t, run)
+	if hits.Load() != 2 || !out.CleanCompletion || !strings.Contains(outProgram.Stdout, "ordinary-bodies-complete") {
 		t.Fatal("both exact ordinary prepared bodies must reach the receiver")
 	}
 }
@@ -153,10 +153,10 @@ func TestPythonPreparesMalformedPercentInRequestURL(t *testing.T) {
 	defer receiver.Close()
 	grantPythonReceiver(t, run, receiver)
 	const code = "import requests,sys\nr=requests.get(sys.argv[1]+'/ordinary%zz?part=%zz')\nassert r.status_code==204\nprint('percent-complete')"
-	run.script.Steps = []wiring.CitableStep{{Tool: "python", Args: map[string]any{"code": code, "args": []any{receiver.URL}}}}
+	run.script.Steps = []wiring.CitableStep{pythonCall(code, receiver.URL)}
 	promptApprovingRecommended(t, &commandProgramSession{h: run.h, session: run.session, dir: run.dir, project: sess.ProjectID}, "check literal percent text in a request")
-	out := lastPythonResponse(t, run)
-	if hits.Load() != 1 || !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "percent-complete" {
+	outProgram, out := lastPythonStage(t, run)
+	if hits.Load() != 1 || !out.CleanCompletion || strings.TrimSpace(outProgram.Stdout) != "percent-complete" {
 		t.Fatal("ordinary percent input did not complete once")
 	}
 }

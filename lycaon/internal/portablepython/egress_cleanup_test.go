@@ -41,7 +41,7 @@ func TestPythonRuntimePanicReleasesActionVerdict(t *testing.T) {
 			t.Fatal("the same action did not retain its decision during the invocation")
 		}
 	}}}
-	req := ToolRequest{ExecutionID: "fixed-action", CallID: action.ToolCallID, SessionID: session}
+	req := ToolRequest{Mode: pythonruntime.ModeStdin, ExecutionID: "fixed-action", CallID: action.ToolCallID, SessionID: session}
 	req.HTTP.Tool.Identity.SessionID = session
 	func() {
 		defer func() {

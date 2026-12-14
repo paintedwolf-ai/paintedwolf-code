@@ -1,7 +1,6 @@
 package app
 
 import (
-	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,10 +14,11 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,6 +75,7 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 	proj := mustCreateProjectHTTP(t, ts.URL, wsDir)
 	sess := mustCreateBuildSessionHTTP(t, ts.URL, proj.ID)
 	rootID := proj.Roots[0].ID
+	seedPythonProgress(t, appInst, proj.ID, sess.ID)
 
 	if _, binErr := documentcore.Binary(); binErr != nil {
 		t.Skipf("pw-document-core not configured (%v); run through ./task or set LYCAON_DOCUMENT_CORE_BINARY", binErr)
@@ -83,11 +84,12 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 
 	mkTC := func(callID string) tools.ToolContext {
 		return tools.ToolContext{
+			Turn: pythonCommandTurn(toolcontract.CoordinatorProfileID),
 			Identity: tools.InvocationIdentity{
 				ProjectID:     proj.ID,
 				SessionID:     sess.ID,
 				RootSessionID: sess.ID,
-				Agent:         "coordinator",
+				Agent:         toolcontract.CoordinatorProfileID,
 				UserTurn:      1,
 				ToolCallID:    callID,
 			},
@@ -106,21 +108,13 @@ func TestPortablePythonLiveEditorSubdirectoryAndExistingFileEdit(t *testing.T) {
 		}
 	}
 
-	runPy := func(callID, code string) portablepython.ToolResponse {
+	runPy := func(callID, code string) string {
 		t.Helper()
-		raw, err := appInst.ToolRegistry.Run(ctx, "python", map[string]any{
-			"code": code,
-		}, mkTC(callID))
-		testutil.FailErr(t, "execute python "+callID, err)
-		var resp portablepython.ToolResponse
-		testutil.FailErr(t, "decode tool response "+callID, json.Unmarshal([]byte(raw), &resp))
-		if resp.ExitCode != 0 || !resp.CleanCompletion {
-			t.Fatalf("%s failed: exit=%d clean=%v stderr=%q settlement=%+v", callID, resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Settlement)
+		out := pycommandfixture.RunCode(t, appInst.ToolRegistry, appInst.Sessions.Invocations, code, mkTC(callID))
+		if out.Status != 0 || !out.PythonRuntimes[0].CleanCompletion {
+			t.Fatalf("%s failed: status=%d stop=%s stderr=%q", callID, out.Status, out.StopCode, out.Stderr)
 		}
-		if resp.Settlement != nil && !resp.Settlement.CleanCompletion {
-			t.Fatalf("%s settlement not clean: %+v", callID, resp.Settlement)
-		}
-		return resp
+		return out.Stdout
 	}
 
 	// 1. Subdirectory stat, glob, and nested file reads must succeed without EISDIR.
@@ -143,8 +137,8 @@ with open("inventory.csv", "w") as f:
             f.write(f"{p},{sum(1 for _ in sf)}\n")
 print("OK_SUBDIRS")
 `)
-	if !strings.Contains(resp1.Stdout, "OK_SUBDIRS") {
-		t.Fatalf("unexpected stdout: %q", resp1.Stdout)
+	if !strings.Contains(resp1, "OK_SUBDIRS") {
+		t.Fatalf("unexpected stdout: %q", resp1)
 	}
 	invBytes, err := os.ReadFile(filepath.Join(wsDir, "inventory.csv"))
 	testutil.FailErr(t, "read inventory.csv", err)
@@ -163,8 +157,8 @@ with open("src/calc.py", "w") as f:
     f.write(src.replace("return a - b", "return a + b"))
 print("OK_EDIT_EXISTING")
 `)
-	if !strings.Contains(resp2.Stdout, "OK_EDIT_EXISTING") {
-		t.Fatalf("unexpected stdout: %q", resp2.Stdout)
+	if !strings.Contains(resp2, "OK_EDIT_EXISTING") {
+		t.Fatalf("unexpected stdout: %q", resp2)
 	}
 	calcBytes, err := os.ReadFile(filepath.Join(wsDir, "src", "calc.py"))
 	testutil.FailErr(t, "read src/calc.py", err)

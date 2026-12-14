@@ -81,27 +81,27 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 		{"filesystem", "open('blocked.txt', 'w')", "open", false},
 	} {
 		t.Run(probe.name, func(t *testing.T) {
-			var direct *toolrejection.ToolReject
 			f := programtest.New(t, programtest.Options{Context: func(_ string, tc *tools.ToolContext) {
 				tc.Source.ReadOnly = true
-				tc.Effects.ReportTerminalStop = func(stop *toolrejection.ToolReject) { direct = stop }
 			}})
 			runner := &PortablePythonRunner{service: svc, boundary: f.Boundary}
 			f.Runtime.PortablePython = runner
 			const read = "with open('input.txt') as source: assert source.read() == 'fixture'"
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
-			_, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
-			testutil.FailErr(t, "invoke direct Python", err)
-			if direct == nil || direct.Code != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
-				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
+			raw, err := f.CallArgs(t, t.Context(), map[string]any{"command": "python3 - <<'PY'\n" + read + "\n" + probe.statement + "\nPY", "python_runtime": "bundled"})
+			testutil.FailErr(t, "run bundled Python", err)
+			var stage command.ProgramOutcome
+			testutil.FailErr(t, "decode bundled Python refusal", json.Unmarshal([]byte(raw), &stage))
+			if stage.Refusal == nil || stage.Refusal.Code != string(pythonruntime.StopEffectNotAllowed) || stage.Refusal.Details["stopped_operation"] != probe.operation || stage.Refusal.Details["python_http_request"] != probe.http {
+				t.Fatalf("bundled Python misclassified %s stop: %+v", probe.name, stage.Refusal)
 			}
 			test := "def test_operation():\n    " + read + "\n    " + probe.statement + "\n"
 			testutil.FailErr(t, "seed pytest case", os.WriteFile(filepath.Join(f.Dir, "test_stop.py"), []byte(test), 0o600))
-			raw, err := f.Call(t, t.Context(), "pytest -q test_stop.py")
+			raw, err = f.Call(t, t.Context(), "pytest -q test_stop.py")
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest outcome", json.Unmarshal([]byte(raw), &out))
-			if out.Refusal == nil || out.Refusal.Code != string(pythonruntime.StopEffectNotAllowed) || out.Refusal.Details["python_http_request"] != probe.http {
+			if out.Refusal == nil || out.Refusal.Code != string(pythonruntime.StopEffectNotAllowed) || out.Refusal.Details["stopped_operation"] != probe.operation || out.Refusal.Details["python_http_request"] != probe.http {
 				t.Fatalf("managed pytest misclassified %s stop: %v", probe.name, out.Refusal)
 			}
 		})

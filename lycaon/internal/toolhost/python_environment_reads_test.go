@@ -71,15 +71,15 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 
 	for _, code := range []string{"print('ready')", "import os; list(os.environ); list(os.environ); os.getenv('MISSING'); print('ready')"} {
 		before, valueBefore := counter.reads.Load(), values.reads.Load()
-		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": code}, runner.Run)
+		raw, err := f.CallArgs(t, t.Context(), map[string]any{"command": "python3 - <<'PY'\n" + code + "\nPY", "python_runtime": "bundled"})
 		testutil.FailErr(t, "run Python for binding count", err)
-		var out portablepython.ToolResponse
+		var out command.ProgramOutcome
 		testutil.FailErr(t, "decode Python result", json.Unmarshal([]byte(raw), &out))
 		reads := counter.reads.Load() - before
 		valueReads := values.reads.Load() - valueBefore
-		t.Logf("direct Python metadata reads=%d value reads=%d", reads, valueReads)
-		if reads != 1 || valueReads != 0 || !out.CleanCompletion || out.Stdout != "ready\n" {
-			t.Fatalf("binding metadata reads %d, completed %t", reads, out.CleanCompletion)
+		t.Logf("bundled Python metadata reads=%d value reads=%d", reads, valueReads)
+		if reads != 1 || valueReads != 0 || out.State != "completed" || out.Status != 0 || out.Stdout != "ready\n" {
+			t.Fatalf("binding metadata reads %d, state=%s status=%d", reads, out.State, out.Status)
 		}
 	}
 	meta, err := store.Generate(t.Context(), secretcap.GenerateRequest{ProjectID: testdbseed.DefaultProjectID, SessionID: f.Session,

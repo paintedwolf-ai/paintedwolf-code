@@ -464,3 +464,38 @@ func TestBytesDeliveredToGuestSemanticsAndParentOperationID(t *testing.T) {
 		t.Fatalf("publication record missing ParentOperationID: %+v", pubs)
 	}
 }
+
+func TestWorkspaceFileIdentityPreservesWhitespace(t *testing.T) {
+	t.Parallel()
+	names := []string{"run.py", " run.py", "run.py ", " run.py ", "run.py\t"}
+	store := NewMemoryDocumentStore()
+	for _, name := range names {
+		store.SetSaved("main", "", name, []byte(name), 0o644)
+	}
+	evidence := NewEvidenceLog()
+	adapter := NewOverlayAdapter(OverlayConfig{
+		ExecutionID: "exec-distinct-names",
+		Store:       store,
+		Roots:       []RootSpec{{ID: "main", Label: "main", Default: true}},
+		Evidence:    evidence,
+	})
+	for _, name := range names {
+		file, errno := adapter.Open(t.Context(), pythonruntime.OpenRequest{Path: name, Flags: pythonruntime.OpenRead})
+		if errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("open %q failed: %s", name, errno)
+		}
+		got := string(readAllGuest(t, file))
+		if errno := file.Close(); errno != pythonruntime.ErrnoSuccess || got != name {
+			t.Fatalf("read %q returned %q, close %s", name, got, errno)
+		}
+	}
+	reads := evidence.Reads()
+	if len(reads) != len(names) {
+		t.Fatalf("%d file identities yielded %d read records", len(names), len(reads))
+	}
+	for i, name := range names {
+		if got := reads[i].Target.RelPath; got != name {
+			t.Errorf("read %q recorded as %q", name, got)
+		}
+	}
+}

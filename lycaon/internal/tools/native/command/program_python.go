@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/httpevidence"
+
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -98,34 +99,24 @@ type PythonExecutionRequest struct {
 
 // PythonExecutionResponse carries the outcome of a managed Portable Python run.
 type PythonExecutionResponse struct {
-	HTTPRequest              bool
-	Port                     uint16
-	InvalidPreparedURL       bool
-	ControlledHeader         string
-	Redirects                httpevidence.RedirectHops
-	ExitCode                 int
-	Stdout                   string
-	Stderr                   string
-	StdoutTruncated          bool
-	StderrTruncated          bool
-	StageStdoutUsed          bool
-	StageStderrUsed          bool
-	StageStdoutDelivered     bool
-	StageStderrDelivered     bool
-	StageStdoutErr           error
-	StageStderrErr           error
-	ExecutionID              string
-	ReceiptID                string
-	Backend                  string
-	EngineTag                string
-	RuntimeImageID           string
-	EffectCertainty          toolcontract.EffectCertainty
-	BeforeEffect             bool
-	StopCode                 string
-	StopMsg                  string
-	RedirectSecretReferences []string
-	SecretRequestPosition    string
-	SettlementPublishedCount int
+	StopReject           *toolrejection.ToolReject
+	ExitCode             int
+	Stdout               string
+	Stderr               string
+	StdoutTruncated      bool
+	StderrTruncated      bool
+	StageStdoutUsed      bool
+	StageStderrUsed      bool
+	StageStdoutDelivered bool
+	StageStderrDelivered bool
+	StageStdoutErr       error
+	StageStderrErr       error
+	ExecutionID          string
+	ReceiptID            string
+	Backend              string
+	EngineTag            string
+	RuntimeImageID       string
+	EffectCertainty      toolcontract.EffectCertainty
 }
 
 // PythonIncompleteStreamError reports that a Portable Python stage's stdout or
@@ -324,7 +315,7 @@ func runManagedPython(
 			return stageWriteFailureResult(werr, effectCertainty, evidence), werr
 		}
 	}
-	if resp.StopCode != "" {
+	if resp.StopReject != nil {
 		return pythonStopRejection(cmdName, resp, effectCertainty, evidence)
 	}
 	if resp.StageStdoutErr != nil {
@@ -352,12 +343,11 @@ func pythonStopRejection(
 	effectCertainty toolcontract.EffectCertainty,
 	evidence toolcontract.OperationEvidence,
 ) (toolcontract.ProducerResult, error) {
-	facts := map[string]any{
-		"python_guest":        true,
-		"python_http_request": resp.HTTPRequest,
-		"command":             cmdName,
-		"reason":              resp.StopMsg,
-	}
+	reject := *resp.StopReject
+	facts := map[string]any{}
+	maps.Copy(facts, reject.Data)
+	facts["command"] = cmdName
+	facts["python_guest"] = true
 	if resp.ExecutionID != "" {
 		facts["execution_id"] = resp.ExecutionID
 	}
@@ -370,35 +360,12 @@ func pythonStopRejection(
 	if resp.StderrTruncated {
 		facts["stderr_truncated"] = true
 	}
-	if resp.Port != 0 {
-		facts["port"] = resp.Port
-	}
-	if resp.InvalidPreparedURL {
-		facts["python_invalid_prepared_url"] = true
-	}
-	if resp.ControlledHeader != "" {
-		facts["controlled_header"] = resp.ControlledHeader
-	}
-	if len(resp.Redirects) > 0 {
-		facts["redirects"] = resp.Redirects.Facts()
-	}
-	if len(resp.RedirectSecretReferences) > 0 {
-		facts["redirect_secret_references"] = resp.RedirectSecretReferences
-	}
-	if resp.SecretRequestPosition != "" {
-		facts["secret_request_position"] = resp.SecretRequestPosition
-	}
-	if resp.SettlementPublishedCount > 0 {
-		facts["published_count"] = resp.SettlementPublishedCount
-	}
-	result := refusedResult(resp.StopCode)
+	reject.Data = facts
+	reject.BeforeEffect = reject.BeforeEffect && effectCertainty == toolcontract.NoEffect
+	result := refusedResult(reject.Code)
 	result.EffectCertainty = effectCertainty
 	result.Evidence = evidence
-	return result, &toolrejection.ToolReject{
-		Code:         resp.StopCode,
-		Data:         facts,
-		BeforeEffect: resp.BeforeEffect && effectCertainty == toolcontract.NoEffect,
-	}
+	return result, &reject
 }
 
 func pythonIncompleteStreamResult(
@@ -428,21 +395,21 @@ func pythonIncompleteStreamResult(
 	code := string(pythonruntime.StopOutputLimitExceeded)
 	reject := &toolrejection.ToolReject{Code: code, Data: facts}
 	return toolcontract.ProducerResult{
-		Status:              status,
-		Terminal:            toolcontract.ProducerFailed,
-		Complete:            false,
-		PublicationEligible: false,
-		StopCode:            code,
-		EffectCertainty:     effectCertainty,
-		Evidence:            evidence,
-	}, &PythonIncompleteStreamError{
-		Command:         cmdName,
-		StdoutTruncated: stdoutIncomplete,
-		StderrTruncated: stderrIncomplete,
-		ExecutionID:     resp.ExecutionID,
-		ReceiptID:       resp.ReceiptID,
-		Reject:          reject,
-	}
+			Status:              status,
+			Terminal:            toolcontract.ProducerFailed,
+			Complete:            false,
+			PublicationEligible: false,
+			StopCode:            code,
+			EffectCertainty:     effectCertainty,
+			Evidence:            evidence,
+		}, &PythonIncompleteStreamError{
+			Command:         cmdName,
+			StdoutTruncated: stdoutIncomplete,
+			StderrTruncated: stderrIncomplete,
+			ExecutionID:     resp.ExecutionID,
+			ReceiptID:       resp.ReceiptID,
+			Reject:          reject,
+		}
 }
 
 func stageWriteFailureResult(werr error, effectCertainty toolcontract.EffectCertainty, evidence toolcontract.OperationEvidence) toolcontract.ProducerResult {

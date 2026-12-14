@@ -109,12 +109,13 @@ print(json.dumps({
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 import regex
 with open("partial_cancel.txt", "w", encoding="utf-8") as fh:
     fh.write("must-not-publish")
 regex.match(r"^(a|aa)+$", "a" * 60 + "!")
-`},
+`,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 		})
@@ -151,12 +152,13 @@ print("RECOVERY_OK")
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 import regex
 with open("partial_fuel.txt", "w", encoding="utf-8") as fh:
     fh.write("must-not-publish")
 regex.match(r"^(a|aa)+$", "a" * 60 + "!")
-`},
+`,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Limits: pythonruntime.ResourceLimits{
@@ -257,14 +259,15 @@ resource "aws_s3_bucket" "logs" {
 			Actor:       "coordinator",
 			View:        "primary",
 			Surface:     "implement_investigate",
-			RawArgs: map[string]any{"code": `
+			Mode:        pythonruntime.ModeCode,
+			Code: `
 import hcl2
 with open("main.tf", "r", encoding="utf-8") as fh:
     doc = hcl2.load(fh)
 assert doc["variable"][0]['"env"']["default"] == '"prod-unsaved"', doc
 assert doc["resource"][0]['"aws_s3_bucket"']['"logs"']["tags"]["owner"] == '"editor-draft"', doc
 print("HCL2_EDITOR_DRAFT_OK")
-`},
+`,
 			Roots:        roots,
 			Editor:       editor,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
