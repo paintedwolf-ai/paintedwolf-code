@@ -151,8 +151,8 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 		if rec["call_id"] != "call-coord-1" || rec["turn_id"] != "turn-1" || rec["attempt_id"] != "attempt-1" || rec["role"] != string(CallRoleCoordinator) {
 			t.Fatalf("unexpected identity attrs on record: %v", rec)
 		}
-		if rec["session_id"] != "12345678" {
-			t.Fatalf("session_id = %v, want shortened 8-byte session ID", rec["session_id"])
+		if rec["session_id"] != ShortSessionID("1234567890abcdef") {
+			t.Fatalf("session_id = %v, want %q", rec["session_id"], ShortSessionID("1234567890abcdef"))
 		}
 		switch rec["state"] {
 		case string(PhaseStateEntered):

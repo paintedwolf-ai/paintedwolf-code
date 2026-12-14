@@ -92,6 +92,8 @@ type Event struct {
 	Source Source
 	// ProducerCause is a bounded diagnostic origin tag for this event.
 	ProducerCause ProducerCause
+	// DebounceCollapsed reports that the debouncer hit its per-flush path cap and collapsed to a root resync.
+	DebounceCollapsed bool
 	// FirstWorktreeEpoch is the earliest generation coalesced into this event;
 	// zero means a single-generation event at WorktreeEpoch.
 	FirstWorktreeEpoch uint64

@@ -55,6 +55,7 @@ func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started t
 		"kind", eventKindName(ev.Kind),
 		"source", string(ev.Source),
 		"producer_cause", string(ev.ProducerCause),
+		"debounce_collapsed", ev.DebounceCollapsed,
 		"epoch_boot_id", ev.EpochBootID,
 		"first_epoch", ev.FirstWorktreeEpoch,
 		"epoch", ev.WorktreeEpoch,

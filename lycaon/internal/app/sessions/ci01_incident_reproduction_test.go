@@ -435,7 +435,14 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		ID: "r2", ProjectID: "proj-1", Path: root2, Label: "root-2", IsPrimary: 0, AddedAt: "2026-01-01T00:00:01Z", Kind: "attached",
 	}))
 
-	// Coordinator waiter joins the in-flight root1 build.
+	// Coordinator waiter joins the in-flight root1 build; observe deterministically via onWait.
+	waiterJoined := make(chan struct{})
+	var waiterJoinedOnce sync.Once
+	files.index.onWait = func(rootID, waitMode string) {
+		if rootID == "r1" && waitMode == "waiter" {
+			waiterJoinedOnce.Do(func() { close(waiterJoined) })
+		}
+	}
 	waiterDone := make(chan error, 1)
 	go func() {
 		waiterCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -444,13 +451,30 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		})
 		waiterDone <- files.Await(waiterCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-a1"})
 	}()
-	time.Sleep(30 * time.Millisecond)
+	testutil.AwaitClosed(t, "coordinator waiter joined root1 build", waiterJoined)
 	close(releaseScan)
 
 	testutil.FailErr(t, "owner await", <-ownerDone)
 	testutil.FailErr(t, "waiter await", <-waiterDone)
 
-	// Inject distinct dot producers on root1: pure opening, coverage resync, mutation resync, overflow, and epoch gap.
+	// Exercise real producer wiring: coverage resync through watcher registry, debounced mutation resync,
+	// watcher overflow, pure opening, and real epoch gap.
+	repochange.NotifyCoverageResync(t.Context(), root1)
+	testutil.FailErr(t, "settle real NotifyCoverageResync", awaitCredentials(t.Context(), files))
+
+	// Real debouncer for mutation resync and mixed burst (generous window so slow scheduling cannot split the burst).
+	restore := repochange.UseDebounce(t.Context(), 150*time.Millisecond)
+	defer restore()
+	mutDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	testutil.AwaitClosed(t, "debounced mutation resync delivered", mutDone)
+	testutil.FailErr(t, "settle mutation resync", awaitCredentials(t.Context(), files))
+
+	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
+	mixDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	testutil.AwaitClosed(t, "debounced mixed burst delivered", mixDone)
+	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
+
+	// Exercise pure opening (OpenedEpoch set), watcher overflow, and real epoch gap.
 	ep := repochange.CurrentEpoch(root1)
 	injectDot := func(cause repochange.ProducerCause, opened uint64, gap bool) {
 		if gap {
@@ -466,18 +490,8 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		testutil.FailErr(t, "settle injected "+string(cause), awaitCredentials(t.Context(), files))
 	}
 	injectDot(repochange.CauseOpeningBind, ep.Value, false)
-	injectDot(repochange.CauseCoverageResync, 0, false)
-	injectDot(repochange.CauseMutationResync, 0, false)
 	injectDot(repochange.CauseWatcherOverflow, 0, false)
 	injectDot(repochange.CauseWatcherEvent, 0, true)
-
-	// Verify mixed burst through real debouncer produces CauseMixed.
-	restore := repochange.UseDebounce(t.Context(), 25*time.Millisecond)
-	defer restore()
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
-	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
-	time.Sleep(60 * time.Millisecond)
-	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
 
 	stepMu.Lock()
 	recorded := append([]credentialStepRecord(nil), steps...)

@@ -254,6 +254,9 @@ func producerReasonForEvent(ev repochange.Event) string {
 	case repochange.HeadMoved:
 		return reasonHeadMoved
 	}
+	if ev.DebounceCollapsed {
+		return string(repochange.CauseDebounceCollapse)
+	}
 	if ev.ProducerCause != "" && ev.ProducerCause != repochange.CauseUnknown {
 		return string(ev.ProducerCause)
 	}
@@ -335,6 +338,9 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 	waitMode := "waiter"
 	if kicked || (callerID != "" && owner.callID == callerID) {
 		waitMode = "owner"
+	}
+	if i.onWait != nil {
+		i.onWait(root.id, waitMode)
 	}
 	_, span := observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_wait", func() []any {
 		i.mu.Lock()

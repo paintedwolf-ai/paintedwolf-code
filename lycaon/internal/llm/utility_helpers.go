@@ -119,7 +119,7 @@ func (n PlaneNamer) Name(ctx context.Context, systemPrompt, userPrompt string) (
 	if n.Summarizer == nil {
 		return "", ErrLiteUnavailable
 	}
-	ctx, _ = observability.WithIndependentCall(ctx, observability.CallRoleUtility, n.Summarizer.Purpose, n.Summarizer.SessionID)
+	ctx, _ = observability.WithIndependentCall(ctx, observability.CallRoleUtility, n.Summarizer.Purpose, "")
 	n.Summarizer.Class = UtilityClassGift
 	// Completion tokens include reasoning even when visible output is a title.
 	name, err := n.Summarizer.SummarizeRequired(ctx, systemPrompt, userPrompt, 1024)
