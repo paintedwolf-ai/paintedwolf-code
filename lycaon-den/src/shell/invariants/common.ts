@@ -22,7 +22,10 @@ export type InvariantEntry = {
   structural?: () => void | Promise<void>;
 };
 
-export const PROJECTS_REGISTRY_ALLOWLIST = ["platform/connection/app-connection.ts"];
+export const PROJECTS_REGISTRY_ALLOWLIST = [
+  "platform/connection/app-connection.ts",
+  "platform/connection/connection-reconcile.ts",
+];
 
 /** All non-test TypeScript/TSX sources under `components/shell`. */
 export function shellCorpus(): readonly TypeScriptSourceFile[] {

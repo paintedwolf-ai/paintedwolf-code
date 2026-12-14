@@ -221,10 +221,11 @@ export default [
   },
   {
     name: "projects-registry-single-owner",
-    message: "Only platform/connection/app-connection.ts may reference projectsRegistry; UI reads ProjectsStore.",
+    message: "Only platform/connection/app-connection.ts and connection-reconcile.ts may reference projectsRegistry; UI reads ProjectsStore.",
     files: [SRC],
     ignores: [
       "src/platform/connection/app-connection.ts",
+      "src/platform/connection/connection-reconcile.ts",
       "src/**/*.test.{ts,tsx}",
       "src/shell/invariants/**",
     ],
