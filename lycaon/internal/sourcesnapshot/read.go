@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // ErrSnapshotNotFound means the identity is not resident in this store.
@@ -90,9 +91,9 @@ func (s *Store) load(ctx context.Context, id string) (Snapshot, []string, error)
 	}
 	for _, b := range boundaries {
 		out.Boundaries = append(out.Boundaries, Boundary{
-			RootPath: b.RootPath, Path: b.Path, Reason: b.Reason, Detail: b.Detail, Entries: int(b.Entries),
+			RootPath: b.RootPath, Path: b.Path, Reason: sandbox.BoundaryReason(b.Reason), Detail: b.Detail, Entries: int(b.Entries),
 		})
-		if (Boundary{Reason: b.Reason}).Budgeted() {
+		if sandbox.BoundaryReason(b.Reason).Budgeted() {
 			out.AdmissionMode = AdmissionScopeBounded
 		}
 	}

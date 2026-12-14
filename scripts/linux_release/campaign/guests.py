@@ -22,10 +22,11 @@ from ..support_matrix import CATALOG, expand
 from .variants import requirements, snapshot, aggregate
 from .capacity import limits
 from ..installed_input.controller import Bridge, adapter, verify_deliveries, run_managed
+from ..installed_input.protocol import SSH_FIELDS
 
 PLAN_FORMAT_VERSION = 3
 
-FIELDS = {"id", "host", "port", "user", "identity_file", "known_hosts", "checkout",
+FIELDS = {"id", *SSH_FIELDS, "identity_file", "known_hosts", "checkout",
           "runtime_bin_dirs", "artifact_id", "environment_id", "final_artifacts", "file_root",
           "install_root", "output", "nix_program", "case_inputs", "variant_id", "snapshot", "input_adapter"}
 
@@ -78,7 +79,7 @@ def run_guest(target: dict, source: str, tree: str, output: Path) -> Path:
         '--vm-id', selected_input['vm_id']]) if selected_input else None
     context = Bridge(selected_input, request, mailbox_command, directory) if selected_input else nullcontext()
     with context as bridge:
-        if bridge is not None and bridge.actor.value['ssh'] != {key: target[key] for key in ('host', 'port', 'user')}:
+        if bridge is not None and bridge.actor.value['ssh'] != {key: target[key] for key in SSH_FIELDS}:
             raise ValueError('fixed native input lease differs from selected SSH guest')
         returncode = run_managed(bridge, command(target, arguments), directory / 'managed-execution.log')
     if returncode not in {0, 1}:

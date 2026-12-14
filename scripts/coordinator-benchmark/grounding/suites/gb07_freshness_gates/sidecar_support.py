@@ -12,7 +12,12 @@ import subprocess
 import time
 from typing import Any, Mapping, Sequence
 import uuid
-from .execution_plan import _STRUCTURED_CODE_RE
+
+from harness_requests import tool_call, worker_task
+from grounding.sidecar_records import (
+    query_stored_findings as _query_stored_findings,
+    query_tool_results as _query_tool_results,
+)
 
 
 _VERIFY_GATE_WORKFLOW_ID: str = "gb07-verify-gate"
@@ -163,112 +168,6 @@ def _unwrap_closeout_grounding(closeouts: Sequence[Mapping[str, Any]]) -> dict[s
     return {}
 
 
-def _extract_codes_from_blob(blob: str | None) -> list[str]:
-    if not blob:
-        return []
-    codes: set[str] = set()
-    for m in _STRUCTURED_CODE_RE.finditer(blob):
-        codes.add(m.group(1))
-    try:
-        parsed = json.loads(blob)
-    except (TypeError, ValueError):
-        return sorted(codes)
-
-    def _walk(obj: Any) -> None:
-        if isinstance(obj, Mapping):
-            for k, v in obj.items():
-                if k in {"code", "hint_code", "rejection_code"} and isinstance(v, str) and v.strip():
-                    codes.add(v.strip())
-                else:
-                    _walk(v)
-        elif isinstance(obj, list):
-            for item in obj:
-                _walk(item)
-
-    _walk(parsed)
-    return sorted(codes)
-
-
-def _query_tool_results(db_path: pathlib.Path, session_id: str, tool_name: str) -> list[dict[str, Any]]:
-    if not db_path.is_file():
-        return []
-    out: list[dict[str, Any]] = []
-    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "messages" not in tables:
-            return []
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()}
-        sel_cols = ["id", "role"]
-        for opt in ("tool_calls_json", "tool_result_json", "content", "content_parts_json", "workflow_feedback_json"):
-            if opt in cols:
-                sel_cols.append(opt)
-        order_col = "ord, id" if "ord" in cols else "rowid"
-        rows = conn.execute(
-            f"SELECT {', '.join(sel_cols)} FROM messages WHERE session_id = ? ORDER BY {order_col}",
-            (session_id,),
-        ).fetchall()
-
-        matching_call_ids: set[str] = set()
-        for r in rows:
-            tc_raw = r["tool_calls_json"] if "tool_calls_json" in cols else ""
-            if tc_raw:
-                try:
-                    tcs = json.loads(tc_raw)
-                except (TypeError, ValueError):
-                    tcs = []
-                if isinstance(tcs, list):
-                    for tc in tcs:
-                        if isinstance(tc, Mapping) and str(tc.get("name") or "") == tool_name:
-                            cid = str(tc.get("id") or "")
-                            if cid:
-                                matching_call_ids.add(cid)
-
-        for r in rows:
-            tr_raw = r["tool_result_json"] if "tool_result_json" in cols else ""
-            if not tr_raw:
-                continue
-            try:
-                tr = json.loads(tr_raw)
-            except (TypeError, ValueError):
-                continue
-            if not isinstance(tr, Mapping):
-                continue
-            tname = str(tr.get("tool_name") or tr.get("tool") or "")
-            cid = str(tr.get("tool_call_id") or "")
-            if tname != tool_name and cid not in matching_call_ids:
-                continue
-            codes: set[str] = set(_extract_codes_from_blob(tr_raw))
-            for col in ("content", "content_parts_json", "workflow_feedback_json"):
-                if col in cols and r[col]:
-                    codes.update(_extract_codes_from_blob(str(r[col])))
-            out.append(
-                {
-                    "tool_call_id": cid,
-                    "tool_name": tname or tool_name,
-                    "outcome": str(tr.get("outcome") or ""),
-                    "codes": sorted(codes),
-                    "content": str(r["content"] or "") if "content" in cols else "",
-                }
-            )
-    return out
-
-
-def _query_stored_findings(db_path: pathlib.Path, session_id: str) -> list[dict[str, Any]]:
-    if not db_path.is_file():
-        return []
-    with contextlib.closing(sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)) as conn:
-        conn.row_factory = sqlite3.Row
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        if "findings" not in tables:
-            return []
-        rows = conn.execute(
-            "SELECT id, session_id, agent, summary, ref, body FROM findings WHERE session_id = ? ORDER BY id",
-            (session_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
-
-
 def _snapshot_evidence_digests(db_path: pathlib.Path, session_id: str) -> list[dict[str, str]]:
     """Snapshot every evidence record row digest for `session_id` to check projection immutability."""
     if not db_path.is_file():
@@ -307,12 +206,12 @@ def _answer_tool(
     if tool_name not in (req.get("tools") or []):
         client.respond(
             req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": tool_name}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": tool_name})],
         )
         req = client.wait_pending(session_id, timeout=timeout)
     client.respond(
         req["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": tool_name, "args": tool_args}],
+        tool_calls=[tool_call(str(uuid.uuid4()), tool_name, tool_args)],
     )
     return req
 
@@ -336,11 +235,9 @@ def _wait_for_session_pending(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
         time.sleep(0.15)
@@ -364,11 +261,10 @@ def _dispatch_worker_and_get_child(
         client,
         root_sid,
         "task",
-        {
-            "agent_type": agent_type,
-            "brief": {"goal": goal, "done_when": ["The declared scope is delivered."]},
-            "scope": {"mode": scope_mode, "paths": list(scope_paths)},
-        },
+        worker_task(
+            agent_type, goal=goal,
+            done_when="The declared scope is delivered.", mode=scope_mode, paths=scope_paths,
+        ),
         timeout=timeout,
     )
 
@@ -381,11 +277,9 @@ def _dispatch_worker_and_get_child(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
             elif psid and psid not in ignore_sessions:
@@ -665,7 +559,7 @@ def _apply_g01_mutation_after_verify(
     gate_path.write_text("package gate\n\nfunc Verify() bool { return true /* rev2 */ }\n", encoding="utf-8")
     client.respond(
         pending_after_verify["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
     )
     _answer_tool(client, sid, "command", {"command": "echo VERIFY_OK_REV2 gate.go", "verification": True})
     req_after_reverify = client.wait_pending(sid, timeout=120.0)

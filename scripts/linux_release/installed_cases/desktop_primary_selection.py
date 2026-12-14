@@ -1,7 +1,6 @@
 """Real installed-product driver for clipboard/primary-selection (X11 PRIMARY middle-click paste)."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -10,18 +9,13 @@ import tempfile
 import time
 
 from .app import InstalledApp, session_environment
-from .desktop_ui import DesktopUI, interactive_window, retry_inventory
+from .desktop_ui import (
+    ONBOARDING_LAYOUT, ONBOARDING_SKIP, ONBOARDING_STEPS, DesktopUI,
+    interactive_window, retry_inventory, x11_session_environment,
+)
 from .records import CaseFailed, CaseUnavailable, retain
 from .x11 import ownership as _x11_ownership
 
-_ONBOARDING_LAYOUT_LABELS = ("Files and chat", "Chat only")
-_ONBOARDING_SKIP_LABELS = (
-    "Skip",
-    "Skip for now",
-    "Continue without a local model",
-    "Continue without configuring a model",
-)
-_ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
@@ -165,21 +159,10 @@ def _verify_point_in_x11_window(
     )
     if geo.returncode != 0:
         raise CaseUnavailable(f"installed-app-x11-window-geometry-unavailable: rc={geo.returncode}")
-    parsed: dict[str, int] = {}
-    for line in geo.stdout.decode("utf-8", errors="replace").splitlines():
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip().upper()
-        if key in {"X", "Y", "WIDTH", "HEIGHT"}:
-            try:
-                parsed[key] = int(value.strip())
-            except ValueError:
-                raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
-    if not {"X", "Y", "WIDTH", "HEIGHT"}.issubset(parsed):
-        raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
-    win_x, win_y = parsed["X"], parsed["Y"]
-    win_w, win_h = parsed["WIDTH"], parsed["HEIGHT"]
+    try:
+        win_x, win_y, win_w, win_h = _x11_ownership.window_rectangle(geo)
+    except ValueError:
+        raise CaseUnavailable("installed-app-x11-window-geometry-invalid") from None
     if win_w <= 0 or win_h <= 0:
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point
@@ -495,7 +478,7 @@ def _invoke_named_control(ui: DesktopUI, labels: tuple[str, ...], timeout: float
 
 def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
     clicked: list[str] = []
-    layout = _invoke_named_control(ui, _ONBOARDING_LAYOUT_LABELS, timeout=2.0)
+    layout = _invoke_named_control(ui, ONBOARDING_LAYOUT, timeout=2.0)
     if layout:
         clicked.append(layout)
         time.sleep(0.3)
@@ -503,7 +486,7 @@ def _dismiss_onboarding_if_present(ui: DesktopUI) -> list[str]:
         if cont:
             clicked.append(cont)
             time.sleep(0.5)
-    for step_labels in (_ONBOARDING_SKIP_LABELS, _ONBOARDING_ADVANCE_LABELS):
+    for step_labels in (ONBOARDING_SKIP, ONBOARDING_STEPS):
         chosen = _invoke_named_control(ui, step_labels, timeout=2.0)
         if chosen:
             clicked.append(chosen)
@@ -688,13 +671,7 @@ def execute_primary_selection(binding: dict, root: Path) -> dict:
                 raise CaseFailed(f"installed app engine /health returned {health['status']}")
 
             session_env = session_environment(app.observations.get("session", {}))
-            env = dict(os.environ)
-            for key in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"):
-                env.pop(key, None)
-            env.update(session_env)
-            env["LC_ALL"] = "C"
-            if not env.get("DISPLAY"):
-                raise CaseUnavailable("installed-desktop-x11-display-unavailable")
+            env = x11_session_environment(session_env)
 
             with DesktopUI(app) as ui:
                 observations["onboarding_dismissed"] = _dismiss_onboarding_if_present(ui)

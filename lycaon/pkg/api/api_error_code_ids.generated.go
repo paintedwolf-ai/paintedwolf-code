@@ -1424,6 +1424,22 @@ func AllApiErrorCodeValues() []ApiErrorCode {
 	return append([]ApiErrorCode(nil), allApiErrorCodeValues...)
 }
 
+// IsProviderTransient reports whether the value is in the provider_transient
+// group: Transient provider availability errors eligible for benchmark retry
+// or classification.
+func (v ApiErrorCode) IsProviderTransient() bool {
+	switch v {
+	case ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeProviderTransientValues returns the provider_transient group in vocab order.
+func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
+}
+
 // HTTPStatus returns the HTTP status declared for c. A value outside the
 // vocabulary answers 500: no handler may invent a code.
 func (c ApiErrorCode) HTTPStatus() int {

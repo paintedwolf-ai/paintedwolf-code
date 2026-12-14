@@ -514,7 +514,7 @@ func TestPartialRetentionLosesOnlyTheBeforeImage(t *testing.T) {
 	}
 	lost, err := store.Comparisons.CompareEffect(ctx, "p1", effects[unretained].ID)
 	testutil.FailErr(t, "compare unretained file", err)
-	if effects[unretained].CommandWindowID != partial.ID || lost.Before.Availability != ContentNotCaptured || lost.Before.Content != "" {
+	if effects[unretained].CommandWindowID != partial.ID || lost.Before.Availability != api.SourceContentAvailabilityNotCaptured || lost.Before.Content != "" {
 		t.Fatalf("unretained comparison = %+v, effect = %+v", lost, effects[unretained])
 	}
 	if _, err := store.History.ReadRestorableVersion(ctx, "p1", lost.Before.VersionID); !errors.Is(err, ErrVersionUnavailable) {

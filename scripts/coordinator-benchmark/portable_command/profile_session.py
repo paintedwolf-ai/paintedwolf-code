@@ -2,7 +2,7 @@
 import json
 import pathlib
 import urllib.request
-import uuid
+from harness_requests import workflow_request
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
@@ -70,10 +70,10 @@ def create_declared_profile_session(application, project_dir, case, *, create_ba
     )
     with open_request(req) as resp:
         json.load(resp)
-    run = application.request(f'/v1/sessions/{sid}/workflow-runs', {
-        'operation_id': str(uuid.uuid4()), 'workflow_id': wf_id, 'workflow_version': '1.0.0',
-        'request': f"Execute portable-command fixture {case['id']}.",
-    })
+    run = application.request(
+        f'/v1/sessions/{sid}/workflow-runs',
+        workflow_request(wf_id, '1.0.0', f"Execute portable-command fixture {case['id']}."),
+    )
     post_init = hash_fn(project_dir) if callable(hash_fn) else None
     init_artifacts = validate_workflow_init_artifacts(baseline_hashes, post_init) if post_init is not None else {}
     surface = {

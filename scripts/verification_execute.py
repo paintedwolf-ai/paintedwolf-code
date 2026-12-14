@@ -21,6 +21,7 @@ from verification_health import identity
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
 from verification_cache import Maintenance
+from verification_results import GO_TERMINAL_ACTIONS
 from verification_state import read_json, read_state, write_json
 
 if os.name != "nt":
@@ -662,7 +663,7 @@ class Executor:
             failures = {**job["failures"], **job["events"].failures()}
             for package in packages:
                 action = report.get("packages", {}).get(package)
-                status = "unverified" if not valid or action not in {"pass", "skip", "fail"} else (
+                status = "unverified" if not valid or action not in GO_TERMINAL_ACTIONS else (
                     "failed" if action == "fail" else "passed")
                 if package in failures:
                     status = "failed"

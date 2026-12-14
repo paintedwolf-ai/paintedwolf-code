@@ -15,7 +15,6 @@ import argparse
 import contextlib
 import json
 import pathlib
-import platform
 import secrets
 import socket
 import sqlite3
@@ -34,7 +33,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from application_environment import application_environment  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from bootstrap_policy import open_request  # noqa: E402
 from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.harness import (  # noqa: E402
@@ -45,8 +44,8 @@ from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import TimerGuard  # noqa: E402
-from wait_watch.checker import SCHEMA_VERSION  # noqa: E402
-from wait_watch.driver import WaitWatchDriver  # noqa: E402
+from wait_watch.checker import DesktopObservers, SCHEMA_VERSION  # noqa: E402
+from wait_watch.driver import WaitWatchDriver, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
     DenObserver,
@@ -62,30 +61,6 @@ ALL_SLOTS = (
     "C25-sidecar-dispatch-restart",
     "C26-lifecycle-budget-sidecar-restart",
 )
-
-
-def _git_head(root: pathlib.Path = REPO_ROOT) -> str:
-    try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return proc.stdout.strip()
-    except Exception:
-        return "unknown"
-
-
-def _host_identity() -> dict[str, str]:
-    return {
-        "hostname": socket.gethostname(),
-        "os": platform.system(),
-        "release": platform.release(),
-        "arch": platform.machine(),
-        "python": platform.python_version(),
-    }
 
 
 def _pick_free_port() -> int:
@@ -117,18 +92,7 @@ class RestartableSidecar:
         self.url = f"http://127.0.0.1:{self.port}"
         self.log = (self.directory / "sidecar.log").open("a", encoding="utf-8")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1",
-                "LYCAON_LLM_MANUAL": "1",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1')
         )
         try:
             self.process = subprocess.Popen(
@@ -299,13 +263,13 @@ def _build_slot_bundle(
         "error": error,
         "checks": checks,
         "expectations": {"expected_outcome": "pass", "slot_id": slot_id},
-        "observers": {
-            "source": source_obs.snapshot(),
-            "storage": storage_snap,
-            "admission": admission_obs.snapshot(),
-            "rendered_input": rendered_obs.snapshot(),
-            "den": DenObserver(status="not_run", os_name=host["os"]).snapshot(),
-        },
+        "observers": DesktopObservers(
+            source=source_obs.snapshot(),
+            storage=storage_snap,
+            admission=admission_obs.snapshot(),
+            rendered_input=rendered_obs.snapshot(),
+            den=DenObserver(status="not_run", os_name=host["os"]).snapshot(),
+        ),
         "sha256_digests": {},
     }
     bundle["sha256_digests"]["bundle_payload"] = canonical_sha256(bundle["checks"])

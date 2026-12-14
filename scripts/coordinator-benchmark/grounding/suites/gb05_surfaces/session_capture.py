@@ -30,6 +30,7 @@ from grounding.sidecar_driver import (
     extract_tool_messages_from_pending,
 )
 from grounding.suites.gb05_surfaces.catalog import GB05SlotSpec
+from harness_requests import tool_call
 
 
 _CODE_RE = re.compile(
@@ -463,11 +464,7 @@ def _drive_dynamic_session(
                 ctx.client.respond(
                     str(pending["id"]),
                     tool_calls=(
-                        {
-                            "id": load_id,
-                            "name": "request_tools",
-                            "args": {"need": ", ".join(missing_tools)},
-                        },
+                        tool_call(load_id, "request_tools", {"need": ", ".join(missing_tools)}),
                     ),
                 )
                 pending = ctx.client.wait_pending(sid, timeout=ctx.poll_timeout)
@@ -485,7 +482,7 @@ def _drive_dynamic_session(
         outgoing_calls: list[dict[str, Any]] = []
         for idx, tc in enumerate(turn.tool_calls):
             cid = str(tc.get("id") or f"call-{len(scripted_resps) + 1}-{idx + 1}")
-            call_entry = {"id": cid, "name": tc["name"], "args": dict(tc.get("args") or {})}
+            call_entry = tool_call(cid, tc["name"], dict(tc.get("args") or {}))
             call_meta[cid] = call_entry
             outgoing_calls.append(call_entry)
 

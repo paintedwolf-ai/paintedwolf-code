@@ -34,7 +34,7 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 }
 
 func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *int, err error) bool {
-	if out.State != "completed" {
+	if out.State != api.CommandProgramStateCompleted {
 		exit = nil
 	}
 	limit := captureprojection.ScreeningLimit(err)

@@ -11,6 +11,7 @@ import pathlib
 import re
 from typing import Any, Sequence
 import uuid
+from harness_requests import tool_call
 from grounding.checker import ProductRecord, compare_records
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
@@ -237,13 +238,13 @@ class _RunnerContext:
 def _cmd_turn(command: str) -> ScriptedTurn:
     return ScriptedTurn(
         tool_calls=(
-            {
-                "id": f"call-{uuid.uuid4().hex[:12]}",
-                "name": "command",
-                "args": {"command": command},
-            },
+            tool_call(f"call-{uuid.uuid4().hex[:12]}", "command", {"command": command}),
         )
     )
+
+
+def _divergence(*, selector: str, family_id: str, kind: str, detail: str) -> dict[str, Any]:
+    return {"selector": selector, "family_id": family_id, "kind": kind, "detail": detail}
 
 
 def _make_report(

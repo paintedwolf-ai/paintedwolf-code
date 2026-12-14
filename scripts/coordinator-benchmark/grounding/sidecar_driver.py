@@ -58,6 +58,12 @@ from .sidecar_runtime import (
     inspect_engine_binary as inspect_engine_binary,
     probe_free_port as probe_free_port,
 )
+from harness_requests import tool_call
+
+
+def complete_leg_calls(brief: str, findings: list[dict[str, Any]], leg_status: str = "complete") -> list[dict[str, Any]]:
+    args = {"leg_status": leg_status, "brief": brief, "findings": findings}
+    return [tool_call(str(uuid.uuid4()), "complete_leg", args)]
 
 
 def run_scripted_session(
@@ -112,7 +118,7 @@ def run_scripted_session(
                 load_id = f"load-{uuid.uuid4().hex[:8]}"
                 client.respond(
                     str(pending["id"]),
-                    tool_calls=({"id": load_id, "name": "request_tools", "args": {"need": ", ".join(missing_tools)}},),
+                    tool_calls=(tool_call(load_id, "request_tools", {"need": ", ".join(missing_tools)}),),
                 )
                 pending = client.wait_pending(session_id, timeout=poll_timeout)
                 raw_pending.append(dict(pending))
@@ -216,7 +222,7 @@ def run_scripted_session(
         outgoing_calls: list[dict[str, Any]] = []
         for idx, tc in enumerate(turn.tool_calls):
             cid = str(tc.get("id") or f"call-{len(scripted_resps) + 1}-{idx + 1}")
-            call_entry = {"id": cid, "name": tc["name"], "args": dict(tc.get("args") or {})}
+            call_entry = tool_call(cid, tc["name"], dict(tc.get("args") or {}))
             call_meta[cid] = call_entry
             outgoing_calls.append(call_entry)
 

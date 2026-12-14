@@ -87,7 +87,7 @@ class TestOwnedMacosDen(unittest.TestCase):
     def test_owned_app_runs_produce_evidence_and_close_only_their_launch(self) -> None:
         for launcher in ("decision-driver", "tauri"):
             with self.subTest(launcher=launcher), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                root = Path(tmp).resolve(strict=True)
                 profile = root / "profile"
                 process = Mock(pid=42)
                 process.poll.return_value = None

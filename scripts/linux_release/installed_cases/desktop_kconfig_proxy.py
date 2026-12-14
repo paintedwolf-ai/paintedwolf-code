@@ -30,11 +30,6 @@ _INSTALLED_PW_CANDIDATES = (
     "/usr/bin/pw",
 )
 
-_PROXY_ENV_KEYS = (
-    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-    "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-)
-
 
 def _installed_pw_binary(binding: dict) -> str:
     """Resolve the installed package `pw` binary strictly without `$PATH` fallback."""
@@ -69,8 +64,6 @@ def _isolated_kconfig_env(
         "XDG_CONFIG_HOME": str(user_config),
         "XDG_CONFIG_DIRS": ":".join(str(d) for d in config_dirs),
     }
-    for key in _PROXY_ENV_KEYS:
-        env.pop(key, None)
     if extra:
         env.update(extra)
     return env
