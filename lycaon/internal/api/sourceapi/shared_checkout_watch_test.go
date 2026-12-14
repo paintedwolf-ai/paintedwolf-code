@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -138,6 +139,15 @@ func TestSecondProjectBindingAndSubscriberResyncPreserveCoveredPhysicalObservati
 
 func measureUnchangedSnapshotBaseline(t *testing.T, snapStore *sourcesnapshot.Store, sharedDir, wantID string) int64 {
 	t.Helper()
+	wantStatus := repochange.SettleUnproven
+	var wantSurveys int64 = 1
+	if repochange.PlatformBarrierOrdered {
+		wantStatus = repochange.SettleQuiet
+		wantSurveys = 0
+	}
+	if gotStatus := repochange.SettleRootStatus(t.Context(), sharedDir, 5*time.Second); gotStatus != wantStatus {
+		t.Fatalf("SettleRootStatus(sharedDir) = %v, want %v", gotStatus, wantStatus)
+	}
 	before := snapStore.Metrics()
 	snap, err := snapStore.Ensure(t.Context(), sourcesnapshot.Request{
 		Roots: []sourcesnapshot.Root{{Path: sharedDir}},
@@ -147,14 +157,8 @@ func measureUnchangedSnapshotBaseline(t *testing.T, snapStore *sourcesnapshot.St
 		t.Fatalf("unchanged projA baseline snapshot ID = %s, want %s", snap.ID, wantID)
 	}
 	surveys := snapStore.Metrics().Surveys - before.Surveys
-	if repochange.SettleRootStatus(t.Context(), sharedDir, 0) == repochange.SettleUnproven {
-		if surveys != 1 {
-			t.Fatalf("unproven-platform unchanged baseline ensure ran %d physical surveys, want 1", surveys)
-		}
-		return surveys
-	}
-	if surveys != 0 {
-		t.Fatalf("ordered-coverage unchanged baseline ensure ran %d physical surveys, want 0", surveys)
+	if surveys != wantSurveys {
+		t.Fatalf("unchanged baseline ensure ran %d physical surveys, want %d (ordered=%v)", surveys, wantSurveys, repochange.PlatformBarrierOrdered)
 	}
 	return surveys
 }
