@@ -13,6 +13,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/managedwrite"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 )
@@ -48,6 +50,21 @@ type yqRun struct {
 // "Error: ..." and exit 1, as yq does; -i publishes the first file's result
 // at its captured revisions.
 func runYq(inv *invocation) error {
+	if inv.managedWrite != nil {
+		res, err := managedwrite.Execute(inv.ctx, managedwrite.ExecuteDeps{
+			Revisions:    inv.owners.Revisions,
+			Pins:         inv.owners.Pins,
+			Write:        inv.owners.Write,
+			Paths:        inv.paths,
+			Memory:       inv.owners.Revisions.Memory,
+			MaxFileBytes: inv.owners.limit("whole_file_bytes"),
+			ExecutionID:  inv.request.Invocation.Identity.ExecutionID,
+		}, inv.tc, inv.managedWrite)
+		if res.Published {
+			inv.published = true
+		}
+		return err
+	}
 	if inv.pythonYq() {
 		return runPythonYq(inv)
 	}
@@ -214,6 +231,9 @@ func (r *yqRun) printer(out io.Writer) (yqlib.Printer, error) {
 		if indent, err = strconv.Atoi(strings.TrimPrefix(text, "=")); err != nil || indent < 0 {
 			return nil, errors.New("indent must not be negative")
 		}
+		if maxBytes := r.inv.owners.limit("whole_file_bytes"); maxBytes > 0 && int64(indent) > maxBytes {
+			return nil, tools.CommandLimitExceeded("whole_file_bytes", maxBytes, int64(indent))
+		}
 	}
 	unwrap := format == yqlib.YamlFormat || format == yqlib.PropertiesFormat
 	if value, ok := r.inv.argv.Last("-r"); ok {
@@ -374,6 +394,16 @@ func (r *yqRun) inPlace() error {
 	if err := r.inv.recordPin(destination); err != nil {
 		return err
 	}
+	if explicitInput, ok := r.isSameFormatStructuredTarget(); ok {
+		displayPath := bound.Resolved.DisplayPath
+		if displayPath == "" {
+			displayPath = target.Value
+		}
+		handled, err := r.inPlacePreserving(displayPath, source, destination, explicitInput)
+		if handled || err != nil {
+			return err
+		}
+	}
 	result, err := r.inv.owners.Revisions.NewBufferedBytes(r.inv.ctx, r.inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
 	if err != nil {
 		return err
@@ -381,6 +411,9 @@ func (r *yqRun) inPlace() error {
 	defer result.Close()
 	printer, err := r.printer(result)
 	if err != nil {
+		if toolrejection.AsToolReject(err) != nil {
+			return err
+		}
 		return r.fail(err)
 	}
 	if err := r.evaluate(printer); err != nil {

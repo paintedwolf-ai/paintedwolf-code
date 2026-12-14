@@ -2,6 +2,7 @@ package query
 
 import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 )
 
 // pythonYqFlags are spellings only python yq (jq over YAML) has. Any of them
@@ -36,15 +37,24 @@ func runPythonYq(inv *invocation) error {
 		return err
 	}
 	for _, file := range args.files {
-		if err := inv.rewritePythonYq(file); err != nil || inv.status != 0 {
+		if err := inv.rewritePythonYq(args, file); err != nil || inv.status != 0 {
 			return err
 		}
 	}
 	return nil
 }
 
+func (inv *invocation) pythonYqPreserving() bool {
+	for _, flag := range []string{"-y", "-c", "-s", "-S", "-a", "-R", "--tab", "--raw-output0", "--stream", "--argjson", "--slurpfile", "--rawfile", "--args", "--jsonargs"} {
+		if inv.flag(flag) {
+			return false
+		}
+	}
+	return true
+}
+
 // rewritePythonYq holds one file's output through its pinned publication.
-func (inv *invocation) rewritePythonYq(file commandprogram.Field) error {
+func (inv *invocation) rewritePythonYq(args *jqArgs, file commandprogram.Field) error {
 	stdout := inv.out
 	defer func() { inv.out = stdout }()
 	if file.Value == "-" {
@@ -64,6 +74,30 @@ func (inv *invocation) rewritePythonYq(file commandprogram.Field) error {
 	}
 	if err := inv.recordPin(destination); err != nil {
 		return err
+	}
+	if inv.pythonYqPreserving() && args != nil {
+		displayPath := bound.Resolved.DisplayPath
+		if displayPath == "" {
+			displayPath = file.Value
+		}
+		edited, err := nativejq.Edit(inv.ctx, nativejq.EditRequest{
+			Path:  displayPath,
+			Query: args.query,
+			Text:  source.text,
+			Vars:  inv.editVars(),
+		})
+		if err != nil {
+			return err
+		}
+		if edited.Text == source.text {
+			return nil
+		}
+		work := &queryWorking{inv: inv}
+		defer work.Close()
+		if err := work.resize(int64(len(edited.Text))); err != nil {
+			return err
+		}
+		return inv.publishText(source, destination, edited.Text, work)
 	}
 	result, err := inv.owners.Revisions.NewBufferedBytes(inv.ctx, inv.owners.limit("whole_file_bytes"), "whole_file_bytes")
 	if err != nil {

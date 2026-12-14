@@ -436,8 +436,9 @@ type InvocationEffects struct {
 	CanonicalArgs map[string]any
 	// RequestedArgs are the arguments as sent, before the host expanded command
 	// globs into CanonicalArgs; nil when nothing expanded.
-	RequestedArgs map[string]any
-	Secrets       *secretcap.Resolution
+	RequestedArgs          map[string]any
+	Secrets                *secretcap.Resolution
+	ResolveFileSecretWrite FileSecretWriteResolver
 	// CredentialFiles receives credential-file reads and model-authored writes.
 	CredentialFiles CredentialFiles
 	Out             *ToolInvocationOut
@@ -555,20 +556,21 @@ func (m ToolMeta) IsMCP() bool {
 
 // Invocation is the immutable action envelope passed to a subsystem owner.
 type Invocation struct {
-	NativeReview    *hitl.NativeActionReview
-	NativeInputs    *hitl.NativeActionInputs
-	NativeOperation *toolcontract.BoundOperation
-	NativeStages    []toolcontract.ExecutionStage
-	EntryTool       string // the program entry, such as verify, that reached this child
-	ID              string
-	ProjectID       string
-	SessionID       string
-	MessageID       string
-	ToolCallID      string
-	ToolName        string
-	ArgsDigest      string
-	ContractDigest  string
-	Contract        toolcontract.Contract
+	NativeReview         *hitl.NativeActionReview
+	NativeInputs         *hitl.NativeActionInputs
+	NativeOperation      *toolcontract.BoundOperation
+	NativeStages         []toolcontract.ExecutionStage
+	EntryTool            string // the program entry, such as verify, that reached this child
+	ID                   string
+	ProjectID            string
+	SessionID            string
+	MessageID            string
+	ToolCallID           string
+	ToolName             string
+	ArgsDigest           string
+	ContractDigest       string
+	Contract             toolcontract.Contract
+	DeferredManagedWrite *FileSecretWriteRequest
 }
 
 // Definition is one atomically published registry entry.
