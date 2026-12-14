@@ -4,16 +4,22 @@ package confine
 
 import (
 	"os"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
-func platformCacheDataRoots(home string) []string {
-	return []string{
-		os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache"),
-		os.Getenv("XDG_DATA_HOME"), packageCacheHomePath(home, ".local/share"),
-		os.Getenv("XDG_STATE_HOME"), packageCacheHomePath(home, ".local/state"),
+func platformRoots(home string) platformRootLayout {
+	return platformRootLayout{
+		Cache: []string{os.Getenv("XDG_CACHE_HOME"), packageCacheHomePath(home, ".cache")},
+		State: []string{os.Getenv("XDG_STATE_HOME"), packageCacheHomePath(home, ".local/state")},
+		Data:  []string{os.Getenv("XDG_DATA_HOME"), packageCacheHomePath(home, ".local/share")},
 	}
+}
+
+func platformCacheDataRoots(home string) []string {
+	layout := platformRoots(home)
+	return slices.Concat(layout.Cache, layout.Data, layout.State)
 }
 
 func preparePackageCacheDataRoots(Confinement, func(fseffect.Location, os.FileMode) (int, error)) error {

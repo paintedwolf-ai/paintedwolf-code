@@ -53,6 +53,72 @@ func (tc ToolContext) RecordedLocation(path string) (projectroot.RootRef, string
 	return tc.outsideLocation(path)
 }
 
+// RecordedWriteLocation maps an authorized write destination to where source
+// history records it: an attached root, an ordinary recordable outside path,
+// or an eligible strict descendant of a user data directory. Hard-protected
+// exclusions always run before outside classification so ordinary paths on
+// platforms without a blanket data-root exclusion never bypass protection.
+func (tc ToolContext) RecordedWriteLocation(path string) (projectroot.RootRef, string, bool) {
+	if root, rel, ok := tc.SourceLocation(path); ok {
+		return root, rel, true
+	}
+	if !filepath.IsAbs(path) {
+		return projectroot.RootRef{}, "", false
+	}
+	abs := fspath.CanonicalPath(path)
+	if abs == "" {
+		abs = filepath.Clean(path)
+	}
+	if confine.PathOutsideObservationRestricted(abs, nil) {
+		return projectroot.RootRef{}, "", false
+	}
+	if root, rel, ok := tc.outsideLocation(abs); ok {
+		return root, rel, true
+	}
+	return tc.explicitDataWriteLocation(abs)
+}
+
+func (tc ToolContext) explicitDataWriteLocation(path string) (projectroot.RootRef, string, bool) {
+	if tc.Source.OutsideRoot.ID == "" || !filepath.IsAbs(path) {
+		return projectroot.RootRef{}, "", false
+	}
+	abs := fspath.CanonicalPath(path)
+	if abs == "" {
+		abs = filepath.Clean(path)
+	}
+	if !confine.IsStrictUserDataDescendant(abs) || tc.underContextUnrecordedRoot(abs) {
+		return projectroot.RootRef{}, "", false
+	}
+	rel, ok := projectroot.OutsideRel(abs)
+	if !ok {
+		return projectroot.RootRef{}, "", false
+	}
+	return tc.Source.OutsideRoot, rel, true
+}
+
+func (tc ToolContext) underContextUnrecordedRoot(canonical string) bool {
+	for _, root := range tc.contextUnrecordedRoots() {
+		if root == "" {
+			continue
+		}
+		if r := fspath.CanonicalPath(root); r != "" && confine.PathAtOrUnder(canonical, r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (tc ToolContext) contextUnrecordedRoots() []string {
+	roots := []string{tc.Source.WorkerBranchRoot, tc.Host.SessionOutputDir, tc.Host.HostDataDir}
+	if tc.Host.SessionScratchDir != "" {
+		roots = append(roots, enginepaths.ProgramTempUnder(tc.Host.SessionScratchDir))
+	}
+	for _, root := range tc.Source.Roots {
+		roots = append(roots, root.Path)
+	}
+	return roots
+}
+
 func (tc ToolContext) outsideLocation(path string) (projectroot.RootRef, string, bool) {
 	if tc.Source.OutsideRoot.ID == "" || !filepath.IsAbs(path) {
 		return projectroot.RootRef{}, "", false
@@ -81,14 +147,7 @@ func (tc ToolContext) outsideLocation(path string) (projectroot.RootRef, string,
 // unrecordedRoots are the folders whose paths never enter the outside
 // namespace: the project's own trees, program temp and the host's state.
 func (tc ToolContext) unrecordedRoots() []string {
-	roots := append(confine.UnrecordedRoots(), tc.Source.WorkerBranchRoot, tc.Host.SessionOutputDir, tc.Host.HostDataDir)
-	if tc.Host.SessionScratchDir != "" {
-		roots = append(roots, enginepaths.ProgramTempUnder(tc.Host.SessionScratchDir))
-	}
-	for _, root := range tc.Source.Roots {
-		roots = append(roots, root.Path)
-	}
-	return roots
+	return append(confine.UnrecordedRoots(), tc.contextUnrecordedRoots()...)
 }
 
 // branchRel accepts the branch root as configured or canonicalized, since

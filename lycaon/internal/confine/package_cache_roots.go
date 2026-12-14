@@ -9,6 +9,15 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+// platformRootLayout declares platform user cache, state, and data roots once
+// per OS so confinement defaults and outside-observation exclusions share one
+// authoritative definition without altering OS write permissions.
+type platformRootLayout struct {
+	Cache []string
+	State []string
+	Data  []string
+}
+
 // packageCacheHomeRelRoots are home-relative package stores allowed as default
 // write roots. Each names the store, not the tool home, because install and bin
 // directories execute outside the sandbox.
@@ -17,6 +26,14 @@ var packageCacheHomeRelRoots = []string{
 	".npm/_cacache",
 	".cargo/registry",
 	".cargo/git",
+}
+
+// packageCacheDataRelRoots are package stores below the user data directory.
+// Shared between Linux default write roots and cross-platform observation exclusions.
+var packageCacheDataRelRoots = []string{
+	"pnpm/store",
+	"NuGet/http-cache",
+	"NuGet/plugin-cache",
 }
 
 // toolchainStateRoots are state directories a toolchain writes on every run

@@ -24,10 +24,12 @@ import (
 
 // OutsideRootSpec identifies a command write root and any excluded subtrees.
 type OutsideRootSpec struct {
-	// Path is the folder's canonical host path.
+	// Path is the folder's (or exact file's) canonical host path.
 	Path string
 	// Omit holds subtrees covered elsewhere or excluded from source history.
 	Omit []string
+	// ExactFile observes only Path itself without snapshotting its parent folder.
+	ExactFile bool
 	// Gap, when set, records the folder as not observed for that reason
 	// without reading it.
 	Gap api.SourceWindowGapReason
@@ -39,11 +41,14 @@ type outsideSnapshotPort interface {
 }
 
 type outsideFolder struct {
-	spec     OutsideRootSpec
-	rel      string
-	start    sourcesnapshot.Snapshot
-	identity os.FileInfo
-	verdict  *FolderCoverage
+	spec        OutsideRootSpec
+	rel         string
+	start       sourcesnapshot.Snapshot
+	identity    os.FileInfo
+	absentStart bool
+	exactReady  bool
+	exactStart  outsideExactState
+	verdict     *FolderCoverage
 }
 
 // outsideObservation compares write roots beyond the project without binding watchers.
@@ -129,12 +134,30 @@ func (o *outsideObservation) join(specs []OutsideRootSpec) []*outsideFolder {
 	return added
 }
 
-// covers reports whether path lies in a folder already joined. A folder
-// joined as a gap covers only itself, so a narrower grant inside it is still
-// observed. Caller holds mu.
+// covers reports whether path lies in a folder already joined without being
+// omitted. A gap or exact-file entry covers only itself, so a narrower grant
+// or sibling is still observed. Caller holds mu.
 func (o *outsideObservation) covers(path string) bool {
 	for _, folder := range o.folders {
-		if folder.spec.Gap != "" && confine.PathEqual(path, folder.spec.Path) || folder.spec.Gap == "" && confine.PathAtOrUnder(path, folder.spec.Path) {
+		if folder.spec.Gap != "" || folder.spec.ExactFile {
+			if confine.PathEqual(path, folder.spec.Path) {
+				return true
+			}
+			continue
+		}
+		if !confine.PathAtOrUnder(path, folder.spec.Path) {
+			continue
+		}
+		if !isOmittedPath(path, folder.spec.Omit) {
+			return true
+		}
+	}
+	return false
+}
+
+func isOmittedPath(path string, omits []string) bool {
+	for _, omit := range omits {
+		if omit != "" && confine.PathAtOrUnder(path, omit) {
 			return true
 		}
 	}
@@ -155,7 +178,7 @@ func (o *outsideObservation) pending() []*outsideFolder {
 	}
 	var out []*outsideFolder
 	for _, folder := range o.folders {
-		if folder.verdict == nil && folder.start.ID != "" {
+		if folder.verdict == nil && (folder.start.ID != "" || folder.absentStart || folder.exactReady) {
 			out = append(out, folder)
 		}
 	}
@@ -206,9 +229,37 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 	}
 	ctx, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
 	defer cancel()
+	protected := confine.OutsideObservationProtectedRoots()
 	var starts []string
 	for _, folder := range added {
+		if confine.PathOutsideObservationRestricted(folder.spec.Path, protected) {
+			w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path, api.SourceWindowGapBaselineIncomplete))
+			continue
+		}
+		if folder.spec.ExactFile {
+			state, err := captureExactFileState(ctx, folder.spec.Path, nil, protected)
+			if err != nil {
+				slog.InfoContext(ctx, "command window outside exact baseline", "window_id", w.id, "path", folder.spec.Path, "err", err)
+				w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path,
+					gapReason(err, api.SourceWindowGapBaselineIncomplete, api.SourceWindowGapIoError)))
+				continue
+			}
+			w.outside.mu.Lock()
+			folder.exactStart, folder.exactReady = state, true
+			w.outside.mu.Unlock()
+			continue
+		}
 		identity, err := outsideFolderIdentity(folder.spec.Path, nil)
+		if errors.Is(err, os.ErrNotExist) {
+			if fspath.CanonicalPath(folder.spec.Path) != folder.spec.Path {
+				w.outside.settle(folder, notObserved(w.outside.rootID, folder.rel, folder.spec.Path, api.SourceWindowGapIoError))
+				continue
+			}
+			w.outside.mu.Lock()
+			folder.absentStart = true
+			w.outside.mu.Unlock()
+			continue
+		}
 		var snapshot sourcesnapshot.Snapshot
 		if err == nil {
 			snapshot, err = s.snapshotOutside(ctx, folder.spec, identity)
@@ -287,6 +338,12 @@ func (s *Commands) settleOutside(ctx context.Context, w *openCommandWindow) {
 }
 
 func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, folder *outsideFolder, resolver *gitrepo.CheckoutResolver) FolderCoverage {
+	if folder.spec.ExactFile {
+		return s.compareExactOutside(ctx, w, folder, resolver)
+	}
+	if folder.absentStart {
+		return s.compareAbsentOutside(ctx, w, folder, resolver)
+	}
 	gap := func(err error, otherwise api.SourceWindowGapReason) FolderCoverage {
 		invalidateLinkedFolder(resolver, folder.spec.Path)
 		slog.InfoContext(ctx, "command window outside settlement", "window_id", w.id, "folder", folder.spec.Path, "err", err)
@@ -303,7 +360,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 		start: folder.start, end: end,
 		beforeGaps: boundaryPaths(folder.start.Boundaries), afterGaps: boundaryPaths(end.Boundaries),
 	}
-	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, comparison)
+	changedAbs, err := s.inventory.recordOutsideChanges(ctx, w, w.outside.rootID, folder.spec.Omit, comparison)
 	if err != nil {
 		return gap(err, api.SourceWindowGapSettlementFailed)
 	}
@@ -312,13 +369,17 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 }
 
 // Tracked files reconcile from their ledger head. New identities record both snapshot states.
-func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, comparison outsideComparison) ([]string, error) {
+func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, omit []string, comparison outsideComparison) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
+	protected := confine.OutsideObservationProtectedRoots()
 	var admitted []RecordInput
 	var changedAbs []string
 	err := s.snapshots.Diff(ctx, comparison.start.ID, comparison.end.ID, func(change sourcesnapshot.Change) error {
 		absPath := filepath.Join(change.RootPath(), filepath.FromSlash(change.Path()))
+		if isOmittedPath(absPath, omit) || confine.PathOutsideObservationRestricted(absPath, protected) {
+			return nil
+		}
 		changedAbs = append(changedAbs, absPath)
 		if !comparison.observed(change) {
 			return nil

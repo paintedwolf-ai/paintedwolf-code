@@ -20,6 +20,9 @@ type PathPreflightResult struct {
 	DeniedRules        []hitl.ApprovalRuleMatch
 	UserGuidance       string
 	ControlPlanePermit *confine.ControlPlanePermit
+	// ValidatedSubject carries the canonical path and folder/file shape resolved
+	// during preflight so recording never re-stats after review.
+	ValidatedSubject *pathgrant.Subject
 	// FileAccess is exact authority the review approved for this call only.
 	FileAccess []pathgrant.Path
 }

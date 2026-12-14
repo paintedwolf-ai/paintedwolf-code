@@ -1,14 +1,18 @@
 package native
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testutil"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -60,5 +64,44 @@ func TestProjectPathsAndProgramTempStayOutOfTheOutsideNamespace(t *testing.T) {
 	tctx.Source.OutsideRoot = projectroot.RootRef{}
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: "/opt/pw-fixture/app.conf"}); ok {
 		t.Fatal("an outside write recorded without an outside namespace")
+	}
+}
+
+func TestNativeWriteToStrictUserDataDescendantRecordsWhileProtectedStaysExcluded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the outside namespace covers host paths with a single root")
+	}
+	home := fspath.CanonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	cat, err := sensitivepath.Load(sensitivepath.Bundled())
+	testutil.FailErr(t, "load bundled sensitivepath", err)
+	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+
+	root := t.TempDir()
+	tctx := nativefixture.Context(root)
+	tctx.Identity.ProjectID = "proj-outside"
+	tctx.Source.OutsideRoot = projectroot.OutsideRef("outside-root")
+
+	userNote := filepath.Join(home, ".local", "share", "my-project", "note.txt")
+	testutil.FailErr(t, "mkdir user dir", os.MkdirAll(filepath.Dir(userNote), 0o700))
+	in, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: userNote})
+	if !ok || in.RootID != "outside-root" {
+		t.Fatalf("strict user-data native write = (%q, %v), want outside-root", in.RootID, ok)
+	}
+
+	protectedPKI := filepath.Join(home, ".local", "share", "pki", "cert9.db")
+	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedPKI}); ok {
+		t.Fatal("protected ~/.local/share/pki native write must not enter source history")
+	}
+	protectedStore := filepath.Join(home, ".local", "share", "pnpm", "store", "pkg")
+	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: protectedStore}); ok {
+		t.Fatal("protected pnpm/store native write must not enter source history")
+	}
+
+	// Missing policy source fails closed for strict user-data descendants.
+	confine.SetProtectedObservationPathsSource(nil)
+	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: userNote}); ok {
+		t.Fatal("strict user-data native write must fail closed when policy source is unavailable")
 	}
 }

@@ -73,7 +73,7 @@ func outsideRootSpecs(tctx tools.ToolContext) []sourceledger.OutsideRootSpec {
 	roots, unobserved := tctx.OutsideWriteRoots()
 	out := make([]sourceledger.OutsideRootSpec, 0, len(roots)+len(unobserved))
 	for _, root := range roots {
-		out = append(out, sourceledger.OutsideRootSpec{Path: root.Path, Omit: root.Omit})
+		out = append(out, sourceledger.OutsideRootSpec{Path: root.Path, Omit: root.Omit, ExactFile: root.ExactFile})
 	}
 	for _, path := range unobserved {
 		out = append(out, sourceledger.OutsideRootSpec{Path: path, Gap: api.SourceWindowGapSharedTemp})

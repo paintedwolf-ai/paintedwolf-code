@@ -201,13 +201,13 @@ func agentCommitInputs(tctx tools.ToolContext, m agentMutation) (sourceledger.Re
 }
 
 func agentCommitInputsWithWorkspace(tctx tools.ToolContext, m agentMutation, workspaceID string) (sourceledger.RecordInput, sourcefeed.Change, bool) {
-	root, path, located := tctx.RecordedLocation(m.AbsPath)
+	root, path, located := tctx.RecordedWriteLocation(m.AbsPath)
 	if tctx.Identity.ProjectID == "" || !located {
 		return sourceledger.RecordInput{}, sourcefeed.Change{}, false
 	}
 	var fromRootID, fromPath string
 	if m.FromAbsPath != "" {
-		if fromRoot, from, ok := tctx.RecordedLocation(m.FromAbsPath); ok {
+		if fromRoot, from, ok := tctx.RecordedWriteLocation(m.FromAbsPath); ok {
 			fromPath = from
 			if fromRoot.ID != root.ID {
 				fromRootID = fromRoot.ID
@@ -326,9 +326,9 @@ func recordAgentMutationPaths(tctx tools.ToolContext, m agentMutation) {
 	if m.IsDir {
 		kind = api.NavigationEntryKindFolder
 	}
-	tctx.RecordSourcePath(m.AbsPath, kind)
+	tctx.RecordWriteSourcePath(m.AbsPath, kind)
 	if m.FromAbsPath != "" {
-		tctx.RecordSourcePath(m.FromAbsPath, kind)
+		tctx.RecordWriteSourcePath(m.FromAbsPath, kind)
 	}
 }
 
