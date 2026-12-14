@@ -8,10 +8,13 @@ import (
 
 // A resolved import from the generated Den types is evidence of a wire
 // domain. Local aliases and arbitrary type assertions cannot prove coverage.
-type tsImports map[string]string
+type tsImports struct {
+	types map[string]string
+	values tsConstants
+}
 
-func tsTypeImports(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string) tsImports {
-	imports := tsImports{}
+func tsBindings(root *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, generated tsConstants) tsImports {
+	imports := tsImports{types:map[string]string{},values: tsConstants{}}
 	for i := 0; i < root.NamedChildCount(); i++ {
 		stmt := root.NamedChild(i)
 		if stmt.Type(lang) != "import_statement" {
@@ -22,7 +25,8 @@ func tsTypeImports(root *gotreesitter.Node, lang *gotreesitter.Language, src []b
 			continue
 		}
 		module, ok := unquoteJSString(source.Text(src))
-		if !ok || path.Join(path.Dir(rel), module) != "lycaon-den/src/api/types.ts" {
+		resolved := path.Join(path.Dir(rel), module)
+		if !ok || (resolved != "lycaon-den/src/api/types.ts" && resolved != "lycaon-den/src/api/vocab.generated.ts") {
 			continue
 		}
 		var visit func(*gotreesitter.Node)
@@ -36,7 +40,11 @@ func tsTypeImports(root *gotreesitter.Node, lang *gotreesitter.Language, src []b
 				if local == nil {
 					local = name
 				}
-				imports[local.Text(src)] = name.Text(src)
+				if resolved == "lycaon-den/src/api/types.ts" {
+					imports.types[local.Text(src)] = name.Text(src)
+				} else if members, found := generated[name.Text(src)]; found {
+					imports.values[local.Text(src)] = members
+				}
 				return
 			}
 			for j := 0; j < n.NamedChildCount(); j++ {
@@ -96,7 +104,7 @@ func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitte
 			if args.NamedChildCount() != 2 || args.NamedChild(0).Type(lang) != "type_identifier" {
 				return "", false
 			}
-			return imports[args.NamedChild(0).Text(src)], full
+			return imports.types[args.NamedChild(0).Text(src)], full
 		case "Partial":
 			full = false
 		case "Readonly":

@@ -11,6 +11,12 @@ import (
 
 func extractTSSets(r *invariants.Run) []LiteralSet {
 	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
+	generated := tsConstants{}
+	for _, file := range files {
+		if file.Rel == "api/vocab.generated.ts" {
+			generated = tsGeneratedConstants(r, file.Bytes())
+		}
+	}
 	var out []LiteralSet
 	scanned := 0
 	for _, f := range files {
@@ -28,7 +34,7 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkTSNode(tree.RootNode(), lang, src, rel, tsTypeImports(tree.RootNode(), lang, src, rel), &out)
+		walkTSNode(tree.RootNode(), lang, src, rel, tsBindings(tree.RootNode(), lang, src, rel, generated), &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production TypeScript files")
@@ -41,7 +47,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 	switch node.Type(lang) {
 	case "array":
-		if members, ok := tsArrayStringMembers(node, lang, src); ok {
+		if members, ok := imports.tsArrayStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
 				Line:    int(node.StartPoint().Row) + 1,
@@ -51,7 +57,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 			})
 		}
 	case "object":
-		if members, exhaustive, ok := tsObjectStringKeyMembers(node, lang, src); ok {
+		if members, exhaustive, ok := imports.tsObjectStringKeyMembers(node, lang, src); ok {
 			domain, full := imports.recordDomain(node, lang, src)
 			shape := "record"
 			if exhaustive {
@@ -74,7 +80,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	}
 }
 
-func tsArrayStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
+func (imports tsImports) tsArrayStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
 	count := node.NamedChildCount()
 	if count < 2 {
 		return nil, false
@@ -85,7 +91,7 @@ func tsArrayStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, 
 		if child.Type(lang) == "comment" {
 			continue
 		}
-		s, ok := tsStringLiteral(child, lang, src)
+		s, ok := imports.tsValue(child, lang, src)
 		if !ok {
 			return nil, false
 		}
@@ -98,7 +104,7 @@ func tsArrayStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, 
 	return members, true
 }
 
-func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool, bool) {
+func (imports tsImports) tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool, bool) {
 	count := node.NamedChildCount()
 	if count < 2 {
 		return nil, false, false
@@ -117,7 +123,11 @@ func tsObjectStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Langua
 		if key == nil {
 			return nil, false, false
 		}
-		if s, ok := tsStringLiteral(key, lang, src); ok {
+		if key.Type(lang) == "computed_property_name" && key.NamedChildCount()==1 {
+			key = key.NamedChild(0)
+			if key.Type(lang)=="identifier" { return nil, false, false }
+		}
+		if s, ok := imports.tsValue(key, lang, src); ok {
 			raw = append(raw, s)
 			continue
 		}
