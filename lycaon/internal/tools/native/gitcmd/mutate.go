@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -60,7 +61,7 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 		// Refs and repository metadata are changes the file-change review never
 		// sees, so access prepared for that review cannot authorise them.
 		if projectpaths.ReliesOnPreparedAccess(tc, repo.Root) {
-			return settleMutationError(&toolrejection.ToolReject{Code: "FILE_CHANGE_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": repo.Root}}, toolcontract.NoEffect)
+			return settleMutationError(&toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": repo.Root}}, toolcontract.NoEffect)
 		}
 	}
 	scopedTC := withRepoRoot(tc, repo.Root)

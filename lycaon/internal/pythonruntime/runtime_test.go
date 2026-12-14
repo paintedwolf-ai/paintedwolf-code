@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -31,14 +32,14 @@ func TestStopLatchAndSealedWriter(t *testing.T) {
 	}
 
 	first := latch.Trigger(TerminalStop{
-		Code:        StopEffectNotAllowed,
+		Code:        policycode.CommandEffectNotAllowed,
 		Reason:      "blocked write",
 		OperationID: "op-1",
 	})
 	if !first {
 		t.Fatal("first Trigger returned false")
 	}
-	if second := latch.Trigger(TerminalStop{Code: StopCancelled}); second {
+	if second := latch.Trigger(TerminalStop{Code: policycode.PythonCancelled}); second {
 		t.Fatal("second Trigger returned true; first stop must win")
 	}
 	if ctx.Err() == nil {
@@ -47,7 +48,7 @@ func TestStopLatchAndSealedWriter(t *testing.T) {
 	if !sw.Sealed() {
 		t.Fatal("SealedWriter was not sealed by StopLatch.Trigger")
 	}
-	if got := latch.Stop(); got == nil || got.Code != StopEffectNotAllowed || got.OperationID != "op-1" {
+	if got := latch.Stop(); got == nil || got.Code != policycode.CommandEffectNotAllowed || got.OperationID != "op-1" {
 		t.Fatalf("unexpected latched stop: %+v", got)
 	}
 
@@ -81,8 +82,8 @@ func TestSealedWriterOutputLimit(t *testing.T) {
 	if n != 5 || dst.String() != "12345" {
 		t.Fatalf("wrote %d (%q), want 5 (%q)", n, dst.String(), "12345")
 	}
-	if !latch.Stopped() || latch.Stop().Code != StopOutputLimitExceeded {
-		t.Fatalf("expected StopOutputLimitExceeded, got %+v", latch.Stop())
+	if !latch.Stopped() || latch.Stop().Code != policycode.PythonOutputLimitExceeded {
+		t.Fatalf("expected policycode.PythonOutputLimitExceeded, got %+v", latch.Stop())
 	}
 	if _, err := sw.Write([]byte("more")); !errors.Is(err, ErrStreamSealed) {
 		t.Fatalf("subsequent write err = %v, want ErrStreamSealed", err)
@@ -240,7 +241,7 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 		t.Fatalf("expected static memory limit rejection, got %v", err)
 	}
 
-	// Only growth past the limit stops with StopMemoryLimitExceeded; a trap or
+	// Only growth past the limit stops with policycode.PythonMemoryLimitExceeded; a trap or
 	// growth inside the limit is decided without reading error text.
 	growOne := []byte{0x41, 0x01, 0x40, 0x00, 0x1a} // i32.const 1; memory.grow; drop
 	oobLoad := []byte{0x41, 0x80, 0x80, 0x14, 0x28, 0x02, 0x00, 0x1a}
@@ -264,7 +265,7 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 			if res.CleanCompletion != tc.clean || ws.settledClean != tc.clean {
 				t.Fatalf("clean=%v workspace clean=%v, want %v (diag=%v)", res.CleanCompletion, ws.settledClean, tc.clean, res.Diagnostics)
 			}
-			if gotStop := res.Stop != nil && res.Stop.Code == StopMemoryLimitExceeded; gotStop != tc.memoryStop {
+			if gotStop := res.Stop != nil && res.Stop.Code == policycode.PythonMemoryLimitExceeded; gotStop != tc.memoryStop {
 				t.Fatalf("stop = %+v, want memory stop %v (diag=%v)", res.Stop, tc.memoryStop, res.Diagnostics)
 			}
 		})
@@ -321,8 +322,8 @@ func TestWazeroRuntimeContextCancellation(t *testing.T) {
 	if res.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false on cancelled loop")
 	}
-	if res.Stop == nil || res.Stop.Code != StopCancelled {
-		t.Fatalf("expected StopCancelled, got %+v", res.Stop)
+	if res.Stop == nil || res.Stop.Code != policycode.PythonCancelled {
+		t.Fatalf("expected policycode.PythonCancelled, got %+v", res.Stop)
 	}
 	if !ws.settled || ws.settledClean {
 		t.Fatalf("expected WorkspaceAdapter.Settle(false), got settled=%v clean=%v", ws.settled, ws.settledClean)

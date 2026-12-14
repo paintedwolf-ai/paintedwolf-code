@@ -10,7 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -195,7 +196,7 @@ func (e ExecutionRevisions) openWalkedStream(ctx context.Context, tctx tools.Too
 	}
 	if info.IsDir() {
 		_ = file.Close()
-		return ExecutionStream{}, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+		return ExecutionStream{}, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !info.Mode().IsRegular() {
 		_ = file.Close()
@@ -238,7 +239,7 @@ func (e ExecutionRevisions) OpenReviewedNativeStream(ctx context.Context, tc too
 		}
 		resolved := projectpaths.Resolved{Abs: path, DisplayPath: path, External: true}
 		if tc.Effects.CredentialFiles != nil && isProtectedStreamPath(tc, resolved, nil) {
-			return ExecutionStream{}, true, &toolrejection.ToolReject{Code: isolation.CodeControlPlaneDenied, Data: map[string]any{"path": path, "mode": "read"}}
+			return ExecutionStream{}, true, &toolrejection.ToolReject{Code: policycode.SandboxControlPlaneDenied, Data: map[string]any{"path": path, "mode": "read"}}
 		}
 		file, err := permit.OpenNativeRead(identity, path, scope)
 		if err != nil {

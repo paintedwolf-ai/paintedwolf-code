@@ -4,9 +4,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -81,7 +82,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 
 func requireAskWorkerRefusal(t *testing.T, err error) {
 	t.Helper()
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tools.AskModeActiveCode {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SessionAskModeActive {
 		t.Fatalf("error = %v, want Ask mode refusal", err)
 	}
 }

@@ -3,8 +3,8 @@ id: GIT_REPO_CONFIG_UNSAFE
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.keys, paintedwolf.operation, paintedwolf.rejection_code]
-when: paintedwolf.operation in ["git_status", "git_diff", "git_log", "git_show", "git_blame", "git_ref", "git_branches", "git_restore", "git_compare", "git_checkout", "git_merge", "git_stash", "git_stash_list", "git_commit"] && paintedwolf.rejection_code == "GIT_REPO_CONFIG_UNSAFE"
+requires_facts: [paintedwolf.keys, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "GIT_REPO_CONFIG_UNSAFE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_repo_config

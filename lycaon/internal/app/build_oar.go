@@ -56,8 +56,7 @@ func (b *serveBuilder) wireOARBlockPlane() error {
 		if err != nil {
 			return err
 		}
-		oar.ApplyFindings(gc, findings)
-		return nil
+		return oar.ApplyFindings(gc, findings)
 	})
 	pipeline.EnableAnchor(oar.AnchorToolHandler)
 	pipeline.EnableAnchor(oar.AnchorToolRejected)

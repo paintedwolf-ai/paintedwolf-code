@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -65,7 +66,7 @@ func BoolArg(args map[string]any, key string, defaultVal bool) bool {
 // MissingArg is the fail-closed last line when a catalog schema should have
 // rejected the call before the subsystem owner ran.
 func MissingArg(key string) error {
-	return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 		"reason": fmt.Sprintf("missing %q argument", key),
 		"field":  key,
 	})
@@ -75,7 +76,7 @@ func MissingArg(key string) error {
 // outside every attached root.
 func PathEscapeReject(path string) error {
 	return &toolrejection.ToolReject{
-		Code: "SURVEY_PATH_ESCAPE",
+		Code: policycode.SurveyPathEscape,
 		Data: map[string]any{"path": strings.TrimSpace(path)},
 	}
 }

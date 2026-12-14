@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
@@ -425,8 +426,8 @@ func renderRemainingCoordInjectsForRep(
 // injects after each prior execution-mode family, and on an active run after
 // each mode a phase entry can force.
 func modeTransitionsInto(st hoststate.CoordinatorState) []surface.TransitionVars {
-	current := surface.ExecutionModeFamily(st.TurnProfile.SurfaceID)
-	families := []string{"", surface.ExecutionModeFamilyInvestigate, surface.ExecutionModeFamilyOrchestrate, surface.ExecutionModeFamilyWrapup}
+	current := surfacecatalog.ExecutionMode(st.TurnProfile.SurfaceID)
+	families := []string{"", surfacecatalog.ExecutionModeInvestigate, surfacecatalog.ExecutionModeOrchestrate, surfacecatalog.ExecutionModeWrapup}
 	causes := [][]surface.ModeTransitionCause{nil}
 	if st.RunContext.RunID != "" {
 		for _, mode := range families {

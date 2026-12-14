@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -439,7 +440,7 @@ func TestObservedUnclosedCoverageSubmissionNamesItsDefect(t *testing.T) {
 	testutil.FailErr(t, "decode observed submission", json.Unmarshal(raw, &call))
 
 	reject := tools.ValidateCallArguments("submit_verdict", call, offeredVerdictSchema(t, reviewLoopFixtures[1]), tools.ToolContext{})
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("observed submission was not refused as invalid arguments: %#v", reject)
 	}
 	data := reject.Data

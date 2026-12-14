@@ -6,13 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -45,7 +46,7 @@ func TestExtractArchiveToolRejectsEntryLimit(t *testing.T) {
 				"dest": "out",
 			}, nativefixture.Context(tmpDir))
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "EXTRACT_ENTRY_LIMIT" || reject.Data["max_entries"] != entryLimit {
+			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit || reject.Data["max_entries"] != entryLimit {
 				t.Fatalf("err = %v want EXTRACT_ENTRY_LIMIT", err)
 			}
 			files, err := os.ReadDir(filepath.Join(tmpDir, "out"))

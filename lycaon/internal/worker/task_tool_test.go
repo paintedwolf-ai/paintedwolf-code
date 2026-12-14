@@ -3,14 +3,6 @@ package worker_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workerops"
-	"github.com/lycaon/lycaon/internal/workerplan/plantest"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,13 +10,22 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -154,7 +155,7 @@ func TestTaskToolFreshDispatchRequiresAgentType(t *testing.T) {
 		"brief": taskBrief("new work"),
 	}, toolContext("p", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %v want TOOL_ARGS_INVALID", err)
 	}
 	reason, _ := reject.Data["reason"].(string)
@@ -175,7 +176,7 @@ func TestTaskToolCapsAggregateBriefText(t *testing.T) {
 		},
 	}, toolContext("parent-1", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["max_runes"] != spawn.MaxTaskCharterRunes {
 		t.Fatalf("err = %v want aggregate brief cap reject", err)
 	}
 }

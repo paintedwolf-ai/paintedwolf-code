@@ -7,7 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -30,12 +31,12 @@ func TestSocketPermitRecoveryDoesNotClaimBindingChanged(t *testing.T) {
 	for _, runtime := range []SocketCapabilityRuntime{nil, &memorySocketRuntime{}, &failingPermitRuntime{}} {
 		tc := ToolContext{Socket: InvocationSocket{SocketGrants: []confine.SocketGrant{grant}, SocketCapabilityRuntime: runtime}}
 		_, reject := FinalizeSocketGrantsForSpawn(ctx, tc)
-		if reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
+		if reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
 			t.Fatalf("permit rejection = %+v", reject)
 		}
 	}
 	_, reject := ClaimDeclaredSocket(ctx, ToolContext{}, path)
-	if reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
+	if reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("undeclared socket rejection = %+v", reject)
 	}
 }

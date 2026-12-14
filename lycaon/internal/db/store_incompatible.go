@@ -20,6 +20,8 @@ type StoreIncompatibleError struct {
 	Detail             string
 	// Space is set when a preflight estimate is available.
 	Space *InsufficientSpaceError
+	// Cause preserves the underlying typed error when one produced this refusal.
+	Cause error
 }
 
 // InsufficientSpaceError is an upgrade the volume cannot finish.
@@ -43,12 +45,30 @@ func (e *StoreIncompatibleError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrStoreIncompatible.Error(), e.Detail)
 }
 
-func (e *StoreIncompatibleError) Unwrap() error { return ErrStoreIncompatible }
+func (e *StoreIncompatibleError) Unwrap() []error {
+	if e == nil || e.Cause == nil {
+		return []error{ErrStoreIncompatible}
+	}
+	return []error{ErrStoreIncompatible, e.Cause}
+}
 
 func storeIncompatible(reason RecoveryReason, storeSchemaVersion int, detail string) error {
 	return &StoreIncompatibleError{
 		Reason:             reason,
 		StoreSchemaVersion: storeSchemaVersion,
 		Detail:             detail,
+	}
+}
+
+func storeIncompatibleWithCause(reason RecoveryReason, storeSchemaVersion int, cause error) error {
+	detail := ""
+	if cause != nil {
+		detail = cause.Error()
+	}
+	return &StoreIncompatibleError{
+		Reason:             reason,
+		StoreSchemaVersion: storeSchemaVersion,
+		Detail:             detail,
+		Cause:              cause,
 	}
 }

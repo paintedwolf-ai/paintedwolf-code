@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -232,7 +233,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 						return opaqueSecretError(r.Span, "", "read")
 					}
 					err = &ExpansionError{
-						Code:        codeSecretOutsideSink,
+						Code:        policycode.SecretReferenceOutsideSink,
 						Span:        r.Span,
 						Expected:    "a document without a managed secret reference",
 						Field:       r.Operator,
@@ -250,7 +251,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				plan.target, err = f.e.expander.ExpandScalarField(ctx, scope, r.Target)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.target.Value) {
 					err = &ExpansionError{
-						Code:        codeSecretOutsideSink,
+						Code:        policycode.SecretReferenceOutsideSink,
 						Span:        r.Span,
 						Expected:    "a redirect target without a managed secret reference",
 						Field:       r.Operator,

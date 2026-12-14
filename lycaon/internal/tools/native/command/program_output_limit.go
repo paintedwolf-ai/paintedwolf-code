@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -16,7 +17,7 @@ func outputDeliveryLimit(err error) *api.CommandProgramOutputLimit {
 	var spill *tooloutput.StreamSpillLimitError
 	var memory *toolcontract.ProgramMemoryLimitError
 	screen := captureprojection.ScreeningLimit(err)
-	limit := &api.CommandProgramOutputLimit{Code: "COMMAND_LIMIT_EXCEEDED"}
+	limit := &api.CommandProgramOutputLimit{Code: policycode.CommandLimitExceeded.String()}
 	switch {
 	case errors.As(err, &spill):
 		limit.LimitID, limit.Maximum, limit.Observed = "spill_bytes", spill.Maximum, spill.Observed
@@ -43,7 +44,7 @@ func recordOutputScreenLimit(tc tools.ToolContext, out *ProgramOutcome, exit *in
 		return false
 	}
 	out.OutputLimit = &api.CommandProgramOutputLimit{
-		Code: reject.Code, LimitID: limit.Resource, Maximum: limit.Maximum, Observed: limit.Observed,
+		Code: reject.Code.String(), LimitID: limit.Resource, Maximum: limit.Maximum, Observed: limit.Observed,
 	}
 	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) { out.CommandDeliveryReject = reject })
 	return true
@@ -67,5 +68,5 @@ func rejectOutputScreenLimit(limit *captureprojection.LimitError, exit *int, sav
 	if len(paths) != 0 {
 		details["saved_output_paths"] = paths
 	}
-	return &toolrejection.ToolReject{Code: "COMMAND_OUTPUT_SCREEN_LIMIT", Data: details}
+	return &toolrejection.ToolReject{Code: policycode.CommandOutputScreenLimit, Data: details}
 }

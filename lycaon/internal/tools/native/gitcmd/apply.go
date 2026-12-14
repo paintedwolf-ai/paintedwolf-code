@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -66,7 +67,7 @@ type applyRun struct {
 // reviewed Git operation with git add's session-staging rules.
 func runApply(ctx context.Context, p Prepared, tc tools.ToolContext, streams commandprogram.Streams, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	if p.filesystem == nil {
-		return settleMutationError(toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{"command": p.command.spec.Name, "capability": "the program's staged publication owner"}), toolcontract.NoEffect)
+		return settleMutationError(toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{"command": p.command.spec.Name, "capability": "the program's staged publication owner"}), toolcontract.NoEffect)
 	}
 	run := &applyRun{ctx: ctx, p: p, tc: tc, stderr: stderr, cached: has(p.Argv, "--cached"), threeWay: has(p.Argv, "-3")}
 	run.index = has(p.Argv, "--index") || (run.threeWay && !run.cached)
@@ -181,7 +182,7 @@ func readBounded(reader io.Reader, maximum int64) ([]byte, error) {
 		return nil, err
 	}
 	if int64(len(data)) > maximum {
-		return nil, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(data))}}
+		return nil, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(data))}}
 	}
 	return data, nil
 }
@@ -221,7 +222,7 @@ func (r *applyRun) parse(inputs []applyInput) ([]*applySection, error) {
 		}
 		for _, file := range parsed.Files {
 			if file.Symlink() {
-				return nil, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{
+				return nil, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{
 					"command": r.p.command.spec.Name, "word": "symbolic link patch", "expected": "a regular file patch", "expected_form": r.p.command.spec.Argv}}
 			}
 			if has(r.p.Argv, "-R") {

@@ -3,6 +3,7 @@ package oar
 import (
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -10,6 +11,7 @@ type InvocationFacts struct {
 	CapabilityContract              *toolcontract.ToolCapabilitySnapshot
 	Tool                            string
 	ToolArgs                        map[string]any
+	NativeOperation                 string
 	PatternParseOK                  bool
 	ArgValidationErrors             []string
 	ArgValidationReason             string
@@ -185,6 +187,28 @@ type RefusalsFacts struct {
 	UnsandboxedRefusals        []string
 }
 
+// capabilityFamilyCount counts the capability families the sandbox
+// refused on this call: read grants, write grants, the credential store,
+// unsandboxed execution, ports, signals, and sockets. Each family has its own
+// capability request.
+func (r RefusalsFacts) capabilityFamilyCount() int64 {
+	var n int64
+	for _, refused := range []bool{
+		len(r.RefusedReadGrants) > 0,
+		len(r.OrdinaryWriteGrants) > 0,
+		len(r.RefusedCredentialStorePaths) > 0,
+		len(r.UnsandboxedRefusals) > 0,
+		len(r.RefusedListenPorts) > 0 || len(r.RefusedConnectPorts) > 0,
+		len(r.RefusedSignals) > 0,
+		len(r.RefusedSocketPaths) > 0 || r.OwnSocketReferenceAvailable,
+	} {
+		if refused {
+			n++
+		}
+	}
+	return n
+}
+
 type SourceFacts struct {
 	WorktreeStalePaths        []string
 	WorktreeLeftoverPaths     []string
@@ -222,6 +246,7 @@ type ContentFacts struct {
 	JailbreakScore           float64
 	PIIEntities              []any
 	SecretMatches            []any
+	ToolCallDiagnostic       failure.ToolCallJSONDiagnostic
 }
 
 type RejectionFacts struct {
@@ -281,12 +306,33 @@ type CountersFacts struct {
 	DeferredUnactivated int64
 }
 
+// CredentialFacts holds typed credential-candidate observations captured at
+// credential.assignment occurrences.
+type CredentialFacts struct {
+	Assignment              string
+	Listed                  bool
+	CredentialLength        int64
+	CredentialDistinctWords int64
+	CredentialLongestRun    int64
+	CredentialRunClasses    int64
+	CredentialFingerprint   string
+	CredentialHarvested     bool
+	CredentialIgnored       bool
+}
+
+type lazyObservation struct {
+	sourceSymbol string
+	value        any
+}
+
 type providerState struct {
 	mu                sync.Mutex
 	providers         map[string]FactProvider
 	computed          map[string]bool
 	providerRunning   map[string]chan struct{}
 	providerErrors    map[string]error
+	observations      map[string]lazyObservation
+	version           uint64
 	mcpSchemaComputed bool
 	mcpSchemaError    error
 }

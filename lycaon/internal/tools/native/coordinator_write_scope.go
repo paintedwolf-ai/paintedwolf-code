@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -41,7 +42,7 @@ func AssertToolWriteScope(ctx context.Context, boundary *sandbox.Boundary, tctx 
 	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
-				Code: "COORDINATOR_PROGRESS_SHADOW_BOARD",
+				Code: policycode.CoordinatorProgressShadowBoard,
 				Data: map[string]any{
 					"path": path,
 					"tool": tool,

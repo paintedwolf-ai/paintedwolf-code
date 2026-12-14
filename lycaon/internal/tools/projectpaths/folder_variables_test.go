@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -78,7 +79,7 @@ func TestFolderVariablesCallerResolutionAndCwd(t *testing.T) {
 	}
 	_, _, err = projectpaths.CommandCwd(t.Context(), tc, "$nope")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CWD_OUT_OF_SCOPE" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CwdOutOfScope {
 		t.Fatalf("CommandCwd($nope) err = %v, want CWD_OUT_OF_SCOPE", err)
 	}
 }

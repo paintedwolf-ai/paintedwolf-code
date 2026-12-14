@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -41,7 +42,7 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		return nil
 	}
 	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.EscalateMode == "block" {
-		return s.formatReject(guidance.FindingUngroundedCode, map[string]any{"reason": "grounding_escalated"})
+		return findingReject(policycode.FindingUngrounded, true, map[string]any{"reason": "grounding_escalated"})
 	}
 	if s.Ledger == nil {
 		return nil
@@ -68,18 +69,19 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 			s.Config.CircuitBreaker.EscalateMode == "block",
 		)
 		s.State.Set(sessionID, state)
-		if state.Escalated || mode == "block" {
-			return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
+		blocked := state.Escalated && s.Config.CircuitBreaker.EscalateMode == "block"
+		if blocked || mode == "block" {
+			return findingReject(eval.Code, blocked, guidance.GroundingHintData(eval.Offenders, ev))
 		}
 	} else if mode == "block" {
-		return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
+		return findingReject(eval.Code, false, guidance.GroundingHintData(eval.Offenders, ev))
 	}
 	if s.Nudger != nil {
-		s.Nudger.QueueNudge(ctx, sessionID, eval.Code, guidance.OffenderHintData(eval.Offenders))
+		s.Nudger.QueueNudge(ctx, sessionID, eval.Code.String(), guidance.OffenderHintData(eval.Offenders))
 	}
 	return nil
 }
 
-func (s *GroundingService) formatReject(code string, data map[string]any) error {
-	return &toolrejection.ToolReject{Code: code, Data: data}
+func findingReject(code policycode.Code, blocked bool, data map[string]any) error {
+	return &toolrejection.ToolReject{Code: code, Data: data, FindingBreakerBlocked: blocked}
 }

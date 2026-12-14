@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -74,11 +75,11 @@ func TestCloseoutGroundingVerdictsSelectTheirRetry(t *testing.T) {
 		retry                         bool
 	}{
 		{"synthesis grounded", surfaceImplementSynthesis, grounded, "", false},
-		{"synthesis phantom path", surfaceImplementSynthesis, phantom, guidance.SynthHandleNotInLegsCode, true},
-		{"synthesis unobserved url", surfaceImplementSynthesis, unobserved, guidance.SynthURLNotObservedCode, true},
+		{"synthesis phantom path", surfaceImplementSynthesis, phantom, policycode.SynthHandleNotInLegs.String(), true},
+		{"synthesis unobserved url", surfaceImplementSynthesis, unobserved, policycode.SynthUrlNotObserved.String(), true},
 		{"investigate grounded", toolcontract.SurfaceImplementInvestigate, grounded, "", false},
-		{"investigate phantom path", toolcontract.SurfaceImplementInvestigate, phantom, guidance.InvestHandleNotObservedCode, true},
-		{"investigate unobserved url", toolcontract.SurfaceImplementInvestigate, unobserved, guidance.InvestURLNotObservedCode, true},
+		{"investigate phantom path", toolcontract.SurfaceImplementInvestigate, phantom, policycode.InvestHandleNotObserved.String(), true},
+		{"investigate unobserved url", toolcontract.SurfaceImplementInvestigate, unobserved, policycode.InvestUrlNotObserved.String(), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -100,8 +101,8 @@ func TestMissingCoordinatorCitationsWarnWithoutModelRetry(t *testing.T) {
 	cfg, err := guidance.LoadHintConfigStock()
 	contractcheck.FailErr(t, "load hint registry", err)
 	for surface, code := range map[string]string{
-		surfaceImplementSynthesis:                guidance.SynthCitationsRequiredCode,
-		toolcontract.SurfaceImplementInvestigate: guidance.InvestCitationsRequiredCode,
+		surfaceImplementSynthesis:                policycode.SynthCitationsRequired.String(),
+		toolcontract.SurfaceImplementInvestigate: policycode.InvestCitationsRequired.String(),
 	} {
 		t.Run(surface, func(t *testing.T) {
 			t.Parallel()

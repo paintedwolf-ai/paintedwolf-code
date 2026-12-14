@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"net/url"
 	"sort"
 	"strconv"
@@ -10,7 +9,9 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/egress"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -32,7 +33,7 @@ func screenWaitURLs(ctx context.Context, deps WaitToolDeps, tctx tools.ToolConte
 			continue
 		}
 		match := matches[0]
-		return &toolrejection.ToolReject{Code: "WAIT_PROBE_SECRET_UNSUPPORTED", Data: map[string]any{
+		return &toolrejection.ToolReject{Code: policycode.WaitProbeSecretUnsupported, Data: map[string]any{
 			"surface": "wait_probe", "rule_id": match.RuleID, "shape": match.GenericShape,
 		}}
 	}
@@ -44,7 +45,7 @@ func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.To
 		switch condition.Kind {
 		case "port_ready":
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, condition.Port) {
-				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}
+				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}
 			}
 		case "http_ready":
 			target, _ := url.Parse(condition.URL)
@@ -59,7 +60,7 @@ func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.To
 				port, _ = strconv.Atoi(target.Port())
 			}
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, uint16(port)) {
-				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port}}
+				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": port}}
 			}
 		}
 	}
@@ -87,7 +88,7 @@ func validateProfileConditions(profile string, conditions []awaitstore.Condition
 				}
 			}
 			sort.Strings(kinds)
-			return &toolrejection.ToolReject{Code: "WAIT_CONDITION_NOT_ALLOWED", Data: map[string]any{"condition": condition.Kind, "profile": profile, "wait_allowed_conditions": kinds}}
+			return &toolrejection.ToolReject{Code: policycode.WaitConditionNotAllowed, Data: map[string]any{"condition": condition.Kind, "profile": profile, "wait_allowed_conditions": kinds}}
 		}
 	}
 	return nil

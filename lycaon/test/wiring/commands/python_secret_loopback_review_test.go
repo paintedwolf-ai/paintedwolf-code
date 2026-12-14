@@ -56,7 +56,7 @@ func TestPythonOnceReviewsRepeatedManagedLoopback(t *testing.T) {
 			out := lastPythonResponse(t, run)
 			var stop string
 			if out.Stop != nil {
-				stop = string(out.Stop.Code)
+				stop = out.Stop.Code.String()
 			}
 			if reviews != tc.want || !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || ordinary.Load() != tc.plain || protected.Load() != tc.protected || bad.Load() != 0 {
 				t.Fatalf("reviews=%+v expected=%+v ordinary=%d protected=%d invalid=%d stop=%s", reviews, tc.want, ordinary.Load(), protected.Load(), bad.Load(), stop)

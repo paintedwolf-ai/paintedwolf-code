@@ -10,11 +10,15 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/secretharvest"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -74,7 +78,8 @@ var caseEntries = map[string]caseEntry{
 // the tool classes) or the doom-loop counts; they move only through the cell,
 // tool, code and doom inputs.
 var producerFacts = map[string]bool{
-	"paintedwolf.operation": true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
+	oar.KeySurfaceExecutionMode.Name: true,
+	"paintedwolf.operation":          true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
 	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
@@ -101,7 +106,9 @@ var confineFacts = []string{
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
-	"paintedwolf.git_transport_cause", "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.refused_capability_families",
+	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
+	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -163,23 +170,27 @@ var credentialValues = []string{
 // producers the harness wires, one fresh session per case, and keeps every
 // guard evaluation the production evaluator recorded.
 type CaseProducer struct {
-	h         *Harness
-	env       *oarcore.Environment
-	cells     map[string][]AuthCell
-	partition func(*oar.GuardContext) string
-	rules     map[string]*oar.Rule
-	altCodes  []string
-	fields    map[string]*factField
-	observed  map[string]*hoststate.ObservedCondition
-	runs      int
-	compiled  map[string]*oarcore.Rule
-	shadows   map[string]shadowResult
-	worktree  worktreeFixture
+	h            *Harness
+	env          *oarcore.Environment
+	modeSurfaces []string
+	cells        map[string][]AuthCell
+	partition    func(*oar.GuardContext) string
+	rules        map[string]*oar.Rule
+	altCodes     []string
+	fields       map[string]*factField
+	observed     map[string]*hoststate.ObservedCondition
+	runs         int
+	compiled     map[string]*oarcore.Rule
+	shadows      map[string]shadowResult
+	worktree     worktreeFixture
 	// stock is the harness over the catalog the ledger judges; h is the one
 	// the current case runs on.
 	stock    *Harness
 	disabled func(units []string) (*Harness, error)
 	without  map[string]*Harness
+
+	// sshCauses is every declared SSH failure cause other than none.
+	sshCauses []confine.SSHFailureCause
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -214,7 +225,26 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 			return nil, fmt.Errorf("no %s cell to generate cases from", role)
 		}
 	}
+	// Preserve one active surface per execution mode before bounding the
+	// recipient sample. The session observation supplies the surface, never
+	// the derived execution mode.
+	seenModes := map[string]bool{}
+	for _, cell := range cells {
+		if cell.Role != RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) {
+			continue
+		}
+		mode := surfacecatalog.ExecutionMode(cell.SurfaceID)
+		if mode != "" && !seenModes[mode] {
+			seenModes[mode] = true
+			p.modeSurfaces = append(p.modeSurfaces, cell.SurfaceID)
+		}
+	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
+	sshCauses, err := enumvalues.Of[confine.SSHFailureCause]()
+	if err != nil {
+		return nil, err
+	}
+	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
 	for _, r := range h.Rules.All() {
 		if r != nil {
 			p.rules[r.Qualified()] = r
@@ -378,7 +408,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 			}
 		}
 	case entryAfterTool:
-		knobs = append(knobs, confineKnobs(sources)...)
+		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
@@ -484,12 +514,12 @@ func (p *CaseProducer) cellKnob(recipient string) casegen.Knob {
 
 func (p *CaseProducer) surfaceKnob(sources []string) casegen.Knob {
 	values := []any{p.cells[RecipientCoordinator][0].SurfaceID}
-	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), cellSurfaces(p.cells[RecipientCoordinator])) {
+	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), p.modeSurfaces, cellSurfaces(p.cells[RecipientCoordinator])) {
 		if !slices.Contains(values, any(s)) {
 			values = append(values, s)
 		}
 	}
-	return casegen.Knob{Name: "surface", Facts: []string{"paintedwolf.surface"}, Values: values}
+	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name, oar.KeySurfaceExecutionMode.Name}, Values: values}
 }
 
 func cellSurfaces(cells []AuthCell) []string {
@@ -563,7 +593,7 @@ func (p *CaseProducer) field(fact string) *factField {
 	return out
 }
 
-func confineKnobs(sources []string) []casegen.Knob {
+func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []casegen.Knob {
 	signals := []any{[]string{}}
 	lits := literals("paintedwolf.confine_signals", sources...)
 	for mask := 1; mask < 1<<len(lits) && len(lits) <= 4; mask++ {
@@ -587,23 +617,21 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
-	if cases := literals("paintedwolf.git_transport_cause", sources...); len(cases) > 0 {
-		causes := []any{confine.GitTransportCauseNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.GitTransportCause(cause))
-		}
-		knobs = append(knobs, casegen.Knob{Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause"}, Values: causes})
+	if reads(sources, "paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox") {
+		causes := causeDomain(confine.GitTransportCauseNone, confine.GitTransportCauses(), literals("paintedwolf.git_transport_cause", sources...),
+			reads(sources, "paintedwolf.git_transport_outside_sandbox"), confine.GitTransportCause.OutsideSandbox)
+		knobs = append(knobs, casegen.Knob{
+			Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox"}, Values: causes,
+		})
 	}
-	if cases := literals("paintedwolf.ssh_failure_cause", sources...); len(cases) > 0 {
-		causes := []any{confine.SSHFailureNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.SSHFailureCause(cause))
-		}
-		if slices.Contains(cases, string(confine.SSHFailureIdentitiesRequested)) {
+	if reads(sources, "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox") {
+		causes := causeDomain(confine.SSHFailureNone, sshCauses, literals("paintedwolf.ssh_failure_cause", sources...),
+			reads(sources, "paintedwolf.ssh_failure_outside_sandbox"), confine.SSHFailureCause.OutsideSandbox)
+		if slices.Contains(causes, any(confine.SSHFailureIdentitiesRequested)) && !slices.Contains(causes, any(confine.SSHFailureAgentRequired)) {
 			causes = append(causes, confine.SSHFailureAgentRequired)
 		}
 		knobs = append(knobs, casegen.Knob{
-			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket"}, Values: causes,
+			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
 	for i, set := range generatedRefusalSets {
@@ -639,7 +667,38 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths")
 		}
 	}
+	if len(out) > 0 {
+		out = append(out, "paintedwolf.refused_capability_families")
+	}
 	return out
+}
+
+// causeDomain is the knob domain for a cause enumeration: no cause, each cause
+// the condition names, and, when the condition reads the cause's
+// outside-sandbox property, the first cause with each property value.
+func causeDomain[C ~string](none C, all []C, named []string, readsProperty bool, outside func(C) bool) []any {
+	out := []any{none}
+	seen := map[bool]bool{}
+	for _, cause := range all {
+		if slices.Contains(named, string(cause)) || (readsProperty && !seen[outside(cause)]) {
+			out = append(out, cause)
+			seen[outside(cause)] = true
+		}
+	}
+	return out
+}
+
+// reads reports whether any source condition references one of facts.
+func reads(sources []string, facts ...string) bool {
+	for _, src := range sources {
+		refs, _ := oarcore.ConditionReferences(src)
+		for _, f := range facts {
+			if slices.Contains(refs, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // occurrence is one generated case's producer inputs.
@@ -649,7 +708,8 @@ type occurrence struct {
 	cell      AuthCell
 	sessID    string
 	tool      string
-	code      string
+	code      policycode.Code
+	mcpCode   string
 	data      map[string]any
 	fields    []fieldValue
 	confine   confine.Observation
@@ -688,7 +748,15 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 		case name == "tool":
 			o.tool = v.(string)
 		case name == "code":
-			o.code = v.(string)
+			code := v.(string)
+			o.code, _ = registered.Lookup(code)
+			if strings.HasPrefix(code, mcp.MCPServerCodePrefix) {
+				// A server code stays the machine code; undeclared, it raises MCP_TOOL_ERROR.
+				o.mcpCode = code
+				if o.code.IsZero() {
+					o.code = policycode.McpToolError
+				}
+			}
 		case name == "surface":
 			o.cell.SurfaceID = v.(string)
 		case name == "mode":
@@ -853,7 +921,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			_, _ = h.Policy.FormatDoomLoopReject(cctx, o.sessID, o.tool, maps.Clone(o.data), o.doomCount, o.doomCode)
 			break
 		}
-		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, Data: o.data})
+		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, MCPServerCode: o.mcpCode, Data: o.data})
 	case entryBlock:
 		_, _, _ = h.Policy.Block(cctx, o.rule.Anchor, sess, o.tool, nil, func(gc *oar.GuardContext) error {
 			if o.rule.Anchor == oar.AnchorWorkerReportCheck && o.recipient == RecipientWorker {

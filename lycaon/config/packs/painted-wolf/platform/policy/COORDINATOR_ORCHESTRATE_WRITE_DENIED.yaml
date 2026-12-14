@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Coordinator attempted a product source write on an orchestrate surface
 what: 'This did not run. While workers hold the changes, this session reads and directs.'
 cause: '{{ paintedwolf.workers_in_flight }} worker(s) running, {{ paintedwolf.results_pending }} result(s) not yet landed, rejected or shelved.'

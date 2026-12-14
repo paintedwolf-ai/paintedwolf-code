@@ -12,11 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -206,7 +207,7 @@ func TestParkedProgramInterruptions(t *testing.T) {
 			tc.end(t, f)
 			<-call.interrupted
 			status, winner := f.lease(t, call.parked.LeaseID())
-			if status != "interrupted" || winner.Kind != "program_done" || winner.Outcome != "interrupted" || winner.Code != toolrejection.ToolOwnerInterruptedCode || winner.Report != partial {
+			if status != "interrupted" || winner.Kind != "program_done" || winner.Outcome != "interrupted" || winner.Code != policycode.ToolOwnerInterrupted.String() || winner.Report != partial {
 				t.Fatalf("lease %s winner %+v", status, winner)
 			}
 			ended := f.loop.Deliveries.TakeEndedWaits(parkSession)
@@ -255,7 +256,7 @@ func TestRestartResolvesAParkedProgramFromItsReceipts(t *testing.T) {
 	})
 	testutil.FailErr(t, "recover wait leases", RecoverWaitLeases(t.Context(), after.loop.Subscriptions, after.store))
 	status, winner := after.lease(t, leaseID)
-	if status != "resolved" || winner.Outcome != "interrupted" || winner.Code != toolrejection.ToolOwnerInterruptedCode || winner.Report != receipts {
+	if status != "resolved" || winner.Outcome != "interrupted" || winner.Code != policycode.ToolOwnerInterrupted.String() || winner.Report != receipts {
 		t.Fatalf("recovered lease %s winner %+v", status, winner)
 	}
 	if delivery := <-after.resumed; delivery.LeaseID != leaseID || delivery.Condition.Report != receipts {

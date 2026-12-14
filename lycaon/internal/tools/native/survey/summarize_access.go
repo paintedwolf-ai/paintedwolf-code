@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -16,12 +17,17 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+type summaryTreeOpener interface {
+	OpenSummary(ctx context.Context, projectID string, root sourcecatalog.Root, scope sourcecatalog.TreeScope, wait time.Duration) (*sourcecatalog.SummaryReader, sourcecatalog.TreeStatus, error)
+	OpenDependencySummary(ctx context.Context, projectID string, root sourcecatalog.Root, scope sourcecatalog.TreeScope) (*sourcecatalog.SummaryReader, sourcecatalog.TreeStatus, error)
+}
+
 // Access is bound once from host facts; gathering services cannot replace its authority.
 type summaryAccess struct {
 	reads         *projectpaths.ReadSession
 	boundary      *sandbox.Boundary
 	catalog       sourceInventoryCatalog
-	trees         *sourcecatalog.TreeStores
+	trees         summaryTreeOpener
 	literalsIndex *sourcecatalog.LiteralSearch
 	projectID     string
 	profileID     string

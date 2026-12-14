@@ -8,7 +8,8 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -246,7 +247,7 @@ func (p *parkedProgram) lease() awaitstore.Lease {
 func programWinner(programID, outcome, report string) awaitstore.Condition {
 	condition := awaitstore.Condition{Kind: string(WaitTriggerProgramDone), ProgramID: programID, Outcome: outcome, Report: report}
 	if outcome == "interrupted" {
-		condition.Code = toolrejection.ToolOwnerInterruptedCode
+		condition.Code = policycode.ToolOwnerInterrupted.String()
 	}
 	return condition
 }

@@ -3,6 +3,7 @@ package toolfeedback
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -44,7 +47,7 @@ func TestRecoveryCopyUsesFrozenOfferedTools(t *testing.T) {
 			}
 			// Producer metadata cannot invent an offered recovery tool.
 			err := bp.RejectObservation(ctx, "read", "plan_write_only", nil, &toolrejection.ToolReject{
-				Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": "plans", "can_list_dir": true},
+				Code: policycode.ReadIsDirectory, Data: map[string]any{"path": "plans", "can_list_dir": true},
 			})
 			if err == nil {
 				t.Fatal("directory rejection missing")
@@ -53,7 +56,7 @@ func TestRecoveryCopyUsesFrozenOfferedTools(t *testing.T) {
 			if !ok || refusal.Copy == nil {
 				t.Fatalf("missing evaluated recovery: %v", err)
 			}
-			calls, _ := refusal.Facts.FeedbackFor("READ_IS_DIRECTORY").Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+			calls, _ := refusal.Facts.FeedbackFor(policycode.ReadIsDirectory).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
 			if got := len(calls) > 0; got != tc.listing {
 				t.Fatalf("listing recommendation = %v, want %v: %v", got, tc.listing, calls)
 			}
@@ -76,14 +79,18 @@ func TestRecoveryFactsAreLazyAndKeepTheirRequestSnapshot(t *testing.T) {
 		t.Fatal("recovery facts materialized before a rule referenced them")
 	}
 	testutil.FailErr(t, "publish selected recovery fact", gc.Ensure("paintedwolf.can_list_dir"))
-	if gc.ObservationData["can_list_dir"] != true {
+	act, err := oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation can_list_dir", err)
+	if act["paintedwolf.can_list_dir"] != true {
 		t.Fatal("recovery used a later tool list")
 	}
 	testutil.FailErr(t, "publish offered inventory", gc.Ensure("paintedwolf.offered_tools"))
-	if got, _ := gc.ObservationData["offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
+	act, err = oar.ProjectActivation(gc)
+	testutil.FailErr(t, "ProjectActivation offered_tools", err)
+	if got, _ := act["paintedwolf.offered_tools"].([]string); !slices.Equal(got, []string{"read", "list_dir"}) {
 		t.Fatalf("offered inventory lost frozen names: %v", got)
 	}
-	if _, exists := gc.ObservationData["can_read"]; exists {
+	if _, exists := act["paintedwolf.can_read"]; exists {
 		t.Fatal("unreferenced recovery fact was materialized")
 	}
 }
@@ -94,7 +101,7 @@ func TestLocalFetchRecoveryOnlyOffersCurrentCaptureTools(t *testing.T) {
 	testutil.FailErr(t, "load browser recovery vocabulary", err)
 	for _, offered := range [][]string{nil, {"capture_page"}, {"measure_page"}, {"capture_page", "measure_page"}} {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(offered))
-		err := bp.RejectObservation(ctx, "fetch_url", "fixture", nil, &toolrejection.ToolReject{Code: "FETCH_URL_BLOCKED", Data: map[string]any{"detail": "private address", "can_capture_page": true, "can_measure_page": true}})
+		err := bp.RejectObservation(ctx, "fetch_url", "fixture", nil, &toolrejection.ToolReject{Code: policycode.FetchUrlBlocked, Data: map[string]any{"detail": "private address", "can_capture_page": true, "can_measure_page": true}})
 		refusal, ok := guidance.RefusalFromError(err)
 		if !ok || refusal.Copy == nil {
 			t.Fatalf("missing refusal: %v", err)
@@ -122,10 +129,10 @@ func TestUnmatchedToolDiscoveryUsesCurrentPageFacts(t *testing.T) {
 		t.Run(state.name, func(t *testing.T) {
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"request_tools"}))
 			err := bp.RejectObservation(ctx, "request_tools", "fixture", nil, &toolrejection.ToolReject{
-				Code: "TOOL_REQUEST_UNMATCHED", Data: map[string]any{"need": "dispatch a worker", "available": []string{"task"}, "tool_discovery_status": state.status, "tool_discovery_has_more": state.more},
+				Code: policycode.ToolRequestUnmatched, Data: map[string]any{"need": "dispatch a worker", "available": []string{"task"}, "tool_discovery_status": state.status, "tool_discovery_has_more": state.more},
 			})
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != "TOOL_REQUEST_UNMATCHED" || len(refusal.Copy) == 0 {
+			if !ok || refusal.Code() != policycode.ToolRequestUnmatched || len(refusal.Copy) == 0 {
 				t.Fatalf("missing OAR recovery: %v", err)
 			}
 			fix := refusal.Copy["fix"]
@@ -212,9 +219,9 @@ func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
 						for _, name := range names {
 							data["can_"+name] = spoof
 						}
-						err := rejectScenarioObservation(t, bp, ctx, tool, vars, code, data)
+						err := rejectScenarioObservation(t, bp, ctx, tool, vars, policycodetest.Resolve(t, code), data)
 						refusal, ok := guidance.RefusalFromError(err)
-						if !ok || refusal.Code() != code || len(refusal.Copy) == 0 {
+						if !ok || refusal.Code().String() != code || len(refusal.Copy) == 0 {
 							t.Fatalf("missing evaluated %s recovery: %v", code, err)
 						}
 						if first != nil && !maps.Equal(first, refusal.Copy) {
@@ -271,8 +278,10 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 				gc.ObservationData = map[string]any{key: !offered}
 				tools.RegisterRecoveryFacts(ctx, gc)
 				testutil.FailErr(t, "publish availability", gc.Ensure(fact.Name))
-				if gc.ObservationData[key] != offered {
-					t.Fatalf("%s did not follow its frozen schema membership", fact.Name)
+				act, err := oar.ProjectActivation(gc)
+				testutil.FailErr(t, "ProjectActivation", err)
+				if act[fact.Name] != offered {
+					t.Fatalf("%s did not follow its frozen schema membership (got %v, want %v)", fact.Name, act[fact.Name], offered)
 				}
 				if len(gc.ObservationData) != 1 {
 					t.Fatal("unrequested recovery facts were materialized")
@@ -287,7 +296,9 @@ func TestRecoveryAvailabilityFactsMatchFrozenSchemas(t *testing.T) {
 
 func recoveryHostFacts(t *testing.T) []oar.HostFactDecl {
 	t.Helper()
-	doc, err := oar.LoadEngineDeclaration(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
+	raw, err := os.ReadFile(filepath.Join(testutil.CheckoutRoot(t), "lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml"))
+	testutil.FailErr(t, "read published recovery facts", err)
+	doc, err := oar.ParseEngineDeclaration(raw)
 	testutil.FailErr(t, "load published recovery facts", err)
 	return doc.HostFacts
 }
@@ -302,7 +313,7 @@ func TestBinaryReadRecoveryRequiresOfferedViewerAndSupportedFormat(t *testing.T)
 					if offered != nil {
 						ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered).WithPrograms(func(string) bool { return true }))
 					}
-					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: "READ_BINARY_DENIED", Data: map[string]any{
+					err := bp.RejectObservation(ctx, "read", "fixture", nil, &toolrejection.ToolReject{Code: policycode.ReadBinaryDenied, Data: map[string]any{
 						"path": "asset", "bytes": 4, "reason": "binary", "is_image": image, "workspace_image_supported": supported,
 						"can_view_image": true, "can_stat": true,
 					}})
@@ -350,6 +361,9 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, scenario)
 				gc := oar.NewGuardContext()
 				gc.ObservationData = maps.Clone(vars)
+				if wl, _ := vars["worker_leg"].(bool); wl {
+					gc.Session.WorkerLeg = true
+				}
 				tool, _ := vars["tool"].(string)
 				if tool == "" && len(entry.Tools) > 0 {
 					tool = entry.Tools[0]

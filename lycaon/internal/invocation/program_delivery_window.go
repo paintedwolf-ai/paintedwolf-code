@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -63,7 +64,7 @@ func validateDeliveryWindow(program string, w api.CommandProgramOutputWindow) er
 	if w.Truncated && (w.TailStartByte < w.HeadEndByte || w.TailStartByte > w.TotalBytes || w.OmittedBytes != w.TailStartByte-w.HeadEndByte || w.OmittedLines > w.TotalLines) {
 		return fmt.Errorf("invalid delivery window range")
 	}
-	if w.Limit != nil && (w.Complete || w.Limit.Code != "COMMAND_LIMIT_EXCEEDED" || w.Limit.LimitID == "" || w.Limit.Maximum < 1 || w.Limit.Observed <= w.Limit.Maximum) {
+	if w.Limit != nil && (w.Complete || w.Limit.Code != policycode.CommandLimitExceeded.String() || w.Limit.LimitID == "" || w.Limit.Maximum < 1 || w.Limit.Observed <= w.Limit.Maximum) {
 		return fmt.Errorf("invalid delivery limit")
 	}
 	return nil

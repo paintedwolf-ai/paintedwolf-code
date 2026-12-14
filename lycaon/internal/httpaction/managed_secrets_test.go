@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/httpcookies"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -199,7 +200,7 @@ func TestManagedSecretPolicySurvivesHTTPEncoding(t *testing.T) {
 				})
 				resolved.Finish(t.Context())
 				if decision == secretmatch.Withhold {
-					if reject := toolrejection.AsToolReject(runErr); reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode {
+					if reject := toolrejection.AsToolReject(runErr); reject == nil || reject.Code != policycode.OutboundSecretDenied {
 						t.Fatalf("unexpected withhold result: %v", runErr)
 					}
 				} else {
@@ -324,8 +325,8 @@ func TestHeldSecretLockedDuringHopWaitDisclosesNothing(t *testing.T) {
 	resolved.Finish(t.Context())
 
 	reject := toolrejection.AsToolReject(runErr)
-	if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != secretmatch.FaultStageVaultLocked {
-		t.Fatalf("locked during wait err = %v (reject=%+v), want %s with fault_stage=%s", runErr, reject, toolrejection.OutboundSecretScreenFailedCode, secretmatch.FaultStageVaultLocked)
+	if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != secretmatch.FaultStageVaultLocked {
+		t.Fatalf("locked during wait err = %v (reject=%+v), want %s with fault_stage=%s", runErr, reject, policycode.OutboundSecretScreenFailed, secretmatch.FaultStageVaultLocked)
 	}
 	if hits.Load() != 0 || seenAuth.Load().(string) != "" {
 		t.Fatalf("server hits=%d auth=%q after vault lock during wait, want 0 and empty", hits.Load(), seenAuth.Load())
@@ -409,7 +410,7 @@ func TestRefusalBeforeSendKeepsUnlockAndNothingDispatched(t *testing.T) {
 			switch mode {
 			case "route_denied":
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+				if reject == nil || reject.Code != policycode.HttpRequestHostDenied {
 					t.Fatalf("route_denied err = %v (reject=%+v), want HTTP_REQUEST_HOST_DENIED", runErr, reject)
 				}
 			case "request_canceled":
@@ -418,7 +419,7 @@ func TestRefusalBeforeSendKeepsUnlockAndNothingDispatched(t *testing.T) {
 				}
 			case "pre_wire_dial_failure":
 				reject := toolrejection.AsToolReject(runErr)
-				if reject == nil || reject.Code != "HTTP_REQUEST_FAILED" || reject.Data["http_ResponsesReceived"] != nil && reject.Data["http_responses_received"] != 0 {
+				if reject == nil || reject.Code != policycode.HttpRequestFailed || reject.Data["http_ResponsesReceived"] != nil && reject.Data["http_responses_received"] != 0 {
 					t.Fatalf("pre_wire_dial_failure err = %v (reject=%+v), want HTTP_REQUEST_FAILED with 0 responses", runErr, reject)
 				}
 			}
@@ -610,7 +611,7 @@ func TestBodyReceivedWithoutResponseIsHandedOffAndUnknown(t *testing.T) {
 	resolved.Finish(t.Context())
 
 	var tf *TransportFailure
-	if !errors.As(runErr, &tf) || tf.Reject == nil || tf.Reject.Code != "HTTP_REQUEST_FAILED" {
+	if !errors.As(runErr, &tf) || tf.Reject == nil || tf.Reject.Code != policycode.HttpRequestFailed {
 		t.Fatalf("partial send err = %v, want TransportFailure HTTP_REQUEST_FAILED", runErr)
 	}
 	// With no response the exchange outcome stays unknown.
@@ -702,7 +703,7 @@ func TestCompletedFirstHopCommitsOnceWhenRedirectDenied(t *testing.T) {
 	resolved.Finish(t.Context())
 
 	var tf *HopRefusal
-	if !errors.As(runErr, &tf) || tf.Reject == nil || tf.Reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if !errors.As(runErr, &tf) || tf.Reject == nil || tf.Reject.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("hop1 denied err = %v, want HopRefusal HTTP_REQUEST_HOST_DENIED", runErr)
 	}
 	if tf.Reject.Data["http_requests_started"] != 1 || tf.Reject.Data["http_responses_received"] != 1 || tf.Reject.Data["http_last_status"] != http.StatusFound {
@@ -817,8 +818,8 @@ func TestCookieWithholdContinuesWhileHeaderWithholdRefuses(t *testing.T) {
 	ctx2 := secretcap.WithResolution(t.Context(), resolved2)
 	_, runErr2 := Perform(ctx2, deps2, resolved2.Arguments, tc2, ExchangeOptions{})
 	resolved2.Finish(t.Context())
-	if reject2 := toolrejection.AsToolReject(runErr2); reject2 == nil || reject2.Code != toolrejection.OutboundSecretDeniedCode {
-		t.Fatalf("header withhold err = %v (reject=%+v), want %s", runErr2, reject2, toolrejection.OutboundSecretDeniedCode)
+	if reject2 := toolrejection.AsToolReject(runErr2); reject2 == nil || reject2.Code != policycode.OutboundSecretDenied {
+		t.Fatalf("header withhold err = %v (reject=%+v), want %s", runErr2, reject2, policycode.OutboundSecretDenied)
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("header withhold server hits = %d, want 0", hits.Load())
@@ -997,12 +998,12 @@ func TestRevocationDuringWaitFailsClosed(t *testing.T) {
 			reject := toolrejection.AsToolReject(runErr)
 			switch mode {
 			case "secret_revoked":
-				if reject == nil || reject.Code != "SECRET_REFERENCE_REVOKED" {
+				if reject == nil || reject.Code != policycode.SecretReferenceRevoked {
 					t.Fatalf("secret_revoked err = %v (reject=%+v), want SECRET_REFERENCE_REVOKED", runErr, reject)
 				}
 			case "classification_withdrawn":
-				if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != secretmatch.FaultStageRaise {
-					t.Fatalf("classification_withdrawn err = %v (reject=%+v), want %s (raise)", runErr, reject, toolrejection.OutboundSecretScreenFailedCode)
+				if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != secretmatch.FaultStageRaise {
+					t.Fatalf("classification_withdrawn err = %v (reject=%+v), want %s (raise)", runErr, reject, policycode.OutboundSecretScreenFailed)
 				}
 			}
 			if hits.Load() != 0 {
