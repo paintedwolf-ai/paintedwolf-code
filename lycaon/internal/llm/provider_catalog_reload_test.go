@@ -570,7 +570,7 @@ model_prompt_cache:
 
 	reg, err := NewRegistry(t.Context(), cat, nil, nil)
 	testutil.FailErr(t, "new registry", err)
-	defer reg.Close()
+	defer reg.Close(t.Context())
 
 	// Reload catalog to revB BEFORE rebuilding reg: ActiveCatalogRules is now revB,
 	// while reg's snapshot (route planning + routed provider) is still revA.
@@ -628,7 +628,7 @@ model_prompt_cache:
 	}
 
 	// Routed call before registry rebuild MUST encode revA (matching route planning), NOT revB.
-	pA, err := reg.Provider("openai-1")
+	pA, err := reg.Get("openai-1")
 	testutil.FailErr(t, "routed provider revA", err)
 	compA, err := pA.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete revA", err)
@@ -643,7 +643,7 @@ model_prompt_cache:
 	if !ok || plannedB.Mode != providerprofile.PromptCacheAutomaticPrefix || plannedB.Retention != "24h" {
 		t.Fatalf("planned policy after registry rebuild = (%+v, %v), want revB automatic_prefix/24h", plannedB, ok)
 	}
-	pB, err := reg.Provider("openai-1")
+	pB, err := reg.Get("openai-1")
 	testutil.FailErr(t, "routed provider revB", err)
 	compB, err := pB.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete revB", err)
