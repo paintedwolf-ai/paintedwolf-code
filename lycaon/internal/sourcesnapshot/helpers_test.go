@@ -44,6 +44,7 @@ func coverControlledRoots(t *testing.T, store *Store, roots ...string) {
 		}
 		return false
 	}
+	store.deltas.coverageComplete = store.coverageComplete
 	store.settleRoot = func(_ context.Context, p string, _ time.Duration) repochange.SettleStatus {
 		if store.coverageComplete(p) {
 			return repochange.SettleQuiet

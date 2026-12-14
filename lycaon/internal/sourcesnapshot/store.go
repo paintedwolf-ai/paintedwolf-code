@@ -275,7 +275,7 @@ func jobResultFresh(ctx context.Context, s *Store, req Request, expectedScopeKey
 		return true
 	}
 	for _, root := range req.Roots {
-		if finished.exact && !repochange.Coverage(root.Path).Complete {
+		if finished.exact && !storeCoverageComplete(s, root.Path) {
 			return false
 		}
 		if s.deltas.moved(root.Path, deltaPlan{upTo: finished.coveredUpTo}) {
