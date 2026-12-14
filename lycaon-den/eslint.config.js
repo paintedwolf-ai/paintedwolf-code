@@ -121,6 +121,7 @@ export default tseslint.config(
     ignores: ["src/**/*.test.{ts,tsx}"],
     rules: {
       "den/no-computation-in-jsx-callback": "error",
+      "den/no-error-text-branching": "error",
       "den/no-http-error-status-branching": "error",
       "den/no-keyed-settings-draft": "error",
       "den/no-native-smooth-scroll": "error",

@@ -5,6 +5,7 @@ import path from "node:path";
 import { ESLint } from "eslint";
 import invariants from "./invariants/index.js";
 import { cases as computationCases } from "./rules/no-computation-in-jsx-callback.js";
+import { cases as errorTextCases } from "./rules/no-error-text-branching.js";
 import { cases as statusCases } from "./rules/no-http-error-status-branching.js";
 import { cases as draftCases } from "./rules/no-keyed-settings-draft.js";
 import { cases as scrollCases } from "./rules/no-native-smooth-scroll.js";
@@ -34,6 +35,7 @@ const cases = [
   })),
   ...[
     ["den/no-computation-in-jsx-callback", computationCases],
+    ["den/no-error-text-branching", errorTextCases],
     ["den/no-http-error-status-branching", statusCases],
     ["den/no-keyed-settings-draft", draftCases],
     ["den/no-native-smooth-scroll", scrollCases],
