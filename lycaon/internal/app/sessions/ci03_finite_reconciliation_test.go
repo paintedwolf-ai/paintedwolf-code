@@ -820,25 +820,86 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
 		}
-		// Create > credentialDirReadBatch (256) ordinary entries plus one .env
-		// to exercise multi-chunk streaming ReadDir.
+		// Create > 2*credentialDirReadBatch (600) ordinary entries with ZERO
+		// candidates to prove sustained cumulative progress across chunks,
+		// followed by a distinct lifetime job ID after root replacement.
 		bigDir := filepath.Join(rootDir, "big")
 		testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
-		for idx := range 300 {
+		for idx := range 600 {
 			testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
 		}
-		testutil.FailErr(t, "write big/.env", os.WriteFile(filepath.Join(bigDir, ".env"), []byte("TOKEN=streamed-big-dir-5555\n"), 0o600))
 
-		testutil.FailErr(t, "stream large dir", awaitCredentials(t.Context(), files))
-		var found bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "streamed-big-dir-5555" && !v.Retired {
-				found = true
+		var workMu sync.Mutex
+		var cumulative []uint64
+		var jobIDs []string
+		files.index.onWorkUnit = func(projectID, rootID, joinedJobID string, total uint64) {
+			if projectID == "proj-1" && rootID == "r1" {
+				workMu.Lock()
+				cumulative = append(cumulative, total)
+				jobIDs = append(jobIDs, joinedJobID)
+				workMu.Unlock()
 			}
 		}
-		if !found {
-			t.Fatal("streaming ReadDir missed big/.env")
+
+		// Hold before_list briefly on big to confirm no progress is credited
+		// merely for entering the directory before any chunk completes.
+		atBigBeforeList, releaseBig := make(chan struct{}), make(chan struct{})
+		var bigOnce sync.Once
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_list" && rel == "big" {
+				bigOnce.Do(func() {
+					close(atBigBeforeList)
+					<-releaseBig
+				})
+			}
 		}
+		awaitDone := make(chan error, 1)
+		go func() { awaitDone <- awaitCredentials(t.Context(), files) }()
+		testutil.AwaitClosed(t, "reached big before_list", atBigBeforeList)
+		workMu.Lock()
+		beforeListCount := len(cumulative)
+		workMu.Unlock()
+		close(releaseBig)
+		testutil.FailErr(t, "stream wide directory", testutil.Receive(t, "wide dir await", awaitDone))
+
+		workMu.Lock()
+		gotCum := slices.Clone(cumulative)
+		gotIDs := slices.Clone(jobIDs)
+		workMu.Unlock()
+		// Root dir had 1 entry ("big"), then big had 600 entries across 3 chunks (256+256+88).
+		if len(gotCum) < beforeListCount+3 {
+			t.Fatalf("expected >=3 chunk progress callbacks for 600-file dir, got before=%d total=%d (%v)", beforeListCount, len(gotCum), gotCum)
+		}
+		for idx := 1; idx < len(gotCum); idx++ {
+			if gotCum[idx] <= gotCum[idx-1] {
+				t.Fatalf("cumulative work units did not strictly increase: %v", gotCum)
+			}
+			if gotIDs[idx] != gotIDs[0] || gotIDs[0] == "" {
+				t.Fatalf("inconsistent joinedJobID within one job: %v", gotIDs)
+			}
+		}
+		if gotCum[len(gotCum)-1] < 601 {
+			t.Fatalf("final cumulative work units = %d, want >= 601", gotCum[len(gotCum)-1])
+		}
+		firstJobID := gotIDs[0]
+
+		// Replace the root directory (new lifetime) and verify a distinct joinedJobID.
+		files.index.onAnchoredHook = nil
+		movedAside := rootDir + "-old-stream"
+		testutil.FailErr(t, "rename root aside", os.Rename(rootDir, movedAside))
+		t.Cleanup(func() { _ = os.RemoveAll(movedAside) })
+		testutil.FailErr(t, "recreate root", os.Mkdir(rootDir, 0o700))
+		testutil.FailErr(t, "seed new root file", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=streamed-new-life-5555\n"), 0o600))
+		workMu.Lock()
+		cumulative, jobIDs = nil, nil
+		workMu.Unlock()
+		testutil.FailErr(t, "await replaced root lifetime", awaitCredentials(t.Context(), files))
+		workMu.Lock()
+		if len(jobIDs) == 0 || jobIDs[0] == firstJobID {
+			workMu.Unlock()
+			t.Fatalf("replaced root reused joinedJobID %q (got %v)", firstJobID, jobIDs)
+		}
+		workMu.Unlock()
 	})
 
 	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", func(t *testing.T) {

@@ -193,6 +193,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 					stats.candidates.Add(1)
 				}
 				seen[target.rel] = true
+				i.reportWorkUnit(root, 1)
 			}
 		}
 		flushSeeds()
@@ -493,6 +494,9 @@ func (i *credentialIndex) streamAnchoredDirEntries(
 				subdirs = append(subdirs, child)
 			}
 		}
+		if len(entries) > 0 {
+			i.reportWorkUnit(root, uint64(len(entries)))
+		}
 		if errors.Is(readErr, io.EOF) {
 			return subdirs, nil
 		}
@@ -557,6 +561,17 @@ func (i *credentialIndex) processAnchoredEntry(
 		seen[entryRel] = true
 	}
 	return childDirEntry{}, nil
+}
+
+func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
+	if i.onWorkUnit == nil || delta == 0 {
+		return
+	}
+	cumulative := root.trace.jobWorkUnits.Add(delta)
+	i.mu.Lock()
+	jobID := root.joinedJobIDLocked()
+	i.mu.Unlock()
+	i.onWorkUnit(root.projectID, root.id, jobID, cumulative)
 }
 
 func (i *credentialIndex) descendAnchoredSubdirs(
