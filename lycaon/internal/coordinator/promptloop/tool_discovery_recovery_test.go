@@ -295,47 +295,73 @@ func TestRetiredScanToolReceivesTypedRecallRemedyOrScopedHelpAndHonorsDenies(t *
 	}
 
 	// Dynamic TOOL_NOT_OFFERED next-step substitution must verify the specific view on the frozen request:
-	// authorized scan.findings emits the recall call; generic recall without scan.findings falls through to otherwise.
+	// authorized scan.findings emits the recall call; generic-only and explicitly-denied fall through to otherwise.
 	authReachCtx := authorizedCtx
 	authReachCtx.Turn.TurnRootCountKnown = true
 	authReachCtx.Turn.TurnRootCount = 1
 	authReachCtx.Turn.RecallViewGrants = map[string]bool{"scan.findings": true}
+	retiredData := func() map[string]any {
+		return map[string]any{
+			"tool_retired_to_recall": true,
+			"tool_recall_view":       "scan.findings",
+			"tool_recall_call":       `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}`,
+			"offered_tools":          []string{"recall"},
+		}
+	}
+	extractRecordViewCall := func(fix string) (string, bool) {
+		for _, part := range strings.Split(fix, "`") {
+			trimmed := strings.TrimSpace(part)
+			if !strings.HasPrefix(trimmed, "{") {
+				continue
+			}
+			var decoded struct {
+				Record *struct {
+					View   string         `json:"view"`
+					Params map[string]any `json:"params"`
+				} `json:"record"`
+			}
+			if json.Unmarshal([]byte(trimmed), &decoded) == nil && decoded.Record != nil {
+				return decoded.Record.View, true
+			}
+		}
+		return "", false
+	}
+
 	authEvalErr := loop.Tools.Deps.BlockPlane.RejectObservation(
 		toolreach.WithRequest(t.Context(), tools.TurnReach(authReachCtx)),
 		"scan_query", "coordinator", map[string]any{"scan_ids": []any{"scan-1"}},
-		&toolrejection.ToolReject{
-			Code: "TOOL_NOT_OFFERED",
-			Data: map[string]any{
-				"tool_retired_to_recall": true,
-				"tool_recall_view":       "scan.findings",
-				"tool_recall_call":       `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}`,
-				"offered_tools":          []string{"recall"},
-			},
-		},
+		&toolrejection.ToolReject{Code: "TOOL_NOT_OFFERED", Data: retiredData()},
 	)
 	authRefusal, ok := guidance.RefusalFromError(authEvalErr)
-	if !ok || authRefusal.Copy == nil || !strings.Contains(authRefusal.Copy["fix"], `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}`) {
-		t.Fatalf("authorized TOOL_NOT_OFFERED should emit recall next step, got err=%v", authEvalErr)
+	if !ok || authRefusal.Copy == nil {
+		t.Fatalf("authorized TOOL_NOT_OFFERED missing refusal copy: err=%v", authEvalErr)
+	}
+	if gotView, found := extractRecordViewCall(authRefusal.Copy["fix"]); !found || gotView != "scan.findings" {
+		t.Fatalf("authorized TOOL_NOT_OFFERED should emit semantic scan.findings call, got view=%q found=%v fix=%q", gotView, found, authRefusal.Copy["fix"])
 	}
 
-	genericReachCtx := authorizedCtx
+	genericReachCtx := authReachCtx
 	genericReachCtx.Turn.TurnRecallViews = nil
 	genericReachCtx.Turn.RecallViewGrants = nil
-	genericEvalErr := loop.Tools.Deps.BlockPlane.RejectObservation(
-		toolreach.WithRequest(t.Context(), tools.TurnReach(genericReachCtx)),
-		"scan_query", "coordinator", map[string]any{"scan_ids": []any{"scan-1"}},
-		&toolrejection.ToolReject{
-			Code: "TOOL_NOT_OFFERED",
-			Data: map[string]any{
-				"tool_retired_to_recall": true,
-				"tool_recall_view":       "scan.findings",
-				"tool_recall_call":       `{"record":{"view":"scan.findings","params":{"scan_ids":["scan-1"]}}}`,
-				"offered_tools":          []string{"recall"},
-			},
-		},
-	)
-	genericRefusal, ok := guidance.RefusalFromError(genericEvalErr)
-	if !ok || genericRefusal.Copy == nil || strings.Contains(genericRefusal.Copy["fix"], `{"record":{"view":"scan.findings"`) {
-		t.Fatalf("generic-only TOOL_NOT_OFFERED must fall through to otherwise without suggesting denied view, got err=%v", genericEvalErr)
+
+	explicitDenyReachCtx := authReachCtx
+	explicitDenyReachCtx.Turn.RecallViewDenies = map[string]bool{"scan.findings": true}
+
+	for name, negCtx := range map[string]tools.ToolContext{
+		"generic recall without view grant": genericReachCtx,
+		"granted view explicitly denied":    explicitDenyReachCtx,
+	} {
+		negErr := loop.Tools.Deps.BlockPlane.RejectObservation(
+			toolreach.WithRequest(t.Context(), tools.TurnReach(negCtx)),
+			"scan_query", "coordinator", map[string]any{"scan_ids": []any{"scan-1"}},
+			&toolrejection.ToolReject{Code: "TOOL_NOT_OFFERED", Data: retiredData()},
+		)
+		negRefusal, ok := guidance.RefusalFromError(negErr)
+		if !ok || negRefusal.Copy == nil {
+			t.Fatalf("%s TOOL_NOT_OFFERED missing refusal copy: err=%v", name, negErr)
+		}
+		if gotView, found := extractRecordViewCall(negRefusal.Copy["fix"]); found {
+			t.Fatalf("%s TOOL_NOT_OFFERED must fall through to otherwise without emitting record call %q: fix=%q", name, gotView, negRefusal.Copy["fix"])
+		}
 	}
 }
