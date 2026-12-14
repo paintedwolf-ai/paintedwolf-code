@@ -71,7 +71,6 @@ func verifySkillInjections(
 		}
 		ledger.SetPreload(sessID, &turnload.SkillPreload{
 			Name:      sk.Name,
-			Tool:      trigger,
 			Resources: sk.Resources,
 		})
 		standing := ledger.Standing(sessID)
