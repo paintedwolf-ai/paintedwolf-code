@@ -8,17 +8,22 @@ import (
 	"strconv"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerWatchStateSnapshot provides initial reconciliation facts for coordinator worker and scan watches.
 type WorkerWatchStateSnapshot struct {
-	OpenDecisions         []OpenWorkerDecisionFact
-	SettledWorkers        []SettledWorkerFact
-	AllWorkersIdle        bool
-	HasWorkerCycle        bool
-	OverlayPromotePending bool
-	CompletedScans        []ScanDoneFact
+	OpenDecisions            []OpenWorkerDecisionFact
+	SettledWorkers           []SettledWorkerFact
+	AllWorkersIdle           bool
+	HasWorkerCycle           bool
+	OverlayPromotePending    bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
+	CompletedScans           []ScanDoneFact
 }
 
 // OpenWorkerDecisionFact describes an already-open worker decision at registration time.
@@ -46,15 +51,20 @@ type ScanDoneFact struct {
 
 // WorkerWatchEvent describes a live worker lifecycle event delivered to a coordinator session.
 type WorkerWatchEvent struct {
-	Kind                  string
-	WorkerHandle          string
-	JobID                 string
-	Outcome               string
-	Status                string
-	Summary               string
-	OccurrenceID          string
-	AllWorkersIdle        bool
-	OverlayPromotePending bool
+	Kind                     string
+	WorkerHandle             string
+	JobID                    string
+	Outcome                  string
+	Status                   string
+	Summary                  string
+	OccurrenceID             string
+	AllWorkersIdle           bool
+	OverlayPromotePending    bool
+	WholeSetUnknown          bool
+	WholeSetInterruptReason  string
+	WholeSetInterruptHandles []string
+	ParentGeneration         int64
+	HasParentGeneration      bool
 }
 
 // CoordinatorStateLookup resolves initial snapshot facts for coordinator watches on registration.
@@ -80,23 +90,34 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 	return fmt.Sprintf("level:%s:ep:%d", kind, altIdx)
 }
 
-func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, error) {
+func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, *awaitstore.ParentGenerationGuard, error) {
 	if req.Owner.Kind != OwnerSession {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	needsSnapshot := false
+	watchesAllWorkersIdle := false
 	for _, cond := range req.Conditions {
 		switch cond.Kind {
-		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
+		case "all_workers_idle":
+			needsSnapshot = true
+			watchesAllWorkersIdle = true
+		case "worker_decision_needed", "worker_failed", "next_worker_done", "overlay_promote_pending", "scan_done":
 			needsSnapshot = true
 		}
 	}
 	if !needsSnapshot {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	snap, ok, err := lookupCoordinatorState(s, ctx, req.Owner.SessionID)
 	if err != nil || !ok {
-		return nil, nil, err
+		return nil, nil, nil, err
+	}
+	var guard *awaitstore.ParentGenerationGuard
+	if watchesAllWorkersIdle && snap.HasParentGeneration && strings.TrimSpace(req.Owner.SessionID) != "" {
+		guard = &awaitstore.ParentGenerationGuard{
+			ParentSessionID: strings.TrimSpace(req.Owner.SessionID),
+			Expected:        snap.ParentGeneration,
+		}
 	}
 
 	var out []MatchInput
@@ -126,7 +147,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		case "worker_failed":
@@ -150,7 +171,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		case "next_worker_done":
@@ -179,21 +200,17 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		case "all_workers_idle":
-			if snap.HasWorkerCycle && snap.AllWorkersIdle {
-				cursors[levelArmedCursorKey("all_workers_idle", altIdx)] = "false"
-				cursors[levelEpisodeCursorKey("all_workers_idle", altIdx)] = "1"
-				out = append(out, MatchInput{
-					SourceKind:   "all_workers_idle",
-					OccurrenceID: fmt.Sprintf("all_workers_idle:%d:ep1", altIdx),
-					Outcome:      "satisfied",
-					Evidence:     map[string]any{"kind": "all_workers_idle"},
-				})
+			if match, matchCursors, ok := initialAllWorkersIdleMatch(req.Owner.SessionID, snap, altIdx); ok {
+				for k, v := range matchCursors {
+					cursors[k] = v
+				}
+				out = append(out, match)
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		case "overlay_promote_pending":
@@ -207,7 +224,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					Evidence:     map[string]any{"kind": "overlay_promote_pending"},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		case "scan_done":
@@ -225,12 +242,12 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					},
 				})
 				if !req.Repeat {
-					return out, cursors, nil
+					return out, cursors, guard, nil
 				}
 			}
 		}
 	}
-	return out, cursors, nil
+	return out, cursors, guard, nil
 }
 
 // RecordWorkerDecisionOpened delivers an open worker decision to matching coordinator watches
@@ -437,7 +454,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "all_workers_idle":
-				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "all_workers_idle", ev.AllWorkersIdle)
+				ok, err := evaluateAllWorkersIdleEvent(s, ctx, owner, reg, altIdx, ev)
 				if err != nil {
 					return claimed, err
 				}

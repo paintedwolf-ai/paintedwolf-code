@@ -66,7 +66,7 @@ func TestMidTurnSelectionFailureExpandsOnlyPermittedTools(t *testing.T) {
 func TestContinuationReconcilesRestoredVisibility(t *testing.T) {
 	ledger := NewLedger()
 	ledger.Restore("s", Standing{Tools: []Load{{Tool: "removed", Source: SourcePredicted}}}, nil)
-	ledger.ReconcileCatalog("s", []string{"task"}, RankingUnavailable)
+	ledger.ReconcileCatalog("s", Surface{Loadable: []string{"task"}}, RankingUnavailable)
 	if !ledger.FullCatalog("s") || !reflect.DeepEqual(ledger.Active("s"), map[string]bool{"task": true}) {
 		t.Fatalf("continuation = %+v", ledger.Standing("s"))
 	}

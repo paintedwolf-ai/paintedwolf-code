@@ -38,7 +38,7 @@ func TestParkedWorkerWaitSurvivesUndeliveredWorkflowWake(t *testing.T) {
 	if err != nil || !armed {
 		t.Fatalf("wait not armed: %v", err)
 	}
-	loop.Waits.OnTurnComplete(t.Context(), "s1", true)
+	loop.Waits.OnTurnComplete(t.Context(), "s1", HostTurnFacts())
 	loop.Nudges.drainPending(t.Context(), "s1", true)
 	after, armed, err := store.ForSession(t.Context(), "s1")
 	if err != nil || !armed || after.ID != before.ID || !after.Deadline.Equal(before.Deadline) {

@@ -258,6 +258,19 @@ type InvocationSource struct {
 	RepoTopLevel []string
 }
 
+// TurnWorkerRoster freezes the scoped worker round ordinals observed when a
+// model turn was compiled, distinguishing an unreadable roster, an absent
+// worker, a known roundless worker (ordinal 0), and a known round.
+type TurnWorkerRoster struct {
+	// Known is true when the host successfully read the scoped worker roster.
+	Known bool
+	// Unreadable is true when reading the scoped worker roster failed.
+	Unreadable bool
+	// Rounds maps each non-closed observed worker name to its latest round
+	// ordinal (0 when the worker had no rounds yet).
+	Rounds map[string]int64
+}
+
 // InvocationTurn carries the compiled model turn.
 type InvocationTurn struct {
 	ToolAccess    sandbox.ToolAccess
@@ -272,6 +285,9 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// TurnWorkerRoster freezes the scoped worker observation captured when the
+	// model turn was compiled, for invocation-time round revalidation.
+	TurnWorkerRoster TurnWorkerRoster
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid

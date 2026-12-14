@@ -37,6 +37,17 @@ type sessionSleep struct {
 	mover SleepMover
 	// caller is the tool call that parked the session, if one did.
 	caller waitCaller
+	// Structured hold metadata (body-free).
+	holdKind       SleepHoldKind
+	origin         TurnOrigin
+	trigger        string
+	leaseID        string
+	turnID         string
+	observedGen    int64
+	hasObservedGen bool
+	// explicitlyStopped fences late worker wakes after an explicit user stop
+	// until a new user turn interrupts/resumes the session.
+	explicitlyStopped bool
 	// activityID is non-empty exactly while an awaiting_wake lease is open.
 	activityID        string
 	activityStartedAt time.Time
@@ -49,6 +60,11 @@ const (
 	UserTurnSettled UserTurnContinuation = iota
 	// UserTurnContinues keeps the visible turn open.
 	UserTurnContinues
+	// UserTurnSettleOnQuiescence means the turn is otherwise eligible to settle
+	// idle, but a pending loop wake must drain first. If a real successor turn
+	// takes ownership, the successor governs settlement; if the loop goes
+	// quiescent instead, guarded deferred settlement completes.
+	UserTurnSettleOnQuiescence
 )
 
 func alwaysBreaksSleep(wake anchor.ID, completingJobID string) bool {
@@ -74,6 +90,13 @@ type sleepArm struct {
 	refusalHandles []string
 	mover          SleepMover
 	caller         waitCaller
+	holdKind       SleepHoldKind
+	origin         TurnOrigin
+	trigger        string
+	leaseID        string
+	turnID         string
+	observedGen    int64
+	hasObservedGen bool
 }
 
 // waitCaller is the tool call whose park armed a sleep.

@@ -11,28 +11,48 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// wakeDedupKey deduplicates owed wakes by owner, run, job, outcome, and lease
+// (never by worker name alone).
+type wakeDedupKey struct {
+	owner   string
+	runID   string
+	jobID   string
+	outcome string
+	leaseID string
+}
+
+func (k wakeDedupKey) active() bool {
+	return k.jobID != "" || k.leaseID != ""
+}
+
 // pendingLoopWake preserves wake ordering across prompt execution.
 type pendingLoopWake struct {
-	queue           *sessionNudgeQueue
-	ticket          *actionoutcome.Ticket
-	wake            anchor.ID
-	seq             uint64
-	raisedAt        time.Time
-	inform          anchor.ID
-	informHandled   bool
-	legID           string
-	completingJobID string
-	env             anchor.Envelope
-	runID           string
-	revision        int64
-	postTurnDrain   bool
+	queue              *sessionNudgeQueue
+	ticket             *actionoutcome.Ticket
+	wake               anchor.ID
+	seq                uint64
+	raisedAt           time.Time
+	inform             anchor.ID
+	informHandled      bool
+	legID              string
+	completingJobID    string
+	env                anchor.Envelope
+	runID              string
+	revision           int64
+	leaseID            string
+	postTurnDrain      bool
+	recoverOwedOnRetry bool
+	retryEpisode       uint64
+	dedupKey           wakeDedupKey
 }
 
 type sessionNudgeQueue struct {
 	mu       sync.Mutex
 	nudges   []pendingLoopWake
 	deferred []pendingLoopWake
+	held     []pendingLoopWake
 	closed   api.WakeReason
+	retry    completionRetryState
 }
 
 func (q *sessionNudgeQueue) push(n pendingLoopWake) {
@@ -51,6 +71,14 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 		n.ticket.QueuedRetry()
 		return
 	}
+	if n.dedupKey.active() {
+		for _, existing := range q.nudges {
+			if existing.dedupKey == n.dedupKey {
+				n.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", n.leaseID)
+				return
+			}
+		}
+	}
 	n.queue = q
 	n.ticket.Record(api.WakeStateQueued, "", "", "")
 	q.nudges = append(q.nudges, pendingLoopWake{})
@@ -59,13 +87,30 @@ func (q *sessionNudgeQueue) push(n pendingLoopWake) {
 }
 
 func (q *sessionNudgeQueue) close(reason api.WakeReason) {
+	if reason == "" {
+		reason = api.WakeReasonTurnSettled
+	}
 	q.mu.Lock()
 	q.closed = reason
 	q.nudges = append(q.nudges, q.deferred...)
+	q.nudges = append(q.nudges, q.held...)
 	items := q.nudges
 	q.nudges = nil
 	q.deferred = nil
+	q.held = nil
 	q.mu.Unlock()
+	q.retry.mu.Lock()
+	q.retry.stopped = true
+	q.retry.cancelReason = reason
+	q.retry.armed = false
+	if q.retry.timer != nil {
+		q.retry.timer.Stop()
+		q.retry.timer = nil
+	}
+	retryItems := q.retry.pending
+	q.retry.pending = nil
+	q.retry.mu.Unlock()
+	items = append(items, retryItems...)
 	for _, n := range items {
 		n.ticket.Record(api.WakeStateDropped, reason, "", "")
 	}
@@ -101,9 +146,65 @@ func (q *sessionNudgeQueue) deferWorker(d pendingLoopWake) {
 		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
 		return
 	}
+	if d.dedupKey.active() {
+		for _, existing := range q.deferred {
+			if existing.dedupKey == d.dedupKey {
+				d.ticket.Record(api.WakeStateDropped, api.WakeReasonTurnSettled, "", d.leaseID)
+				return
+			}
+		}
+	}
 	d.queue = q
 	d.ticket.Record(api.WakeStateDeferred, api.WakeReasonWorkerCycle, "", "")
 	q.deferred = append(q.deferred, d)
+}
+
+// holdForRelease preserves an owed wake behind a genuine human/approval/host
+// hold without waking or replacing that hold. Deduplicated by owner, run, job,
+// outcome, and lease.
+func (q *sessionNudgeQueue) holdForRelease(d pendingLoopWake, holdReason api.WakeReason) {
+	if d.wake == "" {
+		return
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed != "" {
+		d.ticket.Record(api.WakeStateDropped, q.closed, "", "")
+		return
+	}
+	if holdReason == "" {
+		holdReason = api.WakeReasonActiveHold
+	}
+	d.ticket.Record(api.WakeStateHeld, holdReason, "", d.leaseID)
+	if d.dedupKey.active() {
+		for _, existing := range q.held {
+			if existing.dedupKey == d.dedupKey {
+				return
+			}
+		}
+	}
+	// The initial ticket reached its terminal Held state; clear it so a later
+	// hold release mints a fresh ticket and close() never double-terminates it.
+	d.ticket = nil
+	d.queue = q
+	q.held = append(q.held, d)
+}
+
+func (q *sessionNudgeQueue) drainHeld() []pendingLoopWake {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.held) == 0 {
+		return nil
+	}
+	out := append([]pendingLoopWake(nil), q.held...)
+	q.held = nil
+	return out
+}
+
+func (q *sessionNudgeQueue) hasHeld() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.held) > 0
 }
 
 // removeRunningWorkerWakesForJob drops a terminal job's deferred wakes about it running.
