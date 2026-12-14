@@ -217,7 +217,7 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 			t, loader, "ACCESS_PRODUCER_RULE",
 			oar.AnchorToolPreInvoke,
 			`path_outside_scope == true && "docker_socket" in paintedwolf.action_host_resource_denials`,
-			[]string{"paintedwolf.action_host_resource_denials"},
+			[]string{"path_outside_scope", "paintedwolf.action_host_resource_denials"},
 		)
 		pipe := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 		pipe.EnableAnchor(oar.AnchorToolPreInvoke)
@@ -304,7 +304,7 @@ func TestOARAccessAndContentProducerToEvaluator(t *testing.T) {
 			t, loader, "DETECTOR_SIBLINGS_RULE",
 			oar.CoreAnchorModelInput,
 			`prompt_injection_score > 0.75 && jailbreak_score < 0.25 && size(pii_entities) == 1 && size(secret_matches) == 0`,
-			nil,
+			[]string{"prompt_injection_score", "jailbreak_score", "pii_entities", "secret_matches"},
 		)
 		reg := oar.NewDetectorRegistry()
 		reg.Register(stubScoreDetector{
@@ -398,7 +398,7 @@ func TestOARCountersProducerToEvaluator(t *testing.T) {
 
 	t.Run("live_engine_counter_store_advances_fire_count_across_occurrences", func(t *testing.T) {
 		t.Parallel()
-		firstRule := compileJSONRule(t, loader, "ENGINE_COUNTER_FIRST", oar.AnchorToolPreInvoke, `fire_count == 0`, nil)
+		firstRule := compileJSONRule(t, loader, "ENGINE_COUNTER_FIRST", oar.AnchorToolPreInvoke, `fire_count == 0`, nil, "increment_counter")
 		secondRule := compileJSONRule(t, loader, "ENGINE_COUNTER_SECOND", oar.AnchorToolPreInvoke, `fire_count == 1`, nil)
 		counters := oar.NewCounterStore()
 
