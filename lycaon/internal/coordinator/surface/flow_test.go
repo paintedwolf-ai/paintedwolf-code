@@ -417,3 +417,27 @@ func TestReadCoordinatorFlowBytes_emptyFileFailsClosed(t *testing.T) {
 		t.Fatal("expected error for whitespace-only coordinator-flow.yaml")
 	}
 }
+
+func TestFlowPresenceRoutesComputedFacts(t *testing.T) {
+	t.Parallel()
+	present := ComputeSurfaceFacts(api.CoordinatorRunContext{HasComposeDraft: true}, &api.Session{Posture: api.SessionPostureBuild}, nil, ImplementSessionState{WorkersInFlight: 2})
+	absent := ComputeSurfaceFacts(api.CoordinatorRunContext{}, &api.Session{Posture: "future"}, nil, ImplementSessionState{})
+	for _, fact := range []string{FactHasComposeDraft, FactWorkersInFlight, FactPosture} {
+		yes := FlowRule{When: []FlowCondition{{Fact: fact, Comparator: FlowCmpPresent}}, Out: FlowOutput{SurfaceID: "implement_routing"}}
+		no := FlowRule{When: []FlowCondition{{Fact: fact, Comparator: FlowCmpAbsent}}, Out: FlowOutput{SurfaceID: toolcontract.SurfaceImplementInvestigate}}
+		for _, rules := range [][]FlowRule{{yes, no}, {no, yes}} {
+			table := FlowTable{HitPolicy: "first", Rules: rules, Default: no.Out}
+			testutil.FailErr(t, "validate presence flow", ValidateFlowTable(table))
+			for _, tc := range []struct {
+				facts SurfaceFacts
+				want  string
+			}{{present, yes.Out.SurfaceID}, {absent, no.Out.SurfaceID}} {
+				ev, err := EvaluateFlow(table, tc.facts)
+				testutil.FailErr(t, "evaluate presence flow", err)
+				if ev.MatchedRuleIdx < 0 || ev.SurfaceID != tc.want {
+					t.Fatalf("fact %s=%v routed to %+v, want explicit %s", fact, tc.facts.AsMap()[fact], ev, tc.want)
+				}
+			}
+		}
+	}
+}
