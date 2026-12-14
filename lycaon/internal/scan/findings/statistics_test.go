@@ -7,6 +7,17 @@ import (
 )
 
 func TestCountAndStatisticsRepresentEmptyAndUnknownLevelsExplicitly(t *testing.T) {
+	empty := CountFindingsByLevel(nil)
+	for _, level := range api.AllFindingLevelValues() {
+		n, present := empty[string(level)]
+		if present != (level != api.FindingLevelUnknown) || n != 0 {
+			t.Fatalf("empty counts for %q: %v", level, empty)
+		}
+		got := CountFindingsByLevel([]api.SecurityFinding{{Level: level}})
+		if got[string(level)] != 1 {
+			t.Fatalf("counts for %q: %v", level, got)
+		}
+	}
 	findings := []api.SecurityFinding{
 		{RuleID: "r1", Level: api.FindingLevelHigh},
 		{RuleID: "r2", Level: ""},
