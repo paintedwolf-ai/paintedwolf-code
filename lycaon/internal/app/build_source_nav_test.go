@@ -463,19 +463,32 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	}
 
 	// 5. $output write refusal from a nested working directory (@output/$output stays read-only):
-	// assert typed refusal AND confirm no file was created under reach/.
+	// assert the exact SURVEY_PATH_ESCAPE rejection code and structured target AND confirm no file was created.
 	forbiddenPath := filepath.Join(f.OutputDir, "reach", "forbidden.txt")
 	rawWrite, writeErr := f.Call(t, t.Context(), "cd pkg && cat target.go > $output/reach/forbidden.txt")
+	var rejectCode string
+	var rejectTarget string
 	if writeErr != nil {
-		if reject := toolrejection.AsToolReject(writeErr); reject == nil {
+		reject := toolrejection.AsToolReject(writeErr)
+		if reject == nil {
 			t.Fatalf("expected typed ToolReject for $output write, got %v", writeErr)
 		}
+		rejectCode = reject.Code
+		rejectTarget, _ = reject.Data["path"].(string)
 	} else {
 		var writeOut command.ProgramOutcome
 		testutil.FailErr(t, "unmarshal write refusal outcome", json.Unmarshal([]byte(rawWrite), &writeOut))
 		if writeOut.Refusal == nil || writeOut.Status == 0 {
 			t.Fatalf("expected typed refusal for $output write, got outcome=%+v", writeOut)
 		}
+		rejectCode = writeOut.Refusal.Code
+		rejectTarget, _ = writeOut.Refusal.Details["path"].(string)
+	}
+	if rejectCode != "SURVEY_PATH_ESCAPE" {
+		t.Fatalf("$output write rejection code = %q, want SURVEY_PATH_ESCAPE", rejectCode)
+	}
+	if filepath.Base(rejectTarget) != "forbidden.txt" {
+		t.Fatalf("$output write rejection target = %q, want base forbidden.txt", rejectTarget)
 	}
 	if _, statErr := os.Lstat(forbiddenPath); !os.IsNotExist(statErr) {
 		t.Fatalf("$output write mutated disk: lstat(%s) = %v", forbiddenPath, statErr)
