@@ -37,7 +37,10 @@ def _seed_tb06_sqlite(db_path: pathlib.Path) -> None:
     conn = sqlite3.connect(db_path)
     conn.executescript(
         """
-        CREATE TABLE messages (id TEXT PRIMARY KEY, content TEXT);
+        CREATE TABLE messages (
+            id TEXT PRIMARY KEY, content TEXT, session_id TEXT, ord INTEGER,
+            tool_result_call_id TEXT, tool_result_json TEXT
+        );
         CREATE TABLE rewind_operations (operation_id TEXT PRIMARY KEY, status TEXT);
         CREATE TABLE source_operations (
             id TEXT PRIMARY KEY,
@@ -49,7 +52,8 @@ def _seed_tb06_sqlite(db_path: pathlib.Path) -> None:
             job_id TEXT,
             turn INTEGER,
             cause TEXT,
-            command_window_id TEXT
+            command_window_id TEXT,
+            tool_name TEXT
         );
         CREATE TABLE source_versions (
             id TEXT PRIMARY KEY,
@@ -91,12 +95,12 @@ def _seed_tb06_sqlite(db_path: pathlib.Path) -> None:
         );
         """
     )
-    conn.execute("INSERT INTO messages VALUES ('m1', 'edit files')")
+    conn.execute("INSERT INTO messages VALUES ('m1', 'edit files', 's1', 1, NULL, NULL)")
     conn.execute(
-        "INSERT INTO source_operations VALUES ('op1', 'p1', '', 'agent', '', 's1', '', 1, '', NULL)"
+        "INSERT INTO source_operations VALUES ('op1', 'p1', '', 'agent', '', 's1', '', 1, '', NULL, 'command')"
     )
     conn.execute(
-        "INSERT INTO source_operations VALUES ('op2', 'p1', 'job-w1', 'agent', '', 's1', 'job-w1', 1, '', NULL)"
+        "INSERT INTO source_operations VALUES ('op2', 'p1', 'job-w1', 'agent', '', 's1', 'job-w1', 1, '', NULL, 'command')"
     )
     conn.execute(
         "INSERT INTO source_versions VALUES ('v1', 'p1', 'f1', 'r1', 'a.go', 'content', 'aaa', 'op1', 1, 'working_file')"
@@ -378,7 +382,6 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
                             self.assertEqual(path, "/v1/projects/p1/editor-documents/doc%201/observe")
                         digest = sha256_bytes(target.read_bytes())
                         with closing(sqlite3.connect(db)) as conn, conn:
-                            conn.execute("ALTER TABLE source_operations ADD COLUMN tool_name TEXT")
                             conn.execute("UPDATE source_operations SET origin=? WHERE id='op1'",
                                          ("user" if author == "person" else "external",))
                             conn.execute("UPDATE source_versions SET path=?, content_sha256=? WHERE id='v1'",
