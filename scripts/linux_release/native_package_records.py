@@ -22,6 +22,19 @@ class PartialDiagnostics(TypedDict):
     packages: list[DiagnosticPackage]
 
 
+class CandidateSelection(TypedDict):
+    format_version: int
+    source: dict
+    provenance: dict
+    partial: bool
+    qualification_authority: bool
+    publication_authority: bool
+
+
+class NixSourceSelection(CandidateSelection):
+    nix_source_build: dict
+
+
 class CandidatePackage(TypedDict):
     family: str
     file: str

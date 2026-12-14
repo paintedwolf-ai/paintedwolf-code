@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import re
 
+from ..native_package_records import CandidateSelection
 from ..support_matrix import package_extensions
 from .. import installed_evidence as evidence
 
@@ -252,7 +253,7 @@ def diagnostic_main(arguments: list[str]) -> int:
                     or not (stat.S_ISDIR(info.st_mode) if path in {inputs, inputs / 'packages'} else stat.S_ISREG(info.st_mode))):
                 raise ValueError('diagnostic inputs must be physically staged read-only by the guest owner')
         selected = evidence.object_fields(read(inputs / 'candidate-selection.json'),
-            {'format_version', 'partial', 'qualification_authority', 'publication_authority', 'source', 'provenance'})
+            CandidateSelection.__required_keys__)
         if not isinstance(selected['source'], dict) or not isinstance(selected['provenance'], dict):
             raise ValueError('diagnostic selection requires typed source and producer identities')
         final = read(inputs / 'final-artifacts.json')

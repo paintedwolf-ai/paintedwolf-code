@@ -9,7 +9,7 @@ import shutil
 import tempfile
 
 from ..installed_evidence import FinalArtifacts, InstalledArtifact
-from ..native_package_records import CandidateInventory, CandidatePackage, DiagnosticPackage, PartialDiagnostics
+from ..native_package_records import CandidateInventory, CandidatePackage, CandidateSelection, DiagnosticPackage, NixSourceSelection, PartialDiagnostics
 from ..support_matrix import architectures, package_extensions
 from .artifact_bundle import download
 from .provenance import artifact_for_run
@@ -152,13 +152,13 @@ def prepare(api, repository, repository_id, run_id, artifact_id, controller, sou
                     identity={'kind':'file','sha256':actual['sha256']},
                 ))
             final=FinalArtifacts(format_version=1, source_commit=source_commit, artifacts=artifacts)
-            report={'format_version':1,'source':source,'provenance':selected,'partial':partial,
-                    'qualification_authority':False,'publication_authority':False}
+            report=CandidateSelection(format_version=1, source=source, provenance=selected, partial=partial,
+                                      qualification_authority=False, publication_authority=False)
             if with_nix_source_build and not partial:
                 from .nix_source_build import select as select_nix_build
                 proof = select_nix_build(api, selected, source, architecture, Path(temporary) / 'nix-stamp')
                 if proof is not None:
-                    report['nix_source_build'] = proof
+                    report = NixSourceSelection(**report, nix_source_build=proof)
             for name,value in [('final-artifacts.json',final),('candidate-selection.json',report)]:
                 (output/name).write_text(json.dumps(value,sort_keys=True,indent=2)+'\n')
             return report
