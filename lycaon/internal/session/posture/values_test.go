@@ -1,8 +1,13 @@
 package posture
 
 import (
+	"fmt"
+	"strings"
 	"testing"
+	"testing/fstest"
 
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,5 +61,39 @@ func TestPostureCatalogPropertiesCoverEveryPosture(t *testing.T) {
 	}
 	if tmpl, err := SurfaceTemplate(api.SessionPosture("bogus")); err == nil || tmpl != "" {
 		t.Errorf(`SurfaceTemplate("bogus") = %q, %v; want "", error`, tmpl, err)
+	}
+}
+
+func TestPostureCatalogFollowsBundledSourceChanges(t *testing.T) {
+	original, err := LoadCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("mutable source", func(t *testing.T) {
+		file := &fstest.MapFile{Data: []byte("postures: {}\n")}
+		configtest.Use(t, fstest.MapFS{config.SessionPostures.String(): file})
+		for _, id := range api.AllSessionPostureValues() {
+			if requires, err := RequiresAgent(id); err == nil || !requires {
+				t.Fatalf("missing catalog granted %q: requires=%v err=%v", id, requires, err)
+			}
+		}
+		for _, requires := range []bool{true, false} {
+			var data strings.Builder
+			data.WriteString("postures:\n")
+			for _, id := range api.AllSessionPostureValues() {
+				fmt.Fprintf(&data, "  %q:\n    surface_template: fixture\n    requires_agent: %t\n", id, requires)
+			}
+			file.Data = []byte(data.String())
+			for _, id := range api.AllSessionPostureValues() {
+				if got, err := RequiresAgent(id); err != nil || got != requires {
+					t.Fatalf("updated posture %q: requires=%v err=%v, want %v", id, got, err, requires)
+				}
+			}
+		}
+	})
+	for id, entry := range original {
+		if got, err := RequiresAgent(id); err != nil || got != entry.RequiresAgent {
+			t.Fatalf("restored posture %q: requires=%v err=%v, want %v", id, got, err, entry.RequiresAgent)
+		}
 	}
 }

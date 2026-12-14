@@ -70,15 +70,26 @@ func DecodeCatalog(data []byte, source string) (map[api.SessionPosture]CatalogEn
 	return entries, nil
 }
 
-// LoadCatalog reads and caches the shipped session-postures.yaml catalog.
+// LoadCatalog caches only immutable bundled catalogs. A disk overlay can
+// change without a source swap.
 func LoadCatalog() (map[api.SessionPosture]CatalogEntry, error) {
 	catalogMu.Lock()
 	defer catalogMu.Unlock()
-	if generation := config.SourceGeneration(); generation != catalogGen || (catalogData == nil && catalogErr == nil) {
-		catalogGen = generation
-		catalogData, catalogErr = loadShippedCatalog()
+	for {
+		generation := config.SourceGeneration()
+		if !config.SourceImmutable() {
+			return loadShippedCatalog()
+		}
+		if generation == catalogGen && (catalogData != nil || catalogErr != nil) {
+			return catalogData, catalogErr
+		}
+		data, err := loadShippedCatalog()
+		if generation != config.SourceGeneration() || !config.SourceImmutable() {
+			continue
+		}
+		catalogGen, catalogData, catalogErr = generation, data, err
+		return data, err
 	}
-	return catalogData, catalogErr
 }
 
 func loadShippedCatalog() (map[api.SessionPosture]CatalogEntry, error) {
