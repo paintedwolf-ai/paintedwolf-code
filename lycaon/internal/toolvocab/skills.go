@@ -476,6 +476,8 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["host_resources"]))
 		h.Write([]byte{0})
+		h.Write([]byte(sk.Metadata["paintedwolf.any_of_tools"]))
+		h.Write([]byte{0})
 		h.Write([]byte(sk.Metadata["any_of_tools"]))
 		h.Write([]byte{0})
 		h.Write([]byte(sk.Body))
