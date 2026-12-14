@@ -4,7 +4,7 @@ Maintained sources of truth: command help for text-search and patch syntax, `pyt
 
 ## Syntax-aware targeting
 
-Never claim structural equivalence from raw text matches. Use supported language parsers where available (such as `ast` in `python` or parser-backed scripts) to verify node kind, enclosing declaration, arity, and exact line/byte spans before editing. Use `command` with `rg -n PATTERN PATH` only to bound candidate files or when the target is a literal, comment, or formatting token rather than syntax shape.
+Never claim structural equivalence from raw text matches. Use supported language parsers where available (such as `ast` in `python` or parser-backed scripts) to verify node kind, enclosing declaration, arity, and exact line/byte spans before editing. Load `command` first if it is deferred, then use `command` with `rg -n PATTERN PATH` only to bound candidate files or when the target is a literal, comment, or formatting token rather than syntax shape.
 
 ## Safe rewrite loop
 
