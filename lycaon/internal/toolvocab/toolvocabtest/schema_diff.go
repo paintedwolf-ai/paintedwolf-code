@@ -25,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 // EnumKey identifies one string enum value at a dot-joined schema path on a tool.
@@ -198,7 +199,7 @@ func walkSchemaPathsAndEnums(schema map[string]any, prefix string, paths map[str
 			walkSchemaPathsAndEnums(child, p, paths, enums, depth+1)
 		}
 	}
-	for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, comb := range wireschema.Combinators() {
 		branches, _ := schema[comb].([]any)
 		for _, item := range branches {
 			if br, ok := item.(map[string]any); ok {
@@ -508,7 +509,7 @@ func schemaNodesAtPath(schema map[string]any, normPath string) []map[string]any 
 		} else if apSchema, ok := additionalPropSchema(node); ok {
 			walk(apSchema, tail, depth+1)
 		}
-		for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+		for _, comb := range wireschema.Combinators() {
 			branches, _ := node[comb].([]any)
 			for _, item := range branches {
 				if br, ok := item.(map[string]any); ok {
@@ -561,7 +562,7 @@ func nodeAcceptsType(n map[string]any, want string, depth int) bool {
 			}
 		}
 	}
-	for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+	for _, comb := range wireschema.Combinators() {
 		branches, _ := n[comb].([]any)
 		for _, item := range branches {
 			if br, ok := item.(map[string]any); ok && nodeAcceptsType(br, want, depth+1) {
@@ -602,7 +603,7 @@ func collectEnumsFromNodes(nodes []map[string]any) []string {
 		for _, lit := range extractStringEnumSlice(n["enum"]) {
 			seen[lit] = true
 		}
-		for _, comb := range []string{"oneOf", "anyOf", "allOf"} {
+		for _, comb := range wireschema.Combinators() {
 			branches, _ := n[comb].([]any)
 			for _, item := range branches {
 				if br, ok := item.(map[string]any); ok {
