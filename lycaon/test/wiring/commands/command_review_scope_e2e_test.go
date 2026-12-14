@@ -2,8 +2,10 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +42,7 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 			card := awaitContentApplyCard(t, ctx, run.h, run.session, done)
 			if card.ContentApply == nil || card.ContentApply.Tool != form.tool ||
 				!strings.HasSuffix(card.ContentApply.Path, form.file) ||
-				strings.TrimSpace(card.ContentApply.After) != strings.TrimSpace(form.wantAfter) {
+				!contentMatches(t, form.file, card.ContentApply.After, form.wantAfter) {
 				t.Fatalf("content_apply payload = %+v, want tool=%q path ending %q after=%q",
 					card.ContentApply, form.tool, form.file, form.wantAfter)
 			}
@@ -67,8 +69,8 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 			if len(pending) != 0 {
 				t.Fatalf("nonmatching rule %s left pending checkpoints: %+v", form.other, pending)
 			}
-			if got := run.read(t); got == form.seed {
-				t.Fatalf("a rule for %s held %s (%s)", form.other, form.name, form.tool)
+			if got := run.read(t); !contentMatches(t, form.file, got, form.wantAfter) {
+				t.Fatalf("nonmatching rule %s for %s (%s): file content = %q, want %q", form.other, form.name, form.tool, got, form.wantAfter)
 			}
 		})
 	}
@@ -136,6 +138,21 @@ func awaitTurnDone(t *testing.T, ctx context.Context, done <-chan error) {
 	case <-ctx.Done():
 		t.Fatalf("timed out waiting for turn completion after checkpoint resolution: %v", ctx.Err())
 	}
+}
+
+func contentMatches(t *testing.T, file, got, want string) bool {
+	t.Helper()
+	if strings.HasSuffix(file, ".json") {
+		var gotVal, wantVal any
+		if err := json.Unmarshal([]byte(got), &gotVal); err != nil {
+			t.Fatalf("parse got JSON %q: %v", got, err)
+		}
+		if err := json.Unmarshal([]byte(want), &wantVal); err != nil {
+			t.Fatalf("parse want JSON %q: %v", want, err)
+		}
+		return reflect.DeepEqual(gotVal, wantVal)
+	}
+	return got == want
 }
 
 type reviewScopeRun struct {
