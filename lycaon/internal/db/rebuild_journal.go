@@ -155,7 +155,7 @@ func finishRebuildPublication(path string, record rebuildJournal, afterMove func
 }
 
 func requireSealedRebuild(path string) error {
-	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+	for _, suffix := range StoreSidecarSuffixes() {
 		if _, err := os.Lstat(path + suffix); !os.IsNotExist(err) { // #nosec G703
 			if err != nil {
 				return err
