@@ -31,7 +31,7 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 	defer stop()
 
 	d := newDebouncer(15 * time.Millisecond)
-	defer d.Close()
+	defer func() { _ = d.retire(context.Background()) }()
 
 	// Single cause: opening bind
 	done1 := d.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
@@ -48,7 +48,7 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 
 	// Second resync folding after-events: resync A -> ordinary B -> resync A must stay mixed.
 	dLong := newDebouncer(500 * time.Millisecond)
-	defer dLong.Close()
+	defer func() { _ = dLong.retire(context.Background()) }()
 	dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
 	dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: "status.md", Kind: WorktreeChangeContent}}, SourceMutation, CauseMutationEvent)
 	done4 := dLong.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
@@ -58,7 +58,7 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 	// Cap collapse after ordinary input must stay identifiable as debounce_collapse (not generic mixed).
 	dCap := newDebouncer(500 * time.Millisecond)
 	dCap.maxPaths = 3
-	defer dCap.Close()
+	defer func() { _ = dCap.retire(context.Background()) }()
 	dCap.NotifyWorktreeChangesWithCause(t.Context(), root, []WorktreeChange{
 		{Path: "a.txt", Kind: WorktreeChangeContent},
 		{Path: "b.txt", Kind: WorktreeChangeContent},
