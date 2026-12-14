@@ -294,8 +294,11 @@ func engineIdentityDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) string { return gc.Anchor }),
 		bindScalar(KeyRejectionCode, srcReject, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.ObservedRejectCode.String() }),
-		bindScalar(KeySessionRole, srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
-			func(gc *GuardContext) string { return gc.Session.Role }),
+		bindOptionalScalar(KeySessionRole, srcGuard, allAnchorsApp, CaptureOccurrence, AuthorityEngine,
+			func(gc *GuardContext) (string, bool) {
+				role := strings.TrimSpace(gc.Session.Role)
+				return role, role != ""
+			}),
 		bindScalar(KeyToolProfile, srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
 			func(gc *GuardContext) string { return gc.Session.PermissionProfile }),
 		bindScalar(KeySessionPosture, srcGuard, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityEngine,
@@ -469,7 +472,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          f.Name,
-			FactType:       factDecl.Type,
+			FactType:      factDecl.Type,
 			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
 			Applicability: allAnchorsApp,
 			Capture:       CaptureOccurrence,
@@ -490,7 +493,7 @@ func diagnosticProjectionRegistrations(decl *EngineDeclaration, env *oarcore.Env
 		out = append(out, BindingRegistration{
 			Kind:          BindingKindFact,
 			Name:          "paintedwolf.assignment",
-			FactType:       oarcore.TypeString,
+			FactType:      oarcore.TypeString,
 			Source:        FactSource{Symbol: DiagnosticProjectionSourceSymbol, Kind: SourceDiagnostic},
 			Applicability: FactApplicability{Anchors: nonCredAnchors},
 			Capture:       CaptureOccurrence,

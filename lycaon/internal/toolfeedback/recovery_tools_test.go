@@ -358,6 +358,9 @@ func TestNextStepsRulesRenderNonEmptyRemediesWithoutReach(t *testing.T) {
 				vars := guidance.ScenarioVars(entry, scenario)
 				gc := oar.NewGuardContext()
 				gc.ObservationData = maps.Clone(vars)
+				if wl, _ := vars["worker_leg"].(bool); wl {
+					gc.Session.WorkerLeg = true
+				}
 				tool, _ := vars["tool"].(string)
 				if tool == "" && len(entry.Tools) > 0 {
 					tool = entry.Tools[0]

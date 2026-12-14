@@ -427,3 +427,112 @@ func TestInstalledDeclarationStructuralBindingAndParsedRuleParity(t *testing.T) 
 		t.Fatal("expected non-zero parsed rule references from shipped policy")
 	}
 }
+
+func TestSessionRoleAbsenceVsZeroAndIsolation(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	loader.SetDeclaration(decl)
+
+	compileRoleRule := func(id, expr string) *GuardPipeline {
+		t.Helper()
+		ruleYAML := fmt.Sprintf(`spec_version: "1.0"
+id: %s
+on: tool.pre_invoke
+kind: policy
+selector: {}
+effect: block
+requires_facts:
+  - paintedwolf.session_role
+when: '%s'
+what: %s fired
+`, id, expr, id)
+		rule := compileTestRuleYAML(t, loader, id, ruleYAML)
+		pipe := NewGuardPipeline(NewRuleSet([]*Rule{rule}), loader, NewCounterStore())
+		pipe.EnableAnchor(AnchorToolPreInvoke)
+		return pipe
+	}
+
+	emptyRolePipe := compileRoleRule("ROLE_EMPTY_RULE", `paintedwolf.session_role == ""`)
+	coordRolePipe := compileRoleRule("ROLE_COORD_RULE", `paintedwolf.session_role == "coordinator"`)
+	workerRolePipe := compileRoleRule("ROLE_WORKER_RULE", `paintedwolf.session_role == "worker"`)
+
+	// 1. Absent role: Present is false and no source is invented, while evaluation
+	// still observes the declaration's zero string default.
+	gcAbsent := NewGuardContext()
+	gcAbsent.Anchor = AnchorToolPreInvoke
+	pubAbsent, _, err := publishOccurrence(gcAbsent, decl)
+	testutil.FailErr(t, "publishOccurrence absent role", err)
+	if pubAbsent.Present(KeySessionRole.Name) {
+		t.Fatalf("absent session role must not be marked Present (source=%q)", pubAbsent.SourceOf(KeySessionRole.Name))
+	}
+	if src := pubAbsent.SourceOf(KeySessionRole.Name); src != "" {
+		t.Fatalf("absent session role invented source %q", src)
+	}
+	resEmpty, err := emptyRolePipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsent)
+	testutil.FailErr(t, "evaluate empty role rule on absent role", err)
+	if resEmpty.Decision == nil || resEmpty.Decision.Rule != "ROLE_EMPTY_RULE" {
+		t.Fatalf("absent role should default to empty string in evaluation, got %+v", resEmpty.Decision)
+	}
+	resCoordOnAbsent, err := coordRolePipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcAbsent)
+	testutil.FailErr(t, "evaluate coord role rule on absent role", err)
+	if resCoordOnAbsent.Decision != nil {
+		t.Fatalf("absent role must not fire coordinator rule, got %+v", resCoordOnAbsent.Decision)
+	}
+
+	// 2. Diagnostic-only role cannot populate or spoof paintedwolf.session_role.
+	gcDiagOnly := NewGuardContext()
+	gcDiagOnly.Anchor = AnchorToolPreInvoke
+	gcDiagOnly.ObservationData = map[string]any{"session_role": SessionRoleCoordinator}
+	pubDiag, _, err := publishOccurrence(gcDiagOnly, decl)
+	testutil.FailErr(t, "publishOccurrence diagnostic-only role", err)
+	if pubDiag.Present(KeySessionRole.Name) {
+		t.Fatalf("diagnostic-only session_role must not mark fact Present (source=%q)", pubDiag.SourceOf(KeySessionRole.Name))
+	}
+	resCoordDiag, err := coordRolePipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcDiagOnly)
+	testutil.FailErr(t, "evaluate coord rule on diagnostic-only role", err)
+	if resCoordDiag.Decision != nil {
+		t.Fatalf("diagnostic-only session_role spoofed coordinator rule: %+v", resCoordDiag.Decision)
+	}
+
+	// 3. Invalid role fails closed during publication.
+	gcInvalid := NewGuardContext()
+	gcInvalid.Anchor = AnchorToolPreInvoke
+	gcInvalid.Session.Role = "rogue"
+	if _, _, err := publishOccurrence(gcInvalid, decl); err == nil {
+		t.Fatal("invalid session role must fail closed during publication")
+	}
+
+	// 4. Real role marks Present with GuardContextSourceSymbol and evaluates accurately.
+	for _, tc := range []struct {
+		role       string
+		matchPipe  *GuardPipeline
+		matchRule  string
+		rejectPipe *GuardPipeline
+	}{
+		{SessionRoleCoordinator, coordRolePipe, "ROLE_COORD_RULE", workerRolePipe},
+		{SessionRoleWorker, workerRolePipe, "ROLE_WORKER_RULE", coordRolePipe},
+	} {
+		gcReal := NewGuardContext()
+		gcReal.Anchor = AnchorToolPreInvoke
+		gcReal.Session.Role = tc.role
+		pubReal, _, err := publishOccurrence(gcReal, decl)
+		testutil.FailErr(t, "publishOccurrence "+tc.role, err)
+		if !pubReal.Present(KeySessionRole.Name) {
+			t.Fatalf("real role %q must mark %s Present", tc.role, KeySessionRole.Name)
+		}
+		if src := pubReal.SourceOf(KeySessionRole.Name); src != GuardContextSourceSymbol {
+			t.Fatalf("real role %q source = %q, want %q", tc.role, src, GuardContextSourceSymbol)
+		}
+		resMatch, err := tc.matchPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcReal)
+		testutil.FailErr(t, "evaluate match rule for "+tc.role, err)
+		if resMatch.Decision == nil || resMatch.Decision.Rule != tc.matchRule {
+			t.Fatalf("real role %q did not fire %s: %+v", tc.role, tc.matchRule, resMatch.Decision)
+		}
+		resReject, err := tc.rejectPipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcReal)
+		testutil.FailErr(t, "evaluate non-matching rule for "+tc.role, err)
+		if resReject.Decision != nil {
+			t.Fatalf("real role %q fired non-matching rule: %+v", tc.role, resReject.Decision)
+		}
+	}
+}
