@@ -684,7 +684,7 @@ func runBoundedWorkerRejectionMatrix(
 				"parse_syntax_error":       true,
 				"parse_reason":             "syntax_error",
 				"parse_error":              "line 783",
-				"parse_errors":             "line 783: unexpected EOF",
+				"parse_errors":             []string{"line 783: unexpected EOF"},
 				"unhealthy_count":          pair[0],
 				"unhealthy_in_scope_count": pair[1],
 			}
