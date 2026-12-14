@@ -15,9 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -123,18 +125,49 @@ func (f *askBarrierFixture) setAskMode(ask bool) {
 
 func (f *askBarrierFixture) pageOutput(t *testing.T, handle string, cursor float64) (string, string, bool) {
 	t.Helper()
-	tool := &command.CommandOutputTool{Registry: f.Background}
-	args := map[string]any{"handle": handle}
-	if cursor > 0 {
-		args["cursor"] = cursor
+	svc := recall.NewService(recall.Deps{})
+	testutil.FailErr(t, "bind job.output", native.BindRecallDomainViews(svc, native.DomainViewBindings{
+		JobOutput: (&command.CommandOutputTool{Registry: f.Background}).Run,
+	}))
+	svc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(svc.RecordRegistry()))
+	svc.SetRecordOperationGate(func(_ context.Context, caller recall.Caller, view, op string, _ map[string]any) error {
+		if view != "job.output" || op != "command_output" || caller.SessionID != f.Session {
+			return fmt.Errorf("unexpected recall gate call: session=%q view=%q op=%q", caller.SessionID, view, op)
+		}
+		return nil
+	})
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
+
+	args := map[string]any{
+		"record": map[string]any{
+			"view": "job.output",
+			"params": map[string]any{
+				"handle": handle,
+				"cursor": int64(cursor),
+			},
+		},
 	}
-	raw, err := f.Invoke(t, t.Context(), "recall", args, tool.Run)
+	raw, err := f.Invoke(t, t.Context(), "recall", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		tc.Turn.TurnOfferedToolNames = []string{"recall"}
+		tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
+		tc.Turn.TurnRootCount = 1
+		tc.Turn.TurnRootCountKnown = true
+		return reg.Run(ctx, "recall", callArgs, tc)
+	})
 	testutil.FailErr(t, "run recall job.output", err)
+	var env recall.Result
+	testutil.FailErr(t, "decode recall envelope", json.Unmarshal([]byte(raw), &env))
+	if env.Record == nil || env.Record.View != "job.output" {
+		t.Fatalf("recall record = %+v, want view job.output", env.Record)
+	}
+	payloadBytes, err := json.Marshal(env.Record.Data)
+	testutil.FailErr(t, "marshal record data", err)
 	var decoded struct {
 		Chunks  []bgprocess.OutputChunk `json:"chunks"`
 		Running bool                    `json:"running"`
 	}
-	testutil.FailErr(t, "decode command_output", json.Unmarshal([]byte(raw), &decoded))
+	testutil.FailErr(t, "decode job.output record data", json.Unmarshal(payloadBytes, &decoded))
 	var stdout, stderr strings.Builder
 	for _, chunk := range decoded.Chunks {
 		if chunk.Stream == "stderr" {
