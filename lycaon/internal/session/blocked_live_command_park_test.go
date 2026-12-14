@@ -259,7 +259,7 @@ func (c *recoveryCaptureClient) Stream(ctx context.Context, req modelcall.Comple
 	return c.LLMClient.Stream(ctx, req)
 }
 
-func assertFailedRecoveryBaseline(t *testing.T, sessionStore *store.Repositories, sessID string) (store.CompactionView, map[string]int64, []api.Message) {
+func assertFailedRecoveryBaseline(t *testing.T, sessionStore *store.Repositories, sessID string) (*store.CompactionView, map[string]int64, []api.Message) {
 	t.Helper()
 	got, err := sessionStore.Sessions.Get(t.Context(), sessID)
 	testutil.FailErr(t, "get session after failure", err)
@@ -267,7 +267,7 @@ func assertFailedRecoveryBaseline(t *testing.T, sessionStore *store.Repositories
 		t.Fatalf("failed synthesis lost its independent baseline: generation %d", got.CompactionGeneration)
 	}
 	failedView, ok, viewErr := sessionStore.Compaction.GetCompactionView(t.Context(), sessID)
-	if viewErr != nil || !ok || failedView.Continuation == nil {
+	if viewErr != nil || !ok || failedView == nil || failedView.Continuation == nil {
 		t.Fatalf("failed synthesis did not retain a view: ok=%v err=%v", ok, viewErr)
 	}
 	if failedView.Continuation.Reason != "references_only" || failedView.Continuation.ThroughOrd == 0 || failedView.Continuation.SummaryThroughOrd != 0 || failedView.CoveredThroughOrd <= failedView.Continuation.ThroughOrd {
@@ -315,7 +315,7 @@ func assertImmediateRecoveryDeliveryAndBudget(
 	t *testing.T,
 	cfg compaction.CompactionConfig,
 	retryReq modelcall.CompletionRequest,
-	failedView store.CompactionView,
+	failedView *store.CompactionView,
 	ordByID map[string]int64,
 	retainedTail []api.Message,
 ) {
