@@ -57,34 +57,42 @@ func historicalSignalBoundaryFor(msg Message, waitBoundary, kickBoundary int) in
 }
 
 func lastHistoricalSignalBoundary(messages []Message) int {
-	for i := len(messages) - 1; i >= 0; i-- {
-		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
-		if isAssistant || IsUserIntentMessage(messages[i]) {
+	return lastHistoricalSignalBoundaryBy(len(messages), func(i int) Message { return messages[i] })
+}
+
+func lastHistoricalSignalBoundaryBy(n int, at func(int) Message) int {
+	for i := n - 1; i >= 0; i-- {
+		msg := at(i)
+		isAssistant := msg.Role == MessageRoleAssistant && !IsAgentNoteMessage(msg)
+		if isAssistant || IsUserIntentMessage(msg) {
 			return i
 		}
 	}
 	return -1
 }
 
-// lastHistoricalKickBoundary distinguishes host kicks delivered immediately
+// LastHistoricalKickBoundaryBy returns the index at or before which host kicks
+// are historical (aged). It distinguishes host kicks delivered immediately
 // before the triggering user intent of the current undecided turn from prior
-// consumed kicks. When the last meaningful boundary (non-note assistant or
-// user intent) is a user intent, any trailing non-decision signals (such as
-// host guidance or another fresh kick) do not expire kicks delivered after the
-// preceding assistant or earlier user-intent boundary. Those kicks stay live
-// for first use and expire once the assistant responds or a later user turn arrives.
-func lastHistoricalKickBoundary(messages []Message) int {
-	lastIdx := lastHistoricalSignalBoundary(messages)
-	if lastIdx < 0 || !IsUserIntentMessage(messages[lastIdx]) {
+// consumed kicks, while aging kicks preceding an earlier user intent or real
+// assistant reply.
+func LastHistoricalKickBoundaryBy(n int, at func(int) Message) int {
+	lastIdx := lastHistoricalSignalBoundaryBy(n, at)
+	if lastIdx < 0 || !IsUserIntentMessage(at(lastIdx)) {
 		return lastIdx
 	}
 	for i := lastIdx - 1; i >= 0; i-- {
-		isAssistant := messages[i].Role == MessageRoleAssistant && !IsAgentNoteMessage(messages[i])
-		if isAssistant || IsUserIntentMessage(messages[i]) {
+		msg := at(i)
+		isAssistant := msg.Role == MessageRoleAssistant && !IsAgentNoteMessage(msg)
+		if isAssistant || IsUserIntentMessage(msg) {
 			return i
 		}
 	}
 	return -1
+}
+
+func lastHistoricalKickBoundary(messages []Message) int {
+	return LastHistoricalKickBoundaryBy(len(messages), func(i int) Message { return messages[i] })
 }
 
 func isWorkerFinishedHostSignal(signalID string) bool {
