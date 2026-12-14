@@ -57,34 +57,36 @@ func formatterPriorities() []invariants.Exemption {
 // Configuration choices are tied to the setting that makes the choice.
 // Even within a single catalog, a second selector needs its own review.
 func independentConfiguration() []invariants.Exemption {
- const root = "lycaon/config/packs/painted-wolf/"
- const platform = root+"platform/"
- var rows []invariants.Exemption
- add:=func(file,location,domain,reason string,members ...string){
- rows=append(rows,invariants.Exemption{Key:copyIdentity(file,location,domain,invariants.SortedMembers(members)),Reason:reason})
- }
- add("lycaon/config/oar-portable-pack/read-outside-scope.yaml","/selector/tools","evidence-kinds","The portable example limits attempts by tool name independently of host evidence types.","read","grep")
- add(platform+"tools/native-tools.yaml","/tool_classes/targeted_inspection","evidence-kinds","The targeted inspection class describes tools that can answer a focused request. Evidence kinds describe observations.","read","grep")
- add(platform+"shared/intake/change_size/question.yaml","/options","CompletionReportAskEffort","Intake asks for the size of a change, independent of the estimated effort to act on a completion report.","small","medium","large")
- add(platform+"tools/native-operations.yaml","/execution_capabilities/http_request","ConsequenceCode","This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.","direct_ip","loopback_connect")
- add(platform+"tools/schemas/complete_leg.yaml","/schema/properties/findings/items/properties/severity/enum","FindingLevel","Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.","low","medium","high")
- for _,index:=range []int{4,5,6,22,23,24,25,29}{
- efforts:=[]string{"low","medium","high"}
- if index==29{efforts=[]string{"low","high"}}
- add(platform+"host/providers.yaml",fmt.Sprintf("/model_thinking/%d/controls/efforts",index),"FindingLevel","Each model advertises its supported reasoning settings independently of scanner findings.",efforts...)
- }
- add(platform+"host/coordinator-surfaces.yaml","/workflow_compose/floor","tool-names","These are minimum tools for the compose turn. Adding a registered tool should not implicitly offer it.","ask_user","recall","state_start","workflow_catalog_summaries","workflow_compose","workflow_compose_from_template","workflow_persist")
- add(root+"scan-guidance/host/next-steps/SCAN_QUERY_ACCOUNTING_INACTIVE.yaml","/mentions","tool-names","The recovery step identifies the tools its instruction mentions, independently of tool availability.","scan_query","scan_summary")
- const persona=root+"security-survey/agents/prompts/_persona-contract.yaml"
- add(persona,"/agents/security-reviewer/delta/process/0/variants/0/tools","tool-names","The security reviewer can consult an existing scan when the scan tools are available.","scan_query","scan_summary")
- add(persona,"/agents/security-reviewer/delta/process/1/variants/0/tools","tool-names","This process variant is conditional on access to both repository inspection tools.","summarize","survey_repo")
- const exclusions="lycaon/config/runtime/model-role-exclusions.yaml"
- for i,providers:=range [][]string{
- {"openai","anthropic","azure","gemini","vertex-express","vertex","fireworks","deepinfra","together","bedrock","openrouter","cloudflare-workers-ai","scaleway","mistral","cerebras","doubleword"},
- {"openai","azure","gemini","vertex-express","vertex","fireworks","deepinfra","together","bedrock","openrouter","cloudflare-workers-ai","scaleway","mistral","cerebras","doubleword"},
- {"openai","azure"},{"gemini","vertex-express","vertex"},
- }{
- add(exclusions,fmt.Sprintf("/rules/%d/providers",i),"provider-kinds","This interface exclusion is scoped to providers with catalog evidence. It must not automatically exclude every provider.",providers...)
- }
- return rows
+	const root = "lycaon/config/packs/painted-wolf/"
+	const platform = root + "platform/"
+	var rows []invariants.Exemption
+	add := func(file, location, domain, reason string, members ...string) {
+		rows = append(rows, invariants.Exemption{Key: copyIdentity(file, location, domain, invariants.SortedMembers(members)), Reason: reason})
+	}
+	add("lycaon/config/oar-portable-pack/read-outside-scope.yaml", "/selector/tools", "evidence-kinds", "The portable example limits attempts by tool name independently of host evidence types.", "read", "grep")
+	add(platform+"tools/native-tools.yaml", "/tool_classes/targeted_inspection", "evidence-kinds", "The targeted inspection class describes tools that can answer a focused request. Evidence kinds describe observations.", "read", "grep")
+	add(platform+"shared/intake/change_size/question.yaml", "/options", "CompletionReportAskEffort", "Intake asks for the size of a change, independent of the estimated effort to act on a completion report.", "small", "medium", "large")
+	add(platform+"tools/native-operations.yaml", "/execution_capabilities/http_request", "ConsequenceCode", "This network operation declares the capabilities it can request. Consequence codes also describe unrelated decisions.", "direct_ip", "loopback_connect")
+	add(platform+"tools/schemas/complete_leg.yaml", "/schema/properties/findings/items/properties/severity/enum", "FindingLevel", "Only vulnerability claims carry a severity band. A scanner finding has a separate scale with critical and informational levels.", "low", "medium", "high")
+	for _, index := range []int{4, 5, 6, 22, 23, 24, 25, 29} {
+		efforts := []string{"low", "medium", "high"}
+		if index == 29 {
+			efforts = []string{"low", "high"}
+		}
+		add(platform+"host/providers.yaml", fmt.Sprintf("/model_thinking/%d/controls/efforts", index), "FindingLevel", "Each model advertises its supported reasoning settings independently of scanner findings.", efforts...)
+	}
+	add(platform+"host/coordinator-surfaces.yaml", "/workflow_compose/floor", "tool-names", "These are minimum tools for the compose turn. Adding a registered tool should not implicitly offer it.", "ask_user", "recall", "state_start", "workflow_catalog_summaries", "workflow_compose", "workflow_compose_from_template", "workflow_persist")
+	add(root+"scan-guidance/host/next-steps/SCAN_QUERY_ACCOUNTING_INACTIVE.yaml", "/mentions", "tool-names", "The recovery step identifies the tools its instruction mentions, independently of tool availability.", "scan_query", "scan_summary")
+	const persona = root + "security-survey/agents/prompts/_persona-contract.yaml"
+	add(persona, "/agents/security-reviewer/delta/process/0/variants/0/tools", "tool-names", "The security reviewer can consult an existing scan when the scan tools are available.", "scan_query", "scan_summary")
+	add(persona, "/agents/security-reviewer/delta/process/1/variants/0/tools", "tool-names", "This process variant is conditional on access to both repository inspection tools.", "summarize", "survey_repo")
+	const exclusions = "lycaon/config/runtime/model-role-exclusions.yaml"
+	for i, providers := range [][]string{
+		{"openai", "anthropic", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
+		{"openai", "azure", "gemini", "vertex-express", "vertex", "fireworks", "deepinfra", "together", "bedrock", "openrouter", "cloudflare-workers-ai", "scaleway", "mistral", "cerebras", "doubleword"},
+		{"openai", "azure"}, {"gemini", "vertex-express", "vertex"},
+	} {
+		add(exclusions, fmt.Sprintf("/rules/%d/providers", i), "provider-kinds", "This interface exclusion is scoped to providers with catalog evidence. It must not automatically exclude every provider.", providers...)
+	}
+	return rows
 }

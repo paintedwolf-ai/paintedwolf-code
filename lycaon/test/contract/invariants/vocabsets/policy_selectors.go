@@ -24,8 +24,12 @@ func policySelectors(r *invariants.Run) selectorProof {
 		const root = "lycaon/config/packs/painted-wolf/"
 		const tools = root + "platform/tools/"
 		var native nativemanifest.Config
- var classes struct { ToolClasses map[string][]string `yaml:"tool_classes"` }
- if err:=yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"),&classes);err!=nil{return result,err}
+		var classes struct {
+			ToolClasses map[string][]string `yaml:"tool_classes"`
+		}
+		if err := yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"), &classes); err != nil {
+			return result, err
+		}
 		if err := yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"), &native); err != nil {
 			return result, err
 		}
@@ -35,33 +39,37 @@ func policySelectors(r *invariants.Run) selectorProof {
 		}
 		for _, spec := range []struct {
 			pack, group, arg, anchor string
-			required         bool
-			rules            []string
+			required                 bool
+			rules                    []string
 		}{
 			{"browser", "terminal", "id", "tool.rejected", true, []string{"TERMINAL_ID_REQUIRED"}},
 			{"browser", "terminal", "id", "tool.rejected", false, []string{"TERMINAL_NOT_FOUND"}},
 			{"browser", "visual", "id", "tool.rejected", true, []string{"PAGE_ID_REQUIRED"}},
 			{"security", "terminal", "", "tool.post_invoke", false, []string{"SANDBOX_TERMINAL_OPERATION_REFUSED"}},
-			{"platform","visual","handle","tool.rejected",false,[]string{"RENDER_HANDLE_NOT_FOUND"}},
- {"platform","","delivery","tool.rejected",false,[]string{"WATCH_CONDITION_INVALID","WATCH_WAKE_NOT_ALLOWED"}},
- {"platform","","variable","tool.rejected",false,[]string{"SECRET_VARIABLE_INVALID"}},
- {"scan-guidance","scan_drilldown","","tool.rejected",false,[]string{"SCAN_PROJECT_DIR_HOST"}},
- {"platform", "", "version_id", "tool.rejected", false, []string{"SOURCE_VERSION_NOT_FOUND", "SOURCE_VERSION_PATH_MISMATCH", "SOURCE_VERSION_UNAVAILABLE"}},
+			{"platform", "visual", "handle", "tool.rejected", false, []string{"RENDER_HANDLE_NOT_FOUND"}},
+			{"platform", "", "delivery", "tool.rejected", false, []string{"WATCH_CONDITION_INVALID", "WATCH_WAKE_NOT_ALLOWED"}},
+			{"platform", "", "variable", "tool.rejected", false, []string{"SECRET_VARIABLE_INVALID"}},
+			{"scan-guidance", "scan_drilldown", "", "tool.rejected", false, []string{"SCAN_PROJECT_DIR_HOST"}},
+			{"platform", "", "version_id", "tool.rejected", false, []string{"SOURCE_VERSION_NOT_FOUND", "SOURCE_VERSION_PATH_MISMATCH", "SOURCE_VERSION_UNAVAILABLE"}},
 			{"scan-guidance", "", "scan_ids", "tool.rejected", false, []string{"SCAN_NOT_COMPLETE", "SCAN_NOT_FOUND"}},
 		} {
 			var want []string
-			group:=native.Native[spec.group]
- if spec.group=="scan_drilldown" {group=classes.ToolClasses[spec.group]}
- for tool, entry := range schemas.Tools {
+			group := native.Native[spec.group]
+			if spec.group == "scan_drilldown" {
+				group = classes.ToolClasses[spec.group]
+			}
+			for tool, entry := range schemas.Tools {
 				if spec.group != "" && !slices.Contains(group, tool) {
 					continue
 				}
 				props, _ := entry.Schema["properties"].(map[string]any)
-				if spec.arg=="variable" {
- secret,_:=props["secret"].(map[string]any)
- nested,_:=secret["properties"].(map[string]any)
- if props[spec.arg]==nil && nested[spec.arg]==nil {continue}
- } else if spec.arg != "" && props[spec.arg] == nil {
+				if spec.arg == "variable" {
+					secret, _ := props["secret"].(map[string]any)
+					nested, _ := secret["properties"].(map[string]any)
+					if props[spec.arg] == nil && nested[spec.arg] == nil {
+						continue
+					}
+				} else if spec.arg != "" && props[spec.arg] == nil {
 					continue
 				}
 				required, _ := entry.Schema["required"].([]any)
