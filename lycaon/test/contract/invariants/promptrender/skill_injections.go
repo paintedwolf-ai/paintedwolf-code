@@ -21,9 +21,10 @@ func toolEventTrigger(cat turnload.Catalog, auth hoststate.TurnAuthority) string
 	return ""
 }
 
-// Exercise real turnload.Ledger transitions for tool-event claiming, second-call
-// suppression, preload-vs-pointer standing state, and preload suppression without
-// invoking template renderers.
+// Exercise real turnload.Ledger lifecycle transitions across turns on one ledger:
+// floor-only tools cannot claim events, an opening preload suppresses claims,
+// the next turn clears the preload and allows a qualifying event (suppressing a
+// second claim), and pointer/claim state does not leak to a subsequent turn.
 func verifySkillInjections(
 	label string,
 	auth hoststate.TurnAuthority,
@@ -40,72 +41,88 @@ func verifySkillInjections(
 		request = "check host surface"
 	)
 	deferred := auth.Plan.DeferredNames()
-	opening := turnload.TurnOpening{
-		OpeningMessageID: "turn-1",
+	trigger := toolEventTrigger(cat, auth)
+	ledger := turnload.NewLedger()
+
+	// Verify no floor-only offered tool can claim a tool event.
+	ledger.BeginTurn(sessID, turnload.TurnOpening{
+		OpeningMessageID: "turn-floor",
 		Request:          request,
 		Loadable:         deferred,
-	}
-
-	// Verify floor-only offered tools cannot claim a tool event, and a real
-	// offered loadable non-skipped tool claims once and suppresses a second claim.
-	eventLedger := turnload.NewLedger()
-	eventLedger.BeginTurn(sessID, opening, turnload.Decision{})
+	}, turnload.Decision{})
 	for _, tool := range auth.Offered {
 		if !slices.Contains(deferred, tool) {
-			if _, ok := eventLedger.ClaimToolEvent(sessID, tool); ok {
+			if _, ok := ledger.ClaimToolEvent(sessID, tool); ok {
 				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: floor-only tool %s claimed tool event", label, tool))
 			}
-			break
-		}
-	}
-	trigger := toolEventTrigger(cat, auth)
-	if trigger != "" {
-		gotReq, ok := eventLedger.ClaimToolEvent(sessID, trigger)
-		if !ok || gotReq != request || eventLedger.Standing(sessID).ToolEvent != trigger {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: loadable tool %s failed to claim tool event", label, trigger))
-		}
-		if _, again := eventLedger.ClaimToolEvent(sessID, trigger); again {
-			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: second tool event claim for %s was not suppressed", label, trigger))
 		}
 	}
 
-	// Verify structured preload and pointer state and preload suppression on
-	// representative admitted skills (including a resource-bearing skill if present).
-	samples := []skills.Skill{admitted[0]}
-	for _, sk := range admitted[1:] {
-		if len(sk.Resources) > 0 {
-			samples = append(samples, sk)
-			break
+	// Exercise every admitted skill across multi-turn lifecycle transitions on one ledger.
+	for i, sk := range admitted {
+		ledger.BeginTurn(sessID, turnload.TurnOpening{
+			OpeningMessageID: fmt.Sprintf("turn-%d-preload", i),
+			Request:          request,
+			Loadable:         deferred,
+		}, turnload.Decision{})
+		beforePreload := ledger.Standing(sessID)
+		if beforePreload.Skill != nil || beforePreload.Pointer != nil || beforePreload.ToolEvent != "" {
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: turn %d leaked prior standing state before preload for %s", label, i, sk.Name))
 		}
-	}
-	for _, sk := range samples {
-		preloadLedger := turnload.NewLedger()
-		preloadLedger.BeginTurn(sessID, opening, turnload.Decision{})
-		preloadLedger.SetPreload(sessID, &turnload.SkillPreload{
+		ledger.SetPreload(sessID, &turnload.SkillPreload{
 			Name:      sk.Name,
 			Tool:      trigger,
 			Resources: sk.Resources,
 		})
-		standing := preloadLedger.Standing(sessID)
+		standing := ledger.Standing(sessID)
 		if standing.Skill == nil || standing.Skill.Name != sk.Name || !slices.Equal(standing.Skill.Resources, sk.Resources) || standing.Pointer != nil {
 			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: preload state mismatch for %s", label, sk.Name))
 		} else {
 			audit.PreloadProcedureChecks++
 		}
 		if trigger != "" {
-			if _, ok := preloadLedger.ClaimToolEvent(sessID, trigger); ok {
-				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: existing preload for %s did not suppress tool event %s", label, sk.Name, trigger))
+			if _, ok := ledger.ClaimToolEvent(sessID, trigger); ok {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: opening preload for %s did not suppress tool event %s", label, sk.Name, trigger))
 			}
 		}
 
-		ptrLedger := turnload.NewLedger()
-		ptrLedger.BeginTurn(sessID, opening, turnload.Decision{})
-		ptrLedger.SetPointer(sessID, &turnload.SkillRank{Name: sk.Name})
-		ptrStanding := ptrLedger.Standing(sessID)
+		// Next turn clears opening preload, allows a qualifying tool event once,
+		// suppresses a second claim, and records a skill pointer for the turn.
+		ledger.BeginTurn(sessID, turnload.TurnOpening{
+			OpeningMessageID: fmt.Sprintf("turn-%d-event", i),
+			Request:          request,
+			Loadable:         deferred,
+		}, turnload.Decision{})
+		afterPreload := ledger.Standing(sessID)
+		if afterPreload.Skill != nil || afterPreload.Pointer != nil || afterPreload.ToolEvent != "" {
+			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: next turn did not clear preload state for %s", label, sk.Name))
+		}
+		if trigger != "" {
+			gotReq, ok := ledger.ClaimToolEvent(sessID, trigger)
+			if !ok || gotReq != request || ledger.Standing(sessID).ToolEvent != trigger {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: loadable tool %s failed to claim tool event after preload cleared (%s)", label, trigger, sk.Name))
+			}
+			if _, again := ledger.ClaimToolEvent(sessID, trigger); again {
+				audit.Violations = append(audit.Violations, fmt.Sprintf("%s: second tool event claim for %s was not suppressed (%s)", label, trigger, sk.Name))
+			}
+		}
+		ledger.SetPointer(sessID, &turnload.SkillRank{Name: sk.Name})
+		ptrStanding := ledger.Standing(sessID)
 		if ptrStanding.Pointer == nil || ptrStanding.Pointer.Name != sk.Name || ptrStanding.Skill != nil {
 			audit.Violations = append(audit.Violations, fmt.Sprintf("%s: pointer state mismatch for %s", label, sk.Name))
 		} else {
 			audit.PreloadPointerChecks++
 		}
+	}
+
+	// Verify pointer and claim state from the final turn cannot leak into a subsequent turn.
+	ledger.BeginTurn(sessID, turnload.TurnOpening{
+		OpeningMessageID: "turn-after",
+		Request:          request,
+		Loadable:         deferred,
+	}, turnload.Decision{})
+	finalStanding := ledger.Standing(sessID)
+	if finalStanding.Skill != nil || finalStanding.Pointer != nil || finalStanding.ToolEvent != "" {
+		audit.Violations = append(audit.Violations, fmt.Sprintf("%s: pointer or claim state leaked into subsequent turn", label))
 	}
 }
