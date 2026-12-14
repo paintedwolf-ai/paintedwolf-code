@@ -28,10 +28,10 @@ from ...repository_installation import apt as install_apt, dnf as install_dnf, r
 from ...repository_remote import install as install_pacman
 from ...repository_setup import build as build_setup
 from ...repository_setup_admission import admit_setup
-from ...repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade
+from ...repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade, setup_authority, verify_setup
 from ...repository_transaction import configuration as native_configuration, publish as publish_native
 from ...repository_validation import admit as admit_native
-from ...signing import digest, verify
+from ...signing import digest
 from ..development.nix_source_owner import observation as nix_source_build
 from .native import command, current_package, owner_commands
 from .. import update_source_panel
@@ -478,14 +478,9 @@ def _case_source_and_channel_identity(binding: dict, family: str, work: Path) ->
     if family in {"deb", "rpm"}:
         config_text = native_configuration(rec1, ORIGIN_PLACEHOLDER, entry["fingerprint"])
         setup_dir = work / "setup-identity"
+        authority = setup_authority(rec1, entry, ORIGIN_PLACEHOLDER)
         setup_rec = build_setup(rec1, dst1, catalog, setup_dir, ORIGIN_PLACEHOLDER, private, True)
-        verify("detached", setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog, True)
-        authority = {name: setup_rec[name] for name in ("family", "source_commit", "version", "channel",
-                     "repository_generation", "inventory_sha256", "signing_generation", "key_fingerprint")}
-        authority["base_url"] = ORIGIN_PLACEHOLDER
-        artifact = setup_dir / setup_rec["package"]["file"]
-        admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
-                    **authority, rehearsal=True)
+        artifact = verify_setup(setup_dir, catalog, authority, setup_rec)
         wrong_origin_reason = _require_value_error(
             lambda: admit_setup(artifact, setup_dir / "SHA256SUMS", setup_dir / "SHA256SUMS.asc", catalog,
                                 **{**authority, "base_url": "https://wrong.invalid"}, rehearsal=True),
