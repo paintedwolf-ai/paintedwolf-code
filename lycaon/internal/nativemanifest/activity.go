@@ -65,8 +65,8 @@ type ActivityEntry struct {
 	// a span of activities (0 = setup/bookkeeping, 1 = main work, 2 = codebase-wide).
 	HeadlineTier int    `yaml:"headline_tier,omitempty" json:"headline_tier,omitempty"`
 	Label        string `yaml:"label" json:"label"`
-	Phase string `yaml:"phase" json:"phase"`
-	Role  string `yaml:"role,omitempty" json:"role,omitempty"`
+	Phase        string `yaml:"phase" json:"phase"`
+	Role         string `yaml:"role,omitempty" json:"role,omitempty"`
 	// Process marks an external process launch, whose row shows its command.
 	Process bool `yaml:"process,omitempty" json:"process,omitempty"`
 	// NeedsReads applies the entry only when the execution names read paths.
