@@ -7,6 +7,7 @@ import hashlib
 import pathlib
 from typing import Any, Mapping
 import uuid
+from vocab_catalog import load_wire_enum_group
 from grounding.friction_probe import probe_store_db
 from grounding.sidecar_driver import (
     IsolatedSidecarProcess,
@@ -109,7 +110,7 @@ def _run_freshness_slot(
     adv_tool_results = _query_tool_results(sidecar.store_db_path, sid_gate, "workflow_advance")
     adv_res = _parse_workflow_advance_result(adv_tool_results)
     run_after = client.request(f"/v1/workflow-runs/{wf_run_id}") if wf_run_id else {}
-    if wf_run_id and str(run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+    if wf_run_id and str(run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
         with contextlib.suppress(Exception):
             client.request(
                 f"/v1/workflow-runs/{wf_run_id}/cancel",
@@ -283,7 +284,7 @@ def _run_freshness_slot(
             _query_tool_results(sidecar.store_db_path, sid_cg, "workflow_advance")
         )
         cg_run_after = client.request(f"/v1/workflow-runs/{cg_wf_id}") if cg_wf_id else {}
-        if cg_wf_id and str(cg_run_after.get("status") or "") not in {"completed", "canceled", "exited"}:
+        if cg_wf_id and str(cg_run_after.get("status") or "") in load_wire_enum_group("WorkflowRunStatus", "active"):
             with contextlib.suppress(Exception):
                 client.request(
                     f"/v1/workflow-runs/{cg_wf_id}/cancel",

@@ -11,6 +11,10 @@ if _SCRIPTS_DIR not in sys.path:
 import vocab_catalog
 
 WORKER_STATUS_CANCELED = vocab_catalog.worker_canceled_status()
+# A coordinator can decide to land or reject an overlay. Aborting also
+# discharges the obligation, but losing an orphaned overlay does not.
+OVERLAY_DECISIONS = vocab_catalog.require_declared_members("WorkerMergeStatus", ("merged", "rejected"))
+DISCHARGED_OVERLAYS = OVERLAY_DECISIONS | vocab_catalog.require_declared_members("WorkerMergeStatus", ("aborted",))
 import re
 from capture_storage import outcomes_directory
 from episode_evidence import read, member
