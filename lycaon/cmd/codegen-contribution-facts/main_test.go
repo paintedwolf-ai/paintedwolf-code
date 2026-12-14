@@ -11,12 +11,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 	vocabulary := contribution.Shell()
-	platforms := slices.Sorted(maps.Keys(contribution.OSInterceptedChords()))
+	platforms, err := desktopPlatforms(contribution.OSInterceptedChords())
+	testutil.FailErr(t, "resolve desktop platforms", err)
 	raw, err := renderShellVocabulary(vocabulary, platforms)
 	testutil.FailErr(t, "render shell vocabulary", err)
 	body := string(raw)
@@ -42,9 +44,44 @@ func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 
 func TestShellVocabularyRefusesAmbiguousDeclarations(t *testing.T) {
 	vocabulary := contribution.Shell()
-	platforms := slices.Sorted(maps.Keys(contribution.OSInterceptedChords()))
+	platforms, err := desktopPlatforms(contribution.OSInterceptedChords())
+	testutil.FailErr(t, "resolve desktop platforms", err)
 	vocabulary.FocusRegions = []string{"filesTree", "files-tree"}
 	if _, err := renderShellVocabulary(vocabulary, platforms); err == nil {
 		t.Fatal("ambiguous focus region constants accepted")
+	}
+}
+
+func TestDesktopPlatformsRequireExactShortcutCoverage(t *testing.T) {
+	t.Parallel()
+	hosts := hostos.Platforms()
+	if len(hosts) == 0 {
+		t.Fatal("no desktop targets")
+	}
+	policies := map[string][]string{}
+	var want []string
+	for _, host := range hosts {
+		want = append(want, string(host))
+		policies[string(host)] = nil
+	}
+	got, err := desktopPlatforms(policies)
+	testutil.FailErr(t, "accept explicit empty reservations", err)
+	if !slices.Equal(got, want) {
+		t.Fatalf("platform order %v, want %v", got, want)
+	}
+	for _, name := range want {
+		missing := maps.Clone(policies)
+		delete(missing, name)
+		if _, err := desktopPlatforms(missing); err == nil {
+			t.Fatalf("accepted omitted policy for %q", name)
+		}
+		missing[string(hostos.CatalogUnsupported)] = nil
+		if _, err := desktopPlatforms(missing); err == nil {
+			t.Fatalf("accepted unsupported platform in place of %q", name)
+		}
+	}
+	policies[string(hostos.CatalogUnsupported)] = nil
+	if _, err := desktopPlatforms(policies); err == nil {
+		t.Fatal("accepted additional policy for unsupported platform")
 	}
 }
