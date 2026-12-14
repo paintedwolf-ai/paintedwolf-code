@@ -18,6 +18,7 @@ func TestBoolVarAndDotPathTruthyRequireTypedBool(t *testing.T) {
 		{"bool_false", false, false},
 		{"string_true", "true", false},
 		{"string_false_cap", "False", false},
+		{"string_yes", "yes", false},
 		{"string_no", "no", false},
 		{"string_zero", "0", false},
 		{"int_one", 1, false},

@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -187,6 +189,9 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	if paths := session.OverlayWorkspaceChangedPaths(ctx, task, nil, ""); len(paths) != 0 {
 		t.Fatalf("canceled inspection continued: %v", paths)
 	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(ctx, nil, task, nil, nil, "", workercompletion.SourceRevision{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled inspection error = %v", err)
+	}
 	if !session.OverlayAwaitingPromote(ctx, task) {
 		t.Fatal("canceled inspection treated unresolved work as clean")
 	}
@@ -319,6 +324,11 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected no promote without changes")
 	}
+	proof, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{})
+	testutil.FailErr(t, "inspect unchanged overlay", err)
+	if status, _, refs := workercompletion.SourceEvidenceView(proof); proof.Changed != nil || proof.WorkspaceDirty || status != workercompletion.EvidenceStatusSatisfied || len(refs) != 0 {
+		t.Fatalf("unchanged overlay has unexpected evidence: %+v %s %v", proof, status, refs)
+	}
 }
 
 func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
@@ -334,6 +344,9 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 	}
 	if session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected false when branch directory is missing")
+	}
+	if _, err := session.OverlaySourceProofWithWorkspaces(t.Context(), nil, task, nil, nil, "", workercompletion.SourceRevision{}); err == nil {
+		t.Fatal("missing overlay was treated as unchanged")
 	}
 }
 
