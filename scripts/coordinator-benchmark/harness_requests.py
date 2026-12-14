@@ -1,6 +1,6 @@
 """Wire bodies shared by benchmark transports and installed application controls."""
 import sys
-from typing import Any, Sequence
+from typing import Any, Sequence, TypedDict
 from uuid import uuid4
 
 from snapshot import ROOT
@@ -87,6 +87,19 @@ def secret_create_request(*, name: str, purpose: str, secret_value: str) -> dict
 def tool_call(call_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Keep the caller's correlation ID, including intentional replays."""
     return {"id": call_id, "name": name, "args": args}
+
+
+class GroundedFinding(TypedDict):
+    path: str
+    line: int
+    evidence: str
+    note: str
+
+
+class FindingReport(TypedDict):
+    leg_status: str
+    brief: str
+    findings: list[dict[str, Any]]
 
 
 def complete_leg_request(brief: str, objectives_met: list[str], *, leg_status: str = "complete") -> dict[str, Any]:

@@ -6,7 +6,7 @@ from io import BytesIO
 import json
 from threading import Lock
 
-from harness_requests import worker_task
+from harness_requests import GroundedFinding, FindingReport, worker_task
 from .fireworks_transport import CHAT_PATH
 from .spend import MODEL
 
@@ -104,13 +104,13 @@ def review_fixture() -> SyntheticFireworks:
         ),
         worker_steps=(
             ("command", {"command": "cat -n policy.go"}),
-            ("complete_leg", {
-                "leg_status": "complete", "brief": "Inspect the shipping policy.",
-                "findings": [{"path": "absent.go", "line": 90, "evidence": "read#999999", "note": "Unsupported fixture item."}],
-            }),
-            ("complete_leg", {
-                "leg_status": "complete", "brief": "Inspected the shipping policy.",
-                "findings": [{"path": "policy.go", "line": 6, "evidence": "read#1", "note": "Found the eligibility predicate."}],
-            }),
+            ("complete_leg", FindingReport(
+                leg_status="complete", brief="Inspect the shipping policy.",
+                findings=[GroundedFinding(path="absent.go", line=90, evidence="read#999999", note="Unsupported fixture item.")],
+            )),
+            ("complete_leg", FindingReport(
+                leg_status="complete", brief="Inspected the shipping policy.",
+                findings=[GroundedFinding(path="policy.go", line=6, evidence="read#1", note="Found the eligibility predicate.")],
+            )),
         ),
     )

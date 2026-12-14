@@ -227,6 +227,11 @@ def _read_session(db, row, project_id):
     }
 
 
+def snapshot_evidence(row, roots, matches_delivered):
+    return {'id': row['id'], 'roots_key': row['roots_key'], 'quality': row['capture_quality'],
+            'roots': roots, 'matches_delivered': matches_delivered}
+
+
 def _read_snapshots(db, delivered, source):
     known_reasons, budgeted_reasons = _boundary_reasons(source)
     snapshots = {}
@@ -256,7 +261,7 @@ def _read_snapshots(db, delivered, source):
                     )
                     for e in entries
                 )
-        snapshots[sid] = {'id': sid, 'roots_key': row['roots_key'], 'quality': row['capture_quality'], 'roots': roots, 'matches_delivered': matches}
+        snapshots[sid] = snapshot_evidence(row, roots, matches)
     return snapshots
 
 

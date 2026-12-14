@@ -3,7 +3,16 @@ import base64
 import hashlib
 import os
 import pathlib
+from typing import TypedDict
 from focused_outcomes import read_json
+
+class ProgramResult(TypedDict):
+    stdout: str
+    stderr: str
+    status: int | None
+    host_stop: str | None
+    complete: bool
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 DIRECTORY = ROOT / 'lycaon/test/fixtures/eval/portable-command'

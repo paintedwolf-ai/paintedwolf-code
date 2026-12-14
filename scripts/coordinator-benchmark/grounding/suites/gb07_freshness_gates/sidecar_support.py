@@ -8,12 +8,12 @@ import json
 import os
 import pathlib
 import sqlite3
-import subprocess
 import time
 from typing import Any, Mapping, Sequence
 import uuid
 
 from harness_requests import tool_call, worker_task
+from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
     query_tool_results as _query_tool_results,
@@ -139,21 +139,7 @@ def _init_git_workspace(workspace: pathlib.Path, *, with_verify_gate_workflow: b
     _init_plain_workspace(workspace)
     if with_verify_gate_workflow:
         _install_verify_gate_workflow_overlay(workspace)
-    for cmd in (
-        ["git", "init", "-q"],
-        ["git", "add", "."],
-        [
-            "git",
-            "-c",
-            "user.name=Grounding Fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-qm",
-            "gb07 fixture",
-        ],
-    ):
-        subprocess.run(cmd, cwd=workspace, check=True)
+    commit_workspace(workspace, "gb07 fixture")
 
 
 def _unwrap_closeout_grounding(closeouts: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

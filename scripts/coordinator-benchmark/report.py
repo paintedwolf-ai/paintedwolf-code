@@ -17,7 +17,7 @@ from verification_evidence import verification_checks, capability_checks, workfl
 from artifacts import retain_project, retain_outside, InvalidCandidate
 from grading_identity import GRADE_BY_PASS, grading_hash, report_id, verify_grader, retain_grader, report_lease, measure
 from grade import grade, IMAGE, GradingUnavailable
-from progress import save
+from progress import grading_failure, save
 from built_runtime import verify_application
 from snapshot import ROOT, identity, file_hash
 from local_runtime import runtime_identity
@@ -419,10 +419,8 @@ def write_report(run, regrade=False, destination=None, status_path=None):
             raise
         except BaseException as error:
             interrupted = isinstance(error, (KeyboardInterrupt, InterruptedError))
-            save(status_path, {'phase': 'blocked', 'retryable': interrupted,
-                              'failure': {'kind': 'harness',
-                                          'code': 'grading_interrupted' if interrupted else 'grading_failed',
-                                          'type': type(error).__name__, 'retryable': interrupted}})
+            save(status_path, grading_failure('grading_interrupted' if interrupted else 'grading_failed',
+                                              retryable=interrupted, error=error))
             raise
 
 

@@ -9,7 +9,7 @@ import re
 import time
 import urllib.error
 import urllib.request
-from progress import failure_receipt, save
+from progress import failure_receipt, save, setup_failure
 
 
 def retry_delay(value, fallback):
@@ -69,8 +69,7 @@ def configure(url, token, coordinator, worker, output):
         save(output/'setup-failure.json', {'operation':operation, 'http_status':exc.code, 'failure':failure, 'response':detail})
         return False
     except (urllib.error.URLError, OSError) as exc:
-        save(output/'setup-failure.json', {'operation':operation,
-            'failure': failure_receipt('harness', 'preparation_transport', retryable=True), 'diagnostic':str(exc)})
+        save(output/'setup-failure.json', setup_failure(operation, 'preparation_transport', exc, retryable=True))
         return False
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterable, Iterator
 import contextlib
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -1110,13 +1111,7 @@ def run_linux_straced_scale_suite(
                 {
                     "name": f"K05-strace-{idx:02d}-{sz}",
                     "verdict": "PASS" if (ok_settled and ok_trace and ok_fg and ok_other) else "DEFECT",
-                    "tree_shape": {
-                        "files": shape.files,
-                        "leaf_directories": shape.leaf_directories,
-                        "group_directories": shape.group_directories,
-                        "total_directories": shape.total_directories,
-                        "total_bytes": shape.total_bytes,
-                    },
+                    "tree_shape": asdict(shape),
                     "settled": settled,
                     "settled_file_count": settled_file_count,
                     "bounded_directories": bounded_dirs,

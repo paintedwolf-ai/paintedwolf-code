@@ -168,7 +168,7 @@ def _inspect_artifact(art: SidecarRunArtifact, *, initial_turns: int) -> dict[st
         "minted_handles": [r.handle for r in norm_records],
         "delivered_handles": [r.handle for r in art.delivery_log.records],
         "minting_parity_defects": [
-            {"kind": d.kind, "handle": d.handle, "detail": d.detail} for d in mint_defects
+            d.minting_record() for d in mint_defects
         ],
     }
 
@@ -243,8 +243,13 @@ def _cmd_turn(command: str) -> ScriptedTurn:
     )
 
 
-def _divergence(*, selector: str, family_id: str, kind: str, detail: str) -> dict[str, Any]:
-    return {"selector": selector, "family_id": family_id, "kind": kind, "detail": detail}
+def _divergence(*, selector: str, family_id: str, kind: str, detail: str,
+                finding_ref: str | None = None) -> dict[str, Any]:
+    row = {"selector": selector, "family_id": family_id, "kind": kind}
+    if finding_ref is not None:
+        row["finding_ref"] = finding_ref
+    row["detail"] = detail
+    return row
 
 
 def _make_report(

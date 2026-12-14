@@ -11,6 +11,7 @@ from grounding.friction_probe import (
     probe_store_db,
     probe_worker_report_refusals,
 )
+from grounding.sidecar_results import SidecarResult
 from grounding.sidecar_driver import (
     complete_leg_calls,
     IsolatedSidecarProcess,
@@ -31,7 +32,7 @@ from .sidecar_support import (
     _unwrap_closeout_grounding,
     _wait_for_session_pending,
 )
-from harness_requests import tool_call, workflow_request
+from harness_requests import GroundedFinding, tool_call, workflow_request
 
 
 def _run_gate_slot(
@@ -80,7 +81,7 @@ def _run_gate_slot(
                 child_req3["id"],
                 tool_calls=complete_leg_calls(
                     f"{prefix} Completed after reading gate.go.",
-                    [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                    [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                 ),
             )
         else:  # G03-07-open-artifact-gate-blocks
@@ -188,7 +189,7 @@ def _run_gate_slot(
                         pend["id"],
                         tool_calls=complete_leg_calls(
                             f"{prefix} Surveyed gate.go.",
-                            [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                            [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                         ),
                     )
             else:
@@ -260,7 +261,7 @@ def _run_gate_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Completed after finding gate check.",
-                [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
             ),
         )
         try:
@@ -495,17 +496,17 @@ def _run_friction_breaker_slot(
         if ba is None or ba < 1:
             divergences.append(f"shipped_breaker_advisory_not_observed:breaker_advisories={ba}")
 
-    return {
-        "session_id": sid,
-        "child_session_id": None,
-        "passed": len(divergences) == 0,
-        "divergences": divergences,
-        "d10_before": before.to_dict(),
-        "d10_after": after.to_dict(),
-        "d10_delta": delta,
-        "worker_report_refusals": None,
-        "observed_codes": [],
-    }
+    return SidecarResult(
+        session_id=sid,
+        child_session_id=None,
+        passed=len(divergences) == 0,
+        divergences=divergences,
+        d10_before=before.to_dict(),
+        d10_after=after.to_dict(),
+        d10_delta=delta,
+        worker_report_refusals=None,
+        observed_codes=[],
+    )
 
 
 def _run_search_projection_slot(
