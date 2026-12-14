@@ -10,7 +10,7 @@ hosts: [coordinator, worker]
 **Choose the next read from the question and existing evidence.**
 
 {% if profile_has_command %}
-- **Unfamiliar area** → `ls` or `find . -maxdepth 2 -type d` in `command` (`.` walks attached folders), then scope the read.
+- **Known path, package, or symbol** → go straight to a bounded read or scoped `rg` in `command`; reserve shallow `ls` or `find . -maxdepth 2 -type d` (`.` walks attached folders) for an unknown destination.
 {% endif %}
 {% if profile_has_command %}
 - **JSON/YAML fields** → `jq '.field' file` or `yq` in `command`; print raw lines only for verbatim anchors.
