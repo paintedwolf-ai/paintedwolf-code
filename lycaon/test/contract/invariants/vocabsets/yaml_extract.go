@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/usernotice"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
 )
@@ -26,6 +28,7 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		walkYAMLNode(&doc, rel, "", "", &out)
 		orderedGateFeedback(rel, &doc, out[first:])
 	}
+	noticeTemplates(r, out)
 	assessmentFields(r, out)
 	conditionProfiles(r, out)
 	for i, set := range out {
@@ -111,4 +114,29 @@ func yamlOrder(rel, location string) string {
 		return "native step words"
 	}
 	return ""
+}
+
+// The production loader validates rendered actions for every scenario and
+// host context. Only treat a sequence as a template when varying the
+// actual host context changes the ordered output. Static choices stay visible.
+func noticeTemplates(r *invariants.Run, sets []LiteralSet) {
+	const notices = stockPacks + "platform/host/user-notices/"
+	cfg, err := usernotice.LoadNoticeDir(r.Path(notices))
+	r.Must(err)
+	for i, s := range sets {
+		if s.Location != "/actions" || path.Dir(s.File)+"/" != notices {
+			continue
+		}
+		code := strings.TrimSuffix(path.Base(s.File), path.Ext(s.File))
+		entry, ok := cfg.UserNotices[code]
+		if !ok || !slices.Equal(s.Members, invariants.SortedMembers(entry.Actions)) {
+			continue
+		}
+		actions := func(progress string) []string {
+			return usernotice.RenderCopy(entry, map[string]any{usernotice.ContextTurnProgress: progress}).Actions
+		}
+		if !slices.Equal(actions(usernotice.TurnProgressNone), actions(usernotice.TurnProgressMade)) {
+			sets[i].NonSet = "validated conditional notice actions"
+		}
+	}
 }

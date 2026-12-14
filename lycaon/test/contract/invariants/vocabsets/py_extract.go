@@ -68,7 +68,6 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 
 // A command's directly supplied argument vector is positional, whereas
 // membership checks on a stored list or tuple remain in the selection.
-// Likewise JSON serialization consumes a record, not a key validator.
 func pyNonSet(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, members []string, rel string) string {
 	if node.Type(lang) == "dictionary" {
 		return pyRecordUse(node, lang, src, members, rel)
