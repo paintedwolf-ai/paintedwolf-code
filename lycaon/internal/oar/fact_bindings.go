@@ -255,11 +255,11 @@ type FactPublisher struct {
 	// Consulted only to recognize derived names omitted by this occurrence's
 	// declaration. Only set grants publication authority.
 	omissionCatalog *oarcore.Environment
-	set       *BindingSet
-	evalCtx   EvaluationContext
-	values    map[string]any
-	authority map[string]FactAuthority
-	writtenBy map[string]string
+	set             *BindingSet
+	evalCtx         EvaluationContext
+	values          map[string]any
+	authority       map[string]FactAuthority
+	writtenBy       map[string]string
 }
 
 // SourcePublisher is a narrow publication capability bound to one declared source symbol.
