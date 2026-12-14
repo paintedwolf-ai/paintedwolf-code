@@ -32,7 +32,7 @@ const (
 	CredentialSourceSymbol           = "github.com/lycaon/lycaon/internal/oar.CredentialFacts"
 	RecoveryToolsSourceSymbol        = "github.com/lycaon/lycaon/internal/tools.RegisterRecoveryFacts"
 	DiagnosticKnowledgeSourceSymbol  = "github.com/lycaon/lycaon/internal/oarcopy.PublishDiagnosticKnowledge"
-	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.FactsFromData"
+	DiagnosticProjectionSourceSymbol = "github.com/lycaon/lycaon/internal/oarcopy.DiagnosticFactsFromData"
 	NextStepsSourceSymbol            = "github.com/lycaon/lycaon/internal/oar.ResolveNextSteps"
 )
 

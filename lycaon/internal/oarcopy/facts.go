@@ -106,33 +106,59 @@ var nextActionFlags = map[string]string{
 	"inspect_target":      "paintedwolf.purpose_inspect_target",
 }
 
-// FactsFromData rewrites occurrence keys onto declared fact names and
-// derives the boolean flags copy can test.
-func FactsFromData(data map[string]any) map[string]any {
+var toolPropertyFactNames = buildToolPropertyFactNames()
+
+func buildToolPropertyFactNames() map[string]bool {
+	bindings := toolcontract.ToolPropertyBindings()
+	out := make(map[string]bool, len(bindings))
+	for _, binding := range bindings {
+		out[binding.FactName] = true
+	}
+	return out
+}
+
+// PublishToolProperties writes catalog-derived tool properties from a compiled
+// invocation snapshot into out.
+func PublishToolProperties(out map[string]any, classes toolcontract.InvocationClasses) {
+	if out == nil {
+		return
+	}
+	for _, binding := range toolcontract.ToolPropertyBindings() {
+		out[binding.FactName] = binding.Read(classes)
+	}
+}
+
+// DiagnosticFactsFromData rewrites occurrence keys onto declared fact names and
+// derives diagnostic flags without classifying tool properties from metadata.
+func DiagnosticFactsFromData(data map[string]any) map[string]any {
 	out := map[string]any{}
 	keys := sortedKeys(data)
 	for _, key := range keys {
-		if key != CapabilitySnapshotKey {
-			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias {
-				out[publishKey(key)] = data[key]
-			}
+		if key == CapabilitySnapshotKey {
+			continue
+		}
+		published := publishKey(key)
+		if toolPropertyFactNames[published] {
+			continue
+		}
+		if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; isAlias {
+			out[published] = data[key]
 		}
 	}
 	for _, key := range keys {
-		if key != CapabilitySnapshotKey {
-			if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; !isAlias {
-				out[publishKey(key)] = data[key]
-			}
+		if key == CapabilitySnapshotKey {
+			continue
+		}
+		published := publishKey(key)
+		if toolPropertyFactNames[published] {
+			continue
+		}
+		if _, isAlias := publishedFactNames[strings.TrimSpace(key)]; !isAlias {
+			out[published] = data[key]
 		}
 	}
 	publishParserFacts(out)
 	tool, _ := data["tool"].(string)
-	if tool != "" {
-		classes := toolcontract.InvocationClassesOf(tool)
-		for _, binding := range toolcontract.ToolPropertyBindings() {
-			out[binding.FactName] = binding.Read(classes)
-		}
-	}
 	args, _ := data["tool_args"].(map[string]any)
 	snapshot, observed := data[CapabilitySnapshotKey].(toolcontract.ToolCapabilitySnapshot)
 	var contract *toolcontract.ToolCapabilitySnapshot
@@ -200,6 +226,16 @@ func FactsFromData(data map[string]any) map[string]any {
 		if form := CommandFormOf(operation); form != "" {
 			out["paintedwolf.command_form"] = form
 		}
+	}
+	return out
+}
+
+// FactsFromData rewrites occurrence keys onto declared fact names and
+// derives the boolean flags standalone copy rendering can test.
+func FactsFromData(data map[string]any) map[string]any {
+	out := DiagnosticFactsFromData(data)
+	if tool, _ := data["tool"].(string); tool != "" {
+		PublishToolProperties(out, toolcontract.InvocationClassesOf(tool))
 	}
 	return out
 }

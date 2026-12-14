@@ -361,3 +361,69 @@ func TestToolPropertyDeclarationContractEnforcedAtAssemblyAndRuntime(t *testing.
 		}
 	}
 }
+
+func TestToolPropertyBindingsIgnoreConflictingAndAbsentObservationMetadata(t *testing.T) {
+	t.Parallel()
+	installed := InstalledEngineDeclaration()
+	if installed == nil {
+		t.Fatal("installed engine declaration is nil")
+	}
+
+	// Conflicting ObservationData.tool and raw tool_property keys cannot override
+	// the invocation snapshot for a read-only tool.
+	gcConflict := NewGuardContext()
+	gcConflict.Anchor = AnchorToolPreInvoke
+	gcConflict.Invocation.Tool = toolcontract.ToolRead
+	gcConflict.ObservationData = map[string]any{
+		"tool":                     toolcontract.ToolWrite,
+		"tool_changes_files":       true,
+		"paintedwolf.tool_is_task": true,
+		"tool_payload_chunkable":   true,
+	}
+	pub, act, err := publishOccurrence(gcConflict, installed)
+	testutil.FailErr(t, "publishOccurrence conflicting metadata", err)
+	for _, fact := range []string{"paintedwolf.tool_changes_files", "paintedwolf.tool_is_task", "paintedwolf.tool_payload_chunkable"} {
+		if got, ok := act[fact].(bool); !ok || got {
+			t.Errorf("conflicting metadata %s = %v (ok=%v), want false", fact, act[fact], ok)
+		}
+		if src := pub.writtenBy[fact]; src != toolcontract.ToolPropertySourceSymbol {
+			t.Errorf("conflicting metadata writtenBy[%s] = %q, want %q", fact, src, toolcontract.ToolPropertySourceSymbol)
+		}
+	}
+
+	// Absent Invocation.Tool with ObservationData.tool set cannot invent tool properties.
+	gcAbsent := NewGuardContext()
+	gcAbsent.Anchor = AnchorToolPreInvoke
+	gcAbsent.ObservationData = map[string]any{
+		"tool":                           toolcontract.ToolTask,
+		"tool_is_task":                   true,
+		"paintedwolf.tool_changes_files": true,
+	}
+	_, actAbsent, err := publishOccurrence(gcAbsent, installed)
+	testutil.FailErr(t, "publishOccurrence absent invocation tool", err)
+	for _, b := range toolcontract.ToolPropertyBindings() {
+		if got, ok := actAbsent[b.FactName].(bool); !ok || got {
+			t.Errorf("absent invocation tool %s = %v (ok=%v), want false", b.FactName, actAbsent[b.FactName], ok)
+		}
+	}
+
+	// Partial declaration omitting paintedwolf.tool_changes_files must not allow
+	// diagnostic metadata to substitute the omitted property.
+	partial := *installed
+	partial.bindingCache = nil
+	partial.HostFacts = []HostFactDecl{
+		{Name: "paintedwolf.tool_is_task", Type: "bool", ToolProperty: "task"},
+	}
+	gcPartial := NewGuardContext()
+	gcPartial.Anchor = AnchorToolPreInvoke
+	gcPartial.Invocation.Tool = toolcontract.ToolRead
+	gcPartial.ObservationData = map[string]any{
+		"tool":               toolcontract.ToolWrite,
+		"tool_changes_files": true,
+	}
+	_, actPartial, err := publishOccurrence(gcPartial, &partial)
+	testutil.FailErr(t, "publishOccurrence partial with conflicting metadata", err)
+	if _, leaked := actPartial["paintedwolf.tool_changes_files"]; leaked {
+		t.Errorf("omitted tool_changes_files leaked from diagnostic metadata: %#v", actPartial["paintedwolf.tool_changes_files"])
+	}
+}

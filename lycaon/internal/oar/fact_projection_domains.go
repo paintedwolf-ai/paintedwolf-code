@@ -126,7 +126,7 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	if gc == nil || len(gc.ObservationData) == 0 || !isPaintedWolfHost(decl) {
 		return nil
 	}
-	raw := oarcopy.FactsFromData(gc.ObservationData)
+	raw := oarcopy.DiagnosticFactsFromData(gc.ObservationData)
 	names := make([]string, 0, len(raw))
 	for name := range raw {
 		names = append(names, name)
