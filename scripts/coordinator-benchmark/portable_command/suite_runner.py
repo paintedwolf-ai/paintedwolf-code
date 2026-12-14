@@ -67,7 +67,7 @@ def probe_command_envelope(
 
     application = make_app_factory(engine_bin, app_factory)(app_dir)
     sse, session_id, offered_tools, command_schema = None, None, [], None
-    call_id = tool_result = control_call_id = control_result = committed_rev = None
+    call_id = tool_result = control_call_id = control_result = original_rev = committed_rev = None
     invocation_args = {'command': program, 'progress_update': {'replace': [
         {'label': 'Probe native envelope'}, {'label': 'Setup', 'state': 'done'},
     ]}}
@@ -97,13 +97,14 @@ def probe_command_envelope(
         command_schema = next((t for t in tool_schemas if isinstance(t, dict) and t.get('name') == 'command'), None)
         save(raw_dir / 'pending-schemas.json', {'tools': offered_tools, 'tool_schemas': tool_schemas})
         if 'command' in offered_tools:
+            original_rev = _query_committed_revision(ledger_path(app_dir), session_id)
             call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
                 'id': req['id'],
                 'tool_calls': [tool_call(call_id, 'command', invocation_args)],
             })
             tool_result = wait_tool_result(application, session_id, call_id)
-            committed_rev = _query_committed_revision(ledger_path(app_dir), session_id) or (1 if (tool_result or {}).get('outcome') == 'completed' else None)
+            committed_rev = _query_committed_revision(ledger_path(app_dir), session_id)
             req2 = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope all-checked control turn', session_id)
             control_call_id = str(uuid.uuid4())
             application.request('/harness/llm/respond', {
@@ -136,23 +137,28 @@ def probe_command_envelope(
             if p_ids and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='invocation_program_progress'").fetchone():
                 p_ph = ','.join('?' for _ in p_ids)
                 prog_progress = [dict(pp) for pp in db.execute(
-                    f'SELECT execution_id, program_id, state, owner_invoked, detail_ref FROM invocation_program_progress WHERE program_id IN ({p_ph})', p_ids,
+                    f'SELECT execution_id, program_id, session_id, state, owner_invoked, detail_ref FROM invocation_program_progress WHERE program_id IN ({p_ph})', p_ids,
                 ).fetchall()]
     props = ((command_schema or {}).get('schema') or {}).get('properties') or {}
     schema_has_progress = 'progress_update' in props
-    top_progress = [r for r in receipts if (r.get('tool_name') == 'update_progress' or r.get('owner') == 'progress') and r.get('status') == 'completed']
-    env_progress = [pp for pp in prog_progress if pp.get('state') == 'committed' and pp.get('owner_invoked') == 1]
-    cmd_receipts = [r for r in receipts if r.get('tool_name') == 'command' and r.get('tool_call_id') == call_id]
-    prog_ids = {p['id'] for p in programs} | {p['parent_receipt_id'] for p in programs} | {r['id'] for r in cmd_receipts}
-    progress_ids = [pp['execution_id'] for pp in env_progress] + [r['id'] for r in top_progress]
-    independent_receipts = bool(progress_ids and cmd_receipts and all(pid and pid not in prog_ids for pid in progress_ids))
+    command_ids = {r['id'] for r in receipts if r['tool_name'] == 'command' and r['tool_call_id'] == call_id
+                   and r['status'] == 'completed'}
+    program_ids = {p['id'] for p in programs if p['parent_receipt_id'] in command_ids and p['state'] == 'completed'}
+    progress_ids = [pp['execution_id'] for pp in prog_progress if pp['program_id'] in program_ids
+                    and pp['session_id'] == session_id and pp['state'] == 'committed' and pp['owner_invoked'] == 1]
+    independent_receipts = (len(progress_ids) == 1 and bool(progress_ids[0])
+                            and progress_ids[0] not in program_ids | command_ids)
     _, parsed_payload = parse_tool_result({'tool_result_json': json.dumps(tool_result)}) if tool_result else ({}, {})
     _, ctrl_payload = parse_tool_result({'tool_result_json': json.dumps(control_result)}) if control_result else ({}, {})
     ctrl_code = _refusal_code(control_result, ctrl_payload)
     outcome = (tool_result or {}).get('outcome')
+    post_control_rev = _query_committed_revision(ledger_path(app_dir), session_id) if session_id else None
+    preserved = committed_rev is not None and committed_rev == post_control_rev
+    advanced = committed_rev is not None and (original_rev is None or committed_rev > original_rev)
+    refused = (control_result or {}).get('outcome') == 'rejected' and ctrl_code == 'PROGRESS_NO_OPEN_STEP'
     if 'command' not in offered_tools:
         status = 'unavailable'
-    elif schema_has_progress and outcome == 'completed' and independent_receipts:
+    elif schema_has_progress and outcome == 'completed' and independent_receipts and advanced and preserved and refused:
         status = 'supported'
     elif outcome == 'rejected':
         status = 'rejected'
@@ -160,21 +166,20 @@ def probe_command_envelope(
         status = 'accepted_without_progress_receipt'
     else:
         status = 'other'
-    post_control_rev = _query_committed_revision(ledger_path(app_dir), session_id) if session_id else None
     report = {
         'version': 1, 'probe': 'command-progress-update-envelope', 'identity': identity,
         'session_id': session_id, 'offered_tools': offered_tools, 'command_schema': command_schema,
         'command_schema_properties': sorted(props.keys()), 'schema_has_progress_update': schema_has_progress,
         'invocation_call_id': call_id, 'invocation_args': invocation_args, 'tool_result': tool_result,
         'parsed_payload': parsed_payload, 'receipts': receipts, 'programs': programs, 'program_progress': prog_progress,
-        'committed_progress_revision': committed_rev, 'post_control_progress_revision': post_control_rev,
-        'prior_progress_preserved': bool(committed_rev is not None and post_control_rev in {None, committed_rev}),
+        'initial_progress_revision': original_rev, 'committed_progress_revision': committed_rev, 'post_control_progress_revision': post_control_rev,
+        'prior_progress_preserved': preserved,
         'native_progress_receipt_count': len(progress_ids),
         'independent_receipts': independent_receipts, 'all_checked_refusal_code': ctrl_code,
         'all_checked_control': {
             'invocation_call_id': control_call_id, 'args': control_args,
             'outcome': (control_result or {}).get('outcome'), 'refusal_code': ctrl_code,
-            'benign_refusal_verified': bool((control_result or {}).get('outcome') == 'rejected' and ctrl_code == 'PROGRESS_NO_OPEN_STEP'),
+            'benign_refusal_verified': refused,
         },
         'envelope_status': status, 'native_envelope_qualified': status == 'supported', 'sibling_fallback_used': False,
     }
