@@ -43,6 +43,9 @@ type watcherRegistry struct {
 	work           workscope.Group
 	debounce       *debouncer
 	credDebounce   *debouncer
+	// Test-only hook invoked outside locks between publishing a new watcher
+	// binding and reserving its opening epoch.
+	beforeOpeningReserve func()
 }
 
 // newWatcherRegistry returns an empty registry.
@@ -103,6 +106,8 @@ type WatchCoverage struct {
 	// Recursive means one root registration observes every descendant, so
 	// Watched counts registrations rather than covered directories.
 	Recursive bool
+	// Incarnation uniquely identifies one physical watcher binding in this process.
+	Incarnation uint64
 	// Opened is the generation of the watch's opening resync; every later
 	// change reaches observers as an event.
 	Opened Epoch
@@ -120,9 +125,19 @@ func NotifyCoverageResync(ctx context.Context, root string) {
 
 // NotifyCoverageResync is the instance form of the package-level NotifyCoverageResync.
 func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string) {
+	key := canonicalDir(root)
+	if r != nil && key != "" {
+		r.mu.Lock()
+		w := r.byDir[key]
+		r.mu.Unlock()
+		if w != nil {
+			w.waitOpeningReservation(ctx)
+		}
+	}
 	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher, ProducerCause: CauseCoverageResync,
 		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}}
-	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 {
+	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 && c.Incarnation != 0 && c.Opened.BootID != "" && c.Opened.Value != 0 {
+		ev.Opening = OpeningProvenance{Incarnation: c.Incarnation, Epoch: c.Opened}
 		ev.OpenedEpoch = c.Opened.Value
 	}
 	Notify(ctx, ev)
@@ -204,6 +219,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	if existing, ok := r.byDir[key]; ok {
 		r.mu.Unlock()
+		existing.waitOpeningReservation(ctx)
 		if !existing.needsRebind() {
 			return
 		}
@@ -268,29 +284,43 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	w.loopContext = loopCtx
 	r.byDir[key] = w
+	hook := r.beforeOpeningReserve
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	// Reserve the exact opening epoch before returning so concurrent callers
+	// never sample a later CurrentEpoch or take a cut before the opening cut.
+	initial, reserved := w.debounce.NotifyOpeningResync(loopCtx, key, w.incarnation)
+	w.mu.Lock()
+	if !w.closed && reserved.Value != 0 {
+		w.opened = reserved
+	} else if !w.closed {
+		w.faulted = true
+		w.lossEpoch++
+	}
+	openingReady := w.startup.finishOpening()
+	var earlyReady chan struct{}
+	if initial == nil {
+		earlyReady = w.startup.finish()
+	}
+	w.mu.Unlock()
+	if openingReady != nil {
+		close(openingReady)
+	}
+	if earlyReady != nil {
+		close(earlyReady)
+	}
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
 		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
-	// Reopening coverage must account for changes from the unwatched interval.
-	initial := w.debounce.NotifyWorktreeChangesWithCause(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
-	w.mu.Lock()
-	w.opened = CurrentEpoch(key)
-	w.mu.Unlock()
+	if initial == nil {
+		finish()
+		return
+	}
 	go func() {
 		defer finish()
-		select {
-		case <-initial:
-		case <-w.done:
-			return
-		}
-		w.mu.Lock()
-		ready := w.startup.finish()
-		w.mu.Unlock()
-		if ready != nil {
-			close(ready)
-		}
-		w.loop(loopCtx)
+		w.loop(loopCtx, initial)
 	}()
 }
 

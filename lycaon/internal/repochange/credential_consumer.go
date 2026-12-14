@@ -84,16 +84,27 @@ func (s *credentialWatchState) forgetTree(path, prefix string) {
 // preserving exact shortfall counts via credMissingOverflow.
 const maxTrackedCredMissing = 8192
 
-// watchStartup tracks whether a bound watcher is still waiting for its
-// opening resync to finish before starting its platform event loop.
+// watchStartup tracks whether a bound watcher is still reserving its opening
+// cut or waiting for its opening resync publication to finish.
 type watchStartup struct {
-	starting bool
-	ready    chan struct{}
+	starting       bool
+	ready          chan struct{}
+	openingPending bool
+	openingReady   chan struct{}
 }
 
 func (s *watchStartup) begin() {
 	s.starting = true
 	s.ready = make(chan struct{})
+	s.openingPending = true
+	s.openingReady = make(chan struct{})
+}
+
+func (s *watchStartup) finishOpening() chan struct{} {
+	s.openingPending = false
+	ch := s.openingReady
+	s.openingReady = nil
+	return ch
 }
 
 func (s *watchStartup) finish() chan struct{} {
@@ -101,6 +112,34 @@ func (s *watchStartup) finish() chan struct{} {
 	ch := s.ready
 	s.ready = nil
 	return ch
+}
+
+func (w *worktreeWatcher) waitOpeningReservation(ctx context.Context) bool {
+	if w == nil {
+		return false
+	}
+	w.mu.Lock()
+	ready := w.startup.openingReady
+	opened := w.opened
+	closed := w.closed
+	w.mu.Unlock()
+	if closed {
+		return false
+	}
+	if ready == nil {
+		return opened.Value != 0
+	}
+	select {
+	case <-ready:
+	case <-w.done:
+		return false
+	case <-ctx.Done():
+		return false
+	}
+	w.mu.Lock()
+	ok := !w.closed && w.opened.Value != 0
+	w.mu.Unlock()
+	return ok
 }
 
 // CredentialWatchCoverage describes watcher completeness for the credential
@@ -198,6 +237,8 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 
 	if w == nil || w.needsRebind() {
 		r.Ensure(ctx, key)
+	} else {
+		w.waitOpeningReservation(ctx)
 	}
 	r.mu.Lock()
 	w = r.byDir[key]
@@ -684,6 +725,10 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 	defer w.mu.Unlock()
 	exhausted := len(w.cred.exhausted) + w.cred.exhaustedOverflow
 	failed := len(w.cred.failed) + w.cred.failedOverflow
+	_, rootWatched := w.watched[w.root]
+	if !rootWatched {
+		failed++
+	}
 	missing := exhausted + failed
 	credWatched := 0
 	for path := range w.watched {
@@ -692,7 +737,7 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 			credWatched++
 		}
 	}
-	live := healthy && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && w.cred.registered
+	live := healthy && rootWatched && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && w.cred.registered && w.opened.Value != 0
 	complete := live && missing == 0 && !w.watchLimit
 	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
 	return CredentialWatchCoverage{

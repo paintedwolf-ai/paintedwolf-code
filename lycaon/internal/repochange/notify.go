@@ -101,8 +101,12 @@ type Event struct {
 	WorktreeEpoch uint64
 	// EpochBootID distinguishes generations created by different host processes.
 	EpochBootID string
-	// OpenedEpoch, on a resync that reports only a watch opening, is the
-	// generation from which that watch delivers every change; zero otherwise.
+	// Opening, on a resync that reports solely a watch opening, carries the
+	// typed watcher incarnation, boot ID, and reserved opening cut. Merging a
+	// real resync or losing provenance clears it.
+	Opening OpeningProvenance
+	// OpenedEpoch mirrors Opening.Epoch.Value for logging and legacy readers;
+	// a numeric OpenedEpoch alone is insufficient to suppress a resync.
 	OpenedEpoch uint64
 }
 
@@ -134,7 +138,9 @@ func StructuralPaths(ev Event) StructuralPathSet {
 		return StructuralPathSet{}
 	}
 	through := Epoch{BootID: ev.EpochBootID, Value: ev.WorktreeEpoch}
-	if ev.OpenedEpoch != 0 {
+	if opening, ok := ev.PureOpening(); ok {
+		through = opening.Epoch
+	} else if ev.OpenedEpoch != 0 {
 		through.Value = ev.OpenedEpoch
 	}
 	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
@@ -222,6 +228,18 @@ func Notify(ctx context.Context, ev Event) {
 		ev.Changes = changes
 		ev.Paths = pathsFromChanges(changes)
 	}
+	if ev.DebounceCollapsed {
+		ev.Opening = OpeningProvenance{}
+		ev.OpenedEpoch = 0
+	} else if ev.Opening.Valid() {
+		if ev.OpenedEpoch == 0 {
+			ev.OpenedEpoch = ev.Opening.Epoch.Value
+		}
+		if _, ok := ev.PureOpening(); !ok && ev.EpochBootID != "" {
+			ev.Opening = OpeningProvenance{}
+			ev.OpenedEpoch = 0
+		}
+	}
 	pubStarted := time.Now()
 	pubSeq := publicationSeq.Add(1)
 	if ev.WorktreeEpoch == 0 || ev.EpochBootID == "" {
@@ -232,6 +250,12 @@ func Notify(ctx context.Context, ev Event) {
 		ev.FirstWorktreeEpoch = epoch.Value
 		ev.WorktreeEpoch = epoch.Value
 		ev.EpochBootID = epoch.BootID
+		if ev.Opening.Valid() {
+			if _, ok := ev.PureOpening(); !ok {
+				ev.Opening = OpeningProvenance{}
+				ev.OpenedEpoch = 0
+			}
+		}
 	} else if ev.FirstWorktreeEpoch == 0 {
 		ev.FirstWorktreeEpoch = ev.WorktreeEpoch
 	}

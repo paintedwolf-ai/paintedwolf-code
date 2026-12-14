@@ -105,6 +105,44 @@ func scanLossOccurred(step credentialStep, endCov repochange.CredentialWatchCove
 	return false
 }
 
+func hasResyncChange(event repochange.Event) bool {
+	for _, ch := range event.Changes {
+		if ch.Kind == repochange.WorktreeChangeResync {
+			return true
+		}
+	}
+	return false
+}
+
+// canSuppressOpeningLocked reports whether event is a proven pure opening
+// resync already covered by root's last complete full scan on the same
+// continuously covered watcher identity and exact bound root path.
+func canSuppressOpeningLocked(root *credentialRoot, event repochange.Event, cov repochange.CredentialWatchCoverage) (repochange.OpeningProvenance, bool) {
+	opening, ok := event.PureOpening()
+	if !ok {
+		return repochange.OpeningProvenance{}, false
+	}
+	if !root.ready || !root.validatedComplete || !cov.Complete {
+		return repochange.OpeningProvenance{}, false
+	}
+	if root.incarnation == 0 || cov.Incarnation != root.incarnation || opening.Incarnation != root.incarnation {
+		return repochange.OpeningProvenance{}, false
+	}
+	if cov.LossEpoch != root.lossEpoch {
+		return repochange.OpeningProvenance{}, false
+	}
+	if filepath.Clean(event.ProjectDir) != filepath.Clean(root.path) {
+		return repochange.OpeningProvenance{}, false
+	}
+	if root.validatedEpoch.BootID == "" || root.validatedEpoch.BootID != opening.Epoch.BootID {
+		return repochange.OpeningProvenance{}, false
+	}
+	if root.validatedEpoch.Value < opening.Epoch.Value {
+		return repochange.OpeningProvenance{}, false
+	}
+	return opening, true
+}
+
 func (i *credentialIndex) unregisterRoot(root *credentialRoot) {
 	if root == nil {
 		return

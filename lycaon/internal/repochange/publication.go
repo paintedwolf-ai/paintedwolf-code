@@ -60,6 +60,7 @@ func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started t
 		"first_epoch", ev.FirstWorktreeEpoch,
 		"epoch", ev.WorktreeEpoch,
 		"opening_epoch", ev.OpenedEpoch,
+		"opening_incarnation", ev.Opening.Incarnation,
 		"scope_count", scopeCount,
 		"scope_max_depth", maxDepth,
 		"root_included", rootIncluded,

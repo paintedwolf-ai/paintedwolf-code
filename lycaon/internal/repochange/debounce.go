@@ -146,6 +146,7 @@ type debounceEntry struct {
 	source     Source
 	cause      ProducerCause
 	collapsed  bool
+	opening    OpeningProvenance
 	firstEpoch Epoch
 	epochGap   bool
 	epoch      Epoch
@@ -253,6 +254,63 @@ func (d *debouncer) NotifyWorktreeChanges(ctx context.Context, dir string, chang
 	return d.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, "")
 }
 
+// NotifyOpeningResync reserves the exact opening epoch for a newly bound
+// watcher and schedules its opening resync. If no prior burst is pending, the
+// entry carries typed OpeningProvenance; if a prior burst was already pending,
+// opening-only provenance is cleared so observers reconcile conservatively.
+func (d *debouncer) NotifyOpeningResync(ctx context.Context, dir string, incarnation uint64) (<-chan struct{}, Epoch) {
+	if d == nil {
+		return nil, Epoch{}
+	}
+	stream := d.stream
+	if stream.notify == nil {
+		stream = sharedDebounceStream
+	}
+	projectDir := canonicalDir(dir)
+	key := physicalDir(dir)
+	if projectDir == "" || key == "" {
+		return nil, Epoch{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil, Epoch{}
+	}
+	ent := d.pending[key]
+	if ent == nil {
+		done := make(chan struct{})
+		first := stream.begin(key, done)
+		flushCtx := context.WithoutCancel(ctx)
+		var opening OpeningProvenance
+		if incarnation != 0 {
+			opening = OpeningProvenance{Incarnation: incarnation, Epoch: first}
+		}
+		ent = &debounceEntry{
+			ctx: flushCtx, root: key, projectDir: projectDir, done: done,
+			changes: map[string]WorktreeChangeKind{".": WorktreeChangeResync},
+			source:  SourceWatcher, cause: CauseOpeningBind, opening: opening,
+			firstEpoch: first, epoch: first, resyncEpoch: first,
+		}
+		d.pending[key] = ent
+		d.active[ent] = struct{}{}
+		ent.timer = time.AfterFunc(d.delay, func() {
+			d.deliver(ent.ctx, key, ent)
+		})
+		return ent.done, first
+	}
+	reserved := stream.next(key)
+	gap := reserved.Value != ent.epoch.Value+1
+	ent.epoch = reserved
+	ent.cause = mergeProducerCause(mergeProducerCause(ent.cause, ent.afterCause), CauseOpeningBind)
+	ent.epochGap = ent.epochGap || ent.afterGap || gap
+	clear(ent.changes)
+	ent.changes["."] = WorktreeChangeResync
+	// Merging into an already-pending burst forfeits pure-opening proof.
+	ent.opening = OpeningProvenance{}
+	ent.resyncEpoch, ent.after, ent.afterCause, ent.afterGap = reserved, nil, "", false
+	return ent.done, reserved
+}
+
 // NotifyWorktreeChangesWithCause schedules a coalesced WorktreeChanged preserving diagnostic producer provenance.
 func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
 	if cause == "" {
@@ -331,6 +389,8 @@ func (d *debouncer) NotifyWorktreeChangesWithCause(ctx context.Context, dir stri
 			// whole tree; naming the root says so in one entry.
 			clear(ent.changes)
 			ent.changes["."] = WorktreeChangeResync
+			// Merging any real resync or collapse clears pure-opening proof.
+			ent.opening = OpeningProvenance{}
 			// Fold represented after-causes before clearing so resync A -> ordinary B -> resync A stays mixed.
 			ent.cause = mergeProducerCause(ent.cause, ent.afterCause)
 			if collapsed {
@@ -387,10 +447,17 @@ func (d *debouncer) deliver(ctx context.Context, key string, ent *debounceEntry)
 		// The burst cannot attest to intervening generations it did not accept.
 		first = last.Value
 	}
+	opening := ent.opening
+	var openedEpoch uint64
+	if gap || ent.collapsed || !opening.Valid() {
+		opening = OpeningProvenance{}
+	} else {
+		openedEpoch = opening.Epoch.Value
+	}
 	stream.notify(ctx, Event{
 		ProjectDir: ent.projectDir, Kind: WorktreeChanged, Changes: worktreeChanges(ent.changes),
 		Source: ent.source, ProducerCause: ent.cause, DebounceCollapsed: ent.collapsed, FirstWorktreeEpoch: first,
-		WorktreeEpoch: last.Value, EpochBootID: last.BootID,
+		WorktreeEpoch: last.Value, EpochBootID: last.BootID, Opening: opening, OpenedEpoch: openedEpoch,
 	})
 	if len(ent.after) == 0 {
 		return
