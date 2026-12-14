@@ -68,7 +68,8 @@ func dependencyReads(r *invariants.Run) policyDependencies {
 				entry := path.Join(path.Dir(path.Dir(file.Rel)), "host/next-steps", rule.ID+".yaml")
 				if catalog := steps[entry]; catalog != nil {
 					if err := collectStepReads(rule, catalog.Steps); err != nil {
-						return result, fmt.Errorf("%s: %w", entry, err)
+						result.issues = append(result.issues, fmt.Sprintf("%s: %v", entry, err))
+						continue
 					}
 				}
 			}
