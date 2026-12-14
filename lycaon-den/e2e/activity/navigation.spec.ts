@@ -37,16 +37,20 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   await expect(frame.locator(":scope > .os-scrollbar-vertical")).toHaveCount(1);
   await expect(scroll.locator(".os-scrollbar")).toHaveCount(0);
   const disclosure = stage.getByTestId("standing-watch-select-24");
+  await disclosure.scrollIntoViewIfNeeded();
   await disclosure.focus();
   await disclosure.press("Enter");
   await expect(stage.getByTestId("standing-watch-history")).toBeVisible();
   const menu = stage.getByTestId("standing-watch-menu-24-trigger");
   await menu.focus();
+  await expect(menu).toBeInViewport({ ratio: 1 });
   const y = await menu.evaluate(button => button.getBoundingClientRect().top);
   const before = await scroll.evaluate(viewport => viewport.scrollTop);
   expect(before).toBeGreaterThan(0);
   await menu.press("Enter");
-  await page.getByTestId("standing-watch-edit-24").press("Enter");
+  const menuEdit = page.getByTestId("standing-watch-edit-24");
+  await expect(menuEdit).toBeVisible();
+  await menuEdit.press("Enter");
   await expect(stage.getByTestId("standing-watch-name-input")).toBeFocused();
   await expect(scroll).toHaveCount(0);
   await expect(frame).toHaveCount(1);
@@ -82,6 +86,12 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
   await sizeActivity(stage, 561, 744);
   await expect(create.locator(".den-stage-activity-command__label")).toBeVisible();
   await sizeActivity(stage, 584, 744);
+  const aligned = await create.evaluate(button => {
+    const icon = button.querySelector("svg")!.getBoundingClientRect();
+    const label = button.querySelector("span")!.getBoundingClientRect();
+    return Math.abs((icon.top + icon.bottom - label.top - label.bottom) / 2);
+  });
+  expect(aligned).toBeLessThanOrEqual(1);
   await captureActivity(stage, info, "empty");
   await create.press("Enter");
   const name = stage.getByTestId("standing-watch-name-input");
@@ -110,12 +120,14 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     const last = stage.getByLabel(/Allow unpriced models/);
     await last.focus();
     await expect(last).toBeFocused();
-    await captureActivity(stage, info, "settings-" + width);
+    await viewport.evaluate(box => { box.scrollTop = box.scrollHeight; });
     await expect.poll(async () => (await dimensions()).overflowX).toBe(0);
     await expect.poll(() => stage.evaluate(pane => {
-      const control = pane.querySelector('input[type="checkbox"]')!.getBoundingClientRect();
+      const control = pane.querySelector('input[type="checkbox"]')!.closest("label")!.getBoundingClientRect();
+      const editor = pane.querySelector('[data-testid="activity-editor-viewport"]')!.getBoundingClientRect();
       const footer = pane.querySelector(".den-stage-activity-footer")!.getBoundingClientRect();
-      return control.bottom <= footer.top && footer.bottom <= pane.getBoundingClientRect().bottom + 1;
+      return control.top >= editor.top && control.bottom <= footer.top && footer.bottom <= pane.getBoundingClientRect().bottom + 1;
     })).toBe(true);
+    await captureActivity(stage, info, "settings-" + width);
   }
 });
