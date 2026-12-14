@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+from vocab_catalog import require_declared_members
 from wea.observers import hash_file, sha256_bytes
 from wea.runner import _extract_refusal_code, _send_tool_call, _wait_pending
 from wea.tb06_history import observe_file_versions, snapshot_rewind_boundary
@@ -99,7 +100,8 @@ def exercise_landed_history(app, project, session_id, project_id, root_id, varia
         }, method="POST")
         facts.update(rewind_status=status, rewind_error_code=result.get("code"))
         if variant == "X02-v3-rewind-blocker-later-contrib":
-            checks.update(rewind_refused=result.get("code") in {"rewind_blocked", "rewind_plan_changed"},
+            checks.update(rewind_refused=result.get("code") in require_declared_members(
+                              "ApiErrorCode", ("rewind_blocked", "rewind_plan_changed")),
                           refused_rewind_unchanged=snapshot_rewind_boundary(project, db) == before_apply)
         else:
             checks.update(rewind_applied=status == 200 and TARGET in result.get("restored_paths", []),

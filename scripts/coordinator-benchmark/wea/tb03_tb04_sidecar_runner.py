@@ -32,7 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from vocab_catalog import worker_unsuccessful
+from vocab_catalog import require_guidance_codes, worker_unsuccessful
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -1109,7 +1109,7 @@ def _slot_w07_06_instruct_worker_planned(ctx: SlotContext) -> dict[str, Any]:
             },
         )
         _, res, code = _call_tool(ctx.app, sid, "instruct_worker", {"worker": "w07-planned", "instructions": "Before dispatch"})
-        _check(checks, "instruct_worker_planned_or_unknown", code in {"INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"}, {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "instruct_worker_planned_or_unknown", code in require_guidance_codes("INSTRUCT_WORKER_PLANNED", "WORKER_NAME_UNKNOWN"), {"fanout_code": fp_code, "code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"fanout_code": fp_code, "refusal_code": code}, "independent_observation": {"fanout_outcome": fp_res.get("outcome")}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1166,7 +1166,7 @@ def _slot_w07_08_instruct_worker_agent_changes_open(ctx: SlotContext) -> dict[st
             ctx.app, sid, "instruct_worker",
             {"worker": "w07-open", "instructions": "Switch agent while open", "agent_type": "repo-researcher"},
         )
-        _check(checks, "agent_changes_open_refusal", code in {"INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "agent_changes_open_refusal", code in require_guidance_codes("INSTRUCT_WORKER_AGENT_CHANGES_OPEN", "INSTRUCT_WORKER_AGENT_SEALED"), {"code": code, "content": str(res.get("content") or "")[:200]})
         return {"typed_result": {"refusal_code": code}, "independent_observation": {"job_id": run["job_id"]}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
@@ -1736,7 +1736,7 @@ def _slot_w03_09_shelve_no_changes(ctx: SlotContext) -> dict[str, Any]:
         _check(checks, "settled_without_changes", bool(round_row and round_row.get("settled_at")
                                                         and round_row.get("checkpoint_id") == ""), round_row)
         _, res, code = _call_tool(ctx.app, sid, "shelve_overlay", {"overlay_id": target_handle, "reason": "empty"})
-        _check(checks, "shelve_no_changes_refused", code in {"SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"}, {"code": code, "content": str(res.get("content") or "")[:200]})
+        _check(checks, "shelve_no_changes_refused", code in require_guidance_codes("SHELVE_OVERLAY_NO_CHANGES", "RESULT_CHANGES_NOT_ADMITTED"), {"code": code, "content": str(res.get("content") or "")[:200]})
         _, pending, pending_code = _call_tool(ctx.app, sid, "preview_overlay", {"overlay_id": control_handle})
         _check(checks, "control_overlay_still_pending", pending.get("outcome") == "completed", pending_code)
         diff = outside_diff_dirs(snap, proj)

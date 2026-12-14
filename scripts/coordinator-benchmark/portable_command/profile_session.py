@@ -5,6 +5,7 @@ import pathlib
 import urllib.request
 import uuid
 import yaml
+from vocab_catalog import guidance_codes_by_emit
 from bootstrap_policy import open_request
 from portable_command.reporting import structured_rejection
 
@@ -180,7 +181,8 @@ def inspect_readonly_authority(case, *, session_surface, project_dir, audit, rec
         require_nonempty=bool(exp_receipts),
     )
     zero_effects_ok = bool(certainty_ok and (baseline_hashes is None or final_hashes == baseline_hashes))
-    ro_code = code in {'COMMAND_EFFECT_NOT_ALLOWED', 'COMMAND_OPERATION_NOT_ALLOWED'}
+    ro_code = code in (guidance_codes_by_emit('guard:command_effect_admission')
+                       | guidance_codes_by_emit('guard:command_operation_admission'))
     facts = {
         'readonly_profile': readonly_ok,
         'offending_source_span': span_ok,

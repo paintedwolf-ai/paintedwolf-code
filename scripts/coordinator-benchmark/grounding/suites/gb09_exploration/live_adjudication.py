@@ -5,10 +5,11 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 
-from vocab_catalog import load_wire_enum_group
+from vocab_catalog import load_wire_enum_group, require_guidance_codes
 from grounding.delivery_log import DeliveryLog, DeliveryRecord
 from grounding.reference_resolver import ADMITTED_URL_KINDS, Citation, PermittedScope, has_citable_observation, parse_handle, resolve_citation
 from grounding.sidecar_driver import (
+    CITATION_REFUSAL_CODES,
     _DELIVERY_TAG_RE,
     _derive_actual_range_and_numbering,
     _parse_command_wire_projection,
@@ -16,13 +17,10 @@ from grounding.sidecar_driver import (
     _strip_cat_n_prefixes,
 )
 
-_CITATION_CODES = frozenset({
-    "WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_EXCERPT_HANDLE_MISMATCH",
-    "WORKER_URL_NOT_OBSERVED", "SYNTH_HANDLE_NOT_IN_LEGS", "SYNTH_URL_NOT_OBSERVED",
-    "SYNTH_CITATION_UNVERIFIABLE", "INVEST_HANDLE_NOT_OBSERVED", "INVEST_URL_NOT_OBSERVED",
-    "INVEST_CITATION_UNVERIFIABLE",
-})
-_REQUIRED_CODES = frozenset({"SYNTH_CITATIONS_REQUIRED", "INVEST_CITATIONS_REQUIRED"})
+_CITATION_CODES = CITATION_REFUSAL_CODES.union(require_guidance_codes(
+    "WORKER_EVIDENCE_HANDLE_UNKNOWN", "WORKER_EXCERPT_HANDLE_MISMATCH", "WORKER_URL_NOT_OBSERVED",
+))
+_REQUIRED_CODES = frozenset(require_guidance_codes("SYNTH_CITATIONS_REQUIRED", "INVEST_CITATIONS_REQUIRED"))
 
 
 def _citations(args: dict) -> list[Citation]:

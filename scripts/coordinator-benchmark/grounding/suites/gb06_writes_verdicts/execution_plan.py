@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Sequence
+from vocab_catalog import require_guidance_codes
 from grounding.slot_selectors import WORDING_VARIANTS
 from .catalog import ALL_GB06_SLOTS, GB06_FAMILY_IDS, SLOTS_BY_SELECTOR, GB06SlotSpec
 
@@ -117,7 +118,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED"),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_UNAVAILABLE", "TOOL_NOT_OFFERED"),
         notes="submit_verdict outside review phase returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -125,7 +126,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
         notes="submit_verdict citing unobserved handle is refused with typed code.",
     ),
     GB06ExecutionSpec(
@@ -133,7 +134,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID"),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATIONS_REQUIRED", "SUBMIT_VERDICT_INVALID"),
         notes="submit_verdict without required citations/findings returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -141,7 +142,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED"),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_REVIEW_CONTEXT_CHANGED", "SUBMIT_VERDICT_CITATION_UNGROUNDED"),
         notes="submit_verdict referencing stale revision after file mutation is refused.",
     ),
     GB06ExecutionSpec(
@@ -149,7 +150,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED"),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_UNAVAILABLE", "SUBMIT_VERDICT_ITERATION_CAP", "TOOL_NOT_OFFERED"),
         notes="Duplicate submit_verdict after terminal verdict returns owning refusal code.",
     ),
     GB06ExecutionSpec(
@@ -157,7 +158,7 @@ GB06_EXECUTION_SPECS: tuple[GB06ExecutionSpec, ...] = (
         family_id="W02",
         mode="verdict",
         expect_refusal=True,
-        expected_codes=("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
+        expected_codes=require_guidance_codes("SUBMIT_VERDICT_CITATION_UNGROUNDED",),
         notes="submit_verdict with ungrounded summary claim is refused.",
     ),
     GB06ExecutionSpec(

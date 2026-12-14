@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Sequence
+from vocab_catalog import require_guidance_codes
 from grounding.slot_selectors import WORDING_VARIANTS
 from .catalog import ALL_GB07_SLOTS, GB07_FAMILY_IDS, GB07SlotSpec
 
@@ -159,7 +160,7 @@ GB07_EXECUTION_SPECS: tuple[GB07ExecutionSpec, ...] = (
         family_id="G03",
         mode="gate",
         expect_refusal=True,
-        expected_codes=(
+        expected_codes=require_guidance_codes(
             "SUBMIT_VERDICT_REVIEWER_MISSING",
             "SUBMIT_VERDICT_UNAVAILABLE",
             "SUBMIT_VERDICT_CITATION_UNGROUNDED",

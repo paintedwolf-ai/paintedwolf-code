@@ -15,6 +15,7 @@ import time
 import urllib.error
 import uuid
 
+from vocab_catalog import require_guidance_codes
 from ..driver_http import HTTPTransport
 from ..driver_provenance import RunProvenance, collect_run_provenance
 from ..driver_sidecar import SidecarDriver
@@ -187,7 +188,7 @@ def parse_captured_tool_call(
     if embedded.get("truncated") is True:
         gaps.append("catalog_bounded")
 
-    if rejection_code in ("GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
+    if rejection_code in require_guidance_codes("GREP_MATCH_BUDGET", "GREP_REGEX_UNSUPPORTED"):
         gaps.append(rejection_code)
 
     return CapturedToolCall(
