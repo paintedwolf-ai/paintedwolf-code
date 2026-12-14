@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/cmd/internal/denvocabtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/denvocabtest"
 )
 
 func TestRenderDenVocabGeneratesTypedConstantNamespaces(t *testing.T) {

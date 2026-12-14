@@ -178,3 +178,47 @@ func CheckGroundedFinding(
 	}
 	return res
 }
+
+func TestRecoveryRoutesStayBoundToStoppedRuntime(t *testing.T) {
+	surface := ReachableSurface{
+		CommandOffered:         true,
+		ProjectRunnerAvailable: true,
+		ProjectRunnerCommand:   "external -- python3 -m pytest",
+		RequestToolsAvailable:  true,
+		RequestableTools:       []string{"python"},
+	}
+	command := RecoveryStopContext{InitiatingTool: "command"}
+	ordinary := BuildOARRecoveryFacts(surface, command)
+	if !ordinary.NoRecoveryRoute || ordinary.RequestableNeed != nil || ordinary.AdmittedExternalRunner != nil {
+		t.Fatalf("ordinary command stop borrowed a runtime-specific route: %+v", ordinary)
+	}
+
+	python := RecoveryStopContext{InitiatingTool: "python", RuntimeKind: RuntimeKindPortablePython}
+	portable := BuildOARRecoveryFacts(surface, python)
+	need := portable.RequestableNeed
+	if portable.NoRecoveryRoute || !portable.DiagnosticPreserved || portable.AdmittedExternalRunner != nil ||
+		need == nil || need.Tool != "request_tools" || need.Need != "python" {
+		t.Fatalf("portable exception must request the available Python tool: %+v", portable)
+	}
+
+	command.RuntimeKind = RuntimeKindProjectRunner
+	project := BuildOARRecoveryFacts(surface, command)
+	runner := project.AdmittedExternalRunner
+	if project.NoRecoveryRoute || !project.DiagnosticPreserved || project.RequestableNeed != nil ||
+		runner == nil || runner.Tool != "command" || runner.Command != surface.ProjectRunnerCommand {
+		t.Fatalf("project failure must retain the admitted runner: %+v", project)
+	}
+	for _, restrict := range []func(*ReachableSurface){
+		func(s *ReachableSurface) { s.ReadOnly = true },
+		func(s *ReachableSurface) { s.CommandOffered = false },
+		func(s *ReachableSurface) { s.ProjectRunnerAvailable = false },
+		func(s *ReachableSurface) { s.ProjectRunnerCommand = " " },
+	} {
+		restricted := surface
+		restrict(&restricted)
+		facts := BuildOARRecoveryFacts(restricted, command)
+		if !facts.NoRecoveryRoute || !facts.DiagnosticPreserved || facts.AdmittedExternalRunner != nil {
+			t.Fatalf("restricted surface %+v exposed a runner route: %+v", restricted, facts)
+		}
+	}
+}
