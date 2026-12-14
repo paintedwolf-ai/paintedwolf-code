@@ -310,7 +310,7 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	}
 	t := gc.Invocation.Tool
 	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
+	gc.Invocation.ToolIsProgram = oarcopy.IsProgramInvocation(t)
 	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
 	if contract, ok := toolcontract.Lookup(t); ok {
 		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"

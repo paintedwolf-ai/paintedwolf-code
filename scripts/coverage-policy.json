@@ -26,7 +26,7 @@
           "internal/app/execution",
           "test/contract/portablepython"
         ],
-        "tests": "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)",
+        "tests": "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)|TestBundledPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)",
         "git": true
       },
       "pytest-http": {

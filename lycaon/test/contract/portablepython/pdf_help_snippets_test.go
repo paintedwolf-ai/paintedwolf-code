@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -41,7 +42,9 @@ func runTargetedHelpQuery(t *testing.T, svc *portablepython.Service, wsDir, exec
 		Actor:        "coordinator",
 		View:         "primary",
 		Surface:      "implement_investigate",
-		RawArgs:      map[string]any{"module": "portablepython.help", "args": []string{query}},
+		Mode:         pythonruntime.ModeModule,
+		Module:       "portablepython.help",
+		Args:         []string{query},
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 	})

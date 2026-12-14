@@ -299,7 +299,8 @@ func runSingleWorkbookCall(
 
 	start := time.Now()
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
-		RawArgs:      map[string]any{"code": script},
+		Mode:         pythonruntime.ModeCode,
+		Code:         script,
 		Actor:        "coordinator",
 		SessionID:    "py06-native-perf",
 		CallID:       callID,

@@ -64,9 +64,6 @@ func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) 
 	if gc == nil || tr == nil {
 		return false
 	}
-	if gc.Invocation.Tool == "python" {
-		return true
-	}
 	if tr.Data != nil {
 		if guest, ok := tr.Data["python_guest"].(bool); ok && guest {
 			return true

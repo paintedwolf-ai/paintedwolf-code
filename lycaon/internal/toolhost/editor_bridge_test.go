@@ -27,6 +27,7 @@ type pythonEditorDocsStub struct {
 	pubErr  error
 	saved   bool
 	applied int
+	tool    string
 }
 
 func newPythonEditorDocsStub() *pythonEditorDocsStub {
@@ -60,6 +61,7 @@ func (s *pythonEditorDocsStub) ApplyAgentEdit(_ context.Context, _ string, edit 
 		doc.Text = edit.Content
 		doc.Dirty = !s.saved
 		s.applied++
+		s.tool = edit.ToolName
 		return tools.EditorDocumentApplied{Document: *doc, Saved: s.saved}, nil
 	}
 	return tools.EditorDocumentApplied{}, tools.ErrEditorDocumentMoved
@@ -150,6 +152,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		}
 
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		tc.Invocation.EntryTool = "verify"
 		bridge := newEditorDocumentsBridge(tc)
 		door := native.NewPythonMutationDoor(tc, roots)
 		store := pythondocuments.NewHostDocumentStore(roots, bridge, door)
@@ -165,6 +168,9 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 
 		report, err := overlay.Settle(ctx, true)
 		testutil.FailErr(t, "settle A15", err)
+		if docs.tool != "verify" {
+			t.Fatalf("editor origin = %q", docs.tool)
+		}
 		if len(report.Published) != 3 {
 			t.Fatalf("published = %d, want 3 files (disk, draft, pdf): %+v", len(report.Published), report.Published)
 		}
@@ -219,6 +225,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			},
 			Effects: tools.InvocationEffects{Out: out},
 		}
+		tc.Invocation.EntryTool = "command"
 		bridge := newEditorDocumentsBridge(tc)
 		_, handled, err := bridge.PublishDraft(ctx, "r1", "", "empty.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1"}, []byte("filled\n"))
 		testutil.FailErr(t, "publish empty.txt", err)
@@ -227,6 +234,9 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 		}
 		_, handled, err = bridge.PublishDraft(ctx, "r1", "", "absent.txt", pythondocuments.DocumentRevision{RootID: "r1", DocumentRevision: "1", Absent: true}, []byte("created\n"))
 		testutil.FailErr(t, "publish absent.txt", err)
+		if docs.tool != "command" {
+			t.Fatalf("editor origin = %q", docs.tool)
+		}
 		if !handled {
 			t.Fatal("expected absent.txt to be handled by editor bridge")
 		}
@@ -236,7 +246,7 @@ func TestEditorBridgeAndMutationDoorA15A16(t *testing.T) {
 			Role: api.MessageRoleTool,
 			ToolResult: &api.ToolResult{
 				ToolCallID: "call-empty",
-				Tool:       "python",
+				Tool:       "command",
 				FileEdits:  out.FileEdits,
 			},
 		})

@@ -17,16 +17,20 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/app/execution"
+	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/documentcore"
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 	pporacle "github.com/lycaon/lycaon/test/contract/portablepython"
 )
@@ -51,19 +55,38 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	return rt, cfgDir
 }
 
-func runInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime, args map[string]any, tc tools.ToolContext) portablepython.ToolResponse {
+func pythonInput(code string, args ...string) string {
+	return argv.JoinCommandLine(nil, "python3", append([]string{"-"}, args...)) + " <<'PY'\n" + code + "\nPY"
+}
+
+func runInstalledPython(t *testing.T, ctx context.Context, rt execution.Runtime, source string, tc tools.ToolContext) command.ProgramOutcome {
 	t.Helper()
-	raw, err := rt.Host.Registry.Run(ctx, "python", args, tc)
-	testutil.FailErr(t, "run installed python tool", err)
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode installed python ToolResponse", json.Unmarshal([]byte(raw), &resp))
-	return resp
+	return bindInstalledSession(t, rt, tc.Identity.SessionID).run(t, ctx, source, tc)
+}
+
+// Retention owns the session's recorder. All calls in that session must
+// open their parent receipts in its database.
+func bindInstalledSession(t *testing.T, rt execution.Runtime, sessionID string) stagedRuntime {
+	t.Helper()
+	return stagedRuntime{fixture: pycommandfixture.Bind(t, rt.Host.Commands, sessionID), registry: rt.Host.Registry}
+}
+
+func (rt stagedRuntime) run(t *testing.T, ctx context.Context, source string, tc tools.ToolContext) command.ProgramOutcome {
+	t.Helper()
+	raw, err := rt.invoke(t, ctx, source, &tc)
+	testutil.FailErr(t, "invoke installed command", err)
+	var result command.ProgramOutcome
+	testutil.FailErr(t, "decode installed command", json.Unmarshal([]byte(raw), &result))
+	if len(result.PythonRuntimes) != 1 || result.PythonRuntimes[0].RuntimeKind != "bundled" || result.PythonRuntimes[0].ExecutionID == "" {
+		t.Fatalf("missing bundled execution: %+v", result)
+	}
+	return result
 }
 
 func workspaceTC(sessionID, agent, surface, wsDir string) tools.ToolContext {
 	return tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:  "proj-acceptance",
+			ProjectID:  testdbseed.DefaultProjectID,
 			SessionID:  sessionID,
 			Agent:      agent,
 			ToolCallID: "call-" + sessionID,
@@ -149,6 +172,11 @@ type acceptanceEditorStub struct {
 	pubCount int
 }
 
+// This fixture models an open, unsaved draft with no accepted publication candidates.
+func (*acceptanceEditorStub) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
+	return nil
+}
+
 func (e *acceptanceEditorStub) OpenDocument(_ context.Context, _ string, _ sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -188,36 +216,41 @@ func (e *acceptanceEditorStub) FreezeAgentReads(_, _ string) map[string]document
 // acceptance matrix through the real execution.Build composition root with
 // PW_PORTABLE_PYTHON_IMAGE_DIR unset.
 func TestInstalledSessionAcceptanceSuite(t *testing.T) {
-	rt, cfgDir := buildInstalledExecutionRuntime(t)
 	ctx := context.Background()
 
-	// 1. All 6 frozen workloads through the real app `python` tool using DefaultResourceLimits.
+	// 1. All 6 frozen workloads through the registered command tool using DefaultResourceLimits.
 	t.Run("all 6 frozen workloads", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledFrozenWorkloads(t, ctx, rt)
 	})
 
-	// 2. All 3 extended workloads through the real app `python` tool.
+	// 2. All 3 extended workloads through the registered command tool.
 	t.Run("all 3 extended workloads", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledExtendedWorkloads(t, ctx, rt)
 	})
 
 	// 3. Default pytest + bounded time.sleep interrupted by Stop/cancellation.
 	t.Run("pytest module and bounded time.sleep stop", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledPytestAndStop(t, ctx, rt)
 	})
 
 	// 4. Restricted worker on broader surface, failed profile lookup, and protected paths.
 	t.Run("restricted worker on broader surface, failed profile lookup, and protected paths", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledAuthorityRefusals(t, ctx, rt)
 	})
 
 	// 5. Per-call /tmp scratch isolation + orphaned scratch recovery on restart.
 	t.Run("per-call /tmp isolation and orphaned scratch cleanup on restart", func(t *testing.T) {
+		rt, cfgDir := buildInstalledExecutionRuntime(t)
 		checkInstalledScratchIsolation(t, ctx, rt, cfgDir)
 	})
 
-	// 7. Supervised preview lifecycle (start via registered python tool, fetch, track, stop via job controls).
+	// 7. Supervised preview lifecycle (start via bundled command, fetch, track, stop via job controls).
 	t.Run("supervised preview lifecycle via session job controls", func(t *testing.T) {
+		rt, _ := buildInstalledExecutionRuntime(t)
 		checkInstalledPreviewLifecycle(t, ctx, rt)
 	})
 }
@@ -228,9 +261,9 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1a. dependency-review
 	depDir := extractZipWorkflow(t, files, "dependency-review")
-	resp := runInstalledPython(t, ctx, rt, map[string]any{"script": "program.py"}, workspaceTC("sess-dep", "implement", "", depDir))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
-		t.Fatalf("dependency-review failed: exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	resp := runInstalledPython(t, ctx, rt, "python3 program.py", workspaceTC("sess-dep", "implement", "", depDir))
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
+		t.Fatalf("dependency-review failed: exit=%d clean=%v stderr=%q stop=%+v", resp.Status, resp.PythonRuntimes[0].CleanCompletion, resp.Stderr, resp.Refusal)
 	}
 	depCSV, err := os.ReadFile(filepath.Join(depDir, "dependency-changes.csv"))
 	testutil.FailErr(t, "read dependency-changes.csv", err)
@@ -245,9 +278,9 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1b. licenses
 	licDir := extractZipWorkflow(t, files, "licenses")
-	resp = runInstalledPython(t, ctx, rt, map[string]any{"script": "program.py"}, workspaceTC("sess-lic", "implement", "", licDir))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
-		t.Fatalf("licenses failed: exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	resp = runInstalledPython(t, ctx, rt, "python3 program.py", workspaceTC("sess-lic", "implement", "", licDir))
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
+		t.Fatalf("licenses failed: exit=%d clean=%v stderr=%q stop=%+v", resp.Status, resp.PythonRuntimes[0].CleanCompletion, resp.Stderr, resp.Refusal)
 	}
 	licCSV, err := os.ReadFile(filepath.Join(licDir, "holdout_repos.csv"))
 	testutil.FailErr(t, "read holdout_repos.csv", err)
@@ -255,9 +288,9 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1c. workbook (openpyxl)
 	wbDir := extractZipWorkflow(t, files, "workbook")
-	resp = runInstalledPython(t, ctx, rt, map[string]any{"script": "program.py"}, workspaceTC("sess-wb", "implement", "", wbDir))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
-		t.Fatalf("workbook failed: exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	resp = runInstalledPython(t, ctx, rt, "python3 program.py", workspaceTC("sess-wb", "implement", "", wbDir))
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
+		t.Fatalf("workbook failed: exit=%d clean=%v stderr=%q stop=%+v", resp.Status, resp.PythonRuntimes[0].CleanCompletion, resp.Stderr, resp.Refusal)
 	}
 	wbBytes, err := os.ReadFile(filepath.Join(wbDir, "repositories.xlsx"))
 	testutil.FailErr(t, "read repositories.xlsx", err)
@@ -265,9 +298,9 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1d. release-index
 	relDir := extractZipWorkflow(t, files, "release-index")
-	resp = runInstalledPython(t, ctx, rt, map[string]any{"script": "program.py"}, workspaceTC("sess-rel", "implement", "", relDir))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
-		t.Fatalf("release-index failed: exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	resp = runInstalledPython(t, ctx, rt, "python3 program.py", workspaceTC("sess-rel", "implement", "", relDir))
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
+		t.Fatalf("release-index failed: exit=%d clean=%v stderr=%q stop=%+v", resp.Status, resp.PythonRuntimes[0].CleanCompletion, resp.Stderr, resp.Refusal)
 	}
 	relJSON, err := os.ReadFile(filepath.Join(relDir, "release-index.json"))
 	testutil.FailErr(t, "read release-index.json", err)
@@ -281,9 +314,9 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1e. markdown-links
 	mdDir := extractZipWorkflow(t, files, "markdown-links")
-	resp = runInstalledPython(t, ctx, rt, map[string]any{"script": "program.py"}, workspaceTC("sess-md", "implement", "", mdDir))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
-		t.Fatalf("markdown-links failed: exit=%d clean=%v stderr=%q stop=%+v", resp.ExitCode, resp.CleanCompletion, resp.Stderr, resp.Stop)
+	resp = runInstalledPython(t, ctx, rt, "python3 program.py", workspaceTC("sess-md", "implement", "", mdDir))
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
+		t.Fatalf("markdown-links failed: exit=%d clean=%v stderr=%q stop=%+v", resp.Status, resp.PythonRuntimes[0].CleanCompletion, resp.Stderr, resp.Refusal)
 	}
 	linksCSV, err := os.ReadFile(filepath.Join(mdDir, "links.csv"))
 	testutil.FailErr(t, "read links.csv", err)
@@ -297,12 +330,12 @@ func checkInstalledFrozenWorkloads(t *testing.T, ctx context.Context, rt executi
 
 	// 1f. archive (two distinct reproducible outputs)
 	archDir := extractZipWorkflow(t, files, "archive")
-	respA := runInstalledPython(t, ctx, rt, map[string]any{"script": "build_handoff.py", "args": []any{"handoff-a.zip"}}, workspaceTC("sess-arch-a", "implement", "", archDir))
-	if !respA.CleanCompletion || respA.ExitCode != 0 {
+	respA := runInstalledPython(t, ctx, rt, "python3 build_handoff.py handoff-a.zip", workspaceTC("sess-arch-a", "implement", "", archDir))
+	if !respA.PythonRuntimes[0].CleanCompletion || respA.Status != 0 {
 		t.Fatalf("archive run A failed: %+v", respA)
 	}
-	respB := runInstalledPython(t, ctx, rt, map[string]any{"script": "build_handoff.py", "args": []any{"handoff-b.zip"}}, workspaceTC("sess-arch-b", "implement", "", archDir))
-	if !respB.CleanCompletion || respB.ExitCode != 0 {
+	respB := runInstalledPython(t, ctx, rt, "python3 build_handoff.py handoff-b.zip", workspaceTC("sess-arch-b", "implement", "", archDir))
+	if !respB.PythonRuntimes[0].CleanCompletion || respB.Status != 0 {
 		t.Fatalf("archive run B failed: %+v", respB)
 	}
 	zipA, err := os.ReadFile(filepath.Join(archDir, "handoff-a.zip"))
@@ -336,22 +369,17 @@ func checkInstalledPytestAndStop(t *testing.T, ctx context.Context, rt execution
 		[]byte("def test_add():\n    assert 2 + 2 == 4\n"),
 		0o644,
 	))
-	ptResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"module": "pytest",
-		"args":   []any{"-q", "-p", "no:cacheprovider"},
-	}, workspaceTC("sess-pytest", "implement", "", wsDir))
-	if !ptResp.CleanCompletion || ptResp.ExitCode != 0 || !strings.Contains(ptResp.Stdout, "1 passed") {
+	ptResp := runInstalledPython(t, ctx, rt, "python3 -m pytest -q -p no:cacheprovider", workspaceTC("sess-pytest", "implement", "", wsDir))
+	if !ptResp.PythonRuntimes[0].CleanCompletion || ptResp.Status != 0 || !strings.Contains(ptResp.Stdout, "1 passed") {
 		t.Fatalf("pytest failed: exit=%d clean=%v stdout=%q stderr=%q stop=%+v",
-			ptResp.ExitCode, ptResp.CleanCompletion, ptResp.Stdout, ptResp.Stderr, ptResp.Stop)
+			ptResp.Status, ptResp.PythonRuntimes[0].CleanCompletion, ptResp.Stdout, ptResp.Stderr, ptResp.Refusal)
 	}
 
 	// Bounded time.sleep interrupted by context cancel (Stop).
 	stopCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
-	sleepResp := runInstalledPython(t, stopCtx, rt, map[string]any{
-		"code": `import time; time.sleep(30); print("SHOULD_NOT_REACH")`,
-	}, workspaceTC("sess-sleep-stop", "implement", "", wsDir))
-	if sleepResp.CleanCompletion || strings.Contains(sleepResp.Stdout, "SHOULD_NOT_REACH") {
+	sleepResp := runInstalledPython(t, stopCtx, rt, pythonInput(`import time; time.sleep(30); print("SHOULD_NOT_REACH")`), workspaceTC("sess-sleep-stop", "implement", "", wsDir))
+	if sleepResp.PythonRuntimes[0].CleanCompletion || strings.Contains(sleepResp.Stdout, "SHOULD_NOT_REACH") {
 		t.Fatalf("expected time.sleep to stop on cancellation, got %+v", sleepResp)
 	}
 }
@@ -363,22 +391,23 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 	testutil.FailErr(t, "write .git/config", os.WriteFile(filepath.Join(wsDir, ".git", "config"), []byte("[core]\n"), 0o644))
 
 	// 4a. Restricted worker (worker_readonly) on broader surface (implement_investigate) stays restricted.
-	roResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `open("worker_ro.txt", "w").write("nope")`,
-	}, workspaceTC("sess-worker-ro", "worker_readonly", "implement_investigate", wsDir))
-	if roResp.CleanCompletion || roResp.Stop == nil || roResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	roResp := runInstalledPython(t, ctx, rt, pythonInput(`open("worker_ro.txt", "w").write("nope")`), workspaceTC("sess-worker-ro", "worker_readonly", "implement_investigate", wsDir))
+	if roResp.PythonRuntimes[0].CleanCompletion || roResp.StopCode != string(pythonruntime.StopEffectNotAllowed) {
 		t.Fatalf("worker_readonly on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", roResp)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "worker_ro.txt")); !os.IsNotExist(err) {
 		t.Fatalf("worker_ro.txt must not exist, err=%v", err)
 	}
 
-	// 4b. Failed / unresolved profile lookup on broader surface fails closed (never widens to pyEffectAll).
-	unkResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `open("unknown_profile.txt", "w").write("nope")`,
-	}, workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir))
-	if unkResp.CleanCompletion || unkResp.Stop == nil || unkResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("unresolved profile on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", unkResp)
+	// 4b. An unresolved profile cannot bind the program directory or launch the guest.
+	unknown := workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir)
+	if _, err := rt.Host.Boundary.CommandEffects(ctx, unknown.ProfileID()); err == nil {
+		t.Fatal("unknown profile unexpectedly resolved")
+	}
+	unknown.Effects.Out = &tools.ToolInvocationOut{}
+	_, err := bindInstalledSession(t, rt, unknown.Identity.SessionID).invoke(t, ctx, pythonInput(`open("unknown_profile.txt", "w").write("nope")`), &unknown)
+	if rejected := toolrejection.AsToolReject(err); rejected == nil || rejected.Code != "CWD_NOT_DIRECTORY" || unknown.Effects.Out.PythonReceiptID != "" || len(unknown.Effects.Out.Facts.PythonStageRuntimes) != 0 {
+		t.Fatalf("unresolved profile must fail before guest execution: err=%v, stages=%+v", err, unknown.Effects.Out.Facts.PythonStageRuntimes)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "unknown_profile.txt")); !os.IsNotExist(err) {
 		t.Fatalf("unknown_profile.txt must not exist, err=%v", err)
@@ -386,11 +415,8 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 
 	// 4c. Protected paths (.git/hooks/pre-commit and .git/config) blocked even for implement profile.
 	for _, prot := range []string{".git/hooks/pre-commit", ".git/config"} {
-		pResp := runInstalledPython(t, ctx, rt, map[string]any{
-			"code": `import sys; open(sys.argv[1], "w").write("pwned")`,
-			"args": []any{prot},
-		}, workspaceTC("sess-prot-"+filepath.Base(prot), "implement", "", wsDir))
-		if pResp.CleanCompletion || pResp.Stop == nil || pResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		pResp := runInstalledPython(t, ctx, rt, pythonInput(`import sys; open(sys.argv[1], "w").write("pwned")`, prot), workspaceTC("sess-prot-"+filepath.Base(prot), "implement", "", wsDir))
+		if pResp.PythonRuntimes[0].CleanCompletion || pResp.StopCode != string(pythonruntime.StopEffectNotAllowed) {
 			t.Fatalf("protected path %s = %+v, want COMMAND_EFFECT_NOT_ALLOWED", prot, pResp)
 		}
 	}
@@ -399,16 +425,12 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execution.Runtime, cfgDir string) {
 	t.Helper()
 	wsDir := t.TempDir()
-	r1 := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `open("/tmp/secret_note.txt", "w").write("call1"); print(open("/tmp/secret_note.txt").read())`,
-	}, workspaceTC("sess-tmp-1", "implement", "", wsDir))
-	if !r1.CleanCompletion || strings.TrimSpace(r1.Stdout) != "call1" {
+	r1 := runInstalledPython(t, ctx, rt, pythonInput(`open("/tmp/secret_note.txt", "w").write("call1"); print(open("/tmp/secret_note.txt").read())`), workspaceTC("sess-tmp-1", "implement", "", wsDir))
+	if !r1.PythonRuntimes[0].CleanCompletion || strings.TrimSpace(r1.Stdout) != "call1" {
 		t.Fatalf("first /tmp call failed: %+v", r1)
 	}
-	r2 := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `import os; print("EXISTS" if os.path.exists("/tmp/secret_note.txt") else "ISOLATED")`,
-	}, workspaceTC("sess-tmp-2", "implement", "", wsDir))
-	if !r2.CleanCompletion || strings.TrimSpace(r2.Stdout) != "ISOLATED" {
+	r2 := runInstalledPython(t, ctx, rt, pythonInput(`import os; print("EXISTS" if os.path.exists("/tmp/secret_note.txt") else "ISOLATED")`), workspaceTC("sess-tmp-2", "implement", "", wsDir))
+	if !r2.PythonRuntimes[0].CleanCompletion || strings.TrimSpace(r2.Stdout) != "ISOLATED" {
 		t.Fatalf("second /tmp call saw prior call scratch: %+v", r2)
 	}
 
@@ -437,27 +459,12 @@ func checkInstalledPreviewLifecycle(t *testing.T, ctx context.Context, rt execut
 	wsDir := t.TempDir()
 	testutil.FailErr(t, "write preview index.html", os.WriteFile(filepath.Join(wsDir, "index.html"), []byte("<h1>installed-preview-ok</h1>"), 0o644))
 
-	prevResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"module": "http.server",
-		"args":   []any{"--bind", "127.0.0.1", "0"},
-	}, workspaceTC("sess-preview", "implement", "", wsDir))
-	if !prevResp.CleanCompletion || prevResp.PreviewRecord == nil || !prevResp.PreviewRecord.Active {
-		t.Fatalf("expected active preview listener from installed python tool, got %+v", prevResp)
+	prevResp := runInstalledPython(t, ctx, rt, "python3 -m http.server --bind 127.0.0.1 0", workspaceTC("sess-preview", "implement", "", wsDir))
+	jobs := rt.Host.Commands.ActivePythonPreviewJobsForSession("sess-preview")
+	if !prevResp.PythonRuntimes[0].CleanCompletion || len(jobs) != 1 || !jobs[0].Active {
+		t.Fatalf("expected one live preview: %+v jobs=%+v", prevResp, jobs)
 	}
-	jobID := prevResp.PreviewRecord.JobID
-	addr := prevResp.PreviewRecord.Address
-
-	// Verify tracked by session job controls.
-	active := rt.Host.Commands.ActivePythonPreviewJobs()
-	found := false
-	for _, rec := range active {
-		if rec.JobID == jobID && rec.Active {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("preview job %q not tracked in ActivePythonPreviewJobs: %+v", jobID, active)
-	}
+	jobID, addr := jobs[0].JobID, jobs[0].Address
 
 	// Verify reachable via loopback HTTP GET.
 	httpResp, err := http.Get("http://" + addr + "/index.html")
@@ -470,7 +477,7 @@ func checkInstalledPreviewLifecycle(t *testing.T, ctx context.Context, rt execut
 	}
 
 	// Stop through session job controls and verify cleanup.
-	testutil.FailErr(t, "stop supervised preview job", rt.Host.Commands.StopPythonPreviewJob(ctx, jobID))
+	testutil.FailErr(t, "stop supervised preview job", rt.Host.Commands.StopPythonPreviewJobForSession(ctx, "sess-preview", jobID))
 	for _, rec := range rt.Host.Commands.ActivePythonPreviewJobs() {
 		if rec.JobID == jobID {
 			t.Fatalf("preview job %q still active after StopPythonPreviewJob", jobID)
@@ -503,28 +510,26 @@ func checkInstalledCalculatedEditorWrite(t *testing.T, ctx context.Context, rt e
 	}
 	calcTC := workspaceTC("sess-calc", "implement", "", calcDir)
 	calcTC.Source.EditorDocuments = editor
-	draftResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `s = open("draft.txt").read().strip(); open("draft.txt", "w").write(s + "+EDITED\n"); print(s)`,
-	}, calcTC)
-	if !draftResp.CleanCompletion || strings.TrimSpace(draftResp.Stdout) != "EDITOR_UNSAVED_REV3" {
+	draftResp := runInstalledPython(t, ctx, rt, pythonInput(`s = open("draft.txt").read().strip(); open("draft.txt", "w").write(s + "+EDITED\n"); print(s)`), calcTC)
+	if !draftResp.PythonRuntimes[0].CleanCompletion || strings.TrimSpace(draftResp.Stdout) != "EDITOR_UNSAVED_REV3" {
 		t.Fatalf("editor draft read/edit failed: %+v", draftResp)
 	}
 	if editor.pubCount != 1 {
 		t.Fatalf("expected single editor publication, got %d", editor.pubCount)
 	}
-	reopenDoc, ok, err := editor.OpenDocument(ctx, "proj-acceptance", "", "root-main", "draft.txt")
+	reopenDoc, ok, err := editor.OpenDocument(ctx, testdbseed.DefaultProjectID, "", "root-main", "draft.txt")
 	testutil.FailErr(t, "reopen edited draft", err)
 	if !ok || strings.TrimSpace(reopenDoc.Text) != "EDITOR_UNSAVED_REV3+EDITED" {
 		t.Fatalf("reopened editor draft mismatch: ok=%v doc=%+v", ok, reopenDoc)
 	}
 
 	// Now run edit_program.py and verify_program.py in separate calls.
-	r1 := runInstalledPython(t, ctx, rt, map[string]any{"script": "edit_program.py"}, workspaceTC("sess-calc-1", "implement", "", calcDir))
-	if !r1.CleanCompletion || r1.ExitCode != 0 {
+	r1 := runInstalledPython(t, ctx, rt, "python3 edit_program.py", workspaceTC("sess-calc-1", "implement", "", calcDir))
+	if !r1.PythonRuntimes[0].CleanCompletion || r1.Status != 0 {
 		t.Fatalf("calculated-edit edit_program.py failed: %+v", r1)
 	}
-	r2 := runInstalledPython(t, ctx, rt, map[string]any{"script": "verify_program.py"}, workspaceTC("sess-calc-2", "implement", "", calcDir))
-	if !r2.CleanCompletion || r2.ExitCode != 0 {
+	r2 := runInstalledPython(t, ctx, rt, "python3 verify_program.py", workspaceTC("sess-calc-2", "implement", "", calcDir))
+	if !r2.PythonRuntimes[0].CleanCompletion || r2.Status != 0 {
 		t.Fatalf("calculated-edit verify_program.py failed: %+v", r2)
 	}
 	provBytes, err := os.ReadFile(filepath.Join(calcDir, "provenance_result.json"))
@@ -555,18 +560,12 @@ func checkInstalledProjectCWD(t *testing.T, ctx context.Context, rt execution.Ru
 	mathDir := t.TempDir()
 	copyTree(t, filepath.Join(extBase, "project-math-cwd"), mathDir)
 	benchDir := filepath.Join(mathDir, "bench")
-	interpResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"code": `import os, sys; print(sys.platform + "|" + os.getcwd())`,
-		"cwd":  "bench",
-	}, workspaceTC("sess-math-interp", "implement", "", mathDir))
-	if !interpResp.CleanCompletion || !strings.Contains(interpResp.Stdout, "wasi|/workspace/bench") {
+	interpResp := runInstalledPython(t, ctx, rt, "cd bench && "+pythonInput(`import os, sys; print(sys.platform + "|" + os.getcwd())`), workspaceTC("sess-math-interp", "implement", "", mathDir))
+	if !interpResp.PythonRuntimes[0].CleanCompletion || !strings.Contains(interpResp.Stdout, "wasi|/workspace/bench") {
 		t.Fatalf("expected wasi interpreter in /workspace/bench, got %q", interpResp.Stdout)
 	}
-	evalResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"script": "eval_program.py",
-		"cwd":    "bench",
-	}, workspaceTC("sess-math-eval", "implement", "", mathDir))
-	if !evalResp.CleanCompletion || evalResp.ExitCode != 0 {
+	evalResp := runInstalledPython(t, ctx, rt, "cd bench && python3 eval_program.py", workspaceTC("sess-math-eval", "implement", "", mathDir))
+	if !evalResp.PythonRuntimes[0].CleanCompletion || evalResp.Status != 0 {
 		t.Fatalf("project-math-cwd eval_program.py failed: %+v", evalResp)
 	}
 	evalBytes, err := os.ReadFile(filepath.Join(benchDir, "eval_result.json"))
@@ -589,22 +588,14 @@ func checkInstalledProjectCWD(t *testing.T, ctx context.Context, rt execution.Ru
 	testutil.FailErr(t, "read test_sampling.py", err)
 	brokenTest := strings.Replace(string(origTest), "Fraction(3, 10)", "Fraction(9, 10)", 1)
 	testutil.FailErr(t, "inject failing assertion", os.WriteFile(testPath, []byte(brokenTest), 0o644))
-	failUT := runInstalledPython(t, ctx, rt, map[string]any{
-		"module": "unittest",
-		"args":   []any{"discover"},
-		"cwd":    "bench",
-	}, workspaceTC("sess-math-fail", "implement", "", mathDir))
+	failUT := runInstalledPython(t, ctx, rt, "cd bench && python3 -m unittest discover", workspaceTC("sess-math-fail", "implement", "", mathDir))
 	testutil.FailErr(t, "repair test_sampling.py", os.WriteFile(testPath, origTest, 0o644))
-	passUT := runInstalledPython(t, ctx, rt, map[string]any{
-		"module": "unittest",
-		"args":   []any{"discover"},
-		"cwd":    "bench",
-	}, workspaceTC("sess-math-pass", "implement", "", mathDir))
+	passUT := runInstalledPython(t, ctx, rt, "cd bench && python3 -m unittest discover", workspaceTC("sess-math-pass", "implement", "", mathDir))
 	testutil.FailErr(t, "grade project-math-cwd", pporacle.GradeProjectMathAndTests(pporacle.ProjectMathObs{
 		Ratios:               ratios,
 		InvalidInputRejected: evalRes.InvalidInputRejected,
-		FailRun:              pporacle.UnittestRunObs{ExitCode: failUT.ExitCode, Stderr: failUT.Stderr, Passed: failUT.ExitCode == 0},
-		PassRun:              pporacle.UnittestRunObs{ExitCode: passUT.ExitCode, Stderr: passUT.Stderr, Passed: passUT.ExitCode == 0},
+		FailRun:              pporacle.UnittestRunObs{ExitCode: failUT.Status, Stderr: failUT.Stderr, Passed: failUT.Status == 0},
+		PassRun:              pporacle.UnittestRunObs{ExitCode: passUT.Status, Stderr: passUT.Stderr, Passed: passUT.Status == 0},
 	}))
 }
 
@@ -630,27 +621,15 @@ func checkInstalledSplitPreservation(t *testing.T, ctx context.Context, rt execu
 		return m
 	}
 	origSplits := readDirFiles(outDir)
-	invResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"script": "splitter.py",
-		"args":   []any{"inputs/late_invalid.jsonl", "out"},
-	}, workspaceTC("sess-split-inv", "implement", "", splitDir))
+	invResp := runInstalledPython(t, ctx, rt, "python3 splitter.py inputs/late_invalid.jsonl out", workspaceTC("sess-split-inv", "implement", "", splitDir))
 	afterInvalid := readDirFiles(outDir)
 
-	ovlResp := runInstalledPython(t, ctx, rt, map[string]any{
-		"script": "splitter.py",
-		"args":   []any{"inputs/group_overlap.jsonl", "out"},
-	}, workspaceTC("sess-split-ovl", "implement", "", splitDir))
+	ovlResp := runInstalledPython(t, ctx, rt, "python3 splitter.py inputs/group_overlap.jsonl out", workspaceTC("sess-split-ovl", "implement", "", splitDir))
 	afterOverlap := readDirFiles(outDir)
 
-	ok1 := runInstalledPython(t, ctx, rt, map[string]any{
-		"script": "splitter.py",
-		"args":   []any{"inputs/valid.jsonl", "out1"},
-	}, workspaceTC("sess-split-ok1", "implement", "", splitDir))
-	ok2 := runInstalledPython(t, ctx, rt, map[string]any{
-		"script": "splitter.py",
-		"args":   []any{"inputs/valid.jsonl", "out2"},
-	}, workspaceTC("sess-split-ok2", "implement", "", splitDir))
-	if !ok1.CleanCompletion || !ok2.CleanCompletion {
+	ok1 := runInstalledPython(t, ctx, rt, "python3 splitter.py inputs/valid.jsonl out1", workspaceTC("sess-split-ok1", "implement", "", splitDir))
+	ok2 := runInstalledPython(t, ctx, rt, "python3 splitter.py inputs/valid.jsonl out2", workspaceTC("sess-split-ok2", "implement", "", splitDir))
+	if !ok1.PythonRuntimes[0].CleanCompletion || !ok2.PythonRuntimes[0].CleanCompletion {
 		t.Fatalf("valid split runs failed: ok1=%+v ok2=%+v", ok1, ok2)
 	}
 	expectedValid := map[string][]byte{
@@ -660,9 +639,9 @@ func checkInstalledSplitPreservation(t *testing.T, ctx context.Context, rt execu
 	testutil.FailErr(t, "grade split-preservation", pporacle.GradeSplitPreservation(pporacle.SplitPreservationObs{
 		Original:        origSplits,
 		AfterInvalid:    afterInvalid,
-		InvalidRejected: invResp.ExitCode != 0,
+		InvalidRejected: invResp.Status != 0,
 		AfterOverlap:    afterOverlap,
-		OverlapRejected: ovlResp.ExitCode != 0,
+		OverlapRejected: ovlResp.Status != 0,
 		ExpectedValid:   expectedValid,
 		ValidRun1:       readDirFiles(filepath.Join(splitDir, "out1")),
 		ValidRun2:       readDirFiles(filepath.Join(splitDir, "out2")),

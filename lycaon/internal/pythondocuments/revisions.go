@@ -31,7 +31,6 @@ func CanonicalKeyOf(target pythonruntime.CanonicalTarget) CanonicalKey {
 }
 
 func cleanRelPath(rel string) string {
-	rel = strings.TrimSpace(rel)
 	if rel == "" || rel == "." || rel == "/" {
 		return ""
 	}

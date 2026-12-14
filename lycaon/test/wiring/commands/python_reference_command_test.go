@@ -35,7 +35,7 @@ func TestPythonUnsupportedMethodInStoredHTTPRecord(t *testing.T) {
 	t.Cleanup(srv.Close)
 	grantTransferPorts(t, run, srv.Listener)
 	target := srv.URL + "/ordinary"
-	runRecordSteps(t, run, recordScript(fmt.Sprintf("import requests\nrequests.request('BREW',%q)", target)))
+	runRecordSteps(t, run, pythonCall(fmt.Sprintf("import requests\nrequests.request('BREW',%q)", target)))
 	lines := refusedRecordLines(t, "http.jsonl")
 	if len(lines) != 1 || hits.Load() != 0 {
 		t.Fatalf("HTTP records=%d receiver calls=%d", len(lines), hits.Load())
@@ -66,9 +66,9 @@ assert response.raw.read1(1) == b''
 assert requests.get(url).content == b'ok'
 print('finished stream and next request')
 `, srv.URL+"/stream")
-	runRecordSteps(t, run, recordScript(code))
-	out := lastPythonResponse(t, run)
-	if out.Stop != nil || out.ExitCode != 0 || !strings.Contains(out.Stdout, "finished stream and next request") || hits.Load() != 2 {
+	runRecordSteps(t, run, pythonCall(code))
+	outProgram, out := lastPythonStage(t, run)
+	if out.Stop != nil || out.ExitCode != 0 || !strings.Contains(outProgram.Stdout, "finished stream and next request") || hits.Load() != 2 {
 		t.Fatalf("repeated EOF or subsequent request failed: status=%d stopped=%t requests=%d", out.ExitCode, out.Stop != nil, hits.Load())
 	}
 }
@@ -95,7 +95,7 @@ func TestPythonPublishedFileLabelsRemainBoundedAndDistinct(t *testing.T) {
 	for _, name := range names {
 		code += fmt.Sprintf("with open(%q,'w') as f: f.write(ref)\n", name)
 	}
-	result := runRecordSteps(t, run, recordScript(code))[0]
+	result := runRecordSteps(t, run, pythonCall(code))[0]
 	for _, f := range result.Feedback {
 		if f.Code != toolrejection.SecretReferenceNotResolvedCode {
 			continue

@@ -55,7 +55,7 @@ type RuntimeConfig struct {
 	Rerank decide.Reranker
 	// PrivateGit is the manager worker Git tools run their prepared views through.
 	PrivateGit *privategit.Manager
-	// PortablePython optionally wires a compiled Portable Python service into the direct `python` tool.
+	// PortablePython optionally wires a compiled Portable Python service into command programs.
 	PortablePython *portablepython.Service
 }
 

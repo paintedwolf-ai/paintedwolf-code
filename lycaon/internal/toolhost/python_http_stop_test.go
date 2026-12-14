@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,7 +53,7 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 				want, expected := tc.want[key]
 				got, present := reject.Data[key]
 				if present != expected || !reflect.DeepEqual(got, want) {
-					t.Errorf("incorrect direct Python refusal field %s", key)
+					t.Errorf("incorrect command Python refusal field %s", key)
 				}
 			}
 		})
@@ -66,9 +67,9 @@ func TestWorkerHTTPFailureMatchesPythonOwner(t *testing.T) {
 		ExecutionID: "worker-execution", Backend: pythonruntime.BackendNativeAOT, ExitCode: 1, AdmissionEvidence: evidence,
 		Stop: &pythonruntime.TerminalStop{OperationID: "request-1", Code: "HTTP_REQUEST_FAILED", Reason: "response ended before completion"},
 	}
-	got := pythonTerminalRejectionForTurn(response, tools.ToolContext{})
+	got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, response).StopReject
 	if !reflect.DeepEqual(got, pyhttpfixture.WorkerHTTPFailure()) {
-		t.Fatalf("worker render fixture differs from direct Python terminal observation: %+v", got)
+		t.Fatalf("worker render fixture differs from bundled Python terminal observation: %+v", got)
 	}
 }
 

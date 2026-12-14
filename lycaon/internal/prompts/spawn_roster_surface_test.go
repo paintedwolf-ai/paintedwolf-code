@@ -197,3 +197,29 @@ func TestSpawnRosterTemplateVars(t *testing.T) {
 		t.Fatalf("out missing concurrency cap: %s", out)
 	}
 }
+
+func TestVariableRosterNeedsAnOfferedEditPath(t *testing.T) {
+	profiles := loadSpawnTestProfiles(t)
+	for _, tc := range []struct {
+		name             string
+		mutates, canEdit bool
+	}{
+		{"command", false, false},
+		{"command", true, true},
+		{"restore_version", false, true},
+		{"verify", true, false},
+		{"python", true, false},
+	} {
+		surfaces := map[string]prompts.SpawnToolSurface{
+			"implementer": {Tools: []string{tc.name}, CommandMutates: tc.mutates},
+		}
+		data, err := prompts.LoadSpawnRosterSurface([]string{"implementer"}, 1, surfaces, nil, profiles)
+		if err != nil {
+			t.Fatalf("load roster for %+v: %v", tc, err)
+		}
+		view := data.SpawnAgents[0]
+		if view.CanEdit != tc.canEdit || view.CanCommand != (tc.name == "command") {
+			t.Errorf("unexpected roster authority for %+v: %+v", tc, view)
+		}
+	}
+}

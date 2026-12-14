@@ -47,7 +47,7 @@ func TestCommandPythonResponseCarriesTruncationReceiptAndEffects(t *testing.T) {
 		Usage: pythonruntime.ResourceUsage{GuestWork: 42},
 	}
 
-	got := commandPythonResponseFromTool(resp)
+	got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, resp)
 	if !got.StdoutTruncated || !got.StderrTruncated {
 		t.Fatalf("expected both truncation flags carried through bridge, got %+v", got)
 	}
@@ -63,10 +63,10 @@ func TestCommandPythonResponseCarriesTruncationReceiptAndEffects(t *testing.T) {
 	if got.EffectCertainty != toolcontract.EffectCompleted {
 		t.Fatalf("expected EffectCertainty=%q when publications landed, got %q", toolcontract.EffectCompleted, got.EffectCertainty)
 	}
-	if got.BeforeEffect {
+	if got.StopReject.BeforeEffect {
 		t.Fatalf("expected BeforeEffect=false after publication, got true")
 	}
-	if got.StopCode != string(pythonruntime.StopWorkLimitExceeded) || got.StopMsg != "fuel exhausted" {
+	if got.StopReject.MachineErrorCode() != string(pythonruntime.StopWorkLimitExceeded) || got.StopReject.Data["reason"] != "fuel exhausted" {
 		t.Fatalf("expected guest stop preserved, got %+v", got)
 	}
 }
@@ -95,11 +95,11 @@ func TestCommandPythonResponseEffectCertaintyAndBeforeEffect(t *testing.T) {
 					},
 					Usage: pythonruntime.ResourceUsage{GuestWork: 100},
 				}
-				got := commandPythonResponseFromTool(resp)
+				got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, resp)
 				if got.EffectCertainty != toolcontract.EffectUnknown {
 					t.Fatalf("expected EffectUnknown for %s, got %q", tc.name, got.EffectCertainty)
 				}
-				if got.BeforeEffect {
+				if got.StopReject.BeforeEffect {
 					t.Fatalf("expected BeforeEffect=false for %s", tc.name)
 				}
 			})
@@ -116,11 +116,11 @@ func TestCommandPythonResponseEffectCertaintyAndBeforeEffect(t *testing.T) {
 			},
 			Usage: pythonruntime.ResourceUsage{GuestWork: 0},
 		}
-		got := commandPythonResponseFromTool(resp)
+		got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, resp)
 		if got.EffectCertainty != toolcontract.NoEffect {
 			t.Fatalf("expected NoEffect for pre-launch refusal, got %q", got.EffectCertainty)
 		}
-		if !got.BeforeEffect {
+		if !got.StopReject.BeforeEffect {
 			t.Fatal("expected BeforeEffect=true for pre-launch refusal")
 		}
 	})
@@ -135,11 +135,11 @@ func TestCommandPythonResponseEffectCertaintyAndBeforeEffect(t *testing.T) {
 			},
 			Usage: pythonruntime.ResourceUsage{GuestWork: 50},
 		}
-		got := commandPythonResponseFromTool(resp)
+		got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, resp)
 		if got.EffectCertainty != toolcontract.EffectUnknown {
 			t.Fatalf("expected EffectUnknown for partial publication failure, got %q", got.EffectCertainty)
 		}
-		if got.BeforeEffect {
+		if got.StopReject.BeforeEffect {
 			t.Fatal("expected BeforeEffect=false for partial publication failure")
 		}
 	})
@@ -172,7 +172,7 @@ func TestRecordCommandPythonRuntimeFactPreservesInitiatingToolAndConcurrentStage
 				UnresolvedPlaces: []pythonruntime.ReferencePlace{{Kind: "file", Path: fmt.Sprintf("f-%d.txt", i), Count: 1}},
 			}
 			recordCommandPythonPlaces(out, resp)
-			recordCommandPythonRuntimeFact(out, cmdReq, resp)
+			recordCommandPythonRuntimeFact(out, cmdReq, resp, "")
 		}(i)
 	}
 	wg.Wait()
@@ -211,17 +211,17 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 
 	t.Run("clean create and manifest-only succeed without stop", func(t *testing.T) {
 		t.Parallel()
-		manifestResp := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		manifestResp := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-manifest",
 			ExitCode:        0,
 			CleanCompletion: true,
 			Stdout:          "[]\n",
 		})
-		if manifestResp.StopCode != "" || manifestResp.ExitCode != 0 {
+		if manifestResp.StopReject.MachineErrorCode() != "" || manifestResp.ExitCode != 0 {
 			t.Fatalf("manifest-only response unexpectedly stopped: %+v", manifestResp)
 		}
 
-		writeResp := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		writeResp := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-create",
 			ReceiptID:       "rcpt-create",
 			ExitCode:        0,
@@ -231,28 +231,28 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 				Published:       []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "report.xlsx"}}},
 			},
 		})
-		if writeResp.StopCode != "" || writeResp.EffectCertainty != toolcontract.EffectCompleted {
+		if writeResp.StopReject.MachineErrorCode() != "" || writeResp.EffectCertainty != toolcontract.EffectCompleted {
 			t.Fatalf("successful write response = %+v", writeResp)
 		}
 	})
 
 	t.Run("normal non-zero guest exception remains ordinary exit", func(t *testing.T) {
 		t.Parallel()
-		got := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-exc",
 			ReceiptID:       "rcpt-exc",
 			ExitCode:        1,
 			CleanCompletion: false,
 			Stderr:          "ValueError: boom\n",
 		})
-		if got.StopCode != "" || got.ExitCode != 1 {
+		if got.StopReject.MachineErrorCode() != "" || got.ExitCode != 1 {
 			t.Fatalf("normal exception must stay ordinary exit 1, got %+v", got)
 		}
 	})
 
 	t.Run("denied write settlement fails closed with typed stop code", func(t *testing.T) {
 		t.Parallel()
-		denied := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		denied := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-denied",
 			ReceiptID:       "rcpt-denied",
 			ExitCode:        0,
@@ -263,11 +263,11 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 				PartialFailureError: "write denied on investigate surface",
 			},
 		})
-		if denied.StopCode != "COORDINATOR_INVESTIGATE_DENIED_PATH" || denied.BeforeEffect || denied.EffectCertainty != toolcontract.EffectUnknown {
+		if denied.StopReject.MachineErrorCode() != "COORDINATOR_INVESTIGATE_DENIED_PATH" || denied.StopReject.BeforeEffect || denied.EffectCertainty != toolcontract.EffectUnknown {
 			t.Fatalf("denied settlement response = %+v", denied)
 		}
 
-		permDenied := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		permDenied := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-eperm",
 			ReceiptID:       "rcpt-eperm",
 			ExitCode:        0,
@@ -279,14 +279,14 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 				PartialFailureError: "permission denied",
 			},
 		})
-		if permDenied.StopCode != "WRITE_PATH_DENIED" || permDenied.SettlementPublishedCount != 1 || permDenied.EffectCertainty != toolcontract.EffectUnknown {
+		if permDenied.StopReject.MachineErrorCode() != "WRITE_PATH_DENIED" || permDenied.StopReject.Data["published_count"] != 1 || permDenied.EffectCertainty != toolcontract.EffectUnknown {
 			t.Fatalf("partial permission failure response = %+v", permDenied)
 		}
 	})
 
 	t.Run("revision conflict maps to COMMAND_REVISION_CONFLICT", func(t *testing.T) {
 		t.Parallel()
-		got := commandPythonResponseFromTool(&portablepython.ToolResponse{
+		got := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 			ExecutionID:     "exec-conflict",
 			ReceiptID:       "rcpt-conflict",
 			ExitCode:        0,
@@ -297,7 +297,7 @@ func TestCommandPythonSettlementBridgeDistinguishesSuccessFailureAndConflict(t *
 				PartialFailureError: "revision mismatch",
 			},
 		})
-		if got.StopCode != "COMMAND_REVISION_CONFLICT" || got.BeforeEffect {
+		if got.StopReject.MachineErrorCode() != "COMMAND_REVISION_CONFLICT" || got.StopReject.BeforeEffect {
 			t.Fatalf("conflict response = %+v", got)
 		}
 	})
@@ -365,11 +365,11 @@ func TestBindPythonRootPolicyPublishWriteImplementInvestigate(t *testing.T) {
 	if _, statErr := os.Stat(filepath.Join(wsDir, "report.xlsx")); !os.IsNotExist(statErr) {
 		t.Fatalf("report.xlsx should not exist when PROGRESS_MISSING rejected write: %v", statErr)
 	}
-	bridged := commandPythonResponseFromTool(&portablepython.ToolResponse{
+	bridged := commandPythonResponseFromTool(command.PythonExecutionRequest{}, &portablepython.ToolResponse{
 		ExecutionID: "exec-np", ReceiptID: "rcpt-np", ExitCode: 0, CleanCompletion: false,
 		Settlement: &pythonruntime.SettlementReport{CleanCompletion: false, PartialFailure: npErr, PartialFailureError: npErr.Error()},
 	})
-	if bridged.StopCode != "PROGRESS_MISSING" || bridged.EffectCertainty != toolcontract.EffectUnknown {
+	if bridged.StopReject.MachineErrorCode() != "PROGRESS_MISSING" || bridged.EffectCertainty != toolcontract.EffectUnknown {
 		t.Fatalf("bridged PROGRESS_MISSING response = %+v", bridged)
 	}
 
@@ -383,5 +383,38 @@ func TestBindPythonRootPolicyPublishWriteImplementInvestigate(t *testing.T) {
 		BaseRevision: pythondocuments.DocumentRevision{Absent: true}, Bytes: []byte("nope"), Create: true,
 	}); dispErr == nil {
 		t.Fatal("expected implement_dispatch product write to be denied")
+	}
+}
+
+func TestCommandPythonSettlementPreservesEffectsAndOwnership(t *testing.T) {
+	for _, tool := range []string{"command", "verify"} {
+		t.Run(tool, func(t *testing.T) {
+			evidence := pythonadmission.NewMemoryEvidenceStore()
+			evidence.RecordHTTP(pythonadmission.HTTPRecord{Status: 204})
+			evidence.RecordHTTP(pythonadmission.HTTPRecord{Status: 200, PartialFailure: true})
+			cause := &toolrejection.ToolReject{Code: "EDIT_HEALTH_FAILED", BeforeEffect: true, NoFallback: true, Data: map[string]any{"path": "x.go", "diagnostic": "invalid syntax"}}
+			response := &portablepython.ToolResponse{
+				AdmissionEvidence: evidence,
+				Stop:              &pythonruntime.TerminalStop{Code: pythonruntime.StopCode(cause.Code), OperationID: "publish"},
+				Settlement:        &pythonruntime.SettlementReport{Published: []pythonruntime.PublishedChange{{Target: pythonruntime.CanonicalTarget{RelPath: "ok.txt"}}}, PartialFailure: cause},
+			}
+			request := command.PythonExecutionRequest{InitiatingTool: tool}
+			for _, stop := range []*pythonruntime.TerminalStop{response.Stop, nil} {
+				response.Stop = stop
+				result := commandPythonResponseFromTool(request, response)
+				rejection := result.StopReject
+				if result.EffectCertainty != toolcontract.EffectUnknown || rejection.MachineErrorCode() != cause.Code || rejection.BeforeEffect || !rejection.NoFallback {
+					t.Fatalf("lost rejection or effects: %+v", result)
+				}
+				facts := rejection.Data
+				if facts["tool"] != tool || facts["diagnostic"] != "invalid syntax" || facts["prior_completed_effects"] != 2 || facts["prior_uncertain_effects"] != 2 || facts["stopped_operation"] != "workspace publication" {
+					t.Fatalf("lost stage metadata: %+v", facts)
+				}
+				facts["path"] = "changed"
+				if len(cause.Data) != 2 || cause.Data["path"] != "x.go" || !cause.BeforeEffect {
+					t.Fatalf("modified original rejection: %+v", cause)
+				}
+			}
+		})
 	}
 }

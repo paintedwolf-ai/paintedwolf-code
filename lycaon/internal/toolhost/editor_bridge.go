@@ -97,7 +97,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 		SessionID:        b.sessionID,
 		Turn:             b.turn,
 		ToolCallID:       b.callID,
-		ToolName:         "python",
+		ToolName:         b.tc.Invocation.EntryTool,
 		Pin: &tools.EditorDocumentPin{
 			Revision:   expectedRev,
 			BaseSHA256: baseRev.DiskSHA256,

@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/portablepython"
-	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -55,15 +54,15 @@ func TestPythonFinishedRunReportsReferencePlaces(t *testing.T) {
 	run.seed(t, "rewrite-from.txt", ref)
 	run.seed(t, "test_reference.py", "def test_variable():\n    import os\n    print(os.environ['GRAFANA_PASS'])\n")
 	results := runRecordSteps(t, run,
-		recordScript(prefix+"print(v)"),
-		recordScript(prefix+"open('config.ini','w').write('password='+v)"),
-		recordScript(prefix+"open('first.ini','w').write(v*2)\nopen('second.ini','w').write(v)\nprint(v,file=sys.stderr)"),
-		recordScript(prefix+"open('transient.txt','w').write(v)\nos.remove('transient.txt')"),
-		recordScript(prefix+"print(v*10000)"),
+		pythonCall(prefix+"print(v)"),
+		pythonCall(prefix+"open('config.ini','w').write('password='+v)"),
+		pythonCall(prefix+"open('first.ini','w').write(v*2)\nopen('second.ini','w').write(v)\nprint(v,file=sys.stderr)"),
+		pythonCall(prefix+"open('transient.txt','w').write(v)\nos.remove('transient.txt')"),
+		pythonCall(prefix+"print(v*10000)"),
 		wiring.CitableStep{Command: "pytest -s -q test_reference.py"},
-		recordScript(prefix+"os.rename('move-from.txt','move-to.txt')"),
-		recordScript(prefix+"os.rename('rewrite-from.txt','rewrite-to.txt')\nopen('rewrite-to.txt','w').write(v*2)"),
-		recordScript(prefix+`print(v)
+		pythonCall(prefix+"os.rename('move-from.txt','move-to.txt')"),
+		pythonCall(prefix+"os.rename('rewrite-from.txt','rewrite-to.txt')\nopen('rewrite-to.txt','w').write(v*2)"),
+		pythonCall(prefix+`print(v)
 for path in ['stdout', 'a" (3), "b', 'line\nbreak']:
     open(path,'w').write(v)
 `),
@@ -102,8 +101,8 @@ for path in ['stdout', 'a" (3), "b', 'line\nbreak']:
 	recordPlaces(t, results[8], stdout(1), file(`a" (3), "b`, 1), file("line\nbreak", 1), file("stdout", 1))
 }
 
-func TestPythonReferencePlacesSurviveCommandAndDirectStops(t *testing.T) {
-	for _, entry := range []string{"python", "command"} {
+func TestPythonReferencePlacesSurvivePythonAndPytestStops(t *testing.T) {
+	for _, entry := range []string{"python", "pytest"} {
 		for _, stop := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/stopped=%v", entry, stop), func(t *testing.T) {
 				run, ref := pythonRecordSession(t)
@@ -125,8 +124,8 @@ if __name__ == '__main__':
 					arg = "stop"
 				}
 				run.seed(t, "run-mode.txt", arg)
-				step := recordScript(code)
-				if entry == "command" {
+				step := pythonCall(code)
+				if entry == "pytest" {
 					step = wiring.CitableStep{Command: "pytest -s -q test_places.py"}
 				}
 				result := runRecordSteps(t, run, step)[0]
@@ -183,7 +182,7 @@ func TestPythonUnresolvedPlaceListBound(t *testing.T) {
 		t.Run(strconv.Itoa(n), func(t *testing.T) {
 			run, _ := pythonRecordSession(t)
 			code := fmt.Sprintf("import os\nv=os.environ['GRAFANA_PASS']\nfor n in range(%d):\n with open('place-%%02d.txt'%%n,'w') as f: f.write(v)", n)
-			result := runRecordSteps(t, run, recordScript(code))[0]
+			result := runRecordSteps(t, run, pythonCall(code))[0]
 			var want []pythonruntime.ReferencePlace
 			for i := 0; i < 16; i++ {
 				want = append(want, pythonruntime.ReferencePlace{Kind: "file", Path: fmt.Sprintf("place-%02d.txt", i), Count: 1})
@@ -206,7 +205,7 @@ func TestPythonUnresolvedPlaceListBound(t *testing.T) {
 func TestPythonScratchAndCommandFilePlaces(t *testing.T) {
 	run, _ := pythonRecordSession(t)
 	run.seed(t, "test_places.py", "def test_places():\n import os,sys\n v=os.environ['GRAFANA_PASS']\n print(v,file=sys.stderr)\n with open('public.txt','w') as f: f.write(v)")
-	results := runRecordSteps(t, run, recordScript("import os,tempfile\np=tempfile.gettempdir()+'/private.txt'\nwith open(p,'w') as f: f.write(os.environ['GRAFANA_PASS'])\nassert open(p).read()==os.environ['GRAFANA_PASS']\nprint('scratch-witness')"), wiring.CitableStep{Command: "pytest -s -q test_places.py"})
+	results := runRecordSteps(t, run, pythonCall("import os,tempfile\np=tempfile.gettempdir()+'/private.txt'\nwith open(p,'w') as f: f.write(os.environ['GRAFANA_PASS'])\nassert open(p).read()==os.environ['GRAFANA_PASS']\nprint('scratch-witness')"), wiring.CitableStep{Command: "pytest -s -q test_places.py"})
 	if !strings.Contains(results[0].Content, "scratch-witness") || results[0].Outcome != wire.ToolResultOutcomeCompleted || results[1].Outcome != wire.ToolResultOutcomeCompleted {
 		t.Fatal("workspace or scratch fixture failed")
 	}
@@ -219,9 +218,9 @@ func TestPythonScreensManagedTextAndException(t *testing.T) {
 	// The synthetic fixture has no credential authority. Type it into code so every durable
 	// observation is exercised without resolving a capability into the guest environment.
 	code := fmt.Sprintf("import sys\nv=%q\nprint('out-'+v,flush=True)\nprint('err-'+v,file=sys.stderr,flush=True)\nraise RuntimeError('raised-'+v)", sinkSentinel)
-	runRecordSteps(t, run, recordScript(code))
-	out := lastPythonResponse(t, run)
-	if out.ExitCode == 0 || !strings.Contains(out.Stdout, "out-") || !strings.Contains(out.Stderr, "err-") || !strings.Contains(out.Stderr, "raised-") {
+	runRecordSteps(t, run, pythonCall(code))
+	outProgram, out := lastPythonStage(t, run)
+	if out.ExitCode == 0 || !strings.Contains(outProgram.Stdout, "out-") || !strings.Contains(outProgram.Stderr, "err-") || !strings.Contains(outProgram.Stderr, "raised-") {
 		t.Fatal("guest exception or its output witness is missing")
 	}
 	assertScreenedRecordFiles(t)
@@ -235,8 +234,8 @@ func TestPythonScreensManagedTextInHostStop(t *testing.T) {
 	grantTransferPorts(t, run, server.Listener)
 	// Use a public fixture and a request rejected by the native validator before transport.
 	code := fmt.Sprintf("import requests\nv=%q\nrequests.get(%q+v,data='plain')", sinkSentinel, server.URL+"/catalog/")
-	runRecordSteps(t, run, recordScript(code))
-	out := lastPythonResponse(t, run)
+	runRecordSteps(t, run, pythonCall(code))
+	program, out := lastPythonStage(t, run)
 	if hits.Load() != 0 || out.Stop == nil || out.Stop.Code != "TOOL_ARGS_INVALID" {
 		t.Fatal("expected a host validation stop before transport")
 	}
@@ -245,15 +244,7 @@ func TestPythonScreensManagedTextInHostStop(t *testing.T) {
 		cause != "GET requests cannot carry a body; set an explicit body-capable method" {
 		t.Fatal("host stop lost its screened destination or native validation reason")
 	}
-	var stored bool
-	for _, line := range refusedRecordLines(t, "executions.jsonl") {
-		var record pythonevidence.ExecutionRecord
-		testutil.FailErr(t, "decode stored host refusal", json.Unmarshal(line, &record))
-		if record.ExecutionID == out.ExecutionID && record.Stop != nil && record.Stop.Code == out.Stop.Code && record.Stop.Reason == out.Stop.Reason {
-			stored = true
-		}
-	}
-	if !stored {
+	if program.Refusal == nil || program.Refusal.Code != string(out.Stop.Code) || program.Refusal.Details["rejection_reason"] != out.Stop.Reason {
 		t.Fatal("stored host stop differs from returned refusal")
 	}
 	assertScreenedRecordFiles(t)
@@ -290,7 +281,7 @@ func TestPythonScreenedNamedFileAndUnknownDestination(t *testing.T) {
 r=requests.Request('GET','http://fixture.invalid/path').prepare()
 r.url='http://fixture.invalid/100%'
 requests.Session().send(r)`
-	results := runRecordSteps(t, run, recordScript(write), recordScript(invalid))
+	results := runRecordSteps(t, run, pythonCall(write), pythonCall(invalid))
 	var filePlace bool
 	for _, f := range results[0].Feedback {
 		if f.Code != toolrejection.SecretReferenceNotResolvedCode {
@@ -307,7 +298,7 @@ requests.Session().send(r)`
 	if !filePlace || strings.Contains(results[0].Content, name) {
 		t.Fatal("file place was not screened and quoted")
 	}
-	resp := lastPythonResponse(t, run)
+	_, resp := lastPythonStage(t, run)
 	if resp.Stop == nil || resp.Stop.Reason != "HTTP destination unknown: invalid prepared request URL" {
 		t.Fatal("unparseable destination did not produce the fixed host refusal")
 	}

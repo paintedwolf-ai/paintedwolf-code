@@ -88,10 +88,6 @@ func newPY12Service(t *testing.T, receiptDir string) *portablepython.Service {
 func runPY12Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code string, args []string) *portablepython.ToolResponse {
 	t.Helper()
 	roots := []pythondocuments.HostRootConfig{{ID: "ws", Dir: wsDir}}
-	rawArgs := map[string]any{"code": code}
-	if len(args) > 0 {
-		rawArgs["args"] = args
-	}
 	var forbiddenOps []string
 	resp, err := svc.ExecuteTool(context.Background(), portablepython.ToolRequest{
 		ExecutionID:  execID,
@@ -100,7 +96,9 @@ func runPY12Code(t *testing.T, svc *portablepython.Service, wsDir, execID, code 
 		Actor:        "coordinator",
 		View:         "primary",
 		Surface:      "implement_investigate",
-		RawArgs:      rawArgs,
+		Mode:         pythonruntime.ModeCode,
+		Code:         code,
+		Args:         args,
 		Roots:        roots,
 		MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 		Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {
@@ -896,7 +894,8 @@ assert m is not None and m["status"] == 504
 			Actor:        "coordinator",
 			View:         "primary",
 			Surface:      "implement_investigate",
-			RawArgs:      map[string]any{"code": `open("secret_denied.txt", "r").read()`},
+			Mode:         pythonruntime.ModeCode,
+			Code:         `open("secret_denied.txt", "r").read()`,
 			Roots:        roots,
 			MutationDoor: native.NewPythonMutationDoor(tools.ToolContext{}, roots),
 			Policy: func(_ context.Context, op pythonruntime.ReachedOperation) pythonadmission.PolicyDecision {

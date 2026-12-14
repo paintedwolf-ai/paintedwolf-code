@@ -2,12 +2,11 @@ package portablepython_test
 
 import (
 	"context"
-	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,8 +19,12 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -29,7 +32,7 @@ import (
 )
 
 // stubLiveEditorDocuments implements tools.EditorDocuments for live unsaved
-// draft capture through toolhost's registered `python` handler (Finding 9).
+// draft capture through toolhost's registered command handler (Finding 9).
 type stubLiveEditorDocuments struct {
 	tools.EditorDocuments
 	docs map[string]tools.EditorDocumentText
@@ -51,6 +54,11 @@ func (s *stubLiveEditorDocuments) OpenDocument(
 }
 
 func (s *stubLiveEditorDocuments) FreezeAgentReads(_, _ string) map[string]documentcore.ReadBasis {
+	return nil
+}
+
+// The open drafts in this fixture have no pending publication.
+func (*stubLiveEditorDocuments) VisitAgentPublications(context.Context, string, sourcebranch.ID, string, int, string, func(tools.EditorDocumentPublicationCandidate) error) error {
 	return nil
 }
 
@@ -97,8 +105,8 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 	wsDir := t.TempDir()
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-ro-surface",
-			Agent:      "agent:planner",
+			ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-ro-surface",
+			Agent:      toolcontract.CoordinatorProfileID,
 			ToolCallID: "call-ro-surface",
 		},
 		Turn: tools.InvocationTurn{
@@ -117,18 +125,13 @@ func checkReadOnlyPythonSurface(t *testing.T, svc *portablepython.Service, stock
 		},
 	}
 
-	raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `open("blocked.txt", "w").write("should not exist")`,
-	}, tc)
-	testutil.FailErr(t, "run python on read-only surface", err)
-
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode response", json.Unmarshal([]byte(raw), &resp))
-	if resp.CleanCompletion {
-		t.Fatalf("expected non-clean stop on read-only surface, got clean response: %+v", resp)
-	}
-	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("stop = %+v, want COMMAND_EFFECT_NOT_ALLOWED", resp.Stop)
+	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
+	out := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, `open("blocked.txt", "w").write("should not exist")`, tc)
+	if out.PythonRuntimes[0].CleanCompletion || out.StopCode != string(pythonruntime.StopEffectNotAllowed) {
+		t.Fatalf("unexpected read-only result: %+v", out)
 	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked.txt")); !os.IsNotExist(statErr) {
 		t.Fatalf("blocked.txt must not exist on disk after read-only surface refusal, statErr=%v", statErr)
@@ -162,7 +165,7 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		t.Fatalf("nil policy http = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respNilPol)
 	}
 
-	// (b) Registered toolhost python handler on a surface without
+	// (b) Registered command handler on a surface without
 	// network_egress (orchestrate_plan) stops HTTPS with COMMAND_EFFECT_NOT_ALLOWED and 0 hits.
 	var tlsHits atomic.Int32
 	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -176,24 +179,19 @@ func checkPythonHTTPPolicyDefaults(t *testing.T, svc *portablepython.Service, st
 		PortablePython: svc,
 	})
 	testutil.FailErr(t, "construct toolhost runtime", err)
-	raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `import requests, sys; requests.get(sys.argv[1])`,
-		"args": []any{tlsSrv.URL + "/no-egress-surface"},
-	}, tools.ToolContext{
-		Identity: tools.InvocationIdentity{
-			SessionID:  "sess-no-egress",
-			Agent:      "agent:planner",
-			ToolCallID: "call-no-egress",
-		},
-		Turn: tools.InvocationTurn{
-			TurnSurfaceID: "orchestrate_plan",
-		},
-	})
-	testutil.FailErr(t, "run python http on surface without network_egress", err)
-	var respNoEgress portablepython.ToolResponse
-	testutil.FailErr(t, "decode no-egress response", json.Unmarshal([]byte(raw), &respNoEgress))
-	if respNoEgress.CleanCompletion || respNoEgress.Stop == nil || respNoEgress.Stop.Code != pythonruntime.StopEffectNotAllowed {
-		t.Fatalf("no-egress surface http = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respNoEgress)
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-no-egress", Agent: toolcontract.CoordinatorProfileID, ToolCallID: "call-no-egress"},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "orchestrate_plan"},
+	}
+	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
+	tc.Source.ActiveRootID = "root-main"
+	tc.Source.Roots = []projectroot.RootRef{{ID: "root-main", Label: "main", Path: fixture.Dir, IsPrimary: true}}
+	out := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, "import requests; requests.get("+strconv.Quote(tlsSrv.URL+"/no-egress-surface")+")", tc)
+	if out.PythonRuntimes[0].CleanCompletion || out.StopCode != string(pythonruntime.StopEffectNotAllowed) {
+		t.Fatalf("unexpected no-egress result: %+v", out)
 	}
 	if hits.Load() != 0 || tlsHits.Load() != 0 {
 		t.Fatalf("server received %d http / %d https hits under fail-closed HTTP policy, want 0", hits.Load(), tlsHits.Load())
@@ -273,7 +271,7 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{
-			ProjectID:  "proj-live-editor",
+			ProjectID:  testdbseed.DefaultProjectID,
 			SessionID:  "sess-live-editor",
 			Agent:      "implement",
 			ToolCallID: "call-live-editor",
@@ -289,14 +287,12 @@ func checkPythonEditorDraftAndAttachedRoot(t *testing.T, svc *portablepython.Ser
 		},
 	}
 
-	raw, err := rt.Registry.Run(context.Background(), "python", map[string]any{
-		"code": `print(open("notes.txt").read().strip() + "|" + open("@docs/guide.txt").read().strip())`,
-	}, tc)
-	testutil.FailErr(t, "run python reading live draft and @docs root", err)
-
-	var resp portablepython.ToolResponse
-	testutil.FailErr(t, "decode live editor response", json.Unmarshal([]byte(raw), &resp))
-	if !resp.CleanCompletion || resp.ExitCode != 0 {
+	fixture := pycommandfixture.Bind(t, rt.Commands, tc.Identity.SessionID)
+	tc.Host.SessionOutputDir, tc.Host.SessionScratchDir = fixture.OutputDir, fixture.ScratchDir
+	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
+	tc.Turn.TurnOfferedToolNames = []string{"command"}
+	resp := pycommandfixture.RunCode(t, rt.Registry, fixture.Recorder, `print(open("notes.txt").read().strip() + "|" + open("@docs/guide.txt").read().strip())`, tc)
+	if !resp.PythonRuntimes[0].CleanCompletion || resp.Status != 0 {
 		t.Fatalf("live editor run failed: %+v", resp)
 	}
 	if strings.TrimSpace(resp.Stdout) != "UNSAVED_LIVE_EDITOR_DRAFT|SECOND_ROOT_GUIDE" {
