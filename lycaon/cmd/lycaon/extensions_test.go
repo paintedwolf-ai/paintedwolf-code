@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 )
 
 func TestParseExtFlagsRejectsRemovedScopeFlag(t *testing.T) {
@@ -75,21 +77,13 @@ func TestExtensionUnitChangesStayInTheirSelectedScope(t *testing.T) {
 	project := t.TempDir()
 	devicePath, err := extpacks.DeviceDesiredPath()
 	testutil.FailErr(t, "resolve device state", err)
-	packs, err := extpacks.DiscoverStockContent()
-	testutil.FailErr(t, "discover stock content", err)
-	var units []string
-	for _, pack := range packs {
-		for _, unit := range pack.Units {
-			if strings.HasPrefix(unit.ID, "guidance/") {
-				units = append(units, unit.ID)
-			}
-		}
+	pack := t.TempDir()
+	extpackstest.WriteMinimalPack(t, pack, "acme/scope-check", 1)
+	units := []string{"guidance/project-note", "guidance/device-note"}
+	for _, unit := range units {
+		extpackstest.MustWrite(t, filepath.Join(pack, unit+".md"), "optional note\n")
 	}
-	slices.Sort(units)
-	units = slices.Compact(units)
-	if len(units) < 2 {
-		t.Fatal("need two distinct guidance units to exercise scope isolation")
-	}
+	testutil.FailErr(t, "install optional units", runExtInstall(t.Context(), []string{"path:" + pack}))
 	check := func(deviceIDs, projectIDs []string) {
 		t.Helper()
 		device, err := extpacks.LoadDesiredFile(devicePath)
