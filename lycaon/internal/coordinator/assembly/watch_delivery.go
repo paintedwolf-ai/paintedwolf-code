@@ -24,7 +24,10 @@ func (e *turnContextAssembler) prepareWatchDelivery(ctx context.Context, sess *a
 	if recorder == nil || sess == nil || turn == nil || turn.PromptTurnSeq <= 0 {
 		return nil
 	}
-	requestKey := inject.WatchRequestKey(ctx)
+	requestKey, err := inject.WatchRequestKey(ctx)
+	if err != nil {
+		return err
+	}
 	if requestKey == "" {
 		requestKey = turn.PendingWatches.RequestKey
 	}
