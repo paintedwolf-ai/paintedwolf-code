@@ -21,11 +21,16 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
+
+func pythonVenvBinDir() string {
+	return hostos.Host{}.Conventions().PythonVenvBinDir
+}
 
 // ExternalStages launches literal argv under the admitted boundary.
 type ExternalStages struct {
