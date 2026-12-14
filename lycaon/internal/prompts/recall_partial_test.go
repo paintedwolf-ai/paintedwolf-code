@@ -68,7 +68,7 @@ func TestRecallMayWidenFollowsRenderRole(t *testing.T) {
 }
 
 func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing.T) {
-	scopes := sandbox.PathScopes{}
+	scopes := sandbox.PathScopeRegistry{}
 	parseProfile := func(raw string) sandbox.ToolProfile {
 		t.Helper()
 		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)

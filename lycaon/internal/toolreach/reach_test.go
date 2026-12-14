@@ -1,6 +1,7 @@
 package toolreach
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
@@ -320,6 +321,22 @@ func TestSequenceValidatesRecallRecordViewAuthorityAndClosedParams(t *testing.T)
 		if _, ok := allowedAll.Sequence(ctx, Call{Tool: "recall", Args: args}); ok {
 			t.Errorf("%s: invalid recall record params were wrongly admitted", name)
 		}
+	}
+
+	// 4b. Integral exponent json.Number values agree with the registry validator.
+	validExpCall := Call{
+		Tool: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects", "limit": json.Number("1e2")}}},
+	}
+	if _, ok := allowedAll.Sequence(ctx, validExpCall); !ok {
+		t.Fatal("valid integral exponent limit=1e2 should be admitted")
+	}
+	overExpCall := Call{
+		Tool: "recall",
+		Args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "effects", "limit": json.Number("1e5")}}},
+	}
+	if _, ok := allowedAll.Sequence(ctx, overExpCall); ok {
+		t.Fatal("out-of-range integral exponent limit=1e5 must be rejected")
 	}
 
 	// 5. Complete vs partial calls: missing required param is rejected when Complete=true
