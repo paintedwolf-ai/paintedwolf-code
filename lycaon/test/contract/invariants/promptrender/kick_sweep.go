@@ -211,8 +211,8 @@ func (k *kickSweep) coordinatorKick(ctx context.Context, kick string, envBase ma
 		data["reason_text"] = promptloop.TurnCloseoutCause{Reason: promptloop.TurnCloseoutIterationCap}.Text()
 	}
 	if kick == "coordinator-citation-grounding" {
-		// The closeout retry sets it from the request's reach.
-		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable
+		// The closeout retry sets it from the request's reach (requiring recall.query).
+		data["can_recall"] = cr.auth.Reach.Status("recall") == toolreach.Callable && cr.auth.Reach.AcceptsField("recall", "query")
 	}
 	if err := prompts.MergeCoordinatorKickVarsForTools(data, reader); err != nil {
 		return err

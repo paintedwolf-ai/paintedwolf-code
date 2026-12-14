@@ -25,9 +25,21 @@ func ToolOffered(ctx context.Context, name string) bool {
 
 // TurnReach freezes the request a tool context is executing under.
 func TurnReach(tc ToolContext) toolreach.Request {
-	return toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
+	req := toolreach.Freeze(tc.Turn.TurnOfferedToolNames, tc.Turn.TurnToolPlan).
 		WithProgramTable(tc.Turn.TurnPrograms).
 		WithSchemas(tc.Turn.TurnOfferedToolSchemas)
+	allowed := map[string]bool{}
+	if !tc.Turn.RecallExplicitlyDenied {
+		for view, ok := range tc.Turn.RecallViewGrants {
+			if ok && !tc.Turn.RecallViewDenies[view] {
+				if view != "held.call" && (!tc.Turn.TurnRootCountKnown || tc.Turn.TurnRootCount <= 0) {
+					continue
+				}
+				allowed[view] = true
+			}
+		}
+	}
+	return req.WithRecallViews(allowed)
 }
 
 // RegisterRecoveryFacts publishes the frozen request and its tool facts lazily.

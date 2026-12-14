@@ -2136,6 +2136,12 @@
       "emit": "guard:recall",
       "summary": "The recall query was rejected: {{ paintedwolf.rejection_reason }}."
     },
+    "RECALL_RECORD_INVALID": {
+      "branch_instruction": "Correct the rejected record arguments and retry only that call",
+      "category": "recoverable",
+      "emit": "guard:recall",
+      "summary": "The record request was rejected: {{ paintedwolf.rejection_reason }}."
+    },
     "RECALL_SCOPE_NOT_PERMITTED": {
       "branch_instruction": "Preserve permitted recall scope and report missing context",
       "category": "recoverable",
@@ -2147,6 +2153,12 @@
       "category": "recoverable",
       "emit": "guard:recall",
       "summary": "The recorded index could not be read."
+    },
+    "RECALL_WINDOW_INVALID": {
+      "branch_instruction": "Correct the rejected window arguments and retry only that call",
+      "category": "recoverable",
+      "emit": "guard:recall",
+      "summary": "The window request was rejected: {{ paintedwolf.rejection_reason }}."
     },
     "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED": {
       "branch_instruction": "Separate package acquisition from the later local-tool action that needs the extra capability",

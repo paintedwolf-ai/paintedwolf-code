@@ -1020,6 +1020,9 @@
       "handoff_init": [
         "handoff_reserve"
       ],
+      "held_result": [
+        "recall"
+      ],
       "http_request": [
         "command"
       ],
@@ -1075,6 +1078,9 @@
       ],
       "request_budget": [
         "complete_leg"
+      ],
+      "source_history": [
+        "recall"
       ],
       "stat": [
         "command"

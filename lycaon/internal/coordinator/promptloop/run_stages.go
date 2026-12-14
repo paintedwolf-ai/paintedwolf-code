@@ -93,6 +93,12 @@ type turnBatchState struct {
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
 	turnPrograms           *toolreach.ProgramTable
+	recallViewGrants       map[string]bool
+	recallViewDenies       map[string]bool
+	recallRecordOnly       bool
+	recallExplicitlyDenied bool
+	turnRootCount          int
+	turnRootCountKnown     bool
 	deliveryCoverage       map[string]string
 }
 

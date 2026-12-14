@@ -331,6 +331,7 @@ func buildReaderFacts(
 		WebSearchEnabled:              host.WebSearch,
 	}
 
+	populateRecallReaderFacts(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, &f)
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
 			return nil, nil, err
@@ -345,6 +346,72 @@ func buildReaderFacts(
 		return nil, nil, err
 	}
 	return f.Map(), effectiveSchemas, nil
+}
+
+func populateRecallReaderFacts(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+	rootCount int,
+	f *ReaderFacts,
+) {
+	f.ProfileHasRecallQuery = recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected)
+	f.ProfileHasRecallHeldCall = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "held.call")
+	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
+	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
+	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
+	f.ProfileHasRecallWorkflowReview = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "workflow.review")
+}
+
+func recallQueryAdmitted(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+) bool {
+	if !offeredSet["recall"] || profile.RecallRecordOnlyProjection() {
+		return false
+	}
+	proj, hasProj := effectiveSchemas["recall"]
+	if explicitProjected {
+		return hasProj && proj != nil && toolschema.SchemaAcceptsField(proj, "query")
+	}
+	if hasProj && proj != nil {
+		return toolschema.SchemaAcceptsField(proj, "query")
+	}
+	return profile.RecallGeneralAllowed()
+}
+
+func recallViewAdmitted(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+	rootCount int,
+	view string,
+) bool {
+	if !offeredSet["recall"] || !profile.RecallViewAllowed(view) {
+		return false
+	}
+	if view != "held.call" && rootCount <= 0 {
+		return false
+	}
+	proj, hasProj := effectiveSchemas["recall"]
+	if explicitProjected {
+		if !hasProj || proj == nil {
+			return false
+		}
+		return toolschema.SchemaAcceptsField(proj, "record") &&
+			toolschema.SchemaAcceptsField(proj, "record.view") &&
+			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
+	}
+	if hasProj && proj != nil {
+		return toolschema.SchemaAcceptsField(proj, "record") &&
+			toolschema.SchemaAcceptsField(proj, "record.view") &&
+			toolschema.SchemaAdmitsStringValue(proj, "record.view", view)
+	}
+	return true
 }
 
 func secretVariableReaderFacts(

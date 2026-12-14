@@ -76,10 +76,16 @@ func AgentSurfaces(agents []agentdef.Profile, profiles []sandbox.ToolProfile) ([
 // profile_has_<alias> template facts that describe a surface capability rather
 // than a single tool name.
 var profileHasCapabilityAliases = map[string]bool{
-	"write_tools":      true,
-	"terminal_capture": true,
-	"page_controls":    true,
-	"managed_secrets":  true,
+	"write_tools":            true,
+	"terminal_capture":       true,
+	"page_controls":          true,
+	"managed_secrets":        true,
+	"recall_query":           true,
+	"recall_held_call":       true,
+	"recall_source_history":  true,
+	"recall_worker_history":  true,
+	"recall_shared_findings": true,
+	"recall_workflow_review": true,
 }
 
 var profileHasIdentifier = regexp.MustCompile(`profile_has_([a-z0-9_]+)`)

@@ -128,6 +128,24 @@ facts:
   - name: profile_has_page_controls
     type: bool
     states: At least one browser page tool is offered on this turn.
+  - name: profile_has_recall_held_call
+    type: bool
+    states: Recall is offered and the effective profile permits record view held.call.
+  - name: profile_has_recall_query
+    type: bool
+    states: Recall is offered and its frozen projected schema accepts query and history.
+  - name: profile_has_recall_shared_findings
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view shared.findings.
+  - name: profile_has_recall_source_history
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view source.history.
+  - name: profile_has_recall_worker_history
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view worker.history.
+  - name: profile_has_recall_workflow_review
+    type: bool
+    states: Recall is offered, workspace roots are attached, and the effective profile permits record view workflow.review.
   - name: profile_has_retrieval
     type: bool
     states: At least one external retrieval tool is offered on this turn.

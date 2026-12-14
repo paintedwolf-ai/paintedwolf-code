@@ -4,7 +4,7 @@ kind: schema
 on: tool.rejected
 selector:
   tools:
-    - source_history
+    - recall
     - restore_version
 requires_facts: [paintedwolf.detail, paintedwolf.path, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SOURCE_VERSION_PATH_MISMATCH"
@@ -23,4 +23,4 @@ x-paintedwolf-scenarios:
       detail: version v1 belongs to main.go, not other.go
       path: other.go
       profile: implement
-      tool: source_history
+      tool: recall

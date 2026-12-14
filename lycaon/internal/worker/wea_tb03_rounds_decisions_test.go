@@ -452,8 +452,12 @@ func TestWEATB03_W05_01_MultiRoundReuseSequencingAndHistory(t *testing.T) {
 		t.Fatal("round 2 completion did not commit")
 	}
 
-	// worker_history returns both settled rounds with distinct result handles and the coordinator instruction.
-	histOut, _, err := f.runTool(t, WorkerHistoryTool, "w05-hist", map[string]any{"worker": "investigator"}, false)
+	// WorkerHistoryHandler returns both settled rounds with distinct result handles and the coordinator instruction.
+	histHandler := WorkerHistoryHandler(WorkerToolDeps{Ops: f.ops})
+	histOut, err := histHandler(t.Context(), map[string]any{"worker": "investigator"}, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: f.coord.SessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "w05-hist"},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	})
 	testutil.FailErr(t, "worker_history", err)
 	var hist struct {
 		State    string           `json:"state"`
