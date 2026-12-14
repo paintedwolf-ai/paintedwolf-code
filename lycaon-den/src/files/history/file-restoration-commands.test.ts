@@ -100,6 +100,7 @@ describe("createFileRestoration undo toast handling", () => {
     });
     await commandsWithoutUndo.runSelectedVersionRestore(bufferNoEncoding, versionFixture());
     expect(getFileUndoToast("project-no-undo")).toBeNull();
-    expect(setSaveError).not.toHaveBeenCalled();
+    expect(setSaveError).toHaveBeenCalledWith(null);
+    expect(setSaveError).not.toHaveBeenCalledWith(expect.any(String));
   });
 });
