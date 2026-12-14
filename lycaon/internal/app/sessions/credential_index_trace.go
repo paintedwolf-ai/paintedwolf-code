@@ -122,8 +122,6 @@ type credentialJobOwner struct {
 	spanID string
 }
 
-var nextCredentialRootLifetime atomic.Uint64
-
 type credentialProgressWaiter struct {
 	jobID string
 	mon   *observability.PrepProgressMonitor

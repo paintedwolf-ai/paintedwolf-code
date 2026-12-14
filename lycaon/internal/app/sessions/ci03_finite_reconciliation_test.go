@@ -189,30 +189,38 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
-		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
-		testutil.FailErr(t, "hold root access", err)
-
-		// Enqueue overlapping scopes while access is held so they freeze into one batch.
+		files, rootDir, r, _ := setup(t)
+		// Enqueue all overlapping events under i.mu before scheduling so they
+		// freeze together as a single finite batch.
+		var evs []repochange.Event
 		for _, ch := range []repochange.WorktreeChange{
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
 			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 		} {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: rootDir,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{ch},
+			ep := repochange.Advance(rootDir)
+			evs = append(evs, repochange.Event{
+				ProjectDir:    rootDir,
+				Kind:          repochange.WorktreeChanged,
+				Source:        repochange.SourceWatcher,
+				Changes:       []repochange.WorktreeChange{ch},
+				EpochBootID:   ep.BootID,
+				WorktreeEpoch: ep.Value,
 			})
 		}
-		// Release access and let the frozen batch reconcile.
-		release()
+		files.index.mu.Lock()
+		now := files.index.now()
+		for _, ev := range evs {
+			r.pending.enqueue(ev, now)
+		}
+		files.index.schedule(t.Context(), r)
+		files.index.mu.Unlock()
+
 		testutil.FailErr(t, "await deduped burst", awaitCredentials(t.Context(), files))
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.TotalDirectories != 15 {
-			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 dirs=15 (8+7)", got)
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 15 {
+			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=15 (8+7)", got)
 		}
 		// A later edit after the cut still reconciles.
 		testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
@@ -235,10 +243,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
-		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
-		testutil.FailErr(t, "hold root access", err)
-
+		files, rootDir, r, _ := setup(t)
+		var evs []repochange.Event
 		for _, ch := range []repochange.WorktreeChange{
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
@@ -246,18 +252,28 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 			{Path: ".", Kind: repochange.WorktreeChangeResync},
 		} {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: rootDir,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{ch},
+			ep := repochange.Advance(rootDir)
+			evs = append(evs, repochange.Event{
+				ProjectDir:    rootDir,
+				Kind:          repochange.WorktreeChanged,
+				Source:        repochange.SourceWatcher,
+				Changes:       []repochange.WorktreeChange{ch},
+				EpochBootID:   ep.BootID,
+				WorktreeEpoch: ep.Value,
 			})
 		}
-		release()
+		files.index.mu.Lock()
+		now := files.index.now()
+		for _, ev := range evs {
+			r.pending.enqueue(ev, now)
+		}
+		files.index.schedule(t.Context(), r)
+		files.index.mu.Unlock()
+
 		testutil.FailErr(t, "await folded resync burst", awaitCredentials(t.Context(), files))
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
-			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 dirs=16 (8+8)", got)
+		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
+			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
 		}
 	})
 }
@@ -313,11 +329,11 @@ func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
 
 	// Tool admission with writer still active.
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register cmd probe", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register cmd probe", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "ok", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	out, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+	out, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "coord", ToolCallID: "c1", Agent: "implement"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})
@@ -433,11 +449,11 @@ func TestCI03OversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 
 	// Tool admission also gets sanitized ToolReject without triggering another scan.
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register tool", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "unexpected", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	_, toolErr := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+	_, toolErr := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "s-tool", ToolCallID: "tc1", Agent: "implement"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})
@@ -577,15 +593,22 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	files.RetryCoverage("proj-1")
 	testutil.FailErr(t, "recover after deliberate retry", awaitCredentials(t.Context(), files))
 
-	// Now delete .env and fail the vault commit: root.known MUST retain .env so
-	// the failed deletion does not disappear from the next full reconciliation.
+	// Now delete .env alongside a new .env.next so the vault commit must persist
+	// a changed payload, and fail the vault commit: root.known MUST retain .env
+	// so the failed deletion does not disappear from the next full reconciliation.
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	testutil.FailErr(t, "remove .env", os.Remove(envPath))
+	testutil.FailErr(t, "add .env.next", os.WriteFile(filepath.Join(rootDir, ".env.next"), []byte("NEXT=vault-write-trigger-2222\n"), 0o600))
 	store.failSet.Store(true)
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: rootDir,
 		Kind:       repochange.WorktreeChanged,
 		Source:     repochange.SourceWatcher,
-		Changes:    []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeStructural}},
+		Changes: []repochange.WorktreeChange{
+			{Path: ".env", Kind: repochange.WorktreeChangeStructural},
+			{Path: ".env.next", Kind: repochange.WorktreeChangeStructural},
+		},
 	})
 	if delErr := awaitCredentials(t.Context(), files); !errors.Is(delErr, projectroot.ErrCoverageStorage) {
 		t.Fatalf("failed deletion await = %v, want ErrCoverageStorage", delErr)
@@ -602,10 +625,17 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	store.failSet.Store(false)
 	files.RetryCoverage("proj-1")
 	testutil.FailErr(t, "retry failed deletion", awaitCredentials(t.Context(), files))
+	var sawInitialRetired, sawNextActive bool
 	for _, v := range files.harvest.FileValues("proj-1") {
-		if !v.Retired {
-			t.Fatalf("deleted .env binding stayed active after retry: %+v", v)
+		if v.Secret() == "persist-initial-1111" && v.Retired {
+			sawInitialRetired = true
 		}
+		if v.Secret() == "vault-write-trigger-2222" && !v.Retired {
+			sawNextActive = true
+		}
+	}
+	if !sawInitialRetired || !sawNextActive {
+		t.Fatalf("retry after failed deletion did not retire .env and commit .env.next: %+v", files.harvest.FileValues("proj-1"))
 	}
 }
 
@@ -820,39 +850,86 @@ func TestCI03DeterministicSubstitutionAndStreamingCancellation(t *testing.T) {
 		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
 			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 33}
 		}
-		// Create > credentialDirReadBatch (256) ordinary entries plus one .env
-		// to exercise multi-chunk streaming ReadDir.
+		// Create > 2*credentialDirReadBatch (600) ordinary entries with ZERO
+		// candidates to prove sustained cumulative progress across chunks,
+		// followed by a distinct lifetime job ID after root replacement.
 		bigDir := filepath.Join(rootDir, "big")
 		testutil.FailErr(t, "mkdir big", os.MkdirAll(bigDir, 0o700))
-		for idx := range 300 {
+		for idx := range 600 {
 			testutil.FailErr(t, "write ordinary", os.WriteFile(filepath.Join(bigDir, fmt.Sprintf("f-%03d.txt", idx)), []byte("x"), 0o600))
 		}
-		testutil.FailErr(t, "write big/.env", os.WriteFile(filepath.Join(bigDir, ".env"), []byte("TOKEN=streamed-big-dir-5555\n"), 0o600))
 
-		var workUnits atomic.Uint64
-		var sawJobSeq atomic.Uint64
-		files.index.onWorkUnit = func(projectID, rootID string, jobSeq, units uint64) {
+		var workMu sync.Mutex
+		var cumulative []uint64
+		var jobIDs []string
+		files.index.onWorkUnit = func(projectID, rootID, joinedJobID string, total uint64) {
 			if projectID == "proj-1" && rootID == "r1" {
-				workUnits.Add(units)
-				if jobSeq != 0 {
-					sawJobSeq.Store(jobSeq)
-				}
+				workMu.Lock()
+				cumulative = append(cumulative, total)
+				jobIDs = append(jobIDs, joinedJobID)
+				workMu.Unlock()
 			}
 		}
 
-		testutil.FailErr(t, "stream large dir", awaitCredentials(t.Context(), files))
-		if workUnits.Load() < 3 || sawJobSeq.Load() == 0 {
-			t.Fatalf("streaming work units = %d jobSeq = %d, want >=3 units with non-zero jobSeq", workUnits.Load(), sawJobSeq.Load())
-		}
-		var found bool
-		for _, v := range files.harvest.FileValues("proj-1") {
-			if v.Secret() == "streamed-big-dir-5555" && !v.Retired {
-				found = true
+		// Hold before_list briefly on big to confirm no progress is credited
+		// merely for entering the directory before any chunk completes.
+		atBigBeforeList, releaseBig := make(chan struct{}), make(chan struct{})
+		var bigOnce sync.Once
+		files.index.onAnchoredHook = func(stage, rel string) {
+			if stage == "before_list" && rel == "big" {
+				bigOnce.Do(func() {
+					close(atBigBeforeList)
+					<-releaseBig
+				})
 			}
 		}
-		if !found {
-			t.Fatal("streaming ReadDir missed big/.env")
+		awaitDone := make(chan error, 1)
+		go func() { awaitDone <- awaitCredentials(t.Context(), files) }()
+		testutil.AwaitClosed(t, "reached big before_list", atBigBeforeList)
+		workMu.Lock()
+		beforeListCount := len(cumulative)
+		workMu.Unlock()
+		close(releaseBig)
+		testutil.FailErr(t, "stream wide directory", testutil.Receive(t, "wide dir await", awaitDone))
+
+		workMu.Lock()
+		gotCum := slices.Clone(cumulative)
+		gotIDs := slices.Clone(jobIDs)
+		workMu.Unlock()
+		// Root dir had 1 entry ("big"), then big had 600 entries across 3 chunks (256+256+88).
+		if len(gotCum) < beforeListCount+3 {
+			t.Fatalf("expected >=3 chunk progress callbacks for 600-file dir, got before=%d total=%d (%v)", beforeListCount, len(gotCum), gotCum)
 		}
+		for idx := 1; idx < len(gotCum); idx++ {
+			if gotCum[idx] <= gotCum[idx-1] {
+				t.Fatalf("cumulative work units did not strictly increase: %v", gotCum)
+			}
+			if gotIDs[idx] != gotIDs[0] || gotIDs[0] == "" {
+				t.Fatalf("inconsistent joinedJobID within one job: %v", gotIDs)
+			}
+		}
+		if gotCum[len(gotCum)-1] < 601 {
+			t.Fatalf("final cumulative work units = %d, want >= 601", gotCum[len(gotCum)-1])
+		}
+		firstJobID := gotIDs[0]
+
+		// Replace the root directory (new lifetime) and verify a distinct joinedJobID.
+		files.index.onAnchoredHook = nil
+		movedAside := rootDir + "-old-stream"
+		testutil.FailErr(t, "rename root aside", os.Rename(rootDir, movedAside))
+		t.Cleanup(func() { _ = os.RemoveAll(movedAside) })
+		testutil.FailErr(t, "recreate root", os.Mkdir(rootDir, 0o700))
+		testutil.FailErr(t, "seed new root file", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=streamed-new-life-5555\n"), 0o600))
+		workMu.Lock()
+		cumulative, jobIDs = nil, nil
+		workMu.Unlock()
+		testutil.FailErr(t, "await replaced root lifetime", awaitCredentials(t.Context(), files))
+		workMu.Lock()
+		if len(jobIDs) == 0 || jobIDs[0] == firstJobID {
+			workMu.Unlock()
+			t.Fatalf("replaced root reused joinedJobID %q (got %v)", firstJobID, jobIDs)
+		}
+		workMu.Unlock()
 	})
 
 	t.Run("failed-alias-lookup-blocks-readiness-then-recovers", func(t *testing.T) {
