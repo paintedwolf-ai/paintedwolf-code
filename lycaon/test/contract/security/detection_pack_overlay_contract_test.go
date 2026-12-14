@@ -120,7 +120,7 @@ func TestDetectionOverlayNeverAllowsDenyOrSuppress(t *testing.T) {
 	// Exact-action leases cover identical argv; family host leases leave the ask intact.
 	gateGranted := gateWithDetection(t, gate.PostureBalanced, src)
 	action := containedCommand("echo hi")
-	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action)}, hitl.ApprovalGrantScopeChat)
+	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action).String()}, hitl.ApprovalGrantScopeChat)
 	_, err = gateGranted.ApplyGrant(offer.Grant)
 	testutil.FailErr(t, "ApplyGrant", err)
 	res, err := gateGranted.Evaluate(context.Background(), action)

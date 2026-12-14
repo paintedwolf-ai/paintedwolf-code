@@ -36,7 +36,7 @@ func ExactActionOffer(action ProposedAction) ApprovalGrantOffer {
 
 // ExactActionOfferAtScope leases one canonical action at chat or project scope.
 func ExactActionOfferAtScope(action ProposedAction, scope ApprovalGrantScope) ApprovalGrantOffer {
-	key := GrantKey(action)
+	key := GrantKey(action).String()
 	if key == "" {
 		return ApprovalGrantOffer{}
 	}

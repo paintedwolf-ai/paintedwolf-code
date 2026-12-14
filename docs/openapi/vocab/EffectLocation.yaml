@@ -1,0 +1,11 @@
+# EffectLocation: where an authority-misuse match's effect lands, cited on the
+# gate decision as effect.location.
+name: EffectLocation
+go_package: lycaon/internal/gate
+description: Where the effect of an authority-misuse match lands.
+restrictive: external_system
+values:
+  - id: local_machine
+    comment: means the effect stays on this machine.
+  - id: external_system
+    comment: means the effect reaches a system beyond this machine.

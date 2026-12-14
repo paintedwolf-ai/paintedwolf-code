@@ -19,7 +19,7 @@ func (m *Service) AfterTurn(ctx context.Context, sess *api.Session, content stri
 	m.ToolPolicy.RegisterReproducedSource(ctx, gc, sess, content)
 	gc.Session.LastAssistant = content
 	gc.Workers.WorkersIdle = workersIdle
-	gc.SetContentSegments([]oar.ContentSegment{{Content: content, Role: "assistant", Origin: "model", Authority: "none", TrustTier: "trusted", Source: "agent_turn"}})
+	gc.SetContentSegments([]oar.ContentSegment{{Content: content, Role: "assistant", Origin: "model", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "agent_turn"}})
 	res, err := m.ToolPolicy.Pipeline.EvaluateBlock(ctx, oar.AnchorCoordinatorPostTurn, gc)
 	if err != nil {
 		return guidance.NewRefusal(policycode.Code{}, err.Error()), true

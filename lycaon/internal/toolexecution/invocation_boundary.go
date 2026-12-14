@@ -345,7 +345,7 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
 			*slot = decision.Approval
 		}

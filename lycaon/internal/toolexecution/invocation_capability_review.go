@@ -165,7 +165,7 @@ func buildComposedApprovalRaise(
 		}
 		coalesceKey := req.CoalesceGrantKey
 		if coalesceKey == "" {
-			coalesceKey = hitl.CapabilityApprovalKey(singleAction, plan)
+			coalesceKey = hitl.CapabilityApprovalKey(singleAction, plan).String()
 		}
 		reviewKeys := req.ReviewKeys
 		if len(reviewKeys) == 0 {
@@ -208,7 +208,7 @@ func buildComposedApprovalRaise(
 		ConsequenceBand:        api.ConsequenceBand(plan.Presentation.ConsequenceBand),
 		ConsequenceCode:        api.ConsequenceCode(plan.Presentation.ConsequenceCode),
 		ReviewKeys:             hitl.PreparedReviewKeys(collected.reviews),
-		CoalesceKey:            hitl.CapabilityApprovalKey(action, plan),
+		CoalesceKey:            hitl.CapabilityApprovalKey(action, plan).String(),
 		SecretScreenHit:        secretIncluded,
 		Presence:               tc.Effects.Presence,
 	}
@@ -650,7 +650,6 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 			return policycode.SandboxDirectIpDenied, ""
 		case api.ApprovalTargetKindLocalPort:
 			return localPortDenialCode(target), ""
-			return localPortDenialCode(target), ""
 		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
 			return policycode.SandboxLocalNetworkDenied, ""
 		case api.ApprovalTargetKindAction, api.ApprovalTargetKindActionSet, api.ApprovalTargetKindTool,
@@ -681,7 +680,7 @@ func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == api.ApprovalTargetKindDirectIP {
+			if target.Kind == "direct_ip" {
 				return true
 			}
 		}

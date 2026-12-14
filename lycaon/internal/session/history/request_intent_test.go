@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 const rewordedContinuationTemplate = `{% if level == "references" %}{% if omitted_through_ord %}Gap {{ omitted_from_ord }}..{{ omitted_through_ord }} unsummarized.{% elif through_ord %}Covered <= {{ through_ord }}.{% else %}Prior context omitted.{% endif %}
@@ -227,13 +228,13 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}))
 
 	staleNotice := api.Message{
-		ID:             historyCoverageNoticeID,
-		Role:           api.MessageRoleSystem,
-		Origin:         api.MessageOriginHost,
-		Authority:      api.ContentAuthoritySystem,
-		TrustTier:      api.ContentTrustTierTrusted,
-		ContextPinned:  true,
-		ModelProjected: true,
+		ID:              historyCoverageNoticeID,
+		Role:            api.MessageRoleSystem,
+		Origin:          api.MessageOriginHost,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
+		ContextPinned:   true,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage, ModelProjected: true},
 		ContentParts: []api.MessageContentPart{{
 			Source:    api.ContentSourceAuthorityNotice,
 			Content:   "Authority header",
@@ -267,7 +268,7 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	staleNotice := api.Message{
-		ID:            historyCoverageNoticeID,
+		RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, ID: historyCoverageNoticeID,
 		Role:          api.MessageRoleSystem,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,

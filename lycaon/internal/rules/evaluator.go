@@ -32,8 +32,10 @@ func denyCode(rule RuleEntry) string {
 
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {
 	deny := rule.Then.Deny
+	// A rule names its code in YAML; posture loading refuses one with no row.
 	code, _ := registered.Lookup(deny.Code)
 	return &RuleOutcome{
+		Allowed:           false,
 		Code:              code,
 		RejectCode:        code,
 		Message:           deny.Message,

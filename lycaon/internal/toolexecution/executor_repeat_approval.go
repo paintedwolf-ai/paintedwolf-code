@@ -88,7 +88,7 @@ func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if screen != nil && (screen.Contested || len(screen.Recipients) > 1) {
 		return false
 	}
-	return hitl.DecisionFullyQuieted(in.Decision, screen, hitl.GrantKey(in.Action), func(key string) bool {
+	return hitl.DecisionFullyQuieted(in.Decision, screen, hitl.GrantKey(in.Action).String(), func(key string) bool {
 		_, ok := e.approvalGate.AskQuietLive(chat, key)
 		return ok
 	})
@@ -98,7 +98,7 @@ func (e *Approvals) noteQuietSuppressed(chat string, in toolApprovalRaise) {
 	if e == nil || e.approvalGate == nil || in.Decision == nil {
 		return
 	}
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action).String()) {
 		e.approvalGate.NoteAskQuietSuppressed(chat, subj.Key)
 	}
 }
@@ -108,7 +108,7 @@ func (e *Approvals) quietSkipKeys(chat string, in toolApprovalRaise) []string {
 		return nil
 	}
 	var out []string
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.secretScreen(), hitl.GrantKey(in.Action).String()) {
 		if _, ok := e.approvalGate.AskQuietLive(chat, subj.Key); ok {
 			out = append(out, subj.Key)
 		}

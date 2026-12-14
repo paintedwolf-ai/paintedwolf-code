@@ -119,7 +119,7 @@ func TestUnixSocketPendingRestartWithdrawsStaleCardAndFreshApprovalExecutes(t *t
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true}}})
 	testutil.FailErr(t, "register restarted native owner", httpactiontest.Register(registry, httpaction.Deps{Boundary: boundary}))
 	operation, scope := socketref.WithScope(ctx)
-	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: workspace, IsPrimary: true}}, ActiveRootID: "root"}, Socket: tools.InvocationSocket{SocketGrants: []confine.SocketGrant{freshGrant}, SocketActionDigest: hitl.GrantKey(action), SocketCapabilityRuntime: runtime}}
+	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "root-1", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call", Agent: "implement"}, Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: workspace, IsPrimary: true}}, ActiveRootID: "root"}, Socket: tools.InvocationSocket{SocketGrants: []confine.SocketGrant{freshGrant}, SocketActionDigest: hitl.GrantKey(action).String(), SocketCapabilityRuntime: runtime}}
 	_, err = registry.Run(operation, "http_request", action.Invocation.Args, tc)
 	scope.Close()
 	testutil.FailErr(t, "execute fresh approved native request", err)

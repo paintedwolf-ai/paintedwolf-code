@@ -1,15 +1,15 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -26,7 +26,7 @@ func (r *memoryDirectIPRuntime) IssuePermit(identity hitl.EffectPermitIdentity, 
 			req, conf string
 		}{}
 	}
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	r.permits[key] = struct {
 		req, conf string
 	}{req: requestDigest, conf: confinementDigest}
@@ -40,7 +40,7 @@ func (*memoryDirectIPRuntime) GrantChat(string, hitl.DirectIPLease, string, stri
 }
 
 func (r *memoryDirectIPRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest, requestDigest, confinementDigest string) (bool, error) {
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}
@@ -59,7 +59,7 @@ func (r *memoryDirectIPRuntime) ConsumePermit(identity hitl.EffectPermitIdentity
 }
 
 func (r *memoryDirectIPRuntime) Authorized(identity hitl.EffectPermitIdentity, actionDigest string) bool {
-	key := identity.Key() + "|" + actionDigest
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest
 	if r.used[key] {
 		return false
 	}

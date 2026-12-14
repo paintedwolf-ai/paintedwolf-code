@@ -1,6 +1,11 @@
 package toolexecution
 
 import (
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -13,10 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
-	"path/filepath"
-	"reflect"
-	"slices"
-	"testing"
 )
 
 func TestPageApprovalUsesMountedDirectory(t *testing.T) {
@@ -140,7 +141,6 @@ func TestApprovalFilesFollowSchemaPathArguments(t *testing.T) {
 		t.Errorf("unknown tool files = %q", got)
 	}
 }
-
 func TestCaptureApprovalWritesOnlyTheDownloadDirectory(t *testing.T) {
 	read := nativePathTargetsFromArgs("capture_page", map[string]any{"project_dir": "site", "path": "index.html"})
 	want := []hitl.NativePathTarget{{Path: "site"}, {Path: "site/index.html"}}

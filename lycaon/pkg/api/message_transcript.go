@@ -104,7 +104,7 @@ func SpanScrollAnchor(appended []Message, boundary Message) string {
 func IsInternalHostUserNudge(msg Message) bool {
 	msg = NormalizeMessageProvenance(msg)
 	return msg.Role == MessageRoleUser && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
+		msg.Origin == MessageOriginHost && msg.Authority.Effective() == ContentAuthoritySystem
 }
 
 // IsAgentNoteMessage reports a user-visible mid-turn assistant note.
@@ -281,7 +281,7 @@ var rehydrateKeeps = DeclareFields[Message](FieldSet{
 	"Diet":                  "compaction state belongs to the projection",
 	"ContextPinned":         "prompt assembly marks the projection",
 	"PromptCacheBreakpoint": "prompt assembly marks the projection",
-	"ModelProjected":        "prompt assembly marks the projection",
+	"RequestAssembly":       "transient request assembly state",
 	"ModelReasoning":        "restored below only for an unchanged assistant turn",
 })
 

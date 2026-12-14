@@ -106,21 +106,11 @@ type VerificationObservation struct {
 	Skipped        bool                  `json:"skipped,omitempty"`
 }
 
-// VerificationStatus is the outcome of one verification objective.
-type VerificationStatus string
-
-const (
-	VerificationUnverified VerificationStatus = "unverified"
-	VerificationSkipped    VerificationStatus = "skipped"
-	VerificationFailed     VerificationStatus = "failed"
-	VerificationVerified   VerificationStatus = "verified"
-)
-
 // VerificationDecision records the outcome for the exact requested subject.
 type VerificationDecision struct {
-	ReceiptID string             `json:"receipt_id,omitempty"`
-	Status    VerificationStatus `json:"status"`
-	Reason    string             `json:"reason,omitempty"`
+	ReceiptID string `json:"receipt_id,omitempty"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 func (o VerificationObjective) Validate() error {
@@ -159,7 +149,7 @@ func (o VerificationObjective) Validate() error {
 }
 
 func (o VerificationObjective) Evaluate(current VerificationArtifact, observed VerificationObservation) VerificationDecision {
-	d := VerificationDecision{Status: VerificationUnverified}
+	d := VerificationDecision{Status: "unverified"}
 	if o.Validate() != nil || current != o.Artifact {
 		d.Reason = "unavailable_or_stale_subject"
 		return d
@@ -174,7 +164,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 		return d
 	}
 	if observed.Skipped {
-		d.Status = VerificationSkipped
+		d.Status = "skipped"
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {
@@ -183,7 +173,7 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	if observed.Method == MethodChildExit && o.Predicate.Kind != PredicateExitStatus && observed.Executed {
 		if observed.Observed != "0" {
-			d.Status = VerificationFailed
+			d.Status = "failed"
 			d.Reason = "checker_failed"
 		} else {
 			d.Reason = "exit_without_assertion"
@@ -199,9 +189,9 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	if o.Predicate.Kind == PredicatePageCount {
 		passed = observed.Count >= o.Predicate.Minimum && observed.Count <= o.Predicate.Maximum
 	}
-	d.Status = VerificationFailed
+	d.Status = "failed"
 	if passed {
-		d.Status = VerificationVerified
+		d.Status = "verified"
 	}
 	return d
 }
@@ -292,12 +282,12 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 				return errors.New("verification objective already bound; create a new objective for a changed subject")
 			}
 			if row.Verification == nil {
-				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: VerificationUnverified, Reason: "awaiting_receipt"}}
+				row.Verification = &VerificationRecord{DeclaredAt: time.Now().UTC(), Objective: objective, Decision: VerificationDecision{Status: "unverified", Reason: "awaiting_receipt"}}
 			}
 		}
-		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == VerificationUnverified {
+		if skip[row.ID] && row.Verification != nil && row.Verification.Decision.Status == "unverified" {
 			next := *row.Verification
-			next.Decision = VerificationDecision{Status: VerificationSkipped, Reason: "item_skipped"}
+			next.Decision = VerificationDecision{Status: "skipped", Reason: "item_skipped"}
 			row.Verification = &next
 		}
 		if observed := opts.Observation; observed != nil && observed.Objective.ItemID == row.ID {
@@ -320,7 +310,7 @@ func applyVerificationEdits(session string, m Mutation, opts ApplyOptions, edit 
 			if !duplicate {
 				next := *prior
 				next.History = append(slices.Clone(prior.History), VerificationAttempt{Observation: *observed, Decision: decision})
-				if decision.Status != VerificationUnverified && decision.Status != VerificationSkipped || prior.Decision.Status != VerificationFailed {
+				if decision.Status != "unverified" && decision.Status != "skipped" || prior.Decision.Status != "failed" {
 					next.Decision = decision
 				}
 				row.Verification = &next

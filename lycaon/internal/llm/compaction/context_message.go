@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // ContextMessage is a session message used by the compactor.
@@ -44,6 +45,7 @@ type ContextMessageProvenance struct {
 	PromptCacheBreakpoint api.PromptCacheTier
 	// DraftRecoveryTarget names the reused assistant draft this recovery row precedes.
 	DraftRecoveryTarget string
+	RequestFrame        requestframe.Role `json:"-"`
 	// ModelProjected prevents duplicate data markers after an IR round trip.
 	ModelProjected bool
 }
@@ -87,7 +89,8 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 			DraftRecoveryTarget:   api.DraftRecoveryTarget(m),
 			SourceContext:         m.SourceContext,
 			HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-			ModelProjected:        m.ModelProjected,
+			RequestFrame:          m.RequestAssembly.Role,
+			ModelProjected:        m.RequestAssembly.ModelProjected,
 			ModelReasoning:        m.ModelReasoning,
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
@@ -150,7 +153,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		SourceContext:         m.SourceContext,
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
 		Diet:                  m.Diet,
-		ModelProjected:        m.ModelProjected,
+		RequestAssembly:       requestframe.State{Role: m.RequestFrame, ModelProjected: m.ModelProjected},
 		ModelReasoning:        m.ModelReasoning,
 	}
 	if m.Role == string(api.MessageRoleTool) {

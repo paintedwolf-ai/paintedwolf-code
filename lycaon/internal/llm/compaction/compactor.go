@@ -172,7 +172,7 @@ func compactionReplacement(out, tail []ContextMessage, structured compactionSumm
 			Origin:    api.MessageOriginModel,
 			Authority: api.ContentAuthorityNone,
 			TrustTier: summaryTier,
-			Source:    messageview.CompactionSummarySource,
+			Source:    api.ContentSourceCompactionSummary,
 		}},
 	}
 
@@ -215,7 +215,7 @@ func compactionCheckpointContent() string {
 
 func compactionCheckpointParts() []api.MessageContentPart {
 	return []api.MessageContentPart{{Content: compactionCheckpointContent(), Origin: api.MessageOriginHost,
-		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "compaction"}}
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourceCompaction}}
 }
 
 func withCompactionSession(ctx context.Context, info SessionInfo) context.Context {

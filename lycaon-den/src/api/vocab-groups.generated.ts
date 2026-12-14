@@ -640,6 +640,30 @@ export function isCompletionLegStatusUnfinished(value: string | undefined): bool
   return isCompletionLegStatus(value) && (COMPLETION_LEG_STATUS_GROUPS[value] as readonly CompletionLegStatusGroup[]).includes("unfinished");
 }
 
+export type ContentAuthorityGroup = "instruction";
+
+/** The groups each ContentAuthority value belongs to. */
+export const CONTENT_AUTHORITY_GROUPS = {
+  system: ["instruction"],
+  developer: ["instruction"],
+  user: ["instruction"],
+  none: [],
+  unknown: [],
+} as const satisfies Record<ContentAuthority, readonly ContentAuthorityGroup[]>;
+
+/** Whether value is a ContentAuthority this build knows. */
+export function isContentAuthority(value: string | undefined): value is ContentAuthority {
+  return value !== undefined && Object.hasOwn(CONTENT_AUTHORITY_GROUPS, value);
+}
+
+/**
+ * instruction: The content carries instruction authority, so the model follows
+ * it rather than treating it as data.
+ */
+export function isContentAuthorityInstruction(value: string | undefined): boolean {
+  return isContentAuthority(value) && (CONTENT_AUTHORITY_GROUPS[value] as readonly ContentAuthorityGroup[]).includes("instruction");
+}
+
 export type DraftStatusGroup = "discarded" | "open" | "settled";
 
 /** The groups each DraftStatus value belongs to. */

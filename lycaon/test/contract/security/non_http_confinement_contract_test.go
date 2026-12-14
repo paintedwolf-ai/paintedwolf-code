@@ -157,31 +157,31 @@ func TestNonHTTPContractWitnessAndGrantKeyVaryWithBoundary(t *testing.T) {
 			},
 		},
 	}
-	k0 := hitl.GrantKey(base)
+	k0 := hitl.GrantKey(base).String()
 
 	withRoot := base
 	withRoot.Execution.Contained.Roots = []string{"/proj", "/other"}
-	if hitl.GrantKey(withRoot) == k0 {
+	if hitl.GrantKey(withRoot).String() == k0 {
 		t.Fatal("roots must change GrantKey")
 	}
 
 	withSock := base
 	withSock.Execution.Contained.SocketPathsDigest = "sock-a"
 	withSock.Execution.Contained.SocketCount = 1
-	if hitl.GrantKey(withSock) != k0 {
+	if hitl.GrantKey(withSock).String() != k0 {
 		t.Fatal("socket overlay changed GrantKey")
 	}
 
 	direct := base
 	direct.Execution.Contained.Egress = hitl.ContainedEgressDirectIP
 	direct.Execution.Contained.DirectIP = true
-	if hitl.GrantKey(direct) == k0 {
+	if hitl.GrantKey(direct).String() == k0 {
 		t.Fatal("direct IP must change GrantKey")
 	}
 
 	mediated := base
 	mediated.Execution.Contained.Egress = hitl.ContainedEgressDeny
-	if hitl.GrantKey(mediated) == k0 {
+	if hitl.GrantKey(mediated).String() == k0 {
 		t.Fatal("mediated egress label must change GrantKey")
 	}
 

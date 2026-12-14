@@ -113,7 +113,7 @@ func TestComposedPlanBindsItsPublishedAction(t *testing.T) {
 		}
 		plan, _, err := ComposeCapabilityApprovals(action, reviews)
 		testutil.FailErr(t, "compose path approvals", err)
-		if published := ComposedApprovalAction(action, reviews); plan.ActionDigest != GrantKey(published) {
+		if published := ComposedApprovalAction(action, reviews); plan.ActionDigest != GrantKey(published).String() {
 			t.Fatalf("%d reviews: plan digest %q does not bind the published action", count, plan.ActionDigest)
 		}
 	}

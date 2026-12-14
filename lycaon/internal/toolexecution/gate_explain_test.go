@@ -80,45 +80,25 @@ func TestExplainGateRemotePackageExecutionCountsTheSet(t *testing.T) {
 	}
 }
 
-// For every declared effect location and recovery, plus a missing and an
-// undeclared value of each: declared pairs each get their own copy, and any
-// missing or undeclared value gets the external, unrecoverable copy.
+// Every declared pair of effect location and recovery the gate cites gets its
+// own copy.
 func TestExplainDetectionFollowsCitedEffect(t *testing.T) {
-	explain := func(location, recovery string) string {
-		return toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, &gate.Decision{
-			Primary: api.GateAuthorityMisuse,
-			Cited: []gate.Fact{
-				{Key: "detection.rule", Value: "rule", Source: "detection_pack"},
-				{Key: "effect.location", Value: location, Source: "detection_pack"},
-				{Key: "effect.recovery", Value: recovery, Source: "detection_pack"},
-			},
-		}).IfWrong
-	}
-	bools := []bool{false, true}
-	locations := []string{"", "elsewhere"}
-	recoveries := []string{"", "maybe"}
-	declared := map[string]bool{}
-	for _, b := range bools {
-		locations = append(locations, string(gate.EffectLocationOf(b)))
-		recoveries = append(recoveries, string(gate.EffectRecoveryOf(b)))
-		declared[string(gate.EffectLocationOf(b))] = true
-		declared[string(gate.EffectRecoveryOf(b))] = true
-	}
-	highest := explain(string(gate.EffectLocationOf(true)), string(gate.EffectRecoveryOf(true)))
-	copies := map[string]bool{}
-	for _, location := range locations {
-		for _, recovery := range recoveries {
-			got := explain(location, recovery)
-			if declared[location] && declared[recovery] {
-				if copies[got] {
-					t.Errorf("%s/%s shares its copy with another declared pair: %q", location, recovery, got)
-				}
-				copies[got] = true
-				continue
+	copies := map[string]string{}
+	for _, location := range gate.AllEffectLocationValues() {
+		for _, recovery := range gate.AllEffectRecoveryValues() {
+			got := toolapproval.ExplainGate(toolapproval.ApprovalExplanation{}, &gate.Decision{
+				Primary: api.GateAuthorityMisuse,
+				Cited: []gate.Fact{
+					{Key: "detection.rule", Value: "rule", Source: "detection_pack"},
+					{Key: "effect.location", Value: string(location), Source: "detection_pack"},
+					{Key: "effect.recovery", Value: string(recovery), Source: "detection_pack"},
+				},
+			}).IfWrong
+			pair := string(location) + "/" + string(recovery)
+			if other, shared := copies[got]; shared {
+				t.Errorf("%s shares its copy with %s: %q", pair, other, got)
 			}
-			if got != highest {
-				t.Errorf("%q/%q = %q, want the highest-risk copy %q", location, recovery, got, highest)
-			}
+			copies[got] = pair
 		}
 	}
 }

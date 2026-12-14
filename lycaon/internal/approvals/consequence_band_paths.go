@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 // ConsequenceBandPaths holds canonical high-impact destinations.
@@ -61,25 +62,14 @@ func LoadMergedConsequenceBandPaths(deviceConfigDir string) (ConsequenceBandPath
 	return mergeConsequenceBandPaths(host, device), nil
 }
 
+// mergeConsequenceBandPaths only tightens: every path raises the band of an
+// ask, so a device layer adds paths and never removes a shipped one.
 func mergeConsequenceBandPaths(host, device ConsequenceBandPaths) ConsequenceBandPaths {
-	seen := make(map[string]struct{}, len(host.entries)+len(device.entries))
-	out := make([]string, 0, len(host.entries)+len(device.entries))
-	add := func(entries []string) {
-		for _, e := range entries {
-			if _, ok := seen[e]; ok {
-				continue
-			}
-			seen[e] = struct{}{}
-			out = append(out, e)
-		}
-	}
-	add(host.entries)
-	add(device.entries)
 	home := host.home
 	if home == "" {
 		home = device.home
 	}
-	return ConsequenceBandPaths{entries: out, home: home}
+	return ConsequenceBandPaths{entries: securityoverlay.Union(host.entries, device.entries), home: home}
 }
 
 func parseConsequenceBandPathsYAML(data []byte) (ConsequenceBandPaths, error) {

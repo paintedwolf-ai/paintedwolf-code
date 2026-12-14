@@ -320,7 +320,7 @@ func NewApprovalPlanWithPathSubjects(
 	pathSubjects []ApprovalPathSubject,
 	face FaceContext,
 ) (*ApprovalPlan, error) {
-	digest := GrantKey(action)
+	digest := GrantKey(action).String()
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
 	}

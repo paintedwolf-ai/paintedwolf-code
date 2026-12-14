@@ -301,7 +301,7 @@ func TestParseCapabilityRequestAcceptsCatalogFields(t *testing.T) {
 // checked for shape and then carry nothing into the request or its identity.
 func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 	alone := map[string]any{"command": "docker build .", "capability_request": map[string]any{"host_execution": true}}
-	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone)}})
+	aloneKey := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: capabilityrequest.CanonicalArguments(alone)}}).String()
 	accompanying := map[string]any{
 		"host_resources":   []any{"docker"},
 		"process_control":  true,
@@ -323,7 +323,7 @@ func TestHostExecutionReplacesAccompanyingCapabilities(t *testing.T) {
 				t.Fatalf("%s: parsed (%+v, %+v), want host execution alone", name, parsed, reject)
 			}
 			canonical := capabilityrequest.CanonicalArguments(args)
-			if key := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: canonical}}); key != aloneKey {
+			if key := hitl.GrantKey(hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: "command", Args: canonical}}).String(); key != aloneKey {
 				t.Fatalf("%s: grant identity differs from host execution alone", name)
 			}
 			if len(request) < 2 {

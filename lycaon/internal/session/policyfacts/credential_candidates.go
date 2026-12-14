@@ -159,7 +159,7 @@ func (m *Service) evaluateCredentialCandidates(ctx context.Context, sess *api.Se
 	inspector := m.credentialSlots(ctx, sess)
 	for _, candidate := range inspector.Inspect(tool, args) {
 		gc := m.candidateContext(ctx, sess, tool, args, candidate)
-		gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: "none", TrustTier: "untrusted", Source: tool}})
+		gc.SetContentSegments([]oar.ContentSegment{{Content: output, Role: "tool", Origin: "tool", Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: tool}})
 		res, err := m.Pipeline.EvaluateBlock(ctx, oar.AnchorCredentialAssignment, gc)
 		if err == nil && res != nil && res.Decision != nil && m.secretFP != nil {
 			m.credentialDecisions.record(sess.ID, m.secretFP.Fingerprint(candidate.Value))

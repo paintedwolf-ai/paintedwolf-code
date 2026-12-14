@@ -1,8 +1,6 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolsecrets"
-
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
 // AskSecretScreen resolves an outbound hit without persisting its value.
@@ -127,7 +126,7 @@ func (e *Secrets) AskSecretScreen(ctx context.Context, finding secretmatch.Alert
 	if actionKey == "" {
 		return secretmatch.Resolution{}, fmt.Errorf("secret approval action identity cannot be encoded")
 	}
-	coalesceKey := actionKey + "\x00" + secretmatch.RecipientDigest(recipients)
+	coalesceKey := actionKey.With(secretmatch.RecipientDigest(recipients)).String()
 	if finding.IssuerUnverified {
 		coalesceKey += "\x00invocation:" + finding.ToolCallID
 	}

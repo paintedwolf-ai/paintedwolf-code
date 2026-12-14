@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // omissionSignalPrefix starts the HostSignalID of a request's history omission
@@ -83,7 +84,7 @@ func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, 
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		HostSignalID: formatOmissionSignal(from, through), ContextPinned: true, Content: text,
 	}, nil
@@ -99,7 +100,7 @@ func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestAssembly: requestframe.State{Role: requestframe.HistoryCoverage}, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ContextPinned: true, Content: text,
 	}, nil

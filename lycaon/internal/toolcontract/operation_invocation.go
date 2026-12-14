@@ -2,8 +2,9 @@ package toolcontract
 
 import (
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ExecutionIdentity separates one static node from each dynamic invocation.

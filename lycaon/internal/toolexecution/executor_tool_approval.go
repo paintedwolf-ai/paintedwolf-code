@@ -120,7 +120,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	}
 	grantKey := strings.TrimSpace(in.CoalesceKey)
 	if grantKey == "" {
-		grantKey = actionKey
+		grantKey = actionKey.String()
 	}
 	chat := strings.TrimSpace(in.Action.ChatSession())
 	if chat == "" {
@@ -207,15 +207,21 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		checkpoint.ApprovalPlan = compiled
 	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		e.abortCoalescedMint(chat, grantKey)
+		if e.approvalCoalesce != nil {
+			e.approvalCoalesce.AbortMint(chat, grantKey)
+		}
 		return nil, err
 	}
 	resp, err := e.checkpointMgr.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		e.abortCoalescedMint(chat, grantKey)
+		if e.approvalCoalesce != nil {
+			e.approvalCoalesce.AbortMint(chat, grantKey)
+		}
 		return nil, err
 	}
-	e.registerCoalescedPending(chat, grantKey, resp.CheckpointID, toolCallID)
+	if e.approvalCoalesce != nil {
+		e.approvalCoalesce.RegisterPending(chat, grantKey, resp.CheckpointID, toolCallID)
+	}
 	if in.AttachRationale && e.aiRationale != nil {
 		e.aiRationale.AttachAsync(ctx, toolapproval.AIRationaleAttachRequest{
 			CheckpointID: resp.CheckpointID,
