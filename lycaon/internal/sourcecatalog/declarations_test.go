@@ -24,7 +24,7 @@ import (
 	catalogdb "github.com/lycaon/lycaon/internal/db"
 )
 
-// --- consolidated from declarations_test.go ---
+// Declaration index lifecycle, incremental rescan, invalidation, and persistence tests.
 type stubDeclExtractor struct {
 	version string
 	calls   atomic.Int64
@@ -533,7 +533,7 @@ func TestDeclarationStoreFenceBindingsConcurrency(t *testing.T) {
 	fenceWG.Wait()
 }
 
-// --- consolidated from declarations_review_test.go ---
+// Declaration index isolation, boundary, recovery, concurrency, and schema-guard tests.
 func inspectDeclDBState(t *testing.T, dbFile string) (map[string]struct{}, bool) {
 	t.Helper()
 	u := url.URL{Scheme: "file", Path: dbFile}
@@ -1762,7 +1762,7 @@ func TestDeclarationDirectoryAdmissionOrderingAndSiblingRevocation(t *testing.T)
 	}
 }
 
-// --- consolidated from declarations_summary_test.go ---
+// Declaration summary warm-query and watcher-settlement tests.
 func waitCatalogComplete(t *testing.T, cat *Catalog, projectID string, root Root) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
