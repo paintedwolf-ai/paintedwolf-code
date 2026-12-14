@@ -163,7 +163,7 @@ func (s *SQLStore) BindRun(ctx context.Context, sessionID, runID string, resetOn
 			return nil, txErr
 		}
 		// Clearing a finished plan starts a fresh checklist without retracting prior work.
-		if refreshed && before.AllTerminal() && after.Missing() {
+		if refreshed && before.AllTerminal() {
 			return nil, nil
 		}
 		return transitionMessages(before, after), nil
