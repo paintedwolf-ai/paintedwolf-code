@@ -30,16 +30,34 @@ func (s *Store) ProjectWatchSequence(ctx context.Context, projectID string) (int
 	return seq, err
 }
 
-const watchRunSelect = `SELECT run_id,watch_id,project_id,run_key,status,
+const runIdentity = `SELECT run_id,watch_id,project_id,run_key,status,
  scheduled_for,COALESCE(session_id,''),missed_count,condition_detail_json,
- COALESCE(gate_snapshot_json,''),prompt_snapshot,spend_limit_usd,allow_unpriced,
+`
+const runDetails = ` spend_limit_usd,allow_unpriced,
  created_at,COALESCE(started_at,''),COALESCE(ended_at,''),sequence,watch_name,
  COALESCE((SELECT state FROM watch_registrations WHERE watch_id=watch_runs.watch_id),'deleted'),
  COALESCE(reserved_at,'') FROM watch_runs`
 
+const watchRunSelect = runIdentity + " '',''," + runDetails
+const executionSelect = runIdentity + " COALESCE(gate_snapshot_json,''),prompt_snapshot," + runDetails
+
+const windowQuery = watchRunSelect + " WHERE project_id=? AND status IN ('pending','queued','running','waiting_for_owner') UNION ALL " +
+	watchRunSelect + " WHERE project_id=? AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')>rtrim(?,'Z')"
+
+func recentRunOrder(a, b WatchRun) int {
+	if n := b.ScheduledFor.Compare(a.ScheduledFor); n != 0 {
+		return n
+	}
+	if n := b.CreatedAt.Compare(a.CreatedAt); n != 0 {
+		return n
+	}
+	return strings.Compare(b.RunID, a.RunID)
+}
+
 // Stored instants use UTC RFC3339Nano. Strip Z to sort an exact second
 // before any positive fraction within that second.
-const runOrder = "rtrim(scheduled_for,'Z') DESC,rtrim(created_at,'Z') DESC,run_id DESC"
+// The delimiter sorts before decimal fractions. One indexed expression lets SQLite seek even across timestamp ties.
+const historyKey = "rtrim(scheduled_for,'Z') || '!' || rtrim(created_at,'Z') || '!' || run_id"
 
 func readWatchRun(ctx context.Context, q db.DBTX, id string) (WatchRun, error) {
 	return scanWatchRun(q.QueryRowContext(ctx, watchRunSelect+" WHERE run_id=?", strings.TrimSpace(id)))

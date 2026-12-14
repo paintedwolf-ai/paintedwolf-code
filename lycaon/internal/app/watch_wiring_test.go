@@ -183,6 +183,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	t.Run("process", func(t *testing.T) {
 		assertBuiltWatchProcessProducer(t, built, probe)
 		assertBuiltSilentOutput(t, built, probe)
+		assertBuiltExitDuringRegistration(t, built, probe)
 	})
 	t.Run("workspace", func(t *testing.T) {
 		assertBuiltWatchWorkspaceProducers(t, probe, root)

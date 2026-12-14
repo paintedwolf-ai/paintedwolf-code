@@ -54,6 +54,7 @@ type SessionWatchesView = {
 };
 
 type ProjectState = WatchSnapshotState & {
+  client?: LycaonClient;
   runs: RunWindow;
   deleted: Set<string>;
   changes: Map<string, number>;
@@ -401,6 +402,7 @@ export async function refreshProjectWatches(
   const pid = projectId.trim();
   if (!client || !pid) return;
   const s = getProjectState(pid);
+  s.client = client;
   await readWatchSnapshot(s, () => projectStates.get(pid) === s,
     () => {
       s.resync = false;
@@ -455,6 +457,7 @@ function applyProjectedWatch(pw: ProjectWatch): void {
 function observeSequence(pid: string, s: ProjectState, sequence: number, client?: LycaonClient | null) {
   const gap = sequence > s.sequence + 1;
   s.sequence = Math.max(s.sequence, sequence);
+  client ??= s.client;
   if (!gap || !client) return;
   if (s.loading) s.resync = true;
   else void refreshProjectWatches(client, pid);
@@ -502,6 +505,8 @@ export function invalidateWatchesForReconnect(
   client?: LycaonClient | null,
 ): void {
   for (const [pid, ps] of projectStates.entries()) {
+    ps.refreshAfterReconnect ||= ps.loading;
+    ps.client = undefined;
     ps.request = undefined;
     ps.hydrated = false;
     ps.loading = false;
@@ -510,6 +515,7 @@ export function invalidateWatchesForReconnect(
     else publishProjectWatches(pid);
   }
   for (const [sid, ss] of sessionStates.entries()) {
+    ss.refreshAfterReconnect ||= ss.loading;
     ss.request = undefined;
     ss.hydrated = false;
     ss.loading = false;

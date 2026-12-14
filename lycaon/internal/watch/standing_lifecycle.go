@@ -167,11 +167,15 @@ func (e *StandingEngine) Overlapping(ctx context.Context, projectID string, cond
 	}
 	out := make([]OverlappingStandingWatch, 0)
 	for _, sw := range watches {
-		if (sw.State == StateEnabled || sw.State == StatePaused) && standingConditionsOverlap(sw.Conditions, conditions) {
+		if overlapsStandingWatch(sw, conditions) {
 			out = append(out, OverlappingStandingWatch{WatchID: sw.WatchID, Name: sw.Name, State: string(sw.State)})
 		}
 	}
 	return out
+}
+
+func overlapsStandingWatch(sw StandingWatch, conditions []awaitstore.Condition) bool {
+	return (sw.State == StateEnabled || sw.State == StatePaused) && standingConditionsOverlap(sw.Conditions, conditions)
 }
 
 func standingConditionsOverlap(existing, candidate []awaitstore.Condition) bool {
@@ -244,18 +248,18 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 	query := watchRunSelect + " WHERE watch_id=? AND project_id=?"
 	args := []any{strings.TrimSpace(watchID), strings.TrimSpace(projectID)}
 	if strings.TrimSpace(afterRunID) != "" {
-		var scheduled, created string
-		err := e.store.db.QueryRowContext(ctx, "SELECT scheduled_for,created_at FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?", afterRunID, watchID, projectID).Scan(&scheduled, &created)
+		var boundary string
+		err := e.store.db.QueryRowContext(ctx, "SELECT "+historyKey+" FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?", afterRunID, watchID, projectID).Scan(&boundary)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, "", invalidField("cursor", "cursor does not identify a run of this watch")
 		}
 		if err != nil {
 			return nil, "", err
 		}
-		query += " AND (rtrim(scheduled_for,'Z'),rtrim(created_at,'Z'),run_id)<(rtrim(?,'Z'),rtrim(?,'Z'),?)"
-		args = append(args, scheduled, created, afterRunID)
+		query += " AND " + historyKey + " < ?"
+		args = append(args, boundary)
 	}
-	query += " ORDER BY " + runOrder + " LIMIT ?"
+	query += " ORDER BY " + historyKey + " DESC LIMIT ?"
 	args = append(args, limit+1)
 	rows, err := e.store.db.QueryContext(ctx, query, args...)
 	if err != nil {

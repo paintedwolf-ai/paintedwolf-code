@@ -3,6 +3,7 @@ export type WatchSnapshotState = {
   loading: boolean;
   error: string | null;
   request?: Set<string>;
+  refreshAfterReconnect?: boolean;
 };
 
 export function invalidateWatchRead(state: WatchSnapshotState, watchId: string) {
@@ -26,10 +27,12 @@ export async function readWatchSnapshot<T>(
     try {
       snapshot = await read();
     } catch (error) {
-      if (!changed.size) throw error;
+      if (!changed.size && !state.refreshAfterReconnect) throw error;
     }
     if (!current() || state.request !== changed) return;
-    if (changed.size) {
+    if (changed.size || state.refreshAfterReconnect) {
+      // The transport can share a pending GET across reconnects.
+      state.refreshAfterReconnect = false;
       // Coalesce the burst into one replacement. If events continue, merge
       // untouched rows from that read so a busy project can still hydrate.
       changed.clear();

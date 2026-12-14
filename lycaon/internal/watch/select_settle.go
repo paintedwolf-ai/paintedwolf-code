@@ -68,16 +68,9 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	if err != nil {
 		return SelectResult{}, err
 	}
-	for i := range regs {
-		if regs[i].Lifecycle.State == StateLive && !regs[i].Lifecycle.ExpiresAt.After(now) {
-			if err := transitionTerminalTx(ctx, tx, regs[i], OutcomeExpired, now); err != nil {
-				return SelectResult{}, err
-			}
-			regs[i], err = loadRegistrationByIDTx(ctx, tx, regs[i].WatchID)
-			if err != nil {
-				return SelectResult{}, err
-			}
-		}
+	expired, err := expireSelectedTx(ctx, s, tx, regs, now)
+	if err != nil {
+		return SelectResult{}, err
 	}
 
 	destID := strings.TrimSpace(req.ParkLease.ToolCallID)
@@ -89,7 +82,7 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 		return SelectResult{}, err
 	}
 	if ready {
-		if err := tx.Commit(); err != nil {
+		if err := commitSelection(s, tx, expired); err != nil {
 			return SelectResult{}, err
 		}
 		for _, reg := range regs {
@@ -105,13 +98,13 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 			Winner:        *req.DirectWinner,
 			ActiveHandles: activeHandleNames(regs),
 		}
-		if err := tx.Commit(); err != nil {
+		if err := commitSelection(s, tx, expired); err != nil {
 			return SelectResult{}, err
 		}
 		return res, nil
 	}
 	if !req.AllowPark {
-		if err := tx.Commit(); err != nil {
+		if err := commitSelection(s, tx, expired); err != nil {
 			return SelectResult{}, err
 		}
 		return SelectResult{Parked: false, ActiveHandles: activeHandleNames(regs)}, nil
@@ -121,7 +114,7 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	if err != nil {
 		return SelectResult{}, err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commitSelection(s, tx, expired); err != nil {
 		return SelectResult{}, err
 	}
 	scheduleDeadline := lease.Deadline
