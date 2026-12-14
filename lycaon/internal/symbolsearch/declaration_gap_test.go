@@ -1,6 +1,7 @@
 package symbolsearch
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -13,7 +14,7 @@ import (
 func TestSavedProgressKeepsOnlyUnretryableGaps(t *testing.T) {
 	declared, err := enumvalues.Of[projectsource.DeclarationGapReason]()
 	testutil.FailErr(t, "enumerate DeclarationGapReason", err)
-	reasons := append(declared, projectsource.DeclarationGapReason("undeclared"))
+	reasons := slices.Concat(declared, []projectsource.DeclarationGapReason{"undeclared"})
 	run := &symbolSearchRun{}
 	for _, reason := range reasons {
 		run.coverage.Gaps = append(run.coverage.Gaps, projectsource.DeclarationGap{Reason: reason, Count: 1})
