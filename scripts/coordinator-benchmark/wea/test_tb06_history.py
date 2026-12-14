@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import pathlib
 import sqlite3
@@ -10,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from uuid import UUID
 
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
@@ -350,30 +352,92 @@ class TestTB06InprocManifestAndSidecarRunner(unittest.TestCase):
                 self.assertEqual(rec["lane"], "sidecar")
                 self.assertEqual(rec["verdict"], "pass")
 
-    def test_sidecar_runner_uses_exact_api_json_schemas(self) -> None:
-        src = (pathlib.Path(__file__).resolve().parent / "tb06_sidecar_runner.py").read_text(encoding="utf-8")
-        # /harness/llm/respond MUST use "content" (not "text").
-        self.assertIn('"/harness/llm/respond", {"id": req["id"], "content": text}', src)
-        self.assertNotIn('"/harness/llm/respond", {"id": req["id"], "text":', src)
-        # PUT /v1/projects/{id}/source MUST send encoding="utf-8" and base_sha256 (PutProjectSourceRequest).
-        self.assertIn('"encoding": "utf-8"', src)
-        self.assertIn('"base_sha256":', src)
-        # POST /v1/projects/{id}/source/seen MUST include ordinal, and DELETE MUST pass through_ordinal.
-        self.assertIn('{"file_id": fid, "effect_id": eff_id, "ordinal": ordinal}', src)
-        self.assertIn("?through_ordinal={ordinal}", src)
-        # Agent turns MUST establish progress before command/edit, and restarts MUST reuse existing app_dir.
-        self.assertIn('"update_progress"', src)
-        self.assertIn("def _restart_application(", src)
-        self.assertIn("smoke.Application.__new__(smoke.Application)", src)
-        # E04 MUST dispatch real workers, promote_overlay, genuine shell command, and external observe reconciliation.
-        self.assertIn('"promote_overlay"', src)
-        self.assertIn("def _run_write_worker_edit(", src)
-        self.assertIn("sh -c", src)
-        self.assertIn("/editor-documents/{urllib.parse.quote(doc_id)}/observe", src)
-        # E07 MUST assert post-clear and post-withdraw mark/count transitions and source_effects stability.
-        self.assertIn("e07_clear_did_not_remove_walk_mark", src)
-        self.assertIn("e07_withdraw_did_not_restore_walk_mark", src)
-        self.assertIn("e07_reresolve_mutated_source_effects", src)
+    def test_source_write_and_external_observation_require_matching_disk_and_ledger(self):
+        for author in ("person", "external"):
+            for drift in (False, True):
+                with self.subTest(author=author, drift=drift), tempfile.TemporaryDirectory() as raw:
+                    root = pathlib.Path(raw)
+                    target = root / "project/target.txt"
+                    db = root / "store.db"
+                    _seed_tb06_sqlite(db)
+
+                    def request(path, body, *, method):
+                        if author == "person":
+                            self.assertEqual((method, path), ("PUT", "/v1/projects/p1/source"))
+                            self.assertEqual((body["path"], body["root_id"]), (target.name, "r1"))
+                            self.assertEqual(body["base_sha256"], sha256_bytes(target.read_bytes()))
+                            self.assertEqual(UUID(body["operation_id"]).version, 4)
+                            self.assertEqual(body["encoding"], "utf-8")
+                            target.write_text(body["content"], encoding=body["encoding"])
+                        else:
+                            self.assertEqual(method, "POST")
+                            self.assertEqual(body["client_id"], "wea-ctrl")
+                            if path == "/v1/projects/p1/editor-documents":
+                                self.assertEqual((body["root_id"], body["path"]), ("r1", target.name))
+                                return {"id": "doc 1"}
+                            self.assertEqual(path, "/v1/projects/p1/editor-documents/doc%201/observe")
+                        digest = sha256_bytes(target.read_bytes())
+                        with closing(sqlite3.connect(db)) as conn, conn:
+                            conn.execute("ALTER TABLE source_operations ADD COLUMN tool_name TEXT")
+                            conn.execute("UPDATE source_operations SET origin=? WHERE id='op1'",
+                                         ("user" if author == "person" else "external",))
+                            conn.execute("UPDATE source_versions SET path=?, content_sha256=? WHERE id='v1'",
+                                         (target.name, "wrong" if drift else digest))
+                        return {}
+
+                    app = SimpleNamespace(directory=root, request=request)
+                    slot = SimpleNamespace(slot_id="ctrl", params=dict(author=author, branch="trunk"))
+                    with patch.object(tb06_sidecar_runner, "_open_session", return_value=("s1", "p1", "r1")):
+                        _, observed, failures = tb06_sidecar_runner._drive_e04_slot(app, slot, root)
+                    self.assertNotEqual(observed["pre_sha256"], observed["post_sha256"])
+                    self.assertEqual(failures, ["e04_ledger_sha_mismatch"] if drift else [])
+
+    def test_presentation_round_trip_requires_independent_marks_and_counts(self):
+        for persist in (True, False):
+            with self.subTest(persist=persist), tempfile.TemporaryDirectory() as raw:
+                root = pathlib.Path(raw)
+                db = root / "store.db"
+                _seed_tb06_sqlite(db)
+                marked = True
+
+                def request(path, body, *, method):
+                    nonlocal marked
+                    if method == "GET":
+                        self.assertEqual(path, "/v1/projects/p1/source/walk?baseline=presentation")
+                        row = dict(file_id="f1", presentation_effect_id="e1", presentation_ordinal=1)
+                        return {"files": [row] if marked else []}
+                    with closing(sqlite3.connect(db)) as conn, conn:
+                        if method == "POST":
+                            self.assertEqual(path, "/v1/projects/p1/source/seen")
+                            self.assertEqual(body, dict(file_id="f1", effect_id="e1", ordinal=1))
+                            marked = False
+                            if persist:
+                                conn.execute("INSERT INTO source_presentation_watermarks VALUES ('p1', 'f1', 1)")
+                                conn.execute("DELETE FROM source_agent_presentations")
+                        else:
+                            self.assertEqual((method, path), ("DELETE", "/v1/projects/p1/source/seen/f1?through_ordinal=1"))
+                            marked = True
+                            if persist:
+                                conn.execute("DELETE FROM source_presentation_watermarks")
+                                conn.execute("INSERT INTO source_agent_presentations VALUES ('p1', 'f1', 'e1')")
+                    return {}
+
+                def edit(_app, _session_id, path, old, new, _label):
+                    target = root / "project" / path
+                    target.write_text(target.read_text().replace(old, new))
+                    return {"outcome": "completed"}, {"outcome": "completed"}, None
+
+                app = SimpleNamespace(directory=root, request=request)
+                slot = SimpleNamespace(variant="withdraw_presentation_restores_mark")
+                with patch.object(tb06_sidecar_runner, "_open_session", return_value=("s1", "p1", "r1")), \
+                     patch.object(tb06_sidecar_runner, "_run_agent_edit_turn", side_effect=edit):
+                    _, observed, failures = tb06_sidecar_runner._drive_e07_slot(app, slot, root)
+                self.assertEqual(observed["independent_counts_before"], observed["independent_counts_after_withdraw"])
+                if persist:
+                    self.assertEqual(failures, [])
+                else:
+                    self.assertIn("e07_clear_did_not_remove_db_mark", failures)
+                    self.assertIn("e07_clear_did_not_decrease_ai_count", failures)
 
     def test_extract_attached_root_id_from_project_response(self) -> None:
         from wea.tb06_sidecar_runner import _extract_attached_root_id
