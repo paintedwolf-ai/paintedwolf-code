@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/cmd/internal/denvocabtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/denvocabtest"
 )
 
 // Resolve policy families through the stock catalog just as the generator does.
