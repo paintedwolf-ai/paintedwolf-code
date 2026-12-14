@@ -106,7 +106,7 @@ func TestCoverageForRuleUsesCategorySpecificCopyOnly(t *testing.T) {
 		{ApprovalCategoryPath, "/tmp/demo", "operations on the exact path `/tmp/demo`"},
 		{ApprovalCategoryMCP, "github/issues", "the `github/issues` MCP action"},
 		{ApprovalCategoryHostResource, "audio.input,screen.capture", "use of host resources `audio.input`, `screen.capture`"},
-		{ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability), string(hitl.CapabilityHostExecution), hitl.ExecutionCapabilityCoverage(string(hitl.CapabilityHostExecution))},
+		{ApprovalCategory(hitl.ApprovalGrantCategoryExecutionCapability), string(hitl.ExecutionCapabilityHostExecution), hitl.ExecutionCapabilityCoverage(string(hitl.ExecutionCapabilityHostExecution))},
 	}
 	for _, tc := range typed {
 		got := coverageForRule(ApprovalRule{Category: tc.cat, Pattern: tc.pattern})
@@ -237,11 +237,8 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 	}
 
 	// 4. Verify durable approvals.yaml contains only the persisted device host grant (no chat or internal-only grants).
-	cfg, err := store.LoadGlobal()
-	if err != nil {
-		t.Fatalf("LoadGlobal: %v", err)
-	}
-	if len(cfg.Grants) != 1 || cfg.Grants[0].ID != "grant-host-device" {
-		t.Fatalf("persisted durable grants = %+v, want only grant-host-device", cfg.Grants)
+	persisted := store.GlobalGrants()
+	if len(persisted) != 1 || persisted[0].ID != "grant-host-device" {
+		t.Fatalf("persisted durable grants = %+v, want only grant-host-device", persisted)
 	}
 }
