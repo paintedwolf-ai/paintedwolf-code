@@ -245,15 +245,16 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 	staleSnap := <-stallSnapCh
 
 	// Accepted cumulative progress in the SAME credential_wait phase must clear stalled=false.
-	if !observability.RecordPrepCumulativeWork(credCtx, "credential:proj-1:r1:1:1", 4) {
-		t.Fatal("expected RecordPrepCumulativeWork to accept advancing cumulative count")
+	mon := observability.PrepProgressMonitorFromContext(credCtx)
+	if mon == nil || !mon.RecordCumulativeWork("credential:proj-1:r1:1:1", 4) {
+		t.Fatal("expected RecordCumulativeWork to accept advancing cumulative count")
 	}
 	rec.waitFor(t, "cumulative work cleared stalled in same phase", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && !ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseCredentialWait
 	})
 
 	// Non-advancing cumulative count must be ignored and not re-stall.
-	if observability.RecordPrepCumulativeWork(credCtx, "credential:proj-1:r1:1:1", 4) {
+	if mon.RecordCumulativeWork("credential:proj-1:r1:1:1", 4) {
 		t.Fatal("duplicate cumulative count should be ignored")
 	}
 	if staleSnap.Cancel != nil {
