@@ -48,8 +48,17 @@ func TestDispatchRootRecordsClaimAndUnchangedDecisionsWhileReusingSharedSnapshot
 	testutil.FailErr(t, "baseline root", cadence.BaselineRoot(ctx, canonical))
 	requireSeriesBased(t, cadence, canonical)
 	afterBaseline := snapshots.Metrics()
-	if repochange.PlatformBarrierOrdered && afterBaseline.Surveys != beforeBaseline.Surveys {
-		t.Fatalf("baseline over covered root ran %d extra physical surveys", afterBaseline.Surveys-beforeBaseline.Surveys)
+	if repochange.PlatformBarrierOrdered {
+		if afterBaseline.Surveys != beforeBaseline.Surveys {
+			t.Fatalf("baseline over covered root ran %d extra physical surveys", afterBaseline.Surveys-beforeBaseline.Surveys)
+		}
+	} else {
+		if got := afterBaseline.Surveys - beforeBaseline.Surveys; got != 1 {
+			t.Fatalf("unproven baseline ran %d surveys, want 1 (direct content survey without trusted delta reuse)", got)
+		}
+		if got := afterBaseline.ConfirmRuns - beforeBaseline.ConfirmRuns; got != 1 {
+			t.Fatalf("unproven baseline ran %d confirm passes, want 1", got)
+		}
 	}
 
 	// Queue an unchanged notification (same file content) so dispatchRoot exercises the unchanged decision path.
@@ -58,13 +67,30 @@ func TestDispatchRootRecordsClaimAndUnchangedDecisionsWhileReusingSharedSnapshot
 	cadence.Tick(ctx)
 
 	afterUnchanged := snapshots.Metrics()
-	if repochange.PlatformBarrierOrdered && afterUnchanged.Surveys != afterBaseline.Surveys {
-		t.Fatalf("unchanged cadence dispatch ran %d extra surveys", afterUnchanged.Surveys-afterBaseline.Surveys)
+	if repochange.PlatformBarrierOrdered {
+		if afterUnchanged.Surveys != afterBaseline.Surveys {
+			t.Fatalf("unchanged cadence dispatch ran %d extra surveys", afterUnchanged.Surveys-afterBaseline.Surveys)
+		}
+	} else {
+		if got := afterUnchanged.Surveys - afterBaseline.Surveys; got != 1 {
+			t.Fatalf("unproven unchanged dispatch ran %d surveys, want 1", got)
+		}
+		if got := afterUnchanged.ConfirmRuns - afterBaseline.ConfirmRuns; got != 1 {
+			t.Fatalf("unproven unchanged dispatch ran %d confirm passes, want 1", got)
+		}
 	}
 	scansAfterUnchanged, err := store.Reads.ListByCanonicalPath(ctx, canonical)
 	testutil.FailErr(t, "list scans after unchanged", err)
 	if len(scansAfterUnchanged) != 0 {
 		t.Fatalf("unchanged dispatch enqueued %d scans, want 0", len(scansAfterUnchanged))
+	}
+
+	// Verify unchanged dispatch settled without rearming (a follow-up tick does zero work).
+	clock.Advance(time.Minute)
+	cadence.Tick(ctx)
+	afterQuietTick := snapshots.Metrics()
+	if afterQuietTick.Surveys != afterUnchanged.Surveys || afterQuietTick.ConfirmRuns != afterUnchanged.ConfirmRuns {
+		t.Fatalf("follow-up tick after unchanged dispatch did extra work: %+v -> %+v", afterUnchanged, afterQuietTick)
 	}
 
 	logs := logBuf.String()

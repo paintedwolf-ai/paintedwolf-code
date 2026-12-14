@@ -188,6 +188,11 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	if series == nil || series.LastCoveredSnapshotID == "" {
 		t.Fatalf("a bounded generation did not establish the scanner's base: %+v", series)
 	}
+	baseSnap, err := coord.SnapshotStore().Get(t.Context(), series.LastCoveredSnapshotID)
+	testutil.FailErr(t, "read base snapshot", err)
+	if baseSnap.FileCount != 2 || len(baseSnap.Boundaries) != 1 || baseSnap.Boundaries[0].Path != "bulk" {
+		t.Fatalf("base snapshot = (files=%d boundaries=%+v), want 2 files and single boundary on bulk", baseSnap.FileCount, baseSnap.Boundaries)
+	}
 	full, err := cadence.RequestFull(t.Context(), root, []string{"lycaon-sast"}, api.ScanTriggerManual, scanbase.FullScanContext{})
 	testutil.FailErr(t, "full pass", err)
 	completeCadenceScans(t, cadence, store)
@@ -209,8 +214,8 @@ func TestCadenceBoundedGenerationBasesTheNextDelta(t *testing.T) {
 	}
 	active, err := store.Reads.Get(t.Context(), series.ActiveScanID)
 	testutil.FailErr(t, "read dispatched scan", err)
-	if active.TargetKind != api.ScanTargetPaths || len(active.TargetPaths) != 1 {
-		t.Fatalf("bounded repo rescanned %q with %d paths, want the one-file delta", active.TargetKind, len(active.TargetPaths))
+	if active.TargetKind != api.ScanTargetPaths || len(active.TargetPaths) != 1 || active.TargetPaths[0] != "changed.go" {
+		t.Fatalf("bounded repo rescanned %q with %v, want single target changed.go", active.TargetKind, active.TargetPaths)
 	}
 }
 

@@ -535,11 +535,7 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 	repochangetest.Watch(t, root)
 	forceTestPass(t, store, ctx, root)
 
-	tAnchor := time.Now()
-	_, err := store.Commands.anchorStart(ctx, "p1", onDiskRoots(root))
-	anchorDur := time.Since(tAnchor)
-	testutil.FailErr(t, "anchorStart", err)
-
+	// Measure cold first_open before any prior open, then repeat_open on the same ledger.
 	t1 := time.Now()
 	w1 := openTestWindow(t, store, ctx, root, "echo first")
 	firstOpenDur := time.Since(t1)
@@ -550,6 +546,22 @@ func TestCommandWindowStartMeasuredCost(t *testing.T) {
 	repeatOpenDur := time.Since(t2)
 	closeAndSettle(t, ctx, w2)
 
-	t.Logf("500-file command window start (ordered=%v): anchorStart=%v first_open=%v repeat_open=%v",
-		repochange.PlatformBarrierOrdered, anchorDur, firstOpenDur, repeatOpenDur)
+	// Measure standalone anchorStart on a separate fresh 500-file fixture.
+	anchorLedger := openDiskLedger(t)
+	anchorStore, anchorRoot := anchorLedger.store, anchorLedger.root
+	t.Cleanup(func() { _ = anchorStore.Snapshots.Close() })
+	anchorStore.Commands.startQuietWait = windowStartQuietWait
+	for i := range 500 {
+		writeRootFile(t, anchorRoot, fmt.Sprintf("pkg_%02d/file_%03d.go", i%20, i), fmt.Sprintf("package pkg%02d\n// file %d\n", i%20, i))
+	}
+	repochangetest.Watch(t, anchorRoot)
+	forceTestPass(t, anchorStore, ctx, anchorRoot)
+
+	tAnchor := time.Now()
+	_, err := anchorStore.Commands.anchorStart(ctx, "p1", onDiskRoots(anchorRoot))
+	anchorDur := time.Since(tAnchor)
+	testutil.FailErr(t, "anchorStart", err)
+
+	t.Logf("500-file command window start (ordered=%v): first_open=%v repeat_open=%v standalone_anchorStart=%v",
+		repochange.PlatformBarrierOrdered, firstOpenDur, repeatOpenDur, anchorDur)
 }

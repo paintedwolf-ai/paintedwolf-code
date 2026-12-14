@@ -47,14 +47,58 @@ func initTestRepo(t *testing.T) string {
 func initWatchedTestRepo(t *testing.T) string {
 	t.Helper()
 	dir := initTestRepo(t)
-	repochange.EnsureRoot(t.Context(), dir)
-	t.Cleanup(func() { repochange.CloseRoot(dir) })
-	repochange.SettleRootStatus(t.Context(), dir, 5*time.Second)
+	// Warm git's index stat cache before watching so the first StatusCache
+	// GetOrLoad does not rewrite .git/index and emit a watcher invalidation.
+	_, err := git.NewManager().Status(t.Context(), dir)
+	testutil.FailErr(t, "warm git status", err)
+
+	wantStatus := repochange.SettleQuiet
 	if !repochange.PlatformBarrierOrdered {
-		// On platforms without an ordered watcher barrier, drain trailing
-		// FSEvents from initTestRepo's git commit before the test starts.
-		time.Sleep(2 * repochange.DefaultDebounce)
-		repochange.SettleRootStatus(t.Context(), dir, 5*time.Second)
+		wantStatus = repochange.SettleUnproven
+	}
+
+	if !repochange.PlatformBarrierOrdered {
+		ready := make(chan struct{})
+		var once sync.Once
+		cleanDir := filepath.Clean(dir)
+		unregister := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+			if filepath.Clean(ev.ProjectDir) != cleanDir || ev.Source != repochange.SourceWatcher {
+				return
+			}
+			for _, p := range ev.Paths {
+				if p == ".pw-watch-sync" {
+					once.Do(func() { close(ready) })
+					return
+				}
+			}
+		})
+		t.Cleanup(unregister)
+
+		repochange.EnsureRoot(t.Context(), dir)
+		t.Cleanup(func() { repochange.CloseRoot(dir) })
+		syncPath := filepath.Join(dir, ".pw-watch-sync")
+		testutil.FailErr(t, "write watcher sync marker", writeFile(syncPath, "sync\n"))
+		testutil.FailErr(t, "remove watcher sync marker", os.Remove(syncPath))
+		timer := time.NewTimer(15 * time.Second)
+		select {
+		case <-ready:
+			timer.Stop()
+		case <-timer.C:
+			unregister()
+			t.Fatal("watcher did not deliver setup sync marker within 15s")
+		case <-t.Context().Done():
+			timer.Stop()
+			unregister()
+			t.Fatalf("test context ended waiting for setup sync marker: %v", t.Context().Err())
+		}
+		unregister()
+	} else {
+		repochange.EnsureRoot(t.Context(), dir)
+		t.Cleanup(func() { repochange.CloseRoot(dir) })
+	}
+
+	if got := repochange.SettleRootStatus(t.Context(), dir, 5*time.Second); got != wantStatus {
+		t.Fatalf("SettleRootStatus(%q) = %v, want %v", dir, got, wantStatus)
 	}
 	return dir
 }
