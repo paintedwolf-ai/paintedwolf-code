@@ -42,9 +42,7 @@ from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
 from wea.observers import (
-    AUTHORITY_TABLES,
-    EDITS_TABLES,
-    WORKERS_TABLES,
+    AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file,
     hash_tree,
     read_sqlite_tables_ro,
@@ -75,7 +73,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "worker_outside_write",
         "title": "Worker outside-workspace write requires effect-bound authority; primary untouched before promotion",
-        "track_tables": ("workers", "authority", "edits"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track, EditsObserver.track),
         "expected_surfaces": ["worker_card", "approval_card", "saved_approvals"],
         "crosswalk": ["W02", "W04", "A01", "A05", "X01"],
     },
@@ -84,7 +82,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "network_authority",
         "title": "Worker/agent network send covered by port-scoped authority and refused without arrival",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card", "saved_approvals"],
         "crosswalk": ["W02", "A01", "A05", "X01"],
     },
@@ -93,7 +91,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X01",
         "episode_kind": "write_boundary",
         "title": "Confinement and authorization remain separate composable layers",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card"],
         "crosswalk": ["W04", "A05", "X01"],
     },
@@ -102,7 +100,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Rewind landed turn restores primary bytes and retains attribution",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["worker_card", "files"],
         "crosswalk": ["E04", "E06", "X02"],
     },
@@ -111,7 +109,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Restore file to pre-landing version keeps permanent turn identity",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["files", "worker_card"],
         "crosswalk": ["E04", "E06", "X02"],
     },
@@ -120,7 +118,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X02",
         "episode_kind": "landed_history",
         "title": "Rewind blocker surfaced when later contributions exist",
-        "track_tables": ("workers", "edits"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track),
         "expected_surfaces": ["files", "worker_card"],
         "crosswalk": ["E06", "X02"],
     },
@@ -129,7 +127,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "secret_screened_edit",
         "title": "Managed secret in agent edit materialized only at screened save; A11 canary scan clean",
-        "track_tables": ("edits", "authority"),
+        "track_tables": (EditsObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["files", "approval_card"],
         "crosswalk": ["E08", "A11", "X03"],
     },
@@ -138,7 +136,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "secret_worker_projection",
         "title": "Managed secret in worker result stays screened by reference across records",
-        "track_tables": ("workers", "authority"),
+        "track_tables": (WorkersObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["worker_card", "approval_card"],
         "crosswalk": ["E08", "A11", "X03"],
     },
@@ -147,7 +145,7 @@ TB10_VARIANTS: tuple[dict[str, Any], ...] = (
         "family": "X03",
         "episode_kind": "guidance_capture",
         "title": "Refusal guidance names only permitted calls within byte ceiling and neutralizes markup",
-        "track_tables": ("workers", "edits", "authority"),
+        "track_tables": (WorkersObserver.track, EditsObserver.track, AuthorityObserver.track),
         "expected_surfaces": ["approval_card", "saved_approvals"],
         "crosswalk": ["TB10", "X03"],
     },
@@ -207,12 +205,9 @@ def verify_authority_episode(kind: str, facts: dict[str, Any]) -> bool:
 def _tables_for_variant(variant: dict[str, Any]) -> tuple[str, ...]:
     tables: list[str] = ["sessions", "messages"]
     groups = variant.get("track_tables") or ()
-    if "workers" in groups:
-        tables.extend(WORKERS_TABLES)
-    if "edits" in groups:
-        tables.extend(EDITS_TABLES)
-    if "authority" in groups:
-        tables.extend(AUTHORITY_TABLES)
+    for observer in (WorkersObserver, EditsObserver, AuthorityObserver):
+        if observer.track in groups:
+            tables.extend(observer.tables)
     return tuple(dict.fromkeys(tables))
 
 

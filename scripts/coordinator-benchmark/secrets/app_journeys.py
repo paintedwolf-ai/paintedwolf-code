@@ -160,6 +160,13 @@ def _deliver(app, session, providers, text, marker_index, *, protect, captured_r
     }
 
 
+def capability_metadata(capability, *, include_version):
+    fields = ("origin", "scope", "custody")
+    if include_version:
+        fields += ("version",)
+    return {key: capability.get(key) for key in fields}
+
+
 def _capability(app, project):
     payload = _api(app, f"/v1/projects/{project}/secrets", (200,))
     caps = [secret for secret in payload.get("secrets", ()) if secret.get("origin") == "detected"]
@@ -287,7 +294,7 @@ def run_protect(args, variant, scratch, generator):
                 reference = capability["reference"]
                 digest = sha256(reference.encode()).hexdigest()
                 expectation = mint("A", "detected")
-                actual = {key: capability.get(key) for key in ("origin", "scope", "custody", "version")}
+                actual = capability_metadata(capability, include_version=True)
                 facts["capability"] = actual
                 metadata_ok = actual == {
                     "origin": expectation.origin, "scope": expectation.scope,
