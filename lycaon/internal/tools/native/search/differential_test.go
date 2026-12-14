@@ -316,6 +316,11 @@ func TestDifferentialAgainstInstalledReferences(t *testing.T) {
 			compared++
 		}
 	}
+	for _, ref := range refs {
+		if ref.kind == "rg" {
+			compared += runRgIglobDifferential(t, ref)
+		}
+	}
 	if compared == 0 {
 		t.Fatalf("installed references %v matched no differential case", refs)
 	}

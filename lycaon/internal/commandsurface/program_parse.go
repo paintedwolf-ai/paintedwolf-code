@@ -233,6 +233,19 @@ func (c *programCompiler) unsupported(n syntax.Node, expected string) {
 		c.err = &SyntaxDiagnostic{Code: "COMMAND_SYNTAX_UNSUPPORTED", Span: c.span(n), Expected: expected, Parser: &toolcontract.ParserDiagnostic{Kind: "unsupported_form", Message: expected}}
 	}
 }
+func (c *programCompiler) reservedFunction(n syntax.Node, name string) {
+	if c.err == nil {
+		c.err = &SyntaxDiagnostic{
+			Code:     "COMMAND_SYNTAX_UNSUPPORTED",
+			Span:     c.span(n),
+			Expected: "NAME() { ...; } with a non-reserved name",
+			Parser: &toolcontract.ParserDiagnostic{
+				Kind:  "reserved_function_name",
+				Found: name,
+			},
+		}
+	}
+}
 func (c *programCompiler) limit(n syntax.Node, id string, observed int64) {
 	maximum := languageLimit(c.catalog, id)
 	if c.err == nil && observed > maximum {

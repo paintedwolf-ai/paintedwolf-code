@@ -568,7 +568,7 @@
     "COMMAND_SYNTAX_UNSUPPORTED": {
       "category": "recoverable",
       "emit": "guard:command_composition_redirect",
-      "summary": "Unsupported shell form{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.parser_message %}: {{ paintedwolf.parser_message }}{% else %}{% if paintedwolf.expected_form %}: {{ paintedwolf.expected_form }}{% endif %}{% endif %}."
+      "summary": "{% if paintedwolf.parser_reserved_function_name %}Function name {% if paintedwolf.parser_found %}‘{{ paintedwolf.parser_found }}’ {% endif %}is reserved. Rename the function.{% if paintedwolf.source_line %} (at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}){% endif %}{% else %}Unsupported shell form{% if paintedwolf.source_line %} at {{ paintedwolf.source_line }}:{{ paintedwolf.source_column }}{% endif %}{% if paintedwolf.parser_message %}: {{ paintedwolf.parser_message }}{% else %}{% if paintedwolf.expected_form %}: {{ paintedwolf.expected_form }}{% endif %}{% endif %}.{% endif %}"
     },
     "COMMAND_TLS_VERIFICATION_REQUIRED": {
       "branch_instruction": "Send the request without -k; do not retry through an external program.",
