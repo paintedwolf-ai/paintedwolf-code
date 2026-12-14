@@ -22,7 +22,9 @@ func extractYAMLSets(r *invariants.Run) []LiteralSet {
 		if err := yaml.Unmarshal(f.Bytes(), &doc); err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
+		first := len(out)
 		walkYAMLNode(&doc, rel, "", "", &out)
+		orderedGateFeedback(rel, &doc, out[first:])
 	}
 	assessmentFields(r, out)
 	conditionProfiles(r, out)

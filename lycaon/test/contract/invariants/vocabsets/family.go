@@ -256,6 +256,7 @@ func literalSetsDoNotDuplicateAcrossFiles(r *invariants.Run) {
 	sets := slices.Clone(allLiteralSets(r))
 	checkCatalogTables(r, sets)
 	verifySchemaConsumers(r, sets)
+	workflowMirrors(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
 	for _, issue := range detectionPairs(r, sets) {
