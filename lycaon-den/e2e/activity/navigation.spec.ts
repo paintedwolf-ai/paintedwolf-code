@@ -52,7 +52,9 @@ webE2e("Activity restores the viewport and keyboard origin after rows arrive", a
   await expect(frame).toHaveCount(1);
   const editor = stage.getByTestId("standing-watch-editor");
   await expect(editor.locator(":scope > .den-stage-activity-footer")).toBeVisible();
+  await sizeActivity(stage, 584, 744);
   await captureActivity(stage, info, "edit");
+  await sizeActivity(stage, 560, 744);
   await page.evaluate(async projectId => {
     const store = await import(/* @vite-ignore */ String("/src/watches/watches-store.ts")) as typeof import("../../src/watches/watches-store.ts");
     const first = store.projectWatchesFor(projectId).standingWatches[0]!;
