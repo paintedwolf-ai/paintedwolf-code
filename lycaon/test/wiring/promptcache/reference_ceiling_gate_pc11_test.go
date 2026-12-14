@@ -14,6 +14,8 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentpolicy"
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
@@ -639,6 +641,18 @@ func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body st
 	return nil, fmt.Errorf("transcript.ProjectFor produced no projected tool message for %s (%s)", toolName, callID)
 }
 
+// pc11InstallScopedAnchorRegistry installs the bundled anchor binding registry
+// for the duration of t and restores the previous process-wide registry via
+// t.Cleanup to avoid process-global leakage across tests.
+func pc11InstallScopedAnchorRegistry(t *testing.T) {
+	t.Helper()
+	reg, err := anchor.LoadRegistryFromConfigRoot()
+	testutil.FailErr(t, "load anchor registry", err)
+	previous := anchor.DefaultRegistry()
+	anchor.SetDefaultRegistry(reg)
+	t.Cleanup(func() { anchor.SetDefaultRegistry(previous) })
+}
+
 // pc11RenderRootAgentsMD renders root workspace AGENTS.md through the real
 // governance.BuildScopedInject + prompts.InjectRenderer path with fixed-width
 // synthetic UUIDs. Nested docs/AGENTS.md is excluded unless a workload reaches
@@ -648,7 +662,11 @@ func pc11RenderRootAgentsMD() (string, error) {
 		synthSessionID = "00000000-0000-4000-8000-000000000021"
 		synthRootID    = "00000000-0000-4000-8000-000000000022"
 	)
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
 	renderer := prompts.NewInjectRenderer(engine)
 	file := governance.ScopedAgentsMD{
 		Revision: agentpolicy.Revision{
@@ -723,16 +741,72 @@ func pc11PreviewRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes])
 }
 
+// pc11BuildStoredCommandRecordEnvelope mirrors internal/recall/history_record.go
+// (historyRecord SQL json_object) for a stored command tool message.
+func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (string, error) {
+	const (
+		invID  = "00000000-0000-4000-8000-000000000001"
+		progID = "00000000-0000-4000-8000-000000000002"
+	)
+	status := 0
+	// Order and fields mirror internal/recall/history_record.go (tool_result
+	// excludes $.content and $.invocation via json_remove).
+	env := struct {
+		ID                  string          `json:"id"`
+		Role                string          `json:"role"`
+		Origin              string          `json:"origin"`
+		Authority           string          `json:"authority"`
+		TrustTier           string          `json:"trust_tier"`
+		AuthorPersonID      string          `json:"author_person_id"`
+		Kind                string          `json:"kind"`
+		HostSecretRedaction any             `json:"host_secret_redaction"`
+		ArtifactIDs         any             `json:"artifact_ids"`
+		ToolCalls           []any           `json:"tool_calls"`
+		ToolResult          *api.ToolResult `json:"tool_result"`
+		WorkerSummary       any             `json:"worker_summary"`
+		Grounding           any             `json:"grounding"`
+		ContentParts        any             `json:"content_parts"`
+		Content             string          `json:"content"`
+	}{
+		ID:        msgID,
+		Role:      string(api.MessageRoleTool),
+		Origin:    string(api.MessageOriginTool),
+		Authority: string(api.ContentAuthorityNone),
+		TrustTier: string(api.ContentTrustTierUntrusted),
+		Kind:      "chat",
+		ToolCalls: []any{},
+		ToolResult: &api.ToolResult{
+			ToolCallID: callID,
+			Tool:       "command",
+			Outcome:    api.ToolResultOutcomeCompleted,
+			ToolArgs:   map[string]any{"command": "cat pkg/mod001.go"},
+			CommandProgram: &api.CommandProgramReceipt{
+				ID:              progID,
+				ParentReceiptID: invID,
+				State:           "completed",
+				StatusCode:      &status,
+			},
+		},
+		Content: mod001RawJSON,
+	}
+	raw, err := literaljson.Marshal(env)
+	if err != nil {
+		return "", fmt.Errorf("marshal stored command record envelope: %w", err)
+	}
+	return string(raw), nil
+}
+
 // pc11ProjectRecallBlocks projects a typed recall.Result through the real
 // transcript.ProjectFor (projectSourceText -> projectRecallText) path and
 // structurally verifies handles, selected record coordinates, recorded source
-// separation, and tool_feedback invocation binding.
+// separation, matching tool identity, and tool_feedback invocation binding.
 func pc11ProjectRecallBlocks(
 	callID, invID, msgID string,
 	expectedHandles []string,
 	res recall.Result,
 	expectRecorded bool,
 	expectedSource string,
+	expectedToolName string,
 ) ([]string, error) {
 	raw, err := literaljson.Marshal(res)
 	if err != nil {
@@ -777,7 +851,9 @@ func pc11ProjectRecallBlocks(
 			}
 		}
 		if expectRecorded {
-			if !strings.Contains(m.Content, `"body_part":1`) || expectedSource == "" || !strings.Contains(m.Content, expectedSource) {
+			wantTool := fmt.Sprintf(`"tool":%q`, expectedToolName)
+			if !strings.Contains(m.Content, `"body_part":1`) || expectedSource == "" ||
+				!strings.Contains(m.Content, expectedSource) || !strings.Contains(m.Content, wantTool) {
 				return nil, fmt.Errorf("transcript.ProjectFor recall record did not separate recall_metadata and recorded source (%s)", callID)
 			}
 		} else if !strings.Contains(m.Content, `"record_request"`) {
@@ -790,13 +866,14 @@ func pc11ProjectRecallBlocks(
 
 // pc11MeasureRecallIndexTurn models step 1 of two-step recall
 // (host_48cell_matrix_test.go:976-986): the fixture query matches the user
-// opener, the mod001 tool result, and the assistant's recall search call, each
-// carrying a typed recall.HistoryRequest record_request.
+// opener, the mod001 tool result (with both read and command handles), and the
+// assistant's recall search call, each carrying a typed recall.HistoryRequest.
 func pc11MeasureRecallIndexTurn(
-	anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handle string,
+	anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID string,
+	mod001Handles []string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
-) (int, error) {
+) (int, recall.Result, error) {
 	const (
 		idxInvID    = "00000000-0000-4000-8000-000000000211"
 		idxResMsgID = "00000000-0000-4000-8000-000000000212"
@@ -805,7 +882,7 @@ func pc11MeasureRecallIndexTurn(
 		"history": map[string]any{"search": anchorQuery, "through_ord": 900},
 	})
 	if err != nil {
-		return 0, err
+		return 0, recall.Result{}, err
 	}
 	asstPreviewSrc := fmt.Sprintf(`[{"id":"call_h48_rec_idx","name":"recall","arguments":%q}]`, string(idxArgsJSON))
 	idxEntries := []recall.HistoryEntry{
@@ -815,7 +892,7 @@ func pc11MeasureRecallIndexTurn(
 			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: userMsgID, SourceSeq: 1},
 		},
 		{
-			MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: []string{mod001Handle},
+			MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: mod001Handles,
 			Content: pc11PreviewRunes(mod001RawJSON, 120), Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
 			Record: &recall.HistoryRequest{Format: "record", ThroughOrd: 900, MessageID: toolMsgID, SourceSeq: 1},
 		},
@@ -836,26 +913,28 @@ func pc11MeasureRecallIndexTurn(
 		History:     &recall.HistoryPage{Format: "index", Entries: idxEntries, ThroughOrd: 900, Recorded: true},
 		Receipt:     recall.Receipt{Tool: recall.ToolName, PathsTouched: len(idxEntries), BytesReturned: idxBytes},
 	}
-	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, []string{mod001Handle}, idxRes, false, "")
+	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, mod001Handles, idxRes, false, "", "")
 	if err != nil {
-		return 0, err
+		return 0, recall.Result{}, err
 	}
 	idxUseTok, err := counter.Count("recall:" + string(idxArgsJSON))
 	if err != nil {
-		return 0, err
+		return 0, recall.Result{}, err
 	}
 	idxResTok, err := counter.Count(idxBlocks[0])
 	if err != nil {
-		return 0, err
+		return 0, recall.Result{}, err
 	}
-	return idxUseTok + min(chunkThreshold, idxResTok), nil
+	return idxUseTok + min(chunkThreshold, idxResTok), idxRes, nil
 }
 
 // pc11MeasureRecallRecordTurn models step 2 of two-step recall
-// (host_48cell_matrix_test.go:987-1008): reads the selected tool row by its
-// returned UUID + source_seq through transcript.ProjectFor (projectRecallText).
+// (host_48cell_matrix_test.go:987-1008): selects the tool entry's typed
+// record_request (UUID + source_seq) from the index result and reads the stored
+// tool message envelope through transcript.ProjectFor (projectRecallText).
 func pc11MeasureRecallRecordTurn(
-	mod001RawJSON, toolMsgID, mod001Handle string,
+	idxRes recall.Result,
+	mod001RawJSON string,
 	chunkThreshold int,
 	counter promptcachesim.UnitCounter,
 ) (int, error) {
@@ -863,9 +942,31 @@ func pc11MeasureRecallRecordTurn(
 		bodyInvID    = "00000000-0000-4000-8000-000000000221"
 		bodyResMsgID = "00000000-0000-4000-8000-000000000222"
 	)
+	if idxRes.History == nil {
+		return 0, fmt.Errorf("recall index result missing history page")
+	}
+	var selected *recall.HistoryEntry
+	for i := range idxRes.History.Entries {
+		e := &idxRes.History.Entries[i]
+		if e.Role == "tool" && e.Record != nil {
+			selected = e
+			break
+		}
+	}
+	if selected == nil || selected.Record.MessageID == "" || selected.Record.SourceSeq <= 0 {
+		return 0, fmt.Errorf("recall index result missing tool record_request")
+	}
+	storedEnvelope, err := pc11BuildStoredCommandRecordEnvelope(selected.Record.MessageID, "call_h48_001", mod001RawJSON)
+	if err != nil {
+		return 0, err
+	}
 	bodyArgsJSON, err := json.Marshal(map[string]any{
 		"history": map[string]any{
-			"body_runes": 4096, "format": "record", "message_id": toolMsgID, "source_seq": 1, "through_ord": 900,
+			"body_runes":  4096,
+			"format":      selected.Record.Format,
+			"message_id":  selected.Record.MessageID,
+			"source_seq":  selected.Record.SourceSeq,
+			"through_ord": selected.Record.ThroughOrd,
 		},
 	})
 	if err != nil {
@@ -878,15 +979,20 @@ func pc11MeasureRecallRecordTurn(
 		History: &recall.HistoryPage{
 			Format: "record",
 			Entries: []recall.HistoryEntry{{
-				MessageID: toolMsgID, Ord: 3, Role: "tool", Handles: []string{mod001Handle},
-				Content: mod001RawJSON, Runes: utf8.RuneCountInString(mod001RawJSON), Seq: 1,
+				MessageID: selected.Record.MessageID,
+				Ord:       selected.Ord,
+				Role:      selected.Role,
+				Handles:   selected.Handles,
+				Content:   storedEnvelope,
+				Runes:     utf8.RuneCountInString(storedEnvelope),
+				Seq:       selected.Record.SourceSeq,
 			}},
-			ThroughOrd: 900,
+			ThroughOrd: selected.Record.ThroughOrd,
 			Recorded:   true,
 		},
-		Receipt: recall.Receipt{Tool: recall.ToolName, PathsTouched: 1, BytesReturned: len(mod001RawJSON)},
+		Receipt: recall.Receipt{Tool: recall.ToolName, PathsTouched: 1, BytesReturned: len(storedEnvelope)},
 	}
-	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, []string{mod001Handle}, bodyRes, true, mod001RawJSON)
+	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, selected.Handles, bodyRes, true, storedEnvelope, "command")
 	if err != nil {
 		return 0, err
 	}
@@ -907,20 +1013,21 @@ func pc11MeasureRecallTurns(
 	counter promptcachesim.UnitCounter,
 ) (idxTok, bodyTok int, err error) {
 	const (
-		userMsgID    = "00000000-0000-4000-8000-000000000201"
-		toolMsgID    = "00000000-0000-4000-8000-000000000202"
-		asstMsgID    = "00000000-0000-4000-8000-000000000203"
-		mod001Handle = "cmd#00000001"
+		userMsgID = "00000000-0000-4000-8000-000000000201"
+		toolMsgID = "00000000-0000-4000-8000-000000000202"
+		asstMsgID = "00000000-0000-4000-8000-000000000203"
 	)
+	// Authored command reading mod001.go yields both read and command handles.
+	mod001Handles := []string{"read#1", "command#1"}
 	anchorQuery := "H48Anchor001"
 	if workload == "restart_mid_session" {
 		anchorQuery = "H48RestartAnchor001"
 	}
-	idxTok, err = pc11MeasureRecallIndexTurn(anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handle, chunkThreshold, counter)
+	idxTok, idxRes, err := pc11MeasureRecallIndexTurn(anchorQuery, firstPrompt, mod001RawJSON, userMsgID, toolMsgID, asstMsgID, mod001Handles, chunkThreshold, counter)
 	if err != nil {
 		return 0, 0, err
 	}
-	bodyTok, err = pc11MeasureRecallRecordTurn(mod001RawJSON, toolMsgID, mod001Handle, chunkThreshold, counter)
+	bodyTok, err = pc11MeasureRecallRecordTurn(idxRes, mod001RawJSON, chunkThreshold, counter)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -2211,6 +2318,7 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 	if candDir == "" {
 		return
 	}
+	pc11InstallScopedAnchorRegistry(t)
 
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
@@ -2733,6 +2841,7 @@ func runPC11MutationSuiteForPlan(
 // schedules on constrained 32k_auto windows (rejecting pre-cut history
 // rewrites), and reject worker_fanout causal ordering violations.
 func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
+	pc11InstallScopedAnchorRegistry(t)
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
