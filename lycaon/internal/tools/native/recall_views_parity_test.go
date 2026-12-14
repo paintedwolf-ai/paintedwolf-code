@@ -764,6 +764,8 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
 			RecallViewGrants:     map[string]bool{"job.output": true, "terminal.output": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
 		},
 	}
 	callCtx := toolreach.WithRequest(ctx, tools.TurnReach(tctx))
@@ -981,7 +983,13 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offer, TurnToolPlan: p, RecallViewGrants: grants},
+			Turn: tools.InvocationTurn{
+				TurnOfferedToolNames: offer,
+				TurnToolPlan:         p,
+				RecallViewGrants:     grants,
+				TurnRootCount:        1,
+				TurnRootCountKnown:   true,
+			},
 		}
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
 	}
@@ -1385,6 +1393,8 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 				TurnOfferedToolNames: offered,
 				TurnToolPlan:         plan,
 				RecallViewGrants:     map[string]bool{"held.call": true, "job.output": true, "terminal.output": true},
+				TurnRootCount:        1,
+				TurnRootCountKnown:   true,
 			},
 		}
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc

@@ -197,6 +197,7 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name              string
 		tools             []string
+		recallViews       []string
 		page, terminal    bool
 		open, read, send  bool
 		snapshot, capture bool
@@ -206,20 +207,26 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 		{name: "page", tools: []string{"capture_page"}, page: true},
 		{name: "open only", tools: []string{"terminal_open"}, terminal: true, open: true},
 		{name: "snapshot only", tools: []string{"terminal_snapshot"}, terminal: true, snapshot: true},
-		{name: "held terminal", tools: []string{"terminal_open", "terminal_read", "terminal_send", "terminal_snapshot"}, terminal: true, open: true, read: true, send: true, snapshot: true},
+		{name: "held terminal", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, terminal: true, open: true, read: true, send: true, snapshot: true},
+		{name: "held terminal without terminal.output", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, terminal: true, open: true, send: true, snapshot: true},
 		{name: "partial terminal", tools: []string{"terminal_open", "terminal_snapshot"}, terminal: true, open: true, snapshot: true},
 		{name: "command and terminal_open", tools: []string{"command", "terminal_open"}, terminal: true, open: true, capture: true},
-		{name: "all routes", tools: []string{"command", "capture_page", "terminal_open", "terminal_read", "terminal_send", "terminal_snapshot"}, page: true, terminal: true, open: true, read: true, send: true, snapshot: true, capture: true},
+		{name: "all routes", tools: []string{"command", "capture_page", "terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, page: true, terminal: true, open: true, read: true, send: true, snapshot: true, capture: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tools := make(map[string]bool, len(tc.tools))
 			for _, name := range tc.tools {
 				tools[name] = true
 			}
+			recallViews := make(map[string]bool, len(tc.recallViews))
+			for _, view := range tc.recallViews {
+				recallViews[view] = true
+			}
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles: []sandbox.ToolProfile{{
 					ID:             "worker",
 					Tools:          tools,
+					RecallViews:    recallViews,
 					CommandEffects: toolcontract.AllCommandEffects(),
 				}},
 				RootCount: 1,

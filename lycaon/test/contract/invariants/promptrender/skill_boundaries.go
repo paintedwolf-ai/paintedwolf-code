@@ -145,6 +145,12 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		maps.Copy(mergedSchemas, postSchemas)
 		maps.Copy(mergedSchemas, schemas)
 		reach := toolreach.Freeze(sortedOff, plan).WithSchemas(mergedSchemas)
+		for _, prof := range profiles {
+			if prof.ID == profileID {
+				reach = reach.WithRecallViews(prof.RecallViews)
+				break
+			}
+		}
 		if base.ProgramTable != nil {
 			reach = reach.WithProgramTable(base.ProgramTable)
 		}
@@ -189,6 +195,16 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 	verifyMeta, _ := stock.Schemas.ToolMeta("verify")
 	narrowRoCmd := toolschema.ProjectToolArgsSchema("command", cmdMeta.ArgsSchema, toolschema.ProjectOptions{CommandReadOnly: true})
 
+	withRecallViews := func(base []sandbox.ToolProfile, profileID string, views map[string]bool) []sandbox.ToolProfile {
+		out := slices.Clone(base)
+		for i := range out {
+			if out[i].ID == profileID {
+				out[i].RecallViews = maps.Clone(views)
+			}
+		}
+		return out
+	}
+
 	var out []skillBoundaryAuth
 	specs := []struct {
 		label, profileID       string
@@ -209,6 +225,10 @@ func skillBoundaryAuthorities(stock *Stock, coordPairs []coordRep, loaded []skil
 		{"web-search-without-fetch", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"web_search", "recall"}, nil, nil, nil, 1, true, false, true, ""},
 		{"scan-summary-without-query", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"scan_summary", "recall"}, nil, nil, nil, 1, true, false, false, ""},
 		{"terminal-open-without-command", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"terminal_open", "secret_generate", "secret_list", "ask_user"}, nil, nil, skillsByName("use-secrets-without-reading-them"), 1, true, false, false, ""},
+		{"terminal-output-allowed", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, map[string]bool{"terminal.output": true}), []string{"terminal_open", "terminal_send", "terminal_snapshot", "terminal_close", "recall"}, nil, nil, skillsByName("verify-terminal-change"), 1, true, false, false, ""},
+		{"terminal-output-denied-with-snapshot", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, map[string]bool{}), []string{"terminal_open", "terminal_send", "terminal_snapshot", "terminal_close", "recall"}, nil, nil, skillsByName("verify-terminal-change"), 1, true, false, false, ""},
+		{"terminal-no-snapshot-with-output", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, map[string]bool{"terminal.output": true}), []string{"terminal_open", "terminal_send", "terminal_close", "recall"}, nil, nil, skillsByName("verify-terminal-change"), 1, true, false, false, ""},
+		{"terminal-no-snapshot-no-output", prompts.CoordinatorProfileID, api.SessionPostureBuild, withRecallViews(stock.Profiles, prompts.CoordinatorProfileID, map[string]bool{}), []string{"terminal_open", "terminal_send", "terminal_close", "recall"}, nil, nil, skillsByName("verify-terminal-change"), 1, true, false, false, ""},
 		{"browser-without-command-stop", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "page_open", "page_snapshot", "page_act", "page_close", "capture_page", "measure_page", "render_view", "view_image", "view_video", "wait"}, nil, nil, nil, 1, true, false, false, ""},
 		{"container-cmd-no-socks-or-writeroot", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"command", "recall"}, nil, map[string]map[string]any{"command": narrowContainerCmd}, skillsByName("work-with-containers", "inspect-a-kafka-topic"), 1, true, false, false, ""},
 		{"task-without-instruct-worker", prompts.CoordinatorProfileID, api.SessionPostureBuild, stock.Profiles, []string{"task", "recall", "update_progress"}, []string{"instruct_worker"}, nil, nil, 1, true, false, false, ""},

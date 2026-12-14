@@ -199,8 +199,7 @@ func TestTerminalEvidenceSkillReferenceFollowsTerminalOutputAuthority(t *testing
 		testutil.FailErr(t, "parse profile", err)
 		return p
 	}
-	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
-	renderWithProfile := func(p sandbox.ToolProfile, offered []string) (map[string]any, string) {
+	factsFor := func(p sandbox.ToolProfile, offered []string) map[string]any {
 		t.Helper()
 		reader, err := prompts.NewReader(prompts.HostFacts{
 			Profiles:  []sandbox.ToolProfile{p},
@@ -212,48 +211,33 @@ func TestTerminalEvidenceSkillReferenceFollowsTerminalOutputAuthority(t *testing
 			Offered:   offered,
 		})
 		testutil.FailErr(t, "NewReader "+p.ID, err)
-		facts := reader.Facts()
-		out, err := engine.Render(context.Background(), "skills/verify-terminal-change/references/terminal-evidence.md", facts)
-		testutil.FailErr(t, "render terminal-evidence.md for "+p.ID, err)
-		return facts, out
+		return reader.Facts()
 	}
 
 	fullOffered := []string{"recall", "terminal_open", "terminal_send", "terminal_snapshot", "terminal_close"}
 
-	// 1. Permitted profile: terminal.output + terminal_snapshot both rendered.
+	// 1. Permitted profile exposes both terminal.output and terminal_snapshot capabilities.
 	permitted := parseProfile("id: term_permitted\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_snapshot: true\n  terminal_close: sticky\nrecall_views:\n  - terminal.output\n")
-	permFacts, permOut := renderWithProfile(permitted, fullOffered)
+	permFacts := factsFor(permitted, fullOffered)
 	if permFacts["profile_has_recall_terminal_output"] != true || permFacts["profile_has_terminal_snapshot"] != true {
 		t.Fatalf("permitted profile facts mismatch: terminal_output=%v snapshot=%v",
 			permFacts["profile_has_recall_terminal_output"], permFacts["profile_has_terminal_snapshot"])
 	}
-	if !strings.Contains(permOut, `recall(record={view:"terminal.output",params:{id:"<id>"}})`) || !strings.Contains(permOut, "`terminal_snapshot`") {
-		t.Fatalf("permitted terminal-evidence render missing expected guidance:\n%s", permOut)
-	}
 
 	// 2. Restricted profile retaining held terminal controls (including terminal_snapshot)
-	// while denying terminal.output must NOT prescribe terminal.output or terminal_read,
-	// and must retain the terminal_snapshot path.
+	// while denying terminal.output clears profile_has_recall_terminal_output while keeping terminal_snapshot.
 	restricted := parseProfile("id: term_restricted\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_snapshot: true\n  terminal_close: sticky\ndeny_tools:\n  - terminal_read\nrecall_views:\n  - held.call\n")
-	restFacts, restOut := renderWithProfile(restricted, fullOffered)
+	restFacts := factsFor(restricted, fullOffered)
 	if restFacts["profile_has_recall_terminal_output"] != false || restFacts["profile_has_terminal_snapshot"] != true {
 		t.Fatalf("restricted profile facts mismatch: terminal_output=%v snapshot=%v",
 			restFacts["profile_has_recall_terminal_output"], restFacts["profile_has_terminal_snapshot"])
 	}
-	if strings.Contains(restOut, "terminal.output") || strings.Contains(restOut, "terminal_read") {
-		t.Fatalf("restricted terminal-evidence render must omit denied terminal.output:\n%s", restOut)
-	}
-	if !strings.Contains(restOut, "4. Use `terminal_snapshot` for the assertable settled screen.") {
-		t.Fatalf("restricted terminal-evidence render must retain terminal_snapshot fallback:\n%s", restOut)
-	}
 
-	// 3. Profile denying both terminal.output and terminal_snapshot falls back cleanly.
+	// 3. Profile denying both terminal.output and terminal_snapshot clears both capabilities.
 	noSnapshot := parseProfile("id: term_no_snap\ntools:\n  recall: sticky\n  terminal_open: sticky\n  terminal_send: true\n  terminal_close: sticky\ndeny_tools:\n  - terminal_read\n  - terminal_snapshot\n")
-	_, noSnapOut := renderWithProfile(noSnapshot, []string{"recall", "terminal_open", "terminal_send", "terminal_close"})
-	if strings.Contains(noSnapOut, "terminal.output") || strings.Contains(noSnapOut, "terminal_read") {
-		t.Fatalf("no-snapshot render must omit terminal.output:\n%s", noSnapOut)
-	}
-	if !strings.Contains(noSnapOut, "4. Inspect the terminal output via the available terminal controls.") {
-		t.Fatalf("no-snapshot render missing neutral fallback:\n%s", noSnapOut)
+	noSnapFacts := factsFor(noSnapshot, []string{"recall", "terminal_open", "terminal_send", "terminal_close"})
+	if noSnapFacts["profile_has_recall_terminal_output"] != false || noSnapFacts["profile_has_terminal_snapshot"] != false {
+		t.Fatalf("no-snapshot profile facts mismatch: terminal_output=%v snapshot=%v",
+			noSnapFacts["profile_has_recall_terminal_output"], noSnapFacts["profile_has_terminal_snapshot"])
 	}
 }

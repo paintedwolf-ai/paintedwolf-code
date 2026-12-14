@@ -129,11 +129,20 @@ func commandFactsOf(facts []string) []string {
 	return out
 }
 
+// recallViewFacts maps profile_has_recall_* facts to their recall view IDs.
+var recallViewFacts = map[string]string{
+	"profile_has_recall_job_output":      "job.output",
+	"profile_has_recall_terminal_output": "terminal.output",
+	"profile_has_recall_held_call":       "held.call",
+}
+
 // factTools names the tools whose presence moves fact.
 func factTools(fact string) []string {
 	switch {
 	case isCommandFact(fact):
 		return []string{"command"}
+	case recallViewFacts[fact] != "":
+		return []string{"recall"}
 	case fact == "card_may_edit":
 		return []string{"restore_version", "command"}
 	case fact == "card_may_run":
@@ -256,6 +265,11 @@ func readerKnobs(facts []string) []casegen.Knob {
 		knobs = append(knobs, casegen.Knob{Name: "tool:" + t, Facts: drives, Values: []any{toolHeld, toolAbsent, toolDeferred}, Labels: []string{"held", "absent", "deferred"}})
 	}
 	for _, f := range facts {
+		if view := recallViewFacts[f]; view != "" {
+			knobs = append(knobs, casegen.Knob{
+				Name: "recall_view:" + view, Facts: []string{f}, Values: []any{true, false}, Labels: []string{"allowed", "denied"},
+			})
+		}
 		if kind, ok := strings.CutPrefix(f, "mints."); ok {
 			knobs = append(knobs, casegen.Knob{Name: "mint:" + kind, Facts: []string{f}, Values: []any{toolHeld, toolAbsent}, Labels: []string{"held", "absent"}})
 		}
@@ -286,16 +300,17 @@ func readerKnobs(facts []string) []casegen.Knob {
 
 // skillCase is one generated case's producer inputs.
 type skillCase struct {
-	tools      map[string]int
-	effects    toolcontract.CommandEffects
-	roots      int
-	scratch    string
-	git        string
-	omitFields []string
+	tools       map[string]int
+	recallViews map[string]bool
+	effects     toolcontract.CommandEffects
+	roots       int
+	scratch     string
+	git         string
+	omitFields  []string
 }
 
 func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
-	c := skillCase{tools: map[string]int{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: "primary"}
+	c := skillCase{tools: map[string]int{}, recallViews: map[string]bool{}, effects: effectSets[0], roots: 1, scratch: "/tmp/pw-scratch", git: "primary"}
 	// A removed tool outranks a deferred one, which outranks a loaded one.
 	rank := map[int]int{toolHeld: 0, toolDeferred: 1, toolAbsent: 2}
 	set := func(tool string, v int) {
@@ -309,6 +324,8 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 		switch {
 		case strings.HasPrefix(k.Name, "tool:"):
 			set(strings.TrimPrefix(k.Name, "tool:"), v.(int))
+		case strings.HasPrefix(k.Name, "recall_view:"):
+			c.recallViews[strings.TrimPrefix(k.Name, "recall_view:")] = v.(bool)
 		case strings.HasPrefix(k.Name, "mint:"):
 			if v.(int) == toolAbsent {
 				for _, t := range mintTools(strings.TrimPrefix(k.Name, "mint:")) {
@@ -418,6 +435,20 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		for i := range profiles {
 			if profiles[i].ID == prompts.CoordinatorProfileID {
 				profiles[i].CommandEffects = c.effects
+				if len(c.recallViews) > 0 {
+					views := maps.Clone(profiles[i].RecallViews)
+					if views == nil {
+						views = map[string]bool{}
+					}
+					for view, allowed := range c.recallViews {
+						if allowed {
+							views[view] = true
+						} else {
+							delete(views, view)
+						}
+					}
+					profiles[i].RecallViews = views
+				}
 			}
 		}
 		host.Profiles, host.SpawnAllowlist = profiles, spawn.AmbientAllowedAgents()
@@ -437,7 +468,20 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		}
 	}
 	names := append(slices.Collect(maps.Keys(base.Tools)), extra...)
-	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
+	workerViews := maps.Clone(base.RecallViews)
+	if len(c.recallViews) > 0 {
+		if workerViews == nil {
+			workerViews = map[string]bool{}
+		}
+		for view, allowed := range c.recallViews {
+			if allowed {
+				workerViews[view] = true
+			} else {
+				delete(workerViews, view)
+			}
+		}
+	}
+	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, RecallViews: workerViews, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
 	var immediate, deferred []string
 	for _, name := range names {
 		// toolpolicy's listing drops addressed-session tools from a worker child.
