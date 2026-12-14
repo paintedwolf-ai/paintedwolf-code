@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest import mock
 from capture_storage import ledger_path
+import smoke_capabilities
 from smoke_boundaries import fixture, probe_denied_service, resolve, service_command_completed, verify, verify_ungranted_write
 
 
@@ -151,6 +152,62 @@ class BoundaryLedgerTests(unittest.TestCase):
                 self.assertEqual(result["outcome"], "rejected")
                 self.assertFalse(result["observed"])
             self.assertFalse(self.responses)
+
+    def test_capability_decisions_bind_the_requested_call_and_only_its_result(self):
+        self.prepare()
+        self.app.approval_guidance = "Use the offline fallback."
+        args = {"command": "serve", "capability_request": {"local_listen": {}}}
+        chat = dict(id="lease", kind="lease", scope="chat", rung="chat", decision_action="approve")
+
+        def request(path, body=None):
+            if path == "/harness/llm/pending":
+                return dict(id="turn", session_id="session", pending=True, tools=["request_tools", "command"])
+            if path == "/harness/llm/respond":
+                [call] = body["tool_calls"]
+                calls.append(call)
+                if call["name"] == "request_tools":
+                    record("session", call["id"], "completed")
+                else:
+                    self.assertEqual((call["name"], call["args"]), ("command", args))
+                    record("other", call["id"], "error")
+                    record("session", "other", "error")
+                return {}
+            if path == "/v1/sessions/session/checkpoints?status=pending":
+                plan = dict(subject={"kind": "listen"}, options=options)
+                call_id = calls[0 if defect == "foreign" else -1]["id"]
+                return {"checkpoints": [dict(id="grant", tool_approval=dict(tool_call_id=call_id, plan=plan))]}
+            self.assertEqual(path, "/v1/sessions/session/checkpoints/grant")
+            decisions.append(body)
+            record("session", calls[-1]["id"], outcome)
+            return {}
+
+        def record(session, call, result):
+            with closing(sqlite3.connect(self.store)) as db, db:
+                db.execute("INSERT INTO messages VALUES (?, ?, ?)", (session, call, json.dumps(dict(outcome=result))))
+
+        self.app.request.side_effect = request
+        for decision, defect in (("approve", None), ("reject", None), ("approve", "foreign"),
+                                 ("approve", "disabled"), ("approve", "ambiguous")):
+            with self.subTest(decision=decision, defect=defect):
+                calls, decisions = [], []
+                options = [dict(chat, scope="project"), dict(chat, disabled=defect == "disabled")]
+                if defect == "ambiguous":
+                    options.append(dict(chat, id="second"))
+                spec = {"approvals": [dict(subject="listen", decision=decision, rung="task")]}
+                outcome = "completed" if decision == "approve" else "rejected"
+                if defect:
+                    with self.assertRaises(RuntimeError):
+                        smoke_capabilities.invoke(self.app, "session", spec, "command", args)
+                    self.assertEqual(decisions, [])
+                    continue
+                result = smoke_capabilities.invoke(self.app, "session", spec, "command", args, outcome)
+                self.assertEqual(result["outcome"], outcome)
+                expected = dict(kind="tool_approval", action=decision)
+                if decision == "approve":
+                    expected["option_id"] = "lease"
+                else:
+                    expected["guidance"] = self.app.approval_guidance
+                self.assertEqual(decisions, [expected])
 
     def test_external_write_needs_permission_denial_bound_to_this_execution(self):
         self.prepare()
