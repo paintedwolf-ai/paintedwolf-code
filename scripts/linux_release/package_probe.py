@@ -14,7 +14,7 @@ import stat
 import subprocess
 import tempfile
 
-from .installed_evidence import GuestMarker
+from .installed_evidence import GuestMarker, command_output
 from .payload import load as load_payload
 from .payload_inventory import Executable
 from .support_matrix import machines, support
@@ -200,8 +200,7 @@ def run(tree, *, lease=None, output=None, require_baseline_refusal=False, host=N
             if before != '1':
                 raise ValueError('controlled baseline comparison requires the active host restriction')
             baseline = fixed_diagnostic(binding)
-            report['baseline'] = {'exit_code': baseline.returncode, 'stdout': baseline.stdout.decode(errors='replace'),
-                                  'stderr': baseline.stderr.decode(errors='replace')}
+            report['baseline'] = command_output(baseline, trim=False)
             if baseline.returncode == 0:
                 raise ValueError('unprofiled baseline already succeeds; no differential qualification claimed')
         if profiled and before == '1':

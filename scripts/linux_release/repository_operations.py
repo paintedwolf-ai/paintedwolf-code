@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from scripts.release_semver import compare, parse
+from .openpgp import public_catalog
 from .repository_objects import OPERATIONS, encoded, immutable
 
 
@@ -98,9 +99,7 @@ def mark_withdrawal(store: Path, record: dict):
 
 def archive_trust(generation: Path, signer: dict, public: Path, rehearsal: bool):
     # Preserve only selected public trust facts; never archive unknown catalog fields.
-    row = {"generation": signer["generation"], "fingerprint": signer["fingerprint"], "public_key": public.name}
-    catalog = {"format_version": 1, "rehearsal": rehearsal, "signing_generation": signer["generation"],
-               "generations": [row]}
+    catalog = public_catalog(signer["generation"], signer["fingerprint"], public.name, rehearsal=rehearsal)
     immutable(generation / "key-catalog.json", encoded(catalog))
     immutable(generation / public.name, public.read_bytes())
     immutable(generation / "package-key.asc", public.read_bytes())

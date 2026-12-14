@@ -28,7 +28,8 @@ def feeds(receipt, selected, ledger_receipt):
 
 def nix(receipt, selected, _ledger):
     require(set(receipt["bad_versions"]) == set(selected["bad_versions"]), "Nix preparation differs from selected versions")
-    return [{key: row[key] for key in ("version", "system", "action")} for row in receipt["rows"]]
+    from nix_cache.records import withdrawal_action
+    return [withdrawal_action(row) for row in receipt["rows"]]
 
 
 def distribution(receipt, selected, _ledger):

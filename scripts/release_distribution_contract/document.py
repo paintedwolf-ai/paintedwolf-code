@@ -8,11 +8,11 @@ import os
 from pathlib import Path
 import stat
 
+from . import document_schema as schema
 from .document_schema import exact, require, validate
 from .platforms import parse_platforms, supported_platforms
 
-REQUEST = {"mode", "version", "origin", "source_commit", "source_tree", "controller_commit", "signing_generation",
-           "package_content_types", "repositories", "nix"}
+REQUEST = schema.DistributionRequest.__required_keys__
 
 
 def snapshot(path, *, retain=False, limit=64 << 30):
@@ -60,20 +60,24 @@ def construct(request, catalog: Path, updater_manifest: Path, artifacts: Path, *
         for extension in row["package_extensions"]:
             name = f"painted-wolf-code_v{selected['version']}_{key}.{extension}"
             identity, _ = snapshot(artifacts / name)
-            entries[extension] = {"file": name, "url": selected["origin"] + "/releases/v" + selected["version"] + "/" + name,
-                                  **identity, "content_type": selected["package_content_types"][name]}
-        packages[key] = {"os": system, "architecture": architecture,
-                         "update_owner": "package_manager" if row["updater_extension"] is None else "application",
-                         "packages": entries}
+            entries[extension] = schema.Artifact(
+                file=name, url=selected["origin"] + "/releases/v" + selected["version"] + "/" + name,
+                **identity, content_type=selected["package_content_types"][name])
+        packages[key] = schema.DistributionPlatform(
+            os=system, architecture=architecture,
+            update_owner="package_manager" if row["updater_extension"] is None else "application",
+            packages=entries)
     from release_semver import parse
-    document = validate({"schema_version": 1, "kind": "painted-wolf-distribution", "mode": selected["mode"],
-        "version": selected["version"], "channel": parse(selected["version"]).channel,
-        "notes": updater.get("notes"), "pub_date": updater.get("pub_date"), "origin": selected["origin"],
-        "source": {"repository": "https://github.com/paintedwolf-ai/paintedwolf-code", "commit": selected["source_commit"],
-                   "tree": selected["source_tree"], "catalog_sha256": catalog_identity["sha256"]},
-        "controller_commit": selected["controller_commit"], "updater_manifest_sha256": updater_identity["sha256"],
-        "signing_generation": selected["signing_generation"], "platforms": packages,
-        "repositories": selected["repositories"], "nix": selected["nix"]})
+    document = validate(schema.DistributionDocument(
+        schema_version=1, kind="painted-wolf-distribution", mode=selected["mode"],
+        version=selected["version"], channel=parse(selected["version"]).channel,
+        notes=updater.get("notes"), pub_date=updater.get("pub_date"), origin=selected["origin"],
+        source=schema.DistributionSource(
+            repository="https://github.com/paintedwolf-ai/paintedwolf-code", commit=selected["source_commit"],
+            tree=selected["source_tree"], catalog_sha256=catalog_identity["sha256"]),
+        controller_commit=selected["controller_commit"], updater_manifest_sha256=updater_identity["sha256"],
+        signing_generation=selected["signing_generation"], platforms=packages,
+        repositories=selected["repositories"], nix=selected["nix"]))
     binding = {"document": copy.deepcopy(document), "catalog": catalog, "updater_manifest": updater_manifest,
                "artifacts": artifacts, "request": selected}
     require(authorize(binding) is True, "fresh release admission refused distribution facts")

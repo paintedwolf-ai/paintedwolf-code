@@ -18,12 +18,13 @@ from scripts.linux_release.support_matrix import nix_systems
 from scripts.nix_cache.release_lane import trust_policy
 
 from .document import snapshot
+from . import document_schema as schema
 from .document_schema import canonical, require
 
 
 def asset(raw, url):
-    return {"file": url.rsplit("/", 1)[1], "url": url, "sha256": hashlib.sha256(raw).hexdigest(),
-            "bytes": len(raw), "content_type": "application/octet-stream"}
+    return schema.Artifact(file=url.rsplit("/", 1)[1], url=url, sha256=hashlib.sha256(raw).hexdigest(),
+                           bytes=len(raw), content_type="application/octet-stream")
 
 
 class DeliveryFacts:
@@ -105,13 +106,14 @@ class DeliveryFacts:
                                                                     signer["fingerprint"]).encode()
                 require(setup_raw == expected_config, "pacman setup differs from its selected generation")
                 setup_url = self.origin + "/" + generation_key + "client.conf"
-            result.append({"family": manifest["family"], "architecture": manifest.get("architecture", "both"),
-                "channel": channel, "generation": current["generation"],
-                "inventory_sha256": manifest["inventory_sha256"], "activation_sha256": hashlib.sha256(raw).hexdigest(),
-                "base_url": self.origin + "/" + key.removesuffix("/current.json"),
-                "signing_generation": signer["generation"], "key_fingerprint": signer["fingerprint"],
-                "setup": asset(setup_raw, setup_url),
-                "public_key": asset(public_key, self.origin + "/releases/v" + self.version + "/linux-package-key.asc")})
+            result.append(schema.Repository(
+                family=manifest["family"], architecture=manifest.get("architecture", "both"),
+                channel=channel, generation=current["generation"],
+                inventory_sha256=manifest["inventory_sha256"], activation_sha256=hashlib.sha256(raw).hexdigest(),
+                base_url=self.origin + "/" + key.removesuffix("/current.json"),
+                signing_generation=signer["generation"], key_fingerprint=signer["fingerprint"],
+                setup=asset(setup_raw, setup_url),
+                public_key=asset(public_key, self.origin + "/releases/v" + self.version + "/linux-package-key.asc")))
         return result
 
     def cache(self, lock, *, policy=None, rehearsal=False, prefix="nix-cache"):
@@ -138,9 +140,13 @@ class DeliveryFacts:
             identities.append(hashlib.sha256(raw).hexdigest())
             require(len(request["outputs"]) == 1, "release cache must select one application output per system")
             output = request["outputs"][0]
-            closure_rows.append({"system": request["system"], "store_path": output,
-                                 "nar_sha256": nar_sha256(receipt["closure"][output]["nar_hash"])})
-        return {"source": {"git_url": "github:paintedwolf-ai/paintedwolf-code/" + self.source,
-                           "commit": self.source, "flake_lock_sha256": lock_sha},
-                "cache": {"enabled": True, "base_url": self.origin + "/" + prefix, "public_keys": policy["public_keys"],
-                          "admission_sha256": hashlib.sha256(canonical(identities)).hexdigest(), "closures": closure_rows}}
+            closure_rows.append(schema.CacheClosure(
+                system=request["system"], store_path=output,
+                nar_sha256=nar_sha256(receipt["closure"][output]["nar_hash"])))
+        return {
+            "source": schema.NixSource(
+                git_url="github:paintedwolf-ai/paintedwolf-code/" + self.source,
+                commit=self.source, flake_lock_sha256=lock_sha),
+            "cache": schema.EnabledCache(
+                enabled=True, base_url=self.origin + "/" + prefix, public_keys=policy["public_keys"],
+                admission_sha256=hashlib.sha256(canonical(identities)).hexdigest(), closures=closure_rows)}

@@ -14,7 +14,7 @@ from .app import InstalledApp, session_environment
 from .desktop_clipboard_image import verify_image_clipboard_paste
 from .desktop_ui import DesktopUI, interactive_window, retry_inventory
 from .provider import ProviderFixture
-from .records import CaseFailed, CaseUnavailable, retain
+from .records import CaseFailed, CaseUnavailable, clipboard_unavailable, node_observation, retain
 from .ui_adapter import GuiToolTurn
 from .x11 import ownership as _x11_ownership
 
@@ -817,8 +817,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
     if not xclip_bin or not xdotool_bin:
         return retain(
             binding, "clipboard", "text-and-image-clipboard", root, "unverified",
-            {"reason": "installed-desktop-clipboard-tools-unavailable",
-             "xclip_present": bool(xclip_bin), "xdotool_present": bool(xdotool_bin)},
+            clipboard_unavailable("installed-desktop-clipboard-tools-unavailable", xclip_bin, xdotool_bin),
         )
 
     marker = f"pw-clipboard-marker-{secrets.token_hex(8)}"
@@ -851,7 +850,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                     _invoke_named_control(ui, ("Got it",), timeout=2.0)
                     identity, composer = _find_installed_composer(ui, timeout=20.0, allow_settings_nav=False, window_out=composer_win)
                 expected_window = composer_win[0] if composer_win else None
-                observations["composer"] = {"pid": identity.get("pid"), "role": int(composer.getRole()), "name": composer.name or ""}
+                observations["composer"] = node_observation(identity.get("pid"), int(composer.getRole()), composer.name or "")
                 target_wid: str | None = None
                 candidate_pids = [
                     pid for pid in (identity.get("pid"), getattr(app.process, "pid", None))

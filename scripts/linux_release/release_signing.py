@@ -80,9 +80,7 @@ def sign_staged(directory: Path, platform: str, architecture: str, version: str,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--directory", type=Path, required=True)
-    for name in ["platform", "architecture", "version", "source-commit"]:
-        parser.add_argument("--" + name, required=True)
+    candidate_inventory.add_candidate_arguments(parser)
     args = parser.parse_args()
     try:
         with private_key() as private:

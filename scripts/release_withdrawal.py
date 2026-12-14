@@ -153,10 +153,11 @@ def wait_for_withdrawal(row: dict, seconds: int = 1800) -> None:
                 release = channel["release"]
                 if release is not None and release["version"] == row["bad"]:
                     raise ValueError("website still advertises the withdrawn version")
-                expected = {"channel": row["channel"], "version": release["version"] if release else None,
-                    "manifest_sha256": release["manifest_sha256"] if release else None,
-                    "distribution_sha256": release.get("distribution_sha256") if release else None,
-                    "withdrawn_version": channel["withdrawn_version"]}
+                expected = confirmation.WebsiteState(
+                    channel=row["channel"], version=release["version"] if release else None,
+                    manifest_sha256=release["manifest_sha256"] if release else None,
+                    distribution_sha256=release.get("distribution_sha256") if release else None,
+                    withdrawn_version=channel["withdrawn_version"])
                 legacy = (release is not None and release["version"] == row["last_good"] and row["last_good_legacy"])
                 if release is not None and release.get("distribution_sha256") is None and not legacy:
                     raise ValueError("website restored an unclassified legacy release")

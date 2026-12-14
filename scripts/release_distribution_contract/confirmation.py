@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import time
+from typing import TypedDict
 import urllib.request
 
 from release_semver import release_channels, parse
@@ -10,6 +11,14 @@ from release_distribution import PUBLIC_READ_HEADERS
 from .platforms import package_urls, ORIGIN
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class WebsiteState(TypedDict):
+    channel: str
+    version: str | None
+    manifest_sha256: str | None
+    distribution_sha256: str | None
+    withdrawn_version: str | None
 
 
 def validate_website_receipt(receipt: dict, expected: dict) -> None:

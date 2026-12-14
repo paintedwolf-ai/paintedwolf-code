@@ -17,6 +17,14 @@ SNAPSHOT = {"package-inventory": re.compile(r"[0-9a-f]{64}\Z"), "nixos-revision"
 STATUSES = {"passed", "failed", "unverified", "skipped"}
 
 
+def command_output(proc, *, trim: bool):
+    stdout = proc.stdout.decode("utf-8", "replace")
+    stderr = proc.stderr.decode("utf-8", "replace")
+    return {"exit_code": proc.returncode,
+            "stdout": stdout.strip() if trim else stdout,
+            "stderr": stderr.strip() if trim else stderr}
+
+
 class ExecutionBinding(TypedDict):
     format_version: int
     execution_nonce: str

@@ -12,6 +12,7 @@ import subprocess
 from update_keys import feed_key, generation, load_registry, validate_binding
 from release_semver import publication_channels, release_channels, compare, parse
 from release_distribution import read_storage, read_storage_bytes
+from release_distribution_contract.halt_plan import HaltChannel
 
 # Clients embedding these generations ignore a pointer's `withdrawn` marker, so their
 # feeds can only stop a release by pointing at a replacement.
@@ -47,7 +48,7 @@ def feed_action(row):
 def distribution_plan(rows: list[dict], bad: str | None = None, last_good: str | None = None) -> dict:
     if bad is not None:
         channels = publication_channels(parse(bad).channel)
-        return {"bad_versions": [bad], "channels": [{"channel": channel, "bad": bad, "last_good": last_good} for channel in channels]}
+        return {"bad_versions": [bad], "channels": [HaltChannel(channel=channel, bad=bad, last_good=last_good) for channel in channels]}
     rows = [feed_row(row) for row in rows]
     latest = {}
     for row in rows:
@@ -55,7 +56,7 @@ def distribution_plan(rows: list[dict], bad: str | None = None, last_good: str |
         if channel not in latest or row["generation"] > latest[channel]["generation"]:
             latest[channel] = row
     return {"bad_versions": sorted({row["bad"] for row in rows if row["action"] == "withdraw"}),
-            "channels": [{key: row[key] for key in ("channel", "bad", "last_good")}
+            "channels": [HaltChannel(channel=row["channel"], bad=row["bad"], last_good=row["last_good"])
                          for row in latest.values() if row["action"] == "withdraw"]}
 
 
