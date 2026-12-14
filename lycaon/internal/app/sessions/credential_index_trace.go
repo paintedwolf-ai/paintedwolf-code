@@ -131,7 +131,7 @@ func (r *credentialRoot) joinedJobID(jobSeq uint64) string {
 	if r == nil || jobSeq == 0 {
 		return ""
 	}
-	return fmt.Sprintf("credential:%s:%s:%d:%d", r.projectID, r.id, r.lifetimeID, jobSeq)
+	return fmt.Sprintf("credential:%s:%s:%d:%d", r.projectID, r.id, r.trace.lifetimeID, jobSeq)
 }
 
 func (r *credentialRoot) addProgressWaiter(jobID string, mon *observability.PrepProgressMonitor) func() {

@@ -175,6 +175,106 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	}
 }
 
+func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *testing.T) {
+	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 5, 0, 0, time.UTC))
+	rec := newCI05ActivityRecorder()
+	pub := &events.Publisher{ActivityObserver: rec}
+
+	enteredCred := make(chan context.Context, 1)
+	releaseCred := make(chan struct{})
+	stallSnapCh := make(chan observability.PrepStallSnapshot, 4)
+
+	provider := &prepScreenedProvider{}
+	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
+
+	turn := &modelTurn{
+		Deps: ModelDeps{
+			LLMService: llmSvc,
+			PrepClock:  clock.PhaseClock(),
+			OnPrepStall: func(snap observability.PrepStallSnapshot) {
+				stallSnapCh <- snap
+			},
+		},
+		Context: &promptContext{
+			Deps: ContextDeps{
+				BuildMessages: func(ctx context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+					childCtx, span := observability.BeginBlockingPhase(ctx, "credential_wait", nil,
+						"joined_job_id", "credential:proj-1:r1:1:1")
+					defer span.End(nil)
+					// Verify WithoutPrepProgressMonitor detaches both stall and state observers.
+					detached := observability.WithoutPrepProgressMonitor(childCtx)
+					if observability.HasPrepStallObserver(detached) || observability.PrepProgressMonitorFromContext(detached) != nil {
+						t.Error("WithoutPrepProgressMonitor did not detach monitor/observers")
+					}
+					enteredCred <- childCtx
+					select {
+					case <-releaseCred:
+						return history, nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				},
+			},
+		},
+		Projection: &turnProjection{
+			Deps: ProjectionDeps{Events: pub},
+		},
+	}
+
+	sess := &api.Session{ID: "sess-ci05-cum", ProjectID: "proj-1"}
+	st := &promptLoopTurnState{turnID: "turn-cum", attemptID: "attempt-cum"}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := turn.completeStream(t.Context(), sess, sess.ID, nil, "coordinator", 0, 4, false, st, nil)
+		done <- err
+	}()
+
+	opened := rec.waitFor(t, "opened lease", func(ev api.ActivityEvent) bool {
+		return ev.Kind == api.ActivityKindPreparingContext && ev.Status == api.ActivityStatusActive
+	})
+	credCtx := <-enteredCred
+	rec.waitFor(t, "active credential_wait phase", func(ev api.ActivityEvent) bool {
+		return ev.ActivityID == opened.ActivityID && !ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseCredentialWait
+	})
+
+	// Stall after 30s without progress in credential_wait.
+	clock.advance(observability.PrepStallThreshold)
+	rec.waitFor(t, "stalled credential_wait", func(ev api.ActivityEvent) bool {
+		return ev.ActivityID == opened.ActivityID && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseCredentialWait
+	})
+	staleSnap := <-stallSnapCh
+
+	// Accepted cumulative progress in the SAME credential_wait phase must clear stalled=false.
+	if !observability.RecordPrepCumulativeWork(credCtx, "credential:proj-1:r1:1:1", 4) {
+		t.Fatal("expected RecordPrepCumulativeWork to accept advancing cumulative count")
+	}
+	rec.waitFor(t, "cumulative work cleared stalled in same phase", func(ev api.ActivityEvent) bool {
+		return ev.ActivityID == opened.ActivityID && !ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseCredentialWait
+	})
+
+	// Non-advancing cumulative count must be ignored and not re-stall.
+	if observability.RecordPrepCumulativeWork(credCtx, "credential:proj-1:r1:1:1", 4) {
+		t.Fatal("duplicate cumulative count should be ignored")
+	}
+	if staleSnap.Cancel != nil {
+		staleSnap.Cancel()
+	}
+
+	// Verify live snapshot stays un-stalled (no late re-stall from previous sequence).
+	snap := pub.SessionActivities(sess.ID)
+	if len(snap) != 1 || snap[0].Stalled || snap[0].LocalPhase != api.ActivityLocalPhaseCredentialWait {
+		t.Fatalf("expected un-stalled credential_wait snapshot after cumulative recovery, got %+v", snap)
+	}
+
+	close(releaseCred)
+	if err := <-done; err != nil {
+		t.Fatalf("completeStream failed: %v", err)
+	}
+	if active := pub.SessionActivities(sess.ID); len(active) != 0 {
+		t.Fatalf("preparing lease leaked after completion: %+v", active)
+	}
+}
+
 func TestCI05ActivityLeaseRejectsDelayedSupersededMonitorAndSeq(t *testing.T) {
 	var published []api.ActivityEvent
 	lease := &activityLease{

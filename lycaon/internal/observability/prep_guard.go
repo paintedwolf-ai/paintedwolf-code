@@ -245,6 +245,7 @@ func WithoutPrepProgressMonitor(ctx context.Context) context.Context {
 	}
 	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
 	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
+	ctx = context.WithValue(ctx, prepStateObserverKey{}, nil)
 	return ctx
 }
 
@@ -376,6 +377,20 @@ func (m *PrepProgressMonitor) hasJoinedJobLocked(jobID string) bool {
 	return false
 }
 
+func (m *PrepProgressMonitor) recordProgressLocked() (PrepProgressState, func(PrepProgressState)) {
+	m.lastProgress = m.clock.Now()
+	m.progressSeq++
+	m.stateSeq++
+	m.stalled = false
+	state := PrepProgressState{
+		MonitorID: m.id,
+		StateSeq:  m.stateSeq,
+		Phase:     m.activeFrameLocked().phase,
+		Stalled:   false,
+	}
+	return state, m.onState
+}
+
 // RecordWorkUnit resets the no-progress clock for completed work units on a
 // non-empty required jobID actually joined by this attempt. Empty jobIDs and
 // unrelated jobs are always ignored.
@@ -392,17 +407,7 @@ func (m *PrepProgressMonitor) RecordWorkUnit(jobID string, completedUnits int64)
 		m.mu.Unlock()
 		return false
 	}
-	m.lastProgress = m.clock.Now()
-	m.progressSeq++
-	m.stateSeq++
-	m.stalled = false
-	state := PrepProgressState{
-		MonitorID: m.id,
-		StateSeq:  m.stateSeq,
-		Phase:     m.activeFrameLocked().phase,
-		Stalled:   false,
-	}
-	onState := m.onState
+	state, onState := m.recordProgressLocked()
 	m.mu.Unlock()
 	if onState != nil {
 		onState(state)
@@ -447,10 +452,11 @@ func (m *PrepProgressMonitor) RecordCumulativeWork(jobID string, totalCompleted 
 		return false
 	}
 	m.jobProgress[jobID] = totalCompleted
-	m.lastProgress = m.clock.Now()
-	m.progressSeq++
-	m.stalled = false
+	state, onState := m.recordProgressLocked()
 	m.mu.Unlock()
+	if onState != nil {
+		onState(state)
+	}
 	m.signalWake()
 	return true
 }

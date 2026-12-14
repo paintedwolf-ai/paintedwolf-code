@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"sync"
@@ -33,10 +32,6 @@ type credentialRootTrace struct {
 	stepSeq      uint64
 	owner        credentialJobOwner
 	jobWorkUnits atomic.Uint64
-}
-
-func (r *credentialRoot) joinedJobIDLocked() string {
-	return fmt.Sprintf("cred:%s:%d:%d", r.id, r.trace.lifetimeID, r.trace.owner.jobSeq)
 }
 
 type credentialRootFailure struct {
@@ -95,11 +90,9 @@ type credentialRoot struct {
 	settled          chan struct{}
 	trace            credentialRootTrace
 	activeStepReason api.CredentialIndexingStepReason
-	lifetimeID       uint64
 
 	// Counts of the running step, read by waiters without the root's lock.
 	directories, credentialFiles atomic.Int64
-	jobCompletedUnits            atomic.Int64
 	activeStats                  atomic.Pointer[credentialStepStats]
 
 	waitersMu  sync.Mutex
@@ -495,7 +488,6 @@ func (i *credentialIndex) schedule(ctx context.Context, root *credentialRoot) {
 	ctx, cancel := context.WithCancel(ctx)
 	root.trace.jobSeq++
 	root.trace.jobWorkUnits.Store(0)
-	root.jobCompletedUnits.Store(0)
 	caller := observability.CallIdentityFromContext(ctx)
 	ownerRole := string(caller.Role)
 	if ownerRole == "" {
@@ -834,7 +826,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 		rec := step.toRecord(root, nil, 0, nil, 0)
 		slog.DebugContext(ctx, "credential index phase", append([]any{"phase", "credential_build", "state", string(observability.PhaseStateCompleted), "result", string(rec.Result), "build_ms", int64(0), "failed", false}, rec.slogAttrs()...)...)
 		i.recordStep(rec)
-		root.notifyWorkUnit(step.jobSeq, root.jobCompletedUnits.Add(1))
+		i.reportWorkUnit(root, 1)
 		return nil
 	}
 	// Record input epoch, selected scope, and producer reason before resetting counters.
@@ -858,9 +850,9 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	if step.full {
 		paths = []string{"."}
 	}
-	err = i.refresh(stepCtx, root, step.jobSeq, paths, stats)
+	err = i.refresh(stepCtx, root, paths, stats)
 	if err == nil {
-		root.notifyWorkUnit(step.jobSeq, root.jobCompletedUnits.Add(1))
+		i.reportWorkUnit(root, 1)
 	}
 	durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 	rec := step.toRecord(root, stats, 0, err, durMS)

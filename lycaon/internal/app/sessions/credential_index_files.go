@@ -41,7 +41,6 @@ type knownMutation struct {
 type credentialBatch struct {
 	files        *credentialFiles
 	projectID    string
-	jobSeq       uint64
 	known        map[string]bool
 	onCommitted  func([]knownMutation)
 	capture      *secretharvest.FileCapture
@@ -103,9 +102,8 @@ func (b *credentialBatch) commit() error {
 
 // refresh walks paths under root. Bindings read before a failure stay
 // published; known-path membership updates only with each committed batch.
-func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, jobSeq uint64, paths []string, stats *credentialStepStats) (err error) {
+func (i *credentialIndex) refresh(ctx context.Context, root *credentialRoot, paths []string, stats *credentialStepStats) (err error) {
 	batch := i.newCredentialBatch(root, stats)
-	batch.jobSeq = jobSeq
 	defer func() { err = errors.Join(err, batch.commit()) }()
 	for _, path := range paths {
 		if err := i.scan(ctx, root, path, batch); err != nil {
@@ -566,19 +564,18 @@ func (i *credentialIndex) processAnchoredEntry(
 }
 
 func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
-	if delta == 0 {
+	if delta == 0 || root == nil {
 		return
 	}
 	cumulative := root.trace.jobWorkUnits.Add(delta)
 	i.mu.Lock()
 	jobSeq := root.trace.owner.jobSeq
-	jobID := root.joinedJobIDLocked()
 	i.mu.Unlock()
 	if jobSeq != 0 {
-		root.notifyWorkUnit(jobSeq, cumulative)
+		root.notifyWorkUnit(jobSeq, int64(cumulative))
 	}
 	if i.onWorkUnit != nil {
-		i.onWorkUnit(root.projectID, root.id, jobID, cumulative)
+		i.onWorkUnit(root.projectID, root.id, root.joinedJobID(jobSeq), cumulative)
 	}
 }
 

@@ -16,18 +16,16 @@ import (
 )
 
 func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
-	lid := nextCredentialRootLifetime.Add(1)
 	r := &credentialRoot{
 		projectID:      row.ProjectID,
 		id:             row.ID,
 		path:           row.Path,
 		label:          row.Label,
-		lifetimeID:     lid,
 		fsIdentity:     fsIdentity,
 		known:          map[string]bool{},
 		committedKnown: map[string]struct{}{},
 		settled:        make(chan struct{}),
-		trace:          credentialRootTrace{lifetimeID: lid},
+		trace:          credentialRootTrace{lifetimeID: nextCredentialRootLifetime.Add(1)},
 	}
 	if !hasValidRootFSIdentity(fsIdentity) {
 		r.fsIdentity = nil
