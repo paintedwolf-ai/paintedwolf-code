@@ -54,6 +54,12 @@
         ]
       }
     },
+    "AdvanceWhenGateMet": {
+      "values": [
+        "auto",
+        "coordinator"
+      ]
+    },
     "AdvisoryKind": {
       "values": [
         "vulnerability",
@@ -439,12 +445,130 @@
         "watch_condition_invalid"
       ],
       "groups": {
+        "attachment_refusal": [
+          "unsupported_attachment",
+          "attachment_too_large",
+          "attachment_undecodable",
+          "attachment_not_found",
+          "attachment_unavailable"
+        ],
+        "document_too_large": [
+          "body_too_large",
+          "source_text_too_large",
+          "source_content_too_large"
+        ],
+        "document_update_refusal": [
+          "body_too_large",
+          "invalid_json",
+          "invalid_request",
+          "source_text_too_large",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
+        "file_changed": [
+          "source_mutation_diverged",
+          "source_history_changed",
+          "path_not_found",
+          "source_path_busy",
+          "source_not_found",
+          "source_workspace_mismatch",
+          "source_write_conflict",
+          "editor_revision_conflict",
+          "source_already_exists",
+          "source_not_empty",
+          "source_version_changed",
+          "source_history_not_found",
+          "source_version_not_found",
+          "source_file_not_found"
+        ],
+        "mode_upgrade_refusal": [
+          "unsupported_media_type",
+          "body_too_large",
+          "invalid_json",
+          "invalid_request",
+          "rate_limited",
+          "session_mode_locked",
+          "session_not_found",
+          "unauthorized",
+          "forbidden"
+        ],
+        "notice_rail_suppressed": [
+          "source_view_not_found",
+          "source_workspace_mismatch",
+          "rate_limited"
+        ],
         "provider_transient": [
           "provider_rate_limited",
           "provider_overloaded",
           "provider_server_error",
           "provider_unreachable",
           "provider_silent"
+        ],
+        "search_query_lint": [
+          "search_query_invalid",
+          "search_pattern_invalid"
+        ],
+        "source_analysis_degraded": [
+          "source_analysis_incomplete",
+          "source_analysis_unavailable"
+        ],
+        "source_history_conflict": [
+          "source_mutation_diverged",
+          "source_history_changed"
+        ],
+        "source_only_document": [
+          "source_read_only",
+          "source_binary",
+          "source_content_too_large",
+          "editor_document_not_found"
+        ],
+        "source_presentation_history_stale": [
+          "source_presentation_effect_changed",
+          "source_history_not_found"
+        ],
+        "source_presentation_stale": [
+          "source_presentation_effect_changed",
+          "source_presentation_not_found"
+        ],
+        "source_view_moved": [
+          "source_view_not_found",
+          "source_view_revision_changed",
+          "source_view_preparing"
+        ],
+        "source_view_reopen": [
+          "source_view_not_found",
+          "source_workspace_mismatch"
+        ],
+        "source_view_retryable": [
+          "source_view_revision_changed",
+          "source_view_preparing"
+        ],
+        "source_write_conflict": [
+          "source_write_conflict",
+          "editor_revision_conflict"
+        ],
+        "stale_review": [
+          "choice_transition_not_armed",
+          "choice_transition_pending_input",
+          "blueprint_content_conflict",
+          "workflow_run_not_active",
+          "invalid_workflow_transition",
+          "human_approval_not_ready",
+          "workflow_revision_conflict"
+        ],
+        "workflow_changed": [
+          "workflow_run_not_active",
+          "workflow_active",
+          "workflow_revision_conflict",
+          "workflow_replacement_target_required"
+        ],
+        "workflow_exit_stale": [
+          "workflow_run_not_active",
+          "workflow_revision_conflict"
+        ],
+        "worktree_missing": [
+          "worktree_not_found",
+          "worktree_unavailable"
         ]
       }
     },
@@ -591,6 +715,17 @@
         "complete",
         "failed",
         "cancelled"
+      ]
+    },
+    "BriefingTextForm": {
+      "values": [
+        "prose",
+        "literal",
+        "recent_results",
+        "action",
+        "receipts",
+        "call_result",
+        "diffs"
       ]
     },
     "BriefingTrigger": {
@@ -935,12 +1070,54 @@
         "failed"
       ]
     },
+    "ContributionActionKind": {
+      "values": [
+        "editor_action",
+        "workflow_start",
+        "mcp_tool",
+        "composer_prefill",
+        "navigate",
+        "external_link",
+        "native_ui",
+        "operation"
+      ]
+    },
+    "ContributionExecutor": {
+      "values": [
+        "den",
+        "host"
+      ]
+    },
+    "ContributionInvocationScope": {
+      "values": [
+        "den",
+        "project",
+        "session"
+      ]
+    },
+    "ContributionResultTreatment": {
+      "values": [
+        "output",
+        "discard",
+        "effect",
+        "receipt"
+      ]
+    },
     "CoordinatorBatchPhase": {
       "values": [
         "dispatch",
         "integrate",
         "synthesize",
         "closed"
+      ]
+    },
+    "DetectionPackRejectCode": {
+      "values": [
+        "project_unknown_id",
+        "project_fields_forbidden",
+        "project_unreadable",
+        "duplicate_id",
+        "invalid_entry"
       ]
     },
     "Disposition": {
@@ -965,6 +1142,7 @@
       "values": [
         "live",
         "committed",
+        "step",
         "withdrawn",
         "rejected"
       ],
@@ -977,9 +1155,18 @@
           "live"
         ],
         "settled": [
-          "committed"
+          "committed",
+          "step"
         ]
       }
+    },
+    "EditorActionPreset": {
+      "values": [
+        "inspect_file",
+        "edit_file",
+        "edit_sibling",
+        "fix_finding"
+      ]
     },
     "EditorActorKind": {
       "values": [
@@ -1105,6 +1292,29 @@
         "source_view",
         "watch.updated",
         "watch_run.updated"
+      ],
+      "groups": {
+        "prompt_affecting": [
+          "message",
+          "providers",
+          "model_policy",
+          "settings",
+          "workflow",
+          "source_changed"
+        ]
+      }
+    },
+    "ExecutionTarget": {
+      "values": [
+        "local",
+        "runner"
+      ]
+    },
+    "ExtensionInstallationScope": {
+      "values": [
+        "stock",
+        "device",
+        "transitive"
       ]
     },
     "ExtensionOperationStatus": {
@@ -1192,6 +1402,15 @@
         "unverified"
       ],
       "groups": {
+        "absent": [
+          "fixed",
+          "not_observed",
+          "unverified"
+        ],
+        "open": [
+          "open",
+          "reopened"
+        ],
         "present": [
           "open",
           "reopened"
@@ -1240,6 +1459,40 @@
         "checkstyle"
       ]
     },
+    "HistoryStorageLaneId": {
+      "values": [
+        "store.db",
+        "store.db-wal",
+        "store.db-shm",
+        "store.db-journal",
+        "artifact_cleanup",
+        "attachments",
+        "checkpoint_content",
+        "source_content",
+        "model_and_evidence",
+        "recordings",
+        "artifacts",
+        "document-outbox",
+        "upgrade-recovery",
+        "worker-branches",
+        "session-checkpoints",
+        "drafts",
+        "worker-baselines",
+        "restore_recovery",
+        "web_index",
+        "source_observations",
+        "source_catalog",
+        "fetch_cache",
+        "osv_cache",
+        "modelfeed",
+        "pricing_cache",
+        "browser_cache",
+        "extension_cache",
+        "debug_logs",
+        "scan_scratch",
+        "session_scratch"
+      ]
+    },
     "HomeStartDisposition": {
       "values": [
         "active",
@@ -1280,6 +1533,40 @@
       "values": [
         "host_lookup_failed",
         "host_invariant_failed"
+      ]
+    },
+    "IndexWarmingSkipKind": {
+      "values": [
+        "discovery_busy",
+        "hourly_seed_cap",
+        "summarizer_unavailable",
+        "interactive_search_active",
+        "seed_failure"
+      ]
+    },
+    "IndexWarmingTier": {
+      "values": [
+        "crawl",
+        "seed",
+        "crawl+seed"
+      ],
+      "groups": {
+        "seeded": [
+          "seed",
+          "crawl+seed"
+        ]
+      }
+    },
+    "IndexWarmingTrigger": {
+      "values": [
+        "declared_url",
+        "search",
+        "search_seed",
+        "fetch",
+        "stack_warm",
+        "history_rewarm",
+        "starved_rewarm",
+        "bootstrap"
       ]
     },
     "InventoryPhase": {
@@ -1511,6 +1798,12 @@
         ]
       }
     },
+    "LandedChangeScope": {
+      "values": [
+        "path_scoped",
+        "full_root"
+      ]
+    },
     "LocalDataBucketId": {
       "values": [
         "web_index",
@@ -1547,7 +1840,18 @@
         "downloading",
         "opted_out",
         "stopped"
-      ]
+      ],
+      "groups": {
+        "busy": [
+          "loading",
+          "repairing",
+          "downloading"
+        ],
+        "usable": [
+          "idle",
+          "ready"
+        ]
+      }
     },
     "LoopbackHolderKind": {
       "values": [
@@ -1756,6 +2060,14 @@
         "log_digest"
       ]
     },
+    "PackageIdentityStatus": {
+      "values": [
+        "resolved",
+        "not_found",
+        "unavailable",
+        "unsupported"
+      ]
+    },
     "PersonRole": {
       "values": [
         "owner"
@@ -1802,7 +2114,13 @@
         "pending",
         "done",
         "na"
-      ]
+      ],
+      "groups": {
+        "terminal": [
+          "done",
+          "na"
+        ]
+      }
     },
     "ProjectRemovalCheckState": {
       "values": [
@@ -1831,6 +2149,26 @@
           "canceled"
         ]
       }
+    },
+    "ProviderPickerGroup": {
+      "values": [
+        "local",
+        "cloud",
+        "custom"
+      ]
+    },
+    "QueueMutateOp": {
+      "values": [
+        "reorder",
+        "link",
+        "unlink",
+        "remove",
+        "update",
+        "hold",
+        "fire_now",
+        "send",
+        "cancel_send"
+      ]
     },
     "RecoveryStorageState": {
       "values": [
@@ -1949,6 +2287,40 @@
         "warming"
       ]
     },
+    "SearchHitKind": {
+      "values": [
+        "evidence",
+        "message",
+        "claim",
+        "finding",
+        "web",
+        "code",
+        "file",
+        "symbol",
+        "tool",
+        "network",
+        "artifact",
+        "outcome"
+      ],
+      "groups": {
+        "code_leg": [
+          "code",
+          "file",
+          "symbol"
+        ]
+      }
+    },
+    "SearchReplaceSkipReason": {
+      "values": [
+        "source_path_denied",
+        "source_binary",
+        "source_too_large",
+        "source_write_conflict",
+        "source_not_found",
+        "source_write_failed",
+        "no_hunks_selected"
+      ]
+    },
     "SecretIgnoreStatus": {
       "values": [
         "active",
@@ -1970,6 +2342,14 @@
       "values": [
         "agent",
         "ask"
+      ]
+    },
+    "SessionPosture": {
+      "values": [
+        "spec",
+        "build",
+        "orchestrate",
+        "vet"
       ]
     },
     "SessionStatus": {
@@ -2050,6 +2430,21 @@
         "interrupted"
       ]
     },
+    "SourceComparisonDisplayMode": {
+      "values": [
+        "changes",
+        "split",
+        "full",
+        "before",
+        "after"
+      ]
+    },
+    "SourceComparisonLineSide": {
+      "values": [
+        "before",
+        "after"
+      ]
+    },
     "SourceContentAvailability": {
       "values": [
         "available",
@@ -2059,7 +2454,17 @@
         "not_captured",
         "binary",
         "unresolved"
-      ]
+      ],
+      "groups": {
+        "readable": [
+          "available",
+          "binary"
+        ],
+        "restorable": [
+          "available",
+          "absent"
+        ]
+      }
     },
     "SourceEncoding": {
       "values": [
@@ -2215,6 +2620,18 @@
         ]
       }
     },
+    "SourceOperationPhase": {
+      "values": [
+        "preparing",
+        "preserving",
+        "copying",
+        "restoring",
+        "verifying",
+        "applying",
+        "completed",
+        "interrupted"
+      ]
+    },
     "SourceOperationState": {
       "values": [
         "queued",
@@ -2242,6 +2659,20 @@
           "interrupted"
         ]
       }
+    },
+    "SourceReaderRowKind": {
+      "values": [
+        "equal",
+        "insert",
+        "delete",
+        "gap"
+      ]
+    },
+    "SourceRetainedComparison": {
+      "values": [
+        "before",
+        "current"
+      ]
     },
     "SourceStepBriefingScopeKind": {
       "values": [
@@ -2355,6 +2786,12 @@
       "values": [
         "active",
         "retired"
+      ]
+    },
+    "StandingWatchTargetKind": {
+      "values": [
+        "new_chat",
+        "existing_chat"
       ]
     },
     "StorageTier": {
@@ -2666,6 +3103,12 @@
         "blocked"
       ]
     },
+    "WorkerInstructOutcome": {
+      "values": [
+        "queued",
+        "started"
+      ]
+    },
     "WorkerMergeStatus": {
       "values": [
         "pending",
@@ -2836,6 +3279,10 @@
           "running",
           "paused",
           "paused_on_child"
+        ],
+        "controllable": [
+          "running",
+          "paused"
         ],
         "purgeable": [
           "complete",

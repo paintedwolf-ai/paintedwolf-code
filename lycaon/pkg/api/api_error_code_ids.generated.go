@@ -1517,6 +1517,22 @@ func ApiErrorCodeNoticeRailSuppressedValues() []ApiErrorCode {
 	return []ApiErrorCode{ApiErrorCodeSourceViewNotFound, ApiErrorCodeSourceWorkspaceMismatch, ApiErrorCodeRateLimited}
 }
 
+// IsProviderTransient reports whether the value is in the provider_transient
+// group: Transient provider availability errors eligible for benchmark retry
+// or classification.
+func (v ApiErrorCode) IsProviderTransient() bool {
+	switch v {
+	case ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent:
+		return true
+	}
+	return false
+}
+
+// ApiErrorCodeProviderTransientValues returns the provider_transient group in vocab order.
+func ApiErrorCodeProviderTransientValues() []ApiErrorCode {
+	return []ApiErrorCode{ApiErrorCodeProviderRateLimited, ApiErrorCodeProviderOverloaded, ApiErrorCodeProviderServerError, ApiErrorCodeProviderUnreachable, ApiErrorCodeProviderSilent}
+}
+
 // IsSearchQueryLint reports whether the value is in the search_query_lint
 // group: The search query or pattern syntax was rejected by the host.
 func (v ApiErrorCode) IsSearchQueryLint() bool {
