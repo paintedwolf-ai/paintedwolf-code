@@ -71,7 +71,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 	goPreds := map[string]map[string][]string{}  // TypeName -> PascalGroup -> sorted values
 	goSlices := map[string]map[string][]string{} // TypeName -> PascalGroup -> sorted values
 	for _, f := range pkg.Files {
-		if !strings.HasSuffix(f.Rel, "_ids.generated.go") {
+		if !strings.HasSuffix(f.Rel, ".generated.go") {
 			continue
 		}
 		for _, decl := range f.Syntax().Decls {
