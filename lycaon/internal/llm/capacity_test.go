@@ -82,13 +82,23 @@ func TestShippedProviderCapacityMatchesDefaultAndCustomPropagates(t *testing.T) 
 	if err != nil {
 		t.Fatalf("custom capacity policy: %v", err)
 	}
-	gate := NewCapacityGate(custom)
-	if gate.RetrySchedule() != customCfg.Retry {
-		t.Fatalf("gate.RetrySchedule() = %+v, want %+v", gate.RetrySchedule(), customCfg.Retry)
+	t0 := time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC)
+	now := t0
+	core := &registryCore{catalog: &ProviderCatalog{capacity: custom}}
+	bound := core.providerRetryPolicy(CatalogEntry{
+		ID:        "gateway",
+		HTTPRetry: hostedRetryProfileForTest().HTTPRetry,
+	}).BindClockAndSleep(func() time.Time { return now }, nil, func(time.Duration) time.Duration { return 0 })
+
+	budget := &providerretry.DeliveryBudget{}
+	delay, _, allowed, _ := bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	if !allowed || delay != 500*time.Millisecond {
+		t.Fatalf("first custom retry = (allowed=%v, delay=%v), want (true, 500ms)", allowed, delay)
 	}
-	bound := hostedRetryProfileForTest().HTTPRetry.BindCapacitySchedule(custom.Retry)
-	if bound.CapacitySchedule() != customCfg.Retry {
-		t.Fatalf("bound.CapacitySchedule() = %+v, want %+v", bound.CapacitySchedule(), customCfg.Retry)
+	now = t0.Add(119_900 * time.Millisecond)
+	_, _, allowed, _ = bound.PlanCapacityRetry(context.Background(), budget, "gateway", "m", providerretry.Fault{Status: 503})
+	if allowed {
+		t.Fatal("expected custom 120s window to reject retry past remaining budget")
 	}
 }
 
