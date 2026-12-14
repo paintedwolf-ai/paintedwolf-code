@@ -19,13 +19,14 @@ import (
 
 // ToolReject carries a structured tool-failure observation.
 type ToolReject struct {
+	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.
+	FindingBreakerBlocked bool                                 `json:"-"`
 	SecretRequestPosition string                               `json:"-"`
 	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
 	ReviewDetails         *reviewdetails.Details               `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
-	GroundingEscalated    bool                                 `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling

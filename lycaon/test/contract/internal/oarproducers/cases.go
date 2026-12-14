@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -77,8 +78,9 @@ var caseEntries = map[string]caseEntry{
 // the tool classes) or the doom-loop counts; they move only through the cell,
 // tool, code and doom inputs.
 var producerFacts = map[string]bool{
-	"paintedwolf.operation": true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
-	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true, "paintedwolf.surface_execution_mode": true,
+	oar.KeySurfaceExecutionMode.Name: true,
+	"paintedwolf.operation":          true, "paintedwolf.rejection_code": true, "paintedwolf.session_role": true,
+	"paintedwolf.session_mode": true, "paintedwolf.session_posture": true, "paintedwolf.surface": true,
 	"paintedwolf.worker_leg": true, "paintedwolf.anchor": true, "paintedwolf.tool_profile": true,
 	"paintedwolf.principal": true, "paintedwolf.principal_roles": true, "paintedwolf.credential_decisions": true,
 	"paintedwolf.command_form": true, "paintedwolf.native_operation": true,
@@ -168,18 +170,19 @@ var credentialValues = []string{
 // producers the harness wires, one fresh session per case, and keeps every
 // guard evaluation the production evaluator recorded.
 type CaseProducer struct {
-	h         *Harness
-	env       *oarcore.Environment
-	cells     map[string][]AuthCell
-	partition func(*oar.GuardContext) string
-	rules     map[string]*oar.Rule
-	altCodes  []string
-	fields    map[string]*factField
-	observed  map[string]*hoststate.ObservedCondition
-	runs      int
-	compiled  map[string]*oarcore.Rule
-	shadows   map[string]shadowResult
-	worktree  worktreeFixture
+	h            *Harness
+	env          *oarcore.Environment
+	modeSurfaces []string
+	cells        map[string][]AuthCell
+	partition    func(*oar.GuardContext) string
+	rules        map[string]*oar.Rule
+	altCodes     []string
+	fields       map[string]*factField
+	observed     map[string]*hoststate.ObservedCondition
+	runs         int
+	compiled     map[string]*oarcore.Rule
+	shadows      map[string]shadowResult
+	worktree     worktreeFixture
 	// stock is the harness over the catalog the ledger judges; h is the one
 	// the current case runs on.
 	stock    *Harness
@@ -220,6 +223,20 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		p.cells[role] = recipientCells(cells, role)
 		if len(p.cells[role]) == 0 {
 			return nil, fmt.Errorf("no %s cell to generate cases from", role)
+		}
+	}
+	// Preserve one active surface per execution mode before bounding the
+	// recipient sample. The session observation supplies the surface, never
+	// the derived execution mode.
+	seenModes := map[string]bool{}
+	for _, cell := range cells {
+		if cell.Role != RecipientCoordinator || !surfacecatalog.Declares(cell.SurfaceID) {
+			continue
+		}
+		mode := surfacecatalog.ExecutionMode(cell.SurfaceID)
+		if mode != "" && !seenModes[mode] {
+			seenModes[mode] = true
+			p.modeSurfaces = append(p.modeSurfaces, cell.SurfaceID)
 		}
 	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
@@ -373,7 +390,6 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 		knobs = append(knobs,
 			casegen.Knob{Name: "doom.count", Facts: []string{"paintedwolf.repeat_count", "paintedwolf.count", "paintedwolf.deferred_unactivated"}, Values: []any{0, 1, 9}},
 			casegen.Knob{Name: "doom.code", Facts: []string{"paintedwolf.repeated_rejection_code"}, Values: []any{"", "TOOL_ARGS_INVALID"}},
-			casegen.Knob{Name: "grounding.escalated", Facts: []string{"paintedwolf.grounding_escalated"}, Values: []any{false, true}},
 		)
 		sample := defaultOccurrenceSample(rule)
 		for _, f := range p.references(sources...) {
@@ -498,12 +514,12 @@ func (p *CaseProducer) cellKnob(recipient string) casegen.Knob {
 
 func (p *CaseProducer) surfaceKnob(sources []string) casegen.Knob {
 	values := []any{p.cells[RecipientCoordinator][0].SurfaceID}
-	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), cellSurfaces(p.cells[RecipientCoordinator])) {
+	for _, s := range slices.Concat(literals("paintedwolf.surface", sources...), p.modeSurfaces, cellSurfaces(p.cells[RecipientCoordinator])) {
 		if !slices.Contains(values, any(s)) {
 			values = append(values, s)
 		}
 	}
-	return casegen.Knob{Name: "surface", Facts: []string{"paintedwolf.surface", "paintedwolf.surface_execution_mode"}, Values: values}
+	return casegen.Knob{Name: "surface", Facts: []string{oar.KeySurface.Name, oar.KeySurfaceExecutionMode.Name}, Values: values}
 }
 
 func cellSurfaces(cells []AuthCell) []string {
@@ -687,28 +703,27 @@ func reads(sources []string, facts ...string) bool {
 
 // occurrence is one generated case's producer inputs.
 type occurrence struct {
-	rule               *oar.Rule
-	recipient          string
-	cell               AuthCell
-	sessID             string
-	tool               string
-	code               policycode.Code
-	mcpCode            string
-	data               map[string]any
-	fields             []fieldValue
-	confine            confine.Observation
-	refusals           []int
-	doomCount          int
-	doomCode           string
-	groundingEscalated bool
-	noSession          bool
-	args               map[string]any
-	worktree           string
-	count              int
-	content            string
-	harvested          bool
-	ignored            bool
-	repeat             int
+	rule      *oar.Rule
+	recipient string
+	cell      AuthCell
+	sessID    string
+	tool      string
+	code      policycode.Code
+	mcpCode   string
+	data      map[string]any
+	fields    []fieldValue
+	confine   confine.Observation
+	refusals  []int
+	doomCount int
+	doomCode  string
+	noSession bool
+	args      map[string]any
+	worktree  string
+	count     int
+	content   string
+	harvested bool
+	ignored   bool
+	repeat    int
 }
 
 type fieldValue struct {
@@ -782,8 +797,6 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 			o.doomCount = v.(int)
 		case name == "doom.code":
 			o.doomCode = v.(string)
-		case name == "grounding.escalated":
-			o.groundingEscalated = v.(bool)
 		case name == "session":
 			o.noSession = !v.(bool)
 
@@ -908,7 +921,7 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			_, _ = h.Policy.FormatDoomLoopReject(cctx, o.sessID, o.tool, maps.Clone(o.data), o.doomCount, o.doomCode)
 			break
 		}
-		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, MCPServerCode: o.mcpCode, GroundingEscalated: o.groundingEscalated, Data: o.data})
+		_ = h.BlockPlane.RejectObservation(cctx, o.tool, o.cell.ProfileID, nil, &toolrejection.ToolReject{Code: o.code, MCPServerCode: o.mcpCode, Data: o.data})
 	case entryBlock:
 		_, _, _ = h.Policy.Block(cctx, o.rule.Anchor, sess, o.tool, nil, func(gc *oar.GuardContext) error {
 			if o.rule.Anchor == oar.AnchorWorkerReportCheck && o.recipient == RecipientWorker {
