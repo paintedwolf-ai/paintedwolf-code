@@ -1,6 +1,9 @@
 package sourcesnapshot
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -432,5 +435,108 @@ func TestDeltaBeneathCarriedBoundaryThroughEnsureMatchesDirectCapture(t *testing
 	notifyChange(root, "data/f0.go")
 	second, err := store.Ensure(t.Context(), req)
 	testutil.FailErr(t, "publish delta generation", err)
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+}
+
+func TestDeltaProbeStaleChildAfterAncestorReplacement(t *testing.T) {
+	t.Run("replaced_by_symlink_outside_root", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		outside := t.TempDir()
+		writeSource(t, root, "keep.go", "package keep\n")
+		writeSource(t, root, "a/child.go", "package a\n")
+		for i := range 10 {
+			writeSource(t, outside, fmt.Sprintf("ext-%02d.go", i), "package ext\n")
+		}
+		writeSource(t, outside, "child.go", "package outside\n")
+
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 5, SubtreeEntries: 100, WalkEntries: 100})
+		first := publishInitialSnapshot(t, store, root, scope)
+		if first.FileCount != 2 {
+			t.Fatalf("initial files = %d, want 2", first.FileCount)
+		}
+
+		testutil.FailErr(t, "remove a", os.RemoveAll(filepath.Join(root, "a")))
+		testutil.FailErr(t, "symlink a to outside", os.Symlink(outside, filepath.Join(root, "a")))
+
+		second := publishControlledDelta(t, store, root, scope, first, "a/child.go")
+		if second.FileCount != 1 {
+			t.Fatalf("after symlink replacement files = %d, want 1 (only keep.go)", second.FileCount)
+		}
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+	})
+
+	t.Run("replaced_by_regular_file", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "keep.go", "package keep\n")
+		writeSource(t, root, "a/child.go", "package a\n")
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 5, SubtreeEntries: 100, WalkEntries: 100})
+		first := publishInitialSnapshot(t, store, root, scope)
+
+		testutil.FailErr(t, "remove a", os.RemoveAll(filepath.Join(root, "a")))
+		writeSource(t, root, "a", "regular file replacing dir\n")
+
+		second := publishControlledDelta(t, store, root, scope, first, "a/child.go")
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+	})
+}
+
+func TestDeltaProbeHonorsContextCancellation(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	writeSource(t, root, "a/keep.go", "package a\n")
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 10, SubtreeEntries: 100, WalkEntries: 100})
+	first := publishInitialSnapshot(t, store, root, scope)
+
+	_, manifests, err := store.load(t.Context(), first.ID)
+	testutil.FailErr(t, "load base manifest", err)
+	writeSource(t, root, "a/new.go", "package a // new\n")
+
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	plan := deltaPlan{
+		covered:    manifests[0],
+		boundaries: append([]Boundary(nil), first.Boundaries...),
+		scopeID:    scope.Identity(),
+		paths:      []string{"a/new.go"},
+	}
+	cand, err := store.candidate(canceledCtx, Request{Roots: []Root{{Path: root}}, Scope: scope}, Root{Path: root}, plan)
+	if cand != nil {
+		cand.close(t.Context(), store)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled delta candidate err = %v, want context.Canceled", err)
+	}
+}
+
+func TestDeltaOrdinaryEditOnWideTreeDoesZeroDirProbes(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for i := range 100 {
+		writeSource(t, root, fmt.Sprintf("root-%03d.go", i), "package root\n")
+		writeSource(t, root, fmt.Sprintf("src/file-%03d.go", i), "package src\n")
+	}
+	for i := range 260 {
+		writeSource(t, root, fmt.Sprintf("bulk/item-%03d.go", i), "package bulk\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 250, SubtreeEntries: 1000, WalkEntries: 10000})
+	first := publishInitialSnapshot(t, store, root, scope)
+	if first.FileCount != 200 || first.AdmissionMode != AdmissionScopeBounded {
+		t.Fatalf("initial = (files=%d admission=%q boundaries=%+v), want 200 scope_bounded", first.FileCount, first.AdmissionMode, first.Boundaries)
+	}
+
+	before := store.Metrics()
+	surveys := surveyCount(t, store)
+	writeSource(t, root, "src/file-000.go", "package src // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "src/file-000.go")
+	after := store.Metrics()
+
+	if got := surveys(); got != 0 {
+		t.Fatalf("root surveys = %d, want 0 for ordinary edit on wide tree", got)
+	}
+	if got := after.DirProbes - before.DirProbes; got != 0 {
+		t.Fatalf("dir probes = %d, want 0 for ordinary edit to already-admitted file", got)
+	}
 	assertSnapshotMatchesDirect(t, store, second, root, scope)
 }

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -287,7 +286,10 @@ func (s *Store) confirm(ctx context.Context, req Request, c *rootCandidate) (int
 
 // applyDelta surveys changed subtrees and removes vanished paths.
 func (s *Store) applyDelta(ctx context.Context, req Request, c *rootCandidate, paths []string) error {
-	resolved, reason := resolveDeltaPaths(c, paths)
+	resolved, reason, err := s.resolveDeltaPaths(ctx, c, paths)
+	if err != nil {
+		return err
+	}
 	if reason != "" {
 		return s.resurvey(ctx, req, c, SurveyPhaseResurvey, reason)
 	}
@@ -428,115 +430,6 @@ func (s *Store) scopeFor(ctx context.Context, req Request, root Root) *sourcesco
 	provider := s.scopes
 	s.mu.Unlock()
 	return provider.Capture(ctx, root.Path)
-}
-
-// resolveDeltaPaths reconciles incoming delta paths with carried and newly
-// crossed budget boundaries. A non-empty SurveyReason requires a full root
-// resurvey to preserve parity with direct capture.
-func resolveDeltaPaths(c *rootCandidate, paths []string) ([]string, SurveyReason) {
-	collapsed := collapsePaths(paths)
-	if len(collapsed) == 0 {
-		return nil, ""
-	}
-	var nestedBudgeted []Boundary
-	for _, b := range c.boundaries {
-		if !b.Budgeted() {
-			continue
-		}
-		if b.Path == "." || b.Reason == string(sandbox.BoundaryWalkBudget) {
-			return nil, SurveyBudgetBoundary
-		}
-		nestedBudgeted = append(nestedBudgeted, b)
-	}
-	budgets := c.scope.Budgets()
-	if len(nestedBudgeted) == 0 && budgets.DirectoryEntries <= 0 {
-		return collapsed, ""
-	}
-	needsRootResurvey := budgets.SubtreeEntries > 0 || budgets.WalkEntries > 0
-	var checkedDirs map[string]bool
-	remapped := false
-	out := make([]string, 0, len(collapsed))
-	for _, rel := range collapsed {
-		if rel == "." {
-			return nil, SurveyOverflow
-		}
-		mapped := rel
-		for _, b := range nestedBudgeted {
-			if rel != b.Path && !underDir(rel, b.Path) && !underDir(b.Path, rel) {
-				continue
-			}
-			if needsRootResurvey || b.Reason == string(sandbox.BoundarySubtreeCap) {
-				return nil, SurveyBudgetBoundary
-			}
-			if underDir(rel, b.Path) {
-				mapped = b.Path
-				remapped = true
-			}
-		}
-		if budgets.DirectoryEntries > 0 {
-			if checkedDirs == nil {
-				checkedDirs = make(map[string]bool)
-			}
-			if dir, exceeded := exceededAncestorDir(c.root.Path, mapped, budgets.DirectoryEntries, checkedDirs); exceeded {
-				if dir == "." || needsRootResurvey {
-					return nil, SurveyBudgetBoundary
-				}
-				mapped = dir
-				remapped = true
-			}
-		}
-		out = append(out, mapped)
-	}
-	if remapped {
-		return collapsePaths(out), ""
-	}
-	return out, ""
-}
-
-// exceededAncestorDir returns the shallowest ancestor of rel whose directory
-// listing exceeds limit, or ("", false) when every ancestor stays within cap.
-func exceededAncestorDir(rootPath, rel string, limit int, checked map[string]bool) (string, bool) {
-	var exceededDir string
-	for dir := path.Dir(rel); ; dir = path.Dir(dir) {
-		exceeded, seen := checked[dir]
-		if !seen {
-			exceeded = dirExceedsCap(absPath(rootPath, dir), limit)
-			checked[dir] = exceeded
-		}
-		if exceeded {
-			exceededDir = dir
-		}
-		if dir == "." {
-			break
-		}
-	}
-	return exceededDir, exceededDir != ""
-}
-
-// dirExceedsCap reports whether the directory at abs holds more than limit
-// entries, matching sandbox.SurveyWalk's DirectoryEntries listing bound.
-func dirExceedsCap(abs string, limit int) bool {
-	if limit <= 0 {
-		return false
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	remaining := limit + 1
-	for remaining > 0 {
-		batch := min(remaining, 256)
-		chunk, readErr := f.ReadDir(batch)
-		remaining -= len(chunk)
-		if remaining <= 0 {
-			return true
-		}
-		if readErr != nil {
-			return false
-		}
-	}
-	return false
 }
 
 // Nested paths share their ancestor subtree observation.

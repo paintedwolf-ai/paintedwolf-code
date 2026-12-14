@@ -46,13 +46,14 @@ type SurveyEvent struct {
 	Reason       SurveyReason
 }
 
-// SnapshotMetrics counts physical stat, reuse, and content-read work.
+// SnapshotMetrics counts physical stat, reuse, content-read, and directory probe work.
 type SnapshotMetrics struct {
 	Surveys      int64
 	ConfirmRuns  int64
 	StatChecks   int64
 	StatReuses   int64
 	ContentReads int64
+	DirProbes    int64
 }
 
 type snapshotDiagnostics struct {
@@ -64,6 +65,7 @@ type snapshotDiagnostics struct {
 	statChecks  atomic.Int64
 	statReuses  atomic.Int64
 	contentRead atomic.Int64
+	dirProbes   atomic.Int64
 }
 
 func (d *snapshotDiagnostics) observe(fn func(SurveyEvent)) func() {
@@ -138,6 +140,7 @@ func (d *snapshotDiagnostics) snapshot() SnapshotMetrics {
 		StatChecks:   d.statChecks.Load(),
 		StatReuses:   d.statReuses.Load(),
 		ContentReads: d.contentRead.Load(),
+		DirProbes:    d.dirProbes.Load(),
 	}
 }
 
