@@ -1,24 +1,36 @@
-import { createSignal } from "solid-js";
+import { createSignal, type Signal } from "solid-js";
 
 /** Source history pairs this ID with the host path minus its leading slash. */
 const outsideRoots = new Map<string, string>();
+const outsideRootVersions = new Map<string, Signal<number>>();
 const [outsideRootVersion, bumpOutsideRootVersion] = createSignal(0);
 
 export const OUTSIDE_ROOT_LABEL = "Outside project";
 
+function outsideRootVersionSignal(projectId: string): Signal<number> {
+  let entry = outsideRootVersions.get(projectId);
+  if (!entry) {
+    entry = createSignal(0);
+    outsideRootVersions.set(projectId, entry);
+  }
+  return entry;
+}
+
 export function recordOutsideRoot(projectId: string, rootId: string): void {
   if (!rootId || outsideRoots.get(projectId) === rootId) return;
   outsideRoots.set(projectId, rootId);
+  outsideRootVersionSignal(projectId)[1](value => value + 1);
   bumpOutsideRootVersion(value => value + 1);
 }
 
 export function clearOutsideRoot(projectId: string): void {
   if (!outsideRoots.delete(projectId)) return;
+  outsideRootVersionSignal(projectId)[1](value => value + 1);
   bumpOutsideRootVersion(value => value + 1);
 }
 
 export function outsideRootId(projectId: string): string | undefined {
-  outsideRootVersion();
+  outsideRootVersionSignal(projectId)[0]();
   return outsideRoots.get(projectId);
 }
 

@@ -1,26 +1,35 @@
-import { createSignal } from "solid-js";
+import { createSignal, type Signal } from "solid-js";
 import type { SourceChatLocation } from "../../api/types.ts";
 
 // Tree addresses use location IDs. History uses the outside namespace.
 const locationsByProject = new Map<string, readonly SourceChatLocation[]>();
-const [locationsVersion, bumpLocationsVersion] = createSignal(0);
+const locationVersions = new Map<string, Signal<number>>();
 const epochs = new Map<string, number>();
 const [epochsVersion, bumpEpochsVersion] = createSignal(0);
+
+function locationVersionSignal(projectId: string): Signal<number> {
+  let entry = locationVersions.get(projectId);
+  if (!entry) {
+    entry = createSignal(0);
+    locationVersions.set(projectId, entry);
+  }
+  return entry;
+}
 
 export function recordChatLocations(projectId: string, locations: readonly SourceChatLocation[]): void {
   const current = locationsByProject.get(projectId) ?? [];
   if (current === locations || JSON.stringify(current) === JSON.stringify(locations)) return;
   locationsByProject.set(projectId, locations);
-  bumpLocationsVersion(value => value + 1);
+  locationVersionSignal(projectId)[1](value => value + 1);
 }
 
 function chatLocations(projectId: string): readonly SourceChatLocation[] {
-  locationsVersion();
+  locationVersionSignal(projectId)[0]();
   return locationsByProject.get(projectId) ?? [];
 }
 
-export function chatLocationsVersion(): number {
-  return locationsVersion();
+export function chatLocationsVersion(projectId: string): number {
+  return locationVersionSignal(projectId)[0]();
 }
 
 export function chatLocation(projectId: string, rootId: string): SourceChatLocation | undefined {

@@ -178,7 +178,7 @@ export function renderMarkdownHtml(
     opts?.requireValidatedProjectPaths === true;
   const literalHtml = opts?.literalHtml === true;
   const locationKey = projectId
-    ? `${outsideRootId(projectId) ?? ""}:${chatLocationsVersion()}`
+    ? `${outsideRootId(projectId) ?? ""}:${chatLocationsVersion(projectId)}`
     : "";
   const cacheKey = typeof source === "string"
     ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${locationKey}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`

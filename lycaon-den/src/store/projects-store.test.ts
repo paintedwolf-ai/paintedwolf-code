@@ -199,8 +199,20 @@ describe("projects-store", () => {
       {
         id: "p-cached-drop",
         name: "Cached Drop",
-        path: "/drop",
+        roots: [
+          {
+            id: "r-drop",
+            path: "/drop",
+            label: "drop",
+            is_primary: true,
+            added_at: "2025-01-01T00:00:00Z",
+            kind: "attached",
+          },
+        ],
         outside_root_id: "out-cached-drop",
+        roots_generation: 0,
+        session_count: 0,
+        starred: false,
         is_draft: false,
         promotion: null,
         last_opened_at: "2025-01-01T00:00:00Z",
@@ -209,8 +221,20 @@ describe("projects-store", () => {
       {
         id: "p-refresh",
         name: "Refresh",
-        path: "/refresh",
+        roots: [
+          {
+            id: "r-refresh",
+            path: "/refresh",
+            label: "refresh",
+            is_primary: true,
+            added_at: "2025-01-01T00:00:00Z",
+            kind: "attached",
+          },
+        ],
         outside_root_id: "out-cached-old",
+        roots_generation: 0,
+        session_count: 0,
+        starred: false,
         is_draft: false,
         promotion: null,
         last_opened_at: "2025-01-02T00:00:00Z",
