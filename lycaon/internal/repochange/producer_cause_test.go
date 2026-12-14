@@ -3,9 +3,14 @@ package repochange
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -87,5 +92,89 @@ func TestProducerCausePreservesDistinctAndMixedCausesAndRedactsPaths(t *testing.
 	}
 	if strings.Contains(buf.String(), root) {
 		t.Fatalf("repochange publication log leaked raw root path")
+	}
+}
+
+func TestWatcherErrorDiagnosticsUseBoundedClassAndRedactPath(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(observability.NewRedactingHandler(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	root := t.TempDir()
+	secretSubpath := filepath.Join(root, "private-tenant-workspace", "nested", ".env")
+	wrappedErr := fmt.Errorf("inotify add watch: %w", &os.PathError{
+		Op:   "open",
+		Path: secretSubpath,
+		Err:  syscall.EACCES,
+	})
+
+	d := newDebouncer(10 * time.Millisecond)
+	defer func() { _ = d.retire(context.Background()) }()
+	w := &worktreeWatcher{
+		root:     root,
+		debounce: d,
+	}
+
+	var mu sync.Mutex
+	var events []Event
+	stop := RegisterObserver(func(_ context.Context, ev Event) {
+		if physicalDir(ev.ProjectDir) == physicalDir(root) {
+			mu.Lock()
+			events = append(events, ev)
+			mu.Unlock()
+		}
+	})
+	defer stop()
+
+	w.handleWatcherError(t.Context(), wrappedErr)
+	d.flush(t.Context())
+
+	w.mu.Lock()
+	faulted := w.faulted
+	streamErrors := w.streamErrors
+	w.mu.Unlock()
+	if !faulted || streamErrors != 1 {
+		t.Fatalf("recovery state: faulted=%v streamErrors=%d, want true and 1", faulted, streamErrors)
+	}
+
+	mu.Lock()
+	gotEvents := append([]Event(nil), events...)
+	mu.Unlock()
+	if len(gotEvents) == 0 || gotEvents[0].ProducerCause != CauseWatcherDrop {
+		t.Fatalf("expected resync event with CauseWatcherDrop, got %+v", gotEvents)
+	}
+
+	rawLog := buf.String()
+	if strings.Contains(rawLog, root) || strings.Contains(rawLog, "private-tenant-workspace") || strings.Contains(rawLog, secretSubpath) {
+		t.Fatalf("watcher error diagnostic leaked raw path: %s", rawLog)
+	}
+	var sawRecord bool
+	for _, line := range strings.Split(strings.TrimSpace(rawLog), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("decode log line: %v", err)
+		}
+		if rec["msg"] == "worktree watcher coverage interrupted" {
+			sawRecord = true
+			if rec["error_class"] != "permission_denied" {
+				t.Fatalf("error_class = %v, want permission_denied", rec["error_class"])
+			}
+			if rec["root_hash"] != observability.OpaqueRootHash(root) {
+				t.Fatalf("root_hash = %v, want %q", rec["root_hash"], observability.OpaqueRootHash(root))
+			}
+		}
+	}
+	if !sawRecord {
+		t.Fatalf("missing worktree watcher coverage interrupted log record in: %s", rawLog)
+	}
+	if got := watchErrorClass(fmt.Errorf("wrap: %w", &os.PathError{Op: "stat", Path: secretSubpath, Err: syscall.EIO})); got != "path_error" {
+		t.Fatalf("watchErrorClass(wrapped PathError EIO) = %q, want path_error", got)
+	}
+	if got := watchErrorClass(syscall.ENOSPC); got != "watch_limit" {
+		t.Fatalf("watchErrorClass(ENOSPC) = %q, want watch_limit", got)
 	}
 }
