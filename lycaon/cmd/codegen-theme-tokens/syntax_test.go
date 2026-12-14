@@ -48,7 +48,7 @@ func TestSyntaxAuthorFieldsReachThemeDecoder(t *testing.T) {
 			default:
 				t.Fatalf("%s/%s unexpected property %v", scope.ID, key, spec)
 			}
-			body, err := yaml.Marshal(map[string]any{"color":"#aabbcc", key:value})
+			body, err := yaml.Marshal(map[string]any{"color": "#aabbcc", key: value})
 			testutil.FailErr(t, "marshal syntax property", err)
 			var decoded contribution.SyntaxEntry
 			testutil.FailErr(t, "decode syntax property", yaml.Unmarshal(body, &decoded))
