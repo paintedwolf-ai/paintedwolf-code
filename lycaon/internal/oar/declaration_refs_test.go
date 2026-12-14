@@ -27,19 +27,12 @@ profile_map:
     agent.finalize: worker.finalize
     model.input: content.input
   unsupported: [model.output, model.tool_result]
-anchor_stages:
-  tool.pre_invoke: pre_invoke
-  tool.handler: tool_handler
-  tool.post_invoke: post_tool
-  coordinator.post_turn: post_turn
-  worker.finalize: finalize
-  content.input: pre_invoke
 activity_window: 16
 detectors: []
 expression_nodes_max: 256
 host_facts:
-  - name: paintedwolf.audited_present
-    type: bool
+  - name: paintedwolf.anchor
+    type: string
   - name: paintedwolf.audited_orphan
     type: bool
   - name: paintedwolf.can_ask_user
@@ -48,24 +41,23 @@ host_facts:
 	if err := os.WriteFile(filepath.Join(anchors, "oar-profile.yaml"), []byte(profile), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	policy := filepath.Join(module, "config", "packs", "painted-wolf", "platform", "policy")
-	if err := os.MkdirAll(policy, 0o755); err != nil {
-		testutil.FailErr(t, "create directory", err)
-	}
-	rule := "when: paintedwolf.audited_present == true\n"
-	if err := os.WriteFile(filepath.Join(policy, "CONSUMER.yaml"), []byte(rule), 0o644); err != nil {
-		testutil.FailErr(t, "write file", err)
-	}
-	for _, rel := range []string{"THIRD-PARTY-NOTICES.md", "lycaon-den/src-tauri/THIRD-PARTY-NOTICES.md"} {
+	// Mentioning paintedwolf.audited_orphan in docs, comments, or rule text
+	// cannot satisfy a missing production binding.
+	for _, rel := range []string{
+		"docs/generated/host-facts.md",
+		"docs/notes.md",
+		"THIRD-PARTY-NOTICES.md",
+		"lycaon/internal/example_comment.go",
+	} {
 		path := filepath.Join(root, rel)
-		testutil.FailErr(t, "create notices directory", os.MkdirAll(filepath.Dir(path), 0o755))
-		testutil.FailErr(t, "write generated notices", os.WriteFile(path, []byte("paintedwolf.audited_orphan"), 0o644))
+		testutil.FailErr(t, "create directory", os.MkdirAll(filepath.Dir(path), 0o755))
+		testutil.FailErr(t, "write text reference", os.WriteFile(path, []byte("// paintedwolf.audited_orphan\n"), 0o644))
 	}
 	got, err := UnreferencedDeclaredFacts(module)
 	testutil.FailErr(t, "UnreferencedDeclaredFacts failed", err)
-	// can_ask_user has no literal reference in the fixture tree but is in the
-	// live recovery publication set, so only the truly unreferenced fact is
-	// flagged.
+	// paintedwolf.anchor and paintedwolf.can_ask_user both have live typed
+	// production bindings even with zero shipped rule consumers; only the
+	// unbound declaration is flagged despite textual mentions in docs and code.
 	if len(got) != 1 || got[0] != "paintedwolf.audited_orphan" {
 		t.Fatalf("unreferenced = %q, want [paintedwolf.audited_orphan]", got)
 	}

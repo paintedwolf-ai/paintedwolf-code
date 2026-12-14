@@ -200,7 +200,7 @@ func writeOARFunctionsSection(
 
 func formatOARBindings(regs []oar.BindingRegistration, resolver *SymbolResolver) (source, ctxCol, captureCol string, err error) {
 	if len(regs) == 0 {
-		return "unbound (pending producer binding)", "declared environment", "declared zero default", nil
+		return "", "", "", fmt.Errorf("unbound OAR observation: no registered production binding")
 	}
 	var sources, contexts, captures []string
 	for _, reg := range regs {
