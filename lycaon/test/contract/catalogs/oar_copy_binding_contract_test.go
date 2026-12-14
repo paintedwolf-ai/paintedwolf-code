@@ -46,6 +46,7 @@ func TestStockRecallRepairsFollowFrozenRequest(t *testing.T) {
 		}
 		callers++
 		t.Run(rule.ID, func(t *testing.T) {
+			t.Parallel()
 			for _, tc := range []struct {
 				name       string
 				offered    []string
@@ -56,6 +57,7 @@ func TestStockRecallRepairsFollowFrozenRequest(t *testing.T) {
 				{"absent", nil, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
 					ctx := t.Context()
 					if tc.offered != nil {
 						request := toolreach.Offered(tc.offered).WithPrograms(func(string) bool { return true })
