@@ -556,16 +556,29 @@ func TestProductionWorkflowAssemblyAndActualOperationGateRecallScanAuthority(t *
 
 		t.Run("last_view_scan_summary_deny_omits_recall", func(t *testing.T) {
 			packDir := writeProfileOverridePack(t, "legacy-last-view-deny", map[string]string{
-				"coordinator": "id: coordinator\ndescription: legacy scan_summary granted then denied\ncommand_effects: [read_only]\ntools:\n  skills_read: sticky\n  scan_summary: sticky\ndeny_tools:\n  - scan_summary\n",
+				"coordinator":      "id: coordinator\ndescription: legacy scan_summary granted then denied\ncommand_effects: [read_only]\ntools:\n  skills_read: sticky\n  scan_summary: sticky\ndeny_tools:\n  - scan_summary\n",
+				"explore_readonly": "id: explore_readonly\ndescription: worker legacy scan_summary granted then denied\ncommand_effects: [read_only]\ntools:\n  complete_leg: sticky\n  skills_read: sticky\n  scan_summary: sticky\ndeny_tools:\n  - scan_summary\n",
 			})
-			offered, results, _ := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
-				return []api.ToolCall{scanSummaryCall("call-summary", scanID), retiredScanSummaryCall(scanID)}
+			t.Run("worker_profile_access_omits_recall", func(t *testing.T) {
+				offered, results, _ := runProductionWorkerScanScript(t, packDir, func(scanID string) []api.ToolCall {
+					return []api.ToolCall{scanSummaryCall("call-summary", scanID), retiredScanSummaryCall(scanID)}
+				})
+				if _, ok := findOfferedTool(offered, "recall"); ok {
+					t.Fatalf("expected recall omitted on profile-scoped worker when last legacy view is denied, got %v", wiring.SortedToolNamesFromMeta(offered))
+				}
+				assertRecallRejectedWithCode(t, results, "call-summary", "TOOL_NOT_OFFERED")
+				assertRecallRejectedWithCode(t, results, "call-retired-scan-summary", "TOOL_NOT_OFFERED")
 			})
-			if _, ok := findOfferedTool(offered, "recall"); ok {
-				t.Fatalf("expected recall omitted when last legacy view is denied, got %v", wiring.SortedToolNamesFromMeta(offered))
-			}
-			assertRecallRejectedWithCode(t, results, "call-summary", "TOOL_NOT_OFFERED")
-			assertRecallRejectedWithCode(t, results, "call-retired-scan-summary", "TOOL_NOT_OFFERED")
+			t.Run("coordinator_broadened_access_still_denies_view", func(t *testing.T) {
+				offered, results, _ := runProductionCoordinatorScanScript(t, packDir, func(scanID string) []api.ToolCall {
+					return []api.ToolCall{scanSummaryCall("call-summary", scanID), retiredScanSummaryCall(scanID)}
+				})
+				if meta, ok := findOfferedTool(offered, "recall"); ok && slices.Contains(meta.RecallViews, "scan.summary") {
+					t.Fatalf("denied scan.summary leaked into coordinator RecallViews: %v", meta.RecallViews)
+				}
+				assertRecallRejectedWithCode(t, results, "call-summary", "COORDINATOR_TOOL_DENIED")
+				assertRecallRejectedWithCode(t, results, "call-retired-scan-summary", "TOOL_NOT_OFFERED")
+			})
 		})
 
 		t.Run("whole_successor_deny_overrides_legacy_grant", func(t *testing.T) {
