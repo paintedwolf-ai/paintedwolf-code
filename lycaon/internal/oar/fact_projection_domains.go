@@ -73,15 +73,15 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 		name string
 		fn   func(*SourcePublisher) error
 	}{
-		{FactCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandOperationReachable, false) }},
-		{FactCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandExternalReachable, false) }},
-		{FactAdmittedProcessCapabilityFields.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAdmittedProcessCapabilityFields, []string{}) }},
-		{FactCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, FactCommandLoadableWithoutSchema, false) }},
-		{FactAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAdmittedCommandForms, []string{}) }},
-		{FactAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAskUserSecretAllowed, false) }},
-		{FactAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, FactAskUserLoadableWithoutSchema, false) }},
-		{FactTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, FactTaskCallable, false) }},
-		{FactSurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, FactSurfaceSnapshotHandles, []string{}) }},
+		{KeyCommandOperationReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandOperationReachable, false) }},
+		{KeyCommandExternalReachable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandExternalReachable, false) }},
+		{KeyAdmittedProcessCapabilityFields.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedProcessCapabilityFields, []string{}) }},
+		{KeyCommandLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyCommandLoadableWithoutSchema, false) }},
+		{KeyAdmittedCommandForms.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAdmittedCommandForms, []string{}) }},
+		{KeyAskUserSecretAllowed.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserSecretAllowed, false) }},
+		{KeyAskUserLoadableWithoutSchema.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyAskUserLoadableWithoutSchema, false) }},
+		{KeyTaskCallable.Name, func(p *SourcePublisher) error { return PublishFact(p, KeyTaskCallable, false) }},
+		{KeySurfaceSnapshotHandles.Name, func(p *SourcePublisher) error { return PublishFact(p, KeySurfaceSnapshotHandles, []string{}) }},
 	} {
 		if err := publishDefault(item.name, item.fn); err != nil {
 			return err
@@ -125,9 +125,9 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 		if err != nil || reg.Authority != AuthorityDiagnostic || reg.Source.Kind != SourceDiagnostic || reg.Source.Symbol != DiagnosticProjectionSourceSymbol {
 			continue
 		}
-		val, ok := coerceDiagnosticBoundaryValue(reg.FactType, raw[name])
+		val, ok := coerceDiagnosticBoundaryValue(reg.KeyType, raw[name])
 		if !ok {
-			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.FactType)
+			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.KeyType)
 		}
 		if diagPub == nil {
 			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
@@ -142,7 +142,7 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 	return nil
 }
 
-func coerceDiagnosticBoundaryValue(typ oarcore.FactType, value any) (any, bool) {
+func coerceDiagnosticBoundaryValue(typ oarcore.KeyType, value any) (any, bool) {
 	switch typ {
 	case oarcore.TypeString:
 		if value == nil {
@@ -316,7 +316,7 @@ func publishFixtureObservations(pub *FactPublisher, gc *GuardContext, decl *Engi
 	return nil
 }
 
-func decodeFixtureFactValue(typ oarcore.FactType, raw any) any {
+func decodeFixtureFactValue(typ oarcore.KeyType, raw any) any {
 	switch typ {
 	case oarcore.TypeInt:
 		if f, ok := raw.(float64); ok && f >= -0x1p63 && f < 0x1p63 && math.Trunc(f) == f {

@@ -80,9 +80,9 @@ func collectOARFactKeyEntries(decl *oar.EngineDeclaration, env *oarcore.Environm
 			if isHost {
 				bare = strings.TrimPrefix(name, hostPrefix)
 			}
-			varName := "Fact" + goFieldNameForFact(bare)
+			varName := "Key" + goFieldNameForFact(bare)
 			if usedNames[varName] {
-				varName = "FactHost" + goFieldNameForFact(bare)
+				varName = "KeyHost" + goFieldNameForFact(bare)
 			}
 			if usedNames[varName] {
 				return nil, fmt.Errorf("duplicate generated OAR fact key identifier %q for %q", varName, name)

@@ -41,8 +41,8 @@ func TestHostBindingsCoverEveryDeclaredFactWithZeroExemptions(t *testing.T) {
 			continue
 		}
 		for _, reg := range regs {
-			if reg.FactType != factDecl.Type {
-				t.Errorf("fact %s binding type = %s, want %s", name, reg.FactType, factDecl.Type)
+			if reg.KeyType != factDecl.Type {
+				t.Errorf("fact %s binding type = %s, want %s", name, reg.KeyType, factDecl.Type)
 			}
 		}
 	}
@@ -455,10 +455,10 @@ what: "task callable"
 
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
-	RegisterRecoveryProvider(gcA, FactTaskCallable, func(*GuardContext) bool { return true })
+	RegisterRecoveryProvider(gcA, KeyTaskCallable, func(*GuardContext) bool { return true })
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
-	RegisterRecoveryProvider(gcB, FactTaskCallable, func(*GuardContext) bool { return false })
+	RegisterRecoveryProvider(gcB, KeyTaskCallable, func(*GuardContext) bool { return false })
 
 	resA1, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcA)
 	testutil.FailErr(t, "EvaluateBlock sess-a #1", err)

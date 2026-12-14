@@ -40,29 +40,29 @@ func RegisterRecoveryFacts(ctx context.Context, gc *oar.GuardContext) {
 	if !gc.Workers.ProfileMutationCapable && (request.Program("edit") || request.Status("edit") == toolreach.Callable || request.Status("write") == toolreach.Callable || request.Status("code_rewrite") == toolreach.Callable) {
 		gc.Workers.ProfileMutationCapable = true
 	}
-	oar.RegisterRecoveryProvider(gc, oar.FactOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
+	oar.RegisterRecoveryProvider(gc, oar.KeyOfferedTools, func(*oar.GuardContext) []string { return request.OfferedNames() })
 	observeCommandOp := func(target *oar.GuardContext) error {
 		target.ObserveCommandOperationReach()
 		return nil
 	}
-	gc.RegisterProvider(oar.FactCommandOperationReachable.Name, observeCommandOp)
-	gc.RegisterProvider(oar.FactAdmittedCommandForms.Name, observeCommandOp)
-	oar.RegisterRecoveryProvider(gc, oar.FactCommandExternalReachable, func(*oar.GuardContext) bool {
+	gc.RegisterProvider(oar.KeyCommandOperationReachable.Name, observeCommandOp)
+	gc.RegisterProvider(oar.KeyAdmittedCommandForms.Name, observeCommandOp)
+	oar.RegisterRecoveryProvider(gc, oar.KeyCommandExternalReachable, func(*oar.GuardContext) bool {
 		return request.Known() && request.ProgramMode("external", "dispatch")
 	})
 	sessCtx := curationctx.SessionFrom(ctx)
 	askMode := func(target *oar.GuardContext) bool {
 		return api.SessionMode(target.Session.SessionMode) == api.SessionModeAsk || api.SessionMode(sessCtx.Mode) == api.SessionModeAsk
 	}
-	oar.RegisterRecoveryProvider(gc, oar.FactAskUserSecretAllowed, func(target *oar.GuardContext) bool {
+	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserSecretAllowed, func(target *oar.GuardContext) bool {
 		return !askMode(target) && request.AskUserAcceptsSecret()
 	})
-	oar.RegisterRecoveryProvider(gc, oar.FactAskUserLoadableWithoutSchema, func(target *oar.GuardContext) bool {
+	oar.RegisterRecoveryProvider(gc, oar.KeyAskUserLoadableWithoutSchema, func(target *oar.GuardContext) bool {
 		_, hasSchema := request.ToolSchema("ask_user")
 		return !askMode(target) && request.Status("ask_user") == toolreach.Loadable && !hasSchema
 	})
-	oar.RegisterRecoveryProvider(gc, oar.FactTaskCallable, func(*oar.GuardContext) bool { return request.Status("task") == toolreach.Callable })
-	oar.RegisterRecoveryProvider(gc, oar.FactSurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
+	oar.RegisterRecoveryProvider(gc, oar.KeyTaskCallable, func(*oar.GuardContext) bool { return request.Status("task") == toolreach.Callable })
+	oar.RegisterRecoveryProvider(gc, oar.KeySurfaceSnapshotHandles, func(*oar.GuardContext) []string { return mintableSurfaceSnapshotHandles(request) })
 	registerCommandFormRecoveryFacts(ctx, gc, request)
 	for _, fact := range oar.CanCallFacts() {
 		tool := strings.TrimPrefix(fact, "can_")
