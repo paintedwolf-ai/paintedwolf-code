@@ -225,6 +225,10 @@ func buildReaderFacts(
 	mutationCapable := toolSetMutationCapable(allReachable, runnerMutates)
 
 	catalog, _ := extpacks.CatalogForConsumers()
+	readerBindings, err := HostReaderBindings(catalog)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reader bindings: %w", err)
+	}
 	schemas := host.Schemas
 	if (schemas == nil || len(schemas.Tools) == 0) && catalog != nil {
 		if loadedSchemas, err := loadToolSchemaCached(catalog); err == nil && loadedSchemas != nil {
@@ -277,19 +281,11 @@ func buildReaderFacts(
 		CanSpawnWebResearch:           canSpawnWeb,
 		CanSpawnWorkers:               canSpawnWorkers,
 		CapsVision:                    false,
-		CommandExternalHidden:         host.CommandExternalHidden,
-		CommandExternalShown:          !host.CommandExternalHidden,
 		CommandOnFloor:                commandOnFloor,
 		ExecutionMode:                 mode,
-		HasAnyGitRoot:                 hasAnyGit,
 		HasFileTools:                  host.RootCount > 0 && hasOfferedProjectFileTool(offeredSet),
-		HasGit:                        host.HasGit,
-		HasWorkspaceRoots:             host.RootCount > 0,
-		IsCoordinator:                 isCoordinator,
 		MoreToolsLoadable:             false,
-		MultiRoot:                     host.RootCount > 1,
 		NativeEditLimitMiB:            readcaps.MaxMutationBytes >> 20,
-		OnWorkerBranch:                host.OnWorkerBranch,
 		ProfileCommandMutation:        command.mutation,
 		ProfileCommandExternalExec:    command.externalExec,
 		ProfileCommandNetworkEgress:   command.networkEgress,
@@ -308,8 +304,6 @@ func buildReaderFacts(
 		ProgressGatedTools:            progressGatedOfferedTools(offeredSet, command.mutation),
 		ProgressUngatedLifecycleTools: progress.UngatedLifecycleTools(offeredSet),
 		RecallMayWiden:                isCoordinator,
-		ReviewsConfinedWrites:         host.ReviewsConfinedWrites,
-		RootCount:                     host.RootCount,
 		RunnerCapabilityRequestTools:  projectedSchemaTools(offered, effectiveSchemas, "capability_request", true),
 		RunnerInlineWaitSeconds:       int(toolcontract.ProgramInlineWait / time.Second),
 		RunnerParkSeconds:             int(toolcontract.ProgramParkThreshold / time.Second),
@@ -323,15 +317,10 @@ func buildReaderFacts(
 		RunnerSocketTools:             runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilitySocket, "capability_request.socket_paths", connects),
 		RunnerSocksProxyTools:         projectedSchemaTools(offered, effectiveSchemas, "socks_proxy", false),
 		RunnerWriteRootTools:          runnerCapabilityTools(offered, effectiveSchemas, explicitProjected, toolcontract.CapabilityWriteRoot, "capability_request.write_root", command.mutation && command.externalExec),
-		SessionMode:                   sessionMode,
-		SessionScratchDir:             strings.TrimSpace(host.SessionScratchDir),
-		SurfaceID:                     surfaceID,
 		ToolCheckScanDrilldownTools:   scanDrilldownToolsForCheck(offeredSet),
 		ToolCheckSurveyTools:          surveyTools,
 		ToolCheckVerifyTools:          verifyToolsForCheck(offeredSet, command.externalExec),
 		ToolCheckWriteTools:           writeTools,
-		ToolProfile:                   profileID,
-		WebSearchEnabled:              host.WebSearch,
 	}
 
 	if isCoordinator {
@@ -344,10 +333,14 @@ func buildReaderFacts(
 		}
 	}
 
-	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
+	if err := populateReaderFamilyMaps(rawCanRequest, reachHeld, readerBindings.Vocabulary(), &f); err != nil {
 		return nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	projected := f.Map()
+	if err := publishWiredReaderFacts(readerBindings, isCoordinator, host, turn, offeredSet, projected); err != nil {
+		return nil, nil, err
+	}
+	return projected, effectiveSchemas, nil
 }
 
 func secretVariableReaderFacts(
@@ -369,34 +362,10 @@ func secretVariableReaderFacts(
 }
 
 func populateReaderFamilyMaps(
-	webSearch bool,
-	offeredSet, rawCanRequest, reachHeld map[string]bool,
-	catalog *extpacks.EffectiveCatalog,
+	rawCanRequest, reachHeld map[string]bool,
+	vocab ReaderFactVocabulary,
 	f *ReaderFacts,
 ) error {
-	vocab, err := BuildReaderFactVocabulary(catalog)
-	if err != nil {
-		return err
-	}
-	f.ProfileHas = make(map[string]bool, len(vocab.Tools))
-	for name := range vocab.Tools {
-		if _, isScalar := declaredReaderFactScalars["profile_has_"+name]; isScalar {
-			continue
-		}
-		f.ProfileHas[name] = offeredSet[name]
-	}
-	for name, ok := range offeredSet {
-		if ok && toolschema.ValidToolName(name) {
-			if _, isScalar := declaredReaderFactScalars["profile_has_"+name]; !isScalar {
-				f.ProfileHas[name] = true
-			}
-		}
-	}
-	if !webSearch {
-		f.ProfileHas["fetch_url"] = false
-		f.ProfileHas["web_search"] = false
-	}
-
 	f.ProfileCanRequest = make(map[string]bool, len(vocab.Tools))
 	for name := range vocab.Tools {
 		f.ProfileCanRequest[name] = rawCanRequest[name]

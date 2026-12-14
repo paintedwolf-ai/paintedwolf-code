@@ -187,6 +187,9 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
 	}
+	if tr.ReviewDetails != nil {
+		gc.ReviewObservation = tr.ReviewDetails
+	}
 	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
 	if tr.ArgumentValidation {
 		gc.Invocation.ArgValidationErrors = AppendUnique(gc.Invocation.ArgValidationErrors, code)
