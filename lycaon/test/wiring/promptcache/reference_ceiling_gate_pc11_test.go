@@ -478,9 +478,11 @@ type pc11ScriptedOccurrenceSizes struct {
 
 const (
 	// Fixed-width synthetic source metadata matching invocation.SourceRevisionForRoot
-	// (UUID:revision format) and SHA-256 root digest attached to settled tool receipts.
-	pc11SynthSourceRevision   = "00000000-0000-4000-8000-000000000099:1"
-	pc11SynthSourceRootDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+	// (UUID:revision format), SHA-256 root digest, and session output path attached
+	// to settled tool receipts.
+	pc11SynthSourceRevision    = "00000000-0000-4000-8000-000000000099:1"
+	pc11SynthSourceRootDigest  = "0000000000000000000000000000000000000000000000000000000000000000"
+	pc11SynthCommandOutputPath = "/var/folders/pw/session-output/sessions/00000000-0000-4000-8000-000000000021/outputs/00000000-0000-4000-8000-000000000002-stdout.log"
 )
 
 func pc11CountPair(counter promptcachesim.UnitCounter, a, b string) (int, error) {
@@ -541,7 +543,7 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 		Outputs: []api.CommandProgramOutputWindow{{
 			Stream:      "stdout",
 			Ref:         "stdout:" + progID,
-			OutputPath:  "/tmp/pw-h48-cmd/out-00000001.log",
+			OutputPath:  pc11SynthCommandOutputPath,
 			TotalBytes:  int64(len(stdout)),
 			TotalLines:  lineCount,
 			Complete:    true,
@@ -795,6 +797,7 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 		invID         = "00000000-0000-4000-8000-000000000001"
 		progID        = "00000000-0000-4000-8000-000000000002"
 		activityID    = "00000000-0000-4000-8000-000000000004"
+		asstMsgID     = "00000000-0000-4000-8000-000000000005"
 		catalogDigest = "0000000000000000000000000000000000000000000000000000000000000001"
 		sourceDigest  = "0000000000000000000000000000000000000000000000000000000000000002"
 	)
@@ -829,10 +832,19 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 		Kind:      "chat",
 		ToolCalls: []any{},
 		ToolResult: &api.ToolResult{
-			ToolCallID: callID,
-			Tool:       "command",
-			Outcome:    api.ToolResultOutcomeCompleted,
-			ToolArgs:   map[string]any{"command": "cat pkg/mod001.go"},
+			ToolCallID:         callID,
+			AssistantMessageID: asstMsgID,
+			Tool:               "command",
+			DisplaySubject:     "cat pkg/mod001.go",
+			Outcome:            api.ToolResultOutcomeCompleted,
+			UiVisibility:       api.ToolResultUiVisibilityNormal,
+			ToolArgs:           map[string]any{"command": "cat pkg/mod001.go"},
+			CardFacts: []api.ActionFact{{
+				Kind:  api.ActionFactSourceObservation,
+				Count: 1,
+				Noun:  "file",
+				Items: []string{"pkg/mod001.go"},
+			}},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:               progID,
 				ParentReceiptID:  invID,
@@ -862,7 +874,7 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 				Outputs: []api.CommandProgramOutputWindow{{
 					Stream:      "stdout",
 					Ref:         "stdout:" + progID,
-					OutputPath:  "/tmp/pw-h48-cmd/out-00000001.log",
+					OutputPath:  pc11SynthCommandOutputPath,
 					TotalBytes:  int64(len(mod001RawJSON)),
 					TotalLines:  lineCount,
 					Complete:    true,
@@ -886,7 +898,7 @@ func pc11BuildStoredCommandRecordEnvelope(msgID, callID, mod001RawJSON string) (
 // structurally verifies handles, selected record coordinates, recorded source
 // separation, matching tool identity, and tool_feedback invocation binding.
 func pc11ProjectRecallBlocks(
-	callID, invID, msgID string,
+	callID, invID, msgID, recallHandle string,
 	expectedHandles []string,
 	res recall.Result,
 	expectRecorded bool,
@@ -898,11 +910,17 @@ func pc11ProjectRecallBlocks(
 		return nil, fmt.Errorf("marshal recall result (%s): %w", callID, err)
 	}
 	body := string(raw)
+	var msgHandles []string
+	if recallHandle != "" {
+		body = guidance.PrependHandleTag(body, recallHandle)
+		msgHandles = []string{recallHandle}
+	}
 	msg := api.Message{
-		ID:      msgID,
-		Role:    api.MessageRoleTool,
-		Origin:  api.MessageOriginTool,
-		Content: body,
+		ID:              msgID,
+		Role:            api.MessageRoleTool,
+		Origin:          api.MessageOriginTool,
+		Content:         body,
+		EvidenceHandles: msgHandles,
 		ContentParts: []api.MessageContentPart{{
 			Content:   body,
 			Origin:    api.MessageOriginTool,
@@ -998,7 +1016,7 @@ func pc11MeasureRecallIndexTurn(
 		return 0, recall.Result{}, fmt.Errorf("configlayout.FindModuleRoot returned empty")
 	}
 	nextAction, err := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
-		RenderGuidance(context.Background(), "recall/record-request", nil)
+		RenderGuidance(context.Background(), "recall/record-request", map[string]any{"can_recall_history": true})
 	if err != nil {
 		return 0, recall.Result{}, fmt.Errorf("render recall/record-request guidance: %w", err)
 	}
@@ -1010,7 +1028,7 @@ func pc11MeasureRecallIndexTurn(
 		NextAction:  strings.TrimSpace(nextAction),
 		Receipt:     recall.Receipt{Tool: recall.ToolName, PathsTouched: len(idxEntries), BytesReturned: idxBytes},
 	}
-	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, mod001Handles, idxRes, false, "", "")
+	idxBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_idx", idxInvID, idxResMsgID, "recall#1", mod001Handles, idxRes, false, "", "")
 	if err != nil {
 		return 0, recall.Result{}, err
 	}
@@ -1113,8 +1131,18 @@ func pc11MeasureRecallRecordTurn(
 	}
 	if bodyRes.Truncated {
 		bodyRes.Count.Relation = recall.RelationAtLeast
+		root := configlayout.FindModuleRoot()
+		if root == "" {
+			return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+		}
+		contAction, contErr := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root}).
+			RenderGuidance(context.Background(), "recall/history-continuation", map[string]any{"can_recall_history": true})
+		if contErr != nil {
+			return 0, fmt.Errorf("render recall/history-continuation guidance: %w", contErr)
+		}
+		bodyRes.NextAction = strings.TrimSpace(contAction)
 	}
-	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, selected.Handles, bodyRes, true, pageContent, "command")
+	bodyBlocks, err := pc11ProjectRecallBlocks("call_h48_rec_body", bodyInvID, bodyResMsgID, "recall#2", selected.Handles, bodyRes, true, pageContent, "command")
 	if err != nil {
 		return 0, err
 	}
@@ -1538,6 +1566,11 @@ func measurePC11ExecutableScriptedSources(
 	coordMin := max(minEligible, coordPrompt+standingAgentsMDTokens)
 	workerMin := max(minEligible, workerPromptTokens+workerToolTok)
 
+	workerLegTok, err := pc11CountWorkerLegInject(counter, workerTools)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+
 	return pc11ExecutableSourceCounts{
 		coordStandingMin:    coordMin,
 		coordStandingDriver: coordDriver,
@@ -1548,8 +1581,36 @@ func measurePC11ExecutableScriptedSources(
 		occ:                 occ,
 		volatileTailBase:    volatileBase,
 		volatileTailWorkers: volatileBase + boardTok + threeWorkerRowsTok,
-		workerVolatileTail:  execStateTok,
+		workerVolatileTail:  execStateTok + workerLegTok,
 	}, nil
+}
+
+// pc11CountWorkerLegInject renders the real worker-leg volatile tail inject
+// appended by assembly/engine.go:336 on every worker turn.
+func pc11CountWorkerLegInject(counter promptcachesim.UnitCounter, workerTools []string) (int, error) {
+	const synthWorkerSessionID = "00000000-0000-4000-8000-000000000033"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return 0, fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	reader, err := prompts.DeclaredReader(nil, orchestration.ProfileRepoResearcher)
+	if err != nil {
+		return 0, fmt.Errorf("declared reader for worker-leg inject: %w", err)
+	}
+	block, err := inject.RenderWorkerLegInject(context.Background(), renderer, reader, synthWorkerSessionID, inject.WorkerLegContext{
+		LegID:        "worker-a",
+		Phase:        "implement_investigate",
+		AllowedTools: workerTools,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("render worker-leg inject: %w", err)
+	}
+	if strings.TrimSpace(block) == "" {
+		return 0, nil
+	}
+	return counter.Count(block)
 }
 
 func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) (histCap, histMin int) {
