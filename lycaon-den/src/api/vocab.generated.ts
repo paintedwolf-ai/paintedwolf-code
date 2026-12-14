@@ -1317,6 +1317,7 @@ export const DETECTION_PACK_REJECT_CODE = {
 export const DRAFT_STATUS = {
   LIVE: "live",
   COMMITTED: "committed",
+  STEP: "step",
   WITHDRAWN: "withdrawn",
   REJECTED: "rejected",
 } as const satisfies Record<string, DraftStatus>;
