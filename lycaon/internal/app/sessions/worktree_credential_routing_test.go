@@ -92,6 +92,11 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		scannedPaths = append(scannedPaths, gitrepo.CanonicalDir(rootPath)+":"+path)
 		scanMu.Unlock()
 	}
+	// All primary fixture writes above must finish while primary is still
+	// unwatched so the live watcher subscribes after setup completes.
+	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != repochange.SettleUnwatched {
+		t.Fatalf("primary watcher active before credential admission: got %v, want %v", got, repochange.SettleUnwatched)
+	}
 	files.startCredentialIndex()
 	t.Cleanup(func() {
 		testutil.FailErr(t, "close credential index", files.closeCredentialIndex(context.Background()))
@@ -130,7 +135,13 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 		ProjectID: testdbseed.DefaultProjectID,
 		Roots:     []sourceledger.RootSpec{{ID: "r1", Path: primary}},
 	}))
-	repochange.SettleRootStatus(t.Context(), primary, 5*time.Second)
+	wantSettle := repochange.SettleUnproven
+	if repochange.PlatformBarrierOrdered {
+		wantSettle = repochange.SettleQuiet
+	}
+	if got := repochange.SettleRootStatus(t.Context(), primary, 5*time.Second); got != wantSettle {
+		t.Fatalf("settle initial primary watcher = %v, want %v", got, wantSettle)
+	}
 	repochange.UseDebounce(t.Context(), repochange.DefaultDebounce)()
 	testutil.FailErr(t, "settle initial primary credentials", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
