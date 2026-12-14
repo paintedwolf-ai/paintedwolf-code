@@ -86,12 +86,21 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 		gc.Anchor = AnchorToolPreInvoke
 		gc.ObservationData = map[string]any{"session_role": SessionRoleWorker}
 		gc.Published = map[string]any{SessionRoleFactName: SessionRoleCoordinator}
-		act, err := activationWithDeclaration(gc, decl)
+		pub, act, err := publishOccurrence(gc, decl)
 		if err != nil {
-			t.Fatalf("activationWithDeclaration: %v", err)
+			t.Fatalf("publishOccurrence: %v", err)
 		}
-		if got, ok := act[SessionRoleFactName].(string); !ok || got != "" {
-			t.Fatalf("session_role = %q (ok=%v), want empty zero default", got, ok)
+		if pub.Present(SessionRoleFactName) {
+			t.Fatalf("Present(%s) = true, want false when observation is absent", SessionRoleFactName)
+		}
+		if got := pub.AuthorityOf(SessionRoleFactName); got != 0 {
+			t.Fatalf("AuthorityOf(%s) = %v, want 0", SessionRoleFactName, got)
+		}
+		if got := pub.writtenBy[SessionRoleFactName]; got != "" {
+			t.Fatalf("writtenBy[%s] = %q, want empty", SessionRoleFactName, got)
+		}
+		if val, ok := act[SessionRoleFactName]; ok {
+			t.Fatalf("activation[%s] = %v (present), want absent", SessionRoleFactName, val)
 		}
 	})
 
@@ -101,9 +110,18 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 		gc.ObserveSessionRole("sess-1", "parent-1")
 		gc.ObservationData = map[string]any{"session_role": SessionRoleCoordinator}
 		gc.Published = map[string]any{SessionRoleFactName: SessionRoleCoordinator}
-		act, err := activationWithDeclaration(gc, decl)
+		pub, act, err := publishOccurrence(gc, decl)
 		if err != nil {
-			t.Fatalf("activationWithDeclaration: %v", err)
+			t.Fatalf("publishOccurrence: %v", err)
+		}
+		if !pub.Present(SessionRoleFactName) {
+			t.Fatalf("Present(%s) = false, want true", SessionRoleFactName)
+		}
+		if got := pub.AuthorityOf(SessionRoleFactName); got != AuthorityEngine {
+			t.Fatalf("AuthorityOf(%s) = %v, want %v", SessionRoleFactName, got, AuthorityEngine)
+		}
+		if got := pub.writtenBy[SessionRoleFactName]; got != SessionRoleSourceSymbol {
+			t.Fatalf("writtenBy[%s] = %q, want %q", SessionRoleFactName, got, SessionRoleSourceSymbol)
 		}
 		if got, ok := act[SessionRoleFactName].(string); !ok || got != SessionRoleWorker {
 			t.Fatalf("session_role = %q (ok=%v), want %q", got, ok, SessionRoleWorker)
@@ -131,8 +149,8 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 			role:          "rogue_role",
 			authenticated: true,
 		}
-		if _, err := activationWithDeclaration(gc, decl); err == nil || (!strings.Contains(err.Error(), "undeclared session role") && !strings.Contains(err.Error(), "unknown session role")) {
-			t.Fatalf("activationWithDeclaration(rogue_role) = %v, want undeclared/unknown role error", err)
+		if act, err := activationWithDeclaration(gc, decl); err == nil || act != nil {
+			t.Fatalf("activationWithDeclaration(rogue_role) = (act=%v, err=%v), want refusal with nil activation", act != nil, err)
 		}
 	})
 
@@ -246,6 +264,164 @@ func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 			}
 			if gotCode != tc.wantCode {
 				t.Fatalf("decision code = %q, want %q", gotCode, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestSessionRoleAbsenceDiagnosticInvalidAndRealEvaluation(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	rules := []Rule{
+		{
+			ID: "session-role-empty-default", Anchor: AnchorToolPreInvoke,
+			When: `paintedwolf.session_role == ""`,
+			Action: Action{
+				Type:   oarcore.ActionReject,
+				Code:   "ROLE_EMPTY_DEFAULT",
+				Reason: "session role defaulted to empty",
+			},
+			Enforcement: "enforce", OnError: "fail_closed",
+		},
+		{
+			ID: "session-role-coordinator-hit", Anchor: AnchorToolPreInvoke,
+			When: `paintedwolf.session_role == "coordinator"`,
+			Action: Action{
+				Type:   oarcore.ActionReject,
+				Code:   "ROLE_COORDINATOR_HIT",
+				Reason: "coordinator role matched",
+			},
+			Enforcement: "enforce", OnError: "fail_closed",
+		},
+		{
+			ID: "session-role-worker-hit", Anchor: AnchorToolPreInvoke,
+			When: `paintedwolf.session_role == "worker"`,
+			Action: Action{
+				Type:   oarcore.ActionReject,
+				Code:   "ROLE_WORKER_HIT",
+				Reason: "worker role matched",
+			},
+			Enforcement: "enforce", OnError: "fail_closed",
+		},
+	}
+	pipe, err := NewGuardPipeline(rules, nil)
+	if err != nil {
+		t.Fatalf("NewGuardPipeline: %v", err)
+	}
+
+	cases := []struct {
+		name          string
+		setup         func(*GuardContext)
+		wantErr       bool
+		wantPresent   bool
+		wantAuthority FactAuthority
+		wantWrittenBy string
+		wantVal       string
+		wantCode      string
+		wantErrored   bool
+	}{
+		{
+			name:          "absent",
+			setup:         func(*GuardContext) {},
+			wantPresent:   false,
+			wantAuthority: 0,
+			wantWrittenBy: "",
+			wantCode:      "ROLE_EMPTY_DEFAULT",
+		},
+		{
+			name: "diagnostic_only",
+			setup: func(gc *GuardContext) {
+				gc.ObservationData = map[string]any{"session_role": SessionRoleWorker}
+				gc.Published = map[string]any{SessionRoleFactName: SessionRoleCoordinator}
+			},
+			wantPresent:   false,
+			wantAuthority: 0,
+			wantWrittenBy: "",
+			wantCode:      "ROLE_EMPTY_DEFAULT",
+		},
+		{
+			name: "invalid",
+			setup: func(gc *GuardContext) {
+				gc.SessionRoleObservation = &SessionRoleObservation{
+					sourceSymbol:  SessionRoleSourceSymbol,
+					role:          "rogue_role",
+					authenticated: true,
+				}
+			},
+			wantErr:     true,
+			wantErrored: true,
+		},
+		{
+			name: "real_worker",
+			setup: func(gc *GuardContext) {
+				gc.ObserveWorkerSessionRole()
+			},
+			wantPresent:   true,
+			wantAuthority: AuthorityEngine,
+			wantWrittenBy: SessionRoleSourceSymbol,
+			wantVal:       SessionRoleWorker,
+			wantCode:      "ROLE_WORKER_HIT",
+		},
+		{
+			name: "real_coordinator",
+			setup: func(gc *GuardContext) {
+				gc.ObserveCoordinatorSessionRole()
+			},
+			wantPresent:   true,
+			wantAuthority: AuthorityEngine,
+			wantWrittenBy: SessionRoleSourceSymbol,
+			wantVal:       SessionRoleCoordinator,
+			wantCode:      "ROLE_COORDINATOR_HIT",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gc := NewGuardContext()
+			gc.Anchor = AnchorToolPreInvoke
+			tc.setup(gc)
+
+			pub, act, err := publishOccurrence(gc, decl)
+			if tc.wantErr {
+				if err == nil || pub != nil || act != nil {
+					t.Fatalf("publishOccurrence = (pub=%v, act=%v, err=%v), want refusal with nil pub and nil act", pub != nil, act != nil, err)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("publishOccurrence: %v", err)
+				}
+				if got := pub.Present(SessionRoleFactName); got != tc.wantPresent {
+					t.Fatalf("Present(%s) = %v, want %v", SessionRoleFactName, got, tc.wantPresent)
+				}
+				if got := pub.AuthorityOf(SessionRoleFactName); got != tc.wantAuthority {
+					t.Fatalf("AuthorityOf(%s) = %v, want %v", SessionRoleFactName, got, tc.wantAuthority)
+				}
+				if got := pub.writtenBy[SessionRoleFactName]; got != tc.wantWrittenBy {
+					t.Fatalf("writtenBy[%s] = %q, want %q", SessionRoleFactName, got, tc.wantWrittenBy)
+				}
+				val, presentInMap := act[SessionRoleFactName]
+				if presentInMap != tc.wantPresent {
+					t.Fatalf("activation[%s] present=%v (val=%v), want %v", SessionRoleFactName, presentInMap, val, tc.wantPresent)
+				}
+				if tc.wantPresent && val != tc.wantVal {
+					t.Fatalf("activation[%s] = %v, want %q", SessionRoleFactName, val, tc.wantVal)
+				}
+			}
+
+			res, err := pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gc)
+			if err != nil {
+				t.Fatalf("EvaluateBlock: %v", err)
+			}
+			if tc.wantErrored {
+				if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
+					t.Fatalf("invalid role must fail closed with EffectBlock, got %+v", res.Decision)
+				}
+				if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored {
+					t.Fatalf("expected TraceErrored in trace, got %+v", res.Trace.Entries)
+				}
+				return
+			}
+			if res.Decision == nil || res.Decision.Code != tc.wantCode {
+				t.Fatalf("EvaluateBlock decision = %+v, want code %q", res.Decision, tc.wantCode)
 			}
 		})
 	}
