@@ -582,6 +582,12 @@ func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 		}
 	}
 
+	// 0. Missing genuine turn ID must suppress the optional navigation note cleanly.
+	noTurnOut, noTurnFacts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "sed -n '4,6p' demo.go"}, "x := 1", 1, makeRead("inv-noturn", "", 4, 6))
+	if noTurnFacts.HasCode(sourcenav.PolicyReadContext) || noTurnOut != "x := 1" {
+		t.Fatalf("missing genuine turn ID must suppress optional note: codes=%v out=%q", noTurnFacts.Codes, noTurnOut)
+	}
+
 	// 1. Disabled SOURCE_READ_CONTEXT must not emit and must not claim dedup state.
 	for _, rule := range mgr.ToolPolicy.Pipeline.Rules().All() {
 		if rule.ID == sourcenav.PolicyReadContext {

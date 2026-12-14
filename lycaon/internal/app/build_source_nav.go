@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/project"
@@ -70,13 +69,23 @@ func (p outputReachPublisher) PublishReach(ctx context.Context, req sourcenav.Re
 	return view.OutputPath, true
 }
 
+// workspaceManifestProvider builds a snapshot-bound navcapture.CaptureManifest
+// for the exact requested project, session, attached root, and pinned view
+// using only existing in-memory catalog state (no foreground stat sweep).
 type workspaceManifestProvider struct {
-	getSession func(ctx context.Context, id string) (*api.Session, error)
-	getRoots   func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
+	getSession      func(ctx context.Context, id string) (*api.Session, error)
+	getRoots        func(ctx context.Context, sess *api.Session) ([]projectroot.RootRef, error)
+	currentSnapshot func(ctx context.Context, projectID string, roots []sourcecatalog.Root) sourcecatalog.Snapshot
+	pinForEntry     func(rootID, relPath string) string // optional existing catalog digest pin
 }
 
-func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, _ string, viewID string) (navcapture.CaptureManifest, bool) {
+func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, rootID, viewID string) (navcapture.CaptureManifest, bool) {
 	if ctx.Err() != nil || p.getSession == nil || p.getRoots == nil {
+		return navcapture.CaptureManifest{}, false
+	}
+	reqRootID := strings.TrimSpace(rootID)
+	reqViewID := strings.TrimSpace(viewID)
+	if reqRootID == "" || reqViewID == "" {
 		return navcapture.CaptureManifest{}, false
 	}
 	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
@@ -87,20 +96,42 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, _ strin
 	if err != nil || sess == nil || ctx.Err() != nil {
 		return navcapture.CaptureManifest{}, false
 	}
+	// Enforce strict session/project binding and reject worker child sessions.
+	if sess.IsWorkerChild() || strings.TrimSpace(sess.ProjectID) != meta.ProjectID {
+		return navcapture.CaptureManifest{}, false
+	}
+	// Never represent an overlay/branch view with unrelated live workspace bytes.
+	// Live catalog snapshots are valid only for the unbranched primary view.
+	if reqViewID != "primary" {
+		return navcapture.CaptureManifest{}, false
+	}
+
 	roots, err := p.getRoots(ctx, sess)
 	if err != nil || len(roots) == 0 || ctx.Err() != nil {
 		return navcapture.CaptureManifest{}, false
 	}
-	catRoots := make([]sourcecatalog.Root, 0, len(roots))
-	rootPathByID := make(map[string]string, len(roots))
+	var targetRoot projectroot.RootRef
+	foundRoot := false
 	for _, r := range roots {
-		catRoots = append(catRoots, sourcecatalog.Root{ID: r.ID, Path: r.Path})
-		rootPathByID[r.ID] = r.Path
+		if r.ID == reqRootID && strings.TrimSpace(r.Path) != "" {
+			targetRoot = r
+			foundRoot = true
+			break
+		}
 	}
-	snap := sourcecatalog.Process().Current(ctx, meta.ProjectID, catRoots)
+	if !foundRoot {
+		return navcapture.CaptureManifest{}, false
+	}
+
+	currentFn := p.currentSnapshot
+	if currentFn == nil {
+		currentFn = sourcecatalog.Process().Current
+	}
+	snap := currentFn(ctx, meta.ProjectID, []sourcecatalog.Root{{ID: targetRoot.ID, Path: targetRoot.Path}})
 	if ctx.Err() != nil {
 		return navcapture.CaptureManifest{}, false
 	}
+
 	enumerated := snap.State == sourcecatalog.StateReady && !snap.RootBoundary && !snap.Moving
 	incompleteReason := ""
 	if !enumerated {
@@ -110,28 +141,36 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, _ strin
 			incompleteReason = "manifest_incomplete"
 		}
 	}
+
 	files := make([]navcapture.PinnedFile, 0, len(snap.Entries))
 	for _, entry := range snap.Entries {
-		if entry.IsDir || entry.IsSymlink || entry.Path == "" {
+		if ctx.Err() != nil {
+			enumerated = false
+			incompleteReason = "canceled"
+			break
+		}
+		if entry.RootID != targetRoot.ID || entry.IsDir || entry.IsSymlink || entry.Path == "" {
 			continue
 		}
-		rootPath := rootPathByID[entry.RootID]
-		if rootPath == "" {
-			continue
+		rel := entry.Path
+		digest := ""
+		if p.pinForEntry != nil {
+			digest = p.pinForEntry(entry.RootID, rel)
 		}
-		absPath := filepath.Join(rootPath, filepath.FromSlash(entry.Path))
-		obs, _ := fspath.ObserveFile(absPath)
+		// Never perform a foreground stat sweep; entries without an existing
+		// catalog pin remain unpinned and are reported as partial coverage.
+		loc := fseffect.Location{Root: targetRoot.Path, Rel: filepath.FromSlash(rel)}
 		files = append(files, navcapture.PinnedFile{
-			RootID:   entry.RootID,
-			RootPath: rootPath,
-			Path:     entry.Path,
-			Size:     entry.Size,
-			Version:  obs,
+			RootID:        entry.RootID,
+			RootPath:      targetRoot.Path,
+			Path:          rel,
+			Size:          entry.Size,
+			ContentDigest: digest,
 			ReadBytes: func(readCtx context.Context) ([]byte, error) {
 				if err := readCtx.Err(); err != nil {
 					return nil, err
 				}
-				f, openErr := fseffect.OpenRead(absPath)
+				f, openErr := fseffect.OpenRead(loc)
 				if openErr != nil {
 					return nil, openErr
 				}
@@ -141,8 +180,8 @@ func (p workspaceManifestProvider) SnapshotManifest(ctx context.Context, _ strin
 		})
 	}
 	return navcapture.CaptureManifest{
-		ScopeID:          meta.ProjectID,
-		ViewID:           viewID,
+		ScopeID:          meta.ProjectID + ":" + targetRoot.ID,
+		ViewID:           reqViewID,
 		Revision:         snap.Revision,
 		Enumerated:       enumerated,
 		IncompleteReason: incompleteReason,

@@ -45,6 +45,10 @@ func (m *Service) observeSourceNavigation(
 	}
 	meta := guidance.AdvisoryDeliveryMetaFromContext(ctx)
 	turnID := firstNonEmptyTrimmed(meta.TurnID, guidance.TurnIDFromContext(ctx), raised.SourceNav.TurnID)
+	if turnID == "" {
+		// Suppress optional navigation notes when no genuine turn identity is present.
+		return sourcenav.PendingNote{}, false
+	}
 	callerID := firstNonEmptyTrimmed(meta.CallerID, raised.SourceNav.CallerID, sess.ID)
 	projectID := firstNonEmptyTrimmed(meta.ProjectID, sess.ProjectID)
 	obs := raised.SourceNav
