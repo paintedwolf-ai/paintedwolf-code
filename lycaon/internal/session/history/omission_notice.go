@@ -146,26 +146,9 @@ func parseCoverageNoticeInterval(msg api.Message) (int64, int64, bool) {
 	return from, through, true
 }
 
-// postViewOmissionIntervals clips pre-adoption omission notice intervals to
-// strictly above covered and splits them around retained rows in combined.
-// Returns ok=false if any pre-adoption notice lacks a parseable interval.
-func postViewOmissionIntervals(notices []api.Message, covered int64, combined []api.Message) ([]modelcall.HistoryOmissionInterval, bool) {
-	var raw []modelcall.HistoryOmissionInterval
-	for _, n := range notices {
-		from, through, ok := parseCoverageNoticeInterval(n)
-		if !ok {
-			return nil, false
-		}
-		if from <= covered {
-			from = covered + 1
-		}
-		if from > through {
-			continue
-		}
-		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
-	}
+func mergeOmissionIntervals(raw []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
 	if len(raw) <= 1 {
-		return raw, true
+		return raw
 	}
 	slices.SortFunc(raw, func(a, b modelcall.HistoryOmissionInterval) int {
 		if a.From != b.From {
@@ -193,7 +176,48 @@ func postViewOmissionIntervals(notices []api.Message, covered int64, combined []
 		}
 		merged = append(merged, iv)
 	}
-	return merged, true
+	return merged
+}
+
+// postViewOmissionNotices recomputes truthful post-adoption omission notices
+// from pre-adoption notices after view adoption: parseable notices are clipped
+// strictly above covered, split around retained rows in combined, and
+// re-rendered (preserving any ContentSourceAuthorityNotice prefix once on the
+// first rendered notice); unparseable notices are kept verbatim so request
+// fitting can recover coordinates or fall back safely.
+func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Message, covered int64, combined []api.Message) ([]api.Message, error) {
+	var (
+		raw              []modelcall.HistoryOmissionInterval
+		unparseable      []api.Message
+		authorityCarrier api.Message
+		hasAuthority     bool
+	)
+	for _, n := range notices {
+		from, through, ok := parseCoverageNoticeInterval(n)
+		if !ok {
+			unparseable = append(unparseable, n)
+			continue
+		}
+		if !hasAuthority && len(n.ContentParts) > 0 && n.ContentParts[0].Source == api.ContentSourceAuthorityNotice {
+			authorityCarrier = n
+			hasAuthority = true
+		}
+		if from <= covered {
+			from = covered + 1
+		}
+		if from > through {
+			continue
+		}
+		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
+	}
+	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, mergeOmissionIntervals(raw))
+	if err != nil {
+		return nil, err
+	}
+	if len(rendered) > 0 && hasAuthority {
+		rendered[0] = preserveAuthorityNoticePrefix(authorityCarrier, rendered[0])
+	}
+	return append(rendered, unparseable...), nil
 }
 
 // insertHistoryCoverageNotices places each omission notice immediately before

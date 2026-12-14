@@ -350,19 +350,20 @@ func applyViewWithSnapshot(ctx context.Context, m *Service, sess *api.Session, h
 	combined := append(append(out, within...), tail...)
 	if len(notices) > 0 {
 		effectiveCovered := viewEffectiveCoveredThrough(view, history)
-		intervals, ok := postViewOmissionIntervals(notices, effectiveCovered, combined)
-		if !ok {
-			sess.CompactionGeneration = origGen
-			return history
-		}
 		recall := m.recallAvailable != nil && m.recallAvailable(ctx, sess)
-		postNotices, noticeErr := renderOmissionNoticesForIntervals(ctx, recall, intervals)
+		postNotices, noticeErr := postViewOmissionNotices(ctx, recall, notices, effectiveCovered, combined)
 		if noticeErr != nil {
 			sess.CompactionGeneration = origGen
 			return history
 		}
 		if len(postNotices) > 0 {
-			combined = insertHistoryCoverageNotices(combined, postNotices, 0)
+			var tailOldest int64
+			for _, msg := range tail {
+				if msg.Ord > 0 && (tailOldest == 0 || msg.Ord < tailOldest) {
+					tailOldest = msg.Ord
+				}
+			}
+			combined = insertHistoryCoverageNotices(combined, postNotices, tailOldest)
 		}
 	}
 	return api.FilterPromptHistory(combined)
