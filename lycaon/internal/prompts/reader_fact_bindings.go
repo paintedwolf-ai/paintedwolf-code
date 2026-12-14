@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostfact"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
@@ -238,7 +239,7 @@ type ReaderAssemblyOptions struct {
 // one specific ReaderFactVocabulary (derived from reader-facts.yaml + effective catalog).
 type ReaderBindingSet struct {
 	vocab       ReaderFactVocabulary
-	familyByPat map[string]ReaderFactFamilySpec
+	familyByPat map[string]readerfactspec.Family
 	scalars     map[string][]ReaderBindingRegistration
 	families    map[string][]ReaderBindingRegistration
 	sources     map[string]bool
@@ -250,7 +251,7 @@ func AssembleReaderBindings(
 	regs []ReaderBindingRegistration,
 	opts ReaderAssemblyOptions,
 ) (*ReaderBindingSet, error) {
-	familyByPat := make(map[string]ReaderFactFamilySpec, len(vocab.Families))
+	familyByPat := make(map[string]readerfactspec.Family, len(vocab.Families))
 	for _, fam := range vocab.Families {
 		familyByPat[fam.Pattern] = fam
 	}
@@ -646,20 +647,19 @@ func (p *ReaderPublisher) selectFamily(pattern string) (ReaderBindingRegistratio
 	return ReaderBindingRegistration{}, fmt.Errorf("reader family %s: not applicable to role %q", pattern, p.role)
 }
 
-func (p *ReaderPublisher) memberInDomain(spec ReaderFactFamilySpec, member string) bool {
+func (p *ReaderPublisher) memberInDomain(spec readerfactspec.Family, member string) bool {
 	if p.set.memberInDomain(spec, member) {
 		return true
 	}
 	return spec.Pattern == ReaderFamilyProfileHas.Pattern && p.offeredTools[member]
 }
 
-func (s *ReaderBindingSet) memberInDomain(spec ReaderFactFamilySpec, member string) bool {
+func (s *ReaderBindingSet) memberInDomain(spec readerfactspec.Family, member string) bool {
 	switch spec.Over {
 	case "tools":
-		if spec.Prefix == "receipt_kind" {
-			return s.vocab.ReceiptTools[member]
-		}
 		return s.vocab.Tools[member]
+	case "receipt_tools":
+		return s.vocab.ReceiptTools[member]
 	case "evidence_kinds":
 		return s.vocab.EvidenceKinds[member]
 	case "skills":

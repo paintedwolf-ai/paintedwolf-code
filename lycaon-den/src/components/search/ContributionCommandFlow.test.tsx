@@ -320,6 +320,37 @@ describe("input field values", () => {
     expect(area.value).toBe("first\nsecond");
   });
 
+  it("an interaction step kind this version does not know offers no widget", () => {
+    const command = inputCommand();
+    command.input = [];
+    command.interaction = { steps: [{ id: "answer", title: "Orchard detail", kind: "future_kind", required: true } as unknown as ContributionInteractionStep] };
+    seedContributionFrameForTest(frame(command));
+    render(() => <ContributionCommandFlow
+      command={command}
+      deps={{ client: stubClient({}), projectId: "p1", sessionId: null }}
+      onBack={vi.fn()} onClose={vi.fn()}
+    />);
+    expect(screen.getByTestId("contribution-command-field-unsupported")).toBeTruthy();
+  });
+
+  it("an input type this version does not know offers no widget", () => {
+    const command = {
+      ...inputCommand(),
+      input: [{ id: "shape", title: "Shape", type: "future_type", required: false }],
+    } as unknown as ContributionCommand;
+    seedContributionFrameForTest(frame(command));
+    render(() => (
+      <ContributionCommandFlow
+        command={command}
+        deps={{ client: null, projectId: "p1", sessionId: null }}
+        onBack={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("contribution-command-field-unsupported")).toBeTruthy();
+    expect(document.querySelector("input, textarea")).toBeNull();
+  });
+
   it("a cleared number field is empty, not NaN", async () => {
     const command: ContributionCommand = {
       ...inputCommand(),

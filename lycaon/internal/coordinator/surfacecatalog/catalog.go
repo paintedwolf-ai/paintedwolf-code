@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -32,13 +33,37 @@ type Card struct {
 	Rule  string `yaml:"rule"`
 }
 
+// ExitClass describes how a surface delivers its result.
+type ExitClass string
+
+const (
+	// ExitReport delivers a grounded closeout envelope.
+	ExitReport ExitClass = "report"
+	// ExitVerdict delivers a review-loop verdict.
+	ExitVerdict ExitClass = "verdict"
+	// ExitPlan delivers a confirmed plan artifact.
+	ExitPlan ExitClass = "plan"
+	// ExitNone has no user-facing result.
+	ExitNone ExitClass = "none"
+)
+
+// ParseExitClass validates a declared exit value.
+func ParseExitClass(s string) (ExitClass, error) {
+	switch c := ExitClass(strings.TrimSpace(s)); c {
+	case ExitReport, ExitVerdict, ExitPlan, ExitNone:
+		return c, nil
+	default:
+		return "", fmt.Errorf("invalid surface exit %q (want report|verdict|plan|none)", s)
+	}
+}
+
 // Surface is a coordinator surface declaration.
 type Surface struct {
 	CommandEffects []toolcontract.CommandEffectClass `yaml:"command_effects"`
 	ActivityLabel  string                            `yaml:"activity_label"`
 	ModeRef        string                            `yaml:"mode_ref"`
 	Card           Card                              `yaml:"card"`
-	Exit           string                            `yaml:"exit"`
+	Exit           ExitClass                         `yaml:"exit"`
 	RequiresAgent  bool                              `yaml:"requires_agent"`
 	// ExecutionMode is the steady execution-mode family of a turn on this
 	// surface; empty when it has none.
@@ -48,6 +73,8 @@ type Surface struct {
 	Template string `yaml:"template"`
 	// AskTemplate is the template a turn on this surface uses in an ask session.
 	AskTemplate string `yaml:"ask_template"`
+	// TurnClass sets request controls for turns on this surface that offer tools.
+	TurnClass turnclass.Class `yaml:"turn_class"`
 	// ProseFinish lets a turn on this surface end with grounded prose to the person.
 	ProseFinish bool `yaml:"prose_finish"`
 	// PublishesMidTurnText publishes valid text accompanying tool calls as a note.
@@ -144,6 +171,12 @@ func validate(rows map[string]Surface) (Catalog, error) {
 		}
 		if strings.TrimSpace(row.ModeRef) == "" {
 			return Catalog{}, fmt.Errorf("coordinator surface %q: mode_ref is required", id)
+		}
+		if row.Exit, err = ParseExitClass(string(row.Exit)); err != nil {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: %w", id, err)
+		}
+		if !turnclass.Valid(row.TurnClass) {
+			return Catalog{}, fmt.Errorf("coordinator surface %q: turn_class %q is not %v", id, row.TurnClass, turnclass.All())
 		}
 		floor := nameSet(toolcontract.ExpandFamilies(row.Floor))
 		for _, name := range row.LoadableTools() {

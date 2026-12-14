@@ -101,6 +101,7 @@ components:
       required:
         - id
         - title
+        - label
         - path
         - status
         - version
@@ -110,6 +111,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Display label resolved from compatible workflows.
         title:
           type: string
         path:

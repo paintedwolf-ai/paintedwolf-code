@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -407,11 +408,11 @@ func TestHostFactNegativeAssemblyRejections(t *testing.T) {
 	t.Run("reader_assembly_rejects_structural_violations", func(t *testing.T) {
 		t.Parallel()
 		vocab := prompts.ReaderFactVocabulary{
-			Scalars: map[string]prompts.ReaderFactScalarSpec{
+			Scalars: map[string]readerfactspec.Scalar{
 				"has_git":      {Name: "has_git", Type: "bool"},
 				"session_mode": {Name: "session_mode", Type: "string"},
 			},
-			Families: []prompts.ReaderFactFamilySpec{
+			Families: []readerfactspec.Family{
 				{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Over: "tools", Type: "bool"},
 			},
 			Tools: map[string]bool{"read_file": true},

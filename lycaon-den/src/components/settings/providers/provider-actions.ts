@@ -1,14 +1,15 @@
 import { createEffect, createStore } from "solid-js";
 import type { ProviderMeta } from "../../../api/types.ts";
-import { nextNumberedProviderLabel, providerKindIsCustom, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
+import { nextNumberedProviderLabel, uniqueProviderId } from "../../../settings/providers/models-editor-model.ts";
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { providerEndpointError } from "../../../settings/providers/cloudflare-endpoint.ts";
-import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
+import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointEditable, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderKindTemplate } from "../../../api/types.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import type { NewProviderForm } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 type ProviderActionsOptions = {
   client: () => LycaonClient;
@@ -79,8 +80,9 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const baseUrl = form().baseUrl.trim();
     const tmpl = selectedTemplate();
     const style = endpointStyle(tmpl?.endpoint_style);
-    if (!form().kind || (style !== "derived" && !baseUrl)) return;
-    if (providerEndpointError(form().kind, baseUrl)) return;
+    if (!tmpl || (style !== PROVIDER_ENDPOINT_STYLE.DERIVED && !(endpointEditable(style) && baseUrl))) return;
+    if (tmpl.requires_deployments && parseConfiguredModels(form().models).length === 0) return;
+    if (providerEndpointError(tmpl.requires_account_id, baseUrl)) return;
     const typedLabel = form().label.trim();
     const ids = existingIds();
     const apiKey = form().apiKey.trim();
@@ -95,18 +97,18 @@ export function createProviderActions(options: ProviderActionsOptions) {
       id = uniqueProviderId(label, ids);
     }
     const requireApiKey =
-      providerKindIsCustom(form().kind) || kindOffersCredentialChoice(tmpl)
+      tmpl?.api_key_optional || kindOffersCredentialChoice(tmpl)
         ? form().requireApiKey
         : (tmpl?.requires_api_key ?? false);
     setForm({ busy: true, error: undefined });
     try {
       await client().createProvider({
         id,
-        ...(style === "derived" ? {} : { base_url: baseUrl }),
+        ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
         kind: form().kind,
         label,
         requires_api_key: requireApiKey,
-        ...(form().kind === "azure"
+        ...(tmpl?.requires_deployments
           ? { models: parseConfiguredModels(form().models) }
           : {}),
       });
@@ -139,7 +141,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
   const saveEndpoint = async (provider: ProviderMeta) => {
     const baseUrl = card(provider.id).baseUrl.trim();
     if (!baseUrl) return;
-    if (providerEndpointError(provider.kind, baseUrl)) return;
+    if (providerEndpointError(kinds().find((kind) => kind.kind === provider.kind)?.requires_account_id, baseUrl)) return;
     patchCard(provider.id, { savingEndpoint: true });
     try {
       await client().updateProvider(provider.id, {

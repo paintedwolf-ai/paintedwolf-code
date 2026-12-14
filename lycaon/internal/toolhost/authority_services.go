@@ -225,7 +225,7 @@ func recordEgressRuleDeny(
 	}
 	tool := strings.TrimSpace(cmd.Image)
 	if tool == "" {
-		tool = "command"
+		tool = "unknown"
 	}
 	runtime.authzRecorder.AppendToolDenied(ctx, authzledger.ToolDeniedRecord{
 		SessionID: cmd.SessionID, ParentSessionID: cmd.RootSessionID,

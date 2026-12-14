@@ -45,7 +45,7 @@ components:
       properties:
         index: {type: integer, minimum: 0}
         end: {type: integer, minimum: 0}
-        kind: {type: string, enum: [equal, insert, delete, gap]}
+        kind: {$ref: 'source-reader-row-kind.generated.yaml#/components/schemas/SourceReaderRowKind'}
         text: {type: string}
         peer: {$ref: '#/components/schemas/SourceReaderRow', x-go-pointer: true}
         column: {type: integer, minimum: 0, description: UTF-16 offset within the original line for a bounded fragment.}
@@ -89,6 +89,9 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
+        checkout:
+          x-go-pointer: true
+          $ref: 'session/tool-results.yaml#/components/schemas/FileEditCheckout'
         reference: {$ref: '#/components/schemas/FileEditReference'}
         added: {type: integer, minimum: 0}
         removed: {type: integer, minimum: 0}

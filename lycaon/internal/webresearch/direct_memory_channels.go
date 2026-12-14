@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
 )
@@ -103,11 +104,6 @@ func (d *Discovery) recordSeen(scope string, hits []WebHit) {
 // memoryWireProviderID labels hits served from the persistent web index.
 const memoryWireProviderID = "memory"
 
-// sourceIndexMemory tags a candidate that came from the persistent index.
-// Verification holds these to a higher relevance bar than live-crawl
-// candidates (see relevanceFloor).
-const sourceIndexMemory = "index_memory"
-
 // fetchDescriptionLen bounds the text excerpt ingested for a fetched page.
 const fetchDescriptionLen = 300
 
@@ -178,7 +174,7 @@ func ingestProviderHits(ctx context.Context, index *webindex.Store, outcomes []p
 		return
 	}
 	for _, o := range outcomes {
-		if !o.ok || o.providerID == directWireProviderID || o.providerID == memoryWireProviderID {
+		if !o.ok || o.providerID == string(api.WebSearchProviderDirect) || o.providerID == memoryWireProviderID {
 			continue
 		}
 		if _, ok := soft[o.providerID]; ok {

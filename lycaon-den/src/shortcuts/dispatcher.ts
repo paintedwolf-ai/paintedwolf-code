@@ -26,6 +26,7 @@ import { shortcutPlatform } from "./platform.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 import { createClaimable } from "../platform/interaction/claimable.ts";
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
+import { CONTRIBUTION_EXECUTOR } from "../api/vocab.generated.ts";
 
 /** Signals that a handler left its key unconsumed. */
 export const COMMAND_DECLINED = "command-declined" as const;
@@ -303,10 +304,16 @@ function scopeAllowed(
   scope: CommandScope,
   ctx: DispatcherContext,
 ): boolean {
-  if (scope === "overlay") return ctx.overlayActive;
-  if (scope === "composer") return ctx.composerFocused;
-  if (scope === "files") return ctx.filesStageActive;
-  return true;
+  switch (scope) {
+    case "overlay":
+      return ctx.overlayActive;
+    case "composer":
+      return ctx.composerFocused;
+    case "files":
+      return ctx.filesStageActive;
+    case "global":
+      return true;
+  }
 }
 
 type ScopedBinding = {
@@ -395,7 +402,7 @@ function bindingAcceptsTarget(
 function runBinding(binding: ScopedBinding): boolean {
   const handler = handlerFor(binding.commandId);
   if (handler) return handler() !== COMMAND_DECLINED;
-  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== "den") {
+  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== CONTRIBUTION_EXECUTOR.DEN) {
     hostInvoker(binding.commandId);
     return true;
   }

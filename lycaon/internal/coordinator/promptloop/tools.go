@@ -62,6 +62,7 @@ type toolCaptures struct {
 	listener                 *api.LoopbackListenerFact
 	cardFacts                []api.ActionFact
 	dispatch                 *api.WorkerDispatch
+	instruction              *api.WorkerInstructReceipt
 	workerReport             *api.WorkerReportAcceptance
 	completion               *api.ToolCompletion
 	// retrievedFrom is the handler-observed retrieval host.
@@ -187,9 +188,7 @@ func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.
 }
 
 func rejectionFailure(code, class, ownerRef string, details ...map[string]any) *api.InvocationFailure {
-	if strings.TrimSpace(code) == "" {
-		code = "TOOL_REJECTED"
-	}
+	code = strings.TrimSpace(code)
 	var data map[string]any
 	if len(details) > 0 {
 		data = details[0]
@@ -459,7 +458,7 @@ func toolCapturesFrom(out *tools.ToolInvocationOut) toolCaptures {
 		skill:          out.Skill, process: out.Process, verdict: out.Verdict,
 		commandProgram: out.CommandProgram, pythonReceiptID: out.PythonReceiptID, commandStarted: out.CommandStarted,
 		sourceDeliveries: append([]tools.SourceDeliveryTag(nil), out.SourceDeliveries...),
-		sourceRun:        out.SourceRun, dispatch: out.Dispatch, completion: out.Completion,
+		sourceRun:        out.SourceRun, dispatch: out.Dispatch, instruction: out.Instruction, completion: out.Completion,
 		listener:      out.Listener,
 		cardFacts:     append([]api.ActionFact(nil), out.CardFacts...),
 		retrievedFrom: out.RetrievedFrom,

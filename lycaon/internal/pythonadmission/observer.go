@@ -200,7 +200,7 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 	case pythonruntime.DecisionDeny:
 		cond := pol.Condition
 		if cond == "" {
-			cond = ConditionMissingFile
+			return pythonruntime.OperationDecision{}, fmt.Errorf("python admission: deny decision for %s requires condition", op.OperationID)
 		}
 		dec := DecisionForCondition(cond, op.OperationID, pol.Reason, o.clock.Now())
 		if dec.Kind == pythonruntime.DecisionStop {
@@ -212,7 +212,7 @@ func (o *AdmissionObserver) Admit(ctx context.Context, op pythonruntime.ReachedO
 	case pythonruntime.DecisionStop:
 		cond := pol.Condition
 		if cond == "" {
-			cond = ConditionEffectDenied
+			return pythonruntime.OperationDecision{}, fmt.Errorf("python admission: stop decision for %s requires condition", op.OperationID)
 		}
 		dec := o.triggerConditionStop(op, cond, pol.Reason)
 		o.recordAdmission(op, authTarget, dec)

@@ -64,7 +64,7 @@ func (reader workerJobLedgerReader) LoadLedger(ctx context.Context, sessionID st
 func evidenceHandlesForMessages(messages []api.Message) map[string]struct{} {
 	handles := make(map[string]struct{})
 	for _, message := range messages {
-		if message.Role != "" && message.Role != api.MessageRoleTool {
+		if message.Role != api.MessageRoleTool {
 			continue
 		}
 		if len(message.EvidenceHandles) == 0 {

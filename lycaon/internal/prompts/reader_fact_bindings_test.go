@@ -7,18 +7,19 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func testReaderVocab(t *testing.T) ReaderFactVocabulary {
 	t.Helper()
 	return ReaderFactVocabulary{
-		Scalars: map[string]ReaderFactScalarSpec{
+		Scalars: map[string]readerfactspec.Scalar{
 			"web_search_enabled": {Name: "web_search_enabled", Type: "bool"},
 			"has_git":            {Name: "has_git", Type: "bool"},
 			"session_mode":       {Name: "session_mode", Type: "string"},
 		},
-		Families: []ReaderFactFamilySpec{
+		Families: []readerfactspec.Family{
 			{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Nested: false, Over: "tools", Type: "bool"},
 		},
 		Tools: map[string]bool{

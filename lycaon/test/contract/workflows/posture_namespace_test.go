@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
@@ -13,7 +12,7 @@ import (
 func TestPostureNamespaceDisjointFromWorkflowsAndPhases(t *testing.T) {
 	t.Parallel()
 	root := contractcheck.RepoRoot(t)
-	postures := postureIDSet(sessionposture.AllSessionPostures())
+	postures := postureIDSet(api.AllSessionPostureValues())
 	workflowIDs, phaseIDs := collectWorkflowNamespaces(t, root)
 
 	for id := range postures {
@@ -30,7 +29,7 @@ func TestPostureNamespaceDisjointFromWorkflowsAndPhases(t *testing.T) {
 
 func TestPostureNamespaceDisjointFromEvidenceTypes(t *testing.T) {
 	t.Parallel()
-	postures := postureIDSet(sessionposture.AllSessionPostures())
+	postures := postureIDSet(api.AllSessionPostureValues())
 	evidence := evidenceTypeIDSet()
 	for id := range postures {
 		if _, ok := evidence[id]; ok {

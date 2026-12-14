@@ -58,6 +58,7 @@ const readyProvider: ProviderMeta = {
   configured: true,
   ready_to_assign: true,
   credential_present: false,
+  credential_source: "none",
   requires_api_key: false,
   features: {
     tool_calls: true,

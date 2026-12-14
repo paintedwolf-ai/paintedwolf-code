@@ -28,15 +28,9 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	readerFactsPath := filepath.Join(moduleRoot, "internal", "prompts", "reader_facts.generated.go")
-	hostFactsDocPath := filepath.Join(filepath.Dir(moduleRoot), "docs", "generated", "host-facts.md")
 
 	catalog, err := validateStockPolicy(moduleRoot)
 	if err != nil {
-		fatal(err)
-	}
-
-	if err := syncReaderFacts(moduleRoot, readerFactsPath, *check); err != nil {
 		fatal(err)
 	}
 

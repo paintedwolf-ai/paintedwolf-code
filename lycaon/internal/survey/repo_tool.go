@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -121,7 +120,7 @@ func (t *RepoTool) Survey(ctx context.Context, request RepoRequest, tctx tools.T
 	started := time.Now()
 	profileID := strings.TrimSpace(tctx.Identity.Agent)
 	if profileID == "" {
-		profileID = toolprofiles.DefaultToolProfileID
+		return RepoResponse{}, fmt.Errorf("repo survey: agent profile required")
 	}
 	readFilter, err := t.Boundary.CompileReadFilter(ctx, resolved.Root.Path, profileID)
 	if err != nil {

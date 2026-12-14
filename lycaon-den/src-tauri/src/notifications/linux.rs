@@ -193,6 +193,7 @@ impl Worker {
             let context = glib::MainContext::ref_thread_default();
             self.delivery =
                 crate::linux_desktop::bus::connect_session(&context, SESSION_CONNECT_TIMEOUT)
+                    .ok()
                     .and_then(|connection| {
                         Delivery::new(
                             connection,
@@ -200,8 +201,8 @@ impl Worker {
                             move |session, token| activation::activate(&target, session, token),
                             deadline,
                         )
-                    })
-                    .ok();
+                        .ok()
+                    });
         }
         match (command, &self.delivery) {
             (Command::Permission, Some(_)) => Ok("authorized".into()),

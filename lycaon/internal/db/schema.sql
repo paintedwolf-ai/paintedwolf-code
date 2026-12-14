@@ -810,8 +810,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     owner_person_id TEXT NOT NULL REFERENCES people(id),
     workspace_root_id TEXT REFERENCES project_roots(id) ON DELETE SET NULL,
     posture TEXT NOT NULL CHECK (posture IN (
-        -- values:pkg/api.SessionPosture
+        -- codegen:SessionPosture:start
         'spec', 'build', 'orchestrate', 'vet'
+        -- codegen:SessionPosture:end
     )),
     workflow_id TEXT,
     workflow_version TEXT,
@@ -1773,7 +1774,18 @@ CREATE TABLE IF NOT EXISTS messages (
     -- Secret-screen revision; zero means unscreened.
     secret_screen_generation INTEGER NOT NULL DEFAULT 0,
     -- For an agent note, the assistant message whose tool calls it reads above.
-    note_carrier_id TEXT NOT NULL DEFAULT '' CHECK (note_carrier_id = '' OR kind = 'agent_note')
+    note_carrier_id TEXT NOT NULL DEFAULT '' CHECK (note_carrier_id = '' OR kind = 'agent_note'),
+    search_visible INTEGER GENERATED ALWAYS AS (
+        visibility IN (
+            -- codegen:MessageVisibility.searchable:start
+            'transcript'
+            -- codegen:MessageVisibility.searchable:end
+        ) AND (kind != 'draft' OR draft_status IN (
+            -- codegen:DraftStatus.settled:start
+            'committed', 'step'
+            -- codegen:DraftStatus.settled:end
+        ))
+    ) VIRTUAL
 ) STRICT;
 
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
@@ -3507,58 +3519,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5(
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility IN (
-        -- codegen:MessageVisibility.searchable:start
-        'transcript'
-        -- codegen:MessageVisibility.searchable:end
-    )
-      AND (new.kind != 'draft' OR new.draft_status IN (
-          -- codegen:DraftStatus.settled:start
-          'committed'
-          -- codegen:DraftStatus.settled:end
-      ));
+    WHERE new.search_visible;
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility IN (
-        -- codegen:MessageVisibility.searchable:start
-        'transcript'
-        -- codegen:MessageVisibility.searchable:end
-    )
-      AND (old.kind != 'draft' OR old.draft_status IN (
-          -- codegen:DraftStatus.settled:start
-          'committed'
-          -- codegen:DraftStatus.settled:end
-      ));
+    WHERE old.search_visible;
 END;
 
 CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility IN (
-        -- codegen:MessageVisibility.searchable:start
-        'transcript'
-        -- codegen:MessageVisibility.searchable:end
-    )
-      AND (old.kind != 'draft' OR old.draft_status IN (
-          -- codegen:DraftStatus.settled:start
-          'committed'
-          -- codegen:DraftStatus.settled:end
-      ));
+    WHERE old.search_visible;
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility IN (
-        -- codegen:MessageVisibility.searchable:start
-        'transcript'
-        -- codegen:MessageVisibility.searchable:end
-    )
-      AND (new.kind != 'draft' OR new.draft_status IN (
-          -- codegen:DraftStatus.settled:start
-          'committed'
-          -- codegen:DraftStatus.settled:end
-      ));
+    WHERE new.search_visible;
 END;
 
 CREATE TRIGGER IF NOT EXISTS evidence_fts_insert AFTER INSERT ON evidence_index BEGIN
@@ -5053,7 +5029,11 @@ CREATE TABLE IF NOT EXISTS scan_finding_ledger (
     -- Coverage and execution identity of the scan that stopped reporting the
     -- finding; read-time state derivation uses both.
     left_target_kind TEXT NOT NULL DEFAULT '',
-    left_coverage TEXT NOT NULL DEFAULT '',
+    left_coverage TEXT NOT NULL DEFAULT '' CHECK (left_coverage = '' OR left_coverage IN (
+        -- codegen:ScanCoverageStatus:start
+        'complete', 'bounded', 'partial', 'unavailable'
+        -- codegen:ScanCoverageStatus:end
+    )),
     left_execution TEXT NOT NULL DEFAULT '',
     -- Cached ignore match, re-applied when the ignore file's digest changes.
     -- ignore_expires is a calendar day compared at read time.
@@ -5181,7 +5161,7 @@ SELECT
                  'bounded', 'partial'
                  -- codegen:ScanCoverageStatus.incomplete_observation:end
              ) THEN 'not_observed'
-        ELSE 'unverified'
+        WHEN ledger.left_coverage = '' OR ledger.left_coverage = 'unavailable' THEN 'unverified'
     END AS TEXT) AS ledger_state
 FROM scan_finding_ledger AS ledger
 JOIN scan_series AS series

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -18,9 +19,10 @@ import (
 func (e *ProcessAuthority) processReviewer(tool string, args map[string]any, tc tools.ToolContext) tools.ProcessReviewer {
 	return func(ctx context.Context, operation string, processes []hostprocess.Process) error {
 		action := e.executionCapabilityAction(ctx, tool, args, tc)
-		action.Execution.ProcessAccess = operation
+		access := gate.ProcessAccess(operation)
+		action.Execution.ProcessAccess = access
 		action.Execution.ExecutionBoundaryDigest = ""
-		if operation == "list" {
+		if access == gate.ProcessAccessList {
 			action.Execution.ProcessTargets = []hitl.ApprovalTarget{{Kind: api.ApprovalTargetKindProcessInventory, Label: hitl.ProcessListTitle, Details: map[string]any{"args": args}}}
 		} else {
 			for _, process := range processes {

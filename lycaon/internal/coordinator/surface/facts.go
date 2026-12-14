@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -208,16 +209,8 @@ func normalizeWorkflowDeclaredMode(mode string) string {
 }
 
 func postureString(posture api.SessionPosture) string {
-	switch posture {
-	case api.SessionPostureSpec:
-		return "spec"
-	case api.SessionPostureBuild:
-		return "build"
-	case api.SessionPostureOrchestrate:
-		return "orchestrate"
-	case api.SessionPostureVet:
-		return "vet"
-	default:
-		return "build"
+	if sessionposture.Valid(posture) {
+		return string(posture)
 	}
+	return ""
 }

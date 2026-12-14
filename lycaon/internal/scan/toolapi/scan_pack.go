@@ -206,8 +206,10 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 				errMsg = rec.Error
 			}
 		case api.CodeScanStatusComplete:
-		default:
+		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 			anyRunning = true
+		default:
+			return ScanPackToolResult{}, fmt.Errorf("scan_pack: unknown code scan status %q for %s", rec.Status, rec.ID)
 		}
 		perScan = append(perScan, row)
 	}

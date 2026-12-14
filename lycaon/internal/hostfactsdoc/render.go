@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -292,7 +293,7 @@ func writeReaderDomainsSection(b *bytes.Buffer, domains []readerDomainEntry) {
 
 func writeReaderFamiliesSection(
 	b *bytes.Buffer,
-	families []prompts.ReaderFactFamilySpec,
+	families []readerfactspec.Family,
 	bindings *prompts.ReaderBindingSet,
 	consumers prompts.ReaderFactConsumerIndex,
 	resolver *SymbolResolver,
@@ -387,7 +388,7 @@ func formatReaderConsumers(items []string) string {
 	return strings.Join(parts, ", ")
 }
 
-func sortedReaderFamilies(fams []prompts.ReaderFactFamilySpec) []prompts.ReaderFactFamilySpec {
+func sortedReaderFamilies(fams []readerfactspec.Family) []readerfactspec.Family {
 	out := slices.Clone(fams)
 	sort.Slice(out, func(i, j int) bool { return out[i].Pattern < out[j].Pattern })
 	return out

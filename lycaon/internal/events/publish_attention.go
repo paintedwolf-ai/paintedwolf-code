@@ -11,10 +11,7 @@ import (
 
 // AttentionLifecycleTopic is true for topics whose delivery changes the attention view.
 func AttentionLifecycleTopic(topic api.EventTopic) bool {
-	return topic == api.EventTopicSession ||
-		topic == api.EventTopicProject ||
-		topic == api.EventTopicCheckpoint ||
-		topic == api.EventTopicWorkflow
+	return topicTable[topic].attentionLifecycle
 }
 
 // AttentionRebuildWindow coalesces attention rebuilds. Each build walks every

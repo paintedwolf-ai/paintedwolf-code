@@ -91,7 +91,7 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 
 	upstreamVer := strings.TrimSpace(desc.CPython.Version)
 	if upstreamVer == "" {
-		upstreamVer = "3.12.0"
+		return nil, fmt.Errorf("release descriptor cpython.version required")
 	}
 	rev := desc.Revision
 	if rev == 0 {
@@ -100,7 +100,7 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
 	license := strings.TrimSpace(desc.License)
 	if license == "" {
-		license = "PSF-2.0 AND Apache-2.0"
+		return nil, fmt.Errorf("release descriptor license required")
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.

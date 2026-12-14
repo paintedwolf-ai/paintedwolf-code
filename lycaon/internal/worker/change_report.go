@@ -52,13 +52,26 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 		}
 	}
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
-	proof := workercompletion.BuildWorkerCompletionProof(
+	entries, _ := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
+	var suggested []string
+	if paths := task.EffectiveScope().Paths; len(paths) > 0 {
+		suggested = paths
+	} else {
+		suggested = task.Files
+	}
+	proof := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
-		session.OverlayWorkspaceChangedPaths(ctx, &task, nil, ""),
+		entries,
+		suggested,
 		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
 	)
+	var changed *api.ChangedPathSummary
+	if proof.Changed != nil && !proof.Changed.Empty() {
+		changed = proof.Changed.Clone()
+	}
 	return api.WorkerChangeReport{
 		ChangedPaths:   append([]string(nil), proof.ChangedPaths...),
+		Changed:        changed,
 		WorkspaceDirty: proof.WorkspaceDirty,
 		MutationTools:  append([]string(nil), proof.MutationTools...),
 		SurveyTools:    append([]string(nil), proof.SurveyTools...),

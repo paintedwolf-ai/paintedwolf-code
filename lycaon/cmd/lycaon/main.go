@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
+	"github.com/lycaon/lycaon/internal/shellcontract"
 	"github.com/lycaon/lycaon/internal/startupprotocol"
 )
 
@@ -75,7 +76,7 @@ func runCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "pw: %v\n", err)
 		// Store lock failures use a stable process status.
 		if errors.Is(err, hostlock.ErrStoreInstanceLocked) {
-			return hostlock.ExitCodeStoreInstanceLocked
+			return shellcontract.Values.StoreInstanceLockedExit
 		}
 		return 1
 	}

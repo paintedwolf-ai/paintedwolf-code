@@ -1,9 +1,6 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
-import {
-  DEFAULT_NEVER_ASK,
-  NEVER_ASK_COPY,
-} from "../../../settings/security/approvals-settings-copy.ts";
+import { NEVER_ASK_COPY } from "../../../settings/security/approvals-settings-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
@@ -13,7 +10,8 @@ type Props = {
 };
 
 export function ApprovalsOffPanel(props: Props) {
-  const [neverAsk, setNeverAsk] = createSignal(DEFAULT_NEVER_ASK);
+  // Unread until the host answers; neither state is shown before then.
+  const [neverAsk, setNeverAsk] = createSignal<boolean>();
   const [confirming, setConfirming] = createSignal(false);
   const [acknowledged, setAcknowledged] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -32,7 +30,7 @@ export function ApprovalsOffPanel(props: Props) {
     try {
       const cfg = await c.getApprovalsSettings();
       if (request !== generation) return;
-      setNeverAsk(cfg.never_ask ?? DEFAULT_NEVER_ASK);
+      setNeverAsk(cfg.never_ask);
       setVerified(true);
       setError(undefined);
     } catch {
@@ -53,7 +51,7 @@ export function ApprovalsOffPanel(props: Props) {
       try {
         const current = await c.getApprovalsSettings();
         if (generation !== request) return;
-        setNeverAsk(current.never_ask ?? DEFAULT_NEVER_ASK);
+        setNeverAsk(current.never_ask);
       } catch {
         if (generation !== request) return;
         setVerified(false);
@@ -62,7 +60,7 @@ export function ApprovalsOffPanel(props: Props) {
       }
       const cfg = await c.updateApprovalsSettings({ never_ask: next });
       if (generation !== request) return;
-      setNeverAsk(cfg.never_ask ?? next);
+      setNeverAsk(cfg.never_ask);
       setConfirming(false);
       setAcknowledged(false);
     } catch (err) {
@@ -80,7 +78,7 @@ export function ApprovalsOffPanel(props: Props) {
     >
       <h3 class="den-settings-subhead">{settingLabel("never-ask")}</h3>
 
-      <Show when={!neverAsk()}>
+      <Show when={neverAsk() !== true}>
         <p class="den-settings-hint">{NEVER_ASK_COPY.hint}</p>
 
         <Show
@@ -141,7 +139,7 @@ export function ApprovalsOffPanel(props: Props) {
         </Show>
       </Show>
 
-      <Show when={neverAsk()}>
+      <Show when={neverAsk() === true}>
         <div
           class="den-settings-subsection"
           data-testid="approvals-off-active"

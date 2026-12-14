@@ -15,12 +15,17 @@ import (
 )
 
 // ApprovalGrants maps active host authority to the revoke-management wire shape.
-// One-use permits (scope=once) are never listed.
+// One-use permits (scope=once) and internal-only categories without a wire
+// representation are never listed.
 func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 	now := time.Now().UTC()
 	out := make([]wire.ApprovalGrant, 0, len(grants))
 	for _, grant := range grants {
 		if grant.Scope == hitl.ApprovalGrantScopeOnce {
+			continue
+		}
+		spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category)
+		if !ok || spec.WireCategory == "" {
 			continue
 		}
 		grantedAt := grant.GrantedAt.UTC()
@@ -33,7 +38,7 @@ func ApprovalGrants(grants []hitl.ApprovalGrant) []wire.ApprovalGrant {
 			ElevatedEffects: hitl.ElevatedGrantEffects(grant),
 			ID:              grant.ID,
 			Scope:           wire.ApprovalGrantScope(grant.Scope),
-			Category:        wire.ApprovalGrantCategory(grant.Predicate.Category),
+			Category:        spec.WireCategory,
 			Title:           grant.Title,
 			Coverage:        grant.Coverage,
 			GrantedAt:       grantedAt,

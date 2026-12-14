@@ -224,13 +224,9 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 	)
 }
 
-// leadFactKeys orders the facts shown on the approval card. A missing target
-// leads: the human must see the path is not there before weighing a grant.
-var leadFactKeys = []string{"file.exists", "destination.state", "session.state", "effect.class"}
-
 // leadFact lifts the primary gate's most distinguishing citation onto the face.
 func leadFact(primary api.ApprovalGate, cited []PresentedFact) string {
-	for _, key := range leadFactKeys {
+	for _, key := range gate.LeadFactKeys() {
 		for _, fact := range cited {
 			if fact.Gate == primary && fact.Key == key && strings.TrimSpace(fact.Value) != "" {
 				return sentenceCase(fact.Value)
@@ -307,7 +303,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		}
 		details := map[string]any{
 			"system": pkg.System, "manager": execution.Manager,
-			"operation": execution.Operation, "identity_status": pkg.Status,
+			"operation":                   execution.Operation,
 			"ambient_credentials_removed": boundary.AmbientCredentialsRemoved,
 			"protected_reads_denied":      boundary.ProtectedReadsDenied,
 			"approved_read_paths":         boundary.ApprovedReadPaths,
@@ -340,7 +336,7 @@ func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubje
 		if pkg.StatusDetail != "" {
 			details["identity_detail"] = pkg.StatusDetail
 		}
-		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindPackage, Label: label, Details: details})
+		targets = append(targets, ApprovalTarget{Kind: api.ApprovalTargetKindPackage, Label: label, IdentityStatus: pkg.Status, Details: details})
 	}
 	return ApprovalSubject{
 		Kind:    ApprovalSubjectPackageSet,
@@ -453,7 +449,7 @@ func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubjec
 		return ApprovalSubject{
 			Kind:    ApprovalSubjectAction,
 			Title:   firstNonEmpty(title, "Allow network: "+host),
-			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+			Targets: []ApprovalTarget{{Kind: api.ApprovalTargetKindDestination, Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
 		}, nil
 	}
 	label := strings.TrimSpace(action.Presentation.Command)

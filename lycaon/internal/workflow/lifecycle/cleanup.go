@@ -37,6 +37,8 @@ func (m *Cleanup) converge(ctx context.Context, op runstate.TeardownIntent) erro
 	case runstate.WorkerCancelRunning:
 		errs = append(errs, m.Workers.SettleWorkerCancellationsByRunID(ctx, op.RunID, op.Reason))
 	case runstate.WorkerCancelNone:
+	default:
+		return fmt.Errorf("workflow teardown: unknown cancel scope %q", op.CancelScope)
 	}
 	if op.AbortDelegation {
 		errs = append(errs, m.Workers.WithdrawPlannedWorkersByRunID(ctx, op.RunID))

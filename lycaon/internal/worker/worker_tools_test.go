@@ -138,7 +138,7 @@ func TestInstructWorkerStartsTheNextRoundOnce(t *testing.T) {
 	testutil.FailErr(t, "instruct", err)
 	var receipt map[string]any
 	testutil.FailErr(t, "decode", json.Unmarshal([]byte(out), &receipt))
-	if receipt["outcome"] != string(workerops.OutcomeStarted) || receipt["round"] != float64(2) || receipt["accounted"] != "result-job-1" || receipt["job_id"] != nil {
+	if receipt["outcome"] != string(api.WorkerInstructOutcomeStarted) || receipt["round"] != float64(2) || receipt["accounted"] != "result-job-1" || receipt["job_id"] != nil {
 		t.Fatalf("receipt = %s", out)
 	}
 	if effects.Dispatch == nil || effects.Dispatch.ChildSessionID != "child" || effects.Dispatch.AgentType != "implementer" {

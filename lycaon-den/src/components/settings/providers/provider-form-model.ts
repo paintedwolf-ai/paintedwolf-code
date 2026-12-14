@@ -1,18 +1,18 @@
 import { LycaonApiError } from "../../../api/http.ts";
-import type { ProviderKindTemplate, ProviderMeta, UpdateProviderRequest } from "../../../api/types.ts";
+import type { ProviderEndpointStyle, ProviderKindTemplate, ProviderMeta, UpdateProviderRequest } from "../../../api/types.ts";
 import { CLIENT_NOTICES } from "../../../notices/client-notices.generated.ts";
 import {
   groupProvidersByKind,
   providerCatalogStatusHint,
   providerDiscoveryStatusHint,
   providerEndpointIsLoopback,
-  providerKindIsCustom,
   providerKindTemplateGroups,
   providerObservedStatusHints,
   providerToolCallSupport,
 } from "../../../settings/providers/models-editor-model.ts";
 import { kindIsAmbientOnly, kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
+import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
 
 /** Provider labels share the project label limit. */
 export const PROVIDER_LABEL_MAX = 64;
@@ -91,19 +91,32 @@ export function emptyForm(): NewProviderForm {
   };
 }
 
-type ProviderEndpointStyle = "url" | "region" | "derived";
+const ENDPOINT_STYLES = {
+  url: true,
+  region: true,
+  derived: true,
+} as const satisfies Record<ProviderEndpointStyle, true>;
 
-export function endpointStyle(value: string | undefined): ProviderEndpointStyle {
-  switch (value) {
-    case "region":
-    case "derived":
-      return value;
-    default:
-      return "url";
-  }
+export const ENDPOINT_STYLE_UNKNOWN = "unknown" as const;
+
+/** The host omits the catalog default `url`; a style this version does not know stays unknown. */
+export function endpointStyle(value: string | undefined): ProviderEndpointStyle | "unknown" {
+  if (!value) return "url";
+  return Object.hasOwn(ENDPOINT_STYLES, value) ? value as ProviderEndpointStyle : "unknown";
 }
 
-export function endpointLabel(style: ProviderEndpointStyle): string {
+/** Only URL and region styles take a typed endpoint. */
+export function endpointEditable(style: ProviderEndpointStyle | "unknown"): style is "url" | "region" {
+  return style === PROVIDER_ENDPOINT_STYLE.URL || style === PROVIDER_ENDPOINT_STYLE.REGION;
+}
+
+/** The endpoint style a person types a value for; undefined for derived and unknown styles. */
+export function editableEndpointStyle(value: string | undefined): "url" | "region" | undefined {
+  const style = endpointStyle(value);
+  return endpointEditable(style) ? style : undefined;
+}
+
+export function endpointLabel(style: "url" | "region"): string {
   return style === "region"
     ? MODELS_SETTINGS_COPY.providerRegionLabel
     : MODELS_SETTINGS_COPY.providerBaseUrlLabel;
@@ -136,19 +149,18 @@ export function parseConfiguredModels(
 /** Resolves key visibility from kind and authentication mode. */
 
 export function formShowsApiKeyField(
-  kind: string,
   tmpl: ProviderKindTemplate | undefined,
   requireApiKey: boolean,
 ): boolean {
   if (kindOffersCredentialChoice(tmpl)) return requireApiKey;
   if (kindIsAmbientOnly(tmpl)) return false;
-  return providerKindIsCustom(kind) || (tmpl?.requires_api_key ?? false);
+  return tmpl?.api_key_optional === true || (tmpl?.requires_api_key ?? false);
 }
 
 /** Copy for a provider whose tool-call support is not `supported`. */
 
 export function toolCallStateCopy(provider: ProviderMeta): string {
-  if (providerToolCallSupport(provider) === "unsupported") {
+  if (providerToolCallSupport(provider) === THINKING_CAPABILITY_STATE.UNSUPPORTED) {
     return MODELS_SETTINGS_COPY.noToolCallsWarning;
   }
   if (provider.models.length === 0) {
@@ -171,7 +183,7 @@ export function contextWindowStateCopy(_provider: ProviderMeta): string {
 export function secretScreenTrustEndpointNote(
   provider: ProviderMeta,
 ): string | undefined {
-  if (endpointStyle(provider.endpoint_style) !== "url") return undefined;
+  if (endpointStyle(provider.endpoint_style) !== PROVIDER_ENDPOINT_STYLE.URL) return undefined;
   return providerEndpointIsLoopback(provider.base_url)
     ? MODELS_SETTINGS_COPY.secretScreenTrustLoopbackNote
     : MODELS_SETTINGS_COPY.secretScreenTrustRemoteNote;

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -226,7 +227,7 @@ func TestRegistryChainSeparatesReasoningMarkersForAnyModel(t *testing.T) {
 
 	// A family declaring its own tags is read with those, not the default.
 	other := modelinfo.ReasoningMarkers{Open: "<reasoning>", Close: "</reasoning>"}
-	withThinkingRules(t, []modelinfo.ThinkingRule{{Match: []string{"gemma4"}, Style: "none", ReasoningMarkers: &other}})
+	withThinkingRules(t, []modelinfo.ThinkingRule{{Prefixes: []string{"gemma4"}, Style: "none", ReasoningMarkers: &other}})
 	scripted.chunks = []modelcall.StreamChunk{{Content: "<reasoning>plan</reasoning>\n<think>Answer", Done: true}}
 	declared, err := provider.Complete(t.Context(), req)
 	testutil.FailErr(t, "complete with declared markers", err)
@@ -289,13 +290,13 @@ func TestValidateThinkingRulesChecksReasoningMarkers(t *testing.T) {
 		"whitespace tag": {Open: "\n", Close: "</think>"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rules := []modelinfo.ThinkingRule{{Match: []string{"m"}, Style: "none", ReasoningMarkers: &markers}}
+			rules := []modelinfo.ThinkingRule{{Prefixes: []string{"m"}, Style: "none", ReasoningMarkers: &markers}}
 			if err := modelinfo.ValidateThinkingRules(rules); err == nil {
 				t.Fatal("invalid markers accepted")
 			}
 		})
 	}
-	valid := []modelinfo.ThinkingRule{{Match: []string{"m"}, Style: "none", ReasoningMarkers: &thinkMarkers}}
+	valid := []modelinfo.ThinkingRule{{Prefixes: []string{"m"}, Style: "none", ReasoningMarkers: &thinkMarkers}}
 	if err := modelinfo.ValidateThinkingRules(valid); err != nil {
 		t.Fatalf("valid markers rejected: %v", err)
 	}
@@ -305,7 +306,7 @@ func TestValidateThinkingRulesChecksReasoningMarkers(t *testing.T) {
 func TestReasoningMarkersCoverEveryModel(t *testing.T) {
 	withThinkingRules(t, bundledThinkingRules(t))
 	for _, model := range []string{"Qwen/Qwen3.8-Flash", "deepseek-r1:8b", "gemma4-26b", "claude-sonnet-5", "a-model-no-rule-names"} {
-		if got := modelinfo.ReasoningMarkersFor(model); got != thinkMarkers {
+		if got := modelinfo.ReasoningMarkersFor(providerkind.ModelIDNamespaceVendorSlash, model); got != thinkMarkers {
 			t.Fatalf("%s: markers = %+v, want the default think tags", model, got)
 		}
 	}

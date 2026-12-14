@@ -54,11 +54,9 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 			sub := make(map[string]bool)
 			switch fam.Over {
 			case "tools":
-				if fam.Prefix == "receipt_kind" {
-					maps.Copy(sub, vocab.ReceiptTools)
-				} else {
-					maps.Copy(sub, vocab.Tools)
-				}
+				maps.Copy(sub, vocab.Tools)
+			case "receipt_tools":
+				maps.Copy(sub, vocab.ReceiptTools)
 			case "evidence_kinds":
 				maps.Copy(sub, vocab.EvidenceKinds)
 			case "command_programs":
@@ -463,5 +461,36 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 				t.Fatalf("unexpected vocabulary notes: %v", notes)
 			}
 		})
+	}
+}
+
+// A stock Markdown unit under every reader-template kind root has its
+// reader-fact references checked.
+func TestEveryReaderTemplateRootChecksStockUnits(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "CatalogForConsumers", err)
+	checked := 0
+	for _, root := range extpacks.UnitKindRoots() {
+		if !extpacks.IsReaderTemplateUnit(root + "/probe") {
+			continue
+		}
+		checked++
+		t.Run(root, func(t *testing.T) {
+			clone := *eff
+			clone.Loaded = maps.Clone(eff.Loaded)
+			id := root + "/synthetic/stock-typo"
+			clone.Loaded[id] = extpacks.UnitEffective{
+				ID:           id,
+				Kind:         root,
+				WinnerPackID: "painted-wolf/platform",
+				Content:      []byte("{% if profile_has_nonexistent_typo_tool %}bad{% endif %}"),
+			}
+			if _, err := prompts.CheckTemplateVocabulary(&clone); err == nil {
+				t.Fatalf("%s: undeclared reader fact accepted", id)
+			}
+		})
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one reader-template kind root")
 	}
 }

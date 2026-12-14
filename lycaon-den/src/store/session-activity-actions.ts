@@ -1,6 +1,7 @@
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
+import { ACTIVITY_STATUS, LLM_CALL_STATUS } from "../api/vocab.generated.ts";
 
 function heldSubmissions(state: AppState, sessionId: string): readonly PromptSubmissionHold[] {
   return state.sessionActivity[sessionId]?.promptSubmissions ?? [];
@@ -142,7 +143,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
         if (event.coordinator_loop && foreground) {
           draft.coordinatorLoopProgress = event.coordinator_loop;
         }
-        if (event.status === "active") {
+        if (event.status === LLM_CALL_STATUS.ACTIVE) {
           mutateSessionActivity(draft, sessionId, (entry) => {
             entry.llmTurn = {
               callId: event.call_id,
@@ -162,7 +163,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
                 event.coordinator_loop?.provisional_hidden ?? false,
             };
           });
-        } else if (event.status === "ok") {
+        } else if (event.status === LLM_CALL_STATUS.OK) {
           mutateSessionActivity(draft, sessionId, (entry) => {
             if (entry.llmTurn) {
               entry.llmTurn = { ...entry.llmTurn, status: "done" };
@@ -176,7 +177,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
               compactionThreshold: event.tokens.compaction_threshold ?? 0,
             };
           }
-        } else if (event.status === "error") {
+        } else if (event.status === LLM_CALL_STATUS.ERROR) {
           if (event.coordinator_loop && foreground) {
             draft.coordinatorLoopProgress = undefined;
           }
@@ -196,7 +197,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
           const activities = { ...(entry.activities ?? {}) };
-          if (event.status === "active") {
+          if (event.status === ACTIVITY_STATUS.ACTIVE) {
             activities[activityId] = event;
           } else {
             delete activities[activityId];

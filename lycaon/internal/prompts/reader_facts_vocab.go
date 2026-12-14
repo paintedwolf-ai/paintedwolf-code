@@ -13,27 +13,22 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 const agentSkillMembershipPrefix = "agent_has_skill_"
 
-// ReaderFactScalarSpec describes one scalar reader fact declared in reader-facts.yaml.
-type ReaderFactScalarSpec struct {
-	Name   string `yaml:"name"`
-	Type   string `yaml:"type"`
-	States string `yaml:"states"`
-}
-
-// ReaderFactFamilySpec describes one reader-fact family declared in reader-facts.yaml.
-type ReaderFactFamilySpec struct {
-	Pattern string `yaml:"pattern"`
-	Prefix  string `yaml:"-"`
-	Nested  bool   `yaml:"-"`
-	Over    string `yaml:"over"`
-	Type    string `yaml:"type"`
-	States  string `yaml:"states"`
+// hasCapabilityBindingPrefix reports a template binding name under a declared
+// capability binding prefix.
+func hasCapabilityBindingPrefix(name string) bool {
+	for _, prefix := range capabilityBindingPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // HasReservedReaderFactPrefix reports whether ref begins with a reserved reader-fact prefix.
@@ -90,8 +85,8 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
-	Scalars        map[string]ReaderFactScalarSpec
-	Families       []ReaderFactFamilySpec
+	Scalars        map[string]readerfactspec.Scalar
+	Families       []readerfactspec.Family
 	Tools          map[string]bool
 	ReceiptTools   map[string]bool
 	EvidenceKinds  map[string]bool
@@ -228,11 +223,11 @@ func (v ReaderFactVocabulary) AllowsReference(ref string) bool {
 		}
 		switch fam.Over {
 		case "tools":
-			if fam.Prefix == "receipt_kind" {
-				if v.ReceiptTools[member] {
-					return true
-				}
-			} else if v.Tools[member] {
+			if v.Tools[member] {
+				return true
+			}
+		case "receipt_tools":
+			if v.ReceiptTools[member] {
 				return true
 			}
 		case "evidence_kinds":
@@ -270,12 +265,12 @@ func CheckTemplateVocabulary(eff *extpacks.EffectiveCatalog) ([]string, error) {
 }
 
 // DeclaredReaderFactScalars returns a copy of the declared reader-fact scalar specs from reader-facts.yaml.
-func DeclaredReaderFactScalars() map[string]ReaderFactScalarSpec {
+func DeclaredReaderFactScalars() map[string]readerfactspec.Scalar {
 	return maps.Clone(declaredReaderFactScalars)
 }
 
 // ReaderFactFamilies returns a copy of the declared reader-fact family specs from reader-facts.yaml.
-func ReaderFactFamilies() []ReaderFactFamilySpec {
+func ReaderFactFamilies() []readerfactspec.Family {
 	return slices.Clone(readerFactFamilies)
 }
 
@@ -324,7 +319,7 @@ func checkSetBindings(unitID, origin, source string, vocab ReaderFactVocabulary,
 	tainted := map[string]bool{}
 	taintedBool := map[string]bool{}
 	checkBinding := func(b pongoplain.Binding) error {
-		if IsDeclaredOrReservedReaderFact(b.Name) || strings.HasPrefix(b.Name, "can_") || strings.HasPrefix(b.Name, "has_") {
+		if IsDeclaredOrReservedReaderFact(b.Name) || hasCapabilityBindingPrefix(b.Name) {
 			return report(fmt.Sprintf("capability binding %q is forbidden", b.Name))
 		}
 		refsReaderFact := false
@@ -547,26 +542,15 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		if !ok {
 			continue
 		}
+		if !extpacks.IsReaderTemplateUnit(id) {
+			continue
+		}
+		if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
+			continue
+		}
 		stock := eff.StockAuthority(u.WinnerPackID)
-		switch {
-		case strings.HasPrefix(id, "agents/prompts/"),
-			strings.HasPrefix(id, "shared/partials/"),
-			strings.HasPrefix(id, "shared/archetypes/"):
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "shared/units/"):
-			body := promptunit.Body(u.Content)
-			if err := checkSource(id, u.WinnerPackID, string(body), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "guidance/") && !strings.HasPrefix(id, "guidance/gate-feedback/"):
-			if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
-				continue
-			}
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
+		if err := checkSource(id, u.WinnerPackID, string(promptunit.Body(u.Content)), stock); err != nil {
+			return nil, err
 		}
 	}
 

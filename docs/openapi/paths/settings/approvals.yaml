@@ -4,6 +4,7 @@ paths:
       tags:
       - settings
       operationId: getApprovalsSettings
+      x-control-read: bounded
       summary: Get effective approval rules for scope
       parameters:
       - name: project_id

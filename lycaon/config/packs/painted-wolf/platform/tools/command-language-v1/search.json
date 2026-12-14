@@ -665,6 +665,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Search text",
           "phase": "inspect"
         }
@@ -1207,6 +1208,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Search text",
           "phase": "inspect"
         }
@@ -2017,6 +2019,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Find files",
           "phase": "inspect"
         }
@@ -2208,6 +2211,7 @@
         {
           "when": "otherwise",
           "group": "Searching codebase",
+          "headline_tier": 1,
           "label": "Find files",
           "phase": "inspect"
         }

@@ -16,11 +16,11 @@ func sourceFailureLeavesInput(plan *sourceMutationPlan) bool {
 	if !plan.Changed {
 		return true
 	}
-	if !plan.EffectStarted && plan.Kind != "write" && plan.Kind != "batch_write" {
+	if !plan.EffectStarted && plan.Kind != sourcePlanWrite && plan.Kind != sourcePlanBatchWrite {
 		return true
 	}
 	switch plan.Kind {
-	case "write":
+	case sourcePlanWrite:
 		file, err := os.Open(plan.AbsPath)
 		if err != nil {
 			return false
@@ -29,20 +29,20 @@ func sourceFailureLeavesInput(plan *sourceMutationPlan) bool {
 		digest := sha256.New()
 		n, err := io.Copy(digest, io.LimitReader(file, sourceblob.MaxRevisionContentBytes+1))
 		return err == nil && n <= sourceblob.MaxRevisionContentBytes && hex.EncodeToString(digest.Sum(nil)) == plan.BaseSHA256
-	case "batch_write":
+	case sourcePlanBatchWrite:
 		for i := range plan.Writes {
 			if !sourceFailureLeavesInput(&plan.Writes[i]) {
 				return false
 			}
 		}
 		return true
-	case "create", "restore":
+	case sourcePlanCreate, sourcePlanRestore:
 		_, err := os.Lstat(plan.AbsPath)
 		return os.IsNotExist(err)
-	case "copy":
+	case sourcePlanCopy:
 		_, err := os.Lstat(plan.ToAbs)
 		return os.IsNotExist(err)
-	case "rename":
+	case sourcePlanRename:
 		if plan.HoldStarted {
 			return false
 		}
@@ -52,6 +52,9 @@ func sourceFailureLeavesInput(plan *sourceMutationPlan) bool {
 		}
 		_, err = os.Lstat(plan.ToAbs)
 		return os.IsNotExist(err)
+	case sourcePlanDelete:
+		// The deletion may already have removed its input.
+		return false
 	}
 	return false
 }

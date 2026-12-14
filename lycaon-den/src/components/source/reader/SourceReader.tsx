@@ -19,6 +19,7 @@ import type { SourceComparisonSession, ComparisonMode } from "../../../api/sourc
 import { comparisonWindow, displayStart, sameWindow } from "./source-reader-window.ts";
 import { editorDisplayPrefs } from "../editor/editor-display-prefs.ts";
 import type { EditorDisplayPrefs } from "../editor/codemirror-theme.ts";
+import { SOURCE_VIEW_STATE } from "../../../api/vocab.generated.ts";
 
 export const SOURCE_COMPARISON_FAILURE = {
   code: "source_comparison_unavailable",
@@ -149,7 +150,7 @@ export function SourceReader(props: {
 
   const followProjection = (): void => {
     const current = session, state = current?.state(), painted = frames[0];
-    if (followingProjection || controller.signal.aborted || !untrack(live) || navigating || untrack(error) || !current || state?.state !== "ready"
+    if (followingProjection || controller.signal.aborted || !untrack(live) || navigating || untrack(error) || !current || state?.state !== SOURCE_VIEW_STATE.READY
       || !painted || painted.view_id !== state.id || painted.intent_revision !== state.intent_revision
       || painted.projection_revision === state.projection_revision) return;
     followingProjection = true;

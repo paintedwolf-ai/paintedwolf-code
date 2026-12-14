@@ -9,6 +9,8 @@ type DraftStatus string
 const (
 	DraftStatusLive      DraftStatus = "live"
 	DraftStatusCommitted DraftStatus = "committed"
+	// DraftStatusStep A committed assistant tool step awaiting its tool results.
+	DraftStatusStep      DraftStatus = "step"
 	DraftStatusWithdrawn DraftStatus = "withdrawn"
 	// DraftStatusRejected retains rejected coordinator attempts with internal
 	// visibility.
@@ -18,6 +20,7 @@ const (
 var allDraftStatusValues = []DraftStatus{
 	DraftStatusLive,
 	DraftStatusCommitted,
+	DraftStatusStep,
 	DraftStatusWithdrawn,
 	DraftStatusRejected,
 }
@@ -62,7 +65,7 @@ func DraftStatusOpenValues() []DraftStatus {
 // settled into the transcript, so search indexes it like any other message.
 func (v DraftStatus) IsSettled() bool {
 	switch v {
-	case DraftStatusCommitted:
+	case DraftStatusCommitted, DraftStatusStep:
 		return true
 	}
 	return false
@@ -70,5 +73,5 @@ func (v DraftStatus) IsSettled() bool {
 
 // DraftStatusSettledValues returns the settled group in vocab order.
 func DraftStatusSettledValues() []DraftStatus {
-	return []DraftStatus{DraftStatusCommitted}
+	return []DraftStatus{DraftStatusCommitted, DraftStatusStep}
 }

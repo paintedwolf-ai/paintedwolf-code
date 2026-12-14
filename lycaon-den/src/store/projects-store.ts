@@ -12,6 +12,7 @@ import {
   loaded,
   unloaded,
 } from "./load-state.ts";
+import { PROJECT_EVENT_ACTION } from "../api/vocab.generated.ts";
 
 export type ProjectsStoreState = {
   /** Projects from the cache or registry. */
@@ -60,7 +61,7 @@ export function createProjectsStore(
   let registryClient = getClient();
   const edits = new Map<string, { latest: object; pending: Set<object> }>();
   sse.onProjectEvent((event) => {
-    if (event.action === "deleted") {
+    if (event.action === PROJECT_EVENT_ACTION.DELETED) {
       drop(event.id);
       return;
     }

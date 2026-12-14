@@ -27,7 +27,7 @@ func TestResolveMultiChoiceAdvancesAndStampsAnswer(t *testing.T) {
 			{
 				ID:                 "pick",
 				CompleteWhen:       "user_decision:pick,blue",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Pick colors",
 					ResponseType: api.FeedbackResponseMultiChoice,

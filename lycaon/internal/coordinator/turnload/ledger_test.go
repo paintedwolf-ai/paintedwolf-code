@@ -233,3 +233,24 @@ func TestRestoreReadsAStandingRecordThatCarriesOmittedUnits(t *testing.T) {
 		t.Fatalf("restored standing kept the omitted units: %s", encoded)
 	}
 }
+
+func (s Source) declared() bool {
+	switch s {
+	case SourcePredicted, SourceRequested, SourceFallback, SourceCompanion:
+		return true
+	}
+	return false
+}
+
+func TestSourcesAreTheDeclaredSources(t *testing.T) {
+	seen := map[Source]bool{}
+	for _, source := range Sources() {
+		if !source.declared() || seen[source] {
+			t.Fatalf("source %q is undeclared or repeated", source)
+		}
+		seen[source] = true
+	}
+	if Source("standing").declared() {
+		t.Fatal("an undeclared source is declared")
+	}
+}

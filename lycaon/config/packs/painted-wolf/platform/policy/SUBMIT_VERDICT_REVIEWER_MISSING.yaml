@@ -7,6 +7,7 @@ requires_facts: [paintedwolf.rejection_code, paintedwolf.review_missing_reviewer
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_REVIEWER_MISSING"
 effect: block
 x-paintedwolf-category: recoverable
+x-paintedwolf-review-identity: [missing_reviewers]
 x-paintedwolf-emit: guard:workflow
 message: Terminal verdict is missing one or more required reviewer envelopes.
 what: "Required reviewer envelopes are missing: {{ paintedwolf.review_missing_reviewers }}."

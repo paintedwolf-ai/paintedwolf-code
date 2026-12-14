@@ -92,6 +92,19 @@ func (l *promptContext) coordinatorToolsForTurn(
 	frame inject.CoordinatorTurnFrame,
 	st *promptLoopTurnState,
 ) (TurnTools, error) {
+	return l.coordinatorToolsForTurnWithLoaded(ctx, sess, profileID, history, iterIndex, maxIter, frame, st, l.activeDeferredTools(sess))
+}
+
+func (l *promptContext) coordinatorToolsForTurnWithLoaded(
+	ctx context.Context,
+	sess *api.Session,
+	profileID string,
+	history []api.Message,
+	iterIndex, maxIter int,
+	frame inject.CoordinatorTurnFrame,
+	st *promptLoopTurnState,
+	activated map[string]bool,
+) (TurnTools, error) {
 	if l == nil {
 		return TurnTools{ProfileID: profileID}, nil
 	}
@@ -119,7 +132,6 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if frame.Machine.Compiled() {
 		all = tools.HideSkillsReadWhenEmpty(all, frame.Machine.SkillCount)
 	}
-	activated := l.activeDeferredTools(sess)
 	if profileID == prompts.CoordinatorProfileID {
 		all = l.appendActivatedOpenWorldMetas(all, activated)
 	}
@@ -275,7 +287,7 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	openWorld bool,
 	sess *api.Session,
 ) toolsurface.Plan {
-	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == "coordinator" {
+	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == string(api.AdvanceWhenGateMetCoordinator) {
 		plan = plan.Promote("workflow_advance")
 	}
 	if !l.webSearchEnabled() {
@@ -431,6 +443,13 @@ func (l *promptContext) activeDeferredTools(sess *api.Session) map[string]bool {
 		return nil
 	}
 	return l.Deps.LoadedTools(sess.ID)
+}
+
+func (l *promptContext) requiredDeferredTools(sess *api.Session) map[string]bool {
+	if l == nil || l.Deps.RequiredLoadedTools == nil || sess == nil {
+		return nil
+	}
+	return l.Deps.RequiredLoadedTools(sess.ID)
 }
 
 func (l *promptContext) resolveTurnProfile(

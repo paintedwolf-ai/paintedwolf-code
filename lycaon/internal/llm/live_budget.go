@@ -1,11 +1,13 @@
 package llm
 
 import (
-	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 )
 
 // ContextLengthLookup returns a model's usable context window from a merged
@@ -14,26 +16,21 @@ type ContextLengthLookup interface {
 	ContextLength(provider, model string) int
 }
 
-// LocalProviderLookup optionally reports whether a provider ID represents a
-// local inference endpoint.
-type LocalProviderLookup interface {
-	IsLocalProvider(provider string) bool
+// ProviderNamespaceLookup optionally reports the declared model_id_namespace
+// for a provider ID so ResolveTrueWindow strips only that provider's namespace.
+type ProviderNamespaceLookup interface {
+	ProviderNamespace(provider string) (providerkind.ModelIDNamespace, bool)
 }
 
-func isLocalProvider(provider string, lookup ContextLengthLookup) bool {
+func providerNamespace(provider string, lookup ContextLengthLookup) (providerkind.ModelIDNamespace, bool) {
 	provider = strings.TrimSpace(provider)
-	if provider == "" {
-		return false
+	if provider == "" || lookup == nil {
+		return providerkind.ModelIDNamespaceNone, false
 	}
-	if lookup != nil {
-		if r, ok := lookup.(*Registry); ok {
-			return isLocalRegistryProvider(r, provider)
-		}
-		if lp, ok := lookup.(LocalProviderLookup); ok {
-			return lp.IsLocalProvider(provider)
-		}
+	if nl, ok := lookup.(ProviderNamespaceLookup); ok {
+		return nl.ProviderNamespace(provider)
 	}
-	return false
+	return providerkind.ModelIDNamespaceNone, false
 }
 
 // Resolve source labels for ResolveTrueWindow.
@@ -73,21 +70,14 @@ func ResolveTrueWindow(policy ModelPolicy, lookup ContextLengthLookup, windows m
 			return n, WindowResolveModelEntry
 		}
 	}
-	if isLocalProvider(provider, lookup) {
-		fb := windows.LocalFallbackTrueWindow
-		if fb < 1 {
-			fb = modelinfo.DefaultLocalFallbackTrueWindow
+	if ns, known := providerNamespace(provider, lookup); known {
+		if n, ok := windows.LookupFor(ns, model); ok && n > 0 {
+			return n, WindowResolveMatchTable
 		}
-		return fb, WindowResolveFallback
-	}
-	if n, ok := windows.Lookup(model); ok && n > 0 {
+	} else if n, ok := windows.Lookup(model); ok && n > 0 {
 		return n, WindowResolveMatchTable
 	}
-	fb := windows.FallbackTrueWindow
-	if fb < 1 {
-		fb = modelinfo.DefaultFallbackTrueWindow
-	}
-	return fb, WindowResolveFallback
+	return windows.FallbackTrueWindow, WindowResolveFallback
 }
 
 // ApplyLiveBudget sets CompactionConfig.ModelContextWindow to the live budget
@@ -103,22 +93,25 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 	sizingWindow := trueWindow
 
 	src := strings.TrimSpace(cfg.WindowSource)
-	if src == "" {
-		src = compaction.WindowSourceAuto
-	}
-	if src == compaction.WindowSourceExplicit && cfg.ModelContextWindow > 0 {
+	switch src {
+	case compaction.WindowSourceExplicit:
+		if cfg.ModelContextWindow <= 0 {
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: explicit window_source requires positive model_context_window")
+		}
 		cfg.ModelContextWindow = trueWindow
-	} else {
+	case compaction.WindowSourceAuto:
 		pct := cfg.LiveBudgetPct
-		if pct <= 0 {
-			pct = compaction.DefaultLiveBudgetPct
+		if pct <= 0 || pct > 100 {
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: live_budget_pct must be between 1 and 100")
 		}
 		maxLive := cfg.MaxLiveBudgetTokens
 		if maxLive <= 0 {
-			maxLive = compaction.DefaultMaxLiveBudgetTokens
+			return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: max_live_budget_tokens must be positive")
 		}
 		cfg.ModelContextWindow = min(trueWindow*pct/100, maxLive)
 		sizingWindow = min(trueWindow, maxLive*100/pct)
+	default:
+		return compaction.CompactionConfig{}, SessionLimitFields{}, fmt.Errorf("compaction config: window_source must be %q or %q", compaction.WindowSourceAuto, compaction.WindowSourceExplicit)
 	}
 	cfg.HardCeilingTokens = 0
 	cfg.TargetTokens = 0
@@ -134,6 +127,26 @@ func ApplyLiveBudget(cfg compaction.CompactionConfig, policy ModelPolicy, lookup
 		normalized.MaxWorkerSummaryChars = limits.MaxWorkerSummaryChars
 	}
 	return normalized, limits, nil
+}
+
+// CappedSessionLimits are the limits of any window whose live budget reaches
+// cfg's cap: the defaults before a session resolves its model.
+func CappedSessionLimits(cfg compaction.CompactionConfig) SessionLimitFields {
+	pct, maxLive := liveBudgetShape(cfg)
+	return ScaleLimitsFromTrueWindow(maxLive * 100 / pct)
+}
+
+// A fallback ConfigSource may supply a partial override. Fill missing fields
+// from the validated bundle only when deriving pre-session limits.
+func liveBudgetShape(cfg compaction.CompactionConfig) (pct, maxLive int) {
+	pct, maxLive = cfg.LiveBudgetPct, cfg.MaxLiveBudgetTokens
+	if pct <= 0 {
+		pct = compaction.DefaultCompactionConfig().LiveBudgetPct
+	}
+	if maxLive <= 0 {
+		maxLive = compaction.DefaultCompactionConfig().MaxLiveBudgetTokens
+	}
+	return pct, maxLive
 }
 
 // SessionLimitFields are session/compaction caps derived from a model's true_window.

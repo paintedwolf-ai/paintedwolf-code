@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -364,13 +365,13 @@ func socketObservationFields(
 		state := "existing"
 		switch {
 		case hasSocketPair(durablePairs, key):
-			scope = "durable"
+			scope = detectionpack.SocketScopeDurable
 		case hasSocketPair(chatPairs, key):
-			scope = "chat"
+			scope = detectionpack.SocketScopeChat
 		case hasSocketPair(requestedPairs, key) && hasSocketPair(authorizedPairs, key):
-			scope = "current_action"
+			scope = detectionpack.SocketScopeCurrentAction
 		case hasSocketPair(requestedPairs, key):
-			scope, state = "requested", "new"
+			scope, state = detectionpack.SocketScopeRequested, "new"
 		default:
 			continue
 		}

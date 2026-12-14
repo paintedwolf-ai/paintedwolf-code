@@ -301,7 +301,7 @@ func TestBuildCompletionMessagesWorkerLeg(t *testing.T) {
 	}
 	rt := coordinator.NewRuntime(coordinator.RuntimeDeps{AssemblyDeps: func() assembly.AssemblyDeps { return withFixtureReader(deps) }})
 	msgs, err := rt.BuildCompletionMessages(context.Background(), &api.Session{
-		ID: "child", ParentSessionID: "parent", WorkspacePath: t.TempDir(),
+		ID: "child", ParentSessionID: "parent", WorkspacePath: t.TempDir(), AgentType: "implementer",
 	}, []api.Message{{Role: api.MessageRoleUser, Content: "work"}}, nil)
 	testutil.FailErr(t, "rt.BuildCompletionMessages failed", err)
 	foundLeg := false
@@ -536,7 +536,7 @@ func TestAssemblyWorkerLegInjectUsesRenderer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild, WorkspacePath: dir}
+	child := &api.Session{ID: "child-1", ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, Posture: api.SessionPostureBuild, WorkspacePath: dir, AgentType: "implementer"}
 	msgs, err := rt.BuildCompletionMessages(context.Background(), child, nil, nil)
 	testutil.FailErr(t, "rt.BuildCompletionMessages failed", err)
 	foundLeg := false

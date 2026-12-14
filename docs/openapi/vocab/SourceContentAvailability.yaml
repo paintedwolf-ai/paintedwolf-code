@@ -2,11 +2,17 @@
 name: SourceContentAvailability
 description: Whether an endpoint's exact content can be shown, and why not when it cannot.
 go_const_prefix: SourceContentAvailability
+groups:
+  readable: The endpoint content can be read directly from the host.
+  restorable: The endpoint state is exact enough to restore or revert.
 values:
   - id: available
+    groups: [readable, restorable]
   - id: absent
+    groups: [restorable]
   - id: directory
   - id: unavailable
   - id: not_captured
   - id: binary
+    groups: [readable]
   - id: unresolved

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/credentialstore"
+	"github.com/lycaon/lycaon/pkg/api"
 	"os"
 	"sort"
 	"strconv"
@@ -153,7 +154,7 @@ func searchSettingsFingerprint(settings Settings, explicitProvider string) strin
 	fingerprint.WriteByte(';')
 	if p := strings.TrimSpace(explicitProvider); p != "" {
 		id := strings.ToLower(p)
-		if id != directWireProviderID {
+		if id != string(api.WebSearchProviderDirect) {
 			fingerprint.WriteString("explicit:")
 			appendProviderFingerprint(&fingerprint, id, settings)
 			return hashSearchFingerprint(fingerprint.String())

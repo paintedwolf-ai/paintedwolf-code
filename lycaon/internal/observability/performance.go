@@ -293,14 +293,11 @@ func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 		out[key] = value
 	}
 	state, classes, admission := descriptors.Process().PerformanceSnapshot()
-	if runtime.GOOS == "linux" && admission.Sampled {
+	if descriptors.ClassifiedDescriptorCapture && admission.Sampled {
 		out["admission_fds"] = int64(admission.Measured)
 		out["admission_fd_sample_unix_nano"] = admission.SampleTime.UnixNano()
 	}
-	gauge := "process_fds"
-	if runtime.GOOS == "windows" {
-		gauge = "process_handles"
-	}
+	gauge := descriptors.ProcessHandleGauge
 	out[gauge] = -1
 	if state.Sampled {
 		out[gauge] = int64(state.Measured)
@@ -325,7 +322,7 @@ func captureRuntimeGauges(in map[string]int64) (map[string]int64, time.Time) {
 	out["catalog_spill_reserved_bytes"] = state.Spill.Reserved
 	out["catalog_spill_reusable_bytes"] = state.Spill.Reusable
 	out["catalog_spill_capacity_bytes"] = state.Spill.Ceiling
-	if runtime.GOOS == "linux" {
+	if descriptors.ClassifiedDescriptorCapture {
 		return out, state.SampleTime
 	}
 	return out, time.Now()

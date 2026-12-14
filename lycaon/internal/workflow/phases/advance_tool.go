@@ -72,7 +72,7 @@ func RegisterAdvanceTool(reg *tools.DefaultRegistry, runs *Service) error {
 			return "", err
 		}
 		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok {
-			if workflowdef.EffectiveAdvancePolicy(manifest, def) != workflowdef.AdvanceWhenGateMetCoordinator {
+			if workflowdef.EffectiveAdvancePolicy(manifest, def) != api.AdvanceWhenGateMetCoordinator {
 				return marshalAdvanceToolResult(tctx.Effects.Out, AdvanceToolResult{
 					Error:   "advance_not_coordinator_mode",
 					Phase:   active.CurrentPhase,
@@ -187,10 +187,12 @@ func publishAdvanceToolOutcome(out *tools.ToolInvocationOut, result AdvanceToolR
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "unavailable"}
 	case "pending_user_input":
 		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "pending_input"}
-	default:
+	case "":
 		if result.Run != nil {
 			out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "advanced", ResourceKind: "workflow_run", ResourceID: strings.TrimSpace(result.Run.ID)}
 		}
+	default:
+		out.Completion = &api.ToolCompletion{Operation: "workflow_advance", State: "failed"}
 	}
 }
 

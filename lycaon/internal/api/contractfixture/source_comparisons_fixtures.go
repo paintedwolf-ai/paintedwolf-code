@@ -63,8 +63,9 @@ func SeedRewrittenReadme(t *testing.T, srv *hostapi.Server) (wire.Project, strin
 		t.Fatal("seedRewrittenReadme needs a server built with testSourceLedger")
 	}
 	dir := t.TempDir()
-	p := CreateProjectForTest(t, srv, dir)
 	testutil.FailErr(t, "write README", os.WriteFile(filepath.Join(dir, "README.md"), []byte(DiffReadmeV3), 0o600))
+	p := CreateProjectForTest(t, srv, dir)
+	DrainBackground(t, srv)
 
 	rootID := p.Roots[0].ID
 	base := time.Date(2026, 8, 9, 14, 22, 0, 0, time.UTC)

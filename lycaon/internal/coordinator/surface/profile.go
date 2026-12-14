@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -188,16 +189,11 @@ func workflowDeclaredExecutionMode(runCtx api.CoordinatorRunContext) string {
 }
 
 func postureSurfaceTemplate(posture api.SessionPosture) string {
-	switch posture {
-	case api.SessionPostureOrchestrate:
-		return "agents/coordinator-surface-orchestrate.md"
-	case api.SessionPostureSpec:
-		return "agents/coordinator-surface-spec.md"
-	case api.SessionPostureVet:
-		return "agents/coordinator-surface-vet.md"
-	default:
-		return "agents/coordinator-surface-build.md"
+	tmpl, err := sessionposture.SurfaceTemplate(posture)
+	if err != nil {
+		return ""
 	}
+	return tmpl
 }
 
 // resolveSurfaceTemplate prefers the workflow phase's bound template, then the
@@ -364,7 +360,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 				}
 			}
 		}
-		if profile.AdvanceWhenGateMet == "coordinator" {
+		if profile.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator) {
 			if promoted, filterErr := FilterSurfaceToolsForRootCount([]string{"workflow_advance"}, rootCount); filterErr == nil && len(promoted) > 0 {
 				plan = plan.Promote(promoted...)
 			}

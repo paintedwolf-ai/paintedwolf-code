@@ -16,6 +16,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, watchID string) (WatchRun, error) {
@@ -243,7 +244,7 @@ func reconcileMissedStandingTimersOnStart(ctx context.Context, e *StandingEngine
 			"kind": "timer", "scheduled_for": latest.UTC().Format(time.RFC3339), "catch_up": true, "missed_count": missedCount,
 		}, now)
 	}
-	if isAtOnlyStandingWatch(sw.Conditions) {
+	if isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -393,7 +394,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err != nil {
 		return err
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE watch_id = ? AND status = 'pending'`, nowStr, sw.WatchID); err != nil {
 			return err
 		}
@@ -426,7 +427,7 @@ func enqueueStandingTimerOccurrence(ctx context.Context, e *StandingEngine, sw S
 	if err := commitStandingTx(e, tx); err != nil {
 		return err
 	}
-	if status != RunPending && isAtOnlyStandingWatch(sw.Conditions) {
+	if status != RunPending && isOneShotStandingWatch(sw.Conditions) {
 		if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, scheduledFor, 1); len(next) == 0 {
 			_ = markStandingWatchCompleted(ctx, e, sw.WatchID, sw.ProjectID, now)
 		}
@@ -565,7 +566,7 @@ func enqueueStandingChangeRun(ctx context.Context, e *StandingEngine, sw Standin
 			}
 			return commitStandingTx(e, tx)
 		}
-		if sw.Target.Kind == "existing_chat" {
+		if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 			if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'skipped_busy', ended_at = ? WHERE run_id = ?`, nowStr, pendingID); err != nil {
 				return err
 			}

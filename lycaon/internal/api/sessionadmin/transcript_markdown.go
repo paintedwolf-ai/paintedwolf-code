@@ -92,8 +92,6 @@ func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 		if wire.IsInternalTranscriptMessage(msg) {
 			continue
 		}
-		draftWithToolCalls := msg.Role == wire.MessageRoleAssistant &&
-			msg.Kind == wire.MessageKindDraft && len(msg.ToolCalls) > 0
 		if msg.Role == wire.MessageRoleTool && msg.ToolResult != nil && isMarkdownExportHiddenTool(msg.ToolResult.Tool) {
 			continue
 		}
@@ -106,12 +104,8 @@ func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 			}
 			msg.ToolCalls = calls
 		}
-		if msg.Role == wire.MessageRoleAssistant && msg.Kind == wire.MessageKindDraft {
-			if draftWithToolCalls {
-				msg.Content = ""
-			} else if msg.DraftStatus != wire.DraftStatusCommitted {
-				continue
-			}
+		if msg.Role == wire.MessageRoleAssistant && msg.Kind == wire.MessageKindDraft && msg.DraftStatus != wire.DraftStatusCommitted {
+			msg.Content = ""
 		}
 		if msg.Role == wire.MessageRoleAssistant && strings.TrimSpace(msg.Content) == "" && len(msg.ToolCalls) == 0 {
 			continue

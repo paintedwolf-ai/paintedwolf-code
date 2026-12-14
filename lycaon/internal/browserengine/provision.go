@@ -186,9 +186,7 @@ func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
 			return "", err
 		}
 	}
-	if runtime.GOOS == "darwin" {
-		_ = clearMacQuarantine(dstBin)
-	}
+	_ = clearMacQuarantine(dstBin)
 	marker := filepath.Join(root, ".complete")
 	if err := os.WriteFile(marker, []byte(version+"\n"), 0o644); err != nil { //nolint:gosec // G306 — version marker is non-secret
 		return "", err

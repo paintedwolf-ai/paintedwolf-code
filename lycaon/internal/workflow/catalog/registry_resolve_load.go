@@ -44,7 +44,7 @@ func collectProjectManifests(projectDir, replacingPath string, candidates manife
 
 func manifestLoadFailure(path string, err error) api.ExcludedWorkflow {
 	return newExcludedWorkflow("", "", path, []api.ComposeValidationError{
-		workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path, map[string]any{"detail": err.Error()}),
+		workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "", map[string]any{"detail": err.Error()})),
 	})
 }
 

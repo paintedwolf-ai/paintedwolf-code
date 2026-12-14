@@ -20,6 +20,9 @@ var Family = invariants.Family{Name: "enum-closure", NeedsTypes: true, Invariant
 	{Name: "extension-diagnostics-are-registered-and-graded", Anchors: []invariants.Anchor{invariants.Decl("internal/extpacks", "allDiagnosticCodes"), invariants.Decl("internal/extpacks", "diagnosticSeverity")}, Check: extensionDiagnosticsRegisteredAndGraded},
 	{Name: "worker-promote-outcomes-are-emitted", Anchors: []invariants.Anchor{invariants.Decl("pkg/api", "WorkerPromotePathOutcome")}, Check: workerPromoteOutcomesAreEmitted},
 	{Name: "worker-promote-reasons-are-referenced", Anchors: []invariants.Anchor{invariants.Package("pkg/api")}, Check: workerPromoteReasonsAreReferenced},
+	approvalGrantCategoriesRule,
+	executionCapabilitiesRule,
+	approvalTargetKindsRule,
 }}
 
 // consts returns the constants of a package that keep selects, by name.

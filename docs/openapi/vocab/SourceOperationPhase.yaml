@@ -1,0 +1,36 @@
+# SourceOperationPhase — the work phase a durable file operation reports.
+name: SourceOperationPhase
+go_const_prefix: SourceOperationPhase
+description: >-
+  Current work phase of a durable file operation. Progress counts describe
+  that phase and may reset on phase changes.
+ts_labels:
+  path: lycaon-den/src/store/file-operation-phase.generated.ts
+  const: FILE_OPERATION_PHASE_LABELS
+  type_import: ../api/types.ts
+  doc: Progress line for each phase of a running file operation.
+values:
+  - id: preparing
+    comment: the request is admitted and the host is checking its files.
+    label: Checking files…
+  - id: preserving
+    comment: undo data is being captured before the change.
+    label: Preserving undo data…
+  - id: copying
+    comment: entries are being copied.
+    label: Copying…
+  - id: restoring
+    comment: preserved entries are being restored.
+    label: Restoring…
+  - id: verifying
+    comment: written entries are being verified.
+    label: Verifying files…
+  - id: applying
+    comment: the change is being committed and can no longer be canceled.
+    label: Applying changes…
+  - id: completed
+    comment: the operation finished.
+    label: Completed
+  - id: interrupted
+    comment: the operation stopped before finishing.
+    label: Interrupted

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // DeclaredReader constructs a Reader for a shipped profile, agent, or surface
@@ -176,7 +177,7 @@ func deriveSpawnFactFlags(
 		if !caps.ok {
 			return false, false, false, fmt.Errorf("agent surface checks for %q: unresolved tool profile %q", name, prof.ToolProfile)
 		}
-		if host.SessionMode == "ask" && caps.mutationCapable {
+		if host.SessionMode == string(api.SessionModeAsk) && caps.mutationCapable {
 			continue
 		}
 		if host.RootCount == 0 && (caps.mutationCapable || caps.surveysProjectTree) {
@@ -280,7 +281,7 @@ func resolveReaderToolSchemas(
 			schemas = loadedSchemas
 		}
 	}
-	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, host.SessionMode == "ask")
+	effectiveSchemas := resolveProjectedToolSchemas(turn.ProjectedSchemas, profile, offered, schemas, externalExec, host.SessionMode == string(api.SessionModeAsk))
 	return schemas, effectiveSchemas
 }
 

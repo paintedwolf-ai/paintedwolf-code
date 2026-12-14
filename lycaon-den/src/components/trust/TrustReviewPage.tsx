@@ -6,6 +6,13 @@ import { TRUST_COPY } from "../../settings/security/trust-copy.ts";
 import { ReviewFileGroups, type ReviewFileGroup } from "../../files/review/ReviewFileGroups.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import { openTrustChange } from "./trust-review-navigation.ts";
+import type { TrustFileChange } from "../../api/types.ts";
+
+const TRUST_CHANGE_OP = {
+  added: "create",
+  modified: "write",
+  removed: "delete",
+} as const satisfies Record<TrustFileChange["kind"], "create" | "write" | "delete">;
 
 export function TrustReviewPage(props: { projectId: string }) {
   const state = () => projectTrustView(props.projectId);
@@ -22,7 +29,8 @@ export function TrustReviewPage(props: { projectId: string }) {
     },
   );
   const files = createMemo(() => (review()?.changes ?? [])
-    .map(change => ({ ...change, op: change.kind === "added" ? "create" as const : change.kind === "removed" ? "delete" as const : "write" as const })));
+    .flatMap(change => Object.hasOwn(TRUST_CHANGE_OP, change.kind) ? [{ ...change, op: TRUST_CHANGE_OP[change.kind] }] : []));
+  const unrecognized = () => (review()?.changes.length ?? 0) - files().length;
   const groups = createMemo(() => {
     const rows = new Map<string, ReviewFileGroup<ReturnType<typeof files>[number]>>();
     for (const file of files()) {
@@ -46,7 +54,8 @@ export function TrustReviewPage(props: { projectId: string }) {
       <Show when={trust()}>{current => <section class="den-walk-page__files den-git-review__files" aria-label="Trust review files">
         <h2 class="den-walk-page__files-title" data-testid="trust-review-count">{TRUST_COPY.reviewCount(current().review.changes.length)}</h2>
         <p class="den-walk-page__note">{TRUST_COPY.reviewStatus(current().unread_count)}</p>
-        <Show when={files().length === 0}><p class="den-walk-page__empty" data-testid="trust-review-empty">No trust changes to review.</p></Show>
+        <Show when={current().review.changes.length === 0}><p class="den-walk-page__empty" data-testid="trust-review-empty">No trust changes to review.</p></Show>
+        <Show when={unrecognized() > 0}><p class="den-walk-page__note" role="status" data-testid="trust-review-unrecognized">{TRUST_COPY.unrecognizedChanges(unrecognized())}</p></Show>
         <ReviewFileGroups groups={groups()} fileTestId="trust-review-file" onOpen={file => {
           const snapshot = review();
           const change = snapshot?.changes.find(change => change.id === file.id);

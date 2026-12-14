@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/fatih/semgroup"
@@ -20,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/advisory/severity"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
@@ -49,11 +49,9 @@ type ScalibrScanner struct {
 	advisories string
 }
 
-// NewScalibrScanner returns a dependency scanner with driver id id.
+// NewScalibrScanner returns a dependency scanner with driver id id, the
+// catalog entry's id.
 func NewScalibrScanner(id string) *ScalibrScanner {
-	if id == "" {
-		id = "lycaon-sca"
-	}
 	return &ScalibrScanner{id: id}
 }
 
@@ -196,13 +194,15 @@ func mapPackageVulns(vulns []*inventory.PackageVuln, projectDir, driverID string
 
 func scalibrCapabilities() *plugin.Capabilities {
 	osType := plugin.OSUnknown
-	switch runtime.GOOS {
-	case "linux":
+	switch (hostos.Host{}).CatalogPlatform() {
+	case hostos.CatalogLinux:
 		osType = plugin.OSLinux
-	case "darwin":
+	case hostos.CatalogMacOS:
 		osType = plugin.OSMac
-	case "windows":
+	case hostos.CatalogWindows:
 		osType = plugin.OSWindows
+	case hostos.CatalogUnsupported:
+		osType = plugin.OSUnknown
 	}
 	return &plugin.Capabilities{
 		OS:            osType,
@@ -239,9 +239,6 @@ func NewGitleaksScanner(opts GitleaksOptions) (*GitleaksScanner, error) {
 		return nil, fmt.Errorf("gitleaks allowlist: %w", err)
 	}
 	id := opts.ID
-	if id == "" {
-		id = "lycaon-secrets"
-	}
 	jobs := opts.Jobs
 	if jobs <= 0 {
 		jobs = 2

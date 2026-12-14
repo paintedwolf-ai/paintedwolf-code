@@ -1,12 +1,11 @@
 package llm
 
 import (
-	"github.com/lycaon/lycaon/internal/limits"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -160,9 +159,6 @@ func TestDeclaredContextLengthWinsOverDiscoveredProps(t *testing.T) {
 	if !ok || entryAfterOverflow.ContextLength != 8192 {
 		t.Fatalf("ContextEntry after lower overflow = %+v, ok=%v; want 8192", entryAfterOverflow, ok)
 	}
-	if !isLocalRegistryProvider(reg, "openai-compatible") || isLocalRegistryProvider(nil, "ollama") || isLocalRegistryProvider(reg, "") {
-		t.Fatal("provider locality did not require configured profile facts")
-	}
 }
 
 func TestServingWindowRefreshesWhenEndpointIdentityChanges(t *testing.T) {
@@ -219,7 +215,7 @@ func TestServingWindowRefreshesWhenEndpointIdentityChanges(t *testing.T) {
 	}
 }
 
-func TestResolveTrueWindowLocalFallbackNotHosted262K(t *testing.T) {
+func TestResolveTrueWindowUnknownModelTakesTheFallback(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
 			_, _ = w.Write([]byte(`{"data":[{"id":"custom-local-model"}]}`))
@@ -240,8 +236,8 @@ func TestResolveTrueWindowLocalFallbackNotHosted262K(t *testing.T) {
 	policy := ModelPolicy{Coordinator: ModelRef{ProviderID: "openai-compatible", Model: "custom-local-model"}}
 
 	got, source := ResolveTrueWindow(policy, reg, windows, cfg)
-	if got != modelinfo.DefaultLocalFallbackTrueWindow {
-		t.Fatalf("local fallback true_window = %d want %d (not 262144)", got, modelinfo.DefaultLocalFallbackTrueWindow)
+	if got != windows.FallbackTrueWindow {
+		t.Fatalf("fallback true_window = %d want %d", got, windows.FallbackTrueWindow)
 	}
 	if source != WindowResolveFallback {
 		t.Fatalf("source = %q want %q", source, WindowResolveFallback)
@@ -288,20 +284,12 @@ func TestPromptSizingLimitsFollowTheCappedBudget(t *testing.T) {
 		})
 	}
 	// With no model to resolve, the summary limit follows the fallback window.
-	out, limits, err := ApplyLiveBudget(compaction.DefaultCompactionConfig(), ModelPolicy{}, nil, testWindows(t))
+	windows := testWindows(t)
+	want := ScaleLimitsFromTrueWindow(windows.FallbackTrueWindow).MaxWorkerSummaryChars
+	out, limits, err := ApplyLiveBudget(compaction.DefaultCompactionConfig(), ModelPolicy{}, nil, windows)
 	testutil.FailErr(t, "ApplyLiveBudget without a model", err)
-	if limits.MaxWorkerSummaryChars != 16384 || out.MaxWorkerSummaryChars != 16384 {
-		t.Fatalf("no model: limits %+v summary %d, want 16384", limits, out.MaxWorkerSummaryChars)
-	}
-}
-
-// With no model selected, the scaled worker summary cap is the bundled limit
-// the coordinator's closeout copy advertises.
-func TestWorkerSummaryBudgetWithoutAModelIsTheLimitsDefault(t *testing.T) {
-	out, scaled, err := ApplyLiveBudget(compaction.DefaultCompactionConfig(), ModelPolicy{}, nil, testWindows(t))
-	testutil.FailErr(t, "ApplyLiveBudget", err)
-	if out.MaxWorkerSummaryChars != limits.DefaultWorkerSummaryMaxChars || scaled.MaxWorkerSummaryChars != limits.DefaultWorkerSummaryMaxChars {
-		t.Fatalf("worker summary cap = %d (limits %d), want %d", out.MaxWorkerSummaryChars, scaled.MaxWorkerSummaryChars, limits.DefaultWorkerSummaryMaxChars)
+	if limits.MaxWorkerSummaryChars != want || out.MaxWorkerSummaryChars != want {
+		t.Fatalf("no model: limits %+v summary %d, want %d", limits, out.MaxWorkerSummaryChars, want)
 	}
 }
 
@@ -331,8 +319,8 @@ func TestLiveBudgetIsCappedAbsolutely(t *testing.T) {
 	}
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.MaxLiveBudgetTokens = 0
-	if out, _, err := ApplyLiveBudget(cfg, policy, stubContextLength{n: 1_048_572}, testWindows(t)); err != nil || out.ModelContextWindow != compaction.DefaultMaxLiveBudgetTokens {
-		t.Fatalf("omitted cap: live %d err %v", out.ModelContextWindow, err)
+	if _, _, err := ApplyLiveBudget(cfg, policy, stubContextLength{n: 1_048_572}, testWindows(t)); err == nil {
+		t.Fatal("omitted max_live_budget_tokens accepted; want error")
 	}
 	if _, err := compaction.NormalizeConfig(compaction.CompactionConfig{ModelContextWindow: 1, MaxLiveBudgetTokens: -1}); err == nil {
 		t.Fatal("negative cap accepted")

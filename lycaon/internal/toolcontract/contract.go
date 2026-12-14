@@ -145,6 +145,7 @@ type CapabilityRequestParser[Refusal any] interface {
 type CapabilityRequestField[Refusal any] struct {
 	Field      string
 	Capability Capability
+	Name       string
 	Parse      func(CapabilityRequestParser[Refusal], any) Refusal
 }
 
@@ -152,21 +153,34 @@ type CapabilityRequestField[Refusal any] struct {
 // every other list of request fields derives from it.
 func CapabilityRequestFieldTable[Refusal any]() []CapabilityRequestField[Refusal] {
 	return []CapabilityRequestField[Refusal]{
-		{"host_resources", CapabilityHostResource, CapabilityRequestParser[Refusal].HostResources},
-		{"socket_paths", CapabilitySocket, CapabilityRequestParser[Refusal].SocketPaths},
-		{"process_control", CapabilityProcessControl, CapabilityRequestParser[Refusal].ProcessControl},
-		{"credential_store", CapabilityCredentialStore, CapabilityRequestParser[Refusal].CredentialStore},
-		{"host_execution", CapabilityHostExecution, CapabilityRequestParser[Refusal].HostExecution},
-		{"direct_ip", CapabilityDirectIP, CapabilityRequestParser[Refusal].DirectIP},
-		{"local_listen", CapabilityLocalListen, CapabilityRequestParser[Refusal].LocalListen},
-		{"loopback_connect", CapabilityLoopbackConnect, CapabilityRequestParser[Refusal].LoopbackConnect},
-		{"write_root", CapabilityWriteRoot, CapabilityRequestParser[Refusal].WriteRoot},
-		{"read_path", CapabilityReadPath, CapabilityRequestParser[Refusal].ReadPath},
+		{"host_resources", CapabilityHostResource, "host_resource", CapabilityRequestParser[Refusal].HostResources},
+		{"socket_paths", CapabilitySocket, "socket", CapabilityRequestParser[Refusal].SocketPaths},
+		{"process_control", CapabilityProcessControl, "process_control", CapabilityRequestParser[Refusal].ProcessControl},
+		{"credential_store", CapabilityCredentialStore, "credential_store", CapabilityRequestParser[Refusal].CredentialStore},
+		{"host_execution", CapabilityHostExecution, "host_execution", CapabilityRequestParser[Refusal].HostExecution},
+		{"direct_ip", CapabilityDirectIP, "direct_ip", CapabilityRequestParser[Refusal].DirectIP},
+		{"local_listen", CapabilityLocalListen, "local_listen", CapabilityRequestParser[Refusal].LocalListen},
+		{"loopback_connect", CapabilityLoopbackConnect, "loopback_connect", CapabilityRequestParser[Refusal].LoopbackConnect},
+		{"write_root", CapabilityWriteRoot, "write_root", CapabilityRequestParser[Refusal].WriteRoot},
+		{"read_path", CapabilityReadPath, "read_path", CapabilityRequestParser[Refusal].ReadPath},
 	}
 }
 
 // capabilityRequestFieldIndex serves name and capability lookups.
 var capabilityRequestFieldIndex = CapabilityRequestFieldTable[any]()
+
+// Name returns the declared capability name for a single capability bit.
+func (c Capability) Name() string {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Capability == c {
+			return entry.Name
+		}
+	}
+	if c == CapabilityTerminalCapture {
+		return "terminal_capture"
+	}
+	return ""
+}
 
 // CapabilityRequestFields returns the structured capability_request keys.
 func CapabilityRequestFields() []string {
@@ -175,6 +189,17 @@ func CapabilityRequestFields() []string {
 		fields = append(fields, entry.Field)
 	}
 	return fields
+}
+
+// CapabilityForRequestField returns the capability a capability_request key
+// requests.
+func CapabilityForRequestField(name string) (Capability, bool) {
+	for _, entry := range capabilityRequestFieldIndex {
+		if entry.Field == name {
+			return entry.Capability, true
+		}
+	}
+	return 0, false
 }
 
 // IsCapabilityRequestField reports whether name is a capability_request key.
@@ -235,20 +260,22 @@ const (
 	// SessionScopeAny admits either shape.
 	SessionScopeAny SessionScope = ""
 	// SessionScopeWorkerChild requires a spawned worker session.
-	SessionScopeWorkerChild SessionScope = "worker_child"
+	SessionScopeWorkerChild SessionScope = nativemanifest.SessionScopeWorkerChild
 	// SessionScopeAddressed requires a user-addressed session.
-	SessionScopeAddressed SessionScope = "addressed_session"
+	SessionScopeAddressed SessionScope = nativemanifest.SessionScopeAddressed
 )
 
 // AdmitsSession reports whether this contract runs in a session of the given shape.
 func (c Contract) AdmitsSession(workerChild bool) bool {
 	switch c.SessionScope {
+	case SessionScopeAny:
+		return true
 	case SessionScopeWorkerChild:
 		return workerChild
 	case SessionScopeAddressed:
 		return !workerChild
 	default:
-		return true
+		return false
 	}
 }
 
@@ -280,8 +307,10 @@ func (c Contract) MutatesWorld() bool {
 	switch c.Lifecycle {
 	case LifecycleDBTransaction, LifecycleJournaledMutation, LifecycleDurableJob, LifecycleEffectAttempt:
 		return true
-	default:
+	case LifecycleReadOnly, LifecycleEphemeralControl:
 		return false
+	default:
+		return true
 	}
 }
 
@@ -329,8 +358,10 @@ func (c Contract) Evidence() EvidencePolicy {
 		return EvidenceAttempt
 	case LifecycleEphemeralControl:
 		return EvidenceControl
-	default:
+	case LifecycleReadOnly:
 		return EvidenceResult
+	default:
+		return EvidenceAttempt
 	}
 }
 
@@ -347,8 +378,10 @@ func (c Contract) Recovery() RecoveryPolicy {
 		return RecoveryAbandon
 	case LifecycleEphemeralControl:
 		return RecoveryAbandon
-	default:
+	case LifecycleReadOnly:
 		return RecoveryNone
+	default:
+		return RecoveryAbandon
 	}
 }
 

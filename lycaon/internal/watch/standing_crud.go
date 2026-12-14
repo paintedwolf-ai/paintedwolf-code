@@ -13,6 +13,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -282,7 +283,7 @@ func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle stri
 		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
 	}
 	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
+		if !watchkind.Is(c.Kind, watchkind.IsStanding) {
 			return Registration{}, &KeepUnavailableError{Handle: handle, Reason: fmt.Sprintf("condition %s cannot be kept as a standing watch", c.Kind)}
 		}
 	}

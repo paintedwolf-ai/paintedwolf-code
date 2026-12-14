@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -144,7 +145,7 @@ func shouldInjectSynthesisEvidenceBlock(state surface.ImplementSessionState, sur
 		return false
 	}
 	surfaceID = strings.TrimSpace(surfaceID)
-	if exit, err := surface.SurfaceExit(surfaceID); err == nil && exit == surface.ExitVerdict {
+	if exit, err := surface.SurfaceExit(surfaceID); err == nil && exit == surfacecatalog.ExitVerdict {
 		return true
 	}
 	switch surfaceID {

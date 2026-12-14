@@ -1273,9 +1273,11 @@ tasks:
       - internal/oar/review_bindings.generated.go
       - internal/oar/fact_keys.generated.go
       - ../docs/generated/host-facts.md
+      - internal/prompts/reader_free_templates.generated.go
       - internal/policycode/codes.generated.go
       - internal/policycode/stock.generated.go
     cmds:
+      - go run ./cmd/codegen-reader-facts --root .
       - go run ./cmd/codegen-guidance-registry --root .
       - go run ./cmd/codegen-policy-codes --root .
 
@@ -1283,6 +1285,7 @@ tasks:
     desc: Fail if guidance_registry.json, generated fact bindings, or docs/generated/host-facts.md is stale
     dir: '{{.GO_DIR}}'
     cmds:
+      - go run ./cmd/codegen-reader-facts --root . --check
       - go run ./cmd/codegen-guidance-registry --root . --check
       - go run ./cmd/codegen-policy-codes --root . --check
 
@@ -1345,24 +1348,35 @@ tasks:
       - go run ./cmd/codegen-approval-explanations --check
 
   codegen:vocabulary-catalog:
-    desc: Regenerate the committed workflow vocabulary catalog snapshot
+    desc: Regenerate the committed workflow vocabulary catalog snapshot and denied term table
     dir: '{{.GO_DIR}}'
     sources:
       - internal/vocabulary/**
       - cmd/codegen-vocabulary-catalog/**/*
+      - ../schemas/agent-public-retirements.json
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
 
   codegen:vocabulary-catalog:check:
     desc: Fail if the workflow vocabulary catalog snapshot is stale
     dir: '{{.GO_DIR}}'
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json --check
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
+        --check
 
   codegen:native-tool-contracts:
     desc: >-
-      Generate host approval membership, exact invocation contracts and HTTP
-      argument egress from pack native-tools.yaml and tool schemas
+      Generate host approval membership, exact invocation contracts, wait/watch
+      condition kinds, and HTTP argument egress from pack native-tools.yaml and
+      tool schemas
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/native-tools.yaml
@@ -1376,12 +1390,18 @@ tasks:
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
+      - internal/watchkind/kinds.generated.go
+      - pkg/api/watch_condition_kinds.generated.go
+      - ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
       - internal/secretmatch/http_arguments.generated.go
     cmds:
       - >-
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
 
@@ -1393,6 +1413,9 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
         --check
@@ -1432,6 +1455,7 @@ tasks:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
+      - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
@@ -1439,6 +1463,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
 
@@ -1448,6 +1473,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
         --check
@@ -1520,6 +1546,24 @@ tasks:
         go run ./cmd/codegen-host-markers --check
         --out-ts ../lycaon-den/src/chat/host-markers.generated.ts
 
+  codegen:credential-names:
+    desc: Generate the credential-name table from security/host/credential-names.yaml
+    dir: '{{.GO_DIR}}'
+    sources:
+      - config/packs/painted-wolf/security/host/credential-names.yaml
+      - cmd/codegen-credential-names/**/*
+      - internal/credentialname/credentialname.go
+    generates:
+      - internal/credentialname/names.generated.go
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go
+
+  codegen:credential-names:check:
+    desc: Fail if the credential-name table is stale
+    dir: '{{.GO_DIR}}'
+    cmds:
+      - go run ./cmd/codegen-credential-names --out-go ./internal/credentialname/names.generated.go --check
+
   codegen:web-research-catalog:
     desc: >-
       Generate Den catalog TS, OpenAPI WebSearchProvider enum, and pkg/api
@@ -1557,14 +1601,17 @@ tasks:
     sources:
       - cmd/codegen-contribution-facts/**/*
       - internal/contribution/vocabulary.go
+      - internal/contribution/shell_vocabulary.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+      - ../lycaon-den/shared/shell-vocabulary.generated.ts
     cmds:
       - >-
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
 
   codegen:contribution-facts:check:
     desc: Fail if the contribution fact or reserved-chord codegen output is stale
@@ -1574,6 +1621,7 @@ tasks:
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
         --check
 
   codegen:browser-driver:
@@ -1727,6 +1775,7 @@ tasks:
     generates:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts
+      - lycaon-den/src/api/vocab.generated.ts
       - lycaon/internal/api/operations.generated.go
       - lycaon/pkg/api/types.generated.go
       - lycaon/pkg/api/types_index.generated_test.go

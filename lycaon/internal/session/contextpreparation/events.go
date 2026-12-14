@@ -7,21 +7,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var promptChangingTopics = map[api.EventTopic]bool{
-	api.EventTopicMessage:       true,
-	api.EventTopicWorkflow:      true,
-	api.EventTopicSourceChanged: true,
-	api.EventTopicSettings:      true,
-	api.EventTopicProviders:     true,
-	api.EventTopicModelPolicy:   true,
-}
-
 // Observe receives committed publications without becoming a presence subscriber.
 func (s *Service) Observe(topic api.EventTopic, key events.PublishKey, data any) {
 	if s == nil {
 		return
 	}
-	if promptChangingTopics[topic] {
+	if topic.IsPromptAffecting() {
 		s.Changed(key.Session, key.Project)
 		return
 	}

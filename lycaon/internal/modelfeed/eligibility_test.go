@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 )
 
 func loadFixtureDoc(t *testing.T) *Document {
@@ -78,13 +80,8 @@ func TestEligibleModelsDropsNonChat(t *testing.T) {
 		t.Fatalf("expected deepinfra embedding dropped, got %v", deepinfraIDs)
 	}
 
-	scalewayKey, ok := FeedKeyForKind("scaleway")
-	if !ok || scalewayKey != "scaleway" {
-		t.Fatalf("FeedKeyForKind(scaleway) = (%q, %v), want (\"scaleway\", true)", scalewayKey, ok)
-	}
-	if kind, ok := KindForFeedKey(scalewayKey); !ok || kind != "scaleway" {
-		t.Fatalf("KindForFeedKey(%q) = (%q, %v), want (\"scaleway\", true)", scalewayKey, kind, ok)
-	}
+	scaleway, _ := providerkind.Lookup("scaleway")
+	scalewayKey := scaleway.FeedKey
 	scalewayIDs := map[string]bool{}
 	for _, m := range loadFixtureDoc(t).EligibleModels(scalewayKey) {
 		scalewayIDs[m.ID] = true

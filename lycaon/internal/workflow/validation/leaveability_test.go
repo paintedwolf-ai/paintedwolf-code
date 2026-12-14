@@ -1,6 +1,7 @@
 package validation_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
@@ -39,7 +40,7 @@ func TestRequiredSurfaceToolsFromAdvancePolicy(t *testing.T) {
 		ID: "x", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "work",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"human_approval"},
 		}},
@@ -59,7 +60,7 @@ func TestValidateResolvedSurfaceToolsHITL(t *testing.T) {
 		ID: "x", Version: "1.0.0",
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "intake",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"hitl_consulted:intake"},
 		}},

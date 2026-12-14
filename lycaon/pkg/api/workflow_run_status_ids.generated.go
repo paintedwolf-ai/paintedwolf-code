@@ -48,6 +48,21 @@ func WorkflowRunStatusActiveValues() []WorkflowRunStatus {
 	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild}
 }
 
+// IsControllable reports whether the value is in the controllable group: The
+// workflow run can be paused, resumed, or shown as the foreground run.
+func (v WorkflowRunStatus) IsControllable() bool {
+	switch v {
+	case WorkflowRunStatusRunning, WorkflowRunStatusPaused:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusControllableValues returns the controllable group in vocab order.
+func WorkflowRunStatusControllableValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused}
+}
+
 // IsPurgeable reports whether the value is in the purgeable group: Retention
 // may purge the run's operation receipts.
 func (v WorkflowRunStatus) IsPurgeable() bool {

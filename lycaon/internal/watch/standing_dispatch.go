@@ -12,6 +12,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -93,7 +94,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if !allowed {
 		return disableWatchOnRevokedOwner(ctx, e, sw, run.RunID, now)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		exists, busy, tErr := checkSessionTarget(ctx, e, projectID, sw.Target.SessionID)
 		if tErr != nil {
 			return tErr
@@ -142,7 +143,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 		publishWatchEventTx(ctx, e, tx, "watch_run.updated", projectID, "", sw.WatchID, runID, sw.Revision)
 		return commitStandingTx(e, tx)
 	}
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		okBudget, retryAt, bErr := reserveExistingChatHourlyBudgetTx(ctx, tx, sw.Target.SessionID, now)
 		if bErr != nil {
 			return bErr
@@ -154,7 +155,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	}
 
 	targetSession := ""
-	if sw.Target.Kind == "existing_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindExistingChat {
 		targetSession = sw.Target.SessionID
 	}
 	if _, err := tx.ExecContext(ctx,
@@ -229,11 +230,13 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 		return "file_change:" + p
 	case "manual":
 		return "run_now"
-	default:
+	case "timer", nil, "":
 		if s, ok := detail["scheduled_for"].(string); ok && s != "" {
 			return "timer:" + s
 		}
 		return "timer:" + scheduledFor.UTC().Format(time.RFC3339)
+	default:
+		return fmt.Sprintf("unknown:%v", detail["kind"])
 	}
 }
 
@@ -411,12 +414,12 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 				run.GateSnapshot, run.WatchID); err != nil {
 				return err
 			}
-			if sw.Target.Kind == "new_chat" && strings.TrimSpace(sessionID) != "" {
+			if sw.Target.Kind == api.StandingWatchTargetKindNewChat && strings.TrimSpace(sessionID) != "" {
 				if _, err := tx.ExecContext(ctx, `UPDATE sessions SET seen_at = NULL WHERE id = ?`, strings.TrimSpace(sessionID)); err != nil {
 					return err
 				}
 			}
-			if isAtOnlyStandingWatch(sw.Conditions) {
+			if isOneShotStandingWatch(sw.Conditions) {
 				if next, _ := PreviewStandingSchedule(sw.Conditions, sw.TimeZone, sw.IntervalAnchor, now, 1); len(next) == 0 {
 					completedOneShot, nextRev = true, nextRev+1
 					if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations SET state = 'completed', state_reason = NULL, ended_at = ?, revision = ?, updated_at = ? WHERE watch_id = ?`, nowStr, nextRev, nowStr, sw.WatchID); err != nil {
@@ -467,7 +470,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	sessionID = strings.TrimSpace(sessionID)
 	_ = e.SettleRun(ctx, sessionID, RunCanceled)
 	rows, err := e.store.db.QueryContext(ctx,
-		chatStandingWatchesSQL, sessionID)
+		chatStandingWatchesSQL, string(api.StandingWatchTargetKindExistingChat), sessionID)
 	if err != nil {
 		return err
 	}
@@ -766,20 +769,17 @@ func sameOptionalCondition(a, b *awaitstore.Condition) bool {
 }
 
 func hasStandingTimer(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if c.Kind == "timer" {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsScheduled)
 }
 
-func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
+// isOneShotStandingWatch reports whether every condition ends the watch on
+// its match.
+func isOneShotStandingWatch(conds []awaitstore.Condition) bool {
 	if len(conds) == 0 {
 		return false
 	}
 	for _, c := range conds {
-		if c.Kind != "timer" || strings.TrimSpace(c.At) == "" {
+		if !isTerminalCondition(c) {
 			return false
 		}
 	}
@@ -787,12 +787,7 @@ func isAtOnlyStandingWatch(conds []awaitstore.Condition) bool {
 }
 
 func hasStandingSourceCondition(conds []awaitstore.Condition) bool {
-	for _, c := range conds {
-		if c.Kind == "file_change" || c.Kind == "git_ref" {
-			return true
-		}
-	}
-	return false
+	return anyCondition(conds, watchkind.IsSourceBacked)
 }
 
 func boolToInt(v bool) int {

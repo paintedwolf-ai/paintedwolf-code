@@ -168,13 +168,6 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	// Material is required; task only ranks it.
 	content, pathArg, pattern, cursor, paths := in.Content, in.Path, in.Pattern, in.Cursor, in.Paths
-	// Promote an unambiguous comma-separated path list.
-	if pathArg != "" && len(paths) == 0 {
-		if split := splitCommaSeparatedPaths(pathArg); len(split) > 1 {
-			paths = split
-			pathArg = ""
-		}
-	}
 	if pathArg != "" && len(paths) > 0 {
 		paths = append([]string{pathArg}, paths...)
 		pathArg = ""
@@ -550,34 +543,4 @@ func trimNonEmpty(in []string) []string {
 		}
 	}
 	return out
-}
-
-// splitCommaSeparatedPaths recognizes path-like comma-separated segments.
-func splitCommaSeparatedPaths(pathArg string) []string {
-	if !strings.Contains(pathArg, ",") {
-		return nil
-	}
-	raw := strings.Split(pathArg, ",")
-	out := make([]string, 0, len(raw))
-	for _, p := range raw {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return nil
-		}
-		if !pathLikeToken(p) {
-			return nil
-		}
-		out = append(out, p)
-	}
-	if len(out) < 2 {
-		return nil
-	}
-	return out
-}
-
-func pathLikeToken(p string) bool {
-	if strings.Contains(p, "/") || strings.Contains(p, `\`) {
-		return true
-	}
-	return strings.Contains(p, ".")
 }

@@ -86,7 +86,11 @@ func (l *turnProjection) commitGuardedAssistantTurn(
 		strings.TrimSpace(msg.Content) != ""
 	midRunStep := msg.DraftStatus == api.DraftStatusLive && len(msg.ToolCalls) > 0
 	if msg.Kind == api.MessageKindDraft || proseCommit || midRunStep {
-		msg.DraftStatus = api.DraftStatusCommitted
+		if midRunStep {
+			msg.DraftStatus = api.DraftStatusStep
+		} else {
+			msg.DraftStatus = api.DraftStatusCommitted
+		}
 		if err := l.Nudges.stampDraftVersionCount(ctx, sessionID, &msg); err != nil {
 			return api.Message{}, err
 		}

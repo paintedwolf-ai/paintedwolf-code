@@ -163,6 +163,9 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 
 	states := []ReplacePreviewState{ReplacePreviewPreparing, ReplacePreviewReady, ReplacePreviewLimited}
 	var mu sync.Mutex
+	// holdSearchDirectoryLane claims 4 of the process broker's 8 ResourceDirectory
+	// slots; serialize barriers so concurrent Ready/Limited workers always retain capacity.
+	var barrierMu sync.Mutex
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 
@@ -177,7 +180,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 			tok := cf08Tokens[rng.Intn(len(cf08Tokens))]
 			repl := tok + "_new"
 
-			failMsg, gaps := runCF08PreviewState(t, catalog, boundedCatalog, rng, i, targetState, tok, repl)
+			failMsg, gaps := runCF08PreviewState(t, catalog, boundedCatalog, &barrierMu, rng, i, targetState, tok, repl)
 
 			mu.Lock()
 			rep.Executed++
@@ -203,7 +206,7 @@ func TestCF08_R01_PreviewStates(t *testing.T) {
 	}
 }
 
-func runCF08PreviewState(t *testing.T, catalog, boundedCatalog *sourcecatalog.Catalog, rng *rand.Rand, i int, targetState ReplacePreviewState, tok, repl string) (string, []string) {
+func runCF08PreviewState(t *testing.T, catalog, boundedCatalog *sourcecatalog.Catalog, barrierMu *sync.Mutex, rng *rand.Rand, i int, targetState ReplacePreviewState, tok, repl string) (string, []string) {
 	t.Helper()
 	var failMsg string
 	var gaps []string
@@ -243,7 +246,7 @@ func runCF08PreviewState(t *testing.T, catalog, boundedCatalog *sourcecatalog.Ca
 		}
 
 	case ReplacePreviewPreparing:
-		return runCF08PreparingPreview(t, catalog, i, tok, repl)
+		return runCF08PreparingPreview(t, catalog, barrierMu, i, tok, repl)
 
 	case ReplacePreviewLimited:
 		dir := t.TempDir()
@@ -302,7 +305,7 @@ func runCF08PreviewState(t *testing.T, catalog, boundedCatalog *sourcecatalog.Ca
 	return failMsg, gaps
 }
 
-func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int, tok, repl string) (failMsg string, gaps []string) {
+func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, barrierMu *sync.Mutex, i int, tok, repl string) (failMsg string, gaps []string) {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "prep.txt"), []byte(fmt.Sprintf("%s_val\n", tok)), 0o644); err != nil {
@@ -320,16 +323,21 @@ func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int
 		if _, err := awaitReplacePreview(t.Context(), localCatalog, req); err != nil {
 			return fmt.Sprintf("R01[%d] settle before refresh: %v", i, err), nil
 		}
+		barrierMu.Lock()
 		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
+			barrierMu.Unlock()
 			return fmt.Sprintf("R01[%d] acquire refresh barrier: %v", i, err), nil
 		}
-		defer release()
 		if err := os.WriteFile(filepath.Join(dir, "late.txt"), []byte(fmt.Sprintf("%s_late\n", tok)), 0o644); err != nil {
+			release()
+			barrierMu.Unlock()
 			return fmt.Sprintf("R01[%d] write late match: %v", i, err), nil
 		}
 		localCatalog.InvalidateRoot(dir, "late.txt")
 		res, err := previewReplace(t.Context(), localCatalog, req)
+		release()
+		barrierMu.Unlock()
 		if err != nil {
 			failMsg = fmt.Sprintf("R01[%d] preparing refresh err: %v", i, err)
 		} else {
@@ -342,12 +350,15 @@ func runCF08PreparingPreview(t *testing.T, catalog *sourcecatalog.Catalog, i int
 		}
 	} else {
 		// Cold warming root -> catalog_warming -> preparing.
+		barrierMu.Lock()
 		release, err := holdSearchDirectoryLane(t.Context(), dir)
 		if err != nil {
+			barrierMu.Unlock()
 			return fmt.Sprintf("R01[%d] acquire cold barrier: %v", i, err), nil
 		}
 		res, err := previewReplace(t.Context(), catalog, req)
 		release()
+		barrierMu.Unlock()
 		if err != nil {
 			failMsg = fmt.Sprintf("R01[%d] preparing cold err: %v", i, err)
 		} else {

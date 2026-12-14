@@ -39,7 +39,6 @@ import {
   BLUEPRINT_TITLE_MAX_LEN,
   type BlueprintListSortDir,
   type BlueprintListSortKey,
-  blueprintKindLabel,
   blueprintListTitle,
   blueprintPathLabel,
   clampBlueprintList,
@@ -654,7 +653,7 @@ export function ProjectBlueprintsView(props: Props) {
                               </Show>
                             </div>
                             <span class="den-blueprints-row__kind">
-                              {blueprintKindLabel(bp)}
+                              {bp.label}
                             </span>
                             <span class="den-blueprints-row__when">
                               {updatedLabel(bp)}

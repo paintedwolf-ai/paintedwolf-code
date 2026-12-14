@@ -533,3 +533,50 @@ fn orphan_sweep_releases_windows_absent_from_native_inventory() {
         3
     );
 }
+
+#[test]
+fn every_record_kind_declares_the_address_and_a_batch_names_one_document() {
+    for kind in RecordKind::ALL {
+        let named = address(&[record(kind.as_str())], None).expect("record declares the address");
+        assert_eq!(named["documentId"], "document");
+    }
+    let mut other = record("update");
+    other["path"] = Value::String("b.txt".into());
+    for records in [
+        vec![record("checkpoint"), other.clone()],
+        vec![other.clone(), record("update")],
+    ] {
+        address(&records, None).expect_err("records naming two documents are refused");
+    }
+    let previous = address(&[record("checkpoint")], None).expect("previous address");
+    assert_eq!(address(&[], Some(previous.clone())).expect("kept"), previous);
+    address(&[], None).expect_err("a new outbox needs an address");
+}
+
+#[test]
+fn record_kind_exhaustive_round_trip_and_refusal() {
+    for kind in RecordKind::ALL {
+        let wire = kind.as_str();
+        assert_eq!(RecordKind::parse(wire).expect("parse known kind"), kind);
+        let serialized = serde_json::to_string(&kind).expect("serialize kind");
+        assert_eq!(serialized, format!("\"{wire}\""));
+        let deserialized: RecordKind =
+            serde_json::from_str(&serialized).expect("deserialize kind");
+        assert_eq!(deserialized, kind);
+
+        let rec = record(wire);
+        assert_eq!(RecordKind::from_value(&rec), Some(kind));
+        let name = record_name(&rec).expect("compute record name");
+        let expected_operation = match kind {
+            RecordKind::Checkpoint => "checkpoint",
+            RecordKind::Update | RecordKind::Command | RecordKind::Format => "operation",
+        };
+        assert_eq!(
+            name,
+            digest(format!("window\0{wire}\0{expected_operation}").as_bytes())
+        );
+    }
+    assert!(RecordKind::parse("unknown_kind").is_err());
+    assert!(serde_json::from_str::<RecordKind>("\"unknown_kind\"").is_err());
+    assert_eq!(RecordKind::from_value(&record("unknown_kind")), None);
+}

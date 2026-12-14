@@ -61,7 +61,8 @@ func (s *Access) elevatedAccessSummary(ctx context.Context, chat *wire.Session) 
 	for _, grant := range s.Inventory.approvalGrants(chat.ID) {
 		// Runtime chat capabilities bind directly to the root chat, with no project
 		// field in their storage. Generic leases retain the shared scope predicate.
-		runtimeChat := grant.Scope == hitl.ApprovalGrantScopeChat && grant.ChatSessionID == chat.ID && grant.ProjectID == "" && (grant.Predicate.Category == hitl.ApprovalGrantCategoryDirectIP || grant.Predicate.Category == hitl.ApprovalGrantCategorySocketPath || grant.Predicate.Category == hitl.ApprovalGrantCategorySocketCapability)
+		spec, ok := hitl.ApprovalGrantCategorySpecFor(grant.Predicate.Category)
+		runtimeChat := grant.Scope == hitl.ApprovalGrantScopeChat && grant.ChatSessionID == chat.ID && grant.ProjectID == "" && ok && spec.RuntimeChatBound
 		if !runtimeChat && !settings.GrantScopeApplies(grant, action) {
 			continue
 		}

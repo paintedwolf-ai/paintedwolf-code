@@ -82,6 +82,10 @@ const (
 	VirtualOutputLabel  = "output"
 )
 
+// virtualRootLabels declares every host namespace. Release checks read this
+// declaration, so a label outside it is neither reserved nor retired.
+var virtualRootLabels = []string{VirtualScratchLabel, VirtualOutputLabel}
+
 // WorkerBranchRootID identifies a worker's own branch when it is addressed as
 // one root rather than through the project roots it copies.
 const WorkerBranchRootID = "worker-branch"
@@ -109,7 +113,7 @@ func IsVirtualRootLabel(label string) bool {
 // label, matched without regard to case.
 func CanonicalVirtualRootLabel(label string) (string, bool) {
 	label = strings.TrimSpace(label)
-	for _, virtual := range []string{VirtualScratchLabel, VirtualOutputLabel} {
+	for _, virtual := range virtualRootLabels {
 		if strings.EqualFold(label, virtual) {
 			return virtual, true
 		}

@@ -72,7 +72,7 @@ func TestDefaultPipelineActiveWorkflowInjectVisible(t *testing.T) {
 
 	sess, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "store.Create failed", err)
-	_, err = wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "bugbash", WorkflowVersion: "1.1.0"})
+	_, err = wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{WorkflowID: "bugbash", WorkflowVersion: "1.1.1"})
 	testutil.FailErr(t, "wfMgr.Starts.StartHuman failed", err)
 	run, err := wfMgr.Store.Runs.ActiveBySession(ctx, sess.ID)
 	if err != nil || run == nil {
