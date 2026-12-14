@@ -42,6 +42,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 			}
 			out = append(out, LiteralSet{
 				File:       rel,
+				Location: goUse(lit, parents),
 				Domain:     goDomain(info, lit, vocabs, r.Go().Module),
 				Exhaustive: goValueProjection(info, lit),
 				NonSet:     goNonSet(info, lit, parents, r.Go().Module),
@@ -54,6 +55,31 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 		})
 	}
 	return out
+}
+
+// Identify direct package tables separately from local declarations and
+// assignments. An unrelated use in the same file must remain visible.
+func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
+	var scope, name string
+	for _, node := range parents {
+		switch p := node.(type) {
+		case *ast.FuncDecl:
+			scope = p.Name.Name
+			if p.Recv != nil && len(p.Recv.List) == 1 {
+				scope = types.ExprString(p.Recv.List[0].Type) + "." + scope
+			}
+		case *ast.ValueSpec:
+			if len(p.Names) == 1 && len(p.Values) == 1 && p.Values[0] == lit {
+				name = p.Names[0].Name
+			}
+		case *ast.AssignStmt:
+			if len(p.Lhs) == 1 && len(p.Rhs) == 1 && p.Rhs[0] == lit {
+				name = types.ExprString(p.Lhs[0])
+			}
+		}
+	}
+	if name == "" { return scope }
+	return scope + "=" + name
 }
 
 func goDomain(info *types.Info, lit *ast.CompositeLit, vocabs *invariants.VocabIndex, module string) string {
@@ -99,6 +125,17 @@ func goValueProjection(info *types.Info, lit *ast.CompositeLit) bool {
 	case *types.Struct:
 		return elem.NumFields() > 0
 	case *types.Signature:
+		return true
+	case *types.Slice:
+		// A keyed projection of caller-supplied ranges is a table of data.
+		// Empty literal slices or nil markers are still potential sets.
+		for _, entry := range lit.Elts {
+			kv, ok := entry.(*ast.KeyValueExpr)
+			if !ok { return false }
+			id, ok := kv.Value.(*ast.Ident)
+			if !ok { return false }
+			if _, ok := info.Uses[id].(*types.Var); !ok { return false }
+		}
 		return true
 	}
 	return false

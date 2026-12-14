@@ -116,6 +116,16 @@ func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 	} else if !s.Exhaustive || grouped {
 		return false
 	}
+	// Incomplete evidence is handled before postures run any gates.
+	// Match the production floor table only if it covers every other
+	// declared gate, and never gives missing evidence a posture floor.
+	if s.Lang == "go" && s.File == "lycaon/internal/gate/posture.go" && s.Location == "=gateFloor" && s.Domain == "ApprovalGate" {
+		if !values["incomplete_facts"] || len(s.Members)+1 != len(values) { return false }
+		for _, member := range s.Members {
+			if member == "incomplete_facts" || !values[member] { return false }
+		}
+		return true
+	}
 	if len(s.Members) != len(values) {
 		return false
 	}

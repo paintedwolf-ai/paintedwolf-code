@@ -11,7 +11,7 @@ func scannerChoices() []invariants.Exemption {
 	choices := []invariants.Exemption{
 		{Key: copyIdentity(gate, "/gates/proactive_categories", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
 		{Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
-		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
+		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
 	}
 	// Each shipped scanner advertises its own coverage. Moving a scanner or
 	// changing a category requires rechecking the corresponding catalog row.
