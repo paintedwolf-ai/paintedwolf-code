@@ -47,6 +47,28 @@ func verifySchemaConsumers(r *invariants.Run, sets []LiteralSet) {
 	goTable := func(file, binding, shape string) collectionRole {
 		return collectionRole{"lycaon/internal/" + file + ".go", binding, shape}
 	}
+	// These are projection identities. Runtime contracts still check the
+	// actual values, including mapped versus unsupported OAR anchors.
+	core := one(goTable("oarcore/vocab", "=coreAnchors", "slice"))
+	adapters := one(goTable("oar/host", "=hostCoreAdapters", "map"))
+	if core != nil && adapters != nil {
+		for _, key := range adapters.Members {
+			if !slices.Contains(core.Members, key) {
+				r.Report("host adapter for undeclared core anchor %q", key)
+			}
+		}
+		adapters.NonSet = "core anchor adapters checked by TestHostCapabilityDocumentCoversEveryCoreAnchor"
+	}
+	link(goTable("oarcore/vocab", "=profiles", "map"),
+		collectionRole{stockPacks + "platform/host/anchors/oar-profile.yaml", "/profiles", "sequence"})
+	link(goTable("coordinator/surface/fact_registry", "=factKinds", "map"),
+		goTable("coordinator/surface/facts", "SurfaceFacts.AsMap", "map"))
+	link(goTable("theme/iconography", "=iconElements", "map"),
+		goTable("theme/svg_geometry", "=iconAttrsByElement", "map"))
+	link(goTable("hostos/conventions", "=conventions", "map"),
+		goTable("contribution/vocabulary", "=osInterceptedChords", "map"))
+	link(collectionRole{stockPacks + "platform/host/user-notices/root_busy.yaml", "/context_schema/optional", "sequence"},
+		goTable("session/projectcontrol/root_dependents", "RootDependents.Details", "map"))
 	link(property("operation-schemas/jq", "format"),
 		property("operation-schemas/jq_edit", "format"),
 		goTable("tools/native/jq/decode", "parseFormat", "slice"))
