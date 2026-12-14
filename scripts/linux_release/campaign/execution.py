@@ -80,12 +80,22 @@ def read(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+CONTROLLER_INPUTS = (
+    "scripts/linux_release",
+    "packaging/linux",
+    "docs/schemas/events/session-status.generated.json",
+    "docs/openapi/components/schemas/session/tool-results.yaml",
+    "packaging/release-platforms.json",
+    "Taskfile.yml",
+    "scripts/verification-plan.json",
+)
+
+
 def current_tree(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
                             capture_output=True, text=True, timeout=15, check=True)
-    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal", "--",
-                             "scripts/linux_release", "packaging/linux/support-matrix.json", "packaging/release-platforms.json", "Taskfile.yml",
-                             "scripts/verification-plan.json"], capture_output=True, text=True, timeout=15, check=True)
+    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=all", "--",
+                             *CONTROLLER_INPUTS], capture_output=True, text=True, timeout=15, check=True)
     if status.stdout.strip():
         raise ValueError("installed driver source contains uncommitted changes")
     return evidence.source(result.stdout.strip())
