@@ -267,3 +267,47 @@ func TestFormatWorkerCompletionEnvelopeFormatsJSONAcrossMultipleLines(t *testing
 		t.Fatalf("round-trip parsed = %+v", parsed)
 	}
 }
+
+func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *testing.T) {
+	t.Parallel()
+
+	// Real XML-escaped legacy v1.0.2 envelope with only changed_paths in proof_json.
+	legacyXML := `<task agent_type="implementer" state="complete">
+  <summary>legacy worker</summary>
+  <proof_json>{
+  &#34;changed_paths&#34;: [
+    &#34;pkg/a.go&#34;,
+    &#34;pkg/b.go&#34;
+  ],
+  &#34;workspace_dirty&#34;: true
+}</proof_json>
+</task>`
+	env, ok := workercompletion.ParseWorkerCompletionEnvelope(legacyXML)
+	if !ok {
+		t.Fatal("expected legacy XML envelope to parse")
+	}
+	summary := env.Proof.EffectiveChangedSummary()
+	if summary == nil || summary.Files != 2 || len(summary.Sample) != 2 {
+		t.Fatalf("legacy envelope summary = %+v, want files=2", summary)
+	}
+
+	// Explicit modern changed summary must take precedence over legacy changed_paths.
+	mixedXML := `<task agent_type="implementer" state="complete">
+  <summary>mixed worker</summary>
+  <proof_json>{
+  &#34;changed&#34;: {
+    &#34;files&#34;: 1,
+    &#34;sample&#34;: [&#34;modern/kept.go&#34;]
+  },
+  &#34;changed_paths&#34;: [&#34;legacy/ignored1.go&#34;, &#34;legacy/ignored2.go&#34;]
+}</proof_json>
+</task>`
+	mixedEnv, ok := workercompletion.ParseWorkerCompletionEnvelope(mixedXML)
+	if !ok {
+		t.Fatal("expected mixed XML envelope to parse")
+	}
+	mixedSummary := mixedEnv.Proof.EffectiveChangedSummary()
+	if mixedSummary == nil || mixedSummary.Files != 1 || len(mixedSummary.Sample) != 1 || mixedSummary.Sample[0] != "modern/kept.go" {
+		t.Fatalf("mixed envelope summary = %+v, want explicit modern summary preserved", mixedSummary)
+	}
+}
