@@ -1614,6 +1614,7 @@ type pc11DeclaredCompactionPolicy struct {
 	pruneProtectTailMessages int
 	keepRecentMessages       int
 	summaryMessageTokens     int
+	sessionMinSavingsTokens  int
 }
 
 // pc11LoadDeclaredCompactionPolicy reads declared compaction bounds directly
@@ -1630,6 +1631,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		PruneProtectTailMessages int `yaml:"prune_protect_tail_messages"`
 		KeepRecentMessages       int `yaml:"keep_recent_messages"`
 		SummaryMessageTokens     int `yaml:"summary_message_tokens"`
+		SessionMinSavingsTokens  int `yaml:"session_min_savings_tokens"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return pc11DeclaredCompactionPolicy{}, fmt.Errorf("parse compaction.yaml: %w", err)
@@ -1640,6 +1642,7 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 		pruneProtectTailMessages: doc.PruneProtectTailMessages,
 		keepRecentMessages:       doc.KeepRecentMessages,
 		summaryMessageTokens:     doc.SummaryMessageTokens,
+		sessionMinSavingsTokens:  doc.SessionMinSavingsTokens,
 	}
 	if cfg.BudgetTriggerPct > 0 {
 		p.budgetTriggerPct = cfg.BudgetTriggerPct
@@ -1658,6 +1661,9 @@ func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCom
 	}
 	if p.summaryMessageTokens <= 0 {
 		p.summaryMessageTokens = 512
+	}
+	if p.sessionMinSavingsTokens <= 0 {
+		p.sessionMinSavingsTokens = 256
 	}
 	return p, nil
 }
@@ -1682,41 +1688,53 @@ type pc11HistTurn struct {
 	capTokens int
 	minTokens int
 	rows      int
+	isSummary bool
 }
 
 // pc11EvaluateBackgroundAdoption distinguishes background scheduling from a
-// justified compaction adoption: it returns adopt=true ONLY when dropping
-// oldest whole turns down to keepRecentRows/targetRoom either relieves a row
-// bound violation or yields a net token reduction strictly greater than the
-// bounded summaryMessageTokens allowance.
+// justified compaction adoption:
+//   - Never drops protected/recent rows below max(pruneProtectTailMessages, keepRecentMessages).
+//   - Accounts for the +1 replacement summary row when checking row-bound relief (simRows+1 < curRows).
+//   - Tracks prior summary rows separately so replacing an existing summary
+//     without newly eligible non-summary material meeting summaryMessageTokens +
+//     sessionMinSavingsTokens cannot justify repeated cuts.
 func pc11EvaluateBackgroundAdoption(
 	histTurns []pc11HistTurn,
 	curHistDriver, curRows, targetRoom int,
 	rowTriggered bool,
 	policy pc11DeclaredCompactionPolicy,
 ) (dropCount int, adopt bool) {
+	minRetainedRows := max(policy.pruneProtectTailMessages, policy.keepRecentMessages)
 	simHist := curHistDriver
 	simRows := curRows
-	droppedTokens := 0
+	droppedNewTokens := 0
+	droppedNewRows := 0
 	for dropCount < len(histTurns) {
+		d := histTurns[dropCount]
+		if simRows-d.rows < minRetainedRows {
+			break
+		}
 		overTokens := simHist > targetRoom
-		overRows := simRows > policy.keepRecentMessages && simRows-histTurns[dropCount].rows >= policy.pruneProtectTailMessages
+		overRows := simRows > policy.keepRecentMessages
 		if !overTokens && !overRows {
 			break
 		}
-		d := histTurns[dropCount]
 		simHist -= d.capTokens
 		simRows -= d.rows
-		droppedTokens += d.capTokens
+		if !d.isSummary {
+			droppedNewTokens += d.capTokens
+			droppedNewRows += d.rows
+		}
 		dropCount++
 	}
-	if dropCount == 0 {
+	if dropCount == 0 || droppedNewRows == 0 {
 		return 0, false
 	}
-	if rowTriggered && simRows < curRows {
-		return dropCount, true
+	if rowTriggered {
+		return dropCount, simRows+1 < curRows
 	}
-	if droppedTokens > policy.summaryMessageTokens {
+	minRequiredTokens := policy.summaryMessageTokens + policy.sessionMinSavingsTokens
+	if droppedNewTokens >= minRequiredTokens {
 		return dropCount, true
 	}
 	return 0, false
@@ -1885,7 +1903,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				}
 				histTurns = histTurns[dropCount:]
 				// Account for the bounded compaction summary row replacing dropped prefix.
-				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: 1}}, histTurns...)
+				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: 1, isSummary: true}}, histTurns...)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
 				curRows++
@@ -3525,6 +3543,7 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 		pruneProtectTailMessages: 8,
 		keepRecentMessages:       16,
 		summaryMessageTokens:     512,
+		sessionMinSavingsTokens:  256,
 	}
 	const (
 		liveBudget  = 100000
@@ -3561,16 +3580,37 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 		t.Fatalf("row bound boundary: at=(%v,%v) over=(%v,%v)", rowAt, bgAt, rowOver, bgOver)
 	}
 
-	// Scheduling vs adoption: even when pct triggered, if dropping oldest turns
-	// would drop <= summaryMessageTokens (no net reduction), adoption is refused.
-	smallTurns := []pc11HistTurn{{capTokens: 200, rows: 1}, {capTokens: 200, rows: 2}}
-	if _, adopt := pc11EvaluateBackgroundAdoption(smallTurns, 400, 10, 100, false, policy); adopt {
-		t.Fatal("expected background adoption refused when dropped tokens <= summaryMessageTokens")
+	// Scheduling vs adoption:
+	// 1. Protected/recent tail (curRows <= keepRecentMessages) must never be dropped,
+	//    even when targetRoom == 0.
+	protectedOnly := []pc11HistTurn{{capTokens: 1000, rows: 8}, {capTokens: 1000, rows: 8}}
+	if _, adopt := pc11EvaluateBackgroundAdoption(protectedOnly, 2000, 16, 0, false, policy); adopt {
+		t.Fatal("expected background adoption refused when only protected/recent rows remain")
 	}
-	// When dropped tokens strictly exceed summaryMessageTokens, adoption is justified.
-	largeTurns := []pc11HistTurn{{capTokens: 800, rows: 2}, {capTokens: 800, rows: 2}}
-	if drops, adopt := pc11EvaluateBackgroundAdoption(largeTurns, 1600, 20, 500, false, policy); !adopt || drops == 0 {
-		t.Fatalf("expected justified background adoption, got drops=%d adopt=%v", drops, adopt)
+	// 2. Prior summary + insufficient newly eligible non-summary tokens (< summary + min_savings)
+	//    must NOT justify repeated compaction.
+	priorSummaryChurn := []pc11HistTurn{
+		{capTokens: 512, rows: 1, isSummary: true},
+		{capTokens: 400, rows: 2},
+		{capTokens: 1000, rows: 16},
+	}
+	if _, adopt := pc11EvaluateBackgroundAdoption(priorSummaryChurn, 1912, 19, 0, false, policy); adopt {
+		t.Fatal("expected background adoption refused when replacing prior summary with < summary+min_savings new tokens")
+	}
+	// 3. Row-triggered adoption must strictly reduce rows after adding the +1 summary row.
+	noRowRelief := []pc11HistTurn{{capTokens: 200, rows: 1}, {capTokens: 1000, rows: 16}}
+	if _, adopt := pc11EvaluateBackgroundAdoption(noRowRelief, 1200, 17, 10000, true, policy); adopt {
+		t.Fatal("expected row-triggered adoption refused when simRows+1 == curRows")
+	}
+	// 4. When newly eligible non-summary tokens meet summary + min_savings above keepRecentMessages,
+	//    adoption is justified.
+	justifiedTurns := []pc11HistTurn{
+		{capTokens: 500, rows: 2},
+		{capTokens: 500, rows: 2},
+		{capTokens: 1000, rows: 16},
+	}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(justifiedTurns, 2000, 20, 500, false, policy); !adopt || drops != 2 {
+		t.Fatalf("expected justified background adoption of 2 turns, got drops=%d adopt=%v", drops, adopt)
 	}
 
 	// Negative control: premature / extra history cut on warm step 15 where no cut
@@ -3597,8 +3637,8 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 				t.Fatalf("review_short/131k_auto authorizedCutCount = %d, want 0", plan.authorizedCutCount)
 			}
 			turnFn := pc11PlanCoordTurnTokenLookup(plan)
-			clean := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 40, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{})
-			prematureCut := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 40, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{
+			clean := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 37, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{})
+			prematureCut := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 37, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{
 				mutateHistory: func(step int, h []string) []string {
 					if step >= 15 && len(h) > 4 {
 						// Drop oldest 4 turns prematurely without an authorized cut.
