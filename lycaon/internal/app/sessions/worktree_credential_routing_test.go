@@ -162,12 +162,14 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	testutil.FailErr(t, "recheck primary credentials after sibling edit", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 	scanMu.Lock()
-	eventsMu.Lock()
-	if len(scannedPaths) != 0 || len(primaryEvents) != 0 || repochange.CurrentEpoch(primary) != primaryEpochBefore || len(files.index.roots) != 1 {
-		t.Fatalf("sibling/external write disturbed primary: scans=%v events=%v roots=%d", scannedPaths, primaryEvents, len(files.index.roots))
-	}
-	eventsMu.Unlock()
+	gotScans := slices.Clone(scannedPaths)
 	scanMu.Unlock()
+	eventsMu.Lock()
+	gotEvents := slices.Clone(primaryEvents)
+	eventsMu.Unlock()
+	if len(gotScans) != 0 || len(gotEvents) != 0 || repochange.CurrentEpoch(primary) != primaryEpochBefore || len(files.index.roots) != 1 {
+		t.Fatalf("sibling/external write disturbed primary: scans=%v events=%v roots=%d", gotScans, gotEvents, len(files.index.roots))
+	}
 
 	if got := callStdout(fmt.Sprintf("cd %q && grep -rl UpdatedCommandToken src", siblingWT)); got != "src/item.go" {
 		t.Fatalf("next search missed native sibling edit: %q", got)
@@ -184,12 +186,14 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	testutil.FailErr(t, "recheck primary credentials after external process", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 	scanMu.Lock()
-	eventsMu.Lock()
-	if len(scannedPaths) != 0 || len(primaryEvents) != 0 {
-		t.Fatalf("external process sibling edit disturbed primary: scans=%v events=%v", scannedPaths, primaryEvents)
-	}
-	eventsMu.Unlock()
+	gotScans = slices.Clone(scannedPaths)
 	scanMu.Unlock()
+	eventsMu.Lock()
+	gotEvents = slices.Clone(primaryEvents)
+	eventsMu.Unlock()
+	if len(gotScans) != 0 || len(gotEvents) != 0 {
+		t.Fatalf("external process sibling edit disturbed primary: scans=%v events=%v", gotScans, gotEvents)
+	}
 
 	if got := callStdout(fmt.Sprintf("cd %q && find src -name '*.go' && grep -rl ExternalProcToken src", siblingWT)); !strings.Contains(got, "src/ext_added.go") {
 		t.Fatalf("next search missed external-process sibling file: %q", got)
@@ -302,11 +306,12 @@ func assertPrimaryCredentialRefresh(t *testing.T, f *programtest.Fixture, writeT
 	testutil.FailErr(t, "await in-root credential refresh", files.Await(t.Context(), tools.CredentialWait{ProjectID: testdbseed.DefaultProjectID}))
 
 	scanMu.Lock()
-	wantScan := primary + ":.env.local"
-	if !slices.Contains(*scannedPaths, wantScan) || slices.Contains(*scannedPaths, primary+":.") {
-		t.Fatalf("in-root credential scans = %v, want %s without whole-root walk", *scannedPaths, wantScan)
-	}
+	gotFinalScans := slices.Clone(*scannedPaths)
 	scanMu.Unlock()
+	wantScan := primary + ":.env.local"
+	if !slices.Contains(gotFinalScans, wantScan) || slices.Contains(gotFinalScans, primary+":.") {
+		t.Fatalf("in-root credential scans = %v, want %s without whole-root walk", gotFinalScans, wantScan)
+	}
 
 	foundSecret := false
 	for _, v := range files.harvest.FileValues(testdbseed.DefaultProjectID) {
