@@ -71,7 +71,7 @@ func newPlatformWatcher(root string) (platformWatcher, error) {
 	w := &fseventsPlatformWatcher{
 		root:    root,
 		events:  make(chan fsnotify.Event),
-		resync:  make(chan struct{}, 1),
+		resync:  make(chan struct{}),
 		errors:  make(chan error, 1),
 		done:    make(chan struct{}),
 		wake:    make(chan struct{}, 1),
@@ -270,7 +270,8 @@ func (w *fseventsPlatformWatcher) deliver() {
 		if delivery.resync {
 			select {
 			case w.resync <- struct{}{}:
-			default:
+			case <-w.done:
+				return
 			}
 		} else {
 			select {

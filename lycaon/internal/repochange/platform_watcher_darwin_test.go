@@ -81,6 +81,46 @@ func TestFSEventsWatcherCloseDoesNotDependOnConsumerDrain(t *testing.T) {
 	testutil.AwaitClosed(t, "Close returns with the consumer undrained", closed)
 }
 
+func TestFSEventsWatcherResyncBeforeTargetEventDoesNotBlock(t *testing.T) {
+	root := t.TempDir()
+	resolved, err := resolveWatchPath(root)
+	testutil.FailErr(t, "resolve root", err)
+
+	w := &fseventsPlatformWatcher{
+		root:    root,
+		events:  make(chan fsnotify.Event),
+		resync:  make(chan struct{}),
+		errors:  make(chan error, 1),
+		done:    make(chan struct{}),
+		wake:    make(chan struct{}, 1),
+		watched: make(map[string]struct{}),
+		roots:   []fseventsWatchRoot{{logical: root, resolved: resolved}},
+	}
+	w.wg.Add(1)
+	go w.deliver()
+	t.Cleanup(func() { _ = w.Close() })
+
+	target := filepath.Join(root, "after_resync.go")
+	w.enqueue(fseventsDelivery{resync: true})
+	w.enqueue(fseventsDelivery{event: fsnotify.Event{Name: target, Op: fsnotify.Create}})
+
+	// Verify strict FIFO delivery order: resync arrives before the subsequent event,
+	// and draining both channels delivers the target without blocking.
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case _, ok := <-w.ResyncChannel():
+		if !ok {
+			t.Fatal("resync channel closed unexpectedly")
+		}
+	case ev := <-w.EventChannel():
+		t.Fatalf("event %+v overtook preceding resync", ev)
+	case <-timer.C:
+		t.Fatal("timed out waiting for resync delivery")
+	}
+	wantWatcherEvent(t, w, target)
+}
+
 func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 	t.Helper()
 	var seen []fsnotify.Event
