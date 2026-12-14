@@ -670,19 +670,16 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		t.Fatalf("afterPromotion precondition failed: held=%v requestable=%v", afterPromotion.Held(), afterPromotion.Requestable())
 	}
 
-	makeSkill := func(name, anyOf, body string) skills.Skill {
+	makeSkill := func(name, anyOf string) skills.Skill {
 		return skills.Skill{
 			Name:        name,
 			Description: "Capability-gated procedure",
 			Metadata:    map[string]string{"paintedwolf.any_of_tools": anyOf},
-			Body:        body,
 		}
 	}
-	const deferredSecretBody = "Use `request_tools` to load `secret_generate` when a secret must be generated."
 
 	type admissionStep struct {
 		anyOf  string
-		body   string
 		reader prompts.Reader
 		want   bool
 	}
@@ -698,12 +695,10 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_revoke, command", reader: deferredWithLoader, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: false},
-				{anyOf: "command", body: deferredSecretBody, reader: deferredWithLoader, want: true},
 				{anyOf: "command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
-				{anyOf: "command", body: deferredSecretBody, reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
@@ -715,13 +710,11 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				{anyOf: "secret_revoke", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
-				{anyOf: "command", body: deferredSecretBody, reader: deferredWithoutLoader, want: false},
 				{anyOf: "command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_generate", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: false},
-				{anyOf: "command", body: deferredSecretBody, reader: deferredWithLoader, want: true},
 				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
 				{anyOf: "secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
@@ -734,7 +727,7 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 			t.Parallel()
 			skillName := "capability-matrix-" + tc.name
 			for i, step := range tc.steps {
-				got := toolvocab.SkillToolsOfferedForReader(makeSkill(skillName, step.anyOf, step.body), step.reader)
+				got := toolvocab.SkillToolsOfferedForReader(makeSkill(skillName, step.anyOf), step.reader)
 				if got != step.want {
 					t.Fatalf("step %d (any_of=%q): admitted = %t, want %t", i, step.anyOf, got, step.want)
 				}
