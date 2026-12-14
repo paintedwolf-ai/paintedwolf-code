@@ -219,27 +219,27 @@ type ActivityPresentation struct {
 // Entry is one tool's transcript presentation metadata.
 type Entry struct {
 	// Label is the action card's verb-first name.
-	Label            string                  `yaml:"label"`
-	Kind             Kind                    `yaml:"kind"`
-	TitleKeys        []string                `yaml:"title_keys"`
-	PreviewTitleKeys []string `yaml:"preview_title_keys"`
-	TitleFallback    string                  `yaml:"title_fallback"`
-	RunningLabel     string                  `yaml:"running_label"`
-	Visibility       Visibility              `yaml:"visibility"`
-	PathEntry        api.NavigationEntryKind `yaml:"path_entry"`
-	ChatItem         ChatItem                `yaml:"chat_item"`
-	ProgramActivity  ProgramActivity         `yaml:"program_activity"`
-	Discovery        bool                    `yaml:"discovery"`
-	WorkerDispatch   bool                    `yaml:"worker_dispatch"`
-	OutputRead       bool                    `yaml:"output_read"`
-	WaitTool         bool                    `yaml:"wait_tool"`
-	WatchRole        WatchRole               `yaml:"watch_role"`
-	StatusFromAction bool                    `yaml:"status_from_action"`
-	TitleFormat      TitleFormat             `yaml:"title_format"`
+	Label                 string                  `yaml:"label"`
+	Kind                  Kind                    `yaml:"kind"`
+	TitleKeys             []string                `yaml:"title_keys"`
+	PreviewTitleKeys      []string                `yaml:"preview_title_keys"`
+	TitleFallback         string                  `yaml:"title_fallback"`
+	RunningLabel          string                  `yaml:"running_label"`
+	Visibility            Visibility              `yaml:"visibility"`
+	PathEntry             api.NavigationEntryKind `yaml:"path_entry"`
+	ChatItem              ChatItem                `yaml:"chat_item"`
+	ProgramActivity       ProgramActivity         `yaml:"program_activity"`
+	Discovery             bool                    `yaml:"discovery"`
+	WorkerDispatch        bool                    `yaml:"worker_dispatch"`
+	OutputRead            bool                    `yaml:"output_read"`
+	WaitTool              bool                    `yaml:"wait_tool"`
+	WatchRole             WatchRole               `yaml:"watch_role"`
+	StatusFromAction      bool                    `yaml:"status_from_action"`
+	TitleFormat           TitleFormat             `yaml:"title_format"`
 	Noun                  string                  `yaml:"noun"`
 	SessionStep           string                  `yaml:"session_step"`
 	SuppressSubjectDetail bool                    `yaml:"suppress_subject_detail"`
-	Activity         ActivityPresentation    `yaml:"activity"`
+	Activity              ActivityPresentation    `yaml:"activity"`
 }
 
 // Config is the parsed tool-presentation.yaml.
