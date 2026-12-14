@@ -88,8 +88,9 @@ func TestDraftStepVisibilityRewritesOnlyProvenReleasedToolSteps(t *testing.T) {
 	const sess = "fixture-session"
 	const otherSess = "other-session"
 	_, err = tx.ExecContext(t.Context(), `
-		INSERT INTO sessions(id, project_id, title, created_at, updated_at)
-		VALUES (?, 'fixture-project', 'Other', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`, otherSess)
+		INSERT INTO sessions(id, project_id, owner_person_id, title, created_at, updated_at)
+		SELECT ?, project_id, owner_person_id, 'Other', created_at, updated_at
+		FROM sessions WHERE id = ?`, otherSess, sess)
 	testutil.FailErr(t, "insert other session", err)
 
 	var cases []releasedDraft
