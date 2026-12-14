@@ -41,6 +41,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/policyindex"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
@@ -388,7 +390,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 		t.Fatal("expected at least one credential step record")
 	}
 	first := recordedSteps[0]
-	if first.Directories != 8 || first.Candidates != 3 || first.SelectedScope != scopeWholeWalk || first.ProducerReason != reasonColdAdmit || !first.RootIncluded {
+	if first.Counts.Directories != 8 || first.Counts.Candidates != 3 || first.SelectedScope != scopeWholeWalk || first.ProducerReason != reasonColdAdmit || !first.RootIncluded {
 		t.Fatalf("unexpected cold step: %+v", first)
 	}
 
@@ -583,6 +585,28 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	}
 }
 
+type ci01HoldingScopeProvider struct {
+	onCatalog func()
+}
+
+func (p ci01HoldingScopeProvider) Catalog(_ context.Context, root string) *sourcescope.Scope {
+	if p.onCatalog != nil {
+		p.onCatalog()
+	}
+	return sourcescope.New(root, sourcescope.Options{})
+}
+
+func hasSanitizedFrame(funcs []string, substrings ...string) bool {
+	for _, fn := range funcs {
+		for _, sub := range substrings {
+			if strings.Contains(fn, sub) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	repochangetest.Acquire(t)
 	profiler := startCI01AuthProfiler(t)
@@ -595,7 +619,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 	}
 	var outcomes []holdOutcome
 
-	runHoldCase := func(name string, holdKind string, wantBlocked bool) holdOutcome {
+	runHoldCase := func(name string, holdKind string, wantBlocked bool, expectedFrames []string) holdOutcome {
 		files := credentialFilesFixture(t)
 		root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 		buildEightDirFixture(t, root)
@@ -604,6 +628,8 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		releaseOnce := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(releaseOnce)
 		var once sync.Once
 		triggerHold := func() {
 			once.Do(func() {
@@ -618,7 +644,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		coordReached := make(chan struct{})
 		var coordReachedOnce sync.Once
-		coordSrv, _ := startAnthropicRecorder(t, func() { coordReachedOnce.Do(func() { close(coordReached) }) })
+		coordSrv, coordCount := startAnthropicRecorder(t, func() { coordReachedOnce.Do(func() { close(coordReached) }) })
 		utilSrv, _ := startUtilityRecorder(t, func() {
 			if holdKind == "title_utility" {
 				triggerHold()
@@ -631,31 +657,39 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 		polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
 		histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
-		// Optional background source inventory goroutine (A8 control).
-		bgDone := make(chan struct{})
+		// Real production source catalog inventory on the same project root (A8 control).
+		catalog := sourcecatalog.New()
+		t.Cleanup(func() { _ = catalog.Drain(context.Background()) })
+		invErrCh := make(chan error, 1)
 		if holdKind == "source_inventory" {
+			releaseScopes := catalog.SetScopes(ci01HoldingScopeProvider{onCatalog: triggerHold})
+			t.Cleanup(func() { _ = releaseScopes(context.Background()) })
 			go func() {
-				defer close(bgDone)
-				triggerHold()
+				_, invErr := catalog.Snapshot(t.Context(), "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
+				invErrCh <- invErr
 			}()
+			// Prove real source inventory hold is active BEFORE requesting coordinator dispatch.
+			testutil.AwaitClosed(t, "source_inventory real catalog snapshot hold entered", entered)
 		} else {
-			close(bgDone)
+			invErrCh <- nil
 		}
 
 		// Concurrent title utility goroutine.
-		utilDone := make(chan struct{})
+		utilErrCh := make(chan error, 1)
 		if holdKind == "title_utility" {
 			go func() {
-				defer close(utilDone)
 				utilCtx, utilID := observability.WithIndependentCall(t.Context(), observability.CallRoleUtility, "session_title", sess.ID)
-				_, _ = utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
+				_, uErr := utilProvider.Complete(utilCtx, modelcall.CompletionRequest{
 					Model:    "claude-opus-4-7",
 					Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: sess.ID, RootSessionID: sess.ID, CallID: utilID.CallID, Purpose: "session_title"},
 					Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Title"}},
 				})
+				utilErrCh <- uErr
 			}()
+			// Prove title utility transport hold is active BEFORE requesting coordinator dispatch.
+			testutil.AwaitClosed(t, "title_utility transport hold entered", entered)
 		} else {
-			close(utilDone)
+			utilErrCh <- nil
 		}
 
 		reg := toolstest.NewRegistry()
@@ -667,6 +701,8 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 					return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
 				},
 				BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+					// Consume the non-blocking published snapshot of the same project catalog.
+					_ = catalog.Current(ctx, "proj-1", []sourcecatalog.Root{{ID: "r1", Path: root}})
 					if holdKind == "policy_metadata" {
 						_, span := observability.BeginBlockingPhase(ctx, "policy_metadata_hold", nil)
 						triggerHold()
@@ -708,37 +744,56 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		testutil.AwaitClosed(t, name+" hold entered", entered)
 		funcs := profiler.captureSanitizedFunctions(t)
+		if len(expectedFrames) > 0 && !hasSanitizedFrame(funcs, expectedFrames...) {
+			t.Fatalf("hold %s goroutine dump missing expected blocked child frame %v (captured %d funcs)", name, expectedFrames, len(funcs))
+		}
 
-		waitWindow := 100 * time.Millisecond
-		if !wantBlocked {
-			// Allow full cold preparation + screened HTTP dispatch under -race load without flaking.
-			waitWindow = 5 * time.Second
+		blocked := false
+		if wantBlocked {
+			// Prove zero transport writes while the required dependency hold is active.
+			if coordCount.Load() != 0 {
+				t.Fatalf("hold %s dispatched to transport (%d) before hold release", name, coordCount.Load())
+			}
+			select {
+			case <-coordReached:
+				blocked = false
+			default:
+				blocked = true
+			}
+		} else {
+			// Positive bound timeout: non-blocking hold must allow coordinator dispatch while still held.
+			select {
+			case <-coordReached:
+				blocked = false
+			case <-time.After(5 * time.Second):
+				blocked = true
+			}
+			if !blocked && coordCount.Load() != 1 {
+				t.Fatalf("hold %s coordinator dispatch count = %d while held, want 1", name, coordCount.Load())
+			}
 		}
-		blocked := true
-		select {
-		case <-coordReached:
-			blocked = false
-		case <-time.After(waitWindow):
-			blocked = true
-		}
-		close(release)
+		releaseOnce()
 		testutil.FailErr(t, name+" turn", <-turnDone)
-		<-bgDone
-		<-utilDone
+		testutil.FailErr(t, name+" background inventory", <-invErrCh)
+		testutil.FailErr(t, name+" title utility", <-utilErrCh)
+		if coordCount.Load() != 1 {
+			t.Fatalf("hold %s final coordinator dispatch count = %d, want 1", name, coordCount.Load())
+		}
 		return holdOutcome{name: name, blockedCoord: blocked, goroutineFuncs: funcs}
 	}
 
 	for _, tc := range []struct {
-		name        string
-		wantBlocked bool
+		name           string
+		wantBlocked    bool
+		expectedFrames []string
 	}{
-		{"source_inventory", false},
-		{"title_utility", false},
-		{"policy_metadata", true},
-		{"credential_capture", true},
-		{"history_fit", true},
+		{"source_inventory", false, []string{"sourcecatalog.(*Catalog)"}},
+		{"title_utility", false, []string{"startUtilityRecorder"}},
+		{"policy_metadata", true, []string{"buildTurnRequest"}},
+		{"credential_capture", true, []string{"credentialIndex).scan", "credentialIndex).await"}},
+		{"history_fit", true, []string{"FitRequest", "fitRequest"}},
 	} {
-		out := runHoldCase(tc.name, tc.name, tc.wantBlocked)
+		out := runHoldCase(tc.name, tc.name, tc.wantBlocked, tc.expectedFrames)
 		outcomes = append(outcomes, out)
 		if out.blockedCoord != tc.wantBlocked {
 			t.Fatalf("hold %s blockedCoord=%v, want %v", tc.name, out.blockedCoord, tc.wantBlocked)

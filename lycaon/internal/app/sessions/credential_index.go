@@ -580,7 +580,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	if err != nil {
 		durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 		rec := step.toRecord(root, stats, 0, err, durMS)
-		stepSpan.End(err, "lock_wait_ms", rec.LockWaitMS)
+		stepSpan.End(err, "lock_wait_ms", rec.Timings.LockWaitMS)
 		i.recordStep(rec)
 		return err
 	}
@@ -596,7 +596,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 	err = i.refresh(stepCtx, root, paths, stats)
 	durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 	rec := step.toRecord(root, stats, 0, err, durMS)
-	stepSpan.End(err, "enumerations", rec.Enumerations, "directories", rec.Directories, "credential_candidates", rec.Candidates, "credential_bytes", rec.Bytes, "seed_ms", rec.SeedMS, "harvest_ms", rec.HarvestMS, "publication_wait_ms", rec.PublicationWaitMS)
+	stepSpan.End(err, "enumerations", rec.Counts.Enumerations, "directories", rec.Counts.Directories, "credential_candidates", rec.Counts.Candidates, "credential_bytes", rec.Counts.Bytes, "seed_ms", rec.Timings.SeedMS, "harvest_ms", rec.Timings.HarvestMS, "publication_wait_ms", rec.Timings.PublicationWaitMS)
 	slog.DebugContext(ctx, "credential index phase", append([]any{
 		"phase", "credential_build", "build_ms", durMS, "failed", err != nil, "result", string(rec.Result),
 		"directories_visited", root.directories.Load(), "credential_files_read", root.credentialFiles.Load(),
