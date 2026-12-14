@@ -16,7 +16,7 @@ import struct
 import threading
 import time
 
-from .protocol import event_sha256, steps
+from .protocol import SSH_FIELDS, event_sha256, steps
 
 LIMIT = 16384
 
@@ -78,7 +78,7 @@ def selected(value, vm_id):
             or not Path(qmp['path']).is_absolute() or '\0' in qmp['path']
             or not integer(qmp['device']) or not integer(qmp['inode'], 1)):
         raise ValueError('QEMU input requires its exact physical socket identity')
-    if (not isinstance(ssh, dict) or set(ssh) != {'host', 'port', 'user'} or ssh['host'] != '127.0.0.1'
+    if (not isinstance(ssh, dict) or set(ssh) != set(SSH_FIELDS) or ssh['host'] != '127.0.0.1'
             or not integer(ssh['port'], 1) or ssh['port'] > 65535 or not isinstance(ssh['user'], str)
             or re.fullmatch('[a-z_][a-z0-9_-]{0,31}', ssh['user']) is None):
         raise ValueError('QEMU input lease has no fixed local guest endpoint')
