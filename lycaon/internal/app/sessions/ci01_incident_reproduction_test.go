@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/policyindex"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -325,6 +326,9 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 		Context: promptloop.ContextDeps{
 			Tools:  reg,
 			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
 			BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, f *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return asmEngine.BuildCompletionMessages(ctx, s, h, f)
 			},
@@ -659,6 +663,9 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 			Context: promptloop.ContextDeps{
 				Tools:  reg,
 				Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+				ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+					return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+				},
 				BuildMessages: func(ctx context.Context, s *api.Session, h []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 					if holdKind == "policy_metadata" {
 						_, span := observability.BeginBlockingPhase(ctx, "policy_metadata_hold", nil)
