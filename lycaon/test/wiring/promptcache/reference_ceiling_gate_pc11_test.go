@@ -1,8 +1,6 @@
 package promptcache
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -124,130 +122,56 @@ type PC11ReferenceCeilingReport struct {
 	Cells             []PC11ReferenceCeilingCellReport `json:"cells"`
 }
 
-type pc11WirePrefix struct {
-	standingEnd        int
-	standingDigest     string
-	historyEnd         int
-	historyPrefixSteps []pc11HistoryPrefixStep
-	volatileTailTokens int
+// pc11ScriptedStepSpec defines one independently scripted exchange's authorized
+// content and cut state — NEVER derived from candidate wire bodies or observed
+// prefix mismatches.
+type pc11ScriptedStepSpec struct {
+	producer               modelcall.SessionProducerKind
+	streamKey              string
+	checkpoint             string
+	standingTokens         int
+	newHistoryTokens       int
+	tailTokens             int
+	authorizedCut          bool
+	retainedAfterCutTokens int
+	stepGap                time.Duration
 }
 
-type pc11HistoryPrefixStep struct {
-	tokensFromStanding int
-	totalTokens        int
-	digest             string
+// pc11ScriptedWorkloadPlan is a completely candidate-independent scripted
+// workload plan for one cell. Same script -> bit-for-bit identical reference
+// ceilings regardless of any mutation to candidate wire payloads.
+type pc11ScriptedWorkloadPlan struct {
+	inputs PC11ReferenceDerivationInputs
+	steps  []pc11ScriptedStepSpec
 }
 
-type pc11ResidentEntry struct {
-	prefixTokens int
-	expiresAt    time.Time
+type pc11StreamResidency struct {
+	standingResident  bool
+	standingTokens    int
+	standingExpiresAt time.Time
+	historyTokens     int
+	historyExpiresAt  time.Time
 }
 
-type pc11ProducerStanding struct {
-	digest string
-	tokens int
+type pc11ReferenceTierBounds struct {
+	standingEnd int
+	historyEnd  int
 }
 
-// pc11ScriptedResidency simulates independent prefix publication, residency,
-// and TTL expiry by producer, prefix identity, and tier without consulting
-// candidate cache markers or observed candidate billing bins.
-type pc11ScriptedResidency struct {
-	standingByStream map[string]pc11ProducerStanding
-	entries          map[string]pc11ResidentEntry
-}
-
-func newPC11ScriptedResidency() *pc11ScriptedResidency {
-	return &pc11ScriptedResidency{
-		standingByStream: make(map[string]pc11ProducerStanding),
-		entries:          make(map[string]pc11ResidentEntry),
+func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
+	if tokens < minEligible {
+		return 0
 	}
-}
-
-func (r *pc11ScriptedResidency) isResident(key string, at time.Time) (pc11ResidentEntry, bool) {
-	ent, ok := r.entries[key]
-	if !ok {
-		return pc11ResidentEntry{}, false
+	if blockSize > 1 {
+		return (tokens / blockSize) * blockSize
 	}
-	if !ent.expiresAt.IsZero() && !at.Before(ent.expiresAt) {
-		return pc11ResidentEntry{}, false
-	}
-	return ent, true
-}
-
-func (r *pc11ScriptedResidency) publish(key string, tokens int, ttl time.Duration, at time.Time) {
-	if tokens <= 0 {
-		return
-	}
-	var exp time.Time
-	if ttl > 0 {
-		exp = at.Add(ttl)
-	}
-	r.entries[key] = pc11ResidentEntry{
-		prefixTokens: tokens,
-		expiresAt:    exp,
-	}
-}
-
-func pc11DigestParts(parts ...string) string {
-	h := sha256.New()
-	for _, p := range parts {
-		_, _ = h.Write([]byte(p))
-		_, _ = h.Write([]byte{0})
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func decomposePC11WirePrefix(parsed *promptcachesim.ParsedRequest) pc11WirePrefix {
-	standingHash := sha256.New()
-	_, _ = standingHash.Write([]byte(parsed.ControlsDigest))
-	_, _ = standingHash.Write([]byte{0})
-
-	var out pc11WirePrefix
-	standingDone := false
-	cumTokens := 0
-	var historyRunning string
-
-	for _, pos := range parsed.Positions {
-		isStanding := !standingDone && (pos.Section == promptcachesim.LocationTools || pos.Section == promptcachesim.LocationSystem)
-		if isStanding {
-			_, _ = standingHash.Write([]byte(pos.FramingKey))
-			_, _ = standingHash.Write([]byte{0})
-			_, _ = standingHash.Write([]byte(pos.ContentHash))
-			_, _ = standingHash.Write([]byte{0})
-			cumTokens += pos.Tokens
-			out.standingEnd = cumTokens
-			continue
-		}
-		if !standingDone {
-			standingDone = true
-			out.standingDigest = hex.EncodeToString(standingHash.Sum(nil))
-			historyRunning = out.standingDigest
-			out.historyEnd = out.standingEnd
-		}
-		if pos.Volatile {
-			out.volatileTailTokens += pos.Tokens
-			continue
-		}
-		cumTokens += pos.Tokens
-		historyRunning = pc11DigestParts(historyRunning, pos.FramingKey, pos.ContentHash)
-		out.historyEnd = cumTokens
-		out.historyPrefixSteps = append(out.historyPrefixSteps, pc11HistoryPrefixStep{
-			tokensFromStanding: cumTokens - out.standingEnd,
-			totalTokens:        cumTokens,
-			digest:             historyRunning,
-		})
-	}
-	if !standingDone {
-		out.standingDigest = hex.EncodeToString(standingHash.Sum(nil))
-		out.historyEnd = out.standingEnd
-	}
-	return out
+	return tokens
 }
 
 func extractPC11TierHits(
 	intervals []promptcachesim.IntervalRecord,
-	standingEnd int,
-	eligibleHistoryEnd int,
+	profile promptcachesim.ResolvedProfile,
+	bounds pc11ReferenceTierBounds,
 ) map[string]bool {
 	readPrefixEnd := 0
 	for _, iv := range intervals {
@@ -255,11 +179,21 @@ func extractPC11TierHits(
 			readPrefixEnd = iv.EndTokens
 		}
 	}
+	standingNeed := bounds.standingEnd
+	historyNeed := bounds.historyEnd
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
+		blockSize := 0
+		if profile.Residency != nil {
+			blockSize = profile.Residency.BlockSizeTokens
+		}
+		standingNeed = pc11AlignAutomaticRead(bounds.standingEnd, profile.Bounds.MinEligible, blockSize)
+		historyNeed = pc11AlignAutomaticRead(bounds.historyEnd, profile.Bounds.MinEligible, blockSize)
+	}
 	hits := make(map[string]bool, 2)
-	if standingEnd > 0 && readPrefixEnd >= standingEnd {
+	if standingNeed > 0 && readPrefixEnd >= standingNeed {
 		hits["standing"] = true
 	}
-	if eligibleHistoryEnd > standingEnd && readPrefixEnd >= eligibleHistoryEnd {
+	if historyNeed > standingNeed && readPrefixEnd >= historyNeed {
 		hits["history"] = true
 	}
 	return hits
@@ -315,174 +249,295 @@ func findProducerAllowance(
 	return ProducerOccurrenceAllowance{}, false
 }
 
-func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
-	if tokens < minEligible {
-		return 0
-	}
-	if blockSize > 1 {
-		return (tokens / blockSize) * blockSize
-	}
-	return tokens
-}
-
-func buildPC11StepReference(
-	ex PairedCapturedExchange,
-	stepNum int,
-	checkpoint string,
-	parsed *promptcachesim.ParsedRequest,
-	prefix pc11WirePrefix,
+// buildPC11ScriptedWorkloadPlanFromManifest derives an independent scripted
+// workload plan strictly from shipped YAML configs, AllowanceManifest, window
+// spec, and producer schedule — NEVER reading candidate wire payloads or
+// measured candidate lengths.
+func buildPC11ScriptedWorkloadPlanFromManifest(
+	workload string,
+	winSpec host48WindowSpec,
+	routeKind, modelID string,
+	cfg ConfigBudgetSnapshot,
+	manifest AllowanceManifest,
 	profile promptcachesim.ResolvedProfile,
 	sched promptcachesim.PriceSchedule,
-	residency *pc11ScriptedResidency,
-	reqTime time.Time,
-	maxForegroundInput int,
-	physicalResidual int,
-	framingAllowance int,
-) (WorkloadStepSpec, int, int) {
-	prodKind := modelcall.SessionProducerKind(ex.Producer)
-	streamKey := fmt.Sprintf("%s|%s|%s|%s", ex.RouteID, parsed.Model, ex.Producer, ex.SessionID)
-	nsPrefix := fmt.Sprintf("%s|%s|%s", ex.RouteID, ex.Host, parsed.Model)
-	minEligible := profile.Bounds.MinEligible
-
-	// Establish canonical standing identity on first dispatch of each stream.
-	canonicalStanding, hasStream := residency.standingByStream[streamKey]
-	if !hasStream {
-		canonicalStanding = pc11ProducerStanding{digest: prefix.standingDigest, tokens: prefix.standingEnd}
-		residency.standingByStream[streamKey] = canonicalStanding
+	exchanges []PairedCapturedExchange,
+) (pc11ScriptedWorkloadPlan, error) {
+	wSpec, ok := independentReplayWorkloadSpec(workload)
+	if !ok {
+		return pc11ScriptedWorkloadPlan{}, fmt.Errorf("unsupported workload %q", workload)
+	}
+	coordAllow, ok := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
+	if !ok {
+		return pc11ScriptedWorkloadPlan{}, fmt.Errorf("manifest %s/%s missing coordinator allowance", workload, winSpec.ID)
 	}
 
+	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
+	maxForeground := coordAllow.MaxInputTokensPerSend
+	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
+
+	rootGuidanceTokens := min(manifest.Script.RootGuidanceBytes/4, cfg.AgentsMDInjectMaxBytes/4)
+	coordStanding := min(coordAllow.InstructionAllowanceTokens+rootGuidanceTokens, maxForeground)
+	workerStanding := min(cfg.WorkerPersonaLimitBytes/4+cfg.WorkerToolsLimitBytes/4, maxForeground)
+	perTurnHistory := min(cfg.ChunkTokenThreshold, max(128, (maxForeground-min(coordStanding, maxForeground/2))/max(1, min(wSpec.coordCalls, 32))))
+	utilityTokens := min(cfg.SummaryInputTokens, physicalResidual)
+
+	inputs := PC11ReferenceDerivationInputs{
+		Workload:                  workload,
+		WindowMode:                winSpec.ID,
+		Route:                     routeKind,
+		Model:                     modelID,
+		TariffName:                sched.Name,
+		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:  maxForeground,
+		PhysicalResidualTokens:    physicalResidual,
+		FramingAllowanceTokens:    framingAllowance,
+		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
+		ExpectedCoordCalls:        wSpec.coordCalls,
+		ExpectedWorkerCalls:       wSpec.workerCalls,
+		ExpectedMinUtilityCalls:   wSpec.minUtilityCalls,
+	}
+
+	steps := make([]pc11ScriptedStepSpec, 0, len(exchanges))
+	streamHistory := make(map[string]int)
+	var coordStep, workerStep int
+
+	for _, ex := range exchanges {
+		prodKind := modelcall.SessionProducerKind(ex.Producer)
+		streamKey := fmt.Sprintf("%s|%s", ex.Producer, ex.SessionID)
+		switch prodKind {
+		case modelcall.ProducerCoordinator:
+			coordStep++
+			cp := pc11CheckpointLabel(workload, ex.Producer, coordStep, workerStep)
+			curHist := streamHistory[streamKey]
+			authorizedCut := false
+			retained := 0
+			if coordStanding+curHist+perTurnHistory+framingAllowance > maxForeground {
+				authorizedCut = true
+				retained = max(0, min(curHist/2, maxForeground-coordStanding-perTurnHistory-framingAllowance))
+				curHist = retained
+			}
+			streamHistory[streamKey] = curHist + perTurnHistory
+			steps = append(steps, pc11ScriptedStepSpec{
+				producer:               prodKind,
+				streamKey:              streamKey,
+				checkpoint:             cp,
+				standingTokens:         coordStanding,
+				newHistoryTokens:       perTurnHistory,
+				tailTokens:             framingAllowance,
+				authorizedCut:          authorizedCut,
+				retainedAfterCutTokens: retained,
+				stepGap:                2 * time.Second,
+			})
+		case modelcall.ProducerWorker:
+			workerStep++
+			cp := pc11CheckpointLabel(workload, ex.Producer, coordStep, workerStep)
+			streamHistory[streamKey] += perTurnHistory
+			steps = append(steps, pc11ScriptedStepSpec{
+				producer:         prodKind,
+				streamKey:        streamKey,
+				checkpoint:       cp,
+				standingTokens:   workerStanding,
+				newHistoryTokens: perTurnHistory,
+				tailTokens:       framingAllowance,
+				stepGap:          2 * time.Second,
+			})
+		default:
+			steps = append(steps, pc11ScriptedStepSpec{
+				producer:       prodKind,
+				streamKey:      streamKey,
+				standingTokens: utilityTokens,
+				tailTokens:     0,
+				stepGap:        2 * time.Second,
+			})
+		}
+	}
+
+	return pc11ScriptedWorkloadPlan{inputs: inputs, steps: steps}, nil
+}
+
+// buildPC11ReferenceStepsFromPlan simulates independent scripted publication,
+// residency, and TTL expiry strictly from plan.steps without reading ANY
+// candidate wire body or observed prefix length.
+func buildPC11ReferenceStepsFromPlan(
+	plan pc11ScriptedWorkloadPlan,
+	exchanges []PairedCapturedExchange,
+	profile promptcachesim.ResolvedProfile,
+	sched promptcachesim.PriceSchedule,
+) ([]WorkloadStepSpec, []pc11ReferenceTierBounds) {
 	standingTTL := time.Duration(profile.Policy.Lifetime.Standing)
 	historyTTL := time.Duration(profile.Policy.Lifetime.History)
 	if profile.Lookup == promptcachesim.LookupAutomaticPrefix && profile.Residency != nil {
 		standingTTL = profile.Residency.ColdAfter
 		historyTTL = profile.Residency.ColdAfter
 	}
+	minEligible := profile.Bounds.MinEligible
+	blockSize := 0
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix && profile.Residency != nil {
+		blockSize = profile.Residency.BlockSizeTokens
+	}
 
-	standingKey := nsPrefix + "|standing|" + canonicalStanding.digest
-	_, standingResident := residency.isResident(standingKey, reqTime)
+	streams := make(map[string]*pc11StreamResidency)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 
-	// Find longest resident & unexpired history prefix matching this request.
-	residentHistoryTokens := 0
-	if standingResident && prefix.standingDigest == canonicalStanding.digest {
-		for _, hs := range prefix.historyPrefixSteps {
-			hKey := nsPrefix + "|history|" + hs.digest
-			if _, ok := residency.isResident(hKey, reqTime); ok {
-				residentHistoryTokens = hs.tokensFromStanding
+	refSteps := make([]WorkloadStepSpec, 0, len(plan.steps))
+	tierBounds := make([]pc11ReferenceTierBounds, 0, len(plan.steps))
+
+	for i, s := range plan.steps {
+		stepNum := i + 1
+		if i > 0 {
+			gap := s.stepGap
+			if gap <= 0 {
+				gap = 2 * time.Second
+			}
+			now = now.Add(gap)
+		}
+
+		st := streams[s.streamKey]
+		if st == nil {
+			st = &pc11StreamResidency{}
+			streams[s.streamKey] = st
+		}
+
+		standingResident := st.standingResident && (st.standingExpiresAt.IsZero() || now.Before(st.standingExpiresAt))
+		historyResident := standingResident && st.historyTokens > 0 && !s.authorizedCut &&
+			(st.historyExpiresAt.IsZero() || now.Before(st.historyExpiresAt))
+
+		eligibleStanding := 0
+		eligibleHistory := 0
+		var requiredTiers []string
+		if standingResident && st.standingTokens >= minEligible {
+			eligibleStanding = st.standingTokens
+			requiredTiers = append(requiredTiers, "standing")
+		}
+		if historyResident && eligibleStanding+st.historyTokens >= minEligible {
+			eligibleHistory = st.historyTokens
+			requiredTiers = append(requiredTiers, "history")
+		}
+
+		// Charge authorized new content and (only when an authorized cut
+		// occurred) unavoidable reprocessed history ONCE for this dispatch.
+		authorizedWriteHistory := s.newHistoryTokens
+		nextHistoryTotal := eligibleHistory + s.newHistoryTokens
+		if s.authorizedCut {
+			authorizedWriteHistory = s.retainedAfterCutTokens + s.newHistoryTokens
+			nextHistoryTotal = authorizedWriteHistory
+		} else if !historyResident && st.historyTokens > 0 {
+			// TTL-expired history reprocesses once after expiry.
+			authorizedWriteHistory = st.historyTokens + s.newHistoryTokens
+			nextHistoryTotal = authorizedWriteHistory
+		}
+
+		usableInput := plan.inputs.PhysicalResidualTokens
+		if s.producer == modelcall.ProducerCoordinator || s.producer == modelcall.ProducerWorker {
+			usableInput = plan.inputs.MaxForegroundInputTokens
+		}
+
+		logicalID := fmt.Sprintf("step-%03d", stepNum)
+		route := plan.inputs.Route
+		model := profile.Model
+		if i < len(exchanges) {
+			logicalID = exchanges[i].LogicalID
+			route = exchanges[i].Route
+			if strings.TrimSpace(exchanges[i].Model) != "" {
+				model = exchanges[i].Model
 			}
 		}
-	}
 
-	// Publish current standing and history prefixes in the independent reference model.
-	if prefix.standingEnd >= minEligible {
-		residency.publish(nsPrefix+"|standing|"+prefix.standingDigest, prefix.standingEnd, standingTTL, reqTime)
-	}
-	if len(prefix.historyPrefixSteps) > 0 {
-		last := prefix.historyPrefixSteps[len(prefix.historyPrefixSteps)-1]
-		if last.totalTokens >= minEligible {
-			residency.publish(nsPrefix+"|history|"+last.digest, last.totalTokens, historyTTL, reqTime)
+		spec := WorkloadStepSpec{
+			LogicalID:                             logicalID,
+			AttemptIndex:                          1,
+			StepIndex:                             stepNum,
+			Checkpoint:                            s.checkpoint,
+			ProducerKind:                          s.producer,
+			Route:                                 route,
+			Model:                                 model,
+			IsColdBoundary:                        !standingResident,
+			PriceSchedule:                         sched,
+			EligibleStandingDemand:                eligibleStanding,
+			EligibleHistoryDemand:                 eligibleHistory,
+			RequiredTierHits:                      requiredTiers,
+			SessionUsableInput:                    usableInput,
+			ProviderUsableInputAfterOutputReserve: usableInput,
 		}
-	}
 
-	usableInput := physicalResidual
-	if prodKind == modelcall.ProducerCoordinator || prodKind == modelcall.ProducerWorker {
-		usableInput = maxForegroundInput
-	}
-
-	eligibleStanding := 0
-	eligibleHistory := 0
-	var requiredTiers []string
-	if standingResident && canonicalStanding.tokens >= minEligible {
-		eligibleStanding = canonicalStanding.tokens
-		requiredTiers = append(requiredTiers, "standing")
-	}
-	if residentHistoryTokens > 0 && eligibleStanding+residentHistoryTokens >= minEligible {
-		eligibleHistory = residentHistoryTokens
-		requiredTiers = append(requiredTiers, "history")
-	}
-
-	historyTotal := max(0, prefix.historyEnd-prefix.standingEnd)
-	newHistoryTokens := max(0, historyTotal-residentHistoryTokens)
-
-	spec := WorkloadStepSpec{
-		LogicalID:                             ex.LogicalID,
-		AttemptIndex:                          1,
-		StepIndex:                             stepNum,
-		Checkpoint:                            checkpoint,
-		ProducerKind:                          prodKind,
-		Route:                                 ex.Route,
-		Model:                                 parsed.Model,
-		IsColdBoundary:                        !standingResident,
-		PriceSchedule:                         sched,
-		EligibleStandingDemand:                eligibleStanding,
-		EligibleHistoryDemand:                 eligibleHistory,
-		RequiredTierHits:                      requiredTiers,
-		SessionUsableInput:                    usableInput,
-		ProviderUsableInputAfterOutputReserve: usableInput,
-	}
-
-	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
-		blockSize := 0
-		if profile.Residency != nil {
-			blockSize = profile.Residency.BlockSizeTokens
-		}
-		refRead := pc11AlignAutomaticRead(eligibleStanding+eligibleHistory, minEligible, blockSize)
-		authorizedTail := min(prefix.volatileTailTokens, framingAllowance)
-		refTotal := canonicalStanding.tokens + historyTotal + authorizedTail
-		refUncached := max(0, refTotal-refRead)
-		spec.ReferenceBins = promptcachesim.BillingBins{
-			TotalInput: refTotal,
-			Read:       refRead,
-			Uncached:   refUncached,
-		}
-		spec.MaxUncachedTokens = refUncached
-		spec.MinReadFloor = refRead
-		spec.EligibleNewContentUnits = 0
-		return spec, canonicalStanding.tokens, eligibleStanding + eligibleHistory
-	}
-
-	// Explicit breakpoints route (direct_claude): charge standing 1h ONCE on
-	// cold boundary, new/reprocessed history 5m ONCE per dispatch, and cap
-	// uncached tail strictly by the independent manifest framing allowance.
-	refWriteByTTL := make(map[time.Duration]int)
-	maxWriteByTTL := make(map[time.Duration]int)
-	refRead := eligibleStanding + eligibleHistory
-	authorizedTail := min(prefix.volatileTailTokens, framingAllowance)
-	refUncached := authorizedTail
-
-	if !standingResident {
-		if canonicalStanding.tokens >= minEligible {
-			refWriteByTTL[standingTTL] = canonicalStanding.tokens
-			maxWriteByTTL[standingTTL] = canonicalStanding.tokens
+		if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
+			refRead := pc11AlignAutomaticRead(eligibleStanding+eligibleHistory, minEligible, blockSize)
+			refTotal := s.standingTokens + nextHistoryTotal + s.tailTokens
+			refUncached := max(0, refTotal-refRead)
+			spec.ReferenceBins = promptcachesim.BillingBins{
+				TotalInput: refTotal,
+				Read:       refRead,
+				Uncached:   refUncached,
+			}
+			spec.MaxUncachedTokens = refUncached
+			spec.MinReadFloor = refRead
+			spec.EligibleNewContentUnits = 0
 		} else {
-			refUncached += canonicalStanding.tokens
+			refWriteByTTL := make(map[time.Duration]int)
+			maxWriteByTTL := make(map[time.Duration]int)
+			refRead := eligibleStanding + eligibleHistory
+			refUncached := s.tailTokens
+
+			if !standingResident {
+				if s.standingTokens >= minEligible {
+					refWriteByTTL[standingTTL] = s.standingTokens
+					maxWriteByTTL[standingTTL] = s.standingTokens
+				} else {
+					refUncached += s.standingTokens
+				}
+			}
+			if authorizedWriteHistory > 0 {
+				if s.standingTokens+nextHistoryTotal >= minEligible {
+					refWriteByTTL[historyTTL] += authorizedWriteHistory
+					maxWriteByTTL[historyTTL] += authorizedWriteHistory
+				} else {
+					refUncached += authorizedWriteHistory
+				}
+			}
+
+			refTotal := refRead + refUncached
+			for _, n := range refWriteByTTL {
+				refTotal += n
+			}
+			spec.ReferenceBins = promptcachesim.BillingBins{
+				TotalInput: refTotal,
+				Read:       refRead,
+				WriteByTTL: refWriteByTTL,
+				Uncached:   refUncached,
+			}
+			spec.MaxUncachedTokens = refUncached
+			spec.MaxWriteByTTL = maxWriteByTTL
+			spec.MinReadFloor = refRead
+			if standingResident {
+				spec.EligibleNewContentUnits = authorizedWriteHistory
+			}
 		}
-	}
-	if newHistoryTokens > 0 {
-		if prefix.historyEnd >= minEligible {
-			refWriteByTTL[historyTTL] += newHistoryTokens
-			maxWriteByTTL[historyTTL] += newHistoryTokens
-		} else {
-			refUncached += newHistoryTokens
+
+		// Publish updated residency state strictly from the independent script.
+		if s.standingTokens >= minEligible {
+			st.standingResident = true
+			st.standingTokens = s.standingTokens
+			if standingTTL > 0 {
+				st.standingExpiresAt = now.Add(standingTTL)
+			}
 		}
+		if nextHistoryTotal > 0 && s.standingTokens+nextHistoryTotal >= minEligible {
+			st.historyTokens = nextHistoryTotal
+			if historyTTL > 0 {
+				st.historyExpiresAt = now.Add(historyTTL)
+			}
+		}
+
+		refSteps = append(refSteps, spec)
+		tierBounds = append(tierBounds, pc11ReferenceTierBounds{
+			standingEnd: eligibleStanding,
+			historyEnd:  eligibleStanding + eligibleHistory,
+		})
 	}
 
-	refTotal := refRead + refUncached
-	for _, n := range refWriteByTTL {
-		refTotal += n
-	}
-	spec.ReferenceBins = promptcachesim.BillingBins{
-		TotalInput: refTotal,
-		Read:       refRead,
-		WriteByTTL: refWriteByTTL,
-		Uncached:   refUncached,
-	}
-	spec.MaxUncachedTokens = refUncached
-	spec.MaxWriteByTTL = maxWriteByTTL
-	spec.MinReadFloor = refRead
-	if standingResident {
-		spec.EligibleNewContentUnits = newHistoryTokens
-	}
-	return spec, canonicalStanding.tokens, eligibleStanding + eligibleHistory
+	return refSteps, tierBounds
 }
 
 func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
@@ -522,7 +577,6 @@ func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExc
 }
 
 type pc11OracleEvalState struct {
-	refSteps               []WorkloadStepSpec
 	candObs                []CandidateStepObservation
 	aggBins                promptcachesim.BillingBins
 	volatileTailViolations int
@@ -533,11 +587,11 @@ type pc11OracleEvalState struct {
 	exchangesEvaluated     int
 }
 
-func evaluatePC11ReferenceCeilingCell(
+func evaluatePC11ReferenceCeilingWithPlan(
 	receipt PairedCaptureReceipt,
 	winSpec host48WindowSpec,
 	routeKind string,
-	manifests []AllowanceManifest,
+	plan pc11ScriptedWorkloadPlan,
 	sched promptcachesim.PriceSchedule,
 	counter promptcachesim.UnitCounter,
 ) PC11ReferenceCeilingCellReport {
@@ -556,50 +610,6 @@ func evaluatePC11ReferenceCeilingCell(
 		Route:      routeKind,
 		Model:      modelID,
 		Violations: make([]PC11ReferenceCeilingViolation, 0),
-	}
-
-	manifest, err := lookupAllowanceManifest(manifests, workload, winSpec.ID)
-	if err != nil {
-		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "allowance_manifest",
-			Observed: "missing", Allowed: "present", PrimaryCause: "missing_manifest", Detail: err.Error(),
-		})
-		return report
-	}
-	coordAllow, ok := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
-	if !ok {
-		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "allowance_manifest",
-			Observed: "missing_coordinator", Allowed: "present", PrimaryCause: "missing_manifest", Detail: "manifest missing coordinator allowance",
-		})
-		return report
-	}
-	wSpec, ok := independentReplayWorkloadSpec(workload)
-	if !ok {
-		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "workload_spec",
-			Observed: workload, Allowed: "known_pc03_workload", PrimaryCause: "unknown_workload", Detail: fmt.Sprintf("unknown workload %q", workload),
-		})
-		return report
-	}
-
-	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
-	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
-	inputs := PC11ReferenceDerivationInputs{
-		Workload:                  workload,
-		WindowMode:                winSpec.ID,
-		Route:                     routeKind,
-		Model:                     modelID,
-		TariffName:                sched.Name,
-		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:  coordAllow.MaxInputTokensPerSend,
-		PhysicalResidualTokens:    physicalResidual,
-		FramingAllowanceTokens:    framingAllowance,
-		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
-		ExpectedCoordCalls:        wSpec.coordCalls,
-		ExpectedWorkerCalls:       wSpec.workerCalls,
-		ExpectedMinUtilityCalls:   wSpec.minUtilityCalls,
 	}
 
 	requireExplicitCap := workload == "implementation_long" && winSpec.ID == "1m_explicit"
@@ -627,32 +637,30 @@ func evaluatePC11ReferenceCeilingCell(
 		report.Violations = append(report.Violations, v)
 	}
 
-	state := replayPC11CellToOracle(&report, receipt, profile, sched, counter, inputs)
-	oracleRep := EvaluateWorkloadCost(cellID, state.refSteps, state.candObs)
-	populatePC11ReportFromOracle(&report, oracleRep, state, inputs)
+	refSteps, tierBounds := buildPC11ReferenceStepsFromPlan(plan, receipt.Exchanges, profile, sched)
+	state := replayPC11CandidateToOracle(&report, receipt, profile, counter, refSteps, tierBounds)
+	oracleRep := EvaluateWorkloadCost(cellID, refSteps, state.candObs)
+	populatePC11ReportFromOracle(&report, oracleRep, state, plan.inputs)
 	report.Passed = len(report.Violations) == 0
 	return report
 }
 
-func replayPC11CellToOracle(
+func replayPC11CandidateToOracle(
 	report *PC11ReferenceCeilingCellReport,
 	receipt PairedCaptureReceipt,
 	profile promptcachesim.ResolvedProfile,
-	sched promptcachesim.PriceSchedule,
 	counter promptcachesim.UnitCounter,
-	inputs PC11ReferenceDerivationInputs,
+	refSteps []WorkloadStepSpec,
+	tierBounds []pc11ReferenceTierBounds,
 ) pc11OracleEvalState {
 	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clock)
-	residency := newPC11ScriptedResidency()
 
 	state := pc11OracleEvalState{
-		refSteps: make([]WorkloadStepSpec, 0, len(receipt.Exchanges)),
-		candObs:  make([]CandidateStepObservation, 0, len(receipt.Exchanges)),
-		aggBins:  promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
+		candObs: make([]CandidateStepObservation, 0, len(receipt.Exchanges)),
+		aggBins: promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
 	}
 	var prevTS time.Time
-	var coordStep, workerStep int
 
 	for i, ex := range receipt.Exchanges {
 		stepNum := i + 1
@@ -713,38 +721,29 @@ func replayPC11CellToOracle(
 			continue
 		}
 
-		switch ex.Producer {
-		case string(modelcall.ProducerCoordinator):
-			coordStep++
-		case string(modelcall.ProducerWorker):
-			workerStep++
-		default:
+		var bounds pc11ReferenceTierBounds
+		if i < len(tierBounds) {
+			bounds = tierBounds[i]
 		}
-		cp := pc11CheckpointLabel(receipt.Summary.Workload, ex.Producer, coordStep, workerStep)
-		prefix := decomposePC11WirePrefix(parsed)
-		refSpec, standingEnd, eligibleHistoryEnd := buildPC11StepReference(
-			ex, stepNum, cp, parsed, prefix, profile, sched, residency, reqTime,
-			inputs.MaxForegroundInputTokens, inputs.PhysicalResidualTokens, inputs.FramingAllowanceTokens,
-		)
-		tierHits := extractPC11TierHits(simRes.Intervals, standingEnd, eligibleHistoryEnd)
-
-		for _, reqTier := range refSpec.RequiredTierHits {
-			switch reqTier {
-			case "standing":
-				state.standingRequired++
-				if tierHits["standing"] {
-					state.standingHits++
+		tierHits := extractPC11TierHits(simRes.Intervals, profile, bounds)
+		if i < len(refSteps) {
+			for _, reqTier := range refSteps[i].RequiredTierHits {
+				switch reqTier {
+				case "standing":
+					state.standingRequired++
+					if tierHits["standing"] {
+						state.standingHits++
+					}
+				case "history":
+					state.historyRequired++
+					if tierHits["history"] {
+						state.historyHits++
+					}
+				default:
 				}
-			case "history":
-				state.historyRequired++
-				if tierHits["history"] {
-					state.historyHits++
-				}
-			default:
 			}
 		}
 
-		state.refSteps = append(state.refSteps, refSpec)
 		state.candObs = append(state.candObs, CandidateStepObservation{
 			LogicalID:                   ex.LogicalID,
 			AttemptIndex:                1,
@@ -911,7 +910,18 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 					failedSummaries = append(failedSummaries, fmt.Sprintf("%s: %s", cellID, loadErr.Error()))
 					continue
 				}
-				cellRep := evaluatePC11ReferenceCeilingCell(receipt, winSpec, routeKind, manifests, sched, counter)
+				manifest, manErr := lookupAllowanceManifest(manifests, workload, winSpec.ID)
+				testutil.FailErr(t, "lookupAllowanceManifest", manErr)
+				modelID := strings.TrimSpace(receipt.Summary.Model)
+				profile := resolvePairedReplayProfile(routeKind, modelID, sched)
+				if modelID == "" {
+					modelID = profile.Model
+				}
+				plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest(
+					workload, winSpec, routeKind, modelID, cfg, manifest, profile, sched, receipt.Exchanges,
+				)
+				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
+				cellRep := evaluatePC11ReferenceCeilingWithPlan(receipt, winSpec, routeKind, plan, sched, counter)
 				report.Cells = append(report.Cells, cellRep)
 				if cellRep.Passed {
 					report.PassedCells++
@@ -943,8 +953,16 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 	}
 }
 
+const (
+	pc11SyntheticStandingTokens = 4992 // 39 * 128 exact OpenAI block multiple and >2048 Anthropic min
+	pc11SyntheticTurnTokens     = 128  // exact 128-token block
+	pc11SyntheticTailTokens     = 2
+	pc11SyntheticTitleTokens    = 9
+)
+
 type pc11SyntheticMutator struct {
 	mutateStanding    func(coordStep int, standing string) string
+	mutateHistory     func(coordStep int, history []string) []string
 	extraTail         func(coordStep int) string
 	omitHistoryMarker func(coordStep int) bool
 }
@@ -975,6 +993,53 @@ func stripAnthropicHistoryCacheControl(t *testing.T, raw json.RawMessage) json.R
 	return out
 }
 
+func buildPC11SyntheticReviewShortPlan(
+	winSpec host48WindowSpec,
+	routeKind, modelID string,
+	manifest AllowanceManifest,
+	profile promptcachesim.ResolvedProfile,
+	sched promptcachesim.PriceSchedule,
+) pc11ScriptedWorkloadPlan {
+	coordAllow, _ := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
+	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
+	inputs := PC11ReferenceDerivationInputs{
+		Workload:                  "review_short",
+		WindowMode:                winSpec.ID,
+		Route:                     routeKind,
+		Model:                     modelID,
+		TariffName:                sched.Name,
+		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:  coordAllow.MaxInputTokensPerSend,
+		PhysicalResidualTokens:    physicalResidual,
+		FramingAllowanceTokens:    pc11SyntheticTailTokens,
+		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
+		ExpectedCoordCalls:        40,
+		ExpectedWorkerCalls:       0,
+		ExpectedMinUtilityCalls:   1,
+	}
+	steps := make([]pc11ScriptedStepSpec, 0, 41)
+	for step := 1; step <= 40; step++ {
+		steps = append(steps, pc11ScriptedStepSpec{
+			producer:         modelcall.ProducerCoordinator,
+			streamKey:        "coordinator|sess-review-short",
+			checkpoint:       pc11CheckpointLabel("review_short", string(modelcall.ProducerCoordinator), step, 0),
+			standingTokens:   pc11SyntheticStandingTokens,
+			newHistoryTokens: pc11SyntheticTurnTokens,
+			tailTokens:       pc11SyntheticTailTokens,
+			stepGap:          2 * time.Second,
+		})
+	}
+	steps = append(steps, pc11ScriptedStepSpec{
+		producer:       modelcall.ProducerSessionTitle,
+		streamKey:      "session_title|sess-review-short",
+		standingTokens: pc11SyntheticTitleTokens,
+		tailTokens:     0,
+		stepGap:        2 * time.Second,
+	})
+	return pc11ScriptedWorkloadPlan{inputs: inputs, steps: steps}
+}
+
 func makeSyntheticPassingReviewShortReceipt(
 	t *testing.T,
 	winSpec host48WindowSpec,
@@ -982,22 +1047,34 @@ func makeSyntheticPassingReviewShortReceipt(
 	mut pc11SyntheticMutator,
 ) PairedCaptureReceipt {
 	t.Helper()
-	const (
-		workload = "review_short"
-		modelID  = "claude-sonnet-4-6"
-	)
+	const workload = "review_short"
+	modelID := "claude-sonnet-4-6"
+	path := "/v1/messages"
+	hasVolatileTail := true
+	if routeKind == "automatic_prefix" {
+		modelID = "gpt-5.4"
+		path = "/v1/chat/completions"
+		hasVolatileTail = false
+	}
+
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
 	routeID := fmt.Sprintf("pc03-h48-%s-%s-%s", workload, winSpec.ID, routeKind)
-	baseStanding := strings.Repeat("standing ", 2200)
+	baseStanding := strings.Repeat("abcdefgh", pc11SyntheticStandingTokens/2) // 19,968 bytes -> 4,992 tokens
 	baseTime := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 
 	exchanges := make([]PairedCapturedExchange, 0, 41)
 	history := make([]string, 0, 40)
 	for step := 1; step <= 40; step++ {
-		history = append(history, fmt.Sprintf("turn-%03d %s", step, strings.Repeat("evidence ", 18)))
+		turnPrefix := fmt.Sprintf("turn-%03d ", step)
+		history = append(history, turnPrefix+strings.Repeat("x", pc11SyntheticTurnTokens*4-len(turnPrefix)))
+
 		standing := baseStanding
 		if mut.mutateStanding != nil {
 			standing = mut.mutateStanding(step, standing)
+		}
+		stepHistory := append([]string(nil), history...)
+		if mut.mutateHistory != nil {
+			stepHistory = mut.mutateHistory(step, stepHistory)
 		}
 		tail := fmt.Sprintf("tail-%03d", step)
 		if mut.extraTail != nil {
@@ -1005,16 +1082,22 @@ func makeSyntheticPassingReviewShortReceipt(
 				tail += " " + extra
 			}
 		}
-		body := buildAnthropicWireJSONForModel(t, modelID, standing, history, tail, false)
-		if mut.omitHistoryMarker != nil && mut.omitHistoryMarker(step) {
-			body = stripAnthropicHistoryCacheControl(t, body)
+
+		var body json.RawMessage
+		if routeKind == "automatic_prefix" {
+			body = buildOpenAIWireJSON(t, modelID, standing, stepHistory, tail)
+		} else {
+			body = buildAnthropicWireJSONForModel(t, modelID, standing, stepHistory, tail, false)
+			if mut.omitHistoryMarker != nil && mut.omitHistoryMarker(step) {
+				body = stripAnthropicHistoryCacheControl(t, body)
+			}
 		}
 		exchanges = append(exchanges, PairedCapturedExchange{
 			Sequence:        step,
 			Timestamp:       baseTime.Add(time.Duration(step) * 2 * time.Second).Format(time.RFC3339Nano),
 			Method:          "POST",
-			Path:            "/v1/messages",
-			Route:           "POST /v1/messages",
+			Path:            path,
+			Route:           "POST " + path,
 			RouteID:         routeID,
 			Model:           modelID,
 			Producer:        string(modelcall.ProducerCoordinator),
@@ -1026,17 +1109,22 @@ func makeSyntheticPassingReviewShortReceipt(
 			Headers:         map[string][]string{"Content-Type": {"application/json"}},
 			RawBody:         body,
 			StatusCode:      200,
-			HasVolatileTail: routeKind == "direct_claude",
+			HasVolatileTail: hasVolatileTail,
 		})
 	}
 
-	titleBody := buildAnthropicWireJSONForModel(t, modelID, "generate session title", []string{"review request"}, "title", false)
+	var titleBody json.RawMessage
+	if routeKind == "automatic_prefix" {
+		titleBody = buildOpenAIWireJSON(t, modelID, "generate session title", []string{"review request"}, "title")
+	} else {
+		titleBody = buildAnthropicWireJSONForModel(t, modelID, "generate session title", []string{"review request"}, "title", false)
+	}
 	exchanges = append(exchanges, PairedCapturedExchange{
 		Sequence:        41,
 		Timestamp:       baseTime.Add(82 * time.Second).Format(time.RFC3339Nano),
 		Method:          "POST",
-		Path:            "/v1/messages",
-		Route:           "POST /v1/messages",
+		Path:            path,
+		Route:           "POST " + path,
 		RouteID:         routeID,
 		Model:           modelID,
 		Producer:        string(modelcall.ProducerSessionTitle),
@@ -1049,7 +1137,7 @@ func makeSyntheticPassingReviewShortReceipt(
 		Headers:         map[string][]string{"Content-Type": {"application/json"}},
 		RawBody:         titleBody,
 		StatusCode:      200,
-		HasVolatileTail: routeKind == "direct_claude",
+		HasVolatileTail: hasVolatileTail,
 	})
 
 	return PairedCaptureReceipt{
@@ -1097,18 +1185,17 @@ func hasPC11Violation(
 }
 
 // TestPC11IndependentReferenceCeilingMutationRejected verifies that a clean
-// synthetic receipt passes the independent reference ceiling gate, and that all
-// three negative controls are rejected with exact step and invariant
-// localization:
-//
-//	(a) a single missing eligible tier (history miss) amid high standing reads,
-//	(b) excess warm writes beyond authorized new/reprocessed content, and
-//	(c) one extra uncached chunk well within the total input cap.
+// synthetic receipt passes on both direct_claude and automatic_prefix routes,
+// that the independent scripted reference ceiling stays 100% FIXED across all
+// candidate mutations, and that every negative control is rejected with exact
+// step and invariant localization.
 func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 	manifests, err := BuildAllowanceMatrix(cfg)
 	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	manifest, err := lookupAllowanceManifest(manifests, "review_short", "131k_auto")
+	testutil.FailErr(t, "lookupAllowanceManifest", err)
 	sched := mustSyntheticTariff(t)
 	counter := promptcachesim.NewFixtureCounter("pc11-paired-replay-char4", func(s string) int {
 		return max(1, len(s)/4)
@@ -1119,70 +1206,137 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 		WindowSource: compaction.WindowSourceAuto,
 	}
 
-	control := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{})
-	controlRep := evaluatePC11ReferenceCeilingCell(control, winSpec, "direct_claude", manifests, sched, counter)
-	if !controlRep.Passed || len(controlRep.Violations) != 0 {
-		t.Fatalf("clean synthetic control receipt failed reference ceiling gate: %+v", controlRep.Violations)
+	for _, routeKind := range []string{"direct_claude", "automatic_prefix"} {
+		t.Run(routeKind, func(t *testing.T) {
+			modelID := "claude-sonnet-4-6"
+			if routeKind == "automatic_prefix" {
+				modelID = "gpt-5.4"
+			}
+			profile := resolvePairedReplayProfile(routeKind, modelID, sched)
+			plan := buildPC11SyntheticReviewShortPlan(winSpec, routeKind, modelID, manifest, profile, sched)
+
+			control := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{})
+			controlRep := evaluatePC11ReferenceCeilingWithPlan(control, winSpec, routeKind, plan, sched, counter)
+			if !controlRep.Passed || len(controlRep.Violations) != 0 {
+				t.Fatalf("%s clean synthetic control receipt failed reference ceiling gate: %+v", routeKind, controlRep.Violations)
+			}
+			controlCeiling := controlRep.Allowed.TotalCeiling.Rational
+
+			assertFixedCeiling := func(t *testing.T, rep PC11ReferenceCeilingCellReport) {
+				t.Helper()
+				if rep.Allowed.TotalCeiling == nil || rep.Allowed.TotalCeiling.Rational != controlCeiling {
+					t.Fatalf("reference ceiling drifted under candidate mutation: got=%+v want=%s",
+						rep.Allowed.TotalCeiling, controlCeiling)
+				}
+			}
+
+			t.Run("replace_early_retained_history_without_cut", func(t *testing.T) {
+				mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+					mutateHistory: func(step int, h []string) []string {
+						if step == 20 && len(h) > 0 {
+							h[0] = "rewritten-early-history-" + h[0][len("rewritten-early-history-"):]
+						}
+						return h
+					},
+				})
+				rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
+				assertFixedCeiling(t, rep)
+				if rep.Passed {
+					t.Fatalf("expected unauthorized replacement of early retained history at step 20 to fail")
+				}
+				if !hasPC11Violation(rep.Violations, "I12", "missing_tier_hit", 20) {
+					t.Fatalf("expected I12/missing_tier_hit at step 20, got %+v", rep.Violations)
+				}
+				if !hasPC11Violation(rep.Violations, "I18", "cumulative_cost_exceeded", 20) {
+					t.Fatalf("expected I18/cumulative_cost_exceeded at step 20, got %+v", rep.Violations)
+				}
+			})
+
+			t.Run("extra_unauthorized_history_item_within_cap", func(t *testing.T) {
+				extraItem := strings.Repeat("unauthorized_hist ", 256) // ~1,152 tokens, well under 98,304 live cap
+				mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+					mutateHistory: func(step int, h []string) []string {
+						if step == 15 {
+							return append(h, extraItem)
+						}
+						return h
+					},
+				})
+				rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
+				assertFixedCeiling(t, rep)
+				if rep.Passed {
+					t.Fatalf("expected extra unauthorized history item at step 15 to fail")
+				}
+				if !hasPC11Violation(rep.Violations, "I10", "step_cost_exceeded", 15) {
+					t.Fatalf("expected I10/step_cost_exceeded at step 15, got %+v", rep.Violations)
+				}
+				if !hasPC11Violation(rep.Violations, "I18", "cumulative_cost_exceeded", 20) {
+					t.Fatalf("expected I18/cumulative_cost_exceeded at checkpoint step 20, got %+v", rep.Violations)
+				}
+			})
+
+			t.Run("extra_uncached_chunk_within_input_cap", func(t *testing.T) {
+				chunk := strings.Repeat("extra_uncached_chunk ", 400) // ~2,100 tokens, well under 98,304 live cap
+				mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+					extraTail: func(step int) string {
+						if step == 10 {
+							return chunk
+						}
+						return ""
+					},
+				})
+				rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
+				assertFixedCeiling(t, rep)
+				if rep.Passed {
+					t.Fatalf("expected extra uncached chunk at step 10 to fail")
+				}
+				if !hasPC11Violation(rep.Violations, "I10", "uncached_surplus", 10) {
+					t.Fatalf("expected I10/uncached_surplus at step 10, got %+v", rep.Violations)
+				}
+				if !hasPC11Violation(rep.Violations, "I18", "cumulative_cost_exceeded", 20) {
+					t.Fatalf("expected I18/cumulative_cost_exceeded at checkpoint step 20, got %+v", rep.Violations)
+				}
+			})
+
+			if routeKind == "direct_claude" {
+				t.Run("missing_eligible_history_tier_amid_high_reads", func(t *testing.T) {
+					mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+						omitHistoryMarker: func(step int) bool { return step == 20 },
+					})
+					rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
+					assertFixedCeiling(t, rep)
+					if rep.Passed {
+						t.Fatalf("expected missing history tier at step 20 to fail gate")
+					}
+					if !hasPC11Violation(rep.Violations, "I12", "missing_tier_hit", 20) {
+						t.Fatalf("expected I12/missing_tier_hit at step 20, got %+v", rep.Violations)
+					}
+				})
+
+				t.Run("excess_warm_writes_beyond_authorized_content", func(t *testing.T) {
+					mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, routeKind, pc11SyntheticMutator{
+						mutateStanding: func(step int, standing string) string {
+							if step == 15 {
+								return "mutated-warm-standing " + standing
+							}
+							return standing
+						},
+					})
+					rep := evaluatePC11ReferenceCeilingWithPlan(mutated, winSpec, routeKind, plan, sched, counter)
+					assertFixedCeiling(t, rep)
+					if rep.Passed {
+						t.Fatalf("expected excess warm writes at step 15 to fail gate")
+					}
+					if !hasPC11Violation(rep.Violations, "I11", "physical_amplification_exceeded", 15) {
+						t.Fatalf("expected I11/physical_amplification_exceeded at step 15, got %+v", rep.Violations)
+					}
+					if !hasPC11Violation(rep.Violations, "I10", "write_ttl_mismatch", 15) {
+						t.Fatalf("expected I10/write_ttl_mismatch at step 15, got %+v", rep.Violations)
+					}
+				})
+			}
+		})
 	}
-
-	t.Run("missing_eligible_history_tier_amid_high_reads", func(t *testing.T) {
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
-			omitHistoryMarker: func(step int) bool { return step == 20 },
-		})
-		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
-		if rep.Passed {
-			t.Fatalf("expected missing history tier at step 20 to fail gate (standing_hits=%d/%d history_hits=%d/%d read_ratio=%s)",
-				rep.Observed.StandingTierHits, rep.Observed.StandingTierRequired,
-				rep.Observed.HistoryTierHits, rep.Observed.HistoryTierRequired, rep.Observed.ReadRatio)
-		}
-		if !hasPC11Violation(rep.Violations, "I12", "missing_tier_hit", 20) {
-			t.Fatalf("expected I12/missing_tier_hit at step 20, got %+v", rep.Violations)
-		}
-	})
-
-	t.Run("excess_warm_writes_beyond_authorized_content", func(t *testing.T) {
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
-			mutateStanding: func(step int, standing string) string {
-				if step == 15 {
-					return "mutated-warm-standing " + standing
-				}
-				return standing
-			},
-		})
-		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
-		if rep.Passed {
-			t.Fatalf("expected excess warm writes at step 15 to fail gate (write_amp=%s)", rep.Observed.WriteAmp)
-		}
-		if !hasPC11Violation(rep.Violations, "I11", "physical_amplification_exceeded", 15) {
-			t.Fatalf("expected I11/physical_amplification_exceeded at step 15, got %+v", rep.Violations)
-		}
-		if !hasPC11Violation(rep.Violations, "I10", "write_ttl_mismatch", 15) {
-			t.Fatalf("expected I10/write_ttl_mismatch at step 15, got %+v", rep.Violations)
-		}
-	})
-
-	t.Run("extra_uncached_chunk_within_input_cap", func(t *testing.T) {
-		chunk := strings.Repeat("extra_uncached_chunk ", 400) // ~2,100 tokens, total input << 98,304 live cap
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
-			extraTail: func(step int) string {
-				if step == 10 {
-					return chunk
-				}
-				return ""
-			},
-		})
-		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
-		if rep.Passed {
-			t.Fatalf("expected extra uncached chunk at step 10 to fail gate (observed=%+v allowed=%+v)",
-				rep.Observed.TotalCost, rep.Allowed.TotalCeiling)
-		}
-		if !hasPC11Violation(rep.Violations, "I10", "uncached_surplus", 10) {
-			t.Fatalf("expected I10/uncached_surplus at step 10, got %+v", rep.Violations)
-		}
-		if !hasPC11Violation(rep.Violations, "I18", "cumulative_cost_exceeded", 20) {
-			t.Fatalf("expected I18/cumulative_cost_exceeded at checkpoint step 20, got %+v", rep.Violations)
-		}
-	})
 }
 
 func host48WindowModeIDs() []string {
