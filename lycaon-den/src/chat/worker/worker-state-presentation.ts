@@ -164,19 +164,9 @@ export function workerFactActivityLine(
     const question = clipOneLine(boardWorker?.question);
     return question ? `Asking: ${question}` : "Waiting for an answer";
   }
-<<<<<<< HEAD
-  const parkedReason =
-    boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
-  if (
-    boardWorker?.reason === WORKER_STATE_REASON.PARKED ||
-    worker?.status === WORKER_STATUS.WAITING ||
-    Boolean(parkedReason)
-  ) {
-=======
   if (workerParked(worker, boardWorker)) {
     const parkedReason =
       boardWorker?.parked_reason?.trim() || worker?.parked_reason?.trim();
->>>>>>> 03a9b8be20
     return parkedReason ? `Parked · ${parkedReason}` : "Parked — waiting for condition";
   }
   if (state === WORKER_STATE.FAILED || worker?.status === WORKER_STATUS.FAILED) {
