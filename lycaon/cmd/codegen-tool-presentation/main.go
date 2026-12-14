@@ -74,6 +74,7 @@ func renderTS(cfg Config, retirements map[string]toolRetirement) []byte {
 	b.WriteString("// Source: schemas/agent-public-retirements.json\n\n")
 	b.WriteString("import type { NavigationEntryKind } from \"../../api/types.ts\";\n\n")
 
+	renderWaitTS(&b, cfg.WaitConditions)
 	writeStringArray(&b, "FALLBACK_CHICKLET_TITLE_KEYS", cfg.FallbackTitleKeys)
 	b.WriteString("\n")
 
@@ -444,7 +445,9 @@ func renderGo(cfg Config, retirements map[string]toolRetirement) []byte {
 	for _, key := range cfg.FallbackTitleKeys {
 		fmt.Fprintf(&b, "%q,", key)
 	}
-	b.WriteString("}\nvar retiredPresentedAs = map[string]string{\n")
+	b.WriteString("}\n")
+	renderWaitGo(&b, cfg.WaitConditions)
+	b.WriteString("var retiredPresentedAs = map[string]string{\n")
 	retiredSuccessors := cfg.RetiredSuccessors(retirements)
 	for _, name := range sortedKeys(retiredSuccessors) {
 		fmt.Fprintf(&b, "%q: %q,\n", name, retiredSuccessors[name])

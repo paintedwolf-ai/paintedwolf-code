@@ -440,6 +440,24 @@ var titleKeys = map[string][]string{
 	"write":                          {"path"},
 }
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
+var waitConditionPriority = []string{
+	"process_done",
+	"http_ready",
+	"port_ready",
+	"overlay_promote_pending",
+	"scan_done",
+	"all_workers_idle",
+	"next_worker_done",
+}
+var waitConditionLabels = map[string]string{
+	"process_done":            "Waiting for a command to finish",
+	"http_ready":              "Waiting for a service",
+	"port_ready":              "Waiting for a port",
+	"overlay_promote_pending": "Waiting to combine results",
+	"scan_done":               "Waiting for search to finish",
+	"all_workers_idle":        "Waiting for workers",
+	"next_worker_done":        "Waiting for workers",
+}
 var retiredPresentedAs = map[string]string{
 	"decline_worker_budget":       "worker_cancel",
 	"delegate_decompose":          "plan_from_blueprint",
