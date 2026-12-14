@@ -446,7 +446,11 @@ func BisectStart(ctx context.Context, dir string) (string, error) {
 						return branch, nil
 					}
 				} else if validObjectID(line) {
-					if kind, _, ok := readLooseGitObject(dir, line); ok && kind == "commit" {
+					kind, _, ok, lErr := readLooseGitObject(dir, line)
+					if lErr != nil {
+						return "", lErr
+					}
+					if ok && kind == "commit" {
 						return line, nil
 					}
 				}
