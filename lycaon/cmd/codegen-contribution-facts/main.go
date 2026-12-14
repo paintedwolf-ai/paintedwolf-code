@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/cmd/internal/denvocab"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 func main() {
@@ -36,7 +37,10 @@ func run(flags *flag.FlagSet, args []string) error {
 		return fmt.Errorf("--out-ts, --out-reserved-ts and --out-shell-ts are required")
 	}
 	intercepted := contribution.OSInterceptedChords()
-	platforms := slices.Sorted(maps.Keys(intercepted))
+	platforms, err := desktopPlatforms(intercepted)
+	if err != nil {
+		return err
+	}
 	shell, err := renderShellVocabulary(contribution.Shell(), platforms)
 	if err != nil {
 		return err
@@ -101,6 +105,19 @@ func renderTypeScript(facts map[string]contribution.FactSpec) []byte {
 	}
 	b.WriteString("};\n")
 	return b.Bytes()
+}
+
+// Platform identity comes from host targets. Every target needs an explicit
+// chord policy, including targets where the reservation list is empty.
+func desktopPlatforms(intercepted map[string][]string) ([]string, error) {
+	var names []string
+	for _, platform := range hostos.Platforms() {
+		names = append(names, string(platform))
+	}
+	if keys := slices.Sorted(maps.Keys(intercepted)); !slices.Equal(names, keys) {
+		return nil, fmt.Errorf("OS chord policies cover %q, declared platforms are %q", keys, names)
+	}
+	return names, nil
 }
 
 func renderReservedChords(osIntercepted map[string][]string, platforms, assistive []string) []byte {

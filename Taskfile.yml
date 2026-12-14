@@ -1609,6 +1609,7 @@ tasks:
       - cmd/internal/denvocab/**/*
       - internal/contribution/vocabulary.go
       - internal/contribution/shell_vocabulary.go
+      - internal/hostos/*.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
