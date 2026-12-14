@@ -1,4 +1,5 @@
 import type { SearchHit, SearchHitKind } from "../api/types.ts";
+import { isSearchHitKind } from "../api/vocab-groups.generated.ts";
 
 export type { SearchHitKind } from "../api/types.ts";
 
@@ -39,10 +40,6 @@ export const SEARCH_HIT_KIND_META = {
   outcome: { family: "evidence", label: "Outcome", openTarget: "open", preview: "prose" },
   network: { family: "evidence", label: "Network", openTarget: "open", preview: "prose" },
 } as const satisfies Record<SearchHitKind, SearchHitKindMeta>;
-
-export function isSearchHitKind(value: string): value is SearchHitKind {
-  return Object.hasOwn(SEARCH_HIT_KIND_META, value);
-}
 
 export function normalizeSearchHitKind(raw: string): SearchHitKind | undefined {
   const normalized = raw.trim().toLowerCase();

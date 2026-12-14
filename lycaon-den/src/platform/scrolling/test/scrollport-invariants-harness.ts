@@ -1,10 +1,9 @@
 import { vi } from "vitest";
-import { NON_APPLICATION_SOURCES } from "../scrollport-trace.ts";
 import { mockScrollerMotion } from "../../../test/scroll-mock.ts";
 import { scrollportFrameGeneration } from "../scrollport-frame.ts";
 import { bindScrollportMotion, unbindScrollportMotion } from "../scrollport-motion.ts";
 import type { DeclaredHeightChange } from "../scrollport-press-anchor.ts";
-import type { ScrollportCommitSource } from "../scrollport-motion-types.ts";
+import { NON_APPLICATION_SOURCES, type ScrollportCommitSource } from "../scrollport-motion-types.ts";
 import { extentHoldPx } from "../scrollport-motion-test-harness.ts";
 
 export type StartPosition = "tail" | "near-tail" | "mid-history";

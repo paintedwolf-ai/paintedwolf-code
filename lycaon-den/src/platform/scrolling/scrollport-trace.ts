@@ -9,33 +9,13 @@ import {
   scrollportFrameGeneration,
 } from "./scrollport-frame.ts";
 import {
+  NON_APPLICATION_SOURCES,
   SCROLL_EPSILON_PX,
   type ScrollportCommitSource,
 } from "./scrollport-motion-types.ts";
 
 /** Maximum frames a natural-height excursion may last to count as a transient. */
 const NATURAL_HEIGHT_TRANSIENT_MAX_FRAMES = 3;
-
-const SCROLLPORT_SOURCE_IS_NON_APPLICATION = {
-  thumb_drag: true,
-  track_click: true,
-  repin_tail: false,
-  restore_anchor: false,
-  layout_compensation: false,
-  content_shift: false,
-  reveal: false,
-  tab_inset: false,
-  jump: false,
-  tail_bound: false,
-  range_end_reseat: true,
-  pointer_reseat: true,
-} as const satisfies Record<ScrollportCommitSource, boolean>;
-
-export const NON_APPLICATION_SOURCES: ReadonlySet<ScrollportCommitSource> = new Set(
-  (Object.keys(SCROLLPORT_SOURCE_IS_NON_APPLICATION) as ScrollportCommitSource[]).filter(
-    (source) => SCROLLPORT_SOURCE_IS_NON_APPLICATION[source],
-  ),
-);
 
 export type RowHeightObservation =
   | { kind: "resize"; key: string; from: number; to: number }

@@ -12,7 +12,7 @@ import { TRANSCRIPT_ITEM_KIND_META, isTranscriptItemKind, type TranscriptItemKin
 import { ledgerStateIsAbsent } from "../lib/ledger-display.ts";
 import { isActiveScanStatus, isTerminalScanStatus } from "../lib/scan-display.ts";
 import { isBackendReachable, isSidecarDisconnected, isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
-import { SEARCH_HIT_KIND_META, isSearchHitKind, normalizeSearchHitKind, type SearchHitKind } from "../search/search-result-types.ts";
+import { SEARCH_HIT_KIND_META, normalizeSearchHitKind, type SearchHitKind } from "../search/search-result-types.ts";
 import { webResearchKindRequiresCredential } from "../settings/research/web-research-providers-model.ts";
 import { DEVICE_TO_MIRROR_SECTION, isProjectSettingsMirrorSection } from "../settings/security/project-settings-overlay-copy.ts";
 import { isStandingWatchAlertPaused } from "../watches/watches-store.ts";
@@ -181,7 +181,7 @@ describe("generated vocabulary groupings", () => {
     const hitKinds = Object.keys(vocab.SEARCH_HIT_KIND_GROUPS) as SearchHitKind[];
     expect(Object.keys(SEARCH_HIT_KIND_META).sort()).toEqual([...hitKinds].sort());
     for (const kind of hitKinds) {
-      expect(isSearchHitKind(kind)).toBe(true);
+      expect(vocab.isSearchHitKind(kind)).toBe(true);
       expect(normalizeSearchHitKind(` ${kind.toUpperCase()} `)).toBe(kind);
     }
     expect(normalizeSearchHitKind("__unknown_hit__")).toBeUndefined();
