@@ -1,3 +1,4 @@
+import { type CommandScope } from "../../shared/shell-vocabulary.generated.ts";
 import {
   chordHasNonShiftModifier,
   normalizeBinding,
@@ -7,7 +8,7 @@ import {
 } from "./chord.ts";
 
 /** Command strata, ranked by the dispatcher. */
-export type CommandScope = "global" | "files" | "composer" | "overlay";
+export type { CommandScope };
 
 /** The leader is a rebindable entry in its own right, not a declaration. */
 export const NAV_LEADER_ID = "nav.leader";

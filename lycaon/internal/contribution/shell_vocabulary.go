@@ -20,12 +20,12 @@ type ShellVocabulary struct {
 // Shell returns the shell vocabulary.
 func Shell() ShellVocabulary {
 	return ShellVocabulary{
-		Views:           []string{"chat", "files", "context", "settings", "welcome"},
-		FocusRegions:    []string{"sidebar", "chat", "context", "composer", "filesTree", "filesTabs", "files", "find", "settings"},
-		WorkspaceKinds:  []string{"main", "session", "file", "context"},
-		LineLayouts:     []string{"off", "wrap", "pretty"},
-		CommandScopes:   []string{"global", "files", "composer", "overlay"},
-		ChordModifiers:  []string{"Mod", "Ctrl", "Alt", "Shift", "Super"},
+		Views:          []string{"chat", "files", "context", "settings", "welcome"},
+		FocusRegions:   []string{"sidebar", "chat", "context", "composer", "filesTree", "filesTabs", "files", "find", "settings"},
+		WorkspaceKinds: []string{"main", "session", "file", "context"},
+		LineLayouts:    []string{"off", "wrap", "pretty"},
+		CommandScopes:  []string{"global", "files", "composer", "overlay"},
+		ChordModifiers: []string{"Mod", "Ctrl", "Alt", "Shift", "Super"},
 		ContextFeatures: []string{
 			"files", "search", "security", "cost", "artifacts", "blueprints", "extensions", "running",
 		},

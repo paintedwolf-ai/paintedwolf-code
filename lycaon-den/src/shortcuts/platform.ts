@@ -1,3 +1,4 @@
+import { CHORD_MODIFIER, CHORD_MODIFIERS, type ChordModifier } from "../../shared/shell-vocabulary.generated.ts";
 import {
   detectedPlatform,
   type TauriPlatform,
@@ -117,13 +118,9 @@ const ACCELERATOR_KEYS: Record<string, string> = {
   ArrowRight: "Right",
 };
 
-const ACCELERATOR_MODIFIERS: Record<string, string> = {
-  Mod: "CmdOrCtrl",
-  Ctrl: "Ctrl",
-  Alt: "Alt",
-  Shift: "Shift",
-  Super: "Super",
-};
+export function isChordModifier(token: string): token is ChordModifier {
+  return CHORD_MODIFIERS.some((modifier) => modifier === token);
+}
 
 /** Returns an accelerator for a non-typing chord. */
 export function acceleratorChord(chord: string): string | null {
@@ -144,9 +141,8 @@ export function acceleratorChord(chord: string): string | null {
 
   const modifiers: string[] = [];
   for (const token of tokens.slice(0, -1)) {
-    const mapped = ACCELERATOR_MODIFIERS[token];
-    if (!mapped) return null;
-    modifiers.push(mapped);
+    if (!isChordModifier(token)) return null;
+    modifiers.push(token === CHORD_MODIFIER.MOD ? "CmdOrCtrl" : token);
   }
   return [...modifiers, acceleratorKey].join("+");
 }

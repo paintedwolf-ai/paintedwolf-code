@@ -1,3 +1,4 @@
+import { CHORD_MODIFIERS } from "../../shared/shell-vocabulary.generated.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   chordBypassesTextInput,
@@ -378,4 +379,18 @@ describe("named keys and help chords", () => {
       ),
     ).toBe("Alt+ArrowDown");
   });
+});
+
+it("round trips every modifier combination in the host's published order", () => {
+  const combinations = CHORD_MODIFIERS.reduce<string[][]>(
+    (sets, modifier) => [...sets, ...sets.map((set) => [...set, modifier])],
+    [[]],
+  );
+  for (const modifiers of combinations) {
+    const canonical = [...modifiers, "K"].join("+");
+    expect(normalizeChord([...modifiers.slice().reverse(), "K"].join("+"))).toBe(canonical);
+    for (const modifier of modifiers) {
+      expect(parseChord(modifier + "+" + canonical)).toBeNull();
+    }
+  }
 });

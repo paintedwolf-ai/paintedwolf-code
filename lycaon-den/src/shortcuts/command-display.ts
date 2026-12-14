@@ -1,13 +1,9 @@
+import { COMMAND_SCOPES as COMMAND_SCOPE_ORDER } from "../../shared/shell-vocabulary.generated.ts";
 import type { ContributionFrameResponse } from "../api/types.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 import type { CommandScope } from "./keymap.ts";
 
-export const COMMAND_SCOPE_ORDER: readonly CommandScope[] = [
-  "global",
-  "files",
-  "composer",
-  "overlay",
-];
+export { COMMAND_SCOPE_ORDER };
 
 export const COMMAND_SCOPE_LABEL: Record<CommandScope, string> = {
   global: "Global",
