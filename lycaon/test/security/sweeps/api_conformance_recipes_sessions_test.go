@@ -689,7 +689,8 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
-			ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
+			AgentType: "implementer",
+			ID:        jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
 			ProjectID: proj.ID, WorkspacePath: root.Path, WorkspaceRoot: branch.Root,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
