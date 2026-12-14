@@ -2024,12 +2024,8 @@ func pc11EvaluateBackgroundAdoptionBounded(
 		initialSlice = 80
 	}
 	maxPageRows := min(messageview.MaxCompactionRows, initialSlice*4)
-	eligibleStart := 0
-	for eligibleStart < len(histTurns) && histTurns[eligibleStart].isProtectedIntent {
-		eligibleStart++
-	}
-	eligibleEnd := min(len(histTurns), max(eligibleStart, eligibleCount))
-	eligibleTurns := histTurns[eligibleStart:eligibleEnd]
+	eligibleEnd := min(len(histTurns), max(0, eligibleCount))
+	eligibleTurns := histTurns[:eligibleEnd]
 
 	for pageLimit := initialSlice; ; {
 		drops, simRows, droppedNewTokens, droppedNewRows, exhausted := pc11SliceBackgroundPage(
@@ -2145,6 +2141,10 @@ func pc11ForegroundFitTrigger(
 	return false, 0
 }
 
+// pc11SliceBackgroundPage selects up to pageLimit rows of eligible unprotected
+// turns, skipping any isProtectedIntent turn (matching session_reduction.go:22-23,
+// where removedCompactionMessages excludes ContextPinned rows while keeping them
+// in retained so subsequent unprotected exchanges remain reducible).
 func pc11SliceBackgroundPage(
 	histTurns []pc11HistTurn,
 	curHistDriver, curRows, targetRoom, minRetainedRows, pageLimit, keepRecent int,
@@ -2152,11 +2152,12 @@ func pc11SliceBackgroundPage(
 	simHist := curHistDriver
 	simRows = curRows
 	slicedRows := 0
-	for drops < len(histTurns) {
-		d := histTurns[drops]
+	for i := 0; i < len(histTurns); i++ {
+		d := histTurns[i]
 		if d.isProtectedIntent {
-			// Never consume an interior protected user-intent row in a compaction page.
-			return drops, simRows, droppedNewTokens, droppedNewRows, true
+			// Skip protected user-intent row so it stays in retained without stalling
+			// compaction of subsequent unprotected exchanges.
+			continue
 		}
 		if simRows-d.rows < minRetainedRows {
 			return drops, simRows, droppedNewTokens, droppedNewRows, true
@@ -2422,30 +2423,32 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				if firstCutStep == 0 {
 					firstCutStep = step
 				}
-				dropStart := 0
-				for dropStart < len(histTurns) && histTurns[dropStart].isProtectedIntent {
-					dropStart++
-				}
-				for i := dropStart; i < dropStart+dropCount; i++ {
-					dropped := histTurns[i]
-					curHistDriver -= dropped.capTokens
-					curHistCap -= dropped.capTokens
-					curHistMin -= dropped.minTokens
-					curRows -= dropped.rows
+				// Drop the first dropCount unprotected turns while preserving every
+				// isProtectedIntent turn in retained (session_reduction.go:22-23,63).
+				summaryTurn := pc11HistTurn{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}
+				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
+				droppedSoFar := 0
+				insertedSummary := false
+				for _, turn := range histTurns {
+					if !turn.isProtectedIntent && droppedSoFar < dropCount {
+						curHistDriver -= turn.capTokens
+						curHistCap -= turn.capTokens
+						curHistMin -= turn.minTokens
+						curRows -= turn.rows
+						droppedSoFar++
+						if !insertedSummary {
+							updated = append(updated, summaryTurn)
+							insertedSummary = true
+						}
+						continue
+					}
+					updated = append(updated, turn)
 				}
 				// CompactionView covers through coveredThroughOrd post-FilterPromptHistory,
 				// so initial workflow boundary chrome rows are never reloaded again.
 				workflowBoundaryChromeRows = 0
-				// Account for the 2-row compaction replacement (compactor.go:142-175):
-				// 1 user checkpoint bridge + 1 assistant continuation summary placed
-				// after any protected leading opener.
-				summaryTurn := pc11HistTurn{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}
-				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
-				updated = append(updated, histTurns[:dropStart]...)
-				updated = append(updated, summaryTurn)
-				updated = append(updated, histTurns[dropStart+dropCount:]...)
 				histTurns = updated
-				wsStart = max(dropStart+1, wsStart-dropCount+1)
+				wsStart = max(1, wsStart-dropCount+1)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
 				curRows += pc11CompactionReplacementRows
@@ -4386,14 +4389,15 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 		t.Fatalf("foreground fit must preserve protected opener while dropping oldest non-protected turn: dropped=%d kept=%+v", droppedFG, keptFG)
 	}
 	interiorProtected := []pc11HistTurn{
-		{capTokens: 600, rows: 2},                          // retired Boot 1 turn
-		{capTokens: 400, rows: 1},                          // Boot 1 checkpoint reply (unprotected)
-		{capTokens: 400, rows: 1, isProtectedIntent: true}, // Boot 2 user prompt (protected!)
-		{capTokens: 600, rows: 16},                         // Boot 2 recent tail
+		{capTokens: 600, rows: 2},                          // retired Boot 1 turn (dropped)
+		{capTokens: 400, rows: 1},                          // Boot 1 checkpoint reply (dropped)
+		{capTokens: 400, rows: 1, isProtectedIntent: true}, // Boot 2 user prompt (SKIPPED & preserved!)
+		{capTokens: 600, rows: 2},                          // Boot 2 early exchange (dropped)
+		{capTokens: 600, rows: 16},                         // Boot 2 recent tail (retained)
 	}
-	dropsInt, _, _, _, _ := pc11SliceBackgroundPage(interiorProtected, 2000, 20, 100, 16, 80, 16)
-	if dropsInt != 2 {
-		t.Fatalf("interior protected Boot 2 prompt must stop compaction page at index 2, got drops=%d", dropsInt)
+	dropsInt, simRowsInt, _, _, _ := pc11SliceBackgroundPage(interiorProtected, 2600, 22, 100, 16, 80, 16)
+	if dropsInt != 3 || simRowsInt != 17 {
+		t.Fatalf("interior protected Boot 2 prompt must be skipped while allowing subsequent exchanges to reduce: drops=%d simRows=%d, want (3, 17)", dropsInt, simRowsInt)
 	}
 
 	// 3. Canonical input-boundary row accounting:
