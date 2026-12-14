@@ -109,7 +109,7 @@ func (p *prepScreenedProvider) ID() string                       { return "test-
 func (p *prepScreenedProvider) Name() string                     { return "Test Screened" }
 func (p *prepScreenedProvider) Profile() providerprofile.Profile { return providerprofile.Default() }
 func (p *prepScreenedProvider) Models() []modelcall.ModelInfo {
-	return []modelcall.ModelInfo{{ID: "test-model", ContextLength: 200000, MaxTokens: 4096}}
+	return []modelcall.ModelInfo{{ID: "test-model"}}
 }
 func (p *prepScreenedProvider) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	p.dispatches.Add(1)
