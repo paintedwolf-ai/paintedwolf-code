@@ -23,6 +23,7 @@ from grounding.inprocess_driver import (
     D1_EXPECTED_COMMIT,
     D1_EXPECTED_TREE,
     InProcessPlan,
+    executed_test,
     run_inprocess_plan,
     validate_test_only_overlay,
     write_test_overlay,
@@ -161,7 +162,7 @@ def run_gb07_inprocess(
             ev = json.loads(line)
         except (TypeError, ValueError):
             continue
-        if isinstance(ev, Mapping) and ev.get("Action") in ("pass", "fail") and ev.get("Test"):
+        if isinstance(ev, Mapping) and executed_test(ev):
             subtests[str(ev["Test"])] = str(ev["Action"])
 
     expected = {f"{slot}/{wording}" for slot in INPROCESS_SLOTS for wording in WORDING_VARIANTS}
