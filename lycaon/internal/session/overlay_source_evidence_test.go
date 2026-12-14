@@ -603,6 +603,10 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
 	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
 	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "pkg/dep.py")
+	repochange.Notify(workerCtx, repochange.Event{
+		ProjectDir: overlay, Kind: repochange.WorktreeChanged,
+		Paths: []string{"pkg/dep.py"}, Source: repochange.SourceMutation,
+	})
 	rev, rootDigest = invocation.SourceRevisionForRoot(overlay)
 	if rev == "" || rev == curRev.Revision {
 		t.Fatal("private overwrite did not advance worker revision")
