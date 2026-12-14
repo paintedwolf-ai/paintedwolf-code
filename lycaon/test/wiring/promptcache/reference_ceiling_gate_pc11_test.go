@@ -557,9 +557,14 @@ func pc11CountProjectedToolSchemas(
 			unresolved = append(unresolved, name)
 			continue
 		}
+		if meta.Name == "skills_read" {
+			// worker_tool_plan.go:119: tools.HideSkillsReadWhenEmpty omits
+			// skills_read when SkillCount == 0 (true in all 48 fixture workspaces).
+			continue
+		}
 		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user") {
 			// clampAskMode drops non-Ask tools (e.g. update_progress) and headless
-			// Ask sessions omit ask_user, yielding the exact 11 projected Ask tools.
+			// Ask sessions omit ask_user.
 			continue
 		}
 		desc := meta.Description
@@ -587,6 +592,15 @@ func pc11CountProjectedToolSchemas(
 			}
 		}
 		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, rawArgs, opts)
+		// worker_tool_plan.go:186 -> tools.ProjectProviderToolMeta (provider_projection.go:10-23)
+		// trims descriptions and compacts update_progress.objective on provider sends.
+		provMeta := tools.ProjectProviderToolMeta(tools.ToolMeta{
+			Name:        meta.Name,
+			Description: desc,
+			ArgsSchema:  projArgs,
+		})
+		desc = provMeta.Description
+		projArgs = provMeta.ArgsSchema
 		raw, mErr := json.Marshal(map[string]any{
 			"name":         meta.Name,
 			"description":  desc,
@@ -740,13 +754,17 @@ func pc11RenderScriptedCompactionReplacement(
 	if record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}
-	// Background compaction (compaction.go:23-24 -> session_reduction.go:58) runs
-	// on bgCtx without request-scoped toolreach schemas, so the persisted view's
-	// canonical EstimateMessagesTokens (compaction.go:76,116) measures the
-	// schema-less render. Foreground ApplyView (projection.go:271-278) re-renders
-	// view.Continuation on the request context carrying projected recall schemas
-	// (pc11RecallToolReach), which is what request_fit, turn_request, and wire
-	// billing see.
+	// Background compaction is triggered via ScheduleChunks from
+	// internal/session/promptsource/tools.go:108 and
+	// internal/session/turnexecution/run.go:320 (both passing turn ctx without
+	// toolreach.WithRequest) -> compaction.go:294 -> history/runner.go:50
+	// (context.WithoutCancel preserves that bare ctx) -> session_reduction.go:58,
+	// so persisted view canonical EstimateMessagesTokens (compaction.go:76,116)
+	// measures the schema-less render. By contrast, request_fit.go:45 attaches
+	// toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req)) before
+	// foreground ApplyView (projection.go:271-278), which re-renders
+	// view.Continuation with projected recall schemas (pc11RecallToolReach) for
+	// request_fit, turn_request, and wire billing.
 	renderedBg, err := compaction.RenderContinuation(context.Background(), record, true, 0)
 	if err != nil {
 		return nil, 0, 0, 0, fmt.Errorf("render scripted background continuation: %w", err)
