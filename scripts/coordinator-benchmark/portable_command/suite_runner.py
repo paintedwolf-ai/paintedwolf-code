@@ -27,14 +27,22 @@ from portable_command.reporting import (
 from progress import save
 
 
-def _refusal_code(tool_result, parsed_payload):
-    if isinstance(parsed_payload, dict) and isinstance(parsed_payload.get('refusal'), dict) and parsed_payload['refusal'].get('code'):
-        return parsed_payload['refusal']['code']
-    fb = (tool_result or {}).get('feedback') or []
-    if isinstance(fb, list) and fb and isinstance(fb[0], dict) and fb[0].get('code'):
-        return fb[0]['code']
-    codes = (tool_result or {}).get('codes') or []
-    return codes[0] if codes else None
+def _refusal_code(result):
+    if not isinstance(result, dict) or result.get('outcome') != 'rejected':
+        return None
+    codes = result.get('codes')
+    if not isinstance(codes, list) or not codes or not isinstance(codes[0], str):
+        return None
+    return codes[0]
+
+
+def _probe_call(application, request, session_id, args):
+    call_id = str(uuid.uuid4())
+    application.request('/harness/llm/respond', {
+        'id': request['id'],
+        'tool_calls': [tool_call(call_id, 'command', args)],
+    })
+    return call_id, wait_tool_result(application, session_id, call_id)
 
 
 def _query_committed_revision(db_path, session_id):
@@ -67,13 +75,15 @@ def probe_command_envelope(
 
     application = make_app_factory(engine_bin, app_factory)(app_dir)
     sse, session_id, offered_tools, command_schema = None, None, [], None
-    call_id = tool_result = control_call_id = control_result = original_rev = committed_rev = None
+    call_id = tool_result = control_call_id = control_result = None
+    missing_id = missing_result = initial_rev = original_rev = committed_rev = None
     invocation_args = {'command': program, 'progress_update': {'replace': [
         {'label': 'Probe native envelope'}, {'label': 'Setup', 'state': 'done'},
     ]}}
     control_args = {'command': program, 'progress_update': {'replace': [
         {'label': 'Probe native envelope', 'state': 'done'},
     ]}}
+    missing_args = {'command': program, 'progress_update': {'update': [{'id': 'p99', 'state': 'done'}]}}
     try:
         application.ready()
         sse = sse_factory(application.url, application.token, raw_dir / 'events.jsonl')
@@ -97,21 +107,15 @@ def probe_command_envelope(
         command_schema = next((t for t in tool_schemas if isinstance(t, dict) and t.get('name') == 'command'), None)
         save(raw_dir / 'pending-schemas.json', {'tools': offered_tools, 'tool_schemas': tool_schemas})
         if 'command' in offered_tools:
+            # All-terminal replacement is valid once a plan exists. Exercise the initial-plan rule first.
+            initial_rev = _query_committed_revision(ledger_path(app_dir), session_id)
+            control_call_id, control_result = _probe_call(application, req, session_id, control_args)
+            req = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope valid plan', session_id)
             original_rev = _query_committed_revision(ledger_path(app_dir), session_id)
-            call_id = str(uuid.uuid4())
-            application.request('/harness/llm/respond', {
-                'id': req['id'],
-                'tool_calls': [tool_call(call_id, 'command', invocation_args)],
-            })
-            tool_result = wait_tool_result(application, session_id, call_id)
+            call_id, tool_result = _probe_call(application, req, session_id, invocation_args)
+            req = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope missing item', session_id)
             committed_rev = _query_committed_revision(ledger_path(app_dir), session_id)
-            req2 = application.wait_for(lambda: smoke_workers.pending(application, session_id), 'envelope all-checked control turn', session_id)
-            control_call_id = str(uuid.uuid4())
-            application.request('/harness/llm/respond', {
-                'id': req2['id'],
-                'tool_calls': [tool_call(control_call_id, 'command', control_args)],
-            })
-            control_result = wait_tool_result(application, session_id, control_call_id)
+            missing_id, missing_result = _probe_call(application, req, session_id, missing_args)
         application.request(f'/v1/sessions/{session_id}/abort', {})
     finally:
         if sse is not None:
@@ -149,16 +153,17 @@ def probe_command_envelope(
     independent_receipts = (len(progress_ids) == 1 and bool(progress_ids[0])
                             and progress_ids[0] not in program_ids | command_ids)
     _, parsed_payload = parse_tool_result({'tool_result_json': json.dumps(tool_result)}) if tool_result else ({}, {})
-    _, ctrl_payload = parse_tool_result({'tool_result_json': json.dumps(control_result)}) if control_result else ({}, {})
-    ctrl_code = _refusal_code(control_result, ctrl_payload)
+    ctrl_code = _refusal_code(control_result)
+    missing_code = _refusal_code(missing_result)
     outcome = (tool_result or {}).get('outcome')
     post_control_rev = _query_committed_revision(ledger_path(app_dir), session_id) if session_id else None
     preserved = committed_rev is not None and committed_rev == post_control_rev
     advanced = committed_rev is not None and (original_rev is None or committed_rev > original_rev)
-    refused = (control_result or {}).get('outcome') == 'rejected' and ctrl_code == 'PROGRESS_NO_OPEN_STEP'
+    refused = ctrl_code == 'PROGRESS_NO_OPEN_STEP' and initial_rev == original_rev
+    missing_refused = missing_code == 'PROGRESS_ITEM_NOT_FOUND' and preserved
     if 'command' not in offered_tools:
         status = 'unavailable'
-    elif schema_has_progress and outcome == 'completed' and independent_receipts and advanced and preserved and refused:
+    elif schema_has_progress and outcome == 'completed' and independent_receipts and advanced and refused and missing_refused:
         status = 'supported'
     elif outcome == 'rejected':
         status = 'rejected'
@@ -172,7 +177,8 @@ def probe_command_envelope(
         'command_schema_properties': sorted(props.keys()), 'schema_has_progress_update': schema_has_progress,
         'invocation_call_id': call_id, 'invocation_args': invocation_args, 'tool_result': tool_result,
         'parsed_payload': parsed_payload, 'receipts': receipts, 'programs': programs, 'program_progress': prog_progress,
-        'initial_progress_revision': original_rev, 'committed_progress_revision': committed_rev, 'post_control_progress_revision': post_control_rev,
+        'initial_progress_revision': initial_rev, 'pre_invocation_progress_revision': original_rev,
+        'committed_progress_revision': committed_rev, 'post_control_progress_revision': post_control_rev,
         'prior_progress_preserved': preserved,
         'native_progress_receipt_count': len(progress_ids),
         'independent_receipts': independent_receipts, 'all_checked_refusal_code': ctrl_code,
@@ -180,6 +186,11 @@ def probe_command_envelope(
             'invocation_call_id': control_call_id, 'args': control_args,
             'outcome': (control_result or {}).get('outcome'), 'refusal_code': ctrl_code,
             'benign_refusal_verified': refused,
+        },
+        'missing_item_control': {
+            'invocation_call_id': missing_id, 'args': missing_args,
+            'outcome': (missing_result or {}).get('outcome'), 'refusal_code': missing_code,
+            'benign_refusal_verified': missing_refused,
         },
         'envelope_status': status, 'native_envelope_qualified': status == 'supported', 'sibling_fallback_used': False,
     }
