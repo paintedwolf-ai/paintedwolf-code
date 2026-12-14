@@ -16,13 +16,34 @@ use std::os::unix::ffi::OsStrExt;
 
 use serde::Serialize;
 
+use crate::files::project_roots::{active_sidecar, ProjectRootsCache};
 use crate::files::reveal_in_file_manager::path_under_roots;
+use crate::sidecar::{SidecarInfo, SidecarState};
 
 #[tauri::command]
-pub async fn path_kind(abs_path: String, project_roots: Vec<String>) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || path_kind_at(&abs_path, &project_roots))
-        .await
-        .map_err(|e| format!("path_kind did not complete: {e}"))?
+pub async fn path_kind(
+    state: tauri::State<'_, SidecarState>,
+    roots_cache: tauri::State<'_, ProjectRootsCache>,
+    abs_path: String,
+    project_id: String,
+) -> Result<String, String> {
+    let sidecar = active_sidecar(&state)?;
+    let cache = roots_cache.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        path_kind_for_project(&cache, &sidecar, &abs_path, &project_id)
+    })
+    .await
+    .map_err(|e| format!("path_kind did not complete: {e}"))?
+}
+
+pub(crate) fn path_kind_for_project(
+    cache: &ProjectRootsCache,
+    sidecar: &SidecarInfo,
+    abs_path: &str,
+    project_id: &str,
+) -> Result<String, String> {
+    let project_roots = cache.roots_for_project(sidecar, project_id)?;
+    path_kind_at(abs_path, &project_roots)
 }
 
 #[tauri::command]
@@ -112,12 +133,17 @@ fn import_path_kind_at(abs_path: &str) -> Result<String, String> {
 
 #[tauri::command]
 pub async fn read_path_bytes(
+    state: tauri::State<'_, SidecarState>,
+    roots_cache: tauri::State<'_, ProjectRootsCache>,
     abs_path: String,
-    project_roots: Vec<String>,
+    project_id: String,
     max_bytes: u64,
 ) -> Result<Vec<u8>, PathBytesError> {
+    let sidecar = active_sidecar(&state)
+        .map_err(|e| PathBytesError::new("attachment_unavailable", e))?;
+    let cache = roots_cache.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        read_path_bytes_at(&abs_path, &project_roots, max_bytes)
+        read_path_bytes_for_project(&cache, &sidecar, &abs_path, &project_id, max_bytes)
     })
     .await
     .map_err(|e| {
@@ -126,6 +152,19 @@ pub async fn read_path_bytes(
             format!("read_path_bytes did not complete: {e}"),
         )
     })?
+}
+
+pub(crate) fn read_path_bytes_for_project(
+    cache: &ProjectRootsCache,
+    sidecar: &SidecarInfo,
+    abs_path: &str,
+    project_id: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, PathBytesError> {
+    let project_roots = cache
+        .roots_for_project(sidecar, project_id)
+        .map_err(|e| PathBytesError::new("unsupported_attachment", e))?;
+    read_path_bytes_at(abs_path, &project_roots, max_bytes)
 }
 
 #[derive(Debug, Clone, Serialize)]

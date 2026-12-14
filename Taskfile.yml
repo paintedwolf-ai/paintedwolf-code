@@ -549,10 +549,11 @@ tasks:
       - bash {{.SCRIPTS_DIR}}/gocache-trim.sh
 
   test:security:
-    desc: Security HTTP journey E2E (test/security; full run, not -short)
+    desc: Security HTTP journey E2E and C11 escape suite (test/security + owning-package escapes; full run, not -short)
     # HTTP journeys need a wider per-package budget.
     cmds:
       - python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:security -- {{.CLI_ARGS}}
+      - '{{if not .CLI_ARGS}}python3 {{.SCRIPTS_DIR}}/test-execution.py plan -- test:digest -- ./internal/api ./internal/app ./internal/toolexecution --named-tests test:digest/c11-owning-package-escapes{{end}}'
 
   e2e:den:
     desc: 'Tier B — Den Playwright vs Docker sidecar + Vite (Docker required; filter: LYCAON_E2E_GREP=boot)'
