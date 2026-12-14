@@ -33,7 +33,7 @@ if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
 from vocab_catalog import require_guidance_codes, worker_unsuccessful
-from harness_requests import tool_call
+from harness_requests import complete_leg_request, tool_call
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -415,11 +415,7 @@ def _settle_child_leg(
     pend = _wait_pending(app, child_sid)
     leg_res: dict[str, Any] = {}
     if "complete_leg" in (pend.get("tools") or ()):
-        args: dict[str, Any] = {
-            "leg_status": leg_status,
-            "brief": brief,
-            "objectives_met": objectives_met or [brief],
-        }
+        args: dict[str, Any] = complete_leg_request(brief, objectives_met or [brief], leg_status=leg_status)
         if extra_args:
             args.update(extra_args)
         _, leg_res, _ = _call_tool(app, child_sid, "complete_leg", args)
@@ -849,7 +845,7 @@ def _slot_w05_06_over_budget_summary_rejected_then_recovered(ctx: SlotContext) -
         huge_brief = "OVERBUDGET " * 2000
         _, bad_leg, _ = _call_tool(
             ctx.app, csid, "complete_leg",
-            {"leg_status": "complete", "brief": huge_brief, "objectives_met": ["Updated sum.txt."]},
+            complete_leg_request(huge_brief, ["Updated sum.txt."]),
         )
         bad_code = _extract_refusal_code(bad_leg)
         # Follow up with bounded brief if rejected.

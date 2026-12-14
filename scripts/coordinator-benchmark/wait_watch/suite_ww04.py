@@ -50,6 +50,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
 )
 
@@ -110,19 +111,19 @@ def _finalize_slot_bundle(
         admission=admission_snap,
         rendered_input=rendered_snap,
         den=den_snap,
-        correlation={
-            "session_id": session_id,
-            "job_id": "",
-            "handle": str(details.get("primary_handle") or ""),
-            "invocation_id": str(details.get("primary_invocation_id") or ""),
-            "workspace_id": project_id,
-            "occurrence_id": str(details.get("primary_occurrence_id") or ""),
-            "claim_id": "",
-            "turn": rendered_snap.get("new_model_presentation_count", 0),
-            "revision": 1,
-            "event_seq": len(source_obs.events),
-            "clock_domain": "system",
-        },
+        correlation=Correlation(
+            session_id=session_id,
+            job_id="",
+            handle=str(details.get("primary_handle") or ""),
+            invocation_id=str(details.get("primary_invocation_id") or ""),
+            workspace_id=project_id,
+            occurrence_id=str(details.get("primary_occurrence_id") or ""),
+            claim_id="",
+            turn=rendered_snap.get("new_model_presentation_count", 0),
+            revision=1,
+            event_seq=len(source_obs.events),
+            clock_domain="system",
+        ),
     )
 
     elapsed_ms = round(time.monotonic() * 1000.0 - started_ms, 2)

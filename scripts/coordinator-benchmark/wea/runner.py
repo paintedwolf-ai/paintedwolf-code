@@ -42,7 +42,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
-from harness_requests import approve_option, open_editor_doc, reject_with_guidance, tool_call, worker_task
+from harness_requests import complete_leg_request, approve_option, open_editor_doc, reject_with_guidance, tool_call, worker_task
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -790,11 +790,7 @@ def _ctrl_workers(
                 app,
                 child_sid,
                 "complete_leg",
-                {
-                    "leg_status": "complete",
-                    "brief": "Updated worker_target.txt.",
-                    "objectives_met": ["worker_target.txt contains the landed line."],
-                },
+                complete_leg_request("Updated worker_target.txt.", ["worker_target.txt contains the landed line."]),
             )
         else:
             app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})

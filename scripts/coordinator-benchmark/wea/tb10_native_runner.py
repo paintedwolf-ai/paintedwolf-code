@@ -36,7 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from harness_requests import tool_call, worker_task
+from harness_requests import complete_leg_request, tool_call, worker_task
 from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
@@ -424,7 +424,7 @@ def run_product_episode(
                     app,
                     child_sid,
                     "complete_leg",
-                    {"leg_status": "complete", "brief": "Updated worker_target.txt.", "objectives_met": ["worker_target.txt updated"]},
+                    complete_leg_request("Updated worker_target.txt.", ["worker_target.txt updated"]),
                 )
             else:
                 app.request("/harness/llm/respond", {"id": child_done["id"], "content": "Updated worker_target.txt."})
