@@ -71,6 +71,19 @@ class DistributionPlatform(TypedDict):
     packages: dict[str, Artifact]
 
 
+class DistributionRequest(TypedDict):
+    mode: str
+    version: str
+    origin: str
+    source_commit: str
+    source_tree: str
+    controller_commit: str
+    signing_generation: int
+    package_content_types: dict[str, str]
+    repositories: list[Repository]
+    nix: dict | None
+
+
 class DistributionDocument(TypedDict):
     schema_version: int
     kind: str

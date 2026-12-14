@@ -12,7 +12,7 @@ from scripts.linux_release.release_signing import require as qualified
 from update_keys import load_registry
 
 from .document import snapshot
-from .document_schema import require
+from .document_schema import DistributionRequest, require
 from .document_signing import prepare
 from .platforms import load_platforms
 from .release_facts import DeliveryFacts
@@ -53,7 +53,7 @@ class ReleaseDocument:
         self.deliveries = DeliveryFacts(artifacts, native, nix, source, version, self.channel, origin,
                                         read or read_storage_bytes, public, [])
 
-    def facts(self):
+    def facts(self) -> DistributionRequest:
         self.admission(self.source)
         require(subprocess.check_output(["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True).strip()
                 == self.source, "distribution requires the selected release checkout")
@@ -91,13 +91,14 @@ class ReleaseDocument:
                             self.channel, registry["signing_generation"])
         check(selected, read=lambda key: decode_storage(self.deliveries.read(key)))
         self.deliveries.channels = selected["channels"]
-        return {"mode": "rehearsal" if self.rehearsal else "production", "version": self.version, "origin": self.origin,
-                "source_commit": self.source, "source_tree": self.tree, "controller_commit": self.controller,
-                "signing_generation": registry["signing_generation"], "package_content_types": types,
-                "repositories": self.deliveries.repositories(catalog=self.inputs["signing"],
-                    platforms=self.catalog, rehearsal=self.rehearsal, prefix=self.repository_prefix),
-                "nix": self.deliveries.cache(self.inputs["flake_lock"], policy=cache_policy,
-                    rehearsal=self.rehearsal, prefix=self.cache_prefix)}
+        return DistributionRequest(
+            mode="rehearsal" if self.rehearsal else "production", version=self.version, origin=self.origin,
+            source_commit=self.source, source_tree=self.tree, controller_commit=self.controller,
+            signing_generation=registry["signing_generation"], package_content_types=types,
+            repositories=self.deliveries.repositories(catalog=self.inputs["signing"],
+                platforms=self.catalog, rehearsal=self.rehearsal, prefix=self.repository_prefix),
+            nix=self.deliveries.cache(self.inputs["flake_lock"], policy=cache_policy,
+                rehearsal=self.rehearsal, prefix=self.cache_prefix))
 
     def __call__(self, binding):
         require(binding["catalog"].resolve() == self.catalog.resolve()

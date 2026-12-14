@@ -12,8 +12,7 @@ from . import document_schema as schema
 from .document_schema import exact, require, validate
 from .platforms import parse_platforms, supported_platforms
 
-REQUEST = {"mode", "version", "origin", "source_commit", "source_tree", "controller_commit", "signing_generation",
-           "package_content_types", "repositories", "nix"}
+REQUEST = schema.DistributionRequest.__required_keys__
 
 
 def snapshot(path, *, retain=False, limit=64 << 30):
