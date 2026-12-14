@@ -42,9 +42,9 @@ func TestParseAndStripModelIDNamespace(t *testing.T) {
 		{providerkind.ModelIDNamespaceBedrockProfile, "   ", nil},
 	}
 	for _, tc := range cases {
-		got := StripModelIDNamespace(tc.ns, tc.input)
+		got := tc.ns.StripModelID(tc.input)
 		if !slices.Equal(got, tc.want) {
-			t.Fatalf("StripModelIDNamespace(%q, %q) = %v, want %v", tc.ns, tc.input, got, tc.want)
+			t.Fatalf("(%q).StripModelID(%q) = %v, want %v", tc.ns, tc.input, got, tc.want)
 		}
 	}
 
