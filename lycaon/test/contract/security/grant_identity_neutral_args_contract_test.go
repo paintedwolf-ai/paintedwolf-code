@@ -18,7 +18,7 @@ func TestGrantIdentityNeutralArgsExistInToolSchemas(t *testing.T) {
 	t.Parallel()
 	cfg, err := nativemanifest.Load()
 	contractcheck.FailErr(t, "nativemanifest.Load", err)
-	if len(cfg.GrantIdentityNeutralArgs) == 0 {
+	if len(cfg.Properties.GrantIdentityNeutralArgs) == 0 {
 		t.Fatal("grant_identity_neutral_args is empty — the grant identity hashes every argument again")
 	}
 	schemas, err := toolschema.LoadSchemaDirWithOperations(filepath.Join(

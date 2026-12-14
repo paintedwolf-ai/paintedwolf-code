@@ -153,8 +153,8 @@ func (c Config) validateAskAllowed() error {
 
 // ToolContractRows returns the exact sorted runtime contract table.
 func (c Config) ToolContractRows() []ToolContractRow {
-	chunkable := make(map[string]bool, len(c.ChunkablePayload))
-	for _, tool := range c.ChunkablePayload {
+	chunkable := make(map[string]bool, len(c.Properties.ChunkablePayload))
+	for _, tool := range c.Properties.ChunkablePayload {
 		chunkable[strings.TrimSpace(tool)] = true
 	}
 	neutral := make(map[string]bool, len(c.SurveyNeutral))
