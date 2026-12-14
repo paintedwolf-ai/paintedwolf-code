@@ -41,47 +41,22 @@ func TestUnwitnessedDecisionsAdmitsTypedHumanDeclinesOnly(t *testing.T) {
 		Decision: "github.com/lycaon/lycaon/internal/example.Admit",
 	}
 
-	declines := []struct {
-		name    string
-		witness Witness
-	}{
-		{
-			name: "approval_denied",
-			witness: Witness{
-				State: "admitted",
-				Code:  approvaloutcome.CodeApprovalDenied,
-			},
-		},
-		{
-			name: "approval_expired",
-			witness: Witness{
-				State: "admitted",
-				Code:  approvaloutcome.CodeApprovalExpired,
-			},
-		},
-		{
-			name: "approval_canceled",
-			witness: Witness{
-				State: "admitted",
-				Code:  approvaloutcome.CodeApprovalCanceled,
-			},
-		},
-		{
-			name: "human_decision_disposition",
-			witness: Witness{
-				State:       "admitted",
-				Code:        policycode.SandboxDirectIpDenied.String(),
-				Disposition: string(isolation.DispositionHumanDecision),
-			},
+	declines := map[string]Witness{
+		"human_decision_disposition": {
+			State:       "admitted",
+			Code:        policycode.SandboxDirectIpDenied.String(),
+			Disposition: string(isolation.DispositionHumanDecision),
 		},
 	}
-
-	for _, tc := range declines {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, code := range approvaloutcome.RequiredCodes() {
+		declines[code] = Witness{State: "admitted", Code: code}
+	}
+	for name, decline := range declines {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			findings := UnwitnessedDecisions(inv, []Witness{covered, tc.witness})
+			findings := UnwitnessedDecisions(inv, []Witness{covered, decline})
 			if len(findings) != 0 {
-				t.Fatalf("typed human decline %s produced findings: %v", tc.name, findings)
+				t.Fatalf("typed human decline %s produced findings: %v", name, findings)
 			}
 		})
 	}
