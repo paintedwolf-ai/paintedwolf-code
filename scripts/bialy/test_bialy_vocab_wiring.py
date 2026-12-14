@@ -1,10 +1,11 @@
-"""Tests that Bialy scripts read declared head names and decision kinds."""
+"""Tests that Bialy scripts bind head roles and veto identity via the shared semantic contract."""
 
 from __future__ import annotations
 
 import importlib.util
 import pathlib
 import sys
+import tempfile
 import unittest
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent
@@ -15,22 +16,180 @@ for d in (str(THIS_DIR), str(SCRIPTS_DIR)):
 
 import adopt_heads
 import corpus
+import decision_head_contract
 import replay_eval
 
 
+class _FakeCorpus:
+    def __init__(self, *, kind_options: dict[str, str], veto_tools: bool = True, confidence_floor: float = 0.6) -> None:
+        self.spec = {
+            "tools": {"load_at": 0.5},
+            "kind": {
+                "veto_tools": veto_tools,
+                "confidence_floor": confidence_floor,
+                "options": kind_options,
+            },
+            "skills": {"list_at": 1.0, "roster_max": 6, "preload_at": 3.0},
+        }
+        self.state_spec = {"user_text_chars": 900}
+        self.data = {"request": {"load_at": 2.5, "max_loads": 12, "nearest_loads": 0}}
+
+    def skill_cards(self) -> dict[str, str]:
+        return {}
+
+    def tool_cards(self) -> dict[str, str]:
+        return {"command": "Run a command"}
+
+    def row_questions(self, _ex: dict) -> dict:
+        return {
+            "tools": {"type": "multi", "options": {"command": "Run a command"}},
+            "kind": {"type": "choice", "options": self.spec["kind"]["options"]},
+        }
+
+
+class _FakeEngine:
+    def __init__(self, *, kind_choice: str, kind_confidence: float, tool_prob: float = 0.95) -> None:
+        self.calls: list[dict] = []
+        self._kind_choice = kind_choice
+        self._kind_confidence = kind_confidence
+        self._tool_prob = tool_prob
+
+    def call(self, req: dict) -> dict:
+        self.calls.append(req)
+        return {
+            "answers": {
+                "tools": {"probabilities": {"command": self._tool_prob}, "confidence": 0.9},
+                "kind": {"choice": self._kind_choice, "confidence": self._kind_confidence},
+            }
+        }
+
+
+def _sample_example(kind_label: str = "answer_only") -> dict:
+    return {
+        "partial": False,
+        "host": "coordinator",
+        "session": "s1",
+        "receipt": "r1",
+        "offered": {"loadable": ["command"]},
+        "state": {"user": "explain this concept"},
+        "labels": {"kind": kind_label, "tools": {"command": 0}},
+    }
+
+
 class BialyVocabWiringTests(unittest.TestCase):
-    def test_declared_heads_and_kinds(self) -> None:
-        self.assertIn("turn-load", adopt_heads.HEADS)
-        self.assertEqual(adopt_heads.PRELOAD_HEAD, adopt_heads.HEADS[0])
-        self.assertIn("answer_only", corpus.KINDS)
-        self.assertEqual(replay_eval.TURN_LOAD_HEAD, adopt_heads.HEADS[0])
-        self.assertEqual(replay_eval.VETO_KIND, corpus.KINDS[0])
+    def test_declared_heads_and_kinds_use_semantic_contract(self) -> None:
+        expected_preload = decision_head_contract.preload_head_name()
+        expected_required = decision_head_contract.required_release_head_names()
+        expected_allowed = decision_head_contract.allowed_release_heads()
+        expected_veto = decision_head_contract.veto_kind_name()
+
+        self.assertEqual(expected_preload, "turn-load")
+        self.assertEqual(expected_veto, "answer_only")
+        self.assertEqual(adopt_heads.HEADS, expected_required)
+        self.assertEqual(adopt_heads.PRELOAD_HEAD, expected_preload)
+        self.assertEqual(replay_eval.TURN_LOAD_HEAD, expected_preload)
+        self.assertEqual(replay_eval.VETO_KIND, expected_veto)
+        self.assertIn(expected_veto, corpus.KINDS)
 
         spec = importlib.util.spec_from_file_location("stage_decide_heads", SCRIPTS_DIR / "stage-decide-heads.py")
         mod = importlib.util.module_from_spec(spec)
         assert spec and spec.loader
         spec.loader.exec_module(mod)
-        self.assertEqual(mod.REQUIRED, set(adopt_heads.HEADS))
+        self.assertEqual(mod.REQUIRED, set(expected_required))
+        self.assertEqual(mod.ALLOWED, expected_allowed)
+        self.assertEqual(mod.PRELOAD_HEAD, expected_preload)
+
+    def test_veto_kind_ignores_option_order_and_requires_declared_identity(self) -> None:
+        reordered_yaml = (
+            "version: 3\n"
+            "turn:\n"
+            "  kind:\n"
+            "    options:\n"
+            "      inspect: reading\n"
+            "      change: editing\n"
+            "      answer_only: no tools\n"
+            "      run: running\n"
+            "      delegate: delegating\n"
+        )
+        missing_veto_yaml = (
+            "version: 3\n"
+            "turn:\n"
+            "  kind:\n"
+            "    options:\n"
+            "      inspect: reading\n"
+            "      change: editing\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            reordered_path = pathlib.Path(tmp) / "reordered.yaml"
+            reordered_path.write_text(reordered_yaml, encoding="utf-8")
+            self.assertEqual(decision_head_contract.decision_kind_names(decisions_path=reordered_path)[0], "inspect")
+            self.assertEqual(decision_head_contract.veto_kind_name(decisions_path=reordered_path), "answer_only")
+
+            missing_path = pathlib.Path(tmp) / "missing.yaml"
+            missing_path.write_text(missing_veto_yaml, encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "answer_only"):
+                decision_head_contract.veto_kind_name(decisions_path=missing_path)
+
+    def test_decision_head_contract_fails_closed_on_missing_or_incomplete_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            missing = root / "does-not-exist"
+            with self.assertRaises(FileNotFoundError):
+                decision_head_contract.declared_head_constants(decide_go_path=missing)
+            with self.assertRaises(FileNotFoundError):
+                decision_head_contract.declared_turn_kind_constants(catalog_go_path=missing)
+            with self.assertRaises(FileNotFoundError):
+                decision_head_contract.decision_kind_names(decisions_path=missing)
+
+            empty_go = root / "empty.go"
+            empty_go.write_text("package empty\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                decision_head_contract.declared_head_constants(decide_go_path=empty_go)
+            with self.assertRaises(ValueError):
+                decision_head_contract.declared_turn_kind_constants(catalog_go_path=empty_go)
+
+            partial_decide = root / "partial_decide.go"
+            partial_decide.write_text('package decide\nconst HeadTurnLoad Head = "turn-load"\n', encoding="utf-8")
+            self.assertTrue(decision_head_contract.is_preload_head("turn-load", decide_go_path=partial_decide))
+            self.assertFalse(decision_head_contract.is_preload_head("unit-rank", decide_go_path=partial_decide))
+            with self.assertRaisesRegex(ValueError, "HeadUnitRank"):
+                decision_head_contract.required_release_head_names(decide_go_path=partial_decide)
+
+            partial_catalog = root / "partial_catalog.go"
+            partial_catalog.write_text('package turnload\nconst KindInspect = "inspect"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "KindAnswerOnly"):
+                decision_head_contract.veto_kind_name(catalog_go_path=partial_catalog)
+
+            empty_yaml = root / "empty.yaml"
+            empty_yaml.write_text("version: 3\nengine:\n  reference_ms: 1000\nturn:\n  tools:\n    load_at: 0.6\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                decision_head_contract.decision_kind_names(decisions_path=empty_yaml)
+
+    def test_replay_eval_veto_preserved_under_reordered_options_and_governed_by_threshold(self) -> None:
+        reordered_options = {
+            "inspect": "reading",
+            "change": "editing",
+            "answer_only": "no tools",
+            "run": "running",
+        }
+        fake_corpus = _FakeCorpus(kind_options=reordered_options, veto_tools=True, confidence_floor=0.6)
+        examples = [_sample_example()]
+
+        # High-confidence answer_only vetoes tool loading even when inspect is listed first.
+        vetoed_engine = _FakeEngine(kind_choice="answer_only", kind_confidence=0.85, tool_prob=0.95)
+        vetoed_report = replay_eval.score(examples, vetoed_engine, fake_corpus, {"command": 100}, None, "consensus")
+        self.assertEqual(vetoed_engine.calls[0]["head"], "turn-load")
+        self.assertEqual(vetoed_report["tools"]["loads_per_turn"], 0.0)
+
+        # Below confidence_floor does NOT veto tool loading.
+        low_conf_engine = _FakeEngine(kind_choice="answer_only", kind_confidence=0.59, tool_prob=0.95)
+        low_conf_report = replay_eval.score(examples, low_conf_engine, fake_corpus, {"command": 100}, None, "consensus")
+        self.assertEqual(low_conf_report["tools"]["loads_per_turn"], 1.0)
+
+        # Unrelated option listed first with high confidence does NOT veto tool loading.
+        inspect_engine = _FakeEngine(kind_choice="inspect", kind_confidence=0.99, tool_prob=0.95)
+        inspect_report = replay_eval.score(examples, inspect_engine, fake_corpus, {"command": 100}, None, "consensus")
+        self.assertEqual(inspect_report["tools"]["loads_per_turn"], 1.0)
 
 
 if __name__ == "__main__":

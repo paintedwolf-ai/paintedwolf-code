@@ -11,9 +11,15 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+import decision_head_contract  # noqa: E402
 
 
 def repo_root() -> Path:
@@ -280,53 +286,30 @@ def decision_head_names() -> tuple[str, ...]:
     return tuple(str(k) for k in heads.keys())
 
 
+def decision_preload_head_name() -> str:
+    """Return the semantic preload head name (``decide.HeadTurnLoad``)."""
+    return decision_head_contract.preload_head_name()
+
+
+def decision_required_head_names() -> tuple[str, ...]:
+    """Return mandatory decision release head names from ``decide.go``."""
+    return decision_head_contract.required_release_head_names()
+
+
+def decision_optional_head_names() -> tuple[str, ...]:
+    """Return optional decision release head names from ``decide.go``."""
+    return decision_head_contract.optional_release_head_names()
+
+
 @lru_cache(maxsize=1)
 def decision_kind_names() -> tuple[str, ...]:
     """Return declared turn decision kind options from ``decisions.yaml``."""
-    path = (
-        repo_root()
-        / "lycaon"
-        / "config"
-        / "packs"
-        / "painted-wolf"
-        / "platform"
-        / "host"
-        / "decisions.yaml"
-    )
-    if not path.is_file():
-        raise FileNotFoundError(f"decisions catalog not found: {path}")
-    kinds: list[str] = []
-    in_turn = False
-    in_kind = False
-    in_options = False
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent == 0:
-            in_turn = stripped == "turn:"
-            in_kind = False
-            in_options = False
-            continue
-        if not in_turn:
-            continue
-        if indent == 2:
-            in_kind = stripped == "kind:"
-            in_options = False
-            continue
-        if not in_kind:
-            continue
-        if indent == 4:
-            in_options = stripped == "options:"
-            continue
-        if indent == 6 and in_options and ":" in stripped:
-            key = stripped.split(":", 1)[0].strip()
-            if key and key not in kinds:
-                kinds.append(key)
-    if not kinds:
-        raise ValueError(f"no turn.kind.options declared in {path}")
-    return tuple(kinds)
+    return decision_head_contract.decision_kind_names()
+
+
+def decision_veto_kind_name() -> str:
+    """Return the validated semantic veto turn-kind (``turnload.KindAnswerOnly``)."""
+    return decision_head_contract.veto_kind_name()
 
 
 @lru_cache(maxsize=1)
