@@ -62,7 +62,7 @@ func (c ToolContext) RecordSourcePath(value string, kind api.NavigationEntryKind
 }
 
 // RecordWriteSourcePath resolves an authorized write destination in its
-// workspace, including outside paths permitted by confine.OutsideRecordingPolicy.
+// workspace, including outside paths permitted by sourcescope.OutsideRecordingPolicy.
 func (c ToolContext) RecordWriteSourcePath(value string, kind api.NavigationEntryKind) {
 	c.recordSourcePathWith(value, kind, c.RecordedWriteLocation)
 }

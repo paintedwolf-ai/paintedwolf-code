@@ -31,7 +31,7 @@ type OutsideRootSpec struct {
 	// ExactFile observes only Path itself without snapshotting its parent folder.
 	ExactFile bool
 	// Explicit marks a target declared for this invocation (eligible for outside
-	// recording under confine.OutsideRecordingPolicy); implicit roots remain
+	// recording under sourcescope.OutsideRecordingPolicy); implicit roots remain
 	// non-explicit through settlement.
 	Explicit bool
 	// Gap, when set, records the folder as not observed for that reason
@@ -252,7 +252,7 @@ func nearestExistingAncestor(path string) (string, os.FileInfo, error) {
 // omissions into spec.Omit so newly protected roots or descendants are never
 // snapshotted.
 func liveOutsideSpec(spec OutsideRootSpec, sessionScratch string) (OutsideRootSpec, bool) {
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: sessionScratch})
+	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: sessionScratch})
 	if !policy.Decide(spec.Path).Allowed {
 		return OutsideRootSpec{}, false
 	}
@@ -278,7 +278,7 @@ func (s *Commands) baselineOutside(ctx context.Context, w *openCommandWindow, sp
 	}
 	ctx, cancel := context.WithTimeout(ctx, windowSettlePassBudget)
 	defer cancel()
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
+	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var starts []string
 	for _, folder := range added {
 		liveSpec, allowed := liveOutsideSpec(folder.spec, w.sessionScratch)
@@ -433,7 +433,7 @@ func (s *Commands) compareOutside(ctx context.Context, w *openCommandWindow, fol
 func (s *Inventory) recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
+	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput
 	var changedAbs []string
 	err := s.snapshots.Diff(ctx, comparison.start.ID, comparison.end.ID, func(change sourcesnapshot.Change) error {

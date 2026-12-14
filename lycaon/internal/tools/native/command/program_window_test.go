@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -877,8 +878,8 @@ func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
 
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	base := filepath.Join(home, "outside-base")
 	target := filepath.Join(base, "target-proj")
@@ -1016,8 +1017,8 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	t.Setenv("HOME", home)
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	outsideID, err := db.New(f.ledger.LedgerDB()).GetProjectOutsideRootID(t.Context(), testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "read outside root id", err)

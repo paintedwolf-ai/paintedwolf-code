@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -96,8 +97,8 @@ func TestConfinedPromotedCommandSettlesOutsideWriteOnNormalExit(t *testing.T) {
 	admissiontest.Enable(t)
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
 	ctx := t.Context()
 	base := fspath.CanonicalPath(t.TempDir())

@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -48,8 +49,8 @@ func TestLaunchStoppedDuringTheOpenReportsNoWindowFact(t *testing.T) {
 func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testing.T) {
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 	scratchDir := fspath.CanonicalPath(t.TempDir())
 	explicitDir := fspath.CanonicalPath(t.TempDir())
 	outsideRef := projectroot.OutsideRef("outside-1")

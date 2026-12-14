@@ -1,21 +1,22 @@
-package confine
+package sourcescope
 
 import (
-	"os"
+	"context"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // OutsideRecordingPolicy is the single host decision point for outside-project
 // source recording and directory observation omissions. It composes authoritative
-// security catalogs, control-plane roots, and shared platform cache/state roots
-// without duplicating store definitions, and fails closed uniformly when the
-// protected-path provider is not loaded.
+// security catalogs with confinement control-plane, platform, and floor facts
+// from internal/confine, and fails closed uniformly when the protected-path
+// provider is unavailable.
 
 // OutsideRecordingReason explains why OutsideRecordingPolicy admitted or
 // excluded a candidate outside path.
@@ -44,80 +45,63 @@ type OutsideRecordingInputs struct {
 	UnrecordedExtras []string
 }
 
-// OutsideRecordingPolicy is the single host recording decision for outside
-// paths, constructed once from authoritative policy sources and host context.
+// OutsideRecordingPolicy evaluates outside recording eligibility and directory
+// observation omissions from authoritative confinement and catalog sources.
 type OutsideRecordingPolicy struct {
 	sessionScratch string
 	contextRoots   []string
-	controlPlane   []string
-	workspaces     []string
+	controlPlane   confine.ControlPlane
 	protected      []string
 	sharedTemps    []string
 	policyLoaded   bool
 }
 
-var protectedObservationPathsSource atomic.Pointer[func() []string]
-
-// SetProtectedObservationPathsSource installs the authoritative protected
-// observation paths provider and returns the one it replaced.
-func SetProtectedObservationPathsSource(fn func() []string) (previous func() []string) {
-	var next *func() []string
-	if fn != nil {
-		next = &fn
-	}
-	if old := protectedObservationPathsSource.Swap(next); old != nil {
-		return *old
-	}
-	return nil
+type protectedObservationPathsRegistration struct {
+	fn func() []string
 }
 
-// ProtectedPolicyPaths returns canonical protected path prefixes from the
-// authoritative sensitivepath catalog provider, along with whether the provider
-// is installed. Entries are consumed already-expanded without re-expansion.
-func ProtectedPolicyPaths() ([]string, bool) {
-	fn := protectedObservationPathsSource.Load()
-	if fn == nil {
+var protectedObservationPathsSource atomic.Pointer[protectedObservationPathsRegistration]
+
+// RegisterProtectedObservationPathsSource installs fn (or nil to fail closed
+// when the catalog is unavailable) and returns a release callback that clears
+// only this registration without disrupting a newer live owner.
+func RegisterProtectedObservationPathsSource(fn func() []string) func(context.Context) error {
+	var reg *protectedObservationPathsRegistration
+	if fn != nil {
+		reg = &protectedObservationPathsRegistration{fn: fn}
+	}
+	protectedObservationPathsSource.Store(reg)
+	return func(context.Context) error {
+		if reg != nil {
+			protectedObservationPathsSource.CompareAndSwap(reg, nil)
+		}
+		return nil
+	}
+}
+
+func protectedPolicyPaths() ([]string, bool) {
+	reg := protectedObservationPathsSource.Load()
+	if reg == nil {
 		return nil, false
 	}
-	return canonicalAbsolutePaths((*fn)()), true
+	return canonicalAbsolutePaths(reg.fn()), true
 }
 
 // NewOutsideRecordingPolicy captures all authoritative policy sources and
-// platform definitions once for an outside-recording decision or window pass.
+// confinement definitions once for an outside-recording decision or window pass.
 func NewOutsideRecordingPolicy(in OutsideRecordingInputs) OutsideRecordingPolicy {
-	home, _ := os.UserHomeDir()
-	layout := platformRoots(home)
-	policyPaths, policyLoaded := ProtectedPolicyPaths()
-
-	var protected []string
-	protected = append(protected, KeyMaterialWritePaths()...)
-	protected = append(protected, KeyMaterialReadDenyPaths()...)
-	protected = append(protected, CredentialStorePaths()...)
+	policyPaths, policyLoaded := protectedPolicyPaths()
+	protected := confine.OutsideObservationExcludedRoots()
 	if policyLoaded {
 		protected = append(protected, policyPaths...)
 	}
-	if !secretReadDenyDisabled() {
-		protected = append(protected, configuredReadDenyRoots()...)
-	}
-	protected = append(protected, platformPackageCacheDataRoots(home)...)
-	protected = append(protected, layout.Cache...)
-	protected = append(protected, layout.State...)
-	for _, rel := range packageCacheHomeRelRoots {
-		protected = append(protected, packageCacheHomePath(home, rel))
-	}
-	if userCache := strings.TrimSpace(platformUserCache()); filepath.IsAbs(userCache) {
-		protected = append(protected, userCache)
-	}
-	protected = append(protected, toolchainStateRoots()...)
-	protected = append(protected, environmentWriteRoots()...)
 
 	return OutsideRecordingPolicy{
 		sessionScratch: canonicalAbsolutePath(in.SessionScratch),
 		contextRoots:   canonicalAbsolutePaths(in.UnrecordedExtras),
-		controlPlane:   canonicalAbsolutePaths(controlPlaneReadDenyRootsResolved()),
-		workspaces:     canonicalAbsolutePaths(agentWorkspaceRootsUnderControlPlane()),
+		controlPlane:   confine.CurrentControlPlane(),
 		protected:      canonicalAbsolutePaths(protected),
-		sharedTemps:    canonicalAbsolutePaths(HostTemporaryLocations()),
+		sharedTemps:    canonicalAbsolutePaths(confine.HostTemporaryLocations()),
 		policyLoaded:   policyLoaded,
 	}
 }
@@ -133,7 +117,7 @@ func (p OutsideRecordingPolicy) Decide(path string) OutsideRecordingDecision {
 	if !p.policyLoaded {
 		return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedPolicyMissing}
 	}
-	if underAny(canonical, p.contextRoots) {
+	if pathUnderAny(canonical, p.contextRoots) {
 		return OutsideRecordingDecision{Canonical: canonical, Reason: OutsideRecordingExcludedContextRoot}
 	}
 	if p.isHardProtected(canonical) {
@@ -152,18 +136,18 @@ func (p OutsideRecordingPolicy) OmissionsFor(root string) []string {
 	if canonicalRoot == "" {
 		return nil
 	}
-	inScratch := p.sessionScratch != "" && PathAtOrUnder(canonicalRoot, p.sessionScratch)
+	inScratch := p.sessionScratch != "" && confine.PathAtOrUnder(canonicalRoot, p.sessionScratch)
 	var raw []string
 	addIfStrictChild := func(candidates []string) {
 		for _, folder := range candidates {
-			if folder != "" && !PathEqual(folder, canonicalRoot) && PathAtOrUnder(folder, canonicalRoot) {
+			if folder != "" && !confine.PathEqual(folder, canonicalRoot) && confine.PathAtOrUnder(folder, canonicalRoot) {
 				raw = append(raw, folder)
 			}
 		}
 	}
 	addIfStrictChild(p.contextRoots)
 	if !inScratch {
-		addIfStrictChild(p.controlPlane)
+		addIfStrictChild(p.controlPlane.Tops)
 	}
 	addIfStrictChild(p.protected)
 	addIfStrictChild(p.sharedTemps)
@@ -171,24 +155,24 @@ func (p OutsideRecordingPolicy) OmissionsFor(root string) []string {
 }
 
 func (p OutsideRecordingPolicy) isControlPlaneRestricted(canonical string) bool {
-	if !underAny(canonical, p.controlPlane) {
+	if p.sessionScratch != "" && confine.PathAtOrUnder(canonical, p.sessionScratch) {
 		return false
 	}
-	if p.sessionScratch != "" && PathAtOrUnder(canonical, p.sessionScratch) {
-		return false
-	}
-	if underAny(canonical, p.workspaces) {
-		return false
-	}
-	return true
+	return p.controlPlane.Contains(canonical)
 }
 
 func (p OutsideRecordingPolicy) isHardProtected(canonical string) bool {
-	return p.isControlPlaneRestricted(canonical) || underAny(canonical, p.protected)
+	return p.isControlPlaneRestricted(canonical) || pathUnderAny(canonical, p.protected)
 }
 
 func (p OutsideRecordingPolicy) isSharedTemp(canonical string) bool {
-	return slices.ContainsFunc(p.sharedTemps, func(temp string) bool { return PathEqual(canonical, temp) })
+	return slices.ContainsFunc(p.sharedTemps, func(temp string) bool { return confine.PathEqual(canonical, temp) })
+}
+
+func pathUnderAny(canonical string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool {
+		return root != "" && confine.PathAtOrUnder(canonical, root)
+	})
 }
 
 func canonicalAbsolutePath(p string) string {

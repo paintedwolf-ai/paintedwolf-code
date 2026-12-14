@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configdir"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -34,8 +34,8 @@ func installBundledProtectedPaths(t *testing.T) {
 	t.Helper()
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 }
 
 func TestOutsideWritesRecordInTheOutsideNamespace(t *testing.T) {
@@ -293,8 +293,8 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
 	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
 	testutil.FailErr(t, "load sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	root := t.TempDir()
 	tctx := nativefixture.Context(root)
@@ -322,7 +322,8 @@ func TestNativeWriteToOutsideTargetsRecordsWhileProtectedStaysExcluded(t *testin
 	}
 
 	// Missing policy source fails closed uniformly for every outside path.
-	confine.SetProtectedObservationPathsSource(nil)
+	release := sourcescope.RegisterProtectedObservationPathsSource(nil)
+	t.Cleanup(func() { _ = release(context.Background()) })
 	if _, _, ok := agentCommitInputs(tctx, agentMutation{Op: api.SourceChangeOpWrite, AbsPath: filepath.Join(home, "work-ordinary", "target-a", "note.txt")}); ok {
 		t.Fatal("outside native write must fail closed when policy source is unavailable")
 	}

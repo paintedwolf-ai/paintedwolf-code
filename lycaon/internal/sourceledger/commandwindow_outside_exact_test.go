@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,8 +55,8 @@ func TestExplicitDataSubfolderRecordsInScopeAndIgnoresAmbientSibling(t *testing.
 	t.Setenv("HOME", home)
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	base := filepath.Join(home, "outside-base")
 	target := filepath.Join(base, "target-proj")
@@ -241,8 +241,8 @@ func TestProtectedDescendantExcludedAndSameBasenameElsewhereRecorded(t *testing.
 	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
 	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
 	testutil.FailErr(t, "load sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	// 1. Targeted configured pnpm dir contains narrow protected store pnpm/store.
 	pnpmDir := filepath.Join(xdgData, "pnpm")
@@ -306,14 +306,15 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 		testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(yaml), 0o600))
 		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
 		testutil.FailErr(t, "reload sensitivepath", err)
-		confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+		release := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+		t.Cleanup(func() { _ = release(context.Background()) })
 	}
-	prev := confine.SetProtectedObservationPathsSource(nil)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	// Phase 1: vault-a is protected via overlay; vault-b and user-app/vault-b are eligible.
 	writeOverlay(protectedA)
-	p1 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	p1 := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{})
 	if p1.Decide(protectedA).Allowed {
 		t.Fatal("vault-a must be excluded while protected by overlay")
 	}
@@ -336,7 +337,7 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	// Formerly protected vault-a now follows remaining rules; vault-b is excluded;
 	// user-app/vault-b (same basename under a different parent) stays unaffected.
 	writeOverlay(protectedB)
-	p2 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	p2 := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{})
 	if !p2.Decide(protectedA).Allowed {
 		t.Fatal("formerly protected vault-a must become eligible after overlay update")
 	}
@@ -363,12 +364,13 @@ func TestRuntimePolicyAndPlatformRootPropagation(t *testing.T) {
 	// Phase 3: varying XDG_CACHE_HOME to overlap a folder excludes it at runtime;
 	// missing protection policy fails closed uniformly for every outside folder.
 	t.Setenv("XDG_CACHE_HOME", protectedA)
-	p3 := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	p3 := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{})
 	if p3.Decide(protectedA).Allowed {
 		t.Fatal("folder overlapping runtime XDG_CACHE_HOME must be excluded")
 	}
 
-	confine.SetProtectedObservationPathsSource(nil)
+	release := sourcescope.RegisterProtectedObservationPathsSource(nil)
+	t.Cleanup(func() { _ = release(context.Background()) })
 	w3 := openExplicitOutsideWindow(t, store, ctx, root, siblingWithSameName)
 	fileBlocked := filepath.Join(siblingWithSameName, "missing-policy.txt")
 	testutil.FailErr(t, "write blocked", os.WriteFile(fileBlocked, []byte("blocked"), 0o600))
@@ -461,7 +463,8 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(yaml), 0o600))
 		cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
 		testutil.FailErr(t, "reload sensitivepath", err)
-		confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
+		release := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+		t.Cleanup(func() { _ = release(context.Background()) })
 	}
 
 	t.Run("existing_folder_protected_mid_command", func(t *testing.T) {
@@ -473,8 +476,8 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
 		overlayDir := t.TempDir()
-		prev := confine.SetProtectedObservationPathsSource(nil)
-		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		target := filepath.Join(xdgData, "my-project")
 		otherProtected := filepath.Join(xdgData, "other-vault")
@@ -513,8 +516,8 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
 		overlayDir := t.TempDir()
-		prev := confine.SetProtectedObservationPathsSource(nil)
-		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		testutil.FailErr(t, "mkdir xdgData", os.MkdirAll(xdgData, 0o700))
 		target := filepath.Join(xdgData, "late-vault")
@@ -549,8 +552,8 @@ func TestMidCommandPolicyChangeProtectsRootWithZeroSnapshotOrBlobRetention(t *te
 		xdgData := filepath.Join(home, "xdg-data")
 		t.Setenv("XDG_DATA_HOME", xdgData)
 		overlayDir := t.TempDir()
-		prev := confine.SetProtectedObservationPathsSource(nil)
-		t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+		releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
+		t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 		target := filepath.Join(xdgData, "my-project")
 		vault := filepath.Join(target, "vault")
@@ -585,8 +588,8 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 	t.Setenv("HOME", home)
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prevProtected := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prevProtected) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	targetDir := filepath.Join(home, "outside-worker", "worker-proj")
 	testutil.FailErr(t, "mkdir targetDir", os.MkdirAll(targetDir, 0o700))

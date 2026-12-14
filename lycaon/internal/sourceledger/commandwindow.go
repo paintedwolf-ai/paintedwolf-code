@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -703,7 +703,7 @@ type commandsInventoryPort interface {
 	EnsureInventory(ctx context.Context, req InventoryRequest) error
 	InventoryState(ctx context.Context, projectID string, branch sourcebranch.ID, rootsGeneration int) (InventoryState, error)
 	recordOutsideChanges(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, comparison outsideComparison) ([]string, error)
-	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error
+	recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error
 	recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error)
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
 // SourceBranch is the line of source history this call's writes record against.
@@ -55,8 +56,8 @@ func (tc ToolContext) RecordedLocation(path string) (projectroot.RootRef, string
 
 // OutsideRecordingPolicy constructs the single host recording decision for
 // outside paths using this invocation's scratch and context roots.
-func (tc ToolContext) OutsideRecordingPolicy() confine.OutsideRecordingPolicy {
-	return confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{
+func (tc ToolContext) OutsideRecordingPolicy() sourcescope.OutsideRecordingPolicy {
+	return sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{
 		SessionScratch:   tc.Host.SessionScratchDir,
 		UnrecordedExtras: tc.contextUnrecordedRoots(),
 	})

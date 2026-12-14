@@ -123,3 +123,31 @@ func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []stri
 		r.add(fsRule{op: opWrite, matches: []fsMatch{{subpath: location, except: except, layer: FloorOutsideWriteRoots}}})
 	}
 }
+
+// OutsideObservationExcludedRoots returns host-defined roots excluded from
+// outside-project recording and directory observation: key material,
+// credential stores, configured read-deny roots, platform cache/state stores,
+// toolchain state, and environment write roots.
+func OutsideObservationExcludedRoots() []string {
+	home, _ := os.UserHomeDir()
+	layout := platformRoots(home)
+	var roots []string
+	roots = append(roots, KeyMaterialWritePaths()...)
+	roots = append(roots, KeyMaterialReadDenyPaths()...)
+	roots = append(roots, CredentialStorePaths()...)
+	if !secretReadDenyDisabled() {
+		roots = append(roots, configuredReadDenyRoots()...)
+	}
+	roots = append(roots, platformPackageCacheDataRoots(home)...)
+	roots = append(roots, layout.Cache...)
+	roots = append(roots, layout.State...)
+	for _, rel := range packageCacheHomeRelRoots {
+		roots = append(roots, packageCacheHomePath(home, rel))
+	}
+	if userCache := strings.TrimSpace(platformUserCache()); filepath.IsAbs(userCache) {
+		roots = append(roots, userCache)
+	}
+	roots = append(roots, toolchainStateRoots()...)
+	roots = append(roots, environmentWriteRoots()...)
+	return roots
+}

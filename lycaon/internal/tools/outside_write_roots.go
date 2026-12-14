@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
 // OutsideWriteRoot pairs a granted folder (or exact file) with its excluded subtrees.
@@ -26,7 +27,7 @@ type outsideWriteCandidate struct {
 // OutsideWriteRoots sources observation candidates positively from current-action
 // intent — validated ExplicitWriteTargets, non-standing programmatic
 // GrantedWriteRoots, and session scratch — filtered through the single
-// location-independent confine.OutsideRecordingPolicy and verified against the
+// location-independent sourcescope.OutsideRecordingPolicy and verified against the
 // confinement write profile.
 //
 // StandingWriteRoots (retained from prior calls or reviewed parents) and
@@ -54,7 +55,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 	if len(tc.Files.ExplicitWriteTargets) > 0 {
 		for _, target := range tc.Files.ExplicitWriteTargets {
 			decision := policy.Decide(target.Path)
-			if decision.Reason == confine.OutsideRecordingExcludedSharedTemp {
+			if decision.Reason == sourcescope.OutsideRecordingExcludedSharedTemp {
 				if !slices.Contains(unobserved, decision.Canonical) {
 					unobserved = append(unobserved, decision.Canonical)
 				}
@@ -79,7 +80,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 		}
 		for _, root := range tc.Files.GrantedWriteRoots {
 			decision := policy.Decide(root)
-			if decision.Reason == confine.OutsideRecordingExcludedSharedTemp {
+			if decision.Reason == sourcescope.OutsideRecordingExcludedSharedTemp {
 				if !slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) &&
 					!slices.Contains(unobserved, decision.Canonical) {
 					unobserved = append(unobserved, decision.Canonical)

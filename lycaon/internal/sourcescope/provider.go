@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/scan/rules"
 )
 
@@ -58,7 +57,7 @@ func (p *Provider) Outside(root string, omit []string) *Scope {
 		plane, floor = p.config.Outside, p.floor
 	}
 	plane.IgnoreFiles = false
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{})
+	policy := NewOutsideRecordingPolicy(OutsideRecordingInputs{})
 	combined := append(append([]string(nil), omit...), policy.OmissionsFor(root)...)
 	return New(root, Options{Plane: plane, Floor: floor, Omit: relativeFolders(root, combined)})
 }

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -36,8 +38,8 @@ func installBundledProtectedPaths(t *testing.T) {
 	t.Helper()
 	cat, err := sensitivepath.Load(sensitivepath.Bundled())
 	testutil.FailErr(t, "load bundled sensitivepath", err)
-	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 }
 
 // The window observes current-action programmatic grants beyond the project,
@@ -157,8 +159,8 @@ func TestOutsideWriteRootsLocationIndependentParityMatrix(t *testing.T) {
 	}
 
 	// Missing protection provider fails closed uniformly for every location.
-	prev := confine.SetProtectedObservationPathsSource(nil)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(nil)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 	for _, loc := range locations {
 		tc := outsideRootsContext(loc.target)
 		tc.Files.ExplicitWriteTargets = []ExplicitWriteTarget{{Path: loc.target}}
@@ -180,8 +182,8 @@ func TestProtectedAndStatePathsStayExcludedEverywhere(t *testing.T) {
 	testutil.FailErr(t, "write overlay", os.WriteFile(filepath.Join(overlayDir, "paths.yaml"), []byte(overlayYAML), 0o600))
 	cat, err := sensitivepath.Load(sensitivepath.Bundled(), sensitivepath.Dir(overlayDir))
 	testutil.FailErr(t, "load sensitivepath", err)
-	prev := confine.SetProtectedObservationPathsSource(cat.ProtectedPaths)
-	t.Cleanup(func() { confine.SetProtectedObservationPathsSource(prev) })
+	releaseProtected := sourcescope.RegisterProtectedObservationPathsSource(cat.ProtectedPaths)
+	t.Cleanup(func() { _ = releaseProtected(context.Background()) })
 
 	stateDir := filepath.Join(home, ".local", "state", "app")
 	for _, dir := range []string{stateDir, protectedVault} {

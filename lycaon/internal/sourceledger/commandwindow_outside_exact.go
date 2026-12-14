@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/contextio"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -21,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,7 +67,7 @@ func (w *boundedContentWriter) Write(p []byte) (int, error) {
 // its parent directory. It respects ctx cancellation, bounds reads and retained
 // content, and refuses protected paths, symlinks, non-regular files, symlinked
 // ancestors, and parent/ancestor directory replacements.
-func captureExactFileState(ctx context.Context, path string, want *outsideExactState, policy confine.OutsideRecordingPolicy) (outsideExactState, error) {
+func captureExactFileState(ctx context.Context, path string, want *outsideExactState, policy sourcescope.OutsideRecordingPolicy) (outsideExactState, error) {
 	if err := ctx.Err(); err != nil {
 		return outsideExactState{}, err
 	}
@@ -172,7 +172,7 @@ func (s *Commands) compareExactOutside(ctx context.Context, w *openCommandWindow
 	if err := ctx.Err(); err != nil {
 		return gap(err, api.SourceWindowGapCanceled)
 	}
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
+	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	after, err := captureExactFileState(ctx, folder.spec.Path, &folder.exactStart, policy)
 	if err != nil {
 		return gap(err, api.SourceWindowGapIoError)
@@ -188,7 +188,7 @@ func (s *Commands) compareExactOutside(ctx context.Context, w *openCommandWindow
 	return observedCoverage(w.outside.rootID, folder.rel, folder.spec.Path, nil)
 }
 
-func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy confine.OutsideRecordingPolicy) error {
+func (s *Inventory) recordExactOutsideChange(ctx context.Context, w *openCommandWindow, rootID, absPath string, before, after outsideExactState, policy sourcescope.OutsideRecordingPolicy) error {
 	if !policy.Decide(absPath).Allowed {
 		return nil
 	}
@@ -290,7 +290,7 @@ func (s *Commands) compareAbsentOutside(ctx context.Context, w *openCommandWindo
 func (s *Inventory) recordOutsideCreatedTree(ctx context.Context, w *openCommandWindow, rootID string, spec OutsideRootSpec, end sourcesnapshot.Snapshot) ([]string, error) {
 	cause := observationCause{batchID: newID(), window: w}
 	now := time.Now().UTC()
-	policy := confine.NewOutsideRecordingPolicy(confine.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
+	policy := sourcescope.NewOutsideRecordingPolicy(sourcescope.OutsideRecordingInputs{SessionScratch: w.sessionScratch})
 	var admitted []RecordInput
 	var changedAbs []string
 	err := s.snapshots.ForEachEntry(ctx, end.ID, func(entry sourcesnapshot.Entry) error {
