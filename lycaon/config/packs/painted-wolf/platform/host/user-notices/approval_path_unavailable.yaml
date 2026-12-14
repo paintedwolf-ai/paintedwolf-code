@@ -1,0 +1,11 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: "Path approval could not be applied"
+message: "The requested file or folder changed, disappeared, or is not accessible. No grant was saved."
+suggested_action: "Dismiss this request or choose an existing accessible folder."
+retryable: false
+context_schema:
+  optional: [field, path, reason, recovery]
+scenarios:
+  - id: default
+    vars: {}

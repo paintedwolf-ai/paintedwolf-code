@@ -119,6 +119,8 @@ var staticOccurrenceFactDecls = []factDecl{
 	{"secret_variable_holder", oarcore.TypeString, FactTierHost, ""},
 
 	{"direct_ip_held_unsupported", oarcore.TypeBool, FactTierHost, ""},
+	{"input_shape_reason", oarcore.TypeString, FactTierHost, ""},
+	{"socket_reference_in_path", oarcore.TypeBool, FactTierHost, ""},
 	{"can_command", oarcore.TypeBool, FactTierHost, ""},
 	{"scan_baseline_missing", oarcore.TypeBool, FactTierHost, ""},
 	{"scan_old_status", oarcore.TypeString, FactTierHost, ""},

@@ -4,7 +4,7 @@
 # are merged over the field's schema here, so a tool restates only what differs.
 fields:
   host_resources: {type: array, minItems: 1, maxItems: 16, description: Service IDs., items: {type: string}}
-  socket_paths: {type: array, minItems: 1, maxItems: 8, items: {type: string}, description: "Exact service path. External argv or env values use a whole `{{paintedwolf-socket:/absolute/path}}` reference. Clients needing a Unix URL use `{{paintedwolf-socket:unix-url:/absolute/path}}`. macOS datagrams use `{{paintedwolf-socket:unixgram:/absolute/path}}`; Linux confinement refuses Unix datagrams. Native socket arguments use the path."}
+  socket_paths: {type: array, minItems: 1, maxItems: 8, items: {type: string}, description: "Absolute socket paths only (never `{{paintedwolf-socket:...}}` references). Pass `{{paintedwolf-socket:/abs/path}}`, `{{paintedwolf-socket:unix-url:/abs/path}}` (Unix URLs), or `{{paintedwolf-socket:unixgram:/abs/path}}` (macOS datagrams; Linux refuses) in external argv/env. Native socket args use the path."}
   process_control: {description: "Signals to processes outside the sandbox.", oneOf: [{type: boolean, enum: [true]}, {type: object, additionalProperties: false}]}
   credential_store: {type: boolean, enum: [true], description: Read-only access to the OS credential store.}
   host_execution: {description: "Runs outside the sandbox after review. For operations no other field admits, such as binding a socket outside session scratch or starting a VM. Never opens policy-denied or control-plane targets.", oneOf: [{type: boolean, enum: [true]}, {type: object, additionalProperties: false}]}

@@ -12,7 +12,17 @@ import (
 
 // Validate enforces the invariants that make the plan safe to render and apply.
 func (p ApprovalPlan) Validate() error {
-	if err := p.validatePathSubjects(); err != nil {
+	return p.validate(true)
+}
+
+// validateStored enforces structural invariants on a previously persisted plan
+// without failing on post-offer live filesystem drift.
+func (p ApprovalPlan) validateStored() error {
+	return p.validate(false)
+}
+
+func (p ApprovalPlan) validate(checkLiveFS bool) error {
+	if err := p.validatePathSubjects(checkLiveFS); err != nil {
 		return err
 	}
 	if strings.TrimSpace(p.ID) == "" || strings.TrimSpace(p.ActionDigest) == "" {

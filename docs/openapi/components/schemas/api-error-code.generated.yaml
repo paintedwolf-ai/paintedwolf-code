@@ -7,6 +7,7 @@ components:
       description: Closed machine-readable error identity emitted by the private Den-sidecar API.
       enum:
         - approval_capacity_exceeded
+        - approval_path_unavailable
         - source_view_not_found
         - source_view_revision_changed
         - source_view_capacity
