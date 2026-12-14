@@ -296,12 +296,6 @@ func buildReaderFacts(
 		PythonResolvesSecrets:          host.PythonSession.RequestAuthority(offeredSet["python"], host.PythonServices, effects).ResolvesSecrets,
 		ProfileHasManagedSecrets:       len(nativeSecretTools) > 0 && allPresent(nativeSecretTools, offeredSet),
 		ProfileHasPageControls:         hasToolFamily(offeredSet, "page"),
-		ProfileHasRecallHeldCall:       recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "held.call"),
-		ProfileHasRecallQuery:          recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected),
-		ProfileHasRecallSharedFindings: recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "shared.findings"),
-		ProfileHasRecallSourceHistory:  recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "source.history"),
-		ProfileHasRecallWorkerHistory:  recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "worker.history"),
-		ProfileHasRecallWorkflowReview: recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, "workflow.review"),
 		ProfileHasRetrieval:            profileHasRetrievalTool(offeredSet),
 		ProfileHasScanDrilldown:        profileHasScanDrilldownTools(offeredSet),
 		ProfileHasTerminalCapture:      command.externalExec,
@@ -337,6 +331,7 @@ func buildReaderFacts(
 		WebSearchEnabled:               host.WebSearch,
 	}
 
+	populateRecallReaderFacts(offeredSet, profile, effectiveSchemas, explicitProjected, host.RootCount, &f)
 	if isCoordinator {
 		if err := fillCoordinatorReaderFacts(host.Profiles, surfaceID, offered, requestable, offeredSet, command.mutation, command.externalExec, schemas, &f); err != nil {
 			return nil, nil, err
@@ -351,6 +346,22 @@ func buildReaderFacts(
 		return nil, nil, err
 	}
 	return f.Map(), effectiveSchemas, nil
+}
+
+func populateRecallReaderFacts(
+	offeredSet map[string]bool,
+	profile sandbox.ToolProfile,
+	effectiveSchemas map[string]map[string]any,
+	explicitProjected bool,
+	rootCount int,
+	f *ReaderFacts,
+) {
+	f.ProfileHasRecallQuery = recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected)
+	f.ProfileHasRecallHeldCall = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "held.call")
+	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
+	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
+	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
+	f.ProfileHasRecallWorkflowReview = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "workflow.review")
 }
 
 func recallQueryAdmitted(

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -677,28 +678,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
-// the production session/catalog.Service resolver across two distinct persisted
-// projects sharing one installed device-scoped profile ("custom_recall_profile")
-// plus a shared guidance unit ("guidance/custom-recall-note"). Project B
-// disables the shared guidance unit (producing distinct project catalog
-// revisions) while its attempted disable of the device-scoped tool profile is
-// refused with DiagProjectScopeRefused, keeping the profile's recall grants and
-// denials intact across both sessions. Also verifies a missing-profile
-// fail-closed control. Opposite active per-view policies for the same profile
-// ID are covered separately by TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
-func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
-	const (
-		customProfileID   = "custom_recall_profile"
-		customProfileUnit = "tools/profiles/custom_recall_profile"
-		sharedGuidance    = "guidance/custom-recall-note"
-	)
-	t.Setenv(configdir.EnvConfigDir, t.TempDir())
-	ctx := t.Context()
-	moduleRoot := configlayout.FindModuleRoot()
-
-	// Install a real extension pack providing a device-scoped tool profile and a
-	// shared guidance unit into the isolated device config dir.
+func installRecallOverlayPackForTest(t *testing.T, customProfileID string) {
+	t.Helper()
 	packDir := filepath.Join(t.TempDir(), "recall-overlay-pack")
 	testutil.FailErr(t, "mkdir pack profiles", os.MkdirAll(filepath.Join(packDir, "tools", "profiles"), 0o755))
 	testutil.FailErr(t, "mkdir pack guidance", os.MkdirAll(filepath.Join(packDir, "guidance"), 0o755))
@@ -720,6 +701,47 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 		Source:  "file://" + packDir,
 		Version: "^1.0.0",
 	})
+}
+
+func createPersistedChildSessionForTest(
+	t *testing.T,
+	ctx context.Context,
+	st *store.Repositories,
+	sqlDB *db.Store,
+	projectID, rootDir string,
+) *api.Session {
+	t.Helper()
+	root, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projectID)
+	testutil.FailErr(t, "create root session", err)
+	child, err := st.Sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "repo-researcher"})
+	testutil.FailErr(t, "create child session", err)
+	sess, err := st.Sessions.Get(ctx, child.ID)
+	testutil.FailErr(t, "reload child session", err)
+	testdbseed.InsertSessionWithRoot(t, sqlDB, sess.ID, projectID, rootDir)
+	return sess
+}
+
+// TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation exercises
+// the production session/catalog.Service resolver across two distinct persisted
+// projects sharing one installed device-scoped profile ("custom_recall_profile")
+// plus a shared guidance unit ("guidance/custom-recall-note"). Project B
+// disables the shared guidance unit (producing distinct project catalog
+// revisions) while its attempted disable of the device-scoped tool profile is
+// refused with DiagProjectScopeRefused, keeping the profile's recall grants and
+// denials intact across both sessions. Also verifies a missing-profile
+// fail-closed control. Opposite active per-view policies for the same profile
+// ID are covered separately by TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
+func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
+	const (
+		customProfileID   = "custom_recall_profile"
+		customProfileUnit = "tools/profiles/custom_recall_profile"
+		sharedGuidance    = "guidance/custom-recall-note"
+	)
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	ctx := t.Context()
+	moduleRoot := configlayout.FindModuleRoot()
+
+	installRecallOverlayPackForTest(t, customProfileID)
 
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "trust-surfaces.yaml"))
 	testutil.FailErr(t, "NewTrustSurfacesStoreAt", err)
@@ -743,24 +765,11 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 
 	sqlDB := testdbfixture.OpenPath(t, filepath.Join(t.TempDir(), "store.db"))
 	st := storetest.New(t, pA.ID, pB.ID)
-	rootA, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, pA.ID)
-	testutil.FailErr(t, "create rootA", err)
-	childA, err := st.Sessions.CreateChild(ctx, rootA, api.SpawnChildRequest{AgentType: "repo-researcher"})
-	testutil.FailErr(t, "create childA", err)
-	sessA, err := st.Sessions.Get(ctx, childA.ID)
-	testutil.FailErr(t, "reload sessA", err)
-
-	rootB, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, pB.ID)
-	testutil.FailErr(t, "create rootB", err)
-	childB, err := st.Sessions.CreateChild(ctx, rootB, api.SpawnChildRequest{AgentType: "repo-researcher"})
-	testutil.FailErr(t, "create childB", err)
-	sessB, err := st.Sessions.Get(ctx, childB.ID)
-	testutil.FailErr(t, "reload sessB", err)
+	sessA := createPersistedChildSessionForTest(t, ctx, st, sqlDB, pA.ID, dirA)
+	sessB := createPersistedChildSessionForTest(t, ctx, st, sqlDB, pB.ID, dirB)
 	if sessA.ProjectID != pA.ID || sessB.ProjectID != pB.ID || sessA.ProjectID == sessB.ProjectID {
 		t.Fatalf("expected distinct persisted project IDs, got A=%q B=%q", sessA.ProjectID, sessB.ProjectID)
 	}
-	testdbseed.InsertSessionWithRoot(t, sqlDB, sessA.ID, pA.ID, dirA)
-	testdbseed.InsertSessionWithRoot(t, sqlDB, sessB.ID, pB.ID, dirB)
 
 	boot, err := extpacks.ResolveCatalog(ctx, nil, nil)
 	testutil.FailErr(t, "ResolveCatalog boot", err)
