@@ -58,12 +58,14 @@ func TestProfilePolicyEngineRecallBoundaryDelegationAndFallbacks(t *testing.T) {
 
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{
 		{
-			ID:          "record-only",
-			RecallViews: map[string]bool{"source.history": true},
+			ID:               "record-only",
+			Tools:            map[string]bool{"recall": true},
+			RecallViewGrants: map[string]bool{"source.history": true},
+			RecallRecordOnly: true,
 		},
 		{
 			ID:        "denied",
-			DenyTools: map[string]bool{"recall": true},
+			DenyTools: []string{"recall"},
 		},
 	})
 	policy := toolprofiles.NewProfilePolicyEngine(boundary)
