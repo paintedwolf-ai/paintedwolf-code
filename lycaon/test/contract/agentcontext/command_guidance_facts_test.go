@@ -198,6 +198,7 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 		name              string
 		tools             []string
 		recallViews       []string
+		denyRecallViews   []string
 		page, terminal    bool
 		open, read, send  bool
 		snapshot, capture bool
@@ -209,6 +210,7 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 		{name: "snapshot only", tools: []string{"terminal_snapshot"}, terminal: true, snapshot: true},
 		{name: "held terminal", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, terminal: true, open: true, read: true, send: true, snapshot: true},
 		{name: "held terminal without terminal.output", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, terminal: true, open: true, send: true, snapshot: true},
+		{name: "held terminal with denied terminal.output", tools: []string{"terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, denyRecallViews: []string{"terminal.output"}, terminal: true, open: true, send: true, snapshot: true},
 		{name: "partial terminal", tools: []string{"terminal_open", "terminal_snapshot"}, terminal: true, open: true, snapshot: true},
 		{name: "command and terminal_open", tools: []string{"command", "terminal_open"}, terminal: true, open: true, capture: true},
 		{name: "all routes", tools: []string{"command", "capture_page", "terminal_open", "recall", "terminal_send", "terminal_snapshot"}, recallViews: []string{"terminal.output"}, page: true, terminal: true, open: true, read: true, send: true, snapshot: true, capture: true},
@@ -218,16 +220,21 @@ func TestCommandVisualGuidanceUsesOfferedCaptureRoutes(t *testing.T) {
 			for _, name := range tc.tools {
 				tools[name] = true
 			}
-			recallViews := make(map[string]bool, len(tc.recallViews))
+			recallGrants := make(map[string]bool, len(tc.recallViews))
 			for _, view := range tc.recallViews {
-				recallViews[view] = true
+				recallGrants[view] = true
+			}
+			recallDenies := make(map[string]bool, len(tc.denyRecallViews))
+			for _, view := range tc.denyRecallViews {
+				recallDenies[view] = true
 			}
 			reader, err := prompts.NewReader(prompts.HostFacts{
 				Profiles: []sandbox.ToolProfile{{
-					ID:             "worker",
-					Tools:          tools,
-					RecallViews:    recallViews,
-					CommandEffects: toolcontract.AllCommandEffects(),
+					ID:               "worker",
+					Tools:            tools,
+					RecallViewGrants: recallGrants,
+					RecallViewDenies: recallDenies,
+					CommandEffects:   toolcontract.AllCommandEffects(),
 				}},
 				RootCount: 1,
 				WebSearch: true,

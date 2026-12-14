@@ -436,18 +436,25 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 			if profiles[i].ID == prompts.CoordinatorProfileID {
 				profiles[i].CommandEffects = c.effects
 				if len(c.recallViews) > 0 {
-					views := maps.Clone(profiles[i].RecallViews)
-					if views == nil {
-						views = map[string]bool{}
+					grants := maps.Clone(profiles[i].RecallViewGrants)
+					if grants == nil {
+						grants = map[string]bool{}
+					}
+					denies := maps.Clone(profiles[i].RecallViewDenies)
+					if denies == nil {
+						denies = map[string]bool{}
 					}
 					for view, allowed := range c.recallViews {
 						if allowed {
-							views[view] = true
+							grants[view] = true
+							delete(denies, view)
 						} else {
-							delete(views, view)
+							delete(grants, view)
+							denies[view] = true
 						}
 					}
-					profiles[i].RecallViews = views
+					profiles[i].RecallViewGrants = grants
+					profiles[i].RecallViewDenies = denies
 				}
 			}
 		}
@@ -468,20 +475,26 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		}
 	}
 	names := append(slices.Collect(maps.Keys(base.Tools)), extra...)
-	workerViews := maps.Clone(base.RecallViews)
+	workerGrants := maps.Clone(base.RecallViewGrants)
+	workerDenies := maps.Clone(base.RecallViewDenies)
 	if len(c.recallViews) > 0 {
-		if workerViews == nil {
-			workerViews = map[string]bool{}
+		if workerGrants == nil {
+			workerGrants = map[string]bool{}
+		}
+		if workerDenies == nil {
+			workerDenies = map[string]bool{}
 		}
 		for view, allowed := range c.recallViews {
 			if allowed {
-				workerViews[view] = true
+				workerGrants[view] = true
+				delete(workerDenies, view)
 			} else {
-				delete(workerViews, view)
+				delete(workerGrants, view)
+				workerDenies[view] = true
 			}
 		}
 	}
-	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, RecallViews: workerViews, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
+	profile := sandbox.ToolProfile{ID: skillCaseProfileID, Tools: map[string]bool{}, StickyTools: map[string]bool{}, DeferredTools: map[string]bool{}, RecallViewGrants: workerGrants, RecallViewDenies: workerDenies, WriteGlobs: base.WriteGlobs, ReadGlobs: base.ReadGlobs, CommandEffects: c.effects}
 	var immediate, deferred []string
 	for _, name := range names {
 		// toolpolicy's listing drops addressed-session tools from a worker child.
