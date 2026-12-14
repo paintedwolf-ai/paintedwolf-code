@@ -57,8 +57,6 @@ func CloseLLMDebug() {
 	manifestSeen = sync.Map{}
 	promptCacheObsOnce = sync.Once{}
 	promptCacheObsLog = nil
-	// Capture references are file-scoped.
-	resetCaptureBodyRefs()
 }
 
 // CloseSSEDebug closes SSE capture and clears its lazy state.
