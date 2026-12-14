@@ -100,6 +100,7 @@ describe("generated vocabulary groupings", () => {
       id,
       label: id,
       binary: id,
+      binary_found: false,
       categories: [id as ScanCategory],
       added: false,
     }));
