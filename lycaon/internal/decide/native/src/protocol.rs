@@ -113,6 +113,30 @@ pub struct Request {
     pub candidates: Vec<String>,
 }
 
+/// Machine-readable RPC error classification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    UnreadableRequest,
+    ProtocolError,
+    InvalidQuestion,
+    HeadError,
+    Internal,
+}
+
+impl ErrorCode {
+    fn from_error(err: &Error) -> Self {
+        match err {
+            Error::Protocol(_) => Self::ProtocolError,
+            Error::Question { .. } | Error::NoQuestions => Self::InvalidQuestion,
+            Error::Head(_) | Error::HeadNotLoaded { .. } | Error::HeadBackboneMismatch { .. } => {
+                Self::HeadError
+            }
+            _ => Self::Internal,
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 pub struct Response {
     pub id: i64,
@@ -128,6 +152,8 @@ pub struct Response {
     pub scores: Option<Vec<f32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<ErrorCode>,
 }
 
 /// Answer one request.
@@ -215,17 +241,22 @@ pub fn serve(engine: &Engine, input: impl BufRead, mut output: impl Write) -> st
         let resp = match serde_json::from_str::<Request>(line) {
             Ok(req) => match handle(engine, &req) {
                 Ok(response) => response,
-                Err(error @ (Error::Device(_) | Error::Mlx(_))) => {
+                Err(error @ (Error::Device(_)
+                    | Error::DeviceFeatureUnavailable { .. }
+                    | Error::DevicePanic { .. }
+                    | Error::Mlx(_))) => {
                     return Err(std::io::Error::other(error.to_string()));
                 }
                 Err(error) => Response {
                     id: req.id,
+                    error_code: Some(ErrorCode::from_error(&error)),
                     error: Some(error.to_string()),
                     ..Default::default()
                 },
             },
             Err(e) => Response {
                 id: 0,
+                error_code: Some(ErrorCode::UnreadableRequest),
                 error: Some(format!("unreadable request: {e}")),
                 ..Default::default()
             },
@@ -365,7 +396,7 @@ mod tests {
         assert_eq!(replies[4]["id"], 5);
         assert!(replies[4]["error"].as_str().unwrap().contains("criteria"));
         assert_eq!(replies[5]["id"], 0);
-        assert!(replies[5]["error"].as_str().unwrap().contains("unreadable"));
+        assert_eq!(replies[5]["error_code"], "unreadable_request");
         assert_eq!(replies[6]["id"], 7);
         assert!(replies[6]["error"].as_str().unwrap().contains("bogus"));
     }

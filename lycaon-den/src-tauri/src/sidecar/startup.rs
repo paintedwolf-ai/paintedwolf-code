@@ -111,34 +111,55 @@ pub(super) struct StartupProgress {
     pub(super) silence_ms: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum StartupLineError {
+    Io(String),
+    ClosedMidRecord,
+    RecordTooLarge { max_bytes: usize },
+    InvalidUtf8(String),
+}
+
+impl std::fmt::Display for StartupLineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(msg) => write!(f, "read engine startup protocol: {msg}"),
+            Self::ClosedMidRecord => f.write_str("engine closed the startup protocol mid-record"),
+            Self::RecordTooLarge { max_bytes } => {
+                write!(f, "engine startup record exceeded {max_bytes} bytes")
+            }
+            Self::InvalidUtf8(msg) => write!(f, "engine startup record is not UTF-8: {msg}"),
+        }
+    }
+}
+
 pub(super) fn read_bounded_startup_line<R: BufRead>(
     reader: &mut R,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, StartupLineError> {
     let mut bytes = Vec::with_capacity(512);
     loop {
         let available = reader
             .fill_buf()
-            .map_err(|err| format!("read engine startup protocol: {err}"))?;
+            .map_err(|err| StartupLineError::Io(err.to_string()))?;
         if available.is_empty() {
             return if bytes.is_empty() {
                 Ok(None)
             } else {
-                Err("engine closed the startup protocol mid-record".into())
+                Err(StartupLineError::ClosedMidRecord)
             };
         }
         let newline = available.iter().position(|byte| *byte == b'\n');
         let take = newline.map_or(available.len(), |index| index + 1);
         if bytes.len() + take > STARTUP_RECORD_MAX_BYTES {
-            return Err(format!(
-                "engine startup record exceeded {STARTUP_RECORD_MAX_BYTES} bytes"
-            ));
+            return Err(StartupLineError::RecordTooLarge {
+                max_bytes: STARTUP_RECORD_MAX_BYTES,
+            });
         }
         bytes.extend_from_slice(&available[..take]);
         reader.consume(take);
         if newline.is_some() {
             return String::from_utf8(bytes)
                 .map(Some)
-                .map_err(|err| format!("engine startup record is not UTF-8: {err}"));
+                .map_err(|err| StartupLineError::InvalidUtf8(err.to_string()));
         }
     }
 }
@@ -180,7 +201,7 @@ pub(super) fn read_startup_records<R: Read>(
                 }
             },
             Err(err) => {
-                let _ = tx.send(Err(err));
+                let _ = tx.send(Err(err.to_string()));
                 return;
             }
         }

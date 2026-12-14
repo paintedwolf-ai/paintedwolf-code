@@ -354,9 +354,9 @@ impl Engine {
         if self.heads.is_empty() {
             return Ok(&self.base);
         }
-        self.heads
-            .get(name)
-            .ok_or_else(|| Error::Head(format!("head {name:?} is not loaded; loaded: {:?}", self.loaded_heads())))
+        self.heads.get(name).ok_or_else(|| Error::HeadNotLoaded {
+            name: name.to_string(), loaded: self.loaded_heads().into_iter().map(String::from).collect(),
+        })
     }
 
     /// The names of the heads that loaded, in catalog order.
@@ -518,11 +518,9 @@ pub(crate) fn millis(d: Duration) -> f64 {
 fn load_head(runtime: &Runtime, path: &Path, backbone: &str) -> Result<(String, RuntimeHead)> {
     let meta = heads::read_metadata_of(path)?;
     if meta.backbone != backbone {
-        return Err(Error::Head(format!(
-            "{}: trained on {}, but this checkpoint's encoder is {backbone}",
-            path.display(),
-            meta.backbone
-        )));
+        return Err(Error::HeadBackboneMismatch {
+            path: path.display().to_string(), head_backbone: meta.backbone, checkpoint_backbone: backbone.to_string(),
+        });
     }
     let head = runtime.load_head(path, &path.display().to_string())?;
     Ok((meta.label, head))
@@ -657,8 +655,8 @@ mod tests {
         // The loaded head answers; a head that did not load is refused rather than
         // answered by the checkpoint's own untrained head.
         assert_eq!(engine.rank(HEAD_CODE_RANK, "pick", &candidates).unwrap().len(), 1);
-        let refused = engine.rank(HEAD_WEB_RANK, "pick", &candidates).unwrap_err().to_string();
-        assert!(refused.contains("not loaded"), "{refused}");
+        let refused = engine.rank(HEAD_WEB_RANK, "pick", &candidates).unwrap_err();
+        assert!(matches!(refused, Error::HeadNotLoaded { ref name, .. } if name == HEAD_WEB_RANK), "{refused}");
         // Warming never depends on which heads loaded.
         engine.warm().unwrap();
     }
@@ -678,10 +676,7 @@ mod tests {
             Ok(_) => panic!("a head from another backbone loaded"),
             Err(e) => e,
         };
-        assert!(
-            matches!(err, Error::Head(ref m) if m.contains("trained on answerdotai/ModernBERT-large")),
-            "{err}"
-        );
+        assert!(matches!(err, Error::HeadBackboneMismatch { ref head_backbone, ref checkpoint_backbone, .. } if head_backbone == "answerdotai/ModernBERT-large" && checkpoint_backbone == "tiny"), "{err}");
     }
 
     #[test]

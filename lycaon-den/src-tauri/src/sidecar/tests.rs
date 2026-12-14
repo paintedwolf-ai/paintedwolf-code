@@ -214,7 +214,12 @@ fn startup_protocol_reader_bounds_each_record() {
     let oversized = vec![b'x'; STARTUP_RECORD_MAX_BYTES + 1];
     let mut reader = BufReader::new(std::io::Cursor::new(oversized));
     let err = read_bounded_startup_line(&mut reader).expect_err("oversized startup record");
-    assert!(err.contains("exceeded"), "unexpected error: {err}");
+    assert_eq!(
+        err,
+        startup::StartupLineError::RecordTooLarge {
+            max_bytes: STARTUP_RECORD_MAX_BYTES
+        }
+    );
 }
 
 #[cfg(unix)]
@@ -672,12 +677,30 @@ fn the_engine_log_records_unexpected_exits_and_nothing_else() {
     };
     // An exit the supervisor answers is logged with its cause; a healthy or idle engine logs nothing.
     let restarting = supervisor::EngineState::Restarting { exit: exit.clone(), attempt: 2 };
-    let line = supervisor::log_line(&restarting).expect("a restart is logged");
-    assert!(line.contains(&exit.description) && line.contains('2') && line.ends_with('\n'), "{line}");
+    assert_eq!(
+        supervisor::log_event(&restarting),
+        Some(supervisor::LogEvent::Restarting {
+            description: &exit.description,
+            attempt: 2,
+        })
+    );
+    assert!(supervisor::log_line(&restarting).expect("a restart is logged").ends_with('\n'));
     let gave_up = supervisor::EngineState::Stopped { exit: exit.clone(), failure: None, restart_required: false };
-    assert!(supervisor::log_line(&gave_up).expect("giving up is logged").contains(&exit.description));
+    assert_eq!(
+        supervisor::log_event(&gave_up),
+        Some(supervisor::LogEvent::StoppedAfterRepeatedExits {
+            description: &exit.description,
+        })
+    );
     let refused = supervisor::EngineState::Stopped { exit: exit.clone(), failure: Some("store locked".into()), restart_required: false };
-    assert!(supervisor::log_line(&refused).expect("a refused replacement is logged").contains("store locked"));
+    assert_eq!(
+        supervisor::log_event(&refused),
+        Some(supervisor::LogEvent::StoppedReplacementFailed {
+            failure: "store locked",
+        })
+    );
+    assert!(supervisor::log_event(&supervisor::EngineState::Idle).is_none());
+    assert!(supervisor::log_event(&supervisor::EngineState::Running { generation: 1 }).is_none());
     assert!(supervisor::log_line(&supervisor::EngineState::Idle).is_none());
     assert!(supervisor::log_line(&supervisor::EngineState::Running { generation: 1 }).is_none());
 }
