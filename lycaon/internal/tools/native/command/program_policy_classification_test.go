@@ -832,7 +832,7 @@ func TestBindPythonArgvCatalogGrammar(t *testing.T) {
 	tests := []struct {
 		name     string
 		argv     []string
-		wantMode pythonruntime.ExecutionMode
+		wantMode commandprogram.PythonExecutionMode
 		wantCode string
 		wantScr  string
 		wantMod  string
@@ -842,46 +842,46 @@ func TestBindPythonArgvCatalogGrammar(t *testing.T) {
 		{
 			name:     "python3 -c preserves trailing flags as script args",
 			argv:     []string{"python3", "-c", "import sys; print(sys.argv)", "a", "--flag", "-m", "foo"},
-			wantMode: pythonruntime.ModeCode,
+			wantMode: commandprogram.PythonModeCode,
 			wantCode: "import sys; print(sys.argv)",
 			wantArgs: []string{"a", "--flag", "-m", "foo"},
 		},
 		{
 			name:     "python -u -c attached code",
 			argv:     []string{"python", "-u", "-cprint(1)", "x"},
-			wantMode: pythonruntime.ModeCode,
+			wantMode: commandprogram.PythonModeCode,
 			wantCode: "print(1)",
 			wantArgs: []string{"x"},
 		},
 		{
 			name:     "python3 -m module preserves args",
 			argv:     []string{"python3", "-m", "json.tool", "--sort-keys", "in.json"},
-			wantMode: pythonruntime.ModeModule,
+			wantMode: commandprogram.PythonModeModule,
 			wantMod:  "json.tool",
 			wantArgs: []string{"--sort-keys", "in.json"},
 		},
 		{
 			name:     "python3 explicit stdin with args",
 			argv:     []string{"python3", "-", "arg1", "--opt"},
-			wantMode: pythonruntime.ModeStdin,
+			wantMode: commandprogram.PythonModeStdin,
 			wantArgs: []string{"arg1", "--opt"},
 		},
 		{
 			name:     "bare python reads stdin",
 			argv:     []string{"python"},
-			wantMode: pythonruntime.ModeStdin,
+			wantMode: commandprogram.PythonModeStdin,
 		},
 		{
 			name:     "python3 workspace script with args",
 			argv:     []string{"python3", "-B", "scripts/run.py", "--mode", "fast"},
-			wantMode: pythonruntime.ModeScript,
+			wantMode: commandprogram.PythonModeScript,
 			wantScr:  "scripts/run.py",
 			wantArgs: []string{"--mode", "fast"},
 		},
 		{
 			name:     "python3 double-dash script starting with dash",
 			argv:     []string{"python3", "--", "-weird.py", "1"},
-			wantMode: pythonruntime.ModeScript,
+			wantMode: commandprogram.PythonModeScript,
 			wantScr:  "-weird.py",
 			wantArgs: []string{"1"},
 		},
@@ -1319,20 +1319,20 @@ func TestPC01BindPythonArgvAndRuntimeParsing(t *testing.T) {
 	cases := []struct {
 		name      string
 		argv      []string
-		wantMode  pythonruntime.ExecutionMode
+		wantMode  commandprogram.PythonExecutionMode
 		wantVer   bool
 		wantHelp  bool
 		wantUnsup bool
 		wantVal   string
 		wantArgs  []string
 	}{
-		{name: "inline code", argv: []string{"python3", "-c", "print(1)", "a"}, wantMode: pythonruntime.ModeCode, wantVal: "print(1)", wantArgs: []string{"a"}},
-		{name: "stdin dash", argv: []string{"python", "-", "x"}, wantMode: pythonruntime.ModeStdin, wantArgs: []string{"x"}},
-		{name: "bare stdin", argv: []string{"python3"}, wantMode: pythonruntime.ModeStdin},
-		{name: "module", argv: []string{"python3", "-m", "http.server", "8000"}, wantMode: pythonruntime.ModeModule, wantVal: "http.server", wantArgs: []string{"8000"}},
-		{name: "extensionless script after options", argv: []string{"python3", "-u", "-B", "bin/check", "--flag"}, wantMode: pythonruntime.ModeScript, wantVal: "bin/check", wantArgs: []string{"--flag"}},
-		{name: "script after CPython -W option", argv: []string{"python3", "-W", "ignore", "app.py", "arg"}, wantMode: pythonruntime.ModeScript, wantVal: "app.py", wantUnsup: true, wantArgs: []string{"arg"}},
-		{name: "module after CPython -X option", argv: []string{"python3", "-X", "utf8", "-m", "pkg.mod"}, wantMode: pythonruntime.ModeModule, wantVal: "pkg.mod", wantUnsup: true},
+		{name: "inline code", argv: []string{"python3", "-c", "print(1)", "a"}, wantMode: commandprogram.PythonModeCode, wantVal: "print(1)", wantArgs: []string{"a"}},
+		{name: "stdin dash", argv: []string{"python", "-", "x"}, wantMode: commandprogram.PythonModeStdin, wantArgs: []string{"x"}},
+		{name: "bare stdin", argv: []string{"python3"}, wantMode: commandprogram.PythonModeStdin},
+		{name: "module", argv: []string{"python3", "-m", "http.server", "8000"}, wantMode: commandprogram.PythonModeModule, wantVal: "http.server", wantArgs: []string{"8000"}},
+		{name: "extensionless script after options", argv: []string{"python3", "-u", "-B", "bin/check", "--flag"}, wantMode: commandprogram.PythonModeScript, wantVal: "bin/check", wantArgs: []string{"--flag"}},
+		{name: "script after CPython -W option", argv: []string{"python3", "-W", "ignore", "app.py", "arg"}, wantMode: commandprogram.PythonModeScript, wantVal: "app.py", wantUnsup: true, wantArgs: []string{"arg"}},
+		{name: "module after CPython -X option", argv: []string{"python3", "-X", "utf8", "-m", "pkg.mod"}, wantMode: commandprogram.PythonModeModule, wantVal: "pkg.mod", wantUnsup: true},
 		{name: "version short", argv: []string{"python3", "-V"}, wantVer: true},
 		{name: "version long", argv: []string{"python", "--version"}, wantVer: true},
 		{name: "version verbose", argv: []string{"python3", "-VV"}, wantVer: true},

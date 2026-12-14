@@ -1,9 +1,16 @@
 package commandprogram
 
-import (
-	"strings"
+import "strings"
 
-	"github.com/lycaon/lycaon/internal/pythonruntime"
+// PythonExecutionMode classifies how a bound python/python3 invocation obtains
+// its program source without pulling runtime packages into commandprogram.
+type PythonExecutionMode string
+
+const (
+	PythonModeCode   PythonExecutionMode = "code"
+	PythonModeScript PythonExecutionMode = "script"
+	PythonModeModule PythonExecutionMode = "module"
+	PythonModeStdin  PythonExecutionMode = "stdin"
 )
 
 // PythonArgvError reports an invalid python/python3 argv form without pulling
@@ -21,7 +28,7 @@ func (e *PythonArgvError) Error() string { return e.Reason }
 // command stage before execution.
 type BoundPythonInvocation struct {
 	Command                     string
-	Mode                        pythonruntime.ExecutionMode
+	Mode                        PythonExecutionMode
 	Code                        string
 	Script                      string
 	Module                      string
@@ -58,7 +65,7 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 			continue
 		}
 		if !endOfOptions && word == "-" {
-			out.Mode = pythonruntime.ModeStdin
+			out.Mode = PythonModeStdin
 			out.Args = append([]string(nil), argv[i+1:]...)
 			return out, nil
 		}
@@ -91,13 +98,13 @@ func BindPythonArgv(argv []string) (BoundPythonInvocation, error) {
 			continue
 		}
 		// Script operand: everything after it is preserved verbatim as sys.argv[1:].
-		out.Mode = pythonruntime.ModeScript
+		out.Mode = PythonModeScript
 		out.Script = word
 		out.Args = append([]string(nil), argv[i+1:]...)
 		return out, nil
 	}
 	// Bare `python` or `python3` with no script/module reads program source from stdin.
-	out.Mode = pythonruntime.ModeStdin
+	out.Mode = PythonModeStdin
 	return out, nil
 }
 
@@ -126,7 +133,7 @@ func parsePythonShortCluster(out *BoundPythonInvocation, argv []string, i int) (
 			return i + 1, true, nil
 		case 'c':
 			if rest := body[j+1:]; rest != "" {
-				out.Mode = pythonruntime.ModeCode
+				out.Mode = PythonModeCode
 				out.Code = rest
 				out.Args = append([]string(nil), argv[i+1:]...)
 				return len(argv), true, nil
@@ -134,13 +141,13 @@ func parsePythonShortCluster(out *BoundPythonInvocation, argv []string, i int) (
 			if i+1 >= len(argv) {
 				return 0, false, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: out.Command, Option: "-c", Reason: "-c requires a program string"}
 			}
-			out.Mode = pythonruntime.ModeCode
+			out.Mode = PythonModeCode
 			out.Code = argv[i+1]
 			out.Args = append([]string(nil), argv[i+2:]...)
 			return len(argv), true, nil
 		case 'm':
 			if rest := body[j+1:]; rest != "" {
-				out.Mode = pythonruntime.ModeModule
+				out.Mode = PythonModeModule
 				out.Module = rest
 				out.Args = append([]string(nil), argv[i+1:]...)
 				return len(argv), true, nil
@@ -148,7 +155,7 @@ func parsePythonShortCluster(out *BoundPythonInvocation, argv []string, i int) (
 			if i+1 >= len(argv) || strings.TrimSpace(argv[i+1]) == "" {
 				return 0, false, &PythonArgvError{Code: "COMMAND_OPERAND_INVALID", Command: out.Command, Option: "-m", Reason: "-m requires a module name"}
 			}
-			out.Mode = pythonruntime.ModeModule
+			out.Mode = PythonModeModule
 			out.Module = argv[i+1]
 			out.Args = append([]string(nil), argv[i+2:]...)
 			return len(argv), true, nil
