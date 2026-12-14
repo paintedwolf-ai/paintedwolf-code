@@ -52,8 +52,8 @@ func orderedGateFeedback(file string, doc *yaml.Node, sets []LiteralSet) {
 	}
 	var gate struct {
 		ID, Purpose string
-		Satisfy []string
-		Auto []string `yaml:"satisfy_auto"`
+		Satisfy     []string
+		Auto        []string `yaml:"satisfy_auto"`
 		Coordinator []string `yaml:"satisfy_coordinator"`
 	}
 	if err := doc.Decode(&gate); err != nil || gate.ID+".yaml" != path.Base(file) || strings.TrimSpace(gate.Purpose) == "" {
