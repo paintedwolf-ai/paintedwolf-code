@@ -67,3 +67,20 @@ func TestPlatformNamesComeFromTheTargetDeclaration(t *testing.T) {
 		t.Fatalf("Platforms lists %d, want %d", got, len(targetPlatforms))
 	}
 }
+
+func TestPythonVenvBinDirByTargetPlatform(t *testing.T) {
+	cases := []struct {
+		goos string
+		want string
+	}{
+		{"darwin", "bin"},
+		{"linux", "bin"},
+		{"windows", "Scripts"},
+		{"plan9", "bin"},
+	}
+	for _, tc := range cases {
+		if got := TargetConventions(tc.goos).PythonVenvBinDir; got != tc.want {
+			t.Errorf("TargetConventions(%q).PythonVenvBinDir = %q, want %q", tc.goos, got, tc.want)
+		}
+	}
+}
