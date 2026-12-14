@@ -675,34 +675,27 @@ describe("project-scoped location cache invalidation", () => {
   it("re-renders owning project markdown when locations arrive while unrelated projects keep cached output", () => {
     const projectA = "p-loc-cache-a";
     const projectB = "p-loc-cache-b";
-    const outPath = "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json";
-    const source = "Inspect `dashboard.json` for details.";
-    const navA = buildProseNavigationIndex([
-      {
-        id: "ref-a",
-        syntax: "code",
-        status: "resolved",
-        explicit: true,
-        mention: "dashboard.json",
-        project_id: projectA,
-        root_id: "outside-a",
-        path: outPath,
-        entry_kind: "file",
-      },
-    ]);
-    const navB = buildProseNavigationIndex([
-      {
-        id: "ref-b",
-        syntax: "code",
-        status: "resolved",
-        explicit: true,
-        mention: "dashboard.json",
-        project_id: projectB,
-        root_id: "outside-b",
-        path: outPath,
-        entry_kind: "file",
-      },
-    ]);
+    const anchor = "var/lib/example-workspace/notes";
+    const fileName = "summary.md";
+    const label = "@notes";
+    const outPath = `${anchor}/${fileName}`;
+    const source = `Inspect \`${fileName}\` for details.`;
+    const navFor = (id: string, projectId: string, rootId: string) =>
+      buildProseNavigationIndex([
+        {
+          id,
+          syntax: "code",
+          status: "resolved",
+          explicit: true,
+          mention: fileName,
+          project_id: projectId,
+          root_id: rootId,
+          path: outPath,
+          entry_kind: "file",
+        },
+      ]);
+    const navA = navFor("ref-a", projectA, "outside-a");
+    const navB = navFor("ref-b", projectB, "outside-b");
 
     recordOutsideRoot(projectA, "outside-a");
     recordOutsideRoot(projectB, "outside-b");
@@ -740,7 +733,6 @@ describe("project-scoped location cache invalidation", () => {
       expect(runsB).toBe(1);
       const parsesAfterInitial = parseSpy.mock.calls.length;
 
-      // Refresh request alone does not invalidate cached markdown or trigger re-renders.
       refreshChatLocations(projectA);
       expect(htmlA()).toContain(`data-tip="/${outPath}"`);
       expect(htmlB()).toContain(`data-tip="/${outPath}"`);
@@ -748,28 +740,26 @@ describe("project-scoped location cache invalidation", () => {
       expect(runsB).toBe(1);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterInitial);
 
-      // Actual location data for project A re-renders project A only; project B keeps its cached output.
       const locationsA = [
         {
-          id: "loc-scratch-a",
+          id: "loc-notes-a",
           session_id: "sess-a",
           root_id: "outside-a",
-          label: "@scratch",
+          label,
           kind: "folder" as const,
-          anchor: "Users/me/.config/paintedwolf-dev/scratch/u7",
-          path: "/Users/me/.config/paintedwolf-dev/scratch/u7",
+          anchor,
+          path: `/${anchor}`,
           hidden: false,
           available: true,
         },
       ];
       recordChatLocations(projectA, locationsA);
-      expect(htmlA()).toContain('data-tip="@scratch/dashboard.json"');
+      expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(runsB).toBe(1);
       const parsesAfterUpdateA = parseSpy.mock.calls.length;
       expect(parsesAfterUpdateA).toBe(parsesAfterInitial + 1);
 
-      // Direct call for project B still hits cache (0 new parses) and preserves its tooltip.
       const cachedB = renderMarkdownHtml(source, {
         projectId: projectB,
         navigation: navB,
@@ -778,9 +768,8 @@ describe("project-scoped location cache invalidation", () => {
       expect(cachedB).toContain(`data-tip="/${outPath}"`);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
 
-      // Re-recording equivalent location data for project A does not invalidate cache.
       recordChatLocations(projectA, [{ ...locationsA[0] }]);
-      expect(htmlA()).toContain('data-tip="@scratch/dashboard.json"');
+      expect(htmlA()).toContain(`data-tip="${label}/${fileName}"`);
       expect(runsA).toBe(2);
       expect(parseSpy.mock.calls.length).toBe(parsesAfterUpdateA);
     } finally {
