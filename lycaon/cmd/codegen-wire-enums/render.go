@@ -667,6 +667,8 @@ func renderTSGroups(e EnumDef) ([]byte, error) {
 		for _, value := range members {
 			fmt.Fprintf(&b, "  %q,\n", value.ID)
 		}
+		fmt.Fprintf(&b, "] satisfies %s[]);\n", e.Name)
+	}
 	return b.Bytes(), nil
 }
 
