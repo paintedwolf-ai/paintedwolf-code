@@ -5,6 +5,8 @@ package pkgmanifest_test
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"reflect"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,7 @@ func TestSharedPackagingProducerManifestContract(t *testing.T) {
 			if err != nil {
 				testutil.FailErr(t, "read real producer manifest", err)
 			}
+			checkPayloadFieldAdmission(t, raw)
 			root := t.TempDir()
 			elf := contractRead(t, filepath.Join(corpus, arch+".elf"))
 			for _, entry := range manifest.Payload {
@@ -115,4 +118,56 @@ func contractRead(t *testing.T, path string) []byte {
 		testutil.FailErr(t, "read shared producer corpus", err)
 	}
 	return raw
+}
+
+// Exercise each tagged field on every producer shape. A nullable field must
+// still be present, and its applicable kind determines whether null is valid.
+func checkPayloadFieldAdmission(t *testing.T, raw []byte) {
+	t.Helper()
+	var document map[string]any
+	testutil.FailErr(t, "decode producer payload", json.Unmarshal(raw, &document))
+	rows := document["payload"].([]any)
+	wire := reflect.TypeFor[pkgmanifest.PayloadEntry]()
+	seen := map[string]bool{}
+	for index, entry := range rows {
+		row := entry.(map[string]any)
+		kind := row["kind"].(string)
+		if seen[kind] {
+			continue
+		}
+		seen[kind] = true
+		if len(row) != wire.NumField() {
+			t.Fatalf("%s has %d fields, expected %d", kind, len(row), wire.NumField())
+		}
+		reject := func(label string, changed map[string]any) {
+			t.Helper()
+			rows[index] = changed
+			bad, err := json.Marshal(document)
+			rows[index] = row
+			testutil.FailErr(t, "encode changed payload", err)
+			if _, err := pkgmanifest.Read(bytes.NewReader(bad)); err == nil {
+				t.Fatalf("accepted %s payload with %s", kind, label)
+			}
+		}
+		extra := maps.Clone(row)
+		extra["extra"] = true
+		reject("unknown field", extra)
+		for i:=0; i<wire.NumField(); i++ {
+			field:=wire.Field(i)
+			key:=field.Tag.Get("json")
+			value,found:=row[key]
+			if !found || (value==nil && field.Type.Kind()!=reflect.Pointer) {
+				t.Fatalf("invalid %s producer value for %s: %v",kind,key,value)
+			}
+			changed:=maps.Clone(row)
+			delete(changed,key)
+			reject("missing "+key,changed)
+			changed[key]=true
+			reject("boolean "+key,changed)
+			if value!=nil {
+				changed[key]=nil
+				reject("null "+key,changed)
+			}
+		}
+	}
 }
