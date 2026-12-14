@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
@@ -23,12 +22,9 @@ func policySelectors(r *invariants.Run) selectorProof {
 		result := selectorProof{verified: map[string]bool{}}
 		const root = "lycaon/config/packs/painted-wolf/"
 		const tools = root + "platform/tools/"
-		var native nativemanifest.Config
-		var classes struct {
+		var native struct {
+			Native      map[string][]string `yaml:"native"`
 			ToolClasses map[string][]string `yaml:"tool_classes"`
-		}
-		if err := yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"), &classes); err != nil {
-			return result, err
 		}
 		if err := yaml.Unmarshal(r.Bytes(tools+"native-tools.yaml"), &native); err != nil {
 			return result, err
@@ -56,7 +52,7 @@ func policySelectors(r *invariants.Run) selectorProof {
 			var want []string
 			group := native.Native[spec.group]
 			if spec.group == "scan_drilldown" {
-				group = classes.ToolClasses[spec.group]
+				group = native.ToolClasses[spec.group]
 			}
 			for tool, entry := range schemas.Tools {
 				if spec.group != "" && !slices.Contains(group, tool) {
