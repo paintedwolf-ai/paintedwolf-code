@@ -1608,6 +1608,120 @@ func pc11ScriptedCoordinatorTurnTokens(workload string, step, totalCoord int, oc
 	}
 }
 
+type pc11DeclaredCompactionPolicy struct {
+	budgetTriggerPct         int
+	targetTokensPct          int
+	pruneProtectTailMessages int
+	keepRecentMessages       int
+	summaryMessageTokens     int
+}
+
+// pc11LoadDeclaredCompactionPolicy reads declared compaction bounds directly
+// from shipped compaction.yaml without calling production compaction decision
+// helpers (architecture.md: independent workload oracle).
+func pc11LoadDeclaredCompactionPolicy(cfg ConfigBudgetSnapshot) (pc11DeclaredCompactionPolicy, error) {
+	raw, err := config.Read(config.Rel("packs/painted-wolf/platform/host/compaction.yaml"))
+	if err != nil {
+		return pc11DeclaredCompactionPolicy{}, fmt.Errorf("read compaction.yaml: %w", err)
+	}
+	var doc struct {
+		BudgetTriggerPct         int `yaml:"budget_trigger_pct"`
+		TargetTokensPct          int `yaml:"target_tokens_pct"`
+		PruneProtectTailMessages int `yaml:"prune_protect_tail_messages"`
+		KeepRecentMessages       int `yaml:"keep_recent_messages"`
+		SummaryMessageTokens     int `yaml:"summary_message_tokens"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return pc11DeclaredCompactionPolicy{}, fmt.Errorf("parse compaction.yaml: %w", err)
+	}
+	p := pc11DeclaredCompactionPolicy{
+		budgetTriggerPct:         doc.BudgetTriggerPct,
+		targetTokensPct:          doc.TargetTokensPct,
+		pruneProtectTailMessages: doc.PruneProtectTailMessages,
+		keepRecentMessages:       doc.KeepRecentMessages,
+		summaryMessageTokens:     doc.SummaryMessageTokens,
+	}
+	if cfg.BudgetTriggerPct > 0 {
+		p.budgetTriggerPct = cfg.BudgetTriggerPct
+	}
+	if p.budgetTriggerPct <= 0 {
+		p.budgetTriggerPct = 60
+	}
+	if p.targetTokensPct <= 0 {
+		p.targetTokensPct = 35
+	}
+	if p.pruneProtectTailMessages <= 0 {
+		p.pruneProtectTailMessages = 8
+	}
+	if p.keepRecentMessages < p.pruneProtectTailMessages {
+		p.keepRecentMessages = max(16, p.pruneProtectTailMessages)
+	}
+	if p.summaryMessageTokens <= 0 {
+		p.summaryMessageTokens = 512
+	}
+	return p, nil
+}
+
+// pc11DeclaredCompactionTrigger evaluates the declared compaction policy
+// independently from fixture inputs (percentage threshold, hard ceiling, and
+// row bound). It distinguishes immediate foreground hard-ceiling overflow from
+// background compaction scheduling eligibility.
+func pc11DeclaredCompactionTrigger(
+	budgetEst, effectiveLiveBudget, hardCeiling, curRows, nextRows, maxLiveRows int,
+	policy pc11DeclaredCompactionPolicy,
+) (foregroundFit, rowTriggered, pctTriggered, backgroundEligible bool) {
+	foregroundFit = hardCeiling > 0 && budgetEst > hardCeiling
+	rowTriggered = maxLiveRows > 0 && nextRows > maxLiveRows
+	pctTriggered = effectiveLiveBudget > 0 && policy.budgetTriggerPct > 0 &&
+		budgetEst*100 >= effectiveLiveBudget*policy.budgetTriggerPct
+	backgroundEligible = curRows > policy.pruneProtectTailMessages && (rowTriggered || pctTriggered)
+	return foregroundFit, rowTriggered, pctTriggered, backgroundEligible
+}
+
+type pc11HistTurn struct {
+	capTokens int
+	minTokens int
+	rows      int
+}
+
+// pc11EvaluateBackgroundAdoption distinguishes background scheduling from a
+// justified compaction adoption: it returns adopt=true ONLY when dropping
+// oldest whole turns down to keepRecentRows/targetRoom either relieves a row
+// bound violation or yields a net token reduction strictly greater than the
+// bounded summaryMessageTokens allowance.
+func pc11EvaluateBackgroundAdoption(
+	histTurns []pc11HistTurn,
+	curHistDriver, curRows, targetRoom int,
+	rowTriggered bool,
+	policy pc11DeclaredCompactionPolicy,
+) (dropCount int, adopt bool) {
+	simHist := curHistDriver
+	simRows := curRows
+	droppedTokens := 0
+	for dropCount < len(histTurns) {
+		overTokens := simHist > targetRoom
+		overRows := simRows > policy.keepRecentMessages && simRows-histTurns[dropCount].rows >= policy.pruneProtectTailMessages
+		if !overTokens && !overRows {
+			break
+		}
+		d := histTurns[dropCount]
+		simHist -= d.capTokens
+		simRows -= d.rows
+		droppedTokens += d.capTokens
+		dropCount++
+	}
+	if dropCount == 0 {
+		return 0, false
+	}
+	if rowTriggered && simRows < curRows {
+		return dropCount, true
+	}
+	if droppedTokens > policy.summaryMessageTokens {
+		return dropCount, true
+	}
+	return 0, false
+}
+
 // buildPC11ScriptedWorkloadPlanFromManifest derives a 100% candidate-independent
 // scripted workload plan strictly from shipped repo/fixture sources, YAML
 // configs, AllowanceManifest, window spec, and producer script definitions.
@@ -1639,24 +1753,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	// Row-count compaction bound from canonicalTailBounds (canonical_window.go:21):
 	// min(MaxCompactionRows, max(UncompactedLimit, ModelContextWindow/512)).
 	maxLiveRows := min(messageview.MaxCompactionRows, max(history.UncompactedLimit, manifest.Window.PhysicalWindowTokens/512))
-	defaultComp := compaction.DefaultCompactionConfig()
-	budgetTriggerPct := cfg.BudgetTriggerPct
-	if budgetTriggerPct <= 0 {
-		budgetTriggerPct = defaultComp.BudgetTriggerPct
+	compPolicy, err := pc11LoadDeclaredCompactionPolicy(cfg)
+	if err != nil {
+		return pc11ScriptedWorkloadPlan{}, err
 	}
-	targetTokensPct := defaultComp.TargetTokensPct
-	if targetTokensPct <= 0 {
-		targetTokensPct = 35
-	}
-	protectedTailRows := max(8, defaultComp.PruneProtectTailMessages)
-	keepRecentRows := max(protectedTailRows, defaultComp.KeepRecentMessages)
-	summaryMsgTokens := max(256, defaultComp.SummaryMessageTokens)
-	compCfg := compaction.CompactionConfig{
-		ModelContextWindow: manifest.Window.EffectiveLiveBudgetTokens,
-		BudgetTriggerPct:   budgetTriggerPct,
-		HardCeilingTokens:  hardCeiling,
-		TargetTokens:       manifest.Window.EffectiveLiveBudgetTokens * targetTokensPct / 100,
-	}
+	targetTokens := manifest.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 
 	src, err := measurePC11ExecutableScriptedSources(workload, winSpec.ID, routeKind, cfg, profile, counter)
 	if err != nil {
@@ -1701,11 +1802,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepGap:                2 * time.Second,
 	})
 
-	type pc11HistTurn struct {
-		capTokens int
-		minTokens int
-		rows      int
-	}
 	var histTurns []pc11HistTurn
 	curHistDriver := 0
 	curHistCap := 0
@@ -1738,32 +1834,24 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 
 		authorizedStanding := workload == "worker_fanout" && (step == 2 || step == 3)
 		budgetEst := stepStandingDriver + curHistDriver + stepNewCap + stepPerSendOverhead
-		tokenOverflow := budgetEst > hardCeiling
-		rowOverflow := curRows+stepRows > maxLiveRows
-		sessionTokenPressure := curRows > protectedTailRows && compaction.ShouldCompactSession(budgetEst, compCfg.ModelContextWindow, compCfg)
+		foregroundFit, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
+			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
+			curRows, curRows+stepRows, maxLiveRows, compPolicy,
+		)
 		authorizedCut := false
 		retCap := 0
 		retMin := 0
-		if tokenOverflow || rowOverflow || sessionTokenPressure {
+		if foregroundFit {
 			authorizedCut = true
 			cutCount++
 			if firstCutStep == 0 {
 				firstCutStep = step
 			}
-			// Whole-occurrence accounting:
-			// - Foreground fit (tokenOverflow) drops oldest whole turns to targetRoom.
-			// - Background session compaction (rowOverflow or ShouldCompactSession,
-			//   compaction.go:77-105) summarizes older turns down to keepRecentRows
-			//   and TargetTokens, retaining a bounded summary + recent tail.
 			targetRoom := max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead)
 			targetRows := maxLiveRows - stepRows
-			if !tokenOverflow {
-				targetRoom = min(targetRoom, max(0, compCfg.TargetTokens-summaryMsgTokens-stepNewCap))
-				targetRows = keepRecentRows
-			}
 			for len(histTurns) > 0 {
 				overTokens := curHistDriver > targetRoom
-				overRows := curRows > targetRows && curRows-histTurns[0].rows >= protectedTailRows
+				overRows := curRows > targetRows && curRows-histTurns[0].rows >= compPolicy.pruneProtectTailMessages
 				if !overTokens && !overRows {
 					break
 				}
@@ -1774,15 +1862,36 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				curHistMin -= dropped.minTokens
 				curRows -= dropped.rows
 			}
-			if !tokenOverflow {
-				// Account for the bounded compaction summary row replacing dropped prefix.
-				histTurns = append([]pc11HistTurn{{capTokens: summaryMsgTokens, minTokens: 0, rows: 1}}, histTurns...)
-				curHistDriver += summaryMsgTokens
-				curHistCap += summaryMsgTokens
-				curRows++
-			}
 			retCap = curHistCap
 			retMin = curHistMin
+		} else if backgroundEligible {
+			bgTargetRoom := min(
+				max(0, hardCeiling-fitReserve-stepStandingDriver-stepNewCap-stepPerSendOverhead),
+				max(0, targetTokens-compPolicy.summaryMessageTokens-stepNewCap),
+			)
+			dropCount, adopt := pc11EvaluateBackgroundAdoption(histTurns, curHistDriver, curRows, bgTargetRoom, rowTriggered, compPolicy)
+			if adopt {
+				authorizedCut = true
+				cutCount++
+				if firstCutStep == 0 {
+					firstCutStep = step
+				}
+				for i := 0; i < dropCount; i++ {
+					dropped := histTurns[i]
+					curHistDriver -= dropped.capTokens
+					curHistCap -= dropped.capTokens
+					curHistMin -= dropped.minTokens
+					curRows -= dropped.rows
+				}
+				histTurns = histTurns[dropCount:]
+				// Account for the bounded compaction summary row replacing dropped prefix.
+				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: 1}}, histTurns...)
+				curHistDriver += compPolicy.summaryMessageTokens
+				curHistCap += compPolicy.summaryMessageTokens
+				curRows++
+				retCap = curHistCap
+				retMin = curHistMin
+			}
 		}
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
 		histTurns = append(histTurns, pc11HistTurn{capTokens: stepNewCap, minTokens: stepNewMin, rows: stepRows})
@@ -3074,22 +3183,16 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 				)
 				testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest 32k_auto", planErr)
 
-				// Derive expected first compaction/overflow strictly from scripted
-				// ShouldCompactSession + token/row fit math.
+				// Derive expected first compaction/overflow independently from the
+				// declared compaction.yaml policy (never calling production compaction).
 				hardCeiling := min(man32k.Window.EffectiveLiveBudgetTokens, plan.inputs.MaxForegroundInputTokens)
-				defaultComp := compaction.DefaultCompactionConfig()
-				budgetTriggerPct := cfg.BudgetTriggerPct
-				if budgetTriggerPct <= 0 {
-					budgetTriggerPct = defaultComp.BudgetTriggerPct
-				}
-				protectedTailRows := max(8, defaultComp.PruneProtectTailMessages)
-				compCfg := compaction.CompactionConfig{
-					ModelContextWindow: man32k.Window.EffectiveLiveBudgetTokens,
-					BudgetTriggerPct:   budgetTriggerPct,
-					HardCeilingTokens:  hardCeiling,
-				}
+				fitReserve := min(max(2048, hardCeiling/16), hardCeiling/4)
+				compPolicy, polErr := pc11LoadDeclaredCompactionPolicy(cfg)
+				testutil.FailErr(t, "pc11LoadDeclaredCompactionPolicy", polErr)
+				targetTokens := man32k.Window.EffectiveLiveBudgetTokens * compPolicy.targetTokensPct / 100
 				perSendBase := plan.inputs.ScriptedStandingDriverTokens + plan.inputs.ScriptedVolatileTailTokens + plan.inputs.FramingAllowanceTokens
 				expectedFirstCut := 0
+				var simTurns []pc11HistTurn
 				accHist := 0
 				accRows := 0
 				for _, ps := range plan.steps {
@@ -3101,13 +3204,23 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						stepRows = 1
 					}
 					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
-					tokenOverflow := budgetEst > hardCeiling
-					rowOverflow := accRows+stepRows > plan.inputs.MaxLiveHistoryRows
-					sessionPressure := accRows > protectedTailRows && compaction.ShouldCompactSession(budgetEst, compCfg.ModelContextWindow, compCfg)
-					if tokenOverflow || rowOverflow || sessionPressure {
+					fgFit, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
+						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
+						accRows, accRows+stepRows, plan.inputs.MaxLiveHistoryRows, compPolicy,
+					)
+					adoptBg := false
+					if !fgFit && bgElig {
+						bgRoom := min(
+							max(0, hardCeiling-fitReserve-perSendBase-ps.newHistoryCapTokens),
+							max(0, targetTokens-compPolicy.summaryMessageTokens-ps.newHistoryCapTokens),
+						)
+						_, adoptBg = pc11EvaluateBackgroundAdoption(simTurns, accHist, accRows, bgRoom, rowTrig, compPolicy)
+					}
+					if fgFit || adoptBg {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
+					simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, rows: stepRows})
 					accHist += ps.newHistoryCapTokens
 					accRows += stepRows
 				}
@@ -3398,4 +3511,114 @@ func TestPC11ValidateCombined48CellInventoryRejectsIncomplete(t *testing.T) {
 			t.Fatal("expected error when requireAll48Positive=true and a cell has expected_pre_pc07_refusal")
 		}
 	})
+}
+
+// TestPC11DeclaredCompactionTriggerPolicy verifies the independent declared
+// compaction trigger boundaries (below/at percentage threshold, at/above hard
+// ceiling, at/above row bound), the distinction between background scheduling
+// and justified adoption, and rejection of premature or extra history cuts.
+func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
+	pc11InstallScopedAnchorRegistry(t)
+	policy := pc11DeclaredCompactionPolicy{
+		budgetTriggerPct:         60,
+		targetTokensPct:          35,
+		pruneProtectTailMessages: 8,
+		keepRecentMessages:       16,
+		summaryMessageTokens:     512,
+	}
+	const (
+		liveBudget  = 100000
+		hardCeiling = 85000
+		maxRows     = 256
+	)
+
+	// Strictly below 60% threshold (59,999): neither foreground nor background triggers.
+	fg, row, pct, bg := pc11DeclaredCompactionTrigger(59999, liveBudget, hardCeiling, 20, 22, maxRows, policy)
+	if fg || row || pct || bg {
+		t.Fatalf("below pct threshold: fg=%v row=%v pct=%v bg=%v, want all false", fg, row, pct, bg)
+	}
+	// Exactly at 60% threshold (60,000) with protected tail only (curRows == 8):
+	// pct is true, but background is NOT eligible because curRows <= pruneProtectTailMessages.
+	fg, row, pct, bg = pc11DeclaredCompactionTrigger(60000, liveBudget, hardCeiling, 8, 10, maxRows, policy)
+	if fg || row || !pct || bg {
+		t.Fatalf("at pct with protected tail: fg=%v row=%v pct=%v bg=%v, want pct=true only", fg, row, pct, bg)
+	}
+	// Exactly at 60% threshold with curRows > 8: background eligible, foreground false.
+	fg, row, pct, bg = pc11DeclaredCompactionTrigger(60000, liveBudget, hardCeiling, 20, 22, maxRows, policy)
+	if fg || row || !pct || !bg {
+		t.Fatalf("at pct with droppable history: fg=%v row=%v pct=%v bg=%v, want pct=true bg=true", fg, row, pct, bg)
+	}
+	// Exactly at hard ceiling (85,000): foregroundFit false; at 85,001: foregroundFit true.
+	fgAt, _, _, _ := pc11DeclaredCompactionTrigger(hardCeiling, liveBudget, hardCeiling, 20, 22, maxRows, policy)
+	fgOver, _, _, _ := pc11DeclaredCompactionTrigger(hardCeiling+1, liveBudget, hardCeiling, 20, 22, maxRows, policy)
+	if fgAt || !fgOver {
+		t.Fatalf("hard ceiling boundary: at=%v over=%v, want false/true", fgAt, fgOver)
+	}
+	// Row bound: at maxRows (256) false, above maxRows (257) true.
+	_, rowAt, _, bgAt := pc11DeclaredCompactionTrigger(10000, liveBudget, hardCeiling, 254, 256, maxRows, policy)
+	_, rowOver, _, bgOver := pc11DeclaredCompactionTrigger(10000, liveBudget, hardCeiling, 255, 257, maxRows, policy)
+	if rowAt || bgAt || !rowOver || !bgOver {
+		t.Fatalf("row bound boundary: at=(%v,%v) over=(%v,%v)", rowAt, bgAt, rowOver, bgOver)
+	}
+
+	// Scheduling vs adoption: even when pct triggered, if dropping oldest turns
+	// would drop <= summaryMessageTokens (no net reduction), adoption is refused.
+	smallTurns := []pc11HistTurn{{capTokens: 200, rows: 1}, {capTokens: 200, rows: 2}}
+	if _, adopt := pc11EvaluateBackgroundAdoption(smallTurns, 400, 10, 100, false, policy); adopt {
+		t.Fatal("expected background adoption refused when dropped tokens <= summaryMessageTokens")
+	}
+	// When dropped tokens strictly exceed summaryMessageTokens, adoption is justified.
+	largeTurns := []pc11HistTurn{{capTokens: 800, rows: 2}, {capTokens: 800, rows: 2}}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(largeTurns, 1600, 20, 500, false, policy); !adopt || drops == 0 {
+		t.Fatalf("expected justified background adoption, got drops=%d adopt=%v", drops, adopt)
+	}
+
+	// Negative control: premature / extra history cut on warm step 15 where no cut
+	// is authorized must be rejected on both direct_claude and automatic_prefix.
+	cfg, err := LoadConfigBudgetSnapshot()
+	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
+	manifests, err := BuildAllowanceMatrix(cfg)
+	testutil.FailErr(t, "BuildAllowanceMatrix", err)
+	manifest, err := lookupAllowanceManifest(manifests, "review_short", "131k_auto")
+	testutil.FailErr(t, "lookupAllowanceManifest", err)
+	sched := mustSyntheticTariff(t)
+	counter := promptcachesim.NewFixtureCounter("pc11-paired-replay-char4", func(s string) int { return max(1, len(s)/4) })
+	winSpec := host48WindowSpec{ID: "131k_auto", WindowTokens: 131072, WindowSource: compaction.WindowSourceAuto}
+	for _, routeKind := range []string{"direct_claude", "automatic_prefix"} {
+		t.Run("premature_extra_cut_rejected/"+routeKind, func(t *testing.T) {
+			modelID := "claude-sonnet-4-6"
+			if routeKind == "automatic_prefix" {
+				modelID = "gpt-5.4"
+			}
+			profile := resolvePairedReplayProfile(routeKind, modelID, sched)
+			plan, planErr := buildPC11ScriptedWorkloadPlanFromManifest("review_short", winSpec, routeKind, modelID, cfg, manifest, profile, sched, counter)
+			testutil.FailErr(t, "buildPC11ScriptedWorkloadPlanFromManifest", planErr)
+			if plan.authorizedCutCount != 0 {
+				t.Fatalf("review_short/131k_auto authorizedCutCount = %d, want 0", plan.authorizedCutCount)
+			}
+			turnFn := pc11PlanCoordTurnTokenLookup(plan)
+			clean := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 40, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{})
+			prematureCut := makeSyntheticCoordinatorReceipt(t, "review_short", 40, 40, true, winSpec, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{
+				mutateHistory: func(step int, h []string) []string {
+					if step >= 15 && len(h) > 4 {
+						// Drop oldest 4 turns prematurely without an authorized cut.
+						return append([]string{"[summary] premature cut"}, h[4:]...)
+					}
+					return h
+				},
+			})
+			cleanRep := evaluatePC11ReferenceCeilingWithPlan(clean, winSpec, routeKind, plan, sched, counter)
+			if !cleanRep.Passed {
+				t.Fatalf("clean control failed unexpectedly: %+v", cleanRep.Violations)
+			}
+			cutRep := evaluatePC11ReferenceCeilingWithPlan(prematureCut, winSpec, routeKind, plan, sched, counter)
+			assertFixedPC11Allowed(t, cleanRep.Allowed, cutRep.Allowed)
+			if cutRep.Passed {
+				t.Fatalf("expected premature/extra cut at step 15 to fail gate on %s", routeKind)
+			}
+			if !hasPC11Violation(cutRep.Violations, "I12", "missing_tier_hit", 15) {
+				t.Fatalf("expected I12/missing_tier_hit at step 15 on %s, got %+v", routeKind, cutRep.Violations)
+			}
+		})
+	}
 }
