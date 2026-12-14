@@ -285,10 +285,15 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 	names := make([]string, 0, len(m))
 	for name := range m {
 		if _, declared := env.Facts[name]; !declared {
-			if installedSet, err := InstalledEngineDeclaration().HostBindingSet(); err == nil {
-				if _, known := installedSet.Environment().Facts[name]; known {
-					continue
+			if pub.omissionCatalog == nil {
+				installed, err := InstalledEngineDeclaration().HostBindingSet()
+				if err != nil {
+					return fmt.Errorf("oar derived %s: resolve omitted fact %q: %w", sourceSymbol, name, err)
 				}
+				pub.omissionCatalog = installed.Environment()
+			}
+			if _, known := pub.omissionCatalog.Facts[name]; known {
+				continue
 			}
 			return fmt.Errorf("oar derived %s: undeclared fact %q", sourceSymbol, name)
 		}

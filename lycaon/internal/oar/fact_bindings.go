@@ -252,11 +252,14 @@ func CallableBinding[Arg, Ret any](
 // Producers write through a narrow SourcePublisher (bound to one declared source symbol),
 // never with arbitrary string keys or caller-supplied authority.
 type FactPublisher struct {
-	set       *BindingSet
-	evalCtx   EvaluationContext
-	values    map[string]any
-	authority map[string]FactAuthority
-	writtenBy map[string]string
+	// Consulted only to recognize derived names omitted by this occurrence's
+	// declaration. Only set grants publication authority.
+	omissionCatalog *oarcore.Environment
+	set             *BindingSet
+	evalCtx         EvaluationContext
+	values          map[string]any
+	authority       map[string]FactAuthority
+	writtenBy       map[string]string
 }
 
 // SourcePublisher is a narrow publication capability bound to one declared source symbol.
