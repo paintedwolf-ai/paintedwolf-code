@@ -107,7 +107,10 @@ func synthesisContext(record *messageview.Continuation, budget int) *messageview
 			Completed: tailSummaryItems(prior.Completed, limit),
 			Reacquire: tailSummaryItems(prior.Reacquire, limit),
 		}
-		raw, _ := summaryCluesJSON(clues) //nolint:errchkjson // Clues contain only strings.
+		raw, err := summaryCluesJSON(clues)
+		if err != nil {
+			continue
+		}
 		if tokenest.FromUnitCount(len(raw), tokenest.DefaultDivisor) <= budget {
 			return &messageview.Continuation{Summary: clues}
 		}
