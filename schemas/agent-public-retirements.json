@@ -252,6 +252,26 @@
     "paintedwolf.board_empty_skip_to_verify": {
       "version": 1,
       "summary": "A pack_board view reported no entries; the board text always states its current state, so no separate notice is raised."
+    },
+    "paintedwolf.change_count": {
+      "version": 1,
+      "summary": "Host fact of type string; retired edit-family change count is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.old_string_chars": {
+      "version": 1,
+      "summary": "Host fact of type string; retired edit-family old_string length is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.structural_languages": {
+      "version": 1,
+      "summary": "Host fact of type list<string>; retired code_rewrite structural language list is no longer produced after code_rewrite retirement, as structural edits run through command or python."
+    },
+    "paintedwolf.replacement_matches": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement match count is no longer produced after edit-family retirement, as edits run through command or python."
+    },
+    "paintedwolf.replacement_line": {
+      "version": 1,
+      "summary": "Host fact of type int; retired edit-family replacement line number is no longer produced after edit-family retirement, as edits run through command or python."
     }
   },
   "vocabularies": {
@@ -328,6 +348,26 @@
       },
       "paintedwolf.did_you_mean": {
         "content_contract": "paintedwolf.did_you_mean",
+        "version": 1
+      },
+      "paintedwolf.change_count": {
+        "content_contract": "paintedwolf.change_count",
+        "version": 1
+      },
+      "paintedwolf.old_string_chars": {
+        "content_contract": "paintedwolf.old_string_chars",
+        "version": 1
+      },
+      "paintedwolf.structural_languages": {
+        "content_contract": "paintedwolf.structural_languages",
+        "version": 1
+      },
+      "paintedwolf.replacement_matches": {
+        "content_contract": "paintedwolf.replacement_matches",
+        "version": 1
+      },
+      "paintedwolf.replacement_line": {
+        "content_contract": "paintedwolf.replacement_line",
         "version": 1
       },
       "paintedwolf.disallowed_agent": {
@@ -588,15 +628,111 @@
       ],
       "paintedwolf.max_lines": [
         "paintedwolf.max_rows"
+      ],
+      "paintedwolf.receiving_tool_summarize": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_source_limited": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_count": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.summary_skipped_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bundle": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.bare_repo_scope": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.grep_nested_repeat": [
+        "paintedwolf.limit_id"
+      ],
+      "paintedwolf.missing_paths": [
+        "paintedwolf.next_steps"
+      ],
+      "paintedwolf.sample_identifiers": [
+        "paintedwolf.next_steps"
       ]
     },
     "rejection_codes": {
+      "BANNER_OVERLAY_MERGE_PLAN": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_CONFLICT_DIGEST": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_HIGH_CONFLICT": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_HUNK_PICK": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_ORDER": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_OVERLAY_BODY": [
+        "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
+      ],
+      "BANNER_PROMOTE_PARTIAL_PATH": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_SCOPED_HUNKS": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_PROMOTE_SPILL_FIRST": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_TAKE_BRANCH_OVERLAP": [
+        "OVERLAY_PROMOTE_CONFLICT"
+      ],
+      "BANNER_TASK_QUEUED": [
+        "COORDINATOR_WORKER_IN_FLIGHT"
+      ],
+      "BANNER_WORKER_INFLIGHT_ROSTER": [
+        "COORDINATOR_WORKER_IN_FLIGHT"
+      ],
+      "BOARD_EMPTY_SKIP_TO_VERIFY": {
+        "content_contract": "paintedwolf.board_empty_skip_to_verify",
+        "version": 1
+      },
+      "CODE_REWRITE_PATTERN_TOO_BROAD": [
+        "TOOL_NOT_OFFERED"
+      ],
       "COMMAND_PROGRAMS_DISABLED": [
         "TOOL_NOT_OFFERED"
       ],
       "COORDINATOR_CLOSEOUT_ENVELOPE_ONLY": [
         "COORDINATOR_CLOSEOUT_NO_ANSWER"
       ],
+      "COORDINATOR_DELEGATE_DISPATCH_USE_TASK": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "DECISION_JOB_ID_MISMATCH": [
+        "DECISION_CHANGED"
+      ],
+      "DECISION_SESSION_MISMATCH": [
+        "WORKER_NAME_UNKNOWN"
+      ],
+      "DELEGATE_DISPATCH_LEG_NOT_PENDING": [
+        "INSTRUCT_WORKER_CLOSED",
+        "INSTRUCT_WORKER_ASKING"
+      ],
+      "DELEGATE_DISPATCH_LEG_REQUIRED": [
+        "TOOL_ARGS_INVALID"
+      ],
+      "EDIT_ARGS_CONFLICT": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "EDIT_TARGET_CHANGED_BY_OTHERS": [
+        "EDIT_OLD_STRING_NOT_FOUND"
+      ],
+      "FIND_OVERFLOW_NARROW": {
+        "content_contract": "paintedwolf.find_overflow_narrow",
+        "version": 1
+      },
       "GIT_OPERATION_FAILED": {
         "content_contract": "paintedwolf.git_operation_failed",
         "version": 1
@@ -605,8 +741,57 @@
         "content_contract": "paintedwolf.grep_scope_required",
         "version": 1
       },
+      "HTTP_REQUEST_RESPONSE_PATH_DENIED": {
+        "content_contract": "paintedwolf.http_request_response_path_denied",
+        "version": 1
+      },
+      "PROGRESS_NESTED_LINE": [
+        "TOOL_ARGS_INVALID"
+      ],
+      "PROGRESS_TOO_MANY_LINES": [
+        "PROGRESS_TOO_MANY_ROWS"
+      ],
+      "REPLACE_LINES_BEYOND_EOF": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "REPLACE_LINES_INDENT_MISMATCH": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "REPLACE_LINES_INVALID_RANGE": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "REQUEST_BUDGET_ADDRESSED_SESSION": [
+        "COMPLETE_LEG_ADDRESSED_SESSION"
+      ],
       "SANDBOX_REFUSAL_REPORT_SILENT": [
         "SANDBOX_BOUNDARY_REFUSED"
+      ],
+      "STRUCTURAL_APPLY_FAILED": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "STRUCTURAL_LANG_UNKNOWN": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "STRUCTURAL_PATTERN_INVALID": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_CONTENT_TOO_LARGE": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_CURSOR_STALE": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_NO_INPUT": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_NO_MATERIAL": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_PATHS_MISSING": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SUMMARIZE_PATTERN_NEEDS_PATH": [
+        "TOOL_NOT_OFFERED"
       ],
       "SURFACE_NOTE_ARTIFACT_UNKNOWN": [
         "MID_TURN_NOTE_ARTIFACT_UNKNOWN"
@@ -627,6 +812,21 @@
         "content_contract": "paintedwolf.markdown_note",
         "version": 1
       },
+      "SURVEY_BUNDLE_REQUIRED": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_BUNDLE_UNKNOWN": [
+        "TOOL_NOT_OFFERED"
+      ],
+      "SURVEY_GLOB_INVALID": [
+        "COMMAND_OPERAND_INVALID"
+      ],
+      "TASK_DECISION_PENDING": [
+        "INSTRUCT_WORKER_ASKING"
+      ],
+      "TASK_MAX_TOOL_LOOPS_INVALID": [
+        "TOOL_ARGS_INVALID"
+      ],
       "USE_CHMOD_NATIVE": [
         "COMMAND_NATIVE_FORM_UNSUPPORTED"
       ],
@@ -681,12 +881,6 @@
       "USE_WRITE_NATIVE": [
         "COMMAND_NATIVE_FORM_UNSUPPORTED"
       ],
-      "REQUEST_BUDGET_ADDRESSED_SESSION": [
-        "COMPLETE_LEG_ADDRESSED_SESSION"
-      ],
-      "TASK_MAX_TOOL_LOOPS_INVALID": [
-        "TOOL_ARGS_INVALID"
-      ],
       "WORKER_BUDGET_DECLINE_NO_REQUEST": [
         "WORKER_CANCEL_TERMINAL"
       ],
@@ -714,15 +908,6 @@
       "WORKER_BUDGET_REQUEST_OPEN": [
         "WORKER_COMPLETION_REPORT_MISSING"
       ],
-      "DECISION_JOB_ID_MISMATCH": [
-        "DECISION_CHANGED"
-      ],
-      "DECISION_SESSION_MISMATCH": [
-        "WORKER_NAME_UNKNOWN"
-      ],
-      "TASK_DECISION_PENDING": [
-        "INSTRUCT_WORKER_ASKING"
-      ],
       "WORKER_RESUME_CHILD_UNKNOWN": [
         "WORKER_NAME_UNKNOWN"
       ],
@@ -732,73 +917,9 @@
       "WORKER_RESUME_OVERLAY_DISCARDED": [
         "OVERLAY_PROMOTE_NOT_PENDING"
       ],
-      "BANNER_TAKE_BRANCH_OVERLAP": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_PARTIAL_PATH": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_CONFLICT_DIGEST": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_HIGH_CONFLICT": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_HUNK_PICK": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_SPILL_FIRST": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_SCOPED_HUNKS": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_ORDER": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_OVERLAY_MERGE_PLAN": [
-        "OVERLAY_PROMOTE_CONFLICT"
-      ],
-      "BANNER_PROMOTE_OVERLAY_BODY": [
-        "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
-      ],
-      "BANNER_TASK_QUEUED": [
-        "COORDINATOR_WORKER_IN_FLIGHT"
-      ],
-      "BANNER_WORKER_INFLIGHT_ROSTER": [
-        "COORDINATOR_WORKER_IN_FLIGHT"
-      ],
       "WORKFLOW_REVIEW_VIEW_INVALID": [
         "READ_REVIEW_INVALID"
-      ],
-      "COORDINATOR_DELEGATE_DISPATCH_USE_TASK": [
-        "TOOL_NOT_OFFERED"
-      ],
-      "DELEGATE_DISPATCH_LEG_NOT_PENDING": [
-        "INSTRUCT_WORKER_CLOSED",
-        "INSTRUCT_WORKER_ASKING"
-      ],
-      "DELEGATE_DISPATCH_LEG_REQUIRED": [
-        "TOOL_ARGS_INVALID"
-      ],
-      "HTTP_REQUEST_RESPONSE_PATH_DENIED": {
-        "content_contract": "paintedwolf.http_request_response_path_denied",
-        "version": 1
-      },
-      "PROGRESS_NESTED_LINE": [
-        "TOOL_ARGS_INVALID"
-      ],
-      "PROGRESS_TOO_MANY_LINES": [
-        "PROGRESS_TOO_MANY_ROWS"
-      ],
-      "FIND_OVERFLOW_NARROW": {
-        "content_contract": "paintedwolf.find_overflow_narrow",
-        "version": 1
-      },
-      "BOARD_EMPTY_SKIP_TO_VERIFY": {
-        "content_contract": "paintedwolf.board_empty_skip_to_verify",
-        "version": 1
-      }
+      ]
     },
     "tools": {
       "chmod": [
@@ -807,8 +928,28 @@
       "chown": [
         "command"
       ],
+      "code_rewrite": [
+        "command",
+        "python"
+      ],
       "copy": [
         "command"
+      ],
+      "decline_worker_budget": [
+        "worker_cancel"
+      ],
+      "delegate_decompose": [
+        "plan_from_blueprint",
+        "fanout_plan"
+      ],
+      "delegate_dispatch": [
+        "task"
+      ],
+      "delegate_init": [
+        "plan_from_blueprint"
+      ],
+      "delegate_status": [
+        "pack_board"
       ],
       "delete": [
         "command"
@@ -818,6 +959,9 @@
       ],
       "edit": [
         "command"
+      ],
+      "extend_worker_budget": [
+        "worker_cancel"
       ],
       "extract_archive": [
         "command"
@@ -870,6 +1014,15 @@
       "grep": [
         "command"
       ],
+      "handoff_health": [
+        "pack_board"
+      ],
+      "handoff_init": [
+        "handoff_reserve"
+      ],
+      "held_result": [
+        "recall"
+      ],
       "http_request": [
         "command"
       ],
@@ -888,6 +1041,29 @@
       "move": [
         "command"
       ],
+      "parse_decomposition": [
+        "plan_from_blueprint",
+        "fanout_plan"
+      ],
+      "parse_delegation_plan": [
+        "plan_from_blueprint",
+        "fanout_plan"
+      ],
+      "parse_evaluation": {
+        "content_contract": "paintedwolf.command_json_programs",
+        "version": 1
+      },
+      "parse_extract_json": {
+        "content_contract": "paintedwolf.command_json_programs",
+        "version": 1
+      },
+      "parse_validate": {
+        "content_contract": "paintedwolf.command_json_programs",
+        "version": 1
+      },
+      "plan_append_review_evidence": [
+        "submit_verdict"
+      ],
       "process_list": [
         "command"
       ],
@@ -899,6 +1075,9 @@
       ],
       "replace_lines": [
         "command"
+      ],
+      "request_budget": [
+        "complete_leg"
       ],
       "scan_compare": [
         "recall"
@@ -912,86 +1091,44 @@
       "scan_summary": [
         "recall"
       ],
+      "source_history": [
+        "recall"
+      ],
       "stat": [
         "command"
       ],
-      "surface_note": {
-        "content_contract": "paintedwolf.markdown_note",
-        "version": 1
-      },
-      "wc": [
-        "command"
-      ],
-      "write": [
-        "command"
-      ],
-      "request_budget": [
-        "complete_leg"
-      ],
-      "extend_worker_budget": [
-        "worker_cancel"
-      ],
-      "decline_worker_budget": [
-        "worker_cancel"
-      ],
-      "delegate_init": [
-        "plan_from_blueprint"
-      ],
-      "delegate_decompose": [
-        "plan_from_blueprint",
-        "fanout_plan"
-      ],
-      "delegate_dispatch": [
-        "task"
-      ],
-      "delegate_status": [
-        "pack_board"
-      ],
-      "parse_decomposition": [
-        "plan_from_blueprint",
-        "fanout_plan"
-      ],
-      "parse_delegation_plan": [
-        "plan_from_blueprint",
-        "fanout_plan"
-      ],
-      "handoff_init": [
-        "handoff_reserve"
-      ],
-      "handoff_health": [
-        "pack_board"
-      ],
-      "parse_extract_json": {
-        "content_contract": "paintedwolf.command_json_programs",
-        "version": 1
-      },
-      "parse_validate": {
-        "content_contract": "paintedwolf.command_json_programs",
-        "version": 1
-      },
-      "parse_evaluation": {
-        "content_contract": "paintedwolf.command_json_programs",
-        "version": 1
-      },
-      "plan_append_review_evidence": [
-        "submit_verdict"
-      ],
-      "state_query": {
-        "content_contract": "paintedwolf.workflow_run_context",
-        "version": 1
-      },
       "state_close": {
         "content_contract": "paintedwolf.workflow_run_exit",
+        "version": 1
+      },
+      "state_query": {
+        "content_contract": "paintedwolf.workflow_run_context",
         "version": 1
       },
       "state_update": [
         "workflow_advance",
         "workflow_transition"
       ],
+      "summarize": [
+        "command"
+      ],
+      "surface_note": {
+        "content_contract": "paintedwolf.markdown_note",
+        "version": 1
+      },
+      "survey_repo": [
+        "command"
+      ],
+      "wc": [
+        "command"
+      ],
       "workflow_user_feedback": {
         "content_contract": "paintedwolf.workflow_run_context",
         "version": 1
-      }
+      },
+      "write": [
+        "command"
+      ]
     },
     "workflow_terms": {
       "delegation_active": [

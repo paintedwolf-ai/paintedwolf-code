@@ -47,7 +47,6 @@ func RegisterWorkerTools(reg *tools.DefaultRegistry, deps WorkerToolDeps) error 
 	for name, h := range map[string]tools.ToolHandler{
 		InstructWorkerTool: instructWorkerHandler(deps),
 		ShelveOverlayTool:  shelveOverlayHandler(deps),
-		WorkerHistoryTool:  workerHistoryHandler(deps),
 	} {
 		if err := reg.Register(name, h); err != nil {
 			return err

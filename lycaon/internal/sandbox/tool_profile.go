@@ -121,8 +121,9 @@ type toolProfileFile struct {
 	WriteScopes     []string                          `yaml:"write_scopes"`
 	WaitConditions  []string                          `yaml:"wait_conditions"`
 	WatchConditions []string                          `yaml:"watch_conditions"`
-	RecallViews     []string                          `yaml:"recall_views"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	RecallViews     []string                          `yaml:"recall_views"`
+	DenyRecallViews []string                          `yaml:"deny_recall_views"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -149,7 +150,7 @@ func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCh
 	if err := validateRecallViews(raw.ID, raw.RecallViews); err != nil {
 		return ToolProfile{}, err
 	}
-	tools, sticky, deferred, denies, viewGrants, viewDenies, recordOnly := applyLegacyRecallCompatibility(raw.Tools, raw.DenyTools, raw.RecallViews, liveCheck)
+	tools, sticky, deferred, denies, viewGrants, viewDenies, recordOnly := applyLegacyRecallCompatibility(raw.Tools, raw.DenyTools, raw.RecallViews, raw.DenyRecallViews, liveCheck)
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
 	}

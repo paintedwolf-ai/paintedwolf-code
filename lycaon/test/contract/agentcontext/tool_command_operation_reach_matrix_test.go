@@ -34,13 +34,13 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 		contractcheck.FailErr(t, "FreezeTurnAuthority "+st.ID, freezeErr)
 		status := auth.Reach.Status(toolreach.ProgramTool)
 		switch {
-		case callableMutating == nil && status == toolreach.Callable && auth.Reach.Program("edit"):
+		case callableMutating == nil && status == toolreach.Callable && auth.Reach.ProgramMode("patch", "mutation"):
 			copied := auth
 			callableMutating = &copied
 		case deferredNoLoader == nil && status == toolreach.Absent && auth.Reach.Status(toolreach.LoaderTool) == toolreach.Absent:
 			copied := auth
 			deferredNoLoader = &copied
-		case status == toolreach.Callable && !auth.Reach.Program("edit") && auth.Reach.Program("cat"):
+		case status == toolreach.Callable && !auth.Reach.ProgramMode("patch", "mutation") && auth.Reach.Program("cat"):
 			// renderCommandOpRefusal only inspects auth.Reach (command/loader reach and admitted programs).
 			rk := fmt.Sprintf("%d|%d|%s|%s",
 				status, auth.Reach.Status(toolreach.LoaderTool),
@@ -58,7 +58,7 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 	}
 
 	t.Run("command_callable_with_admitted_form", func(t *testing.T) {
-		got := nextCallTools(renderCommandOpRefusal(t, bp, &callableMutating.Reach, "edit"))
+		got := nextCallTools(renderCommandOpRefusal(t, bp, &callableMutating.Reach, "write"))
 		if !slices.Contains(got, "command") || slices.Contains(got, toolreach.LoaderTool) {
 			t.Errorf("callable command next calls = %v, want command without loading", got)
 		}
@@ -67,8 +67,8 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 	t.Run("command_loadable", func(t *testing.T) {
 		plan := toolsurface.Compile([]string{toolreach.LoaderTool}, []string{toolreach.ProgramTool})
 		for need, programs := range map[string]toolreach.Programs{
-			"read": forbiddenReadOnly[0].ProgramReach,
-			"edit": callableMutating.ProgramReach,
+			"read":  forbiddenReadOnly[0].ProgramReach,
+			"write": callableMutating.ProgramReach,
 		} {
 			reach := toolreach.Freeze([]string{toolreach.LoaderTool}, plan).WithPrograms(programs)
 			got := nextCallTools(renderCommandOpRefusal(t, bp, &reach, need))
@@ -98,13 +98,13 @@ func TestToolCommandOperationRecoveryFollowsCommandReach(t *testing.T) {
 		}{
 			"coordinator_no_loader": {&deferredNoLoader.Reach, "read"},
 			"deferred_no_loader":    {&explicitDeferred, "read"},
-			"unknown_reach":         {nil, "edit"},
+			"unknown_reach":         {nil, "write"},
 		}
 		for i, auth := range forbiddenReadOnly {
 			cases[fmt.Sprintf("read_only_%d", i)] = struct {
 				reach *toolreach.Request
 				need  string
-			}{&auth.Reach, "edit"}
+			}{&auth.Reach, "write"}
 		}
 		for label, tc := range cases {
 			if got := nextCallTools(renderCommandOpRefusal(t, bp, tc.reach, tc.need)); slices.Contains(got, "command") || slices.Contains(got, toolreach.LoaderTool) {

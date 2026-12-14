@@ -15,27 +15,13 @@ type Site string
 // The reranking sites decisions.yaml declares. Every site is declared there;
 // an absent declaration is a catalog fault, not a disabled site.
 const (
-	SiteSummarizeStructure   Site = "summarize_structure"
-	SiteSummarizeDefinitions Site = "summarize_definitions"
-	SiteSummarizeWindows     Site = "summarize_windows"
-	SiteSummarizeNeighbors   Site = "summarize_neighbors"
-	SiteSummarizeCallSites   Site = "summarize_call_sites"
-	SiteSummarizeImports     Site = "summarize_imports"
-	SiteSummarizeNextActions Site = "summarize_next_actions"
-	SiteRepomapTags          Site = "repomap_tags"
-	SiteProjectSearch        Site = "project_search"
-	SiteWebPages             Site = "web_pages"
+	SiteRepomapTags   Site = "repomap_tags"
+	SiteProjectSearch Site = "project_search"
+	SiteWebPages      Site = "web_pages"
 )
 
 // sites lists every reranking site in catalog order.
 var sites = []Site{
-	SiteSummarizeStructure,
-	SiteSummarizeDefinitions,
-	SiteSummarizeWindows,
-	SiteSummarizeNeighbors,
-	SiteSummarizeCallSites,
-	SiteSummarizeImports,
-	SiteSummarizeNextActions,
 	SiteRepomapTags,
 	SiteProjectSearch,
 	SiteWebPages,

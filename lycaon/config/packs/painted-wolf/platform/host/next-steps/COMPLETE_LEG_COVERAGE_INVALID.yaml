@@ -1,7 +1,10 @@
 steps:
-  - tool: "read_review"
+  - tool: "recall"
     args:
-      view: "subject"
+      record:
+        view: "workflow.review"
+        params:
+          view: "subject"
     say: "If next_cursor is present, continue with {% if load %}{{ load }}, then {% endif %}{{ call }}, passing assignment_id and cursor from that result."
   - tool: "recall"
     args:

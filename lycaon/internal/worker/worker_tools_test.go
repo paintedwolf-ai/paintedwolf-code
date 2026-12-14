@@ -128,6 +128,16 @@ func (f *workerToolsFixture) runOut(t *testing.T, tool, call string, args map[st
 	return out, effects, err
 }
 
+func (f *workerToolsFixture) runHistory(t *testing.T, call string, args map[string]any) (string, error) {
+	t.Helper()
+	handler := WorkerHistoryHandler(WorkerToolDeps{Ops: f.ops})
+	return handler(t.Context(), args, tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: call},
+		Source:   tools.InvocationSource{ActiveRootID: "root-id", Roots: []projectroot.RootRef{{ID: "root-id", Path: f.root, IsPrimary: true}}},
+		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
+	})
+}
+
 // One instruction turns the delivered surveyor into the implementer on the
 // same child session, and its result is where the new round completes; the
 // model sees the worker, not the job. Replaying the call enqueues nothing new.
@@ -211,7 +221,7 @@ func TestWorkerHistoryReadsRoundsAndMessages(t *testing.T) {
 	f.deliver(t, "job-1")
 	_, err := f.run(t, InstructWorkerTool, "call-1", map[string]any{"worker": "surveyor", "instructions": "look at the encoder"})
 	testutil.FailErr(t, "instruct", err)
-	out, err := f.run(t, WorkerHistoryTool, "call-2", map[string]any{"worker": "surveyor"})
+	out, err := f.runHistory(t, "call-2", map[string]any{"worker": "surveyor"})
 	testutil.FailErr(t, "history", err)
 	var page struct {
 		State    string           `json:"state"`
@@ -257,7 +267,7 @@ func TestJobOutcomeSettlesItsRound(t *testing.T) {
 				t.Fatalf("claimed %+v", claimed)
 			}
 			tc.end(t, f, claimed)
-			out, err := f.run(t, WorkerHistoryTool, "call-2", map[string]any{"worker": "surveyor"})
+			out, err := f.runHistory(t, "call-2", map[string]any{"worker": "surveyor"})
 			testutil.FailErr(t, "history", err)
 			var page struct {
 				State string `json:"state"`
@@ -282,7 +292,7 @@ func TestRejectionDisposesTheResult(t *testing.T) {
 	if len(ds) != 1 || ds[0].ChangeState != workerrecords.ChangeRejected || ds[0].AccountedAt == "" {
 		t.Fatalf("dispositions = %+v", ds)
 	}
-	out, err := f.run(t, WorkerHistoryTool, "call-1", map[string]any{"worker": "surveyor"})
+	out, err := f.runHistory(t, "call-1", map[string]any{"worker": "surveyor"})
 	testutil.FailErr(t, "history", err)
 	var page struct {
 		State string `json:"state"`
@@ -686,7 +696,7 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		testutil.FailErr(t, "worker msg", err)
 	}
 
-	out1, err := f.run(t, WorkerHistoryTool, "hist-1", map[string]any{"worker": "surveyor"})
+	out1, err := f.runHistory(t, "hist-1", map[string]any{"worker": "surveyor"})
 	testutil.FailErr(t, "worker_history p1", err)
 	var p1 struct {
 		Rounds      []map[string]any `json:"rounds"`
@@ -699,7 +709,7 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		t.Fatalf("p1 = rounds:%d before_round:%d before:%d", len(p1.Rounds), p1.BeforeRound, p1.Before)
 	}
 
-	out2, err := f.run(t, WorkerHistoryTool, "hist-2", map[string]any{
+	out2, err := f.runHistory(t, "hist-2", map[string]any{
 		"worker": "surveyor", "before_round": float64(p1.BeforeRound), "before": float64(p1.Before),
 	})
 	testutil.FailErr(t, "worker_history p2", err)
@@ -713,7 +723,7 @@ func TestWorkerHistoryToolPagesBeforeRoundAndBeforePreservingUnread(t *testing.T
 		t.Fatalf("p2 = rounds:%d before_round:%d msgs:%d", len(p2.Rounds), p2.BeforeRound, len(p2.Messages))
 	}
 
-	if _, err := f.run(t, WorkerHistoryTool, "hist-bad", map[string]any{"worker": "surveyor", "before_round": float64(0)}); err == nil {
+	if _, err := f.runHistory(t, "hist-bad", map[string]any{"worker": "surveyor", "before_round": float64(0)}); err == nil {
 		t.Fatal("expected rejection on non-positive before_round")
 	}
 
@@ -974,11 +984,16 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "rec-1"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", WorkerHistoryTool}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
-	// 1. Page 1 exact parity between legacy worker_history and recall worker.history.
-	legacyP1Raw, err := f.run(t, WorkerHistoryTool, "leg-1", map[string]any{"worker": "surveyor"})
+	// 1. Page 1 exact parity between direct WorkerHistoryHandler and recall worker.history.
+	legacyP1Raw, err := f.runHistory(t, "leg-1", map[string]any{"worker": "surveyor"})
 	testutil.FailErr(t, "legacy p1", err)
 	recP1Raw, err := f.reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": "surveyor"}},
@@ -1007,7 +1022,7 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 		contArgsByDim[dim] = contArgs
 		contParams := contArgs["record"].(map[string]any)["params"].(map[string]any)
 
-		legNext, err := f.run(t, WorkerHistoryTool, "leg-"+dim, contParams)
+		legNext, err := f.runHistory(t, "leg-"+dim, contParams)
 		testutil.FailErr(t, "legacy "+dim, err)
 		recNext, err := f.reg.Run(t.Context(), recall.ToolName, contArgs, tctx)
 		testutil.FailErr(t, "recall "+dim, err)
@@ -1054,5 +1069,6 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	// dispatch, and replay of both previously issued continuation requests.
 	deniedCtx := tctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	assertWorkerHistoryDenied(t, f.reg, deniedCtx, contArgsByDim)
 }

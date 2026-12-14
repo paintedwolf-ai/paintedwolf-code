@@ -120,7 +120,10 @@ func TestBoardsRecallProductionAdmissionSideEffectFreeHelpAndDispatchReject(t *t
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall", "source_history", "worker_history"},
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"source.history": true, "worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
 		},
 	}
 

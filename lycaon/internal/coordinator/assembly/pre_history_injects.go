@@ -89,7 +89,7 @@ func sourceBriefReaderKey(reader prompts.Reader, sourceHistoryAddressable bool) 
 	offered := sourceHistoryAddressable && slices.Contains(reader.Offered(), "source_history")
 	requestable := sourceHistoryAddressable && slices.Contains(reader.Requestable(), "source_history") && slices.Contains(reader.Offered(), "request_tools")
 	held := reader.Held()
-	mutCapable := held[toolcontract.ReachCommandMutation] || held["code_rewrite"] || held["restore_version"] || held["plan_from_blueprint"]
+	mutCapable := held[toolcontract.ReachCommandMutation] || held["restore_version"] || held["plan_from_blueprint"]
 	return fmt.Sprintf("%t:%t:%t", offered, requestable, mutCapable)
 }
 

@@ -299,7 +299,8 @@ func caseOf(knobs []casegen.Knob, s casegen.Setting) skillCase {
 	// A removed tool outranks a deferred one, which outranks a loaded one.
 	rank := map[int]int{toolHeld: 0, toolDeferred: 1, toolAbsent: 2}
 	set := func(tool string, v int) {
-		if rank[v] > rank[c.tools[tool]] {
+		prev, exists := c.tools[tool]
+		if !exists || rank[v] > rank[prev] {
 			c.tools[tool] = v
 		}
 	}
@@ -350,6 +351,23 @@ func (p *skillCaseProducer) projectedSchemas(names []string, omitFields []string
 	return schemas
 }
 
+func coordinatorResourcePresenceForCase(tools map[string]int) toolcontract.ResourcePresence {
+	wantsAny := func(presence toolcontract.ResourcePresence) bool {
+		for _, name := range toolcontract.Implied(presence) {
+			if v, ok := tools[name]; ok && v == toolHeld {
+				return true
+			}
+		}
+		return false
+	}
+	return toolcontract.ResourcePresence{
+		CommandJobs: wantsAny(toolcontract.ResourcePresence{CommandJobs: true}),
+		Terminals:   wantsAny(toolcontract.ResourcePresence{Terminals: true}),
+		HeldCalls:   wantsAny(toolcontract.ResourcePresence{HeldCalls: true}),
+		Watches:     wantsAny(toolcontract.ResourcePresence{Watches: true}),
+	}
+}
+
 // reader builds recipient's Reader for c, or false when production admits no
 // such session.
 func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase) (prompts.Reader, bool, error) {
@@ -366,6 +384,14 @@ func (p *skillCaseProducer) reader(recipient string, extra []string, c skillCase
 		plan, err := prompts.CompileSurfacePlan(skillCaseSurface, c.roots)
 		if err != nil {
 			return prompts.Reader{}, false, err
+		}
+		// Preserve the rooted no-resource baseline: only promote a live
+		// resource family when this case explicitly asks for an offered tool
+		// in that family; individual denies still filter via Without below.
+		if c.roots > 0 {
+			if live := coordinatorResourcePresenceForCase(c.tools); live != (toolcontract.ResourcePresence{}) {
+				plan = plan.Promote(toolcontract.Implied(live)...)
+			}
 		}
 		// A coordinator profile cannot defer a tool its surface lists on the
 		// floor; only the surface's loadable tools load on request.

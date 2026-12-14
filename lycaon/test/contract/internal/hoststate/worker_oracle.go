@@ -135,7 +135,7 @@ func FreezeWorkerAuthority(ctx context.Context, state WorkerState) (TurnAuthorit
 		return TurnAuthority{}, fmt.Errorf("worker NewReader: %w", err)
 	}
 	reader = reader.WithVision(state.Vision)
-	assembled := assembleTurnAuthorityFromEntry(proj, reader)
+	assembled := assembleTurnAuthorityFromEntry(proj, reader, profileRecallViews(host.Profiles, state.ToolProfile, host.RootCount))
 	store.frozenMu.Lock()
 	if len(store.frozenWorkers) < 1024 {
 		store.frozenWorkers[fullKey] = assembled

@@ -23,7 +23,7 @@ x-paintedwolf-scenarios:
       attached_folders: ['@api (session folder)']
       attached_folder_variables: ['$api (session folder)']
       address_in_command: false
-      tool: summarize
+      tool: read
   - id: command_address
     vars:
       path: '$web/src/main.go'

@@ -5,8 +5,6 @@ description: >
   or spawn/delegate. Used by inline edit and the seven selection verbs.
 command_effects: [read_only, mutation]
 tools:
-  code_rewrite: sticky
-  summarize: sticky
   command: sticky
   python: sticky
   command_output: sticky
@@ -15,20 +13,16 @@ tools:
   restore_version: sticky
   record_finding: sticky
   pack_board: sticky
-  read_findings: sticky
-  read_review: sticky
   wait: sticky
   skills_read: sticky
   secret_generate: sticky
   secret_list: sticky
   secret_revoke: sticky
-  held_result: true
   held_stop: true
   watch: sticky
   watch_control: true
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
-recall_views: [scan.list, scan.findings]
 deny_tools:
   - web_search
   - fetch_url
@@ -60,5 +54,10 @@ deny_tools:
   - mkdir
   - extract_archive
   - verify
-  - survey_repo
   - mcp_*
+recall_views:
+  - shared.findings
+  - workflow.review
+  - held.call
+  - scan.list
+  - scan.findings

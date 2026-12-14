@@ -289,3 +289,186 @@ func TestBoundaryRecallRecordOnlyAndViewPolicyParityWithWildcardsAndViews(t *tes
 		})
 	}
 }
+
+func TestExplicitRecallViewsAndShippedProfiles(t *testing.T) {
+	scopes := PathScopeRegistry{}
+
+	t.Run("explicit-only recall_views without recall in tools projects record-only", func(t *testing.T) {
+		raw := []byte(`
+id: explicit_record_only
+tools:
+  command: sticky
+recall_views:
+  - source.history
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse explicit_record_only", err)
+		if !p.ToolAllowed("recall") || !p.ToolSticky("recall") || !p.RecallRecordOnlyProjection() || p.RecallGeneralAllowed() {
+			t.Fatalf("expected sticky record-only recall: allowed=%v sticky=%v recordOnly=%v general=%v",
+				p.ToolAllowed("recall"), p.ToolSticky("recall"), p.RecallRecordOnlyProjection(), p.RecallGeneralAllowed())
+		}
+		if !p.RecallViewAllowed("source.history") || p.RecallViewAllowed("worker.history") {
+			t.Fatalf("unexpected view reach: grants=%v", p.RecallViewGrants)
+		}
+	})
+
+	t.Run("explicit deny_recall_views overrides legacy grants", func(t *testing.T) {
+		raw := []byte(`
+id: explicit_deny_over_legacy
+tools:
+  source_history: sticky
+  held_result: sticky
+deny_recall_views:
+  - source.history
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse explicit_deny_over_legacy", err)
+		if p.RecallViewAllowed("source.history") || !p.RecallViewAllowed("held.call") {
+			t.Fatalf("expected source.history denied and held.call allowed: grants=%v denies=%v",
+				p.RecallViewGrants, p.RecallViewDenies)
+		}
+		if !p.RecallRecordOnlyProjection() || !p.ToolSticky("recall") {
+			t.Fatalf("expected sticky record-only recall for surviving held.call")
+		}
+	})
+
+	t.Run("legacy wildcard deny overrides explicit recall_views grants", func(t *testing.T) {
+		raw := []byte(`
+id: wildcard_deny_over_explicit
+tools:
+  command: sticky
+recall_views:
+  - source.history
+  - worker.history
+  - held.call
+deny_tools:
+  - "source_*"
+  - "worker_*"
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse wildcard_deny_over_explicit", err)
+		if p.RecallViewAllowed("source.history") || p.RecallViewAllowed("worker.history") {
+			t.Fatalf("prefix denies source_*/worker_* must deny source.history and worker.history: grants=%v denies=%v",
+				p.RecallViewGrants, p.RecallViewDenies)
+		}
+		if !p.RecallViewAllowed("held.call") || !p.RecallRecordOnlyProjection() {
+			t.Fatalf("surviving held.call must remain allowed in record-only mode")
+		}
+	})
+
+	t.Run("denied sticky explicit view does not make surviving deferred legacy grant sticky", func(t *testing.T) {
+		raw := []byte(`
+id: explicit_sticky_denied_deferred_survives
+tools:
+  held_result: true
+recall_views:
+  - source.history
+deny_recall_views:
+  - source.history
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse explicit_sticky_denied_deferred_survives", err)
+		if !p.ToolAllowed("recall") || !p.RecallRecordOnlyProjection() {
+			t.Fatalf("expected record-only recall for surviving deferred held.call")
+		}
+		if p.ToolSticky("recall") || !p.ToolDeferred("recall") || !p.ToolSticky("request_tools") {
+			t.Fatalf("denied sticky view must not make surviving deferred grant sticky: sticky=%v deferred=%v reqTools=%v",
+				p.ToolSticky("recall"), p.ToolDeferred("recall"), p.ToolSticky("request_tools"))
+		}
+		if p.RecallViewAllowed("source.history") || !p.RecallViewAllowed("held.call") {
+			t.Fatalf("unexpected view reach: grants=%v denies=%v", p.RecallViewGrants, p.RecallViewDenies)
+		}
+	})
+
+	t.Run("last-view removal via deny_recall_views drops recall completely", func(t *testing.T) {
+		raw := []byte(`
+id: explicit_last_view_removed
+tools:
+  command: sticky
+recall_views:
+  - source.history
+deny_recall_views:
+  - source.history
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse explicit_last_view_removed", err)
+		if p.ToolAllowed("recall") || p.ToolSticky("recall") || p.RecallRecordOnlyProjection() || p.RecallGeneralAllowed() {
+			t.Fatalf("last-view removal must drop recall completely: tools=%v sticky=%v recordOnly=%v",
+				p.Tools, p.StickyTools, p.RecallRecordOnlyProjection())
+		}
+	})
+
+	t.Run("whole recall denial overrides explicit recall_views", func(t *testing.T) {
+		raw := []byte(`
+id: whole_recall_deny_over_explicit
+tools:
+  command: sticky
+recall_views:
+  - source.history
+  - held.call
+deny_tools:
+  - recall
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse whole_recall_deny_over_explicit", err)
+		if p.ToolAllowed("recall") || p.RecallRecordOnlyProjection() || p.RecallViewAllowed("source.history") || p.RecallViewAllowed("held.call") {
+			t.Fatalf("whole recall deny must block recall and all explicit views")
+		}
+	})
+
+	t.Run("unregistered-only recall_views fail closed with no recall or stickiness", func(t *testing.T) {
+		raw := []byte(`
+id: unregistered_views_only
+tools:
+  command: sticky
+recall_views:
+  - unknown.view
+  - nonexistent.reader
+`)
+		p, err := ParseToolProfile(raw, scopes)
+		testutil.FailErr(t, "parse unregistered_views_only", err)
+		if p.ToolAllowed("recall") || p.ToolSticky("recall") || p.ToolDeferred("recall") || p.RecallRecordOnlyProjection() || p.RecallGeneralAllowed() {
+			t.Fatalf("unregistered-only views must not expose recall: tools=%v sticky=%v deferred=%v recordOnly=%v",
+				p.Tools, p.StickyTools, p.DeferredTools, p.RecallRecordOnlyProjection())
+		}
+		if p.RecallViewAllowed("unknown.view") || p.RecallViewAllowed("source.history") {
+			t.Fatalf("unregistered-only views must fail closed: grants=%v", p.RecallViewGrants)
+		}
+	})
+
+	t.Run("shipped stock profiles migrate legacy readers to recall_views without callable retired names", func(t *testing.T) {
+		profiles, err := LoadToolProfiles()
+		testutil.FailErr(t, "LoadToolProfiles", err)
+		byID := make(map[string]ToolProfile, len(profiles))
+		for _, p := range profiles {
+			byID[p.ID] = p
+		}
+		retiredNames := []string{"held_result", "source_history", "worker_history", "read_findings", "read_review"}
+		for id, p := range byID {
+			for _, name := range retiredNames {
+				if p.ToolAllowed(name) {
+					t.Fatalf("shipped profile %q still allows retired tool %q", id, name)
+				}
+			}
+		}
+		coord := byID["coordinator"]
+		for _, view := range []string{"shared.findings", "workflow.review", "worker.history", "source.history", "held.call"} {
+			if !coord.RecallViewAllowed(view) {
+				t.Fatalf("coordinator profile missing expected recall view %q", view)
+			}
+		}
+		worker := byID["worker_readonly"]
+		for _, view := range []string{"shared.findings", "workflow.review", "source.history", "held.call"} {
+			if !worker.RecallViewAllowed(view) {
+				t.Fatalf("worker_readonly profile missing expected recall view %q", view)
+			}
+		}
+		if worker.RecallViewAllowed("worker.history") {
+			t.Fatal("worker_readonly must not grant worker.history")
+		}
+		planWrite := byID["plan_write_only"]
+		if !planWrite.RecallViewAllowed("shared.findings") || !planWrite.RecallViewAllowed("workflow.review") || planWrite.RecallViewAllowed("source.history") {
+			t.Fatalf("plan_write_only unexpected views: grants=%v", planWrite.RecallViewGrants)
+		}
+	})
+}
