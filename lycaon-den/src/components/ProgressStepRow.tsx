@@ -11,8 +11,11 @@ export function progressStateGlyph(state: ProgressState): string {
       return "✓";
     case PROGRESS_STATE.NA:
       return "–";
-    default:
+    case "pending":
       return "○";
+    default:
+      state satisfies never;
+      return "?";
   }
 }
 

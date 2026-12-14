@@ -12,8 +12,14 @@ const DECIDING_LABELS: Record<TurnLoadTrigger, string> = {
   visibility: "Updating available tools and skills",
 };
 
+const UNKNOWN_DECIDING_LABEL = "Local AI is deciding";
+
 export function formatDecidingActivity(activity: ActivityEvent): string {
-  return DECIDING_LABELS[activity.decision_trigger ?? "turn"];
+  const trigger = activity.decision_trigger;
+  if (trigger === undefined) return UNKNOWN_DECIDING_LABEL;
+  return Object.hasOwn(DECIDING_LABELS, trigger)
+    ? DECIDING_LABELS[trigger]
+    : UNKNOWN_DECIDING_LABEL;
 }
 
 export function formatIndexingCredentialsActivity(activity: ActivityEvent): string | undefined {

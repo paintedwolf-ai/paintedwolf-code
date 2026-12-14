@@ -143,7 +143,21 @@ function compactFact(fact: ActionFact): string {
       return outcome(fact);
     case ACTION_FACT_KIND.STEPS: return fact.sequence?.length ? count(fact.sequence.length, "actions") : count(fact.count ?? 0, "steps");
     case ACTION_FACT_KIND.CHANGED: return fact.added || fact.removed ? `+${fact.added ?? 0} −${fact.removed ?? 0}` : count(fact.files ?? 0, "files");
-    default: return formatFact(fact);
+    case ACTION_FACT_KIND.SOURCE_OBSERVATION:
+    case ACTION_FACT_KIND.FOUND:
+    case ACTION_FACT_KIND.TOOK:
+    case ACTION_FACT_KIND.STOPPED_BY:
+    case ACTION_FACT_KIND.NETWORK:
+    case ACTION_FACT_KIND.WORKER:
+    case ACTION_FACT_KIND.BUDGET:
+    case ACTION_FACT_KIND.PROCESS:
+    case ACTION_FACT_KIND.CAPTURED:
+    case ACTION_FACT_KIND.CONTAINMENT:
+    case ACTION_FACT_KIND.LOADED_BY:
+      return formatFact(fact);
+    default:
+      fact.kind satisfies never;
+      return "";
   }
 }
 

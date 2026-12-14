@@ -50,11 +50,13 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: res.label,
-      undo: [res.undo],
-    });
+    if (res.undo) {
+      showFileUndoToast({
+        projectId: projectId(),
+        label: res.label,
+        undo: [res.undo],
+      });
+    }
     void refreshScopeMarks();
   };
 
@@ -67,11 +69,13 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(result.conflict ? "Disk changed — reload before restoring a version." : result.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: result.label,
-      undo: [result.undo],
-    });
+    if (result.undo) {
+      showFileUndoToast({
+        projectId: projectId(),
+        label: result.label,
+        undo: [result.undo],
+      });
+    }
     returnToCurrent(buffer.key);
     reloadBuffer(buffer.key);
     void refreshScopeMarks();
@@ -205,11 +209,13 @@ export function createFileRestoration({ projectId, client, sourceSessionId, acti
       setSaveError(res.conflict ? "Disk changed — review again." : res.error);
       return;
     }
-    showFileUndoToast({
-      projectId: projectId(),
-      label: res.label,
-      undo: [res.undo],
-    });
+    if (res.undo) {
+      showFileUndoToast({
+        projectId: projectId(),
+        label: res.label,
+        undo: [res.undo],
+      });
+    }
     void refreshScopeMarks();
   };
 
