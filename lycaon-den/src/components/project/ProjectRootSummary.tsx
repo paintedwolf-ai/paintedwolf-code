@@ -37,6 +37,7 @@ import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../../store/coalesced-async.ts";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import { sourceIndexNotes } from "../../search/search-status.ts";
+import { SOURCE_INDEX_STATE } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -195,7 +196,7 @@ async function loadRootSummary(
     return {
       count: indexedRoot?.file_count ?? null,
       resources: (indexedRoot?.resources ?? []).map(indexedResource),
-      warming: !!coverage && !coverage.error && coverage.state !== "failed" && (!coverage.discovery_complete || coverage.refreshing),
+      warming: !!coverage && !coverage.error && coverage.state !== SOURCE_INDEX_STATE.FAILED && (!coverage.discovery_complete || coverage.refreshing),
       note: coverage ? sourceIndexNotes([coverage]) : "The file index is unavailable. Try again.",
     };
   });

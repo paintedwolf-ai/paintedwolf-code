@@ -2055,6 +2055,7 @@
         "lycaon-den/package.json",
         "lycaon-den/src/api/types.ts",
         "lycaon-den/src/api/operations.generated.ts",
+        "lycaon-den/src/api/vocab.generated.ts",
         "lycaon/internal/api/operations.generated.go",
         "lycaon/pkg/api/types.generated.go"
       ]

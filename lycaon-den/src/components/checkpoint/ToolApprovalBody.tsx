@@ -30,6 +30,7 @@ import { effectiveConsequence, useHighRisk } from "./approval-consequence.ts";
 import { useToolApprovalChoices } from "./tool-approval-choices.ts";
 import { approvalEvidenceRows } from "./approval-evidence.ts";
 import { formatLocalPortTarget } from "./local-port-format.ts";
+import { APPROVAL_SECRET_ORIGIN_KIND, APPROVAL_SUBJECT_KIND } from "../../api/vocab.generated.ts";
 
 function approvalLocationRows(loc: {
   destination: string;
@@ -88,7 +89,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
 
   const targets = createMemo(() => plan()?.subject.targets ?? []);
   const secretShape = createMemo(() => {
-    if (plan()?.subject.kind !== "secret") return "";
+    if (plan()?.subject.kind !== APPROVAL_SUBJECT_KIND.SECRET) return "";
     const shape = targets()[0]?.details?.generic_shape;
     return typeof shape === "string" ? shape.trim() : "";
   });
@@ -99,7 +100,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     const destination = loc?.destination?.trim() ?? "";
     if (!origin || !destination) return undefined;
     const kind = loc?.origin_kind;
-    if (kind !== "file" && kind !== "field") return undefined;
+    if (kind !== APPROVAL_SECRET_ORIGIN_KIND.FILE && kind !== "field") return undefined;
     return {
       origin,
       destination,
@@ -114,10 +115,10 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
   });
   const displayedTargets = createMemo(() => {
     const kind = plan()?.subject.kind;
-    if (kind === "local_port") {
+    if (kind === APPROVAL_SUBJECT_KIND.LOCAL_PORT) {
       return targets().map((target) => ({ ...target, label: formatLocalPortTarget(target) }));
     }
-    if (kind !== "action_set" || !location()?.secretNames.length) return targets();
+    if (kind !== APPROVAL_SUBJECT_KIND.ACTION_SET || !location()?.secretNames.length) return targets();
     return targets().filter((target) => target.kind !== "secret");
   });
   const showInChat = (toolCallId: string) => {
@@ -181,7 +182,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     ).sort();
   // Equal host facts share one boundary description.
   const sharedRegistryHosts = createMemo(() => {
-    if (plan()?.subject.kind !== "package_set") return undefined;
+    if (plan()?.subject.kind !== APPROVAL_SUBJECT_KIND.PACKAGE_SET) return undefined;
     const members = targets();
     const [first] = members;
     if (!first || members.length < 2) return undefined;
@@ -194,7 +195,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     return hosts && first ? copy.packageIdentity.executionBoundary(hosts, approvedReadPaths(first)) : undefined;
   });
   const targetPreview = (target: ApprovalTarget) => {
-    if (plan()?.subject.kind === "package_set") {
+    if (plan()?.subject.kind === APPROVAL_SUBJECT_KIND.PACKAGE_SET) {
       const facts = packageIdentityFacts(target);
       return sharedRegistryHosts()
         ? facts
@@ -206,7 +207,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       : "";
   };
   const directIPDeclaration = createMemo(() => {
-    if (plan()?.subject.kind !== "direct_ip") return undefined;
+    if (plan()?.subject.kind !== APPROVAL_SUBJECT_KIND.DIRECT_IP) return undefined;
     const raw = targets()[0]?.details?.declared_destinations;
     return Array.isArray(raw)
       ? raw
@@ -216,7 +217,7 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
       : [];
   });
   const socketResolutions = createMemo(() => {
-    if (plan()?.subject.kind !== "socket_set") return [];
+    if (plan()?.subject.kind !== APPROVAL_SUBJECT_KIND.SOCKET_SET) return [];
     return targets().flatMap((target) => {
       const resolved = target.details?.resolved_path;
       if (typeof resolved !== "string" || !resolved.trim()) return [];
@@ -360,8 +361,8 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
               <Show
                 when={
                   // Singleton sets still need previews.
-                  displayedTargets().length > 1 || plan()?.subject.kind === "action_set" ||
-                  plan()?.subject.kind === "package_set"
+                  displayedTargets().length > 1 || plan()?.subject.kind === APPROVAL_SUBJECT_KIND.ACTION_SET ||
+                  plan()?.subject.kind === APPROVAL_SUBJECT_KIND.PACKAGE_SET
                 }
                 fallback={
                   <Show keyed when={displayedTargets()[0]}>

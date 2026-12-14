@@ -62,6 +62,7 @@ import {
   totalTokens,
   type ProjectCostSort,
 } from "./project-cost-model.ts";
+import { COST_ESTIMATE_COVERAGE } from "../../api/vocab.generated.ts";
 
 type Props = {
   projectId: string;
@@ -446,7 +447,7 @@ export function ProjectCostView(props: Props) {
                         <Show when={!priced(sum())}>
                           <span class="den-status-mark" data-tone="warning">Tokens only · pricing unavailable</span>
                         </Show>
-                        <Show when={estimateView(sum()).coverage === "lower_bound"}>
+                        <Show when={estimateView(sum()).coverage === COST_ESTIMATE_COVERAGE.LOWER_BOUND}>
                           <span class="den-status-mark" data-tone="warning" data-testid="project-cost-lower-bound-badge">
                             Lower bound · {estimateView(sum()).reasons.join(" · ")}
                           </span>

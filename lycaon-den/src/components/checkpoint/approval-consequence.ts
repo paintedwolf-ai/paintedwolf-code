@@ -1,6 +1,7 @@
 import { createMemo, createUniqueId } from "solid-js";
 import type { ConsequenceBand, ConsequenceCode, DetectionMatch, ToolApprovalPayload } from "../../api/types.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
+import { CONSEQUENCE_BAND, CONSEQUENCE_CODE } from "../../api/vocab.generated.ts";
 
 /** Payload fields override the plan when both are present. */
 export function effectiveConsequence(
@@ -19,19 +20,19 @@ export function effectiveConsequence(
 }
 
 export function isHighRiskBand(band?: ConsequenceBand | null): boolean {
-  return band === "high_risk";
+  return band === CONSEQUENCE_BAND.HIGH_RISK;
 }
 
 // Secret and detection impacts come from the host, and listener and loopback
 // cards name their own target; their rule citations are details.
 const HIGH_RISK_CONSEQUENCE_LINE = {
-  secret: "",
-  detection: "",
-  local_listen: "",
-  loopback_connect: "",
-  write_root: APPROVALS_COPY.card.highRisk.consequence.write_root,
-  local_socket: APPROVALS_COPY.card.highRisk.consequence.local_socket,
-  direct_ip: APPROVALS_COPY.card.highRisk.consequence.direct_ip,
+  [CONSEQUENCE_CODE.SECRET]: "",
+  [CONSEQUENCE_CODE.DETECTION]: "",
+  [CONSEQUENCE_CODE.LOCAL_LISTEN]: "",
+  [CONSEQUENCE_CODE.LOOPBACK_CONNECT]: "",
+  [CONSEQUENCE_CODE.WRITE_ROOT]: APPROVALS_COPY.card.highRisk.consequence.write_root,
+  [CONSEQUENCE_CODE.LOCAL_SOCKET]: APPROVALS_COPY.card.highRisk.consequence.local_socket,
+  [CONSEQUENCE_CODE.DIRECT_IP]: APPROVALS_COPY.card.highRisk.consequence.direct_ip,
 } as const satisfies Record<ConsequenceCode, string>;
 
 function highRiskConsequenceLine(code: ConsequenceCode | undefined): string {

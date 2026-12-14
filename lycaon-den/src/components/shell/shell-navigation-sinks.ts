@@ -34,6 +34,7 @@ import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
+import { NAVIGATION_ENTRY_KIND } from "../../api/vocab.generated.ts";
 
 type NavigationSinkDependencies = Pick<ShellScope, "shell" | "projects" | "appStore" | "activeChat" | "setNav">
   & Pick<ShellSearchState, "openSearch" | "closeSearch" | "closeCrossbar"> & Pick<ShellPaneVisibility, "revealConversation">
@@ -157,7 +158,7 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
         projectId: req.projectId,
         rootId: req.rootId,
         path: req.path,
-        isDir: req.entryKind === "folder",
+        isDir: req.entryKind === NAVIGATION_ENTRY_KIND.FOLDER,
         ...(req.worktreeId ? { worktreeId: req.worktreeId } : {}),
       });
       openStageWithPlacement("files", "routed");

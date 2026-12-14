@@ -58,7 +58,7 @@ import {
 } from "../../shell/stage-placement.ts";
 import { workspacePreparation } from "../../shell/workspace-preparation.ts";
 import { NotificationStack } from "../NotificationStack.tsx";
-import { createProjectOpening } from "./project-opening.ts";
+import { createProjectOpening, handleCLIOpenEvent } from "./project-opening.ts";
 import { ProjectLoadingStage } from "./ProjectLoadingStage.tsx";
 import { SplitDivider } from "./SplitDivider.tsx";
 import { StageSplitHost } from "./StageSplitHost.tsx";
@@ -457,11 +457,7 @@ export function Shell(props: ShellProps) {
   // External opens use the folder-open path.
   createEffect(() => undefined, () => onCLIOpenEvent((ev) => {
     void focusAppWindow();
-    if (ev.action === "open" && ev.project_id) {
-      openProject(ev.project_id);
-    } else if (ev.action === "create") {
-      void proposeFolderAsProject(ev.path, { forceNew: true });
-    }
+    handleCLIOpenEvent(ev, { openProject, proposeFolderAsProject });
   }), { schedule: true });
 
   const { showPromoteNudge, showNoFolderBanner } = observeProjectNudges();

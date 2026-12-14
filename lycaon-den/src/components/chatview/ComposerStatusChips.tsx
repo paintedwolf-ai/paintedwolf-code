@@ -51,6 +51,7 @@ import { TrustPopoverBody } from "../trust/TrustPopover.tsx";
 import { chromeProps } from "../../styling/ui-chrome.ts";
 import { CostSummaryPanel } from "./CostSummaryPanel.tsx";
 import { AnchoredSurface } from "../primitives/AnchoredSurface.tsx";
+import { APPROVAL_FIELD_SOURCE } from "../../api/vocab.generated.ts";
 
 type PopoverId = "trust" | "model" | "posture" | "cost";
 
@@ -211,9 +212,9 @@ export function ComposerStatusChips(props: Props) {
     return current === null ? "Loading…" : postureLabel(current);
   };
   const postureFromProject = () =>
-    approvals()?.field_sources?.approval_posture === "override";
+    approvals()?.field_sources?.approval_posture === APPROVAL_FIELD_SOURCE.OVERRIDE;
   const approvalsRestoredByProject = () =>
-    approvals()?.field_sources?.never_ask === "override" && !approvalsOff();
+    approvals()?.field_sources?.never_ask === APPROVAL_FIELD_SOURCE.OVERRIDE && !approvalsOff();
   const postureCard = () =>
     APPROVAL_POSTURE_CARDS.find((card) => card.id === posture());
 

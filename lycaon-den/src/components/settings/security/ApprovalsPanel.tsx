@@ -26,6 +26,7 @@ import { DetectionsPanel } from "./DetectionsPanel.tsx";
 import { UnderlineTabs } from "../UnderlineTabs.tsx";
 import { followSettingRevealTab } from "../../../settings/settings-reveal.ts";
 import { settingAnchor, settingLabel } from "../../../settings/settings-registry.ts";
+import { APPROVAL_FIELD_SOURCE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -89,9 +90,9 @@ export function ApprovalsPanel(props: Props) {
     const sources = props.settingsStore.state.approvals?.field_sources;
     if (!sources) return false;
     return (
-      sources.approval_posture === "override" ||
-      sources.ai_rationale_enabled === "override" ||
-      sources.never_ask === "override"
+      sources.approval_posture === APPROVAL_FIELD_SOURCE.OVERRIDE ||
+      sources.ai_rationale_enabled === APPROVAL_FIELD_SOURCE.OVERRIDE ||
+      sources.never_ask === APPROVAL_FIELD_SOURCE.OVERRIDE
     );
   };
 
