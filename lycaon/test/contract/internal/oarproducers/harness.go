@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -235,7 +236,11 @@ func NewHarness(eff *extpacks.EffectiveCatalog, schemas *toolschema.Config, engi
 		return nil, fmt.Errorf("install OAR engine declaration: %w", err)
 	}
 	declPath := filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "host", "anchors", "oar-profile.yaml")
-	decl, err := oar.LoadEngineDeclaration(declPath)
+	rawDecl, err := os.ReadFile(declPath) // #nosec G304 — contract test path.
+	if err != nil {
+		return nil, fmt.Errorf("read OAR engine declaration: %w", err)
+	}
+	decl, err := oar.ParseEngineDeclaration(rawDecl)
 	if err != nil {
 		return nil, fmt.Errorf("load OAR engine declaration: %w", err)
 	}

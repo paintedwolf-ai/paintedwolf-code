@@ -1,12 +1,23 @@
 package oar
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
+
+// LoadEngineDeclaration reads and validates a declaration file in package oar tests.
+func LoadEngineDeclaration(path string) (*EngineDeclaration, error) {
+	raw, err := os.ReadFile(path) // #nosec G304 — test fixture path.
+	if err != nil {
+		return nil, fmt.Errorf("oar engine declaration: read %s: %w", path, err)
+	}
+	return ParseEngineDeclaration(raw)
+}
 
 // ensureCatalog installs the bundled anchor catalog for LoadDir tests.
 // Does not Clear — other tests in the package may share process catalog state.

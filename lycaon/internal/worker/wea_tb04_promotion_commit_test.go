@@ -810,7 +810,12 @@ func tb04OARPipeline(t *testing.T) *oar.GuardPipeline {
 			tb04PipelineErr = err
 			return
 		}
-		declaration, err := oar.LoadEngineDeclaration(profile)
+		rawDecl, err := os.ReadFile(profile)
+		if err != nil {
+			tb04PipelineErr = err
+			return
+		}
+		declaration, err := oar.ParseEngineDeclaration(rawDecl)
 		if err != nil {
 			tb04PipelineErr = err
 			return
