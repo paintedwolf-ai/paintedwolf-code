@@ -421,15 +421,17 @@ func TestPythonMutationDoorMovesAndSecretBounds(t *testing.T) {
 			Scope:       secretcap.ScopeProject,
 		})
 		testutil.FailErr(t, "generate secret", err)
-		resolution, err := service.Resolve(ctx, map[string]any{"code": meta.Reference}, secretcap.ResolveContext{
+		resolution, err := service.Resolve(ctx, map[string]any{"body_text": meta.Reference}, secretcap.ResolveContext{
 			ProjectID:     testdbseed.DefaultProjectID,
 			ChatSessionID: "sess-py-sec",
 			SessionID:     "sess-py-sec",
-			ToolName:      "python",
+			ToolName:      "command",
+			Slots:         []string{"body_text"},
 			ToolCallID:    "call-py-sec",
 		})
 		testutil.FailErr(t, "resolve secret", err)
-		resolvedVal, _ := resolution.Arguments["code"].(string)
+		defer resolution.Finish(ctx)
+		resolvedVal, _ := resolution.Arguments["body_text"].(string)
 		if resolvedVal == "" || resolvedVal == meta.Reference {
 			t.Fatalf("expected resolved secret value, got %q", resolvedVal)
 		}
@@ -475,7 +477,7 @@ func TestPythonMutationDoorPreimageCreationSemantics(t *testing.T) {
 			Role: api.MessageRoleTool,
 			ToolResult: &api.ToolResult{
 				ToolCallID: "call-py",
-				Tool:       "python",
+				Tool:       "command",
 				FileEdits:  edits,
 			},
 		})

@@ -16,9 +16,10 @@ import (
 var requestSlots = []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
 
 type preparedHTTP struct {
-	args map[string]any
-	body []byte
-	form []string
+	entry string
+	args  map[string]any
+	body  []byte
+	form  []string
 }
 
 func outsideRequestSlot(position string) error {
@@ -29,9 +30,9 @@ func urlHoldsReference(raw string) bool {
 	return secretmatch.ContainsReferenceToken(raw) || secretmatch.ContainsReferenceToken(secretmatch.DecodeURLText(raw, false))
 }
 
-func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
+func prepareGuestRequest(entry string, r GuestHTTPRequest) (preparedHTTP, error) {
 	if r.OversizedBody {
-		return preparedHTTP{}, toolrejection.BodyTooLarge(limits.HTTPRequestBodyBytes).Reject("python")
+		return preparedHTTP{}, toolrejection.BodyTooLarge(limits.HTTPRequestBodyBytes).Reject(entry)
 	}
 	if urlHoldsReference(r.URL) {
 		return preparedHTTP{}, outsideRequestSlot("url")
@@ -80,7 +81,7 @@ func prepareGuestRequest(r GuestHTTPRequest) (preparedHTTP, error) {
 		headers = append(headers, map[string]any{"name": k, "value": value})
 	}
 	args["headers"] = headers
-	p := preparedHTTP{args: args}
+	p := preparedHTTP{entry: entry, args: args}
 	if r.BodyBase64 != "" {
 		body, err := base64.StdEncoding.DecodeString(r.BodyBase64)
 		if err != nil {
@@ -138,7 +139,7 @@ func (p *preparedHTTP) setForm(body []byte) error {
 	}
 	if strings.Count(raw, "&") >= maxReferenceFormPairs {
 		return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", BeforeEffect: true,
-			Data: map[string]any{"tool": "python", "reason": referenceFormPairLimitReason}}
+			Data: map[string]any{"tool": p.entry, "reason": referenceFormPairLimitReason}}
 	}
 	pairs := strings.Split(raw, "&")
 	fields := make([]any, 0, len(pairs))
