@@ -423,9 +423,11 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 
 	sum := sha256.Sum256(src)
 	pin := toolcontract.SourcePin{
-		SourceID: "disk:r1/pkg/target.go",
-		SHA256:   hex.EncodeToString(sum[:]),
-		EndByte:  int64(len(src)),
+		SourceID:       "disk:r1/pkg/target.go",
+		Revision:       "rev-1",
+		Representation: toolcontract.UTF8SourceBytes,
+		SHA256:         hex.EncodeToString(sum[:]),
+		EndByte:        int64(len(src)),
 	}
 	delivered := []byte("package pkg\n\nfunc Alpha() {}\n")
 	mapping := toolcontract.StreamSourceMapping{
