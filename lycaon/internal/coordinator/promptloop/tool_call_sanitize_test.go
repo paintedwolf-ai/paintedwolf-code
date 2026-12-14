@@ -265,25 +265,29 @@ func TestRequestReachEnforcesRecallViewAuthorityForProductionOARRemedies(t *test
 	// through oar.ResolveNextSteps with production st.requestReach() (permitted vs denied).
 	view, err := catalogview.Build(t.Context(), configlayout.FindModuleRoot(), extpackstest.StockCatalog(t))
 	testutil.FailErr(t, "catalogview.Build", err)
-	var reviewRule *oar.Rule
-	for _, r := range view.Rules.Rules() {
-		if r.ID == "SUBMIT_VERDICT_REVIEW_REQUIRED" {
-			reviewRule = r
-			break
-		}
-	}
-	if reviewRule == nil {
+	reviewRule, ok := view.Rules.Get("SUBMIT_VERDICT_REVIEW_REQUIRED")
+	if !ok || reviewRule == nil {
 		t.Fatal("stock catalog missing SUBMIT_VERDICT_REVIEW_REQUIRED rule")
 	}
 	st.turnRootCount = 1
 	st.recallViewGrants = map[string]bool{"workflow.review": true}
 	st.recallViewDenies = nil
 	permittedSteps := oar.ResolveNextSteps(t.Context(), reviewRule, &oar.GuardContext{Reach: st.requestReach()})
+	if permittedSteps.Err != nil {
+		t.Fatalf("permitted workflow.review ResolveNextSteps err = %v", permittedSteps.Err)
+	}
 	if len(permittedSteps.Calls) != 1 || permittedSteps.Calls[0].Tool != "recall" {
 		t.Fatalf("permitted workflow.review should resolve recall next step, got %+v", permittedSteps.Calls)
 	}
+	recArg, _ := permittedSteps.Calls[0].Args["record"].(map[string]any)
+	if recArg["view"] != "workflow.review" {
+		t.Fatalf("permitted next step record.view = %#v, want workflow.review", recArg["view"])
+	}
 	st.recallViewDenies = map[string]bool{"workflow.review": true}
 	deniedSteps := oar.ResolveNextSteps(t.Context(), reviewRule, &oar.GuardContext{Reach: st.requestReach()})
+	if deniedSteps.Err != nil {
+		t.Fatalf("denied workflow.review ResolveNextSteps err = %v", deniedSteps.Err)
+	}
 	if len(deniedSteps.Calls) != 0 {
 		t.Fatalf("denied workflow.review must suppress recall next step, got %+v", deniedSteps.Calls)
 	}
