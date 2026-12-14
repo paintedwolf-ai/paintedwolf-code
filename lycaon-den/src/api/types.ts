@@ -6598,6 +6598,18 @@ export interface components {
             decision_trigger?: components["schemas"]["TurnLoadTrigger"];
             /** @description Present only on indexing_credentials. */
             indexing?: components["schemas"]["CredentialIndexingProgress"];
+            /** @description Turn identifier correlated with this activity lease, when known. */
+            turn_id?: string;
+            /** @description Turn attempt identifier correlated with this activity lease, when known. */
+            attempt_id?: string;
+            /** @description Model or utility call identifier correlated with this activity lease, when known. */
+            call_id?: string;
+            /** @description Call role that opened or joined this activity lease. Absent on legacy unattributed leases. */
+            role?: components["schemas"]["ActivityCallRole"];
+            /** @description Closed local preparation phase currently active or stalled before provider transport. */
+            local_phase?: components["schemas"]["ActivityLocalPhase"];
+            /** @description True when a required local preparation child crossed the no-progress stall threshold. */
+            stalled?: boolean;
         };
         /**
          * @description Why a background process ended: natural exit, timeout, explicit stop by the agent or user, or host teardown of the owning chat, project, detached root, app process, or worker runtime.
@@ -12291,6 +12303,11 @@ export interface components {
         };
         /** @enum {string} */
         WaitDeliveryState: "waiting" | "report_pending" | "delivering";
+        /**
+         * @description Closed reason why the credential indexer is running the current step.
+         * @enum {string}
+         */
+        CredentialIndexingStepReason: "cold_admit" | "delta_refresh" | "full_refresh" | "coverage_repair" | "publication_wait";
         /** @description One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate. */
         CredentialIndexingProgress: {
             /** Format: uuid */
@@ -12298,7 +12315,34 @@ export interface components {
             root_label: string;
             directories_visited: number;
             credential_files_read: number;
+            /** @description Closed reason why the current credential indexing step is running. */
+            step_reason?: components["schemas"]["CredentialIndexingStepReason"];
+            /**
+             * Format: int64
+             * @description Monotonic per-root step sequence for rejecting stale progress updates.
+             */
+            step_sequence?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative directories visited across steps for this root lifetime.
+             */
+            cumulative_directories_visited?: number;
+            /**
+             * Format: int64
+             * @description Monotonic cumulative credential files read across steps for this root lifetime.
+             */
+            cumulative_credential_files_read?: number;
         };
+        /**
+         * @description Why a host activity lease exists on behalf of a call or background job.
+         * @enum {string}
+         */
+        ActivityCallRole: "coordinator" | "worker" | "utility" | "tool" | "background";
+        /**
+         * @description Closed local preparation phase active or stalled before provider transport.
+         * @enum {string}
+         */
+        ActivityLocalPhase: "turn_preparation" | "message_assembly" | "tool_projection" | "policy_binding" | "history_read" | "history_fit" | "outbound_gate" | "credential_wait" | "stalled";
         /**
          * @description Structured source of model-visible content; independent of provider role.
          * @enum {string}
@@ -34577,7 +34621,10 @@ export type CommandProgramOutputWindow = components["schemas"]["CommandProgramOu
 export type CommandProgramReceipt = components["schemas"]["CommandProgramReceipt"];
 export type ToolProgress = components["schemas"]["ToolProgress"];
 export type WaitDeliveryState = components["schemas"]["WaitDeliveryState"];
+export type CredentialIndexingStepReason = components["schemas"]["CredentialIndexingStepReason"];
 export type CredentialIndexingProgress = components["schemas"]["CredentialIndexingProgress"];
+export type ActivityCallRole = components["schemas"]["ActivityCallRole"];
+export type ActivityLocalPhase = components["schemas"]["ActivityLocalPhase"];
 export type MessageOrigin = components["schemas"]["MessageOrigin"];
 export type ContentAuthority = components["schemas"]["ContentAuthority"];
 export type ContentTrustTier = components["schemas"]["ContentTrustTier"];

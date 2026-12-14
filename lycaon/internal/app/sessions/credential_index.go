@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workscope"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // credentialRootCounters reports separated work counts for one root lifetime.
@@ -88,14 +89,15 @@ type credentialRoot struct {
 	credPending               credentialPendingStream
 	running                   bool
 	// applying marks a step taken off the queue but not yet settled.
-	applying        bool
-	cancel          context.CancelFunc
-	unregisterWatch func()
-	withdrawn       bool
-	passes          int
-	counts          credentialRootWorkCounts
-	settled         chan struct{}
-	trace           credentialRootTrace
+	applying         bool
+	cancel           context.CancelFunc
+	unregisterWatch  func()
+	withdrawn        bool
+	passes           int
+	counts           credentialRootWorkCounts
+	settled          chan struct{}
+	trace            credentialRootTrace
+	activeStepReason api.CredentialIndexingStepReason
 
 	// Counts of the running step, read by waiters without the root's lock.
 	directories, credentialFiles atomic.Int64
@@ -799,15 +801,18 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 		step, ok := i.nextLocked(root, cov)
 		if !ok || ctx.Err() != nil {
 			root.running, root.cancel = false, nil
+			root.activeStepReason = ""
 			i.signal(root)
 			i.mu.Unlock()
 			return
 		}
 		if step.publication != nil {
+			root.activeStepReason = api.CredentialIndexingStepReasonPublicationWait
 			i.mu.Unlock()
 			i.awaitPublication(ctx, root, step)
 			continue
 		}
+		root.activeStepReason = stepReasonForActivity(step)
 		root.applying = true
 		i.mu.Unlock()
 		err := i.apply(ctx, root, step)

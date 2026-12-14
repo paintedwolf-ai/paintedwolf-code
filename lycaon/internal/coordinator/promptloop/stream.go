@@ -341,25 +341,24 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	client := l.sessionRoutingClient(sess)
 	isCoordinatorTurn := strings.TrimSpace(sess.ParentSessionID) == ""
-	finishPreparing := func() {}
-	if isCoordinatorTurn {
-		finishPreparing = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "").finish
-	}
-	defer finishPreparing()
 	ctx, llmCallID, callRole, turnID, attemptID := withTurnCallIdentity(ctx, sessionID, isCoordinatorTurn, st)
+	prepLease := &activityLease{}
+	if isCoordinatorTurn {
+		prepLease = l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindPreparingContext, "", "")
+	}
+	finishPreparing := prepLease.finish
+	defer finishPreparing()
 	preparationStarted := time.Now()
 	logBaseCtx := context.WithoutCancel(ctx)
-	prepBaseCtx := ctx
+	prepBaseCtx := observability.WithPrepStallObserver(ctx, func(snap observability.PrepStallSnapshot) {
+		prepLease.reportLocalPhase(mapPrepPhaseToLocalPhase(snap.Phase), true)
+		slog.WarnContext(logBaseCtx, "local preparation stalled",
+			"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
+			"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
+			"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
+	})
 	if l.Deps.OnPrepStall != nil {
 		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, l.Deps.OnPrepStall)
-	}
-	if !observability.HasPrepStallObserver(prepBaseCtx) {
-		prepBaseCtx = observability.WithPrepStallObserver(prepBaseCtx, func(snap observability.PrepStallSnapshot) {
-			slog.WarnContext(logBaseCtx, "local preparation stalled",
-				"session_id", sessionID, "turn_id", turnID, "attempt_id", attemptID, "call_id", llmCallID,
-				"phase", snap.Phase, "owner_job_seq", snap.OwnerJobSeq, "owner_call_id", snap.OwnerCallID,
-				"owner_role", snap.OwnerRole, "no_progress_ms", snap.NoProgressFor.Milliseconds(), "cancelable", snap.Cancel != nil)
-		})
 	}
 	prepCtx, prepMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "turn_preparation", l.Deps.PrepClock)
 	prepCtx, prepSpan := observability.BeginBlockingPhase(prepCtx, "turn_preparation", nil)
@@ -412,6 +411,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	// Measure the coordinator's outbound gate separately from local assembly
 	// and stop the local no-progress monitor as soon as transport dispatch begins.
+	prepLease.reportLocalPhase(api.ActivityLocalPhaseOutboundGate, false)
 	gateCtx, gateMon := observability.BeginPrepProgressMonitorWithClock(prepBaseCtx, "outbound_gate", l.Deps.PrepClock)
 	defer gateMon.Stop()
 	var dispatched atomic.Bool

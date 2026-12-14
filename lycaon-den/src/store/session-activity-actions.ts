@@ -1,6 +1,108 @@
+import type { ActivityEvent } from "../api/types.ts";
 import { observeCommandActivity, clearCommandActivities } from "../chat/tool/command-activity-live.ts";
+import {
+  isStaleIndexingProgress,
+  mergeMonotonicIndexingProgress,
+  type RootIndexingHighWater,
+} from "../chat/session/wait-target-activity.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions, PromptSubmissionHold, SessionActivity } from "./app-state-model.ts";
+
+const MAX_CLOSED_ACTIVITIES_PER_SESSION = 256;
+
+export type SessionActivityTracker = {
+  applyEvent: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    event: ActivityEvent,
+  ) => Record<string, ActivityEvent> | undefined;
+  reconcileBootstrap: (
+    sessionId: string,
+    existing: Record<string, ActivityEvent> | undefined,
+    bootstrapActivities: readonly ActivityEvent[] | undefined,
+  ) => Record<string, ActivityEvent> | undefined;
+  clearSession: (sessionId: string) => void;
+};
+
+export function createSessionActivityTracker(): SessionActivityTracker {
+  const closedBySession = new Map<string, Set<string>>();
+  const rootHighWaterBySession = new Map<string, Map<string, RootIndexingHighWater>>();
+
+  const rootMapFor = (sessionId: string): Map<string, RootIndexingHighWater> => {
+    let map = rootHighWaterBySession.get(sessionId);
+    if (!map) {
+      map = new Map();
+      rootHighWaterBySession.set(sessionId, map);
+    }
+    return map;
+  };
+
+  const mergeIndexing = (
+    sessionId: string,
+    prev: ActivityEvent | undefined,
+    incoming: ActivityEvent,
+  ): ActivityEvent | undefined => {
+    if (!incoming.indexing) return incoming;
+    if (isStaleIndexingProgress(prev?.indexing, incoming.indexing)) return undefined;
+    const rootMap = rootMapFor(sessionId);
+    const rootId = incoming.indexing.root_id;
+    const { merged, nextHighWater } = mergeMonotonicIndexingProgress(
+      prev?.indexing,
+      incoming.indexing,
+      rootMap.get(rootId),
+    );
+    rootMap.set(rootId, nextHighWater);
+    return { ...incoming, indexing: merged };
+  };
+
+  return {
+    applyEvent(sessionId, existing, event) {
+      const activityId = event.activity_id?.trim();
+      if (!activityId) return existing;
+      const activities = { ...(existing ?? {}) };
+      if (event.status === "active") {
+        if (closedBySession.get(sessionId)?.has(activityId)) {
+          return Object.keys(activities).length > 0 ? activities : undefined;
+        }
+        const merged = mergeIndexing(sessionId, activities[activityId], event);
+        if (!merged) {
+          return Object.keys(activities).length > 0 ? activities : undefined;
+        }
+        activities[activityId] = merged;
+      } else {
+        let closed = closedBySession.get(sessionId);
+        if (!closed) {
+          closed = new Set();
+          closedBySession.set(sessionId, closed);
+        }
+        if (closed.size >= MAX_CLOSED_ACTIVITIES_PER_SESSION) {
+          closed.clear();
+        }
+        closed.add(activityId);
+        delete activities[activityId];
+      }
+      return Object.keys(activities).length > 0 ? activities : undefined;
+    },
+    reconcileBootstrap(sessionId, existing, bootstrapActivities) {
+      if (!bootstrapActivities?.length) return undefined;
+      const next: Record<string, ActivityEvent> = {};
+      for (const activity of bootstrapActivities) {
+        const id = activity.activity_id?.trim();
+        if (!id || activity.status !== "active") continue;
+        const prev = existing?.[id];
+        const merged = activity.indexing
+          ? mergeIndexing(sessionId, prev, activity) ?? prev ?? activity
+          : activity;
+        next[id] = merged;
+      }
+      return Object.keys(next).length > 0 ? next : undefined;
+    },
+    clearSession(sessionId) {
+      closedBySession.delete(sessionId);
+      rootHighWaterBySession.delete(sessionId);
+    },
+  };
+}
 
 function heldSubmissions(state: AppState, sessionId: string): readonly PromptSubmissionHold[] {
   return state.sessionActivity[sessionId]?.promptSubmissions ?? [];
@@ -37,7 +139,11 @@ export function mutateSessionActivity(
   draft.sessionActivity[sessionId] = entry;
 }
 
-export function createSessionActivityActions(state: AppState, setState: StoreSetter<AppState>): Pick<AppStoreActions,
+export function createSessionActivityActions(
+  state: AppState,
+  setState: StoreSetter<AppState>,
+  tracker: SessionActivityTracker = createSessionActivityTracker(),
+): Pick<AppStoreActions,
   "clearLlmTurn" | "holdPromptSubmission" | "admitPromptSubmission" | "releasePromptSubmissionsThrough" | "releasePromptSubmission" | "setSessionStopping" | "clearSessionActivity" | "addPendingSend" | "patchPendingSend" | "removePendingSends" | "setLLMCallStatus" | "setActivity"> {
   return {
     clearLlmTurn(sessionId) {
@@ -129,6 +235,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       clearCommandActivities(sessionId);
       const id = sessionId.trim();
       if (!id) return;
+      tracker.clearSession(id);
       setState((draft) => {
         delete draft.sessionActivity[id];
       });
@@ -195,14 +302,7 @@ export function createSessionActivityActions(state: AppState, setState: StoreSet
       if (!sessionId || !activityId) return;
       setState((draft) => {
         mutateSessionActivity(draft, sessionId, (entry) => {
-          const activities = { ...(entry.activities ?? {}) };
-          if (event.status === "active") {
-            activities[activityId] = event;
-          } else {
-            delete activities[activityId];
-          }
-          entry.activities =
-            Object.keys(activities).length > 0 ? activities : undefined;
+          entry.activities = tracker.applyEvent(sessionId, entry.activities, event);
         });
       });
     },

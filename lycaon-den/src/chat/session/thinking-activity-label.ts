@@ -28,8 +28,12 @@ import {
 } from "../transcript/projection/message-transcript.ts";
 import { isWorkerTaskActive } from "./session-activity.ts";
 import {
+  activeForegroundAttemptId,
+  classifyActivityAttribution,
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
+  formatPreparingContextActivity,
+  isSecondaryUtilityActivity,
   isWaitResultSettled,
   terminalWaitDeliveryLabel,
 } from "./wait-target-activity.ts";
@@ -71,7 +75,10 @@ export const ACTIVITY_LABEL_WEIGHTS = {
   deciding: 105,
   boundWait: 102,
   runningTool: 100,
+  indexingCredentials: 94,
+  preparingContextStalled: 92,
   preparingContext: 90,
+  legacyIndexingCredentials: 88,
   startingWorkflow: 90,
   pendingWait: 85,
   humanReview: 80,
@@ -365,13 +372,25 @@ function singleHostActivityCandidate(
   activity: ActivityEvent,
   messages: readonly Message[],
   getResults: () => ToolResultIndex,
+  options?: { hasForegroundParent?: boolean; extraIndexingRoots?: number },
 ): ActivityLabelCandidate | undefined {
+  const tier = classifyActivityAttribution(activity);
   if (activity.kind === "preparing_context") {
-    return { label: "Preparing context", weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    const stalled = activity.stalled === true || activity.local_phase === "stalled";
+    return {
+      label: formatPreparingContextActivity(activity),
+      weight: stalled ? ACTIVITY_LABEL_WEIGHTS.preparingContextStalled : ACTIVITY_LABEL_WEIGHTS.preparingContext,
+      source: "host_activity",
+    };
   }
-  const indexingLabel = formatIndexingCredentialsActivity(activity);
+  const indexingLabel = formatIndexingCredentialsActivity(activity, options?.extraIndexingRoots ?? 0);
   if (indexingLabel) {
-    return { label: indexingLabel, weight: ACTIVITY_LABEL_WEIGHTS.preparingContext, source: "host_activity" };
+    const weight = tier === "foreground"
+      ? ACTIVITY_LABEL_WEIGHTS.indexingCredentials
+      : tier === "legacy"
+        ? (options?.hasForegroundParent ? ACTIVITY_LABEL_WEIGHTS.legacyIndexingCredentials : ACTIVITY_LABEL_WEIGHTS.indexingCredentials)
+        : ACTIVITY_LABEL_WEIGHTS.progressStepFirstOpen;
+    return { label: indexingLabel, weight, source: "host_activity" };
   }
   if (activity.kind === "deciding") {
     return { label: formatDecidingActivity(activity), weight: ACTIVITY_LABEL_WEIGHTS.deciding, source: "host_activity" };
@@ -437,13 +456,41 @@ function hostActivityCandidates(
     (c) => c.status === "active" && (!sid || !c.session_id?.trim() || c.session_id.trim() === sid),
   );
   if (!active.length) return [];
-  active.sort(compareActivityRecency);
+
+  const currentAttempt = activeForegroundAttemptId(active);
+  const nonSecondary = active.filter((a) => {
+    if (isSecondaryUtilityActivity(a)) return false;
+    if (currentAttempt && classifyActivityAttribution(a) === "foreground" && a.attempt_id?.trim() && a.attempt_id.trim() !== currentAttempt) {
+      return false;
+    }
+    return true;
+  });
+  const pool = nonSecondary.length > 0 ? nonSecondary : active;
+  const hasForegroundParent = pool.some(
+    (a) => a.kind === "preparing_context" && classifyActivityAttribution(a) === "foreground",
+  );
+  const indexingRoots = new Set(
+    pool
+      .filter((a) => a.kind === "indexing_credentials" && !!a.indexing && (classifyActivityAttribution(a) === "foreground" || !hasForegroundParent))
+      .map((a) => a.indexing?.root_id ?? a.activity_id),
+  );
+
+  pool.sort((a, b) => {
+    const aTier = classifyActivityAttribution(a) === "foreground" ? 0 : classifyActivityAttribution(a) === "legacy" ? 1 : 2;
+    const bTier = classifyActivityAttribution(b) === "foreground" ? 0 : classifyActivityAttribution(b) === "legacy" ? 1 : 2;
+    if (aTier !== bTier) return aTier - bTier;
+    return compareActivityRecency(a, b);
+  });
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
-  for (const item of active) {
+  for (const item of pool) {
     const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
-    const candidate = singleHostActivityCandidate(item, messages, getResults);
+    const extraIndexingRoots = item.kind === "indexing_credentials" ? Math.max(0, indexingRoots.size - 1) : 0;
+    const candidate = singleHostActivityCandidate(item, messages, getResults, {
+      hasForegroundParent,
+      extraIndexingRoots,
+    });
     if (candidate) {
       seenKinds.add(key);
       out.push(candidate);
