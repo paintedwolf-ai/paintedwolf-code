@@ -65,19 +65,19 @@ func TestProviderHTTPNoticeContexts(t *testing.T) {
 		NoticeCode() wire.NoticeCode
 	}
 	for _, tc := range []struct {
-		id, model string
+		id, model        string
 		status, attempts int
-		want map[string]any
+		want             map[string]any
 	}{
-		{" host ", " model ", 503, 4, map[string]any{"provider_id":"host", "model":"model", "status":503, "attempts":4}},
-		{"host", " ", 0, 3, map[string]any{"provider_id":"host", "attempts":3}},
-		{" ", "model", 500, -1, map[string]any{"model":"model", "status":500}},
+		{" host ", " model ", 503, 4, map[string]any{"provider_id": "host", "model": "model", "status": 503, "attempts": 4}},
+		{"host", " ", 0, 3, map[string]any{"provider_id": "host", "attempts": 3}},
+		{" ", "model", 500, -1, map[string]any{"model": "model", "status": 500}},
 		{"", "", -1, 0, map[string]any{}},
 	} {
 		for _, cause := range []noticeError{
-			&failure.ProviderRateLimitedError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
-			&failure.ProviderOverloadedError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
-			&failure.ProviderServerError{ProviderID:tc.id, Model:tc.model, Status:tc.status, Attempts:tc.attempts, Detail:"private", RetryAfter:1},
+			&failure.ProviderRateLimitedError{ProviderID: tc.id, Model: tc.model, Status: tc.status, Attempts: tc.attempts, Detail: "private", RetryAfter: 1},
+			&failure.ProviderOverloadedError{ProviderID: tc.id, Model: tc.model, Status: tc.status, Attempts: tc.attempts, Detail: "private", RetryAfter: 1},
+			&failure.ProviderServerError{ProviderID: tc.id, Model: tc.model, Status: tc.status, Attempts: tc.attempts, Detail: "private", RetryAfter: 1},
 		} {
 			code := string(cause.NoticeCode())
 			got := ContextFromPromptError(fmt.Errorf("transport: %w", cause))
