@@ -12,7 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -65,6 +68,11 @@ func startSecretUseRecorder(t *testing.T, run *secretSinkRun) (string, func() []
 func runSecretUseSteps(t *testing.T, build func(ref, target string) []wiring.CitableStep) secretUseTestResult {
 	t.Helper()
 	run, sess := newSecretSinkRun(t)
+	return runSecretUseStepsWithRun(t, run, sess, build)
+}
+
+func runSecretUseStepsWithRun(t *testing.T, run *secretSinkRun, sess *wire.Session, build func(ref, target string) []wiring.CitableStep) secretUseTestResult {
+	t.Helper()
 	ref := run.generatedReference(t, sess, secretcap.ScopeChat)
 	target, seen := startSecretUseRecorder(t, run)
 	run.script.Steps = build(ref, target)
@@ -296,18 +304,30 @@ func TestSecretUseDeclaration_CallLevelValidation(t *testing.T) {
 	})
 
 	t.Run("terminal_send_refuses_invalid_service_by_field", func(t *testing.T) {
-		res := runSecretUseSteps(t, func(ref, _ string) []wiring.CitableStep {
+		run, sess := newSecretSinkRun(t)
+		bg := run.h.Sessions.Manager.Processes.Background
+		handle, err := bg.Terminal.StartPTY(t.Context(), run.session, run.session, sess.ProjectID, hostcmd.Request{
+			ProjectDir: run.dir,
+			Launch:     lycexec.HostLaunch("secret-use live terminal"),
+			Stages:     []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", "exec cat"}}},
+		}, hostcmd.NewRunner(), lycexec.WinSize{}, confine.SpawnFacts{})
+		testutil.FailErr(t, "start live terminal", err)
+		t.Cleanup(func() { _, _ = bg.Terminal.ClosePTY(run.session, handle) })
+		res := runSecretUseStepsWithRun(t, run, sess, func(ref, _ string) []wiring.CitableStep {
 			return []wiring.CitableStep{{
 				Tool: "terminal_send",
 				Args: map[string]any{
-					"id":         "term-missing",
+					"id":         handle,
 					"input":      ref,
 					"secret_use": map[string]any{"services": []any{ref}},
 				},
 			}}
 		})
+		if bg.CountLivePTYs(run.session) != 1 {
+			t.Fatalf("expected controlled PTY to stay live through rejection, got %d live", bg.CountLivePTYs(run.session))
+		}
 		if len(res.cards) != 0 || res.useCount != 0 {
-			t.Fatalf("expected pure terminal_send refusal: cards=%d uses=%d", len(res.cards), res.useCount)
+			t.Fatalf("expected pure terminal_send refusal: cards=%q uses=%d", res.cards, res.useCount)
 		}
 		if len(res.toolText) != 1 || !strings.Contains(res.toolText[0], "SECRET_USE_SERVICE_INVALID") || !strings.Contains(res.toolText[0], "secret_use.services[0]") {
 			t.Fatalf("expected SECRET_USE_SERVICE_INVALID naming secret_use.services[0], got %q", res.toolText)
