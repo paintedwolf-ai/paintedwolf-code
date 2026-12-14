@@ -39,8 +39,6 @@ export type PeerSubjectFacts = {
     path: string;
     title: string;
   } | null;
-  /** Files stage is showing without an active editor. */
-  filesStageWithoutEditor: boolean;
   /** Split column that currently has keyboard focus. */
   splitFocusRegion: "stage" | "chat" | null;
   splitLive: boolean;
@@ -113,13 +111,12 @@ export function resolvePeerOpenSubject(
     };
   }
 
-  if (facts.filesStageWithoutEditor || facts.contextStage) {
-    const stage = facts.contextStage ?? "files";
+  if (facts.contextStage) {
     return {
       kind: "context",
       projectId,
-      stageId: stage,
-      title: facts.contextTitle || stage,
+      stageId: facts.contextStage,
+      title: facts.contextTitle || facts.contextStage,
     };
   }
 
