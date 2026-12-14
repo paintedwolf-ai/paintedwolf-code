@@ -3,8 +3,6 @@ package sourcesnapshot
 import (
 	"context"
 	"path/filepath"
-
-	"github.com/lycaon/lycaon/internal/repochange"
 )
 
 // RefreshNeeded uses watcher state where coverage is complete.
