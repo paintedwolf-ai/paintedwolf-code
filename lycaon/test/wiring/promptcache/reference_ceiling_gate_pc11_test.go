@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -743,6 +744,17 @@ const (
 
 // pc11CommandOutputAddress formats the host session output address and ref
 // matching program_transport.go and program_output_test.go across OSes.
+// pc11HostToolCallID returns a deterministic host-assigned tool call ID matching
+// providerwire.NewToolCallID()'s exact 13-char ("call_" + 8 hex) shape used by
+// Anthropic (anthropic.go:328) and OpenAI-compat (openai_compat_wire.go:558)
+// adapters independently of provider-local wire IDs (call_h48_NNN / call_rb_NNN).
+func pc11HostToolCallID(seq int) string {
+	if seq < 0 {
+		seq = 0
+	}
+	return fmt.Sprintf("call_%08x", seq)
+}
+
 func pc11CommandOutputAddress(progID, stream string) (ref, outputPath string) {
 	return "output:program:" + progID + ":" + stream, "$output/" + progID + "." + stream
 }
@@ -858,13 +870,13 @@ func pc11ProjectCommandResultBlocksForRead(callID, relPath, stdout string, readI
 			Authority: api.ContentAuthorityNone,
 		}},
 		ToolResult: &api.ToolResult{
-			ToolCallID: callID,
+			ToolCallID: pc11HostToolCallID(readIdx),
 			Tool:       "command",
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
 				ID:            invID,
 				Tool:          "command",
-				ToolCallID:    callID,
+				ToolCallID:    pc11HostToolCallID(readIdx),
 				Invoked:       true,
 				Status:        api.InvocationStatusCompleted,
 				SourceVerdict: api.SourceVerdictPassed,
@@ -937,13 +949,13 @@ func pc11ProjectGenericToolBlocksWithIDs(toolName, callID, invID, msgID, body st
 			Authority: api.ContentAuthorityNone,
 		}},
 		ToolResult: &api.ToolResult{
-			ToolCallID: callID,
+			ToolCallID: pc11HostToolCallID(1),
 			Tool:       toolName,
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
 				ID:               invID,
 				Tool:             toolName,
-				ToolCallID:       callID,
+				ToolCallID:       pc11HostToolCallID(1),
 				Invoked:          true,
 				Status:           api.InvocationStatusCompleted,
 				SourceRevision:   pc11SynthSourceRevision,
@@ -1236,13 +1248,13 @@ func pc11ProjectRecallBlocks(
 			Authority: api.ContentAuthorityNone,
 		}},
 		ToolResult: &api.ToolResult{
-			ToolCallID: callID,
+			ToolCallID: pc11HostToolCallID(2),
 			Tool:       recall.ToolName,
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
 				ID:               invID,
 				Tool:             recall.ToolName,
-				ToolCallID:       callID,
+				ToolCallID:       pc11HostToolCallID(2),
 				Invoked:          true,
 				Status:           api.InvocationStatusCompleted,
 				SourceRevision:   pc11SynthSourceRevision,
@@ -3379,6 +3391,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			// Require actual drop progress (never dropping protected intent or summary head).
 			if droppedCount > 0 {
 				heldFitStart = nextHeld
+				// noteFit (stable_cutoff.go:434-436): the active working-set cutoff
+				// follows a tighter foreground fit so background compaction can
+				// summarize exchanges already omitted by the fit.
+				if heldFitStart > wsStart {
+					wsStart = heldFitStart
+				}
 				visOAIToolExtra = 0
 				for _, vt := range visTurns {
 					visOAIToolExtra += vt.oaiToolExtra
@@ -3405,6 +3423,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		}
 		if authorizedCut {
 			retCap = visCap + omissionWireTok
+			if routeKind == "automatic_prefix" {
+				// Account for OpenAI tool_call JSON framing once on retained
+				// turns after a cut (wire_openai.go:183-190).
+				retCap += visOAIToolExtra
+			}
 			retMin = visMin
 		}
 		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, src.occ)
@@ -3447,6 +3470,10 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		prevTranscriptEst = src.coordStandingPromptOnly + src.preHistoryAgentsMDTokens + stepVolatile + visFitDriver + omissionBindTok + stepNewFitBinding
 		prevReportedPrompt = stepStandingDriver + stepVolatile + visCap + omissionWireTok + stepNewCap + oaiToolExtra
 
+		stepNewCapBilled := stepNewCap
+		if routeKind == "automatic_prefix" {
+			stepNewCapBilled += stepOAIToolExtra
+		}
 		steps = append(steps, pc11ScriptedStepSpec{
 			producer:                     modelcall.ProducerCoordinator,
 			occurrenceIndex:              step,
@@ -3454,7 +3481,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			checkpoint:                   pc11CheckpointLabel(workload, string(modelcall.ProducerCoordinator), step, 0),
 			standingWriteCapTokens:       coordStandingCap,
 			minStableStandingTokens:      stepStandingMin,
-			newHistoryCapTokens:          stepNewCap,
+			newHistoryCapTokens:          stepNewCapBilled,
 			newHistoryBindingTokens:      stepNewBinding,
 			newHistoryFitBindingTokens:   stepNewFitBinding,
 			minStableHistoryPerTurn:      stepNewMin,
@@ -4808,10 +4835,9 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					accRows += stepRows
 					oaiEx := 0
 					if routeKind == "automatic_prefix" {
-						for _, st := range simTurns {
-							oaiEx += st.oaiToolExtra
-						}
-						oaiEx += src32k.openaiToolsWrapperDelta
+						// ps.newHistoryCapTokens already includes per-turn stepOAIToolExtra
+						// on automatic_prefix, so add only the tool-schema wrapper delta here.
+						oaiEx = src32k.openaiToolsWrapperDelta
 					}
 					prevTrans = src32k.coordStandingPromptOnly + src32k.preHistoryAgentsMDTokens + ps.volatileTailTokens + accFitHist
 					prevRep = plan.inputs.ScriptedStandingDriverTokens + ps.volatileTailTokens + accHistCap + oaiEx
@@ -5789,11 +5815,15 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 		if ps.producer != modelcall.ProducerCoordinator {
 			continue
 		}
-		if trig, _ := pc11ForegroundFitTrigger(false, fitFrame, accHist, ps.newHistoryCapTokens, hardCeiling, plan.inputs.PhysicalResidualTokens); trig {
+		stepBind := ps.newHistoryFitBindingTokens
+		if stepBind <= 0 {
+			stepBind = ps.newHistoryCapTokens
+		}
+		if trig, _ := pc11ForegroundFitTrigger(false, fitFrame, accHist, stepBind, hardCeiling, plan.inputs.PhysicalResidualTokens); trig {
 			uncalibratedFirst = ps.occurrenceIndex
 			break
 		}
-		accHist += ps.newHistoryCapTokens
+		accHist += stepBind
 	}
 	if plan.firstAuthorizedCutStep <= 2 || (uncalibratedFirst > 0 && plan.firstAuthorizedCutStep >= uncalibratedFirst) {
 		t.Fatalf("expected calibrated planner first cut (%d) strictly before uncalibrated raw-input fit (%d)",
@@ -5908,22 +5938,58 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 		t.Fatalf("expected build command projection (%d/%d) > ask (%d/%d)", buildCmdWire, buildCmdFit, askWire, askFit)
 	}
 
-	// 2. Conditional source metadata on receipts:
+	// 2. Conditional source metadata on receipts (decoded JSON, not substring matching):
 	//    - Ordinary non-verification command read omits source_revision/source_root_digest
 	//      while retaining source_verdict="passed" (program_failure.go:15, batch_interrupted.go:101-103).
 	//    - Non-command generic tool (e.g. write_file) retains source_revision and source_root_digest
 	//      (batch_interrupted.go:97).
-	cmdBlocks, _, err := pc11ProjectCommandResultBlocksForRead("call_h48_002", "pkg/mod002.go", "package h48pkg\nfunc H48Anchor002() string { return \"v-002\" }\n", 2)
-	testutil.FailErr(t, "pc11ProjectCommandResultBlocksForRead", err)
-	if strings.Contains(cmdBlocks[0], `"source_revision"`) || strings.Contains(cmdBlocks[0], `"source_root_digest"`) {
-		t.Fatalf("ordinary command read should omit source_revision/source_root_digest: %s", cmdBlocks[0])
+	//    - Both carry host-assigned 13-char NewToolCallID shape ("call_" + 8 hex).
+	type decodedToolFeedback struct {
+		Invocation struct {
+			ID               string `json:"id"`
+			Tool             string `json:"tool"`
+			ToolCallID       string `json:"tool_call_id"`
+			Status           string `json:"status"`
+			Invoked          bool   `json:"invoked"`
+			SourceRevision   string `json:"source_revision"`
+			SourceRootDigest string `json:"source_root_digest"`
+			SourceVerdict    string `json:"source_verdict"`
+		} `json:"invocation"`
 	}
-	if !strings.Contains(cmdBlocks[0], `"source_verdict":"passed"`) {
-		t.Fatalf("ordinary command read should retain source_verdict=passed: %s", cmdBlocks[0])
+	decodeInvocation := func(projected string) decodedToolFeedback {
+		t.Helper()
+		const marker = `{"invocation":`
+		idx := strings.LastIndex(projected, marker)
+		if idx < 0 {
+			t.Fatalf("projected tool message missing tool_feedback invocation JSON: %s", projected)
+		}
+		dec := json.NewDecoder(strings.NewReader(projected[idx:]))
+		var out decodedToolFeedback
+		if err := dec.Decode(&out); err != nil {
+			t.Fatalf("decode tool_feedback invocation JSON: %v", err)
+		}
+		return out
+	}
+	wantCallIDLen := len(providerwire.NewToolCallID())
+	cmdBlocks, _, err := pc11ProjectCommandResultBlocksForRead("call_rb_002", "pkg/mod002.go", "package h48pkg\nfunc H48Anchor002() string { return \"v-002\" }\n", 2)
+	testutil.FailErr(t, "pc11ProjectCommandResultBlocksForRead", err)
+	cmdInv := decodeInvocation(cmdBlocks[0]).Invocation
+	if cmdInv.SourceRevision != "" || cmdInv.SourceRootDigest != "" {
+		t.Fatalf("ordinary command read should omit source_revision/source_root_digest, got rev=%q digest=%q", cmdInv.SourceRevision, cmdInv.SourceRootDigest)
+	}
+	if cmdInv.SourceVerdict != api.SourceVerdictPassed {
+		t.Fatalf("ordinary command read source_verdict = %q, want %q", cmdInv.SourceVerdict, api.SourceVerdictPassed)
+	}
+	if len(cmdInv.ToolCallID) != wantCallIDLen {
+		t.Fatalf("ordinary command read tool_call_id = %q (len=%d), want host NewToolCallID len=%d", cmdInv.ToolCallID, len(cmdInv.ToolCallID), wantCallIDLen)
 	}
 	genBlocks, err := pc11ProjectGenericToolBlocks("write_file", "call_h48_write", `{"path":"pkg/impl.go","status":"ok"}`)
 	testutil.FailErr(t, "pc11ProjectGenericToolBlocks", err)
-	if !strings.Contains(genBlocks[0], `"source_revision"`) || !strings.Contains(genBlocks[0], `"source_root_digest"`) {
-		t.Fatalf("non-command tool receipt should retain source_revision and source_root_digest: %s", genBlocks[0])
+	genInv := decodeInvocation(genBlocks[0]).Invocation
+	if genInv.SourceRevision == "" || genInv.SourceRootDigest == "" {
+		t.Fatalf("non-command tool receipt should retain source_revision and source_root_digest, got rev=%q digest=%q", genInv.SourceRevision, genInv.SourceRootDigest)
+	}
+	if len(genInv.ToolCallID) != wantCallIDLen {
+		t.Fatalf("non-command tool tool_call_id = %q (len=%d), want host NewToolCallID len=%d", genInv.ToolCallID, len(genInv.ToolCallID), wantCallIDLen)
 	}
 }
