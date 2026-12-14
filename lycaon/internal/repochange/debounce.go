@@ -234,11 +234,6 @@ func NotifyWorktreeDebounced(ctx context.Context, dir string, paths []string, so
 	processWatchers().debounce.NotifyWorktree(ctx, dir, paths, source)
 }
 
-// NotifyWorktreeChangesDebounced merges structured path changes for dir and fires one WorktreeChanged after delay.
-func NotifyWorktreeChangesDebounced(ctx context.Context, dir string, changes []WorktreeChange, source Source) {
-	processWatchers().debounce.NotifyWorktreeChanges(ctx, dir, changes, source)
-}
-
 // NotifyWorktreeChangesDebouncedWithCause merges structured path changes with an explicit diagnostic cause.
 func NotifyWorktreeChangesDebouncedWithCause(ctx context.Context, dir string, changes []WorktreeChange, source Source, cause ProducerCause) <-chan struct{} {
 	return processWatchers().debounce.NotifyWorktreeChangesWithCause(ctx, dir, changes, source, cause)

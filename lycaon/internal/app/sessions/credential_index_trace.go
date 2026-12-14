@@ -133,7 +133,6 @@ type credentialStepStats struct {
 	authoredNS   atomic.Int64
 	commitNS     atomic.Int64
 	lockWaitNS   atomic.Int64
-	pubWaitNS    atomic.Int64
 }
 
 // credentialStepCounts holds work counts for one credential root step.
@@ -273,6 +272,7 @@ func producerReasonForEvent(ev repochange.Event) string {
 		return reasonIndexOnly
 	case repochange.HeadMoved:
 		return reasonHeadMoved
+	case repochange.WorktreeChanged:
 	}
 	if ev.DebounceCollapsed {
 		return string(repochange.CauseDebounceCollapse)

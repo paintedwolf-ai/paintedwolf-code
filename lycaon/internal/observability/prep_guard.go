@@ -117,10 +117,14 @@ type PrepProgressMonitor struct {
 // 30s stalled and 90s no-progress local cancellation contract. Any shorter
 // existing deadline on ctx is preserved.
 func BeginPrepProgressMonitor(ctx context.Context, rootPhase string) (context.Context, *PrepProgressMonitor) {
+	return beginPrepProgressMonitorWithClock(ctx, rootPhase, PhaseClock{})
+}
+
+func beginPrepProgressMonitorWithClock(ctx context.Context, rootPhase string, clock PhaseClock) (context.Context, *PrepProgressMonitor) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	clock := PhaseClockFromContext(ctx)
+	clock = normalizePhaseClock(clock)
 	monCtx, cancel := context.WithCancelCause(ctx)
 	now := clock.Now()
 	phase := strings.TrimSpace(rootPhase)

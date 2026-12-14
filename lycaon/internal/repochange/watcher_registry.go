@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/workscope"
 )
@@ -270,7 +271,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	r.mu.Unlock()
 	coverage := w.coverage()
 	slog.InfoContext(ctx, "worktree watch bound",
-		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
+		"root_hash", observability.OpaqueRootHash(key), "recursive", coverage.Recursive, "complete", coverage.Complete)
 	// Reopening coverage must account for changes from the unwatched interval.
 	initial := w.debounce.NotifyWorktreeChangesWithCause(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseOpeningBind)
 	w.mu.Lock()
