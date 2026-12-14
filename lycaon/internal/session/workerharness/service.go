@@ -38,7 +38,7 @@ type Verification interface {
 	SourceVerifyCommand(context.Context, string) string
 	WorkerRevision(context.Context, *api.WorkerTask) workercompletion.SourceRevision
 }
-type SourceProof func(context.Context, *api.WorkerTask, []api.Message, string, workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error)
+type SourceProof func(context.Context, *api.WorkerTask, []workercompletion.WorkerInvocationReceipt, string, workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error)
 
 type Service struct {
 	transcriptStore Transcript
