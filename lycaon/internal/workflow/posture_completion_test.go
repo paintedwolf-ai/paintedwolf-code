@@ -2,11 +2,11 @@ package workflow
 
 import (
 	"context"
-	"testing"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
+	"testing"
 )
 
 func postureJourneyManifest(mode string) workflowdef.Manifest {

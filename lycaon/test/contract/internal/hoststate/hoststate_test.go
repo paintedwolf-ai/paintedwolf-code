@@ -1,11 +1,11 @@
 package hoststate_test
 
 import (
-	"slices"
-	"testing"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
+	"slices"
+	"testing"
 )
 
 func TestHostStateEnumeratesAllPosturesSurfacesAndAgents(t *testing.T) {

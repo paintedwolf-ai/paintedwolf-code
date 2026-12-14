@@ -1,15 +1,15 @@
 package sqlschema
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 	"go/ast"
 	"go/token"
 	"regexp"
 	"slices"
 	"strings"
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
-	"github.com/lycaon/lycaon/test/contract/invariants"
-	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 )
 
 var schema = invariants.File(invariants.SchemaPath)
