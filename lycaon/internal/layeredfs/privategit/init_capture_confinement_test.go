@@ -125,8 +125,8 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 			unreadable := filepath.Join(base, "unreadable.txt")
 			testutil.FailErr(t, "write unreadable", os.WriteFile(unreadable, []byte("x"), 0o000))
 			t.Cleanup(func() { _ = os.Chmod(unreadable, 0o600) })
-			if _, _, err := readRegularFromRoot(root, "unreadable.txt"); err == nil {
-				t.Fatal("readRegularFromRoot succeeded on 0000 file")
+			if _, _, err := readBoundedRegularFromRoot(root, "unreadable.txt", maxGitMetadataBytes); err == nil {
+				t.Fatal("readBoundedRegularFromRoot succeeded on 0000 file")
 			}
 
 			lockedDir := filepath.Join(base, "lockeddir")

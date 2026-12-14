@@ -364,21 +364,28 @@ func collectUnleasedPacksLocked(
 	return removed, nil
 }
 
-func copyFileAtomicReadOnly(ctx context.Context, src, dst string) (int64, bool, error) {
-	tmp := fmt.Sprintf("%s.tmp.%d", dst, os.Getpid())
-	_ = os.Remove(tmp)
-
-	in, err := os.Open(src)
+func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, dst string) (int64, bool, error) {
+	in, openedInfo, err := openRegularFromRoot(srcRoot, rel)
 	if err != nil {
 		return 0, false, err
 	}
 	defer func() { _ = in.Close() }()
+	if openedInfo.Size() > maxStoreObjectBytes {
+		return 0, false, fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes)
+	}
+
+	tmp := fmt.Sprintf("%s.tmp.%d", dst, os.Getpid())
+	_ = os.Remove(tmp)
 
 	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, false, err
 	}
-	n, copyErr := io.Copy(out, in)
+	reader := io.LimitReader(in, maxStoreObjectBytes+1)
+	n, copyErr := io.Copy(out, reader)
+	if copyErr == nil && n > maxStoreObjectBytes {
+		copyErr = fmt.Errorf("%w: %s exceeds %d bytes", ErrUnauthorizedGitTarget, rel, maxStoreObjectBytes)
+	}
 	syncErr := fssync.File(out)
 	closeErr := out.Close()
 	if copyErr != nil || syncErr != nil || closeErr != nil {
