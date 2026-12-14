@@ -357,7 +357,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 			tctx.Effects.Out.OwnerRef = operationID
 		}
 		if err == nil {
-			recordAgentMutationPaths(tctx, mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tctx, mutation)
 		}
 		return err
 	}
@@ -665,7 +665,7 @@ func publishAgentStreams(ctx context.Context, tc tools.ToolContext, memory *tool
 	}
 	for i, completion := range completions {
 		if completion.Result.Publication.Committed() {
-			recordAgentMutationPaths(tc, streams[i].mutation)
+			recordAgentMutationPaths(context.WithoutCancel(ctx), tc, streams[i].mutation)
 			tc.RecordModelAuthoredCredentials(ctx, streams[i].mutation.AbsPath, streams[i].mutation.After)
 		}
 	}
