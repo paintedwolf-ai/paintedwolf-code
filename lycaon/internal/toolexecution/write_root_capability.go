@@ -61,7 +61,7 @@ func (e *Boundary) preflightWriteRootTarget(ctx context.Context, tool string, ar
 		}
 		return &pathgrant.Subject{Path: canonicalExplicitTargetPath(root), Folder: false, Access: pathgrant.AccessWrite}, nil
 	}
-	res, err := e.reviewWriteRootResult(ctx, tool, args, tc, root)
+	res, err := e.reviewWriteRoot(ctx, tool, args, tc, root)
 	if err != nil {
 		return nil, err
 	}
@@ -92,8 +92,7 @@ func appendExplicitWriteTarget(tc *tools.ToolContext, target tools.ExplicitWrite
 			return
 		}
 	}
-	next := slices.Clone(tc.Files.ExplicitWriteTargets)
-	tc.Files.ExplicitWriteTargets = append(next, target)
+	tc.Files.ExplicitWriteTargets = append(slices.Clone(tc.Files.ExplicitWriteTargets), target)
 }
 
 type redirectReviewExecutionKey struct{}
@@ -120,7 +119,7 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
 	args := map[string]any{"command": operator + " " + subject.Path}
-	if err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
+	if _, err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
 	e.redirectGranted(ctx, &tc, subject.Path)
@@ -154,12 +153,7 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 	return false
 }
 
-func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
-	_, err := e.reviewWriteRootResult(ctx, tool, args, tc, root)
-	return err
-}
-
-func (e *Boundary) reviewWriteRootResult(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (PathPreflightResult, error) {
+func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) (PathPreflightResult, error) {
 	if e.writeRootPreflight == nil {
 		return PathPreflightResult{}, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
 			Code: isolation.CodeApprovalUnavailable,
