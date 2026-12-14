@@ -109,10 +109,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison requires a folder and a relative file path."}
 	}
 	stage := source.Stage
-	if stage == "" {
-		stage = wire.CommitComparisonStageWorking
-	}
-	if !slices.Contains(wire.AllCommitComparisonStageValues(), stage) {
+	if stage != "" && !slices.Contains(wire.AllCommitComparisonStageValues(), stage) {
 		return sourceledger.Comparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "A commit comparison stage must be working, staged, or unstaged."}
 	}
 	targetProject := p
@@ -192,7 +189,7 @@ func (s *Comparisons) loadCommitComparison(ctx context.Context, p *project.Proje
 	relRepoPath := prefix + strings.TrimPrefix(filepath.ToSlash(source.Path), "/")
 
 	switch stage {
-	case wire.CommitComparisonStageWorking:
+	case "", wire.CommitComparisonStageWorking: // Omitting stage compares HEAD to the working tree.
 		oid := strings.TrimSpace(source.BeforeBlobOID)
 		if oid == "" {
 			var batched bool

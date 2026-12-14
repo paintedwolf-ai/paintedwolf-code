@@ -273,9 +273,9 @@ func mergeStatusTerminal(status api.WorkerMergeStatus) bool {
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected,
 		api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
 		return true
-	default:
-		return false
+	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing:
 	}
+	return false
 }
 
 // disposeWorkerRound records on a worker round's result what a merge status
@@ -295,8 +295,10 @@ func disposeWorkerRound(ctx context.Context, q *db.Queries, jobID string, status
 		params.ChangeState, params.AccountedAt = "rejected", now
 	case api.WorkerMergeStatusOrphaned:
 		params.ChangeState = "rejected"
-	default:
+	case api.WorkerMergeStatusAborted, api.WorkerMergeStatusApplying, api.WorkerMergeStatusPending, api.WorkerMergeStatusRebasing, "":
 		return nil
+	default:
+		return fmt.Errorf("unknown worker merge status %q", status)
 	}
 	_, err := q.DisposeWorkerResultsByJob(ctx, params)
 	return err

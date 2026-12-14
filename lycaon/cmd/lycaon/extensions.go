@@ -762,8 +762,12 @@ func printPackageChanges(changes []extpacks.PackageChange) {
 			fmt.Printf("  + %s %s\n", c.PackID, c.CandidateVersion)
 		case api.ExtensionPackageChangeKindRemoved:
 			fmt.Printf("  - %s %s\n", c.PackID, c.CurrentVersion)
-		default:
+		case api.ExtensionPackageChangeKindUnchanged:
+			fmt.Printf("  = %s %s\n", c.PackID, c.CurrentVersion)
+		case api.ExtensionPackageChangeKindUpgraded, api.ExtensionPackageChangeKindDowngraded, api.ExtensionPackageChangeKindRevised:
 			fmt.Printf("  ~ %s %s → %s\n", c.PackID, c.CurrentVersion, c.CandidateVersion)
+		default:
+			fmt.Printf("  ? %s (unknown change %q)\n", c.PackID, c.Kind)
 		}
 	}
 }
