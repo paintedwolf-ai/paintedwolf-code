@@ -108,12 +108,30 @@ class RepositoryOriginContracts(unittest.TestCase):
                 (work / "origin/Release").write_bytes(b"fixture metadata")
                 peer = urlsplit(url)
                 trust = ssl.create_default_context(cafile=str(certificate))
+                trust.minimum_version = ssl.TLSVersion.TLSv1_2
                 with socket.create_connection((peer.hostname, peer.port)) as tcp:
                     with trust.wrap_socket(tcp, server_hostname=peer.hostname, suppress_ragged_eofs=False) as tls:
+                        self.assertIn(tls.version(), ("TLSv1.2", "TLSv1.3"))
                         tls.sendall(b"GET /Release HTTP/1.0\r\n\r\n")
                         response = b"".join(iter(lambda: tls.recv(4096), b""))
                         self.assertTrue(response.endswith(b"\r\n\r\nfixture metadata"))
                         tls.unwrap().close()
+
+    def test_tls_origin_enforces_tls_1_2_minimum(self):
+        servers = []
+        real_server = repository_origin.RepositoryTLSServer
+
+        def record_server(*args, **kwargs):
+            server = real_server(*args, **kwargs)
+            servers.append(server)
+            return server
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+            repository_origin, "RepositoryTLSServer", side_effect=record_server
+        ):
+            with repository_origin.serve(Path(temporary)):
+                self.assertEqual(len(servers), 1)
+                self.assertEqual(servers[0].socket.context.minimum_version, ssl.TLSVersion.TLSv1_2)
 
     def test_tls_origin_closes_after_peer_disconnects(self):
         server = repository_origin.RepositoryTLSServer.__new__(repository_origin.RepositoryTLSServer)
