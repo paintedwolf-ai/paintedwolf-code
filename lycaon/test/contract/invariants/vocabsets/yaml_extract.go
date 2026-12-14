@@ -47,7 +47,6 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 			if len(members) >= 2 {
 				*out = append(*out, LiteralSet{
 					File:    rel,
-					NonSet:  yamlNonSet(parentKey),
 					Domain:  yamlBinding(node, parentKey),
 					Line:    node.Line,
 					Lang:    "yaml",
@@ -73,11 +72,4 @@ func yamlBinding(node *yaml.Node, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(name)
-}
-
-func yamlNonSet(key string) string {
-	if key == "argv" {
-		return "ordered command arguments"
-	}
-	return ""
 }

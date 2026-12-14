@@ -2,8 +2,6 @@ package vocabsets
 
 import (
 	"path"
-	"regexp"
-	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -50,44 +48,45 @@ func tsTypeImports(root *gotreesitter.Node, lang *gotreesitter.Language, src []b
 	return imports
 }
 
-var recordKey = regexp.MustCompile(`^Record\s*<\s*([A-Za-z_$][\w$]*)\s*,`)
-
-func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {
-	parent := node.Parent()
-	for parent != nil && parent.Type(lang) == "as_expression" && strings.TrimSpace(parent.NamedChild(parent.NamedChildCount()-1).Text(src)) == "const" {
-		parent = parent.Parent()
-	}
-	if parent == nil {
-		return "", false
-	}
+// Only a direct module-level declaration is eligible. A nested scope can
+// introduce a different domain or shadow Record, and an assertion or union
+// may accept shapes that do not cover all active keys.
+func (imports tsImports) recordDomain(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string,bool) {
+	parent:=node.Parent()
+	if parent==nil{return "",false}
 	var annotation *gotreesitter.Node
-	switch parent.Type(lang) {
-	case "variable_declarator":
-		annotation = parent.ChildByFieldName("type", lang)
-	case "satisfies_expression":
-		annotation = parent.NamedChild(parent.NamedChildCount() - 1)
+	if parent.Type(lang)=="as_expression" && parent.NamedChildCount()==2 && parent.NamedChild(1).Text(src)=="const" {
+		parent=parent.Parent()
 	}
-	if annotation == nil {
-		return "", false
+	if parent!=nil && parent.Type(lang)=="satisfies_expression" && parent.NamedChildCount()==2 {
+		annotation=parent.NamedChild(1)
+		parent=parent.Parent()
 	}
-	text := strings.TrimSpace(strings.TrimPrefix(annotation.Text(src), ":"))
-	full := true
-	for {
-		name, rest, ok := strings.Cut(text, "<")
-		if !ok || !strings.HasSuffix(text, ">") {
-			return "", false
-		}
-		switch strings.TrimSpace(name) {
+	if parent==nil || parent.Type(lang)!="variable_declarator" {return "",false}
+	if annotation==nil {
+		a:=parent.ChildByFieldName("type",lang)
+		if a==nil || a.NamedChildCount()!=1{return "",false}
+		annotation=a.NamedChild(0)
+	}
+	decl:=parent.Parent()
+	if decl==nil || decl.Type(lang)!="lexical_declaration" {return "",false}
+	scope:=decl.Parent()
+	if scope!=nil && scope.Type(lang)=="export_statement" {scope=scope.Parent()}
+	if scope==nil || scope.Type(lang)!="program" {return "",false}
+	full:=true
+	for annotation.Type(lang)=="generic_type" && annotation.NamedChildCount()==2 {
+		name,args:=annotation.NamedChild(0),annotation.NamedChild(1)
+		if name.Type(lang)!="type_identifier" || args.Type(lang)!="type_arguments" {return "",false}
+		switch name.Text(src) {
+		case "Record":
+			if args.NamedChildCount()!=2 || args.NamedChild(0).Type(lang)!="type_identifier" {return "",false}
+			return imports[args.NamedChild(0).Text(src)],full
+		case "Partial": full=false
 		case "Readonly":
-		case "Partial":
-			full = false
-		default:
-			m := recordKey.FindStringSubmatch(text)
-			if m == nil {
-				return "", false
-			}
-			return imports[m[1]], full
+		default:return "",false
 		}
-		text = strings.TrimSpace(strings.TrimSuffix(rest, ">"))
+		if args.NamedChildCount()!=1{return "",false}
+		annotation=args.NamedChild(0)
 	}
+	return "",false
 }

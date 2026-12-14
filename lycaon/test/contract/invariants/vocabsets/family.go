@@ -62,18 +62,20 @@ func allLiteralSets(r *invariants.Run) []LiteralSet {
 }
 
 func collectionDomains(vocabs *invariants.VocabIndex, s LiteralSet) []*invariants.Vocabulary {
-	if v, ok := vocabs.ByName(s.Domain); ok {
+	if v, ok := vocabs.ByName(s.Domain); ok && s.Lang!="yaml" {
 		if v.ContainsAll(s.Members) {
 			return []*invariants.Vocabulary{v}
 		}
-		return nil
-	}
+		}
 	return vocabs.Matching(s.Members)
 }
 
 func completeProjection(vocabs *invariants.VocabIndex, s LiteralSet) bool {
 	v, ok := vocabs.ByName(s.Domain)
-	if !ok || !s.Exhaustive || len(s.Members) != len(v.Values) {
+	if !ok || len(s.Members) != len(v.Values) {
+		return false
+	}
+	if !s.Exhaustive && !(s.Lang=="yaml" && slices.Contains(v.ToolSchemas, s.File)) {
 		return false
 	}
 	for _, member := range s.Members {

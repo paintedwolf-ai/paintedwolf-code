@@ -18,6 +18,7 @@ type Vocabulary struct {
 	Values    map[string]bool
 	Retired   map[string]bool
 	GoPackage string
+	ToolSchemas []string
 	// LoaderPrefixes lists repo-relative path prefixes that define, generate,
 	// or load this vocabulary and are therefore authoritative rather than copies.
 	LoaderPrefixes []string
@@ -118,6 +119,7 @@ func loadVocabIndex(c *Corpus) (*VocabIndex, error) {
 type wireVocabFile struct {
 	Name      string `yaml:"name"`
 	GoPackage string `yaml:"go_package"`
+	ToolSchemas []string `yaml:"tool_schemas"`
 	Values    []struct {
 		ID      string `yaml:"id"`
 		Retired bool   `yaml:"retired"`
@@ -169,6 +171,7 @@ func loadWireVocabs(c *Corpus) ([]*Vocabulary, error) {
 			Values:         vals,
 			Retired:        retired,
 			GoPackage:      goPkg,
+			ToolSchemas: doc.ToolSchemas,
 			LoaderPrefixes: loaders,
 		})
 	}
