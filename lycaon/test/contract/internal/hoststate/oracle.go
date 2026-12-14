@@ -436,7 +436,7 @@ func registerFixtureMCPTool(reg *tools.DefaultRegistry, mcpState MCPState) error
 // native program reach, and Reader for a CoordinatorState through the live
 // toolpolicy.Engine and promptloop.ProjectTurnTools pipeline.
 func FreezeTurnAuthority(ctx context.Context, state CoordinatorState) (TurnAuthority, error) {
-	return FreezeTurnAuthorityWithResources(ctx, state, toolcontract.ResourcePresence{})
+	return FreezeTurnAuthorityWithResources(ctx, state, state.Resources)
 }
 
 // FreezeTurnAuthorityWithResources computes the production tool list, schema
