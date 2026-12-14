@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,49 +17,131 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestCollectBoundedAreaReadTruncationAndRestrictedPaths(t *testing.T) {
+func TestCollectBoundedAreaReadControlsAndDeliveredRange(t *testing.T) {
 	ctx := context.Background()
 	// Warm Go grammar once before timing producer work.
 	_ = repomap.TagsFromBytes(ctx, "warm.go", []byte("package warm\nfunc w() {}\n"))
 
 	root := t.TempDir()
+	outside := t.TempDir()
 	sub := filepath.Join(root, "pkg")
 	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(sub, 0o755))
-	testutil.FailErr(t, "write AGENTS.md", os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("# guide\n"), 0o644))
-	// Hidden/secret files must never be disclosed in samples or counts.
-	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(sub, ".env"), []byte("SECRET=1\n"), 0o600))
 
-	goSrc := []byte("package pkg\n\nfunc Alpha() {}\nfunc Beta() {}\n")
-	// Create 260 visible sibling files (>256 cap) to verify bounded ReadDir(257) + truncation flag.
+	// Positive controls: permitted neighbor + regular README.md at root.
+	goSrc := []byte("package pkg\n\nfunc Alpha() {\n\tprintln(1)\n}\n\n// gap\n\nfunc Beta() {\n\tprintln(2)\n}\n")
+	testutil.FailErr(t, "write target.go", os.WriteFile(filepath.Join(sub, "target.go"), goSrc, 0o644))
+	testutil.FailErr(t, "write helper.go", os.WriteFile(filepath.Join(sub, "helper.go"), []byte("package pkg\n"), 0o644))
+	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(root, "README.md"), []byte("# root guide\n"), 0o644))
+
+	// Negative controls: denied path, hidden .env, symlinked neighbor, symlinked guide.
+	deniedPath := filepath.Join(sub, "secret.go")
+	testutil.FailErr(t, "write secret.go", os.WriteFile(deniedPath, []byte("package pkg\n"), 0o600))
+	testutil.FailErr(t, "write .env", os.WriteFile(filepath.Join(sub, ".env"), []byte("SECRET=1\n"), 0o600))
+	outsideTarget := filepath.Join(outside, "ext.go")
+	testutil.FailErr(t, "write outside", os.WriteFile(outsideTarget, []byte("package ext\n"), 0o644))
+	testutil.FailErr(t, "symlink neighbor", os.Symlink(outsideTarget, filepath.Join(sub, "link.go")))
+	testutil.FailErr(t, "symlink guide", os.Symlink(outsideTarget, filepath.Join(sub, "README.md")))
+
+	allowRead := func(abs string) bool {
+		return filepath.Clean(abs) != filepath.Clean(deniedPath)
+	}
+
+	// Only lines 1..5 were delivered (contains Alpha, NOT Beta on lines 9..11).
+	area := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID:            "r1",
+		viewRoot:          root,
+		viewID:            "primary",
+		dirRel:            "pkg",
+		fileRel:           "pkg/target.go",
+		revision:          "rev1",
+		firstLine:         1,
+		lastLine:          5,
+		captured:          goSrc,
+		allowDiskMetadata: true,
+		allowRead:         allowRead,
+	})
+
+	// Positive controls must be present.
+	if area.DirectFiles != 2 || !slices.Contains(area.SampleNames, "helper.go") || !slices.Contains(area.SampleNames, "target.go") {
+		t.Fatalf("positive controls missing: DirectFiles=%d SampleNames=%v", area.DirectFiles, area.SampleNames)
+	}
+	if len(area.NearestGuides) != 1 || area.NearestGuides[0] != "README.md" {
+		t.Fatalf("NearestGuides = %v, want [README.md] (symlinked pkg/README.md must be excluded)", area.NearestGuides)
+	}
+
+	// Negative controls must be excluded.
+	for _, forbidden := range []string{"secret.go", ".env", "link.go", "README.md"} {
+		if slices.Contains(area.SampleNames, forbidden) {
+			t.Fatalf("forbidden entry %q leaked into SampleNames: %v", forbidden, area.SampleNames)
+		}
+	}
+
+	// Delivered-range restriction: only Alpha overlaps lines 1..5; Beta (lines 9..11) must NOT be extracted.
+	if !slices.Equal(area.DeclaredCallables, []string{"Alpha"}) {
+		t.Fatalf("DeclaredCallables = %v, want [Alpha] only for delivered range 1..5", area.DeclaredCallables)
+	}
+
+	// Overlay isolation: allowDiskMetadata=false must never mix live disk metadata into an overlay.
+	overlayArea := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID:            "r1",
+		viewRoot:          root,
+		viewID:            "overlay-branch",
+		dirRel:            "pkg",
+		fileRel:           "pkg/target.go",
+		revision:          "rev1",
+		firstLine:         1,
+		lastLine:          5,
+		captured:          goSrc,
+		allowDiskMetadata: false,
+		allowRead:         allowRead,
+	})
+	if overlayArea.DirectFiles != 0 || overlayArea.DirectDirs != 0 || len(overlayArea.SampleNames) != 0 || len(overlayArea.NearestGuides) != 0 {
+		t.Fatalf("overlay mixed live disk metadata: %+v", overlayArea)
+	}
+
+	// Expired aggregate deadline must return immediately without work.
+	expiredCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	expired := collectBoundedAreaRead(expiredCtx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/target.go",
+		revision: "rev1", firstLine: 1, lastLine: 5, captured: goSrc, allowDiskMetadata: true, allowRead: allowRead,
+	})
+	if expired.ObservedLines != 0 {
+		t.Fatalf("expected empty result on expired aggregate budget, got %+v", expired)
+	}
+}
+
+func TestCollectBoundedAreaReadTruncationAbove256Siblings(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	sub := filepath.Join(root, "big")
+	testutil.FailErr(t, "mkdir big", os.MkdirAll(sub, 0o755))
+
+	goSrc := []byte("package big\nfunc Run() {}\n")
 	for i := 0; i < 260; i++ {
 		name := fmt.Sprintf("f%03d.go", i)
 		testutil.FailErr(t, "write sibling", os.WriteFile(filepath.Join(sub, name), goSrc, 0o644))
 	}
 
 	start := time.Now()
-	area := collectBoundedAreaRead(ctx, "r1", root, "primary", "pkg", "pkg/f000.go", "rev1", 1, 4, goSrc)
-	elapsed := time.Since(start)
-	t.Logf("collectBoundedAreaRead (>256 siblings + Go callables) elapsed=%v", elapsed)
-
+	area := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID:            "r1",
+		viewRoot:          root,
+		viewID:            "primary",
+		dirRel:            "big",
+		fileRel:           "big/f000.go",
+		revision:          "rev1",
+		firstLine:         1,
+		lastLine:          2,
+		captured:          goSrc,
+		allowDiskMetadata: true,
+	})
+	t.Logf("collectBoundedAreaRead (>256 siblings) elapsed=%v", time.Since(start))
 	if !area.CountsTruncated {
 		t.Fatalf("expected CountsTruncated=true for >256 siblings, got %+v", area)
 	}
 	if area.DirectFiles > maxAreaDirEntries {
 		t.Fatalf("DirectFiles exceeded bound %d: %d", maxAreaDirEntries, area.DirectFiles)
-	}
-	for _, s := range area.SampleNames {
-		if s == ".env" {
-			t.Fatalf("restricted hidden file .env leaked into SampleNames: %v", area.SampleNames)
-		}
-	}
-	if len(area.NearestGuides) != 1 || area.NearestGuides[0] != "AGENTS.md" {
-		t.Fatalf("NearestGuides = %v, want [AGENTS.md]", area.NearestGuides)
-	}
-	if area.Language != "go" {
-		t.Fatalf("Language = %q, want go", area.Language)
-	}
-	if len(area.DeclaredCallables) != 2 || area.DeclaredCallables[0] != "Alpha" || area.DeclaredCallables[1] != "Beta" {
-		t.Fatalf("DeclaredCallables = %v, want [Alpha Beta]", area.DeclaredCallables)
 	}
 }
 
@@ -112,15 +195,23 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"), callerSrc, 0o644))
 	testutil.FailErr(t, "write guide.md", os.WriteFile(filepath.Join(docsDir, "guide.md"), docSrc, 0o644))
 
-	// Produce area reads with overlapping windows on pkg/a.go (1..5 and 3..8 => 8 distinct lines, NOT 11)
-	// plus a second file pkg/b.go declaring Beta (1..4 => 4 distinct lines, total 12 for pkg).
-	// Also produce a competing area docs (1..10 => 10 lines) that would lose to 12 distinct lines
-	// and verify non-callable control separately.
 	start := time.Now()
-	ar1 := collectBoundedAreaRead(ctx, "r1", root, "primary", "pkg", "pkg/a.go", "rev-a", 1, 5, aSrc)
-	ar2 := collectBoundedAreaRead(ctx, "r1", root, "primary", "pkg", "pkg/a.go", "rev-a", 3, 8, aSrc)
-	ar3 := collectBoundedAreaRead(ctx, "r1", root, "primary", "pkg", "pkg/b.go", "rev-b", 1, 4, bSrc)
-	docAR := collectBoundedAreaRead(ctx, "r1", root, "primary", "docs", "docs/guide.md", "rev-doc", 1, 4, docSrc)
+	ar1 := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
+		revision: "rev-a", firstLine: 1, lastLine: 5, captured: aSrc, allowDiskMetadata: true,
+	})
+	ar2 := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/a.go",
+		revision: "rev-a", firstLine: 3, lastLine: 8, captured: aSrc, allowDiskMetadata: true,
+	})
+	ar3 := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "pkg", fileRel: "pkg/b.go",
+		revision: "rev-b", firstLine: 1, lastLine: 4, captured: bSrc, allowDiskMetadata: true,
+	})
+	docAR := collectBoundedAreaRead(ctx, areaReadInput{
+		rootID: "r1", viewRoot: root, viewID: "primary", dirRel: "docs", fileRel: "docs/guide.md",
+		revision: "rev-doc", firstLine: 1, lastLine: 4, captured: docSrc, allowDiskMetadata: true,
+	})
 
 	if len(docAR.DeclaredCallables) != 0 {
 		t.Fatalf("non-callable control produced DeclaredCallables: %v", docAR.DeclaredCallables)
@@ -146,7 +237,6 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		Publisher: pub,
 	})
 
-	// 1. Overlapping windows + later declaration merge => note + readable reach file containing Alpha and Beta.
 	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",
@@ -182,8 +272,7 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		t.Fatalf("published reach output missing expected caller or merged declarations:\n%s", body)
 	}
 
-	// Simulate disabled/suppressed policy: settle(delivered=false) must NOT claim the area,
-	// leaving it available for a subsequent enabled delivery.
+	// Suppressed/disabled policy control: settle(delivered=false) leaves area unclaimed.
 	svc.Settle(cand, false, true)
 	cand2, ok2 := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
@@ -203,7 +292,7 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 	}
 	svc.Settle(cand2, true, true)
 
-	// 2. Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
+	// Non-callable control (docs/guide.md) produces area note with zero external call reach and no pointer.
 	docCand, okDoc := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
 		ProjectID:        "proj1",

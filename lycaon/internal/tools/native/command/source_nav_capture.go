@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -65,39 +65,125 @@ func recordSourceNavReadDelivery(ctx context.Context, run *programRun, pin toolc
 		SourceBytes: buf,
 	})
 
+	// Bound aggregate producer work across all deliveries in one command
+	// invocation to a single foreground budget rather than 25 ms per window.
+	if run.sourceNavDeadline.IsZero() {
+		run.sourceNavDeadline = time.Now().Add(sourcenav.DefaultForegroundBudget)
+	}
+	if time.Now().After(run.sourceNavDeadline) {
+		return
+	}
+	areaCtx, cancel := context.WithDeadline(ctx, run.sourceNavDeadline)
+	defer cancel()
+
 	dirRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
 	if dirRel == "" {
 		dirRel = "."
 	}
-	areaCtx, cancel := context.WithTimeout(ctx, sourcenav.DefaultForegroundBudget)
-	defer cancel()
-	area := collectBoundedAreaRead(areaCtx, root.ID, root.Path, viewID, dirRel, rel, pin.SHA256, fact.StartLine, fact.EndLine, buf)
+	// Bind directory listing strictly to the captured view's root; never mix
+	// live workspace disk metadata into a non-primary overlay view.
+	viewRoot := filepath.Clean(location.Disk.Root)
+	allowDiskMetadata := viewRoot != "" && (viewID == "primary" || viewRoot != filepath.Clean(root.Path))
+	allowRead := func(targetAbs string) bool {
+		return run.tc.CheckPathPolicy(areaCtx, targetAbs, false) == nil
+	}
+	area := collectBoundedAreaRead(areaCtx, areaReadInput{
+		rootID:            root.ID,
+		viewRoot:          viewRoot,
+		viewID:            viewID,
+		dirRel:            dirRel,
+		fileRel:           rel,
+		revision:          pin.SHA256,
+		firstLine:         fact.StartLine,
+		lastLine:          fact.EndLine,
+		captured:          buf,
+		allowDiskMetadata: allowDiskMetadata,
+		allowRead:         allowRead,
+	})
 	if area.ObservedLines > 0 {
 		run.tc.Effects.Out.Facts.SourceNav.AreaReads = append(run.tc.Effects.Out.Facts.SourceNav.AreaReads, area)
 	}
 }
 
-func collectBoundedAreaRead(
-	ctx context.Context,
-	rootID, rootPath, viewID, dirRel, fileRel, revision string,
-	firstLine, lastLine int,
-	captured []byte,
-) guidance.SourceNavAreaRead {
-	if ctx.Err() != nil {
+type areaReadInput struct {
+	rootID            string
+	viewRoot          string
+	viewID            string
+	dirRel            string
+	fileRel           string
+	revision          string
+	firstLine         int
+	lastLine          int
+	captured          []byte
+	allowDiskMetadata bool
+	allowRead         func(absPath string) bool
+}
+
+func collectBoundedAreaRead(ctx context.Context, in areaReadInput) guidance.SourceNavAreaRead {
+	if ctx.Err() != nil || in.firstLine < 1 || in.lastLine < in.firstLine {
 		return guidance.SourceNavAreaRead{}
 	}
+	observedLines := in.lastLine - in.firstLine + 1
+
+	var directFiles, directDirs int
+	var truncated bool
+	var samples []string
+	var guides []string
+
+	if in.allowDiskMetadata && in.viewRoot != "" {
+		directFiles, directDirs, truncated, samples = collectAuthorizedDirEntries(ctx, in.viewRoot, in.dirRel, in.allowRead)
+		if ctx.Err() != nil {
+			return guidance.SourceNavAreaRead{}
+		}
+		guides = findNearestGuides(ctx, in.viewRoot, in.dirRel, in.allowRead)
+	}
+
+	lang := ""
+	var declaredCallables []string
+	if g := filekind.GrammarForPath(in.fileRel); g != nil {
+		lang = strings.ToLower(strings.TrimSpace(g.Name))
+		if filekind.IsCallableLanguage(lang) && len(in.captured) > 0 && ctx.Err() == nil {
+			declaredCallables = extractDeclaredCallablesInRange(ctx, in.fileRel, lang, in.captured, in.firstLine, in.lastLine)
+		}
+	}
+
+	return guidance.SourceNavAreaRead{
+		RootID:            in.rootID,
+		ViewID:            in.viewID,
+		Dir:               in.dirRel,
+		Path:              in.fileRel,
+		Revision:          in.revision,
+		FirstLine:         in.firstLine,
+		LastLine:          in.lastLine,
+		ObservedLines:     observedLines,
+		DirectFiles:       directFiles,
+		DirectDirs:        directDirs,
+		CountsTruncated:   truncated,
+		SampleNames:       samples,
+		NearestGuides:     guides,
+		Language:          lang,
+		DeclaredCallables: declaredCallables,
+	}
+}
+
+func collectAuthorizedDirEntries(
+	ctx context.Context,
+	viewRoot, dirRel string,
+	allowRead func(absPath string) bool,
+) (directFiles, directDirs int, truncated bool, samples []string) {
 	var absDir string
 	if dirRel == "." || dirRel == "" {
-		absDir = rootPath
+		absDir = viewRoot
 	} else {
-		absDir = filepath.Join(rootPath, filepath.FromSlash(dirRel))
+		absDir = filepath.Join(viewRoot, filepath.FromSlash(dirRel))
 	}
-	// Never disclose denied neighbors or guides: filter every entry through
-	// the agent policy path classifier for this root.
-	allowPath := confine.AgentPolicyClassifier(rootPath)
+	// Never follow a symlinked directory when collecting area metadata.
+	if info, err := os.Lstat(absDir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return 0, 0, false, nil
+	}
 	f, err := os.Open(absDir)
 	if err != nil {
-		return guidance.SourceNavAreaRead{}
+		return 0, 0, false, nil
 	}
 	defer func() { _ = f.Close() }()
 
@@ -106,25 +192,27 @@ func collectBoundedAreaRead(
 	// reported as exact when truncated.
 	entries, err := f.ReadDir(maxAreaDirEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return guidance.SourceNavAreaRead{}
+		return 0, 0, false, nil
 	}
-	truncated := len(entries) > maxAreaDirEntries
+	truncated = len(entries) > maxAreaDirEntries
 	if truncated {
 		entries = entries[:maxAreaDirEntries]
 	}
 
-	var directFiles, directDirs int
-	var samples []string
 	for _, e := range entries {
 		if ctx.Err() != nil {
-			return guidance.SourceNavAreaRead{}
+			return 0, 0, false, nil
 		}
 		name := e.Name()
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
+		// Never disclose symlinked entries.
+		if e.Type()&os.ModeSymlink != 0 {
+			continue
+		}
 		entryAbs := filepath.Join(absDir, name)
-		if _, allowed := allowPath(entryAbs); !allowed {
+		if allowRead != nil && !allowRead(entryAbs) {
 			continue
 		}
 		if e.IsDir() {
@@ -137,39 +225,15 @@ func collectBoundedAreaRead(
 		}
 	}
 	sort.Strings(samples)
-
-	lang := ""
-	var declaredCallables []string
-	if g := filekind.GrammarForPath(fileRel); g != nil {
-		lang = strings.ToLower(strings.TrimSpace(g.Name))
-		if filekind.IsCallableLanguage(lang) && len(captured) > 0 && ctx.Err() == nil {
-			declaredCallables = extractDeclaredCallables(ctx, fileRel, lang, captured)
-		}
-	}
-	observedLines := 0
-	if firstLine > 0 && lastLine >= firstLine {
-		observedLines = lastLine - firstLine + 1
-	}
-	return guidance.SourceNavAreaRead{
-		RootID:            rootID,
-		ViewID:            viewID,
-		Dir:               dirRel,
-		Path:              fileRel,
-		Revision:          revision,
-		FirstLine:         firstLine,
-		LastLine:          lastLine,
-		ObservedLines:     observedLines,
-		DirectFiles:       directFiles,
-		DirectDirs:        directDirs,
-		CountsTruncated:   truncated,
-		SampleNames:       samples,
-		NearestGuides:     findNearestGuides(ctx, rootPath, dirRel, allowPath),
-		Language:          lang,
-		DeclaredCallables: declaredCallables,
-	}
+	return directFiles, directDirs, truncated, samples
 }
 
-func extractDeclaredCallables(ctx context.Context, relPath, lang string, src []byte) []string {
+// extractDeclaredCallablesInRange extracts deduplicated callable declaration
+// names whose source span overlaps the delivered line range [firstLine, lastLine].
+func extractDeclaredCallablesInRange(ctx context.Context, relPath, lang string, src []byte, firstLine, lastLine int) []string {
+	if firstLine < 1 || lastLine < firstLine {
+		return nil
+	}
 	out := repomap.TagsFromBytes(ctx, relPath, src)
 	if out.Failure != nil || len(out.Callables) == 0 {
 		return nil
@@ -177,6 +241,12 @@ func extractDeclaredCallables(ctx context.Context, relPath, lang string, src []b
 	seen := make(map[string]struct{}, len(out.Callables))
 	names := make([]string, 0, len(out.Callables))
 	for _, c := range out.Callables {
+		if c.FirstLine < 1 || c.LastLine < c.FirstLine {
+			continue
+		}
+		if c.LastLine < firstLine || c.FirstLine > lastLine {
+			continue
+		}
 		norm := filekind.NormalizeIdentifier(lang, c.Name)
 		if norm == "" {
 			continue
@@ -190,8 +260,8 @@ func extractDeclaredCallables(ctx context.Context, relPath, lang string, src []b
 	return names
 }
 
-func findNearestGuides(ctx context.Context, rootPath, dirRel string, allowPath func(string) (string, bool)) []string {
-	if rootPath == "" || ctx.Err() != nil {
+func findNearestGuides(ctx context.Context, viewRoot, dirRel string, allowRead func(absPath string) bool) []string {
+	if viewRoot == "" || ctx.Err() != nil {
 		return nil
 	}
 	cur := filepath.Clean(dirRel)
@@ -206,18 +276,17 @@ func findNearestGuides(ctx context.Context, rootPath, dirRel string, allowPath f
 		}
 		var absDir string
 		if cur == "." {
-			absDir = rootPath
+			absDir = viewRoot
 		} else {
-			absDir = filepath.Join(rootPath, cur)
+			absDir = filepath.Join(viewRoot, cur)
 		}
 		for _, candidate := range []string{"AGENTS.md", "README.md", "README"} {
 			full := filepath.Join(absDir, candidate)
-			if allowPath != nil {
-				if _, allowed := allowPath(full); !allowed {
-					continue
-				}
+			if allowRead != nil && !allowRead(full) {
+				continue
 			}
-			if info, err := os.Stat(full); err == nil && !info.IsDir() {
+			// Use Lstat + IsRegular so symlinked or directory guides are never disclosed.
+			if info, err := os.Lstat(full); err == nil && info.Mode().IsRegular() {
 				rel := candidate
 				if cur != "." {
 					rel = filepath.ToSlash(filepath.Join(cur, candidate))
