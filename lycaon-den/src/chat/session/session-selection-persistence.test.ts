@@ -153,11 +153,6 @@ describe("session selection persistence across switches and lifecycle", () => {
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, sid === "sess-a" ? "Session A" : "Session B")),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
     const gatedClient = {
       ...baseClient,
@@ -227,11 +222,6 @@ describe("session selection persistence across switches and lifecycle", () => {
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
     const gatedClient = {
       ...baseClient,
@@ -355,11 +345,6 @@ describe("session selection persistence across switches and lifecycle", () => {
     const baseClient = withBootstrap({
       getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
     const gatedClient = {
       ...baseClient,
@@ -452,11 +437,6 @@ describe("session selection persistence across switches and lifecycle", () => {
     const foreignClient = withBootstrap({
       getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
 
     await runResumeSession({
@@ -518,11 +498,6 @@ describe("session selection persistence across switches and lifecycle", () => {
     const client = withBootstrap({
       getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
 
     await expect(
@@ -662,11 +637,6 @@ describe("session selection persistence across switches and lifecycle", () => {
         return makeSession(projectId, sid, `Session ${sid}`);
       }),
       listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-      listWorkers: vi.fn(async () => []),
-      listWorkflowRuns: vi.fn(async () => []),
-      listWorkflowCatalog: vi.fn(async () => []),
-      listBlueprints: vi.fn(async () => []),
-      listCheckpoints: vi.fn(async () => []),
     });
 
     // Start resuming missing session A and wait until onSessionNotFound has actually entered.
