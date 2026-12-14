@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,12 +142,27 @@ func TestCredentialWaitShownAfterFastBuildPublishesNothing(t *testing.T) {
 }
 
 func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *testing.T) {
-	files, recorder, ticks, release := blockedCredentialWait(t)
-	armed := make(chan struct{}, 8)
-	baseAfter := files.index.after
-	files.index.after = func(d time.Duration) <-chan time.Time {
+	files, recorder, _, release := blockedCredentialWait(t)
+	var tickMu sync.Mutex
+	var waiters []chan time.Time
+	armed := make(chan struct{}, 16)
+	files.index.after = func(time.Duration) <-chan time.Time {
+		ch := make(chan time.Time, 1)
+		tickMu.Lock()
+		waiters = append(waiters, ch)
+		tickMu.Unlock()
 		armed <- struct{}{}
-		return baseAfter(d)
+		return ch
+	}
+	fireTicks := func() {
+		tickMu.Lock()
+		batch := waiters
+		waiters = nil
+		tickMu.Unlock()
+		now := time.Now()
+		for _, ch := range batch {
+			ch <- now
+		}
 	}
 
 	coordCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -168,7 +184,7 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 		coordDone <- files.Await(coordCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
 	<-armed
-	ticks <- time.Now()
+	fireTicks()
 	coordActive := recorder.next(t)
 	<-armed
 
@@ -185,7 +201,7 @@ func TestCredentialWaitProjectsCallAttributionStepReasonAndMonotonicCounts(t *te
 		utilDone <- files.Await(utilCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "session-1"})
 	}()
 	<-armed
-	ticks <- time.Now()
+	fireTicks()
 	utilActive := recorder.next(t)
 	<-armed
 	if utilActive.Role != api.ActivityCallRoleUtility || utilActive.CallID != "call-title-1" || utilActive.ActivityID == coordActive.ActivityID {
