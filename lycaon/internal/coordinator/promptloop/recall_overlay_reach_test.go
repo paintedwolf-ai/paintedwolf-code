@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extstatetest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -685,6 +686,7 @@ func writeProjectOverlayExtensions(t *testing.T, projectDir, body string) {
 // for the same profile ID are covered by
 // TestDistinctProjectsSameProfileIDCatalogViewsIsolation.
 func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testing.T) {
+	gittestsetup.Enable()
 	const (
 		customProfileID   = "custom_recall_profile"
 		customProfileUnit = "tools/profiles/custom_recall_profile"
