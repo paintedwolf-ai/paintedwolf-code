@@ -296,6 +296,9 @@ func TestCredentialCoverageDeniedAcrossConsumers(t *testing.T) {
 	}
 	var scans atomic.Int32
 	files.index.onScan = func(string, string) { scans.Add(1) }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}
+	}
 	rt := &security.Runtime{CredentialFiles: files}
 	registry := tools.NewDefaultRegistry()
 	calls := 0

@@ -20,6 +20,7 @@ type fakeNonrecursivePlatformWatcher struct {
 	mu      sync.Mutex
 	watched map[string]struct{}
 	failOn  map[string]error
+	onAdd   func(path string)
 	events  chan fsnotify.Event
 	resync  chan struct{}
 	errs    chan error
@@ -37,6 +38,12 @@ func newFakeNonrecursivePlatformWatcher() *fakeNonrecursivePlatformWatcher {
 }
 
 func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
+	f.mu.Lock()
+	hook := f.onAdd
+	f.mu.Unlock()
+	if hook != nil {
+		hook(path)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.closed {
@@ -272,10 +279,11 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 	u2 := reg.RegisterCredentialRoot(t.Context(), root2)
 	defer u2()
 
-	// Seed root1 with 4,090 directories in batches of 128; root1 + root2 already used 2.
+	// Seed root1 with 4,090 real directories in batches of 128; root1 + root2 already used 2.
 	var batch []WatchDirectory
 	for i := range 4090 {
 		dir := filepath.Join(root1, fmt.Sprintf("d%04d", i))
+		testutil.FailErr(t, "mkdir root1 dir", os.Mkdir(dir, 0o755))
 		batch = append(batch, WatchDirectory{Path: dir})
 		if len(batch) == 128 {
 			reg.SeedCredential(t.Context(), root1, batch)
@@ -289,10 +297,12 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 		t.Fatalf("root1 within shared 4096 cap should be complete: %+v", cov1)
 	}
 
-	// Root2 tries to seed 20 directories; only 4 slots remain in the 4,096 shared budget.
+	// Root2 tries to seed 20 real directories; only 4 slots remain in the 4,096 shared budget.
 	var r2Dirs []WatchDirectory
 	for i := range 20 {
-		r2Dirs = append(r2Dirs, WatchDirectory{Path: filepath.Join(root2, fmt.Sprintf("r2-%02d", i))})
+		dir := filepath.Join(root2, fmt.Sprintf("r2-%02d", i))
+		testutil.FailErr(t, "mkdir root2 dir", os.Mkdir(dir, 0o755))
+		r2Dirs = append(r2Dirs, WatchDirectory{Path: dir})
 	}
 	reg.SeedCredential(t.Context(), root2, r2Dirs)
 	cov2 := reg.CredentialCoverage(root2)
@@ -305,9 +315,11 @@ func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *test
 	// must NOT erase batch 1's shortfall.
 	failDir := filepath.Join(root1, "fail-early")
 	okDir := filepath.Join(root1, "ok-later")
+	testutil.FailErr(t, "mkdir failDir", os.Mkdir(failDir, 0o755))
+	testutil.FailErr(t, "mkdir okDir", os.Mkdir(okDir, 0o755))
 	fw1.failOn[failDir] = errors.New("permission denied")
 	reg.SeedCredential(t.Context(), root1, []WatchDirectory{{Path: failDir}})
-	// Free one slot so okDir can succeed, or reuse an already watched path on root1.
+	// Reuse an already watched path on root1 in batch 2.
 	reg.SeedCredential(t.Context(), root1, []WatchDirectory{{Path: filepath.Join(root1, "d0000")}, {Path: okDir}})
 	cov1After := reg.CredentialCoverage(root1)
 	if cov1After.Complete || cov1After.Truncated == 0 {
@@ -391,5 +403,118 @@ func TestCredentialConsumerExcludesGitAndPrivatePaths(t *testing.T) {
 	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(privateDir, ".env"), Op: fsnotify.Write})
 	if !CredentialEpochCurrent(root, credBefore) {
 		t.Fatal("excluded .git or private path advanced credential epoch")
+	}
+}
+
+func TestCredentialConsumerRegistrationUnregisterInterleaving(t *testing.T) {
+	root := t.TempDir()
+	buildDir := filepath.Join(root, "build")
+	testutil.FailErr(t, "mkdir build", os.MkdirAll(buildDir, 0o755))
+
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	w, fw := newNonrecursiveTestWatcher(t, reg, root)
+
+	unreg1 := reg.RegisterCredentialRoot(t.Context(), root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildDir}})
+	if !fw.HasWatch(buildDir) {
+		t.Fatal("build dir not watched by initial credential consumer")
+	}
+
+	// Pause unreg1 right before it acquires w.mu to release watches, while a new
+	// RegisterCredentialRoot acquires the same root concurrently.
+	enteredRelease := make(chan struct{})
+	resumeRelease := make(chan struct{})
+	w.mu.Lock()
+	w.cred.beforeReleaseHook = func() {
+		close(enteredRelease)
+		<-resumeRelease
+	}
+	w.mu.Unlock()
+
+	unreg1Done := make(chan struct{})
+	go func() {
+		defer close(unreg1Done)
+		unreg1()
+	}()
+	<-enteredRelease
+
+	// Concurrent new registration starts while unreg1 is paused inside lifecycleMu.
+	reg2Done := make(chan func(), 1)
+	go func() {
+		reg2Done <- reg.RegisterCredentialRoot(t.Context(), root)
+	}()
+
+	close(resumeRelease)
+	<-unreg1Done
+	unreg2 := <-reg2Done
+	defer unreg2()
+
+	// Clear hook and re-seed buildDir for consumer 2; consumer 2 MUST remain registered.
+	w.mu.Lock()
+	w.cred.beforeReleaseHook = nil
+	w.mu.Unlock()
+	if cov := reg.CredentialCoverage(root); !cov.Registered {
+		t.Fatalf("stale unregister cleared live replacement consumer: %+v", cov)
+	}
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildDir}})
+	if !fw.HasWatch(buildDir) {
+		t.Fatal("replacement consumer failed to watch buildDir")
+	}
+
+	// Verify subsequent rotation reaches credential epoch.
+	credBefore := CurrentCredentialEpoch(root)
+	envFile := filepath.Join(buildDir, ".env")
+	testutil.FailErr(t, "write env", os.WriteFile(envFile, []byte("TOKEN=interleave-1111\n"), 0o600))
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile, Op: fsnotify.Write})
+	if CredentialEpochCurrent(root, credBefore) {
+		t.Fatal("rotation after register/unregister interleaving did not advance credential epoch")
+	}
+
+	// Final unregister releases buildDir and refunds descriptor accounting cleanly.
+	unreg2()
+	if fw.HasWatch(buildDir) {
+		t.Fatal("buildDir watch leaked after final unregister")
+	}
+	if spent := reg.spentForTest(); spent != 1 {
+		t.Fatalf("spent descriptors after final unregister = %d, want 1 (root only)", spent)
+	}
+}
+
+func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	buildSub := filepath.Join(root, "build", "sub")
+	testutil.FailErr(t, "mkdir build/sub", os.MkdirAll(buildSub, 0o755))
+
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	_, fw := newNonrecursiveTestWatcher(t, reg, root)
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	defer unreg()
+
+	// Instrument Add so that between verifyAnchoredDir and Add completion,
+	// build/ is replaced with a symlink pointing outside root!
+	swapped := false
+	fw.onAdd = func(path string) {
+		if path == buildSub && !swapped {
+			swapped = true
+			buildDir := filepath.Join(root, "build")
+			_ = os.RemoveAll(buildDir)
+			_ = os.Symlink(outside, buildDir)
+		}
+	}
+
+	beforeCov := reg.CredentialCoverage(root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{{Path: root}, {Path: buildSub}})
+	if !swapped {
+		t.Fatal("test hook did not fire during Add")
+	}
+	if fw.HasWatch(buildSub) || fw.HasWatch(outside) {
+		t.Fatal("ancestor replacement left an outside watch active")
+	}
+	afterCov := reg.CredentialCoverage(root)
+	if afterCov.Complete || afterCov.LossEpoch <= beforeCov.LossEpoch {
+		t.Fatalf("ancestor replacement did not mark explicit uncertainty: before=%+v after=%+v", beforeCov, afterCov)
 	}
 }

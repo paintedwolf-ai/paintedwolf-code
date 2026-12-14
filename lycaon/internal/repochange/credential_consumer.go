@@ -25,6 +25,8 @@ const (
 // credentialWatchState tracks credential-consumer registration, shortfall
 // accounting, and debounced delivery for one worktreeWatcher.
 type credentialWatchState struct {
+	lifecycleMu       sync.Mutex
+	appliedGen        uint64
 	registered        bool
 	exhausted         map[string]struct{}
 	exhaustedOverflow int
@@ -34,6 +36,8 @@ type credentialWatchState struct {
 	seedActive        uint64
 	seedFailed        bool
 	debounce          *debouncer
+	// Test-only hook invoked just before releasing watches during unregister.
+	beforeReleaseHook func()
 }
 
 func (s *credentialWatchState) clearAll() {
@@ -60,6 +64,25 @@ func (s *credentialWatchState) forgetTree(path, prefix string) {
 // preserving exact shortfall counts via credMissingOverflow.
 const maxTrackedCredMissing = 8192
 
+// watchStartup tracks whether a bound watcher is still waiting for its
+// opening resync to finish before starting its platform event loop.
+type watchStartup struct {
+	starting bool
+	ready    chan struct{}
+}
+
+func (s *watchStartup) begin() {
+	s.starting = true
+	s.ready = make(chan struct{})
+}
+
+func (s *watchStartup) finish() chan struct{} {
+	s.starting = false
+	ch := s.ready
+	s.ready = nil
+	return ch
+}
+
 // CredentialWatchCoverage describes watcher completeness for the credential
 // consumer on one root, independent of catalog BoundaryPath exclusions.
 type CredentialWatchCoverage struct {
@@ -67,6 +90,9 @@ type CredentialWatchCoverage struct {
 	Watching           bool
 	Registered         bool
 	Starting           bool
+	// Ready is non-nil while Starting is true and closes once the watcher
+	// event loop is operational (or the watcher closes).
+	Ready              <-chan struct{}
 	Recursive          bool
 	Watched            int
 	Truncated          int
@@ -141,7 +167,12 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 	if r.credConsumers == nil {
 		r.credConsumers = map[string]int{}
 	}
+	if r.credRegGen == nil {
+		r.credRegGen = map[string]uint64{}
+	}
 	r.credConsumers[key]++
+	r.credRegGen[key]++
+	regGen := r.credRegGen[key]
 	w := r.byDir[key]
 	r.mu.Unlock()
 
@@ -149,10 +180,13 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 		r.Ensure(ctx, key)
 	}
 	r.mu.Lock()
-	if w = r.byDir[key]; w != nil && r.credConsumers[key] > 0 {
-		w.setCredentialRegistered(true)
-	}
+	w = r.byDir[key]
+	currentGen := r.credRegGen[key]
+	active := r.credConsumers[key] > 0
 	r.mu.Unlock()
+	if w != nil && active && currentGen >= regGen {
+		w.applyCredentialRegistration(regGen, true)
+	}
 
 	var once sync.Once
 	return func() {
@@ -162,13 +196,19 @@ func (r *watcherRegistry) RegisterCredentialRoot(ctx context.Context, root strin
 				r.credConsumers[key]--
 			}
 			remaining := r.credConsumers[key]
+			var unregGen uint64
 			if remaining == 0 {
 				delete(r.credConsumers, key)
+				if r.credRegGen == nil {
+					r.credRegGen = map[string]uint64{}
+				}
+				r.credRegGen[key]++
+				unregGen = r.credRegGen[key]
 			}
 			w := r.byDir[key]
 			r.mu.Unlock()
 			if remaining == 0 && w != nil {
-				w.setCredentialRegistered(false)
+				w.applyCredentialRegistration(unregGen, false)
 			}
 		})
 	}
@@ -266,6 +306,13 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	if w.recursive {
 		return
 	}
+	rootHandle, err := os.OpenRoot(key)
+	if err != nil {
+		w.recordCredFailed(key, true)
+		return
+	}
+	defer func() { _ = rootHandle.Close() }()
+
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
 		clean := filepath.Clean(directory.Path)
@@ -287,7 +334,12 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	}
 	eligible := watchOrder(key, filtered)
 	for i, directory := range eligible {
-		outcome := w.addDirFor(directory.path, descriptors.DirectoryCost(directory.entryCount), watchConsumerCredential)
+		rel, relErr := filepath.Rel(key, directory.path)
+		if relErr != nil {
+			continue
+		}
+		relSlash := filepath.ToSlash(rel)
+		outcome := w.addAnchoredCredentialDir(rootHandle, directory.path, relSlash, descriptors.DirectoryCost(directory.entryCount), false)
 		switch outcome {
 		case addRegistered:
 			w.clearCredMissing(directory.path)
@@ -302,6 +354,74 @@ func (r *watcherRegistry) seedCredentialWatcher(key string, w *worktreeWatcher, 
 	}
 }
 
+// addAnchoredCredentialDir verifies every ancestor component of relSlash under
+// rootHandle before installing the watch and re-verifies identity immediately
+// after Add so an ancestor replaced with a symlink can never leave an outside
+// watch active.
+func (w *worktreeWatcher) addAnchoredCredentialDir(rootHandle *os.Root, absPath, relSlash string, cost int, measured bool) addOutcome {
+	expectedInfo, ok := verifyAnchoredDir(rootHandle, w.root, relSlash)
+	if !ok {
+		return addFailed
+	}
+	var outcome addOutcome
+	if measured {
+		outcome = w.addMeasuredDirFor(absPath, watchConsumerCredential)
+	} else {
+		outcome = w.addDirFor(absPath, cost, watchConsumerCredential)
+	}
+	if outcome != addRegistered {
+		return outcome
+	}
+	if !confirmAnchoredDirIdentity(rootHandle, w.root, absPath, relSlash, expectedInfo) {
+		w.releaseSubtreeFor(absPath, watchConsumerCredential)
+		w.bumpLossEpoch()
+		return addFailed
+	}
+	return addRegistered
+}
+
+func verifyAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (os.FileInfo, bool) {
+	relSlash = filepath.ToSlash(filepath.Clean(relSlash))
+	if relSlash == "." || relSlash == "" || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+		return nil, false
+	}
+	segments := strings.Split(relSlash, "/")
+	var lastInfo os.FileInfo
+	for idx := range segments {
+		prefix := strings.Join(segments[:idx+1], "/")
+		info, err := rootHandle.Lstat(filepath.FromSlash(prefix))
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return nil, false
+		}
+		if segments[idx] == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
+			return nil, false
+		}
+		lastInfo = info
+	}
+	return lastInfo, lastInfo != nil
+}
+
+func confirmAnchoredDirIdentity(rootHandle *os.Root, rootPath, absPath, relSlash string, expected os.FileInfo) bool {
+	if expected == nil {
+		return false
+	}
+	postRoot, err := rootHandle.Lstat(filepath.FromSlash(relSlash))
+	if err != nil || postRoot.Mode()&os.ModeSymlink != 0 || !postRoot.IsDir() || !os.SameFile(expected, postRoot) {
+		return false
+	}
+	postAbs, err := os.Lstat(absPath)
+	if err != nil || postAbs.Mode()&os.ModeSymlink != 0 || !postAbs.IsDir() || !os.SameFile(expected, postAbs) {
+		return false
+	}
+	physRoot := physicalDir(rootPath)
+	physAbs := physicalDir(absPath)
+	if physRoot == "" || physAbs == "" {
+		return false
+	}
+	_, within := relWithinRoot(physRoot, physAbs)
+	return within
+}
+
 func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {
 	if owners, ok := w.watchOwners[path]; ok {
 		return owners
@@ -312,8 +432,28 @@ func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {
 	return 0
 }
 
-func (w *worktreeWatcher) setCredentialRegistered(registered bool) {
+// applyCredentialRegistration serializes register/unregister ownership
+// transitions per watcher using a monotonic generation fence so a stale
+// unregister can never clear a newer registration or remove its watches.
+func (w *worktreeWatcher) applyCredentialRegistration(gen uint64, registered bool) {
+	w.cred.lifecycleMu.Lock()
+	defer w.cred.lifecycleMu.Unlock()
+
+	if !registered {
+		w.mu.Lock()
+		hook := w.cred.beforeReleaseHook
+		w.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
+	}
+
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	if gen < w.cred.appliedGen {
+		return
+	}
+	w.cred.appliedGen = gen
 	w.cred.registered = registered
 	if registered {
 		if _, ok := w.watched[w.root]; ok {
@@ -322,12 +462,10 @@ func (w *worktreeWatcher) setCredentialRegistered(registered bool) {
 			}
 			w.watchOwners[w.root] = w.consumersOfLocked(w.root) | watchConsumerCredential
 		}
-		w.mu.Unlock()
 		return
 	}
 	w.cred.clearAll()
-	w.mu.Unlock()
-	w.releaseConsumer(watchConsumerCredential)
+	w.releaseConsumerLocked(watchConsumerCredential)
 }
 
 func (w *worktreeWatcher) isCredentialRegistered() bool {
@@ -410,14 +548,15 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 			credWatched++
 		}
 	}
-	live := healthy && !w.closed && !w.faulted && !w.overflowed && !w.starting && w.cred.registered
+	live := healthy && !w.closed && !w.faulted && !w.overflowed && !w.startup.starting && w.cred.registered
 	complete := live && missing == 0 && !w.watchLimit
 	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
 	return CredentialWatchCoverage{
 		Root:               w.root,
 		Watching:           !w.closed,
 		Registered:         w.cred.registered,
-		Starting:           w.starting,
+		Starting:           w.startup.starting,
+		Ready:              w.startup.ready,
 		Recursive:          w.recursive,
 		Watched:            credWatched,
 		Truncated:          missing,
@@ -469,6 +608,10 @@ func (w *worktreeWatcher) releaseSubtreeFor(path string, consumer watchConsumers
 func (w *worktreeWatcher) releaseConsumer(consumer watchConsumers) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.releaseConsumerLocked(consumer)
+}
+
+func (w *worktreeWatcher) releaseConsumerLocked(consumer watchConsumers) {
 	for watched, cost := range w.watched {
 		owners := w.consumersOfLocked(watched) &^ consumer
 		if owners != 0 {
@@ -535,7 +678,7 @@ func (w *worktreeWatcher) adoptCredentialTree(absDir, relDir string) []WorktreeC
 		if isGitMetadataPath(cur.rel) || IsPrivatePath(cur.abs) || (w.scope != nil && w.scope.InControlPlane(cur.rel)) {
 			continue
 		}
-		switch w.addMeasuredDirFor(cur.abs, watchConsumerCredential) {
+		switch w.addAnchoredCredentialDir(rootHandle, cur.abs, cur.rel, 0, true) {
 		case addRegistered:
 			w.clearCredMissing(cur.abs)
 		case addExhausted:

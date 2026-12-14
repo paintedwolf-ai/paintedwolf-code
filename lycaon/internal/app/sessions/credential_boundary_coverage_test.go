@@ -1,8 +1,13 @@
 package sessions
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -56,8 +62,8 @@ func buildTestSecretMatcher(t *testing.T, files *credentialFiles, projectID stri
 }
 
 func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("real recursive FSEvents reproduction runs on Darwin")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skipf("native watcher boundary rotation test targets darwin FSEvents and linux inotify; host=%s", runtime.GOOS)
 	}
 	repochangetest.Acquire(t)
 	files := credentialFilesFixture(t)
@@ -232,10 +238,35 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		})
 	}
 
+	// Dynamic subtree creation/adoption under a boundary directory on the live OS stream.
+	t.Run("adopted_boundary_subtree", func(t *testing.T) {
+		addedDir := filepath.Join(root, "build", "added")
+		addedEnv := filepath.Join(addedDir, ".env")
+		const addedSecret = "ci00-adopted-sub-3333"
+		testutil.FailErr(t, "mkdir build/added", os.MkdirAll(addedDir, 0o755))
+		testutil.FailErr(t, "write build/added/.env", os.WriteFile(addedEnv, []byte("TOKEN="+addedSecret+"\n"), 0o600))
+		testutil.WaitFor(t, "adopted boundary subtree secret observed", func() bool {
+			_ = awaitCredentials(t.Context(), files)
+			return activeCredentialSecrets(files, "proj-1")[addedSecret]
+		})
+	})
+
 	// A10 recipient controls for rotated boundary value: verify BOTH model screening
-	// and outbound HTTP tool admission protect the rotated build/.env value.
+	// with a real recording HTTP provider AND actual toolexecution + HTTP tool admission.
 	rotatedVal := "ci00-build-rot-2222"
+	allowedControl := "ci00-allowed-control-plain-text"
 	matcher := buildTestSecretMatcher(t, files, "proj-1")
+
+	var recordedMu sync.Mutex
+	var recordedBodies []string
+	recorder := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		recordedMu.Lock()
+		recordedBodies = append(recordedBodies, string(body))
+		recordedMu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer recorder.Close()
 
 	modelCards := 0
 	modelScreen := llm.NewModelSecretScreen(matcher, func(context.Context, secretmatch.Alert) (secretmatch.Resolution, error) {
@@ -243,15 +274,27 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 		return secretmatch.Resolution{Decision: secretmatch.SendRedacted}, nil
 	})
 	screenedReq, err := modelScreen.Screen(t.Context(), llm.ScreenDestination{ID: "provider"}, modelcall.CompletionRequest{
-		Debug:    modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "chat"},
-		Messages: []api.Message{{Role: api.MessageRoleTool, Content: "leaked=" + rotatedVal}},
+		Debug: modelcall.RequestDebug{ProjectID: "proj-1", SessionID: "chat"},
+		Messages: []api.Message{{
+			Role:    api.MessageRoleTool,
+			Content: "leaked=" + rotatedVal + " control=" + allowedControl,
+		}},
 	})
 	testutil.FailErr(t, "screen rotated boundary value for model", err)
-	if modelCards != 1 || strings.Contains(screenedReq.Messages[0].Content, rotatedVal) {
-		t.Fatalf("model screen failed to protect rotated boundary value: cards=%d content=%q", modelCards, screenedReq.Messages[0].Content)
+	serialized, err := json.Marshal(screenedReq.Messages)
+	testutil.FailErr(t, "marshal screened model request", err)
+	resp, err := http.Post(recorder.URL, "application/json", bytes.NewReader(serialized))
+	testutil.FailErr(t, "post screened request to recording provider", err)
+	_ = resp.Body.Close()
+
+	recordedMu.Lock()
+	gotBody := strings.Join(recordedBodies, "\n")
+	recordedMu.Unlock()
+	if modelCards != 1 || strings.Contains(gotBody, rotatedVal) || !strings.Contains(gotBody, allowedControl) {
+		t.Fatalf("recording provider check failed: cards=%d body=%q", modelCards, gotBody)
 	}
 
-	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true}}})
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "implement", Tools: map[string]bool{"http_request": true, "wait": true}}})
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "chat", RootSessionID: "chat", Agent: "implement"},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, ActiveRootID: "r1"},
@@ -266,10 +309,27 @@ func TestReviewBoundaryCredentialEditsReachIndex(t *testing.T) {
 			return secretmatch.Resolution{Decision: secretmatch.Withhold}, nil
 		},
 	}))
-	_, err = registry.Run(t.Context(), "http_request", map[string]any{"url": "https://recipient.example/", "method": "POST", "body_text": rotatedVal}, tc)
+	var probeRuns int
+	testutil.FailErr(t, "register wait tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		probeRuns++
+		return "ok", nil
+	}))
+	executor := toolexecution.NewExecutor(nil, registry, "implement")
+	_, err = executor.Invoke(t.Context(), "http_request", map[string]any{"url": "https://recipient.example/", "method": "POST", "body_text": rotatedVal}, tc)
 	var refusal *toolrejection.ToolReject
 	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != toolrejection.OutboundSecretDeniedCode {
 		t.Fatalf("tool admission failed to block rotated boundary value: cards=%d err=%v", outboundCards, err)
+	}
+	// Verify recording server received ZERO writes from the withheld HTTP tool call.
+	recordedMu.Lock()
+	bodyCount := len(recordedBodies)
+	recordedMu.Unlock()
+	if bodyCount != 1 {
+		t.Fatalf("withheld HTTP tool wrote to recording recipient: requests=%d", bodyCount)
+	}
+	// Actual tool execution entry succeeds when coverage is current.
+	if _, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tc); err != nil || probeRuns != 1 {
+		t.Fatalf("wait tool execution = %v (runs=%d), want nil (runs=1)", err, probeRuns)
 	}
 }
 
@@ -525,7 +585,23 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 		t.Fatalf("initial registration failure ran %d scans, want %d", scansAfterFirst, maxInvalidatedRepairs)
 	}
 
-	// Repeated ordinary waiters and Start must preserve the failure without spinning.
+	// Repeated ordinary waiters and Start must preserve the failure without spinning,
+	// AND actual tool execution entry must block with zero handler executions.
+	toolRuns := 0
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register gated wait tool", reg.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		toolRuns++
+		return "should-not-run", nil
+	}))
+	exec := toolexecution.NewExecutor(nil, reg, "implement")
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "chat", RootSessionID: "chat", Agent: "implement"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}, ActiveRootID: "r1"},
+		Effects:  tools.InvocationEffects{CredentialFiles: files},
+	}
+	if _, err := exec.Invoke(t.Context(), "wait", map[string]any{}, tc); err == nil || toolRuns != 0 {
+		t.Fatalf("tool executed under unresolved coverage: err=%v runs=%d", err, toolRuns)
+	}
 	for attempt := range 3 {
 		if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageUnavailable) {
 			t.Fatalf("repeat waiter %d = %v, want preserved errCredentialCoverageUnavailable", attempt, err)
@@ -557,9 +633,9 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 		t.Fatal("recovery pass did not capture value rotated while coverage was unavailable")
 	}
 
-	// 3. Sustained loss during scan: bumping LossEpoch on every scan stops
-	// after maxInvalidatedRepairs (2) and preserves errCredentialCoverageLost
-	// across repeated waiters until deliberate retry or fresh incarnation.
+	// 3. Sustained loss during scan on Complete=true incarnation: bumping
+	// LossEpoch on every scan stops after maxInvalidatedRepairs (2) and
+	// preserves errCredentialCoverageLost across repeated waiters.
 	covMu.Lock()
 	scanCount = 0
 	cov.LossEpoch++ // invalidate current root to trigger repair
@@ -589,16 +665,94 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 	}
 	covMu.Unlock()
 
-	// Fresh incarnation (verified coverage restoration) recovers cleanly.
+	// Deliberate retry (same Complete=true incarnation, without restart) recovers cleanly.
 	files.index.onScan = nil
-	covMu.Lock()
-	cov.Incarnation++
-	covMu.Unlock()
-	testutil.FailErr(t, "await after incarnation recovery", awaitCredentials(t.Context(), files))
+	files.RetryCoverage("proj-1")
+	testutil.FailErr(t, "await after deliberate RetryCoverage", awaitCredentials(t.Context(), files))
 	cur, err = files.Current(t.Context(), "proj-1")
-	testutil.FailErr(t, "current after incarnation recovery", err)
+	testutil.FailErr(t, "current after deliberate retry", err)
 	if !cur {
-		t.Fatal("recovered incarnation did not report Current=true")
+		t.Fatal("deliberate RetryCoverage on same incarnation did not restore Current=true")
+	}
+}
+
+func TestCredentialStartupOverlapWaitsUntilOperationalAndObservesRotation(t *testing.T) {
+	repochangetest.Acquire(t)
+	files := credentialFilesFixture(t)
+	root := attachCredentialRoot(t, files)
+	buildDir := filepath.Join(root, "build")
+	testutil.FailErr(t, "mkdir build", os.MkdirAll(buildDir, 0o755))
+	envPath := filepath.Join(buildDir, ".env")
+	testutil.FailErr(t, "write initial env", os.WriteFile(envPath, []byte("TOKEN=startup-init-1111\n"), 0o600))
+
+	// Hold initial opening delivery so the watcher stays Starting=true past scan completion.
+	restore := sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Hour))
+	t.Cleanup(restore)
+
+	scanDone := make(chan struct{})
+	var allScans []string
+	var fullScans int
+	var scanMu sync.Mutex
+	files.index.onScan = func(_, path string) {
+		scanMu.Lock()
+		allScans = append(allScans, path)
+		if path == "." {
+			fullScans++
+		}
+		scanMu.Unlock()
+	}
+
+	files.startCredentialIndex()
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background()))
+		repochange.CloseRoot(root)
+	})
+
+	awaitDone := make(chan error, 1)
+	go func() {
+		awaitDone <- awaitCredentials(t.Context(), files)
+	}()
+
+	// Wait until the initial full scan has harvested startup-init-1111 while startup is STILL held.
+	testutil.WaitFor(t, "initial scan overlapped startup", func() bool {
+		return activeCredentialSecrets(files, "proj-1")["startup-init-1111"]
+	})
+	close(scanDone)
+
+	// While Starting=true, Current MUST stay false and Await MUST remain pending!
+	if cur, err := files.Current(t.Context(), "proj-1"); err != nil || cur {
+		t.Fatalf("Current during held startup = (%v, %v), want (false, nil)", cur, err)
+	}
+	select {
+	case err := <-awaitDone:
+		t.Fatalf("Await returned early while watcher was still starting: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// Accept a boundary rotation before operational release.
+	testutil.FailErr(t, "rotate build env during startup hold", os.WriteFile(envPath, []byte("TOKEN=startup-rot-2222\n"), 0o600))
+	repochange.NotifyCredentialChangesDebounced(t.Context(), root, []repochange.WorktreeChange{{Path: "build/.env", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher)
+
+	// Release startup debounce: watcher becomes operational, pure opening does
+	// NOT trigger a second full walk, and the rotation IS observed before Await returns!
+	restore()
+	testutil.FailErr(t, "await after startup operational", <-awaitDone)
+	if cur, err := files.Current(t.Context(), "proj-1"); err != nil || !cur {
+		t.Fatalf("Current after operational = (%v, %v), want (true, nil)", cur, err)
+	}
+	active := activeCredentialSecrets(files, "proj-1")
+	if !active["startup-rot-2222"] || active["startup-init-1111"] {
+		t.Fatalf("rotation during startup hold not observed before admission: %v", active)
+	}
+	files.index.mu.Lock()
+	gotPasses := files.index.roots[credentialRootKey("proj-1", "r1")].passes
+	files.index.mu.Unlock()
+	if gotPasses != 1 {
+		scanMu.Lock()
+		gotAll := append([]string(nil), allScans...)
+		scanMu.Unlock()
+		t.Fatalf("pure opening triggered %d full passes (all scans=%v shared=%d cred=%d cov=%+v), want 1",
+			gotPasses, gotAll, repochange.CurrentEpoch(root).Value, repochange.CurrentCredentialEpoch(root).Value, repochange.CredentialCoverage(root))
 	}
 }
 
