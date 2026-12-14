@@ -52,20 +52,6 @@ var agentPolicySurfaceLabels = map[string]string{
 	SurfaceExtensionSuggestions: "project extension suggestions",
 }
 
-// AllAgentPolicySurfaces returns every declared project trust surface id.
-func AllAgentPolicySurfaces() []string {
-	return []string{
-		SurfaceAgentsMD,
-		SurfaceSkills,
-		SurfaceProjectSettings,
-		SurfaceProjectMCP,
-		SurfaceScanConfig,
-		SurfacePromptOverrides,
-		SurfaceExtensionConfig,
-		SurfaceExtensionSuggestions,
-	}
-}
-
 // SurfaceCoverageLabel returns the human-readable coverage copy for a trust surface.
 func SurfaceCoverageLabel(surface string) (string, bool) {
 	label, ok := agentPolicySurfaceLabels[surface]
