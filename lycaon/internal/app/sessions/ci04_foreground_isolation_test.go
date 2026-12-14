@@ -93,6 +93,27 @@ func (c *ci04FakeClock) PhaseClock() observability.PhaseClock {
 	}
 }
 
+func (c *ci04FakeClock) awaitPendingTimer(t *testing.T, minDuration time.Duration, minCount int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		c.mu.Lock()
+		now := c.now
+		matched := 0
+		for _, timer := range c.timers {
+			if !timer.fired && !timer.deadline.Before(now.Add(minDuration)) {
+				matched++
+			}
+		}
+		c.mu.Unlock()
+		if matched >= minCount {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d fake clock timers >= %s", minCount, minDuration)
+}
+
 func (c *ci04FakeClock) advance(d time.Duration) {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
@@ -469,7 +490,6 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 			buildEightDirFixture(t, root)
 
 			hold := newCI04Hold(tc.name)
-			defer hold.releaseOnce()
 			var holdEnabled atomic.Bool
 			holdEnabled.Store(true)
 
@@ -480,10 +500,14 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					}
 				}
 				files.startCredentialIndex()
+				// Register closeCredentialIndex BEFORE hold.releaseOnce so LIFO defers
+				// always release the hold before closing the credential index!
 				defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
+				defer hold.releaseOnce()
 			} else {
 				files.startCredentialIndex()
 				defer func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) }()
+				defer hold.releaseOnce()
 				_, warmErr := (&security.Runtime{CredentialFiles: files}).ModelScreeningValuesForWait(t.Context(), tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-warm-" + tc.name})
 				testutil.FailErr(t, "warm credential index", warmErr)
 			}
@@ -579,12 +603,12 @@ func TestCI04A8A9RequiredChildrenHoldsStallAndCleanRetry(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 			}
-			// Give the monitor goroutine a moment to arm its 30s timer before advancing fakeClock.
-			select {
-			case <-fakeClock.armed:
-			case <-time.After(2 * time.Second):
-				t.Fatalf("required child %s monitor did not arm fake clock", tc.name)
+			// Ensure the active monitor has registered its 30s timer before advancing fakeClock.
+			wantTimers := 1
+			if tc.name == "foreground_screen_with_basis" {
+				wantTimers = 2
 			}
+			fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, wantTimers)
 			if got := coordCount.Load(); got != 0 {
 				t.Fatalf("required child %s dispatched %d writes before release, want 0", tc.name, got)
 			}
