@@ -1,0 +1,12 @@
+# CompletionLegStatus — how much of its leg a worker's completion report covers.
+name: CompletionLegStatus
+description: How much of its leg a worker's completion report covers.
+go_const_prefix: CompletionLegStatus
+groups:
+  unfinished: The leg ended with work left undone.
+values:
+  - id: complete
+  - id: partial
+    groups: [unfinished]
+  - id: blocked
+    groups: [unfinished]

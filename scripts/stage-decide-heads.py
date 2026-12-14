@@ -7,9 +7,16 @@ from pathlib import Path
 import re
 import shutil
 import struct
+import sys
 import tempfile
 
-REQUIRED = {"turn-load", "unit-rank", "code-rank"}
+_BENCH_DIR = str(Path(__file__).resolve().parent / "coordinator-benchmark")
+if _BENCH_DIR not in sys.path:
+    sys.path.insert(0, _BENCH_DIR)
+import vocab_catalog
+
+REQUIRED = set(vocab_catalog.decision_head_names())
+PRELOAD_HEAD = vocab_catalog.decision_head_names()[0]
 ALLOWED = REQUIRED | {"web-rank"}
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -75,11 +82,11 @@ def stage(manifest_path, source, destination):
             header = metadata(copied)
             if header.get("format") != "pw-decide-head/1" or header.get("model") != manifest["backbone"]["model"]:
                 raise ValueError(f"{name}: head format or backbone differs from the release")
-            if name == "turn-load":
+            if name == PRELOAD_HEAD or "corpus" in header:
                 if header.get("corpus") != preload["catalog_revision"]:
-                    raise ValueError("turn-load: training corpus differs from the release vocabulary")
+                    raise ValueError(f"{name}: training corpus differs from the release vocabulary")
                 if header.get("tool_encoding", "joint") != preload["encoding"] or header.get("max_len") != str(preload["max_len"]) or header.get("head_max_len") != str(preload["head_tokens"]):
-                    raise ValueError("turn-load: encoding differs from the release vocabulary")
+                    raise ValueError(f"{name}: encoding differs from the release vocabulary")
             if header.get("label") != pin.get("label"):
                 raise ValueError(f"{name}: head label differs from the release")
         (prepared / "release.json").write_text(json.dumps(manifest, indent=2) + "\n")

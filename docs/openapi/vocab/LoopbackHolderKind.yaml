@@ -1,0 +1,10 @@
+# LoopbackHolderKind — who holds a listening loopback port.
+name: LoopbackHolderKind
+description: Who holds a listening loopback port an exchange reached.
+go_const_prefix: LoopbackHolderKind
+values:
+  - id: this_session
+  - id: other_session
+  - id: container_forwarder
+  - id: external_process
+  - id: unknown

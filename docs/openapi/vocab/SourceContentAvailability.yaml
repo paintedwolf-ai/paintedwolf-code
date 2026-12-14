@@ -1,0 +1,12 @@
+# SourceContentAvailability — whether an endpoint's exact content can be shown.
+name: SourceContentAvailability
+description: Whether an endpoint's exact content can be shown, and why not when it cannot.
+go_const_prefix: SourceContentAvailability
+values:
+  - id: available
+  - id: absent
+  - id: directory
+  - id: unavailable
+  - id: not_captured
+  - id: binary
+  - id: unresolved

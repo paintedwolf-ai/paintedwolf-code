@@ -28,6 +28,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+sys.path.insert(0, str(os.path.dirname(os.path.abspath(__file__))))
+from qual_wire import ApiRequestError, CHECKPOINT_PENDING_STATUSES, SESSION_PREPARING_CODE
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -191,7 +194,7 @@ class PwClient:
         except urllib.error.HTTPError as e:
             with e:
                 err_body = e.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"{method} {path} -> HTTP {e.code}: {err_body}") from e
+            raise ApiRequestError(method, path, e.code, err_body) from e
 
 
 WORKBOOK_WORKFLOW = "portable-python-workbook"
@@ -481,8 +484,8 @@ def main():
                         "text": "Run workbook.py using the python tool to generate repositories.xlsx.",
                     })
                     break
-                except RuntimeError as exc:
-                    if "session_preparing" in str(exc) and time.time() < prep_deadline:
+                except ApiRequestError as exc:
+                    if exc.error_code == SESSION_PREPARING_CODE and time.time() < prep_deadline:
                         time.sleep(0.5)
                         continue
                     raise
@@ -499,23 +502,15 @@ def main():
                     continue
 
                 try:
-                    _, boot = client.req("GET", f"/v1/sessions/{sess_id}/bootstrap")
+                    _, ck_resp = client.req("GET", f"/v1/sessions/{sess_id}/checkpoints?status=pending")
                 except Exception:
-                    boot = {}
+                    ck_resp = {}
 
-                pending = []
-                for container in (boot, detail):
-                    if isinstance(container, dict):
-                        for k in ("pending_checkpoints", "checkpoints"):
-                            if isinstance(container.get(k), list):
-                                pending.extend(container[k])
-                        for k in ("checkpoint", "active_checkpoint"):
-                            if isinstance(container.get(k), dict):
-                                pending.append(container[k])
+                pending = ck_resp.get("checkpoints") if isinstance(ck_resp, dict) and isinstance(ck_resp.get("checkpoints"), list) else []
                 for ck in pending:
                     cid = ck.get("id")
-                    st = ck.get("status", "pending")
-                    if cid and st in ("pending", "open", "waiting", "") and cid not in approved_ids:
+                    st = ck.get("status")
+                    if cid and st in CHECKPOINT_PENDING_STATUSES and cid not in approved_ids:
                         payload = {"kind": ck.get("kind", "tool_approval"), "action": "approve"}
                         opts = (ck.get("plan") or {}).get("options") or ck.get("options") or []
                         for opt in opts:
