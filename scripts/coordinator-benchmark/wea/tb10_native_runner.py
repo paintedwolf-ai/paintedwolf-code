@@ -930,7 +930,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         token=args.token,
         variant_ids=selected,
     )
-    print(json.dumps(manifest, indent=2, sort_keys=True))
+    # Keep variant evidence and provenance in the receipt directory.
+    print("TB10 passed" if manifest["all_passed"] else "TB10 failed", "(see tb10-manifest.json)")
     return 0 if manifest["all_passed"] else 1
 
 

@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -58,6 +59,16 @@ def package_spec(name, kind, **source):
 
 def load_builder():
     return runpy.run_path(str(BUILDER))
+
+
+def standalone_builder(root):
+    pack = BUILDER.with_name("build-lgpl-compliance-pack.py")
+    lock = root / "kit-lock.json"
+    lock.write_text("{}")
+    with patch.object(sys, "argv", [str(pack), "--lock", str(lock), "--cache-dir", str(root / "cache"),
+                                     "--out-dir", str(root / "kit")]):
+        runpy.run_path(str(pack), run_name="__main__")
+    return root / "kit/build-scripts"
 
 
 def archive_imports():
@@ -170,9 +181,9 @@ class BuildImageTests(unittest.TestCase):
                   contextlib.redirect_stdout(io.StringIO())):
                 runpy.run_path(str(BUILDER), run_name="__main__")
                 initial_tar = (out / "portable-python-image.tar.gz").read_bytes()
-                pack = runpy.run_path(str(BUILDER.with_name("build-lgpl-compliance-pack.py")))
-                kit = pack["copy_build_scripts"](root / "kit")
-                runpy.run_path(str(kit / BUILDER.name), run_name="__main__")
+                kit = standalone_builder(root)
+                subprocess.run([sys.executable, "-B", str(kit / BUILDER.name), *command[1:]],
+                               cwd=kit, check=True, stdout=subprocess.DEVNULL)
             self.assertEqual(int.from_bytes(initial_tar[4:8], "little"), 0)
             self.assertFalse(initial_tar[3] & 0x08)
             self.assertEqual(initial_tar, (out / "portable-python-image.tar.gz").read_bytes())
@@ -208,8 +219,7 @@ class BuildImageTests(unittest.TestCase):
 
     def test_standalone_builder_rejects_broken_import_policy(self):
         with tempfile.TemporaryDirectory() as td:
-            pack = runpy.run_path(str(BUILDER.with_name("build-lgpl-compliance-pack.py")))
-            kit = pack["copy_build_scripts"](Path(td))
+            kit = standalone_builder(Path(td))
             policy = kit / "wasi-imports.json"
             rows = json.loads(policy.read_text())
             policy.unlink()
