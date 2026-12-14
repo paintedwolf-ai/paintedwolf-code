@@ -1,10 +1,11 @@
 package invariants_test
 
 import (
-	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 )
 
@@ -89,6 +90,99 @@ const (
 				invariants.SchemaPath:           tc.schema,
 			}
 			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), tc.want, tc.wantCount)
+		})
+	}
+}
+
+func TestEnumColumnsMatchGoCatchesDroppingOneValuesMarker(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "enum-columns-match-go")
+	const apiPkg = `package api
+
+type SessionPosture string
+const (
+	SessionPostureSpec        SessionPosture = "spec"
+	SessionPostureBuild       SessionPosture = "build"
+	SessionPostureOrchestrate SessionPosture = "orchestrate"
+	SessionPostureVet         SessionPosture = "vet"
+)
+
+type ExecutionTarget string
+const (
+	ExecutionTargetLocal  ExecutionTarget = "local"
+	ExecutionTargetRunner ExecutionTarget = "runner"
+)
+
+type SpawnReason string
+const (
+	SpawnReasonInitial      SpawnReason = "initial"
+	SpawnReasonRetry        SpawnReason = "retry"
+	SpawnReasonHumanRequest SpawnReason = "human_request"
+	SpawnReasonCloseout     SpawnReason = "closeout"
+)
+
+type CodeScanStatus string
+const (
+	CodeScanStatusPending    CodeScanStatus = "pending"
+	CodeScanStatusRunning    CodeScanStatus = "running"
+	CodeScanStatusComplete   CodeScanStatus = "complete"
+	CodeScanStatusFailed     CodeScanStatus = "failed"
+	CodeScanStatusTimedOut   CodeScanStatus = "timed_out"
+	CodeScanStatusCanceled   CodeScanStatus = "canceled"
+	CodeScanStatusSuperseded CodeScanStatus = "superseded"
+)
+`
+	const allMarkedSchema = `CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    posture TEXT NOT NULL CHECK (posture IN (
+        -- values:pkg/api.SessionPosture
+        'spec', 'build', 'orchestrate', 'vet'
+    ))
+) STRICT;
+CREATE TABLE IF NOT EXISTS worker_jobs (
+    id TEXT PRIMARY KEY,
+    execution_target TEXT NOT NULL CHECK (execution_target IN (
+        -- values:pkg/api.ExecutionTarget
+        'local', 'runner'
+    )),
+    spawn_reason TEXT CHECK (spawn_reason IS NULL OR spawn_reason IN (
+        -- values:pkg/api.SpawnReason
+        'initial', 'retry', 'human_request', 'closeout'
+    ))
+) STRICT;
+CREATE TABLE IF NOT EXISTS code_scans (
+    id TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:pkg/api.CodeScanStatus
+        'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+    ))
+) STRICT;
+`
+	baseFiles := func(schema string) map[string]string {
+		return map[string]string{
+			"lycaon/go.mod":           "module github.com/lycaon/lycaon\n\ngo 1.26\n",
+			"lycaon/pkg/api/types.go": apiPkg,
+			invariants.SchemaPath:     schema,
+		}
+	}
+
+	t.Run("all four marked", func(t *testing.T) {
+		t.Parallel()
+		invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, baseFiles(allMarkedSchema)), rule), invariantstest.Passes, 0)
+	})
+	for _, marker := range []string{
+		"-- values:pkg/api.SessionPosture",
+		"-- values:pkg/api.ExecutionTarget",
+		"-- values:pkg/api.SpawnReason",
+		"-- values:pkg/api.CodeScanStatus",
+	} {
+		t.Run("drop "+marker, func(t *testing.T) {
+			t.Parallel()
+			dropped := strings.Replace(allMarkedSchema, "        "+marker+"\n", "", 1)
+			if dropped == allMarkedSchema {
+				t.Fatalf("failed to remove marker %q from fixture", marker)
+			}
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, baseFiles(dropped)), rule), invariantstest.Violates, 1)
 		})
 	}
 }

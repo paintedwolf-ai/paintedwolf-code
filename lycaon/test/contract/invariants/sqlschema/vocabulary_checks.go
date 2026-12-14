@@ -19,6 +19,19 @@ import (
 // markers instead, and codegen-wire-enums writes them.
 var valuesSource = regexp.MustCompile(`--\s*values:(\S+)\.(\w+)[ \t]*\n\s*((?:'[^']*'\s*,\s*)*'[^']*')`)
 
+// requiredGoValueMarks pairs each Go-typed enum column table with the
+// -- values: marker it must keep until vocabulary-lists-have-declared-sources
+// enforces every unmarked SQL literal list globally.
+var requiredGoValueMarks = []struct {
+	table  string
+	source string
+}{
+	{table: "sessions", source: "pkg/api.SessionPosture"},
+	{table: "worker_jobs", source: "pkg/api.ExecutionTarget"},
+	{table: "worker_jobs", source: "pkg/api.SpawnReason"},
+	{table: "code_scans", source: "pkg/api.CodeScanStatus"},
+}
+
 // Each schema value list marked with a Go vocabulary admits exactly the
 // constants that type declares.
 func enumColumnsMatchGo(r *invariants.Run) {
@@ -27,8 +40,10 @@ func enumColumnsMatchGo(r *invariants.Run) {
 	if len(marks) == 0 {
 		r.Report("%s marks no value list with its Go vocabulary", invariants.SchemaPath)
 	}
+	seen := make(map[string]bool, len(marks))
 	for _, m := range marks {
 		dir, name := m[1], m[2]
+		seen[dir+"."+name] = true
 		var listed []string
 		for _, literal := range strings.Split(m[3], ",") {
 			listed = append(listed, strings.Trim(strings.TrimSpace(literal), "'"))
@@ -40,6 +55,15 @@ func enumColumnsMatchGo(r *invariants.Run) {
 		}
 		r.Diff("values:"+dir+"."+name, declared, listed)
 	}
+	for _, req := range requiredGoValueMarks {
+		if hasTableDefinition(text, req.table) && !seen[req.source] {
+			r.Report("%s table %s is missing -- values:%s", invariants.SchemaPath, req.table, req.source)
+		}
+	}
+}
+
+func hasTableDefinition(schemaSQL, table string) bool {
+	return regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + regexp.QuoteMeta(table) + `\b`).MatchString(schemaSQL)
 }
 
 // stringConstants returns the sorted non-empty values of the constants of the

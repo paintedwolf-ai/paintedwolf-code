@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -312,25 +315,57 @@ func TestTSGroupsExportEveryGroup(t *testing.T) {
 	}
 }
 
-// A real incorrect member inside a generated SQL CHECK (... IN (...)) region
-// is detected as drift against the declared vocabulary.
-func TestSQLGeneratedCheckRegionCatchesIncorrectMember(t *testing.T) {
-	e := groupedFixture()
-	enums := map[string]EnumDef{e.Name: e}
-	clean := "CREATE TABLE merges (\n    state TEXT NOT NULL CHECK (state IN (\n        -- codegen:MergeState.in_flight:start\n        'pending', 'it''s'\n        -- codegen:MergeState.in_flight:end\n    ))\n) STRICT;\n"
-	rendered, regions, err := renderSQLRegions(enums, nil, []byte(clean))
-	testutil.FailErr(t, "render clean generated CHECK region", err)
-	if regions != 1 || string(rendered) != clean {
-		t.Fatalf("expected clean generated CHECK region (regions=%d) to match without drift:\n%s", regions, rendered)
+// Mutating a real generated CHECK region in lycaon/internal/db/schema.sql is
+// refused by checkOutputs and restored byte-for-byte by regeneration.
+func TestRealSchemaGeneratedCheckDriftIsCaughtAndRestored(t *testing.T) {
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	testutil.FailErr(t, "resolve repo root", err)
+
+	vocabDir := filepath.Join(repoRoot, "docs", "openapi", "vocab")
+	enums, err := loadVocabDir(vocabDir)
+	testutil.FailErr(t, "load real vocab enums", err)
+	predicates, err := loadPredicates(filepath.Join(vocabDir, "predicates"), enums)
+	testutil.FailErr(t, "load real vocab predicates", err)
+
+	realSchemaPath := filepath.Join(repoRoot, "lycaon", "internal", "db", "schema.sql")
+	realSchema, err := os.ReadFile(realSchemaPath)
+	testutil.FailErr(t, "read real schema.sql", err)
+
+	tmpRoot := t.TempDir()
+	tmpSchemaPath := filepath.Join(tmpRoot, "lycaon", "internal", "db", "schema.sql")
+	testutil.FailErr(t, "mkdir temp schema dir", os.MkdirAll(filepath.Dir(tmpSchemaPath), 0o750))
+	testutil.FailErr(t, "write clean schema.sql copy", os.WriteFile(tmpSchemaPath, realSchema, 0o600))
+
+	cleanOutputs, err := planSQLOutputs(tmpRoot, enums, predicates)
+	testutil.FailErr(t, "plan SQL outputs on clean real schema.sql", err)
+	if len(cleanOutputs) != 1 {
+		t.Fatalf("expected 1 SQL output for schema.sql, got %d", len(cleanOutputs))
+	}
+	testutil.FailErr(t, "checkOutputs on clean real schema.sql", checkOutputs(cleanOutputs))
+
+	// Mutate a real generated CHECK member inside -- codegen:WorkerStatus:start..end.
+	target := []byte("-- codegen:WorkerStatus:start\n            'pending', 'running'")
+	mutated := []byte("-- codegen:WorkerStatus:start\n            'bogus_status', 'running'")
+	if !bytes.Contains(realSchema, target) {
+		t.Fatal("real schema.sql does not contain expected WorkerStatus generated CHECK region")
+	}
+	corruptedSchema := bytes.Replace(realSchema, target, mutated, 1)
+	testutil.FailErr(t, "write mutated schema.sql", os.WriteFile(tmpSchemaPath, corruptedSchema, 0o600))
+
+	driftOutputs, err := planSQLOutputs(tmpRoot, enums, predicates)
+	testutil.FailErr(t, "plan SQL outputs on mutated schema.sql", err)
+	if err := checkOutputs(driftOutputs); err == nil {
+		t.Fatal("checkOutputs accepted mutated WorkerStatus generated CHECK member in real schema.sql")
 	}
 
-	corrupted := strings.Replace(clean, "'it''s'", "'bogus_state'", 1)
-	fixed, regions, err := renderSQLRegions(enums, nil, []byte(corrupted))
-	testutil.FailErr(t, "render corrupted generated CHECK region", err)
-	if regions != 1 || string(fixed) == corrupted {
-		t.Fatalf("renderSQLRegions did not detect incorrect member inside generated CHECK region:\n%s", fixed)
+	// Regenerating restores the exact original schema.sql bytes and passes checkOutputs.
+	for _, out := range driftOutputs {
+		testutil.FailErr(t, "write regenerated schema.sql", os.WriteFile(out.path, out.body, 0o600))
 	}
-	if string(fixed) != clean {
-		t.Fatalf("rendered output did not restore declared members:\n%s", fixed)
+	restored, err := os.ReadFile(tmpSchemaPath)
+	testutil.FailErr(t, "read restored schema.sql", err)
+	if !bytes.Equal(restored, realSchema) {
+		t.Fatal("regenerated schema.sql did not restore the exact original bytes")
 	}
+	testutil.FailErr(t, "checkOutputs after regeneration", checkOutputs(driftOutputs))
 }
