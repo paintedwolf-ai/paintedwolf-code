@@ -12,7 +12,7 @@ import (
 )
 
 // Family is the untyped-boundary rule table.
-var Family = invariants.Family{Name: "untyped-boundary", Invariants: []invariants.Invariant{
+var Family = invariants.Family{Name: "untyped-boundary", NeedsTypes: true, Invariants: []invariants.Invariant{
 	{
 		Name:    "sql-arguments-are-driver-values",
 		Anchors: []invariants.Anchor{invariants.Package("internal/db")},
