@@ -339,13 +339,13 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	retryReq := capture.requests[reqsBeforeRetry]
 	deliveredRecovery := false
 	for _, msg := range retryReq.Messages {
-		if messageview.IsCompactionSummary(msg.ContentParts) && strings.Contains(msg.Content, fmt.Sprintf("%d", failedView.CoveredThroughOrd)) {
+		if messageview.IsCompactionSummary(msg.ContentParts) && strings.Contains(msg.Content, fmt.Sprintf("%d", failedView.Continuation.ThroughOrd)) {
 			deliveredRecovery = true
 			break
 		}
 	}
 	if !deliveredRecovery {
-		t.Fatalf("immediate retry request did not carry the published recovery view (covered_through_ord=%d)", failedView.CoveredThroughOrd)
+		t.Fatalf("immediate retry request did not carry the published recovery view (through_ord=%d, covered_through_ord=%d)", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
 	}
 	assembledInput := modelcall.EstimateRequestInput(retryReq)
 	headroom := min(1024, max(0, cfg.ModelContextWindow/8))
