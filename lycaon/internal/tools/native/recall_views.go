@@ -9,8 +9,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolscope"
 )
 
 type recallToolContextKey struct{}
@@ -41,9 +43,11 @@ func recallToolContextFrom(ctx context.Context) (tools.ToolContext, bool) {
 }
 
 // TurnReachRecordAuthorizer derives fail-closed per-view authorization from
-// the turn's frozen tool reach. Only operations currently Callable on the turn
-// are admitted; Absent, rootless-denied, profile-denied, and unloaded Loadable
-// operations remain denied. Generic recall permission never widens view reach.
+// the strict intersection of the turn's frozen tool reach, root posture, and
+// translated legacy recall policy. Unknown turn reach always fails closed.
+// Live executable operations must be Callable on the active turn; retired
+// operations require Callable recall plus an explicit translated view grant
+// and root availability when required.
 func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthorizer {
 	return func(ctx context.Context, _ recall.Caller, view string) bool {
 		if reg == nil {
@@ -53,12 +57,12 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !ok || op == "" {
 			return false
 		}
+		tctx, hasCtx := recallToolContextFrom(ctx)
+		if hasCtx && tctx.Turn.RecallExplicitlyDenied {
+			return false
+		}
 		reach := toolreach.FromContext(ctx)
-		if !reach.Known() {
-			tctx, hasCtx := recallToolContextFrom(ctx)
-			if !hasCtx {
-				return false
-			}
+		if !reach.Known() && hasCtx {
 			if len(tctx.Turn.TurnOfferedToolNames) > 0 || tctx.Turn.TurnToolPlan.Compiled() || len(tctx.Turn.TurnOfferedToolSchemas) > 0 {
 				reach = tools.TurnReach(tctx)
 			}
@@ -66,8 +70,53 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !reach.Known() {
 			return false
 		}
-		return reach.Status(op) == toolreach.Callable
+		if hasCtx && tctx.Turn.RecallViewDenies[view] {
+			return false
+		}
+		if hasCtx && tctx.Turn.TurnRootCountKnown && tctx.Turn.TurnRootCount == 0 && toolscope.RequiresProjectRoots(op) {
+			return false
+		}
+		if isLiveOperation(op) {
+			if reach.Status(op) != toolreach.Callable {
+				return false
+			}
+			if hasCtx && (len(tctx.Turn.RecallViewGrants) > 0 || len(tctx.Turn.RecallViewDenies) > 0 || tctx.Turn.RecallRecordOnly) {
+				if reach.Status(recall.ToolName) != toolreach.Callable {
+					return false
+				}
+				decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+					RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
+					RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
+					OperationGrants:        map[string]bool{op: true},
+					ViewDenies:             tctx.Turn.RecallViewDenies,
+				})
+				return decision.AuthorizedViews[view]
+			}
+			return true
+		}
+		if !hasCtx || reach.Status(recall.ToolName) != toolreach.Callable {
+			return false
+		}
+		// Retired views that require project roots fail closed on both missing
+		// root authority (TurnRootCountKnown == false) and known zero roots.
+		if toolscope.RequiresProjectRoots(op) && (!tctx.Turn.TurnRootCountKnown || tctx.Turn.TurnRootCount <= 0) {
+			return false
+		}
+		decision := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+			RecallAllowed:          !tctx.Turn.RecallRecordOnly && reach.Status(recall.ToolName) == toolreach.Callable,
+			RecallExplicitlyDenied: tctx.Turn.RecallExplicitlyDenied,
+			ViewGrants:             tctx.Turn.RecallViewGrants,
+			ViewDenies:             tctx.Turn.RecallViewDenies,
+		})
+		return decision.AuthorizedViews[view]
 	}
+}
+
+func isLiveOperation(op string) bool {
+	if _, live := toolcontract.Lookup(op); live {
+		return true
+	}
+	return toolcontract.IsCommandOperation(op)
 }
 
 // BindRecallDomainViews binds recall record views directly to domain-service
@@ -114,27 +163,6 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 		}
 	}
 	return nil
-}
-
-// BindRecallRecordViews temporarily delegates the five CT09 stock record views
-// through reg while legacy standalone readers remain registered for CT02
-// gating and A10 side-by-side parity.
-func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) error {
-	if reg == nil {
-		return fmt.Errorf("tool registry required")
-	}
-	delegate := func(op string) DomainReaderFunc {
-		return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-			return reg.Run(ctx, op, args, tctx)
-		}
-	}
-	return BindRecallDomainViews(svc, DomainViewBindings{
-		HeldCall:       delegate("held_result"),
-		SourceHistory:  delegate("source_history"),
-		WorkerHistory:  delegate("worker_history"),
-		SharedFindings: delegate("read_findings"),
-		WorkflowReview: delegate("read_review"),
-	})
 }
 
 func decodeDomainPayload(raw string) any {

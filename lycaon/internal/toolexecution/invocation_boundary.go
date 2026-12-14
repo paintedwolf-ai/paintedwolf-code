@@ -89,9 +89,17 @@ func (e *Executor) applyPreInvokeBoundary(
 	// worker branch paths and expanded session operands, without mutating args.
 	inspectArgs = e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
 	// Capture one immutable version for both review and execution; cards retain references.
-	secrets, resolveErr := e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
-	if resolveErr != nil {
-		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+	// Deferred managed-write sinks (sed / yq) resolve privately after admission, target,
+	// grant, revision, and sink validation all succeed.
+	var secrets *secretcap.Resolution
+	if tc.Invocation.DeferredManagedWrite != nil {
+		secrets = &secretcap.Resolution{Arguments: inspectArgs}
+	} else {
+		var resolveErr error
+		secrets, resolveErr = e.Secrets.resolveSecretReferences(ctx, tool, inspectArgs, tc)
+		if resolveErr != nil {
+			return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, secretReferenceReject(resolveErr))
+		}
 	}
 	tc.Effects.Secrets = secrets
 	ctx = secretcap.WithResolution(ctx, secrets)

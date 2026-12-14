@@ -58,7 +58,12 @@ func TestWorkflowReviewRealDomainParityAndWorkerFencing(t *testing.T) {
 	coordCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: run.SessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "read_review"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"workflow.review": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
 	// 1. Summary, assignments, and paged subject exact parity.
@@ -139,6 +144,7 @@ func TestWorkflowReviewRealDomainParityAndWorkerFencing(t *testing.T) {
 	// 4. Denied workflow.review stays denied via help and guessed assignment_id.
 	deniedCtx := coordCtx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": "help"}}, deniedCtx)
 	testutil.FailErr(t, "denied help", err)
 	if strings.Contains(helpOut, `"workflow.review"`) {

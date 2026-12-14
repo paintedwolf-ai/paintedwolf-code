@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -13,6 +14,13 @@ import (
 func (d *ProgramDispatcher) GapLaunchable(request commandprogram.OperationRequest) bool {
 	if len(request.Argv) == 0 || request.Argv[0].Value == "external" {
 		return false
+	}
+	// Installed programs never receive managed secret references through a
+	// native-gap fallback.
+	for _, word := range request.Argv {
+		if secretmatch.ContainsReferenceToken(word.Value) || secretmatch.ContainsMalformedReferenceToken(word.Value) {
+			return false
+		}
 	}
 	native := d.natives[request.Argv[0].Value]
 	// A closed owner or a policy-barred argv refuses wherever it is bound.

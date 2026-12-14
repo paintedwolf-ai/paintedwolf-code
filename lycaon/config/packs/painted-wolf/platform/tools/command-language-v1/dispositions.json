@@ -120,30 +120,6 @@
       ]
     },
     {
-      "tool": "code_rewrite",
-      "owner": "filesystem",
-      "disposition": "tool-and-command-form",
-      "command": "code-rewrite",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/code_rewrite.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a callable tool that runs through its command form; both routes share one operation.",
-      "selected_disposition": "Tool and command form",
-      "behavior_change_or_retention": "Agents would not expect this in a shell, so it stays callable. The tool and the command form return the same result.",
-      "existing_semantic_difference": "AST patterns, parse guards, per-file partial outcomes",
-      "implementing_issues": [
-        "P13",
-        "P16",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "code-rewrite"
-      ]
-    },
-    {
       "tool": "command",
       "owner": "processes",
       "disposition": "primary-routine-command",
@@ -315,30 +291,6 @@
       "command_forms": [
         "diff",
         "cmp"
-      ]
-    },
-    {
-      "tool": "edit",
-      "owner": "filesystem",
-      "disposition": "replace-routine-schema",
-      "command": "edit",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/edit.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered only through command. Operation identities retain their meaning in receipts and history.",
-      "selected_disposition": "Command operation",
-      "behavior_change_or_retention": "Use the native command forms with the same operation authority, outcomes, and recovery.",
-      "existing_semantic_difference": "Unique exact text replacement; prior snapshot; syntax/concurrency checks",
-      "implementing_issues": [
-        "P11",
-        "P16",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "edit"
       ]
     },
     {
@@ -967,31 +919,6 @@
       ]
     },
     {
-      "tool": "jq_edit",
-      "owner": "filesystem",
-      "disposition": "replace-routine-schema",
-      "command": "jq-edit",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/jq_edit.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered only through command. Operation identities retain their meaning in receipts and history.",
-      "selected_disposition": "Command operation",
-      "behavior_change_or_retention": "Use the native command forms with the same operation authority, outcomes, and recovery.",
-      "existing_semantic_difference": "Format/literal/comment preservation; lossy refusal",
-      "implementing_issues": [
-        "P11",
-        "P15",
-        "P16",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "jq-edit"
-      ]
-    },
-    {
       "tool": "list_dir",
       "owner": "filesystem",
       "disposition": "replace-routine-schema",
@@ -1347,7 +1274,7 @@
       "tool": "read",
       "owner": "filesystem",
       "disposition": "replace-routine-schema",
-      "command": "cat/head/tail/nl/outline",
+      "command": "cat/head/tail/nl",
       "lifecycle": "read_only",
       "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
       "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/read.yaml",
@@ -1370,7 +1297,6 @@
         "head",
         "tail",
         "nl",
-        "outline",
         "file",
         "xxd",
         "hexdump",
@@ -1508,30 +1434,6 @@
       ],
       "existing_rejection_code": "",
       "command_forms": []
-    },
-    {
-      "tool": "replace_lines",
-      "owner": "filesystem",
-      "disposition": "replace-routine-schema",
-      "command": "replace-lines",
-      "lifecycle": "effect_attempt",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/operation-schemas/replace_lines.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered only through command. Operation identities retain their meaning in receipts and history.",
-      "selected_disposition": "Command operation",
-      "behavior_change_or_retention": "Use the native command forms with the same operation authority, outcomes, and recovery.",
-      "existing_semantic_difference": "Atomic coupled line operations against read basis; rebasing",
-      "implementing_issues": [
-        "P11",
-        "P16",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "replace-lines"
-      ]
     },
     {
       "tool": "request_decision",
@@ -1926,58 +1828,6 @@
       ],
       "existing_rejection_code": "",
       "command_forms": []
-    },
-    {
-      "tool": "summarize",
-      "owner": "summarization",
-      "disposition": "tool-and-command-form",
-      "command": "summarize",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/summarize.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a callable tool that runs through its command form; both routes share one operation.",
-      "selected_disposition": "Tool and command form",
-      "behavior_change_or_retention": "Agents would not expect this in a shell, so it stays callable. The tool and the command form return the same result.",
-      "existing_semantic_difference": "Host-owned summarization state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "summarize"
-      ]
-    },
-    {
-      "tool": "survey_repo",
-      "owner": "survey",
-      "disposition": "tool-and-command-form",
-      "command": "repo-map/survey-repo",
-      "lifecycle": "read_only",
-      "reuse": "Existing native registration and complete typed operation; preserve owner guidance and history. Test reference is stock catalog-closure evidence only; utility records carry operation/adjacent-test references. No unchanged domain algorithm qualification is claimed.",
-      "source": "lycaon/config/packs/painted-wolf/platform/tools/schemas/survey_repo.yaml",
-      "test": "lycaon/test/contract/agentcontext/tool_command_equivalence_test.go",
-      "cleanup": "Offered as a callable tool that runs through its command form; both routes share one operation.",
-      "selected_disposition": "Tool and command form",
-      "behavior_change_or_retention": "Agents would not expect this in a shell, so it stays callable. The tool and the command form return the same result.",
-      "existing_semantic_difference": "Host-owned survey state and lifecycle; see current description",
-      "implementing_issues": [
-        "P03",
-        "P09",
-        "P10",
-        "P23",
-        "P32",
-        "P33"
-      ],
-      "existing_rejection_code": "",
-      "command_forms": [
-        "repo-map"
-      ]
     },
     {
       "tool": "task",

@@ -39,6 +39,30 @@ func (p *ProfilePolicyEngine) WaitConditions(profileID string) []string {
 	return nil
 }
 
+func (p *ProfilePolicyEngine) RecallRecordOnly(ctx context.Context, profileID string) bool {
+	if p == nil {
+		return false
+	}
+	if source, ok := p.boundary.(interface {
+		RecallRecordOnly(context.Context, string) bool
+	}); ok {
+		return source.RecallRecordOnly(ctx, profileID)
+	}
+	return false
+}
+
+func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID string) (grants, denies map[string]bool, recordOnly, recallDenied bool) {
+	if p == nil {
+		return nil, nil, false, false
+	}
+	if source, ok := p.boundary.(interface {
+		RecallViewPolicy(context.Context, string) (map[string]bool, map[string]bool, bool, bool)
+	}); ok {
+		return source.RecallViewPolicy(ctx, profileID)
+	}
+	return nil, nil, false, false
+}
+
 func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
 	if p == nil {
 		return nil

@@ -69,6 +69,13 @@ fallback_title_keys:
 
 retired_presented_as:
   delegate_dispatch: task
+  summarize: command
+  survey_repo: command
+  edit: command
+  jq_edit: command
+  replace_lines: command
+  held_result: recall
+  source_history: recall
 
 tools:
   instruct_worker:
@@ -125,12 +132,6 @@ tools:
     title_keys: [brief]
     running_label: "Reporting round outcome…"
     activity: {headline: "delegating work", salience: primary, role: coordination}
-  held_result:
-    label: "Read held result"
-    title_keys: []
-    running_label: "Reading a held call…"
-    activity: {headline: "reading files", salience: incidental, role: investigation}
-    title_fallback: "Held tool call"
   held_stop:
     label: "Held call"
     title_keys: []
@@ -151,11 +152,6 @@ tools:
     label: "Change owner"
     title_keys: [paths, owner]
     activity: {headline: "managing files", salience: defining, role: mutation}
-  code_rewrite:
-    label: "Rewrite code"
-    running_label: "Rewriting code…"
-    title_keys: [pattern, paths, path]
-    activity: {headline: "editing files", salience: defining, role: mutation}
   copy:
     label: "Copy"
     title_keys: [copies]
@@ -170,13 +166,6 @@ tools:
     running_label: "Comparing files…"
     title_keys: [path_a, path_b]
     activity: {headline: "comparing changes", salience: supporting, role: investigation}
-  edit:
-    label: "Edit file"
-    running_label: "Editing…"
-    kind: write
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   extract_archive:
     label: "Extract archive"
     title_keys: [path, dest]
@@ -213,12 +202,6 @@ tools:
     running_label: "Shelving changes…"
     title_keys: [reason]
     activity: {headline: "managing worker changes", salience: defining, role: coordination}
-  source_history:
-    label: "Session changes"
-    title_keys: [path]
-    title_fallback: "Session changes"
-    running_label: "Loading file history…"
-    activity: {headline: "inspecting Git", salience: supporting, role: investigation}
   git_branches:
     label: "Branches"
     title_keys: []
@@ -285,13 +268,6 @@ tools:
     title_keys: [query, path]
     path_entry: file
     activity: {headline: "searching codebase", salience: supporting, role: investigation}
-  jq_edit:
-    label: "Edit JSON"
-    running_label: "Updating document…"
-    kind: write
-    title_keys: [path, dest]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   list_dir:
     label: "List folder"
     running_label: "Listing files…"
@@ -370,18 +346,6 @@ tools:
     title_keys: [symbol, path]
     path_entry: file
     activity: {headline: "reading files", salience: supporting, role: investigation}
-  read_findings:
-    label: "Read findings"
-    title_keys: []
-    title_fallback: "Shared findings"
-    visibility: coordinator_internal
-    activity: {headline: "coordinating", salience: incidental, role: coordination}
-  read_review:
-    label: "Read review"
-    title_keys: [assignment_id]
-    title_fallback: "Review status"
-    visibility: coordinator_internal
-    activity: {headline: "recording review", salience: supporting, role: coordination}
   record_finding:
     label: "Record finding"
     title_keys: [summary]
@@ -399,12 +363,6 @@ tools:
     running_label: "Rendering view…"
     activity: {headline: "creating visuals", salience: defining, role: inspection}
     title_fallback: "Visual artifact"
-  replace_lines:
-    label: "Replace lines"
-    running_label: "Editing lines…"
-    title_keys: [path]
-    path_entry: file
-    activity: {headline: "editing files", salience: defining, role: mutation}
   restore_version:
     label: "Restore version"
     running_label: "Restoring file…"
@@ -455,18 +413,6 @@ tools:
     # verdict is an object; no key here can produce a display string.
     title_keys: []
     activity: {headline: "recording review", salience: primary, role: coordination}
-  summarize:
-    label: "Summarize"
-    title_keys: [task, path]
-    running_label: "Summarizing…"
-    visibility: long_running
-    activity: {headline: "summarizing source", salience: primary, role: investigation}
-  survey_repo:
-    label: "Map codebase"
-    title_keys: [bundle, path]
-    running_label: "Surveying…"
-    visibility: long_running
-    activity: {headline: "mapping codebase", salience: primary, role: investigation}
   skills_read:
     label: "Load skill"
     kind: skill
@@ -572,11 +518,6 @@ tools:
     title_keys: [worker, reason]
     activity: {headline: "directing workers", salience: primary, role: coordination}
     title_fallback: "Worker"
-  worker_history:
-    label: "Read worker history"
-    running_label: "Reading worker history…"
-    title_keys: [worker]
-    activity: {headline: "reviewing workers", salience: supporting, role: investigation}
   workflow_advance:
     label: "Workflow step"
     running_label: "Moving to the next phase…"
