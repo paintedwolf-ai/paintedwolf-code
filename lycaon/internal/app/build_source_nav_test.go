@@ -5,16 +5,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/outputviews"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
+	"github.com/lycaon/lycaon/internal/session/policyfacts"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcenav"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -296,4 +305,122 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		t.Fatalf("InvalidateScope(%q) must drop cached entries, got %d", sess.ProjectID, cat.Captures.Stats().Entries)
 	}
 	svc.ClearSession(sess.ID)
+}
+
+var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
+
+func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
+	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
+	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
+
+	f, _, proj := documentProgram(t)
+	pkgDir := filepath.Join(f.Dir, "pkg")
+	callerDir := filepath.Join(f.Dir, "caller")
+	testutil.FailErr(t, "mkdir pkg", os.MkdirAll(pkgDir, 0o755))
+	testutil.FailErr(t, "mkdir caller", os.MkdirAll(callerDir, 0o755))
+	testutil.FailErr(t, "write target.go", os.WriteFile(filepath.Join(pkgDir, "target.go"),
+		[]byte("package pkg\n\nfunc Alpha() int {\n\treturn 1\n}\n"), 0o644))
+	testutil.FailErr(t, "write use.go", os.WriteFile(filepath.Join(callerDir, "use.go"),
+		[]byte("package caller\n\nimport \"example.com/pkg\"\n\nfunc Use() int {\n\treturn pkg.Alpha()\n}\n"), 0o644))
+	testutil.FailErr(t, "write README.md", os.WriteFile(filepath.Join(f.Dir, "README.md"), []byte("# repo guide\n"), 0o644))
+
+	dataDir := t.TempDir()
+	outputViews := outputviews.New(f.Database, dataDir, outputviews.DefaultMaxSessionOutputBytes)
+	prevContext := f.Context
+	var lastOut *tools.ToolInvocationOut
+	f.Context = func(dir string, tc *tools.ToolContext) {
+		if prevContext != nil {
+			prevContext(dir, tc)
+		}
+		out := &tools.ToolInvocationOut{}
+		tc.Effects.Out = out
+		tc.Host.SessionOutputViews = outputViews
+		lastOut = out
+	}
+
+	// Build real sourcecatalog snapshot and production manifest + reach publisher.
+	cat := sourcecatalog.New(t.TempDir())
+	t.Cleanup(func() { _ = cat.Close() })
+	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
+	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		if snap := cat.Current(t.Context(), proj.ID, []sourcecatalog.Root{catRoot}); snap.State == sourcecatalog.StateReady && len(snap.Entries) >= 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	sess := &api.Session{ID: f.Session, ProjectID: proj.ID}
+	provider := workspaceManifestProvider{
+		getSession:      func(context.Context, string) (*api.Session, error) { return sess, nil },
+		getRoots:        func(context.Context, *api.Session) ([]projectroot.RootRef, error) { return []projectroot.RootRef{rootRef}, nil },
+		currentSnapshot: cat.Current,
+	}
+	publisher := outputReachPublisher{
+		dataDir:     dataDir,
+		outputViews: outputViews,
+		screenText:  func(_ context.Context, _, text string) (string, error) { return text, nil },
+	}
+	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
+	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
+
+	// Wire real OAR pipeline, policyfacts, and policyfeedback.
+	moduleRoot := configlayout.FindModuleRoot()
+	repoRoot := filepath.Dir(moduleRoot)
+	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
+	testutil.FailErr(t, "install OAR engine declaration", oar.InstallEngineDeclarationBundled(filepath.Join(repoRoot, "schemas")))
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "load hint config", err)
+	rejectFmt := guidance.NewStaticRejectFormatter(hints)
+	loader, err := oar.NewLoader(filepath.Join(repoRoot, "schemas"))
+	testutil.FailErr(t, "oar loader", err)
+	rs, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "load stock OAR policy", err)
+	pipeline := oar.NewGuardPipeline(rs, loader, oar.NewCounterStore())
+	pipeline.EnableAnchor(oar.AnchorToolPost)
+
+	fb := policyfeedback.New()
+	fb.SetRenderer(oar.NewRenderer(rejectFmt, nil))
+	fb.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		ScreenText: func(_ context.Context, _, text string) (string, error) { return text, nil },
+	})
+	pfSvc := policyfacts.New(nil)
+	pfSvc.SetPipeline(pipeline)
+	pfSvc.SetSources(nil, nil, nil, fb, nil)
+	pfSvc.SetSourceNav(navSvc)
+
+	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
+	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	testutil.FailErr(t, "real command cat pkg/target.go", err)
+	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
+	}
+
+	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
+	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID:        sess.ID,
+		ProjectID:        proj.ID,
+		TurnID:           "turn-e2e-1",
+		CallerID:         sess.ID,
+		OccurrenceKey:    "call-e2e-1",
+		SessionOutputDir: f.OutputDir,
+		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
+	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
+	}
+	pointer := reachPointerPattern.FindString(delivered)
+	if pointer == "" {
+		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
+	}
+
+	// 3. Perform an AUTHORIZED REAL COMMAND READ through the returned @output/reach/ pointer.
+	out2 := callDocumentProgram(t, f, "cat "+pointer)
+	if out2.Status != 0 {
+		t.Fatalf("authorized command read of %s failed: status=%d out=%+v", pointer, out2.Status, out2)
+	}
+	if !strings.Contains(out2.Stdout, "caller/use.go") || !strings.Contains(out2.Stdout, "Alpha") {
+		t.Fatalf("authorized read of %s missing expected external caller evidence:\n%s", pointer, out2.Stdout)
+	}
 }

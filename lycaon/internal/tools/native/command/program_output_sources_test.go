@@ -650,4 +650,23 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	if !slices.Equal(ar.DeclaredCallables, []string{"Alpha"}) {
 		t.Fatalf("DeclaredCallables = %v, want [Alpha] (Beta is outside delivered range)", ar.DeclaredCallables)
 	}
+
+	// Verify shared CaptureDeadline stays bound per invocation (second delivery on same run reuses it;
+	// a separate invocation gets its own deadline).
+	firstDeadline := out.Facts.SourceNav.CaptureDeadline
+	if firstDeadline.IsZero() {
+		t.Fatalf("expected non-zero per-invocation CaptureDeadline")
+	}
+	time.Sleep(2 * time.Millisecond)
+	recordSourceNavReadDelivery(policyCtx, run, pin, src, obs)
+	if !out.Facts.SourceNav.CaptureDeadline.Equal(firstDeadline) {
+		t.Fatalf("second delivery extended CaptureDeadline: got %v, want %v", out.Facts.SourceNav.CaptureDeadline, firstDeadline)
+	}
+	otherOut := &tools.ToolInvocationOut{}
+	otherRun := &programRun{tc: run.tc}
+	otherRun.tc.Effects.Out = otherOut
+	recordSourceNavReadDelivery(policyCtx, otherRun, pin, src, obs)
+	if !otherOut.Facts.SourceNav.CaptureDeadline.After(firstDeadline) {
+		t.Fatalf("separate invocation did not receive its own deadline: first=%v other=%v", firstDeadline, otherOut.Facts.SourceNav.CaptureDeadline)
+	}
 }
