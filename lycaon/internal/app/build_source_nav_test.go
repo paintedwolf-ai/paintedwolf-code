@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outputviews"
+	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
@@ -321,6 +323,48 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
 
+	f, proj, rootRef, outputViews, sess, pfSvc, getLastOut := setupEndToEndSourceNavFixture(t)
+
+	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
+	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
+	testutil.FailErr(t, "real command cat pkg/target.go", err)
+	lastOut := getLastOut()
+	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
+		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
+	}
+
+	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
+	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
+		SessionID:        sess.ID,
+		ProjectID:        proj.ID,
+		TurnID:           "turn-e2e-1",
+		CallerID:         sess.ID,
+		OccurrenceKey:    "call-e2e-1",
+		SessionOutputDir: f.OutputDir,
+		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
+	})
+	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
+	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
+		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
+	}
+	pointer := reachPointerPattern.FindString(delivered)
+	if pointer == "" {
+		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
+	}
+
+	assertEndToEndReachReadAndControls(t, f, proj, rootRef, outputViews, sess, pointer)
+}
+
+func setupEndToEndSourceNavFixture(t *testing.T) (
+	*programtest.Fixture,
+	*project.Project,
+	projectroot.RootRef,
+	*outputviews.Manager,
+	*api.Session,
+	*policyfacts.Service,
+	func() *tools.ToolInvocationOut,
+) {
+	t.Helper()
 	f, _, proj := documentProgram(t)
 	pkgDir := filepath.Join(f.Dir, "pkg")
 	callerDir := filepath.Join(f.Dir, "caller")
@@ -346,7 +390,6 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 		lastOut = out
 	}
 
-	// Build real sourcecatalog snapshot and production manifest + reach publisher.
 	cat := sourcecatalog.New()
 	rootRef := projectroot.RootRef{ID: "r1", Path: f.Dir, IsPrimary: true}
 	catRoot := sourcecatalog.Root{ID: "r1", Path: f.Dir}
@@ -373,7 +416,6 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	navSvc := sourcenav.NewService(cat.Captures, provider, publisher)
 	t.Cleanup(func() { navSvc.ClearSession(sess.ID) })
 
-	// Wire real OAR pipeline, policyfacts, and policyfeedback.
 	moduleRoot := configlayout.FindModuleRoot()
 	repoRoot := filepath.Dir(moduleRoot)
 	testutil.FailErr(t, "install anchor catalog", anchorcatalog.InstallBundled())
@@ -398,33 +440,19 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	pfSvc.SetSources(nil, nil, nil, fb, nil)
 	pfSvc.SetSurface(noopTurnSurface{})
 	pfSvc.SetSourceNav(navSvc)
+	return f, proj, rootRef, outputViews, sess, pfSvc, func() *tools.ToolInvocationOut { return lastOut }
+}
 
-	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
-	raw1, err := f.Call(t, t.Context(), "cat pkg/target.go")
-	testutil.FailErr(t, "real command cat pkg/target.go", err)
-	if lastOut == nil || len(lastOut.Facts.SourceNav.AreaReads) == 0 {
-		t.Fatalf("real command did not record SourceNav.AreaReads: out=%+v", lastOut)
-	}
-
-	// 2. Run REAL OAR post-tool evaluation and verify rendered SOURCE_AREA_CONTEXT note with @output/reach/ pointer.
-	advisoryCtx := guidance.WithAdvisoryDeliveryMeta(t.Context(), guidance.AdvisoryDeliveryMeta{
-		SessionID:        sess.ID,
-		ProjectID:        proj.ID,
-		TurnID:           "turn-e2e-1",
-		CallerID:         sess.ID,
-		OccurrenceKey:    "call-e2e-1",
-		SessionOutputDir: f.OutputDir,
-		Budget:           guidance.NewOptionalAdvisoryBudget(guidance.MaxCombinedOptionalPostInvokeWarnBytes),
-	})
-	delivered, afterFacts := pfSvc.AfterTool(advisoryCtx, sess, "command", map[string]any{"command": "cat pkg/target.go"}, raw1, 1, lastOut.Facts)
-	if !afterFacts.HasCode(sourcenav.PolicyAreaContext) {
-		t.Fatalf("expected SOURCE_AREA_CONTEXT from real command delivery, got codes=%v delivered=%q", afterFacts.Codes, delivered)
-	}
-	pointer := reachPointerPattern.FindString(delivered)
-	if pointer == "" {
-		t.Fatalf("rendered OAR note missing @output/reach/<host-id>.txt pointer: %q", delivered)
-	}
-
+func assertEndToEndReachReadAndControls(
+	t *testing.T,
+	f *programtest.Fixture,
+	proj *project.Project,
+	rootRef projectroot.RootRef,
+	outputViews *outputviews.Manager,
+	sess *api.Session,
+	pointer string,
+) {
+	t.Helper()
 	// 3. Perform an AUTHORIZED structured read via @output/reach/ AND an AUTHORIZED
 	// REAL COMMAND READ from a nested working directory via $output/reach/ alongside
 	// an ordinary relative project path.

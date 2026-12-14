@@ -158,7 +158,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 	}
 
 	startBg := func(req navcapture.ReachRequest) {
-		s.ensureBackgroundPreparation(in.SessionID, sessGen, req)
+		s.ensureBackgroundPreparation(ctx, in.SessionID, sessGen, req)
 	}
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
@@ -297,8 +297,8 @@ func (s *Service) ClearSession(sessionID string) {
 	}
 }
 
-func (s *Service) ensureBackgroundPreparation(sessionID string, sessGen uint64, req navcapture.ReachRequest) {
-	if s == nil || s.captures == nil || len(req.Manifest.Files) == 0 {
+func (s *Service) ensureBackgroundPreparation(ctx context.Context, sessionID string, sessGen uint64, req navcapture.ReachRequest) {
+	if s == nil || s.captures == nil || len(req.Manifest.Files) == 0 || ctx.Err() != nil {
 		return
 	}
 	key := prepKey{
@@ -320,9 +320,11 @@ func (s *Service) ensureBackgroundPreparation(sessionID string, sessGen uint64, 
 	}
 	s.mu.Unlock()
 
-	// Start background preparation outside the shared state lock.
+	// Start background preparation outside the shared state lock. Detach from
+	// caller cancellation so admitted warming continues past Prepare's return;
+	// ClearSession owns cancellation via prep.Unsubscribe.
 	req.MaxParseFiles = 0
-	prep := s.captures.StartPreparation(context.Background(), req)
+	prep := s.captures.StartPreparation(context.WithoutCancel(ctx), req)
 
 	s.mu.Lock()
 	if curGen, active := s.sessionGen[sessionID]; !active || curGen != sessGen {
