@@ -140,7 +140,11 @@ func (m *Service) verifyPreparedWorkerEvidence(ctx context.Context, child *api.S
 	if !found {
 		return fmt.Errorf("worker validation was not retained by the evidence store")
 	}
-	proof := m.proof(ctx, job, nil, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job)).WithSourceRuns(receipts)
+	proof, err := m.proof(ctx, job, nil, m.Verification.SourceVerifyCommand(ctx, job.WorkspaceRoot), m.Verification.WorkerRevision(ctx, job))
+	if err != nil {
+		return fmt.Errorf("inspect prepared worker changes: %w", err)
+	}
+	proof = proof.WithSourceRuns(receipts)
 	status, reason, _ := workercompletion.SourceEvidenceView(proof)
 	expected := workercompletion.EvidenceStatusUnmet
 	if run.Verdict == api.SourceVerdictPassed {
