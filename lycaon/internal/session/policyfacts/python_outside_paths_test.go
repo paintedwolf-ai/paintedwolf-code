@@ -22,6 +22,7 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 	t.Parallel()
 
 	t.Run("three_distinct_first_seen_order", func(t *testing.T) {
+		t.Parallel()
 		obs := &guidance.PythonOutsidePaths{
 			Summary: &pythonruntime.OutsidePathSummary{
 				Attempts: 4,
@@ -52,66 +53,12 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("long_control_and_unicode_within_128_bytes", func(t *testing.T) {
-		cases := []struct {
-			name    string
-			samples []pythonruntime.OutsidePathSample
-		}{
-			{
-				name:    "single_long_ascii",
-				samples: []pythonruntime.OutsidePathSample{outsideSample("/" + strings.Repeat("a", 200))},
-			},
-			{
-				name:    "single_control_chars",
-				samples: []pythonruntime.OutsidePathSample{outsideSample("/bad\n\r\t\x1b\x00" + strings.Repeat("x", 150))},
-			},
-			{
-				name:    "single_multibyte_unicode",
-				samples: []pythonruntime.OutsidePathSample{outsideSample("/" + strings.Repeat("日本語📁", 40))},
-			},
-			{
-				name: "eight_medium_paths",
-				samples: func() []pythonruntime.OutsidePathSample {
-					out := make([]pythonruntime.OutsidePathSample, 8)
-					for i := range 8 {
-						out[i] = outsideSample(fmt.Sprintf("/outside/directory/number_%d/file.txt", i))
-					}
-					return out
-				}(),
-			},
-			{
-				name: "two_very_long_paths",
-				samples: []pythonruntime.OutsidePathSample{
-					outsideSample("/" + strings.Repeat("b", 180)),
-					outsideSample("/" + strings.Repeat("c", 180)),
-				},
-			},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
-					Attempts: int32(len(tc.samples)),
-					Samples:  tc.samples,
-				})
-				if len(got) > maxPythonOutsidePathsDisplayBytes {
-					t.Fatalf("display len = %d > %d: %q", len(got), maxPythonOutsidePathsDisplayBytes, got)
-				}
-				if !utf8.ValidString(got) {
-					t.Fatalf("display is not valid UTF-8: %q", got)
-				}
-				if strings.ContainsAny(got, "\n\r\t\x00\x1b") {
-					t.Fatalf("display contains unescaped control characters: %q", got)
-				}
-				if !strings.HasPrefix(got, `"`) {
-					t.Fatalf("display must start with quote: %q", got)
-				}
-				if !strings.Contains(got, "…") {
-					t.Fatalf("truncated display must include omission marker: %q", got)
-				}
-			})
-		}
+		t.Parallel()
+		assertLongControlAndUnicodeWithin128Bytes(t)
 	})
 
 	t.Run("nine_short_distinct_shows_omission_while_repeats_do_not", func(t *testing.T) {
+		t.Parallel()
 		eightShort := make([]pythonruntime.OutsidePathSample, 8)
 		for i := range 8 {
 			eightShort[i] = outsideSample(fmt.Sprintf("/%c", 'a'+i))
@@ -139,6 +86,7 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("withheld_overlong_sample_renders_safely", func(t *testing.T) {
+		t.Parallel()
 		got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
 			Attempts: 1,
 			Samples: []pythonruntime.OutsidePathSample{{
@@ -152,14 +100,17 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 	})
 
 	t.Run("folders_display_bounds_and_fallback", func(t *testing.T) {
+		t.Parallel()
 		assertPythonOutsideFoldersDisplay(t)
 	})
 
 	t.Run("read_route_selection", func(t *testing.T) {
+		t.Parallel()
 		assertPythonOutsideReadRouteSelection(t)
 	})
 
 	t.Run("saturating_attempts_projected_as_int64", func(t *testing.T) {
+		t.Parallel()
 		obs := &guidance.PythonOutsidePaths{
 			Summary: &pythonruntime.OutsidePathSummary{
 				Attempts: math.MaxInt32,
@@ -171,6 +122,68 @@ func TestProjectPythonOutsidePathsBoundsAndEscaping(t *testing.T) {
 			t.Fatalf("attempts = %d, want %d", attempts, math.MaxInt32)
 		}
 	})
+}
+
+func assertLongControlAndUnicodeWithin128Bytes(t *testing.T) {
+	t.Helper()
+	cases := []struct {
+		name    string
+		samples []pythonruntime.OutsidePathSample
+	}{
+		{
+			name:    "single_long_ascii",
+			samples: []pythonruntime.OutsidePathSample{outsideSample("/" + strings.Repeat("a", 200))},
+		},
+		{
+			name:    "single_control_chars",
+			samples: []pythonruntime.OutsidePathSample{outsideSample("/bad\n\r\t\x1b\x00" + strings.Repeat("x", 150))},
+		},
+		{
+			name:    "single_multibyte_unicode",
+			samples: []pythonruntime.OutsidePathSample{outsideSample("/" + strings.Repeat("日本語📁", 40))},
+		},
+		{
+			name: "eight_medium_paths",
+			samples: func() []pythonruntime.OutsidePathSample {
+				out := make([]pythonruntime.OutsidePathSample, 8)
+				for i := range 8 {
+					out[i] = outsideSample(fmt.Sprintf("/outside/directory/number_%d/file.txt", i))
+				}
+				return out
+			}(),
+		},
+		{
+			name: "two_very_long_paths",
+			samples: []pythonruntime.OutsidePathSample{
+				outsideSample("/" + strings.Repeat("b", 180)),
+				outsideSample("/" + strings.Repeat("c", 180)),
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := formatPythonOutsidePathsDisplay(&pythonruntime.OutsidePathSummary{
+				Attempts: int32(len(tc.samples)),
+				Samples:  tc.samples,
+			})
+			if len(got) > maxPythonOutsidePathsDisplayBytes {
+				t.Fatalf("display len = %d > %d: %q", len(got), maxPythonOutsidePathsDisplayBytes, got)
+			}
+			if !utf8.ValidString(got) {
+				t.Fatalf("display is not valid UTF-8: %q", got)
+			}
+			if strings.ContainsAny(got, "\n\r\t\x00\x1b") {
+				t.Fatalf("display contains unescaped control characters: %q", got)
+			}
+			if !strings.HasPrefix(got, `"`) {
+				t.Fatalf("display must start with quote: %q", got)
+			}
+			if !strings.Contains(got, "…") {
+				t.Fatalf("truncated display must include omission marker: %q", got)
+			}
+		})
+	}
 }
 
 func assertPythonOutsideFoldersDisplay(t *testing.T) {
