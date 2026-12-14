@@ -12,4 +12,4 @@ steps:
         view: "scan.findings"
         params:
           view: "coverage"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} for drilldown."
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the assigned scan_ids for drilldown."

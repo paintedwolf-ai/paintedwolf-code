@@ -3,7 +3,7 @@ id: TOOL_NOT_OFFERED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.offered_tools, paintedwolf.rejection_code, paintedwolf.tool_command_forms, paintedwolf.tool_discovery_available, paintedwolf.tool_discovery_has_more, paintedwolf.tool_discovery_status, paintedwolf.tool_loadable, paintedwolf.tool_recall_call, paintedwolf.tool_recall_view, paintedwolf.tool_retired_to_command, paintedwolf.tool_retired_to_content, paintedwolf.tool_retired_to_recall]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.offered_tools, paintedwolf.rejection_code, paintedwolf.tool_command_forms, paintedwolf.tool_discovery_available, paintedwolf.tool_discovery_has_more, paintedwolf.tool_discovery_status, paintedwolf.tool_loadable, paintedwolf.tool_recall_call, paintedwolf.tool_recall_view, paintedwolf.tool_retired_to_command, paintedwolf.tool_retired_to_content, paintedwolf.tool_retired_to_recall]
 when: paintedwolf.rejection_code == "TOOL_NOT_OFFERED"
 effect: block
 x-paintedwolf-category: recoverable

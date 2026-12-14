@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_empty_set_asides, paintedwolf.review_scan_id_groups, paintedwolf.review_unknown_groups]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.review_empty_set_asides, paintedwolf.review_scan_id_groups, paintedwolf.review_unknown_groups]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_SCAN_GROUP_UNKNOWN"
 effect: block
 x-paintedwolf-category: recoverable
