@@ -209,24 +209,17 @@ func TestProgramWindowACCW02TrustedTokenSettlesAfterTheResult(t *testing.T) {
 // A job the program waits on is part of evaluation, however long it runs.
 func TestProgramWindowACCW03JobTheProgramWaitsOnIsObserved(t *testing.T) {
 	f := newWindowFixture(t, sourceledger.Timing{})
-	done := make(chan callResult, 1)
-	go func() {
-		content, err := f.Call(t, t.Context(), `external -- /bin/sh -c 'echo job > job.txt; until test -e release; do sleep 0.01; done; echo end > after.txt' &
+	done := f.StartCall(t, `external -- /bin/sh -c 'echo job > job.txt; until test -e release; do sleep 0.01; done; echo end > after.txt' &
 wait`)
-		done <- callResult{content, err}
-	}()
-	testutil.WaitFor(t, "the job writes job.txt", func() bool {
-		_, err := os.Stat(filepath.Join(f.Dir, "job.txt"))
-		return err == nil
-	})
+	done.AwaitFile(t, filepath.Join(f.Dir, "job.txt"))
 	listed := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
 	if len(listed) != 1 || listed[0].Closing {
 		t.Fatalf("open windows = %+v, want the job's running window", listed)
 	}
 	testutil.FailErr(t, "release job", os.WriteFile(filepath.Join(f.Dir, "release"), nil, 0o600))
-	result := testutil.Receive(t, "program result", done)
-	testutil.FailErr(t, "run program", result.err)
-	outcome := decodeOutcome(t, result.content)
+	content, err := done.Result(t)
+	testutil.FailErr(t, "run program", err)
+	outcome := decodeOutcome(t, content)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != listed[0].ID || !outcome.SourceWindow.Settled {
 		t.Fatalf("outcome = %+v, want the job's settled window", outcome)
 	}
@@ -489,6 +482,8 @@ func TestTimeoutDoesNotReportExpiryForALaunchTheOpenDelayed(t *testing.T) {
 	clock := durationClock{ManualClock: programtest.NewManualClock(), requested: make(chan time.Duration, 16)}
 	f.Runtime.Clock = clock
 	release := make(chan struct{})
+	resumeOpen := sync.OnceFunc(func() { close(release) })
+	defer resumeOpen()
 	f.opener.before = func(ctx context.Context) error {
 		select {
 		case <-release:
@@ -497,22 +492,15 @@ func TestTimeoutDoesNotReportExpiryForALaunchTheOpenDelayed(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	done := make(chan callResult, 1)
-	go func() {
-		content, err := f.Call(t, t.Context(), `timeout 10 /bin/sh -c 'echo a > ran.txt'; echo "status=$?"; `+writeGen)
-		done <- callResult{content, err}
-	}()
-	for testutil.Receive(t, "the launch's wait timer", clock.requested) != 5*time.Second {
+	done := f.StartCall(t, `timeout 10 /bin/sh -c 'echo a > ran.txt'; echo "status=$?"; `+writeGen)
+	for programtest.BeforeReturn(t, done, "the launch's wait timer", clock.requested) != 5*time.Second {
 	}
 	clock.Advance(5 * time.Second)
-	testutil.WaitFor(t, "the launch writes ran.txt", func() bool {
-		_, err := os.Stat(filepath.Join(f.Dir, "ran.txt"))
-		return err == nil
-	})
-	close(release)
-	result := testutil.Receive(t, "program result", done)
-	testutil.FailErr(t, "run program", result.err)
-	outcome := decodeOutcome(t, result.content)
+	done.AwaitFile(t, filepath.Join(f.Dir, "ran.txt"))
+	resumeOpen()
+	content, err := done.Result(t)
+	testutil.FailErr(t, "run program", err)
+	outcome := decodeOutcome(t, content)
 	if !strings.Contains(outcome.Stdout, "status=0") {
 		t.Fatalf("stdout = %q, want the launch's own status", outcome.Stdout)
 	}
@@ -562,17 +550,12 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			gate := make(chan time.Time)
+			endSettlePeriod := sync.OnceFunc(func() { close(gate) })
+			defer endSettlePeriod()
 			f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
-			done := make(chan callResult, 1)
-			go func() {
-				content, err := f.Call(t, t.Context(), source+`; touch finished; until [ -e end ]; do sleep 0.01; done`)
-				done <- callResult{content, err}
-			}()
-			testutil.WaitFor(t, "the launch starts", func() bool {
-				_, err := os.Stat(filepath.Join(f.Dir, "started"))
-				return err == nil
-			})
-			close(gate)
+			done := f.StartCall(t, source+`; touch finished; until [ -e end ]; do sleep 0.01; done`)
+			done.AwaitFile(t, filepath.Join(f.Dir, "started"))
+			endSettlePeriod()
 			testutil.FailErr(t, "drift during the launch", os.WriteFile(filepath.Join(f.Dir, "during.txt"), []byte("live"), 0o600))
 			f.forcePass(t, "during.txt")
 			listed := f.ledger.Commands.OpenSessionWindows(testdbseed.DefaultProjectID, f.Session)
@@ -582,7 +565,7 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 			f.wantWindowEffect(t, "during.txt", listed[0].ID)
 
 			testutil.FailErr(t, "end the launch", os.WriteFile(filepath.Join(f.Dir, "release"), nil, 0o600))
-			f.AwaitIdleWindow(t, f.ledger.Commands)
+			f.AwaitIdleWindow(t, f.ledger.Commands, done)
 			testutil.FailErr(t, "drift after the launch", os.WriteFile(filepath.Join(f.Dir, "after.txt"), []byte("gap"), 0o600))
 			f.forcePass(t, "after.txt")
 			after, ok := f.newestEffect(t, "after.txt")
@@ -590,8 +573,8 @@ func TestProgramWindowIsActiveWhileAnyLaunchIsLive(t *testing.T) {
 				t.Fatalf("drift after the last launch = %+v, want a plain outside change", after)
 			}
 			testutil.FailErr(t, "end the program", os.WriteFile(filepath.Join(f.Dir, "end"), nil, 0o600))
-			result := testutil.Receive(t, "program result", done)
-			testutil.FailErr(t, "run program", result.err)
+			_, err := done.Result(t)
+			testutil.FailErr(t, "run program", err)
 		})
 	}
 }
@@ -606,14 +589,10 @@ func TestProgramWindowStopDuringOpenAbandonsIt(t *testing.T) {
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.Call(t, t.Context(), writeGen)
-		done <- err
-	}()
-	testutil.AwaitClosed(t, "the open began", entered)
+	done := f.StartCall(t, writeGen)
+	programtest.BeforeReturn(t, done, "the open began", entered)
 	f.Runtime.Supervisor.Stop(f.Session)
-	testutil.Receive(t, "the stopped program returns", done)
+	_, _ = done.Result(t)
 	if programs := f.Programs(t); len(programs) != 1 || programs[0] != "interrupted" {
 		t.Fatalf("program state %v", programs)
 	}
@@ -720,7 +699,7 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 	}
 	parked := testutil.Receive(t, "the program parks", parking.parked)
 	close(gate)
-	windowID := f.AwaitIdleWindow(t, f.ledger.Commands)
+	windowID := f.AwaitIdleWindow(t, f.ledger.Commands, nil)
 	f.wantWindowEffect(t, "gen.txt", windowID)
 
 	for path, content := range map[string]string{"notes.md": "a person's note\n", "gen.txt": "a person's edit\n"} {
@@ -745,23 +724,18 @@ func TestOutsideEditDuringAParkIsNotAttributedToTheProgram(t *testing.T) {
 // A process that starts after a gap brings the window back without taking the gap.
 func TestLaunchAfterAGapDoesNotClaimTheGap(t *testing.T) {
 	gate := make(chan time.Time)
+	endSettlePeriod := sync.OnceFunc(func() { close(gate) })
+	defer endSettlePeriod()
 	f := newWindowFixture(t, sourceledger.Timing{After: func(time.Duration) <-chan time.Time { return gate }})
-	done := make(chan callResult, 1)
-	go func() {
-		content, err := f.Call(t, t.Context(), writeGen+`; until [ -e go ]; do sleep 0.01; done; external -- /bin/sh -c 'echo second > second.txt'`)
-		done <- callResult{content, err}
-	}()
-	testutil.WaitFor(t, "the launch writes gen.txt", func() bool {
-		_, err := os.Stat(filepath.Join(f.Dir, "gen.txt"))
-		return err == nil
-	})
-	close(gate)
-	windowID := f.AwaitIdleWindow(t, f.ledger.Commands)
+	done := f.StartCall(t, writeGen+`; until [ -e go ]; do sleep 0.01; done; external -- /bin/sh -c 'echo second > second.txt'`)
+	done.AwaitFile(t, filepath.Join(f.Dir, "gen.txt"))
+	endSettlePeriod()
+	windowID := f.AwaitIdleWindow(t, f.ledger.Commands, done)
 	testutil.FailErr(t, "write during the gap", os.WriteFile(filepath.Join(f.Dir, "gap.txt"), []byte("gap"), 0o600))
 	testutil.FailErr(t, "continue the program", os.WriteFile(filepath.Join(f.Dir, "go"), nil, 0o600))
-	result := testutil.Receive(t, "program result", done)
-	testutil.FailErr(t, "run program", result.err)
-	outcome := decodeOutcome(t, result.content)
+	content, err := done.Result(t)
+	testutil.FailErr(t, "run program", err)
+	outcome := decodeOutcome(t, content)
 	if outcome.SourceWindow == nil || outcome.SourceWindow.ID != windowID || anyFolderNotObserved(outcome.SourceWindow) {
 		t.Fatalf("outcome = %+v", outcome)
 	}

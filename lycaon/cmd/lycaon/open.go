@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -51,14 +52,14 @@ func runOpen(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	return reportOpen(resp)
+	return reportOpen(os.Stdout, os.Stderr, resp)
 }
 
-func reportOpen(resp clisocket.Response) error {
+func reportOpen(stdout, stderr io.Writer, resp clisocket.Response) error {
 	switch resp.Status {
 	case clisocket.StatusAmbiguous:
-		fmt.Fprintln(os.Stderr, resp.Message)
-		printProjects(os.Stderr, resp.Projects)
+		fmt.Fprintln(stderr, resp.Message)
+		printProjects(stderr, resp.Projects)
 		return fmt.Errorf("ambiguous project name")
 	case clisocket.StatusError:
 		return fmt.Errorf("%s", resp.Message)
@@ -68,11 +69,11 @@ func reportOpen(resp clisocket.Response) error {
 		label = resp.Projects[0].Name
 	}
 	if resp.Action == api.CLIOpenActionCreate {
-		fmt.Println("Confirm the new project in Painted Wolf Code.")
+		fmt.Fprintln(stdout, "Confirm the new project in Painted Wolf Code.")
 		return nil
 	}
 	if label != "" {
-		fmt.Printf("Opening %s\n", label)
+		fmt.Fprintf(stdout, "Opening %s\n", label)
 	}
 	return nil
 }
@@ -129,7 +130,7 @@ func runLs(ctx context.Context, args []string) error {
 	return nil
 }
 
-func printProjects(w *os.File, rows []clisocket.ProjectRow) {
+func printProjects(w io.Writer, rows []clisocket.ProjectRow) {
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "No projects yet — `pw open <folder>` makes one.")
 		return

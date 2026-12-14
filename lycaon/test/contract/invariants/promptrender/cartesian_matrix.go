@@ -403,7 +403,6 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	tracker.ExpectZeroTemplateBranch("shared/partials/coordinator-parallel-fanout-dispatch@L1:C418:if", hoststate.ExpectedZeroTrue,
 		"the stock implement_dispatch surface renders coordinator-mode-implement-dispatch; coordinator-surfaces.yaml exposes preview_overlay on the promotion floor only")
 	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
-	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C492:if", hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	for _, id := range []string{
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C307:if",

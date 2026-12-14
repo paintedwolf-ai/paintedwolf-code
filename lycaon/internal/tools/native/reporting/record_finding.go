@@ -13,9 +13,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// findingAgentCoordinator is the default author for a coordinator-authored finding.
-const findingAgentCoordinator = "coordinator"
-
 // FindingGroundingGate audits a finding's summary/ref against the evidence ledger.
 type FindingGroundingGate interface {
 	AuditFinding(ctx context.Context, summary, ref string, tctx tools.ToolContext) error
