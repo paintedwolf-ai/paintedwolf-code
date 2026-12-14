@@ -337,8 +337,8 @@ func renderEditorActionsForReps(
 		if err != nil {
 			return workerRep{}, err
 		}
-		if ws.Excluded != "" {
-			return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.Excluded)
+		if ws.Excluded {
+			return workerRep{}, fmt.Errorf("stock editor preset %s excluded: %s", profileID, ws.ExcludedReason)
 		}
 		auth, err := hoststate.FreezeWorkerAuthority(ctx, ws)
 		if err != nil {
