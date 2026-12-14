@@ -43,6 +43,12 @@ func (scopedPlaybookMatcher) MatchForAgent(agentID, _, _ string) ([]string, erro
 }
 
 func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T) {
+	t.Run("workflow leg", func(t *testing.T) { checkWorkerRecordContext(t, "api-leg") })
+	t.Run("worker without a leg", func(t *testing.T) { checkWorkerRecordContext(t, "") })
+}
+
+func checkWorkerRecordContext(t *testing.T, workID string) {
+	t.Helper()
 	sqlDB := testdbfixture.Open(t, "worker_context.db")
 	testdbseed.InsertWorkflowRun(t, sqlDB, "run-1", "parent-1", testdbseed.DefaultProjectID)
 	now := timelayout.Format(time.Now().UTC())
@@ -61,6 +67,7 @@ func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T
 		Charter:        api.WorkerTaskCharter{Goal: "build api"},
 		ChildSessionID: "child-1",
 		WorkflowRunID:  "run-1",
+		WorkflowWorkID: workID,
 		Files:          []string{"internal/api.go"},
 		Criteria:       []string{"file_modified: internal/api.go"},
 	})
@@ -84,7 +91,7 @@ func TestCompositeWorkerContextBuildsFromWorkerRecordAndWorkflowRun(t *testing.T
 	sess := &api.Session{ID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer"}
 	got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
 	testutil.FailErr(t, "build worker prompt context", err)
-	if got.LegID != "api-builder" || !got.RequiresIsolation || got.PhaseID != "execute" || got.WorkflowID != "implement" || got.TopologyPattern != "parallel" {
+	if got.LegID != workID || !got.RequiresIsolation || got.PhaseID != "execute" || got.WorkflowID != "implement" || got.TopologyPattern != "parallel" {
 		t.Fatalf("unexpected worker context: %+v", got)
 	}
 	if len(got.CompletionCriteria) != 1 || got.CompletionCriteria[0] != "file_modified: internal/api.go" {
