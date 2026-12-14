@@ -333,7 +333,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 	}, nil
 }
 
-// ForSource returns a narrow publication capability bound to sourceSymbol.
+// forSource returns a narrow publication capability bound to sourceSymbol.
 // Only facts whose selected binding declares sourceSymbol may be written through it.
 func (p *FactPublisher) forSource(sourceSymbol string) (*SourcePublisher, error) {
 	if p == nil || p.set == nil {

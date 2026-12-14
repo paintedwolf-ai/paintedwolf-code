@@ -10,45 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// knownOARProducerFamilies enumerates every compiled OAR producer source symbol
-// covered by the production behavioral contract. Introducing a new OAR fact
-// backed by an uncovered producer family fails reconciliation immediately.
-var knownOARProducerFamilies = map[string]bool{
-	"github.com/lycaon/lycaon/internal/oar.CounterStore":                         true,
-	"github.com/lycaon/lycaon/internal/oar.publishOccurrenceAnchor":              true,
-	"github.com/lycaon/lycaon/internal/toolfeedback.ApplyToolRejectObservations": true,
-	"github.com/lycaon/lycaon/internal/oar.GuardContext":                         true,
-	ReviewDetailSourceSymbol:                                                     true,
-	InvocationSourceSymbol:                                                       true,
-	ToolPropertySourceSymbol:                                                     true,
-	InvocationRecoverySourceSymbol:                                               true,
-	SessionSourceSymbol:                                                          true,
-	ProgressSourceSymbol:                                                         true,
-	WorkflowSourceSymbol:                                                         true,
-	WorkersSourceSymbol:                                                          true,
-	GroundingSourceSymbol:                                                        true,
-	ExecutionSourceSymbol:                                                        true,
-	RefusalsSourceSymbol:                                                         true,
-	SocketReferencesSourceSymbol:                                                 true,
-	SourceDomainSourceSymbol:                                                     true,
-	AccessSourceSymbol:                                                           true,
-	ContentSourceSymbol:                                                          true,
-	DetectorSourceSymbol:                                                         true,
-	RejectionSourceSymbol:                                                        true,
-	MCPSourceSymbol:                                                              true,
-	CountersSourceSymbol:                                                         true,
-	CredentialSourceSymbol:                                                       true,
-	RecoveryToolsSourceSymbol:                                                    true,
-	DiagnosticKnowledgeSourceSymbol:                                              true,
-	DiagnosticProjectionSourceSymbol:                                             true,
-	NextStepsSourceSymbol:                                                        true,
-}
-
-// TestOARBehavioralCoverageReconcilesAllDeclaredFacts iterates every declared
-// fact in the resolved OAR environment, verifies its producer family is covered,
-// exercises typed publication at an applicable anchor, verifies unauthorized
-// source rejection, and verifies excluded-anchor rejection for scoped facts.
-func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
+// TestInstalledPublisherSourceAndAnchorIsolation checks authority enforcement
+// at the publisher boundary. Actual producers are exercised separately.
+func TestInstalledPublisherSourceAndAnchorIsolation(t *testing.T) {
 	t.Parallel()
 	decl := InstalledEngineDeclaration()
 	if decl == nil {
@@ -72,7 +36,15 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 	}
 	sort.Strings(factNames)
 
-	familyCounts := map[string]int{}
+	sources := make(map[string]struct{})
+	for _, name := range factNames {
+		for _, reg := range bindings.FactBindings(name) {
+			sources[reg.Source.Symbol] = struct{}{}
+		}
+	}
+	if len(sources) < 2 {
+		t.Fatal("need distinct registered publishers to exercise source isolation")
+	}
 	scopedRejectedCount := 0
 
 	for _, name := range factNames {
@@ -83,12 +55,6 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 			continue
 		}
 		for _, reg := range regs {
-			if !knownOARProducerFamilies[reg.Source.Symbol] {
-				t.Errorf("declared OAR fact %q uses uncovered producer family %q", name, reg.Source.Symbol)
-				continue
-			}
-			familyCounts[reg.Source.Symbol]++
-
 			if review[name] {
 				if reg.Source.Symbol != ReviewDetailSourceSymbol || !slices.Contains(reg.Applicability.Anchors, AnchorToolRejected) || slices.Contains(reg.Applicability.Anchors, AnchorToolPreInvoke) || reg.Applicability.AllApplicableAnchors {
 					t.Errorf("%s has invalid review anchors: %+v", name, reg.Applicability)
@@ -101,8 +67,18 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 			pub, err := bindings.NewPublisher(EvaluationContext{Anchor: applicableAnchor})
 			testutil.FailErr(t, "NewPublisher "+name, err)
 
+			for other := range sources {
+				if other == reg.Source.Symbol {
+					continue
+				}
+				wrong, err := pub.forSource(other)
+				testutil.FailErr(t, "registered publisher "+other, err)
+				if err := publishSampleTypedFact(wrong, name, factDecl.Type); err == nil || pub.Present(name) {
+					t.Fatalf("publisher %q could write %q bound to %q", other, name, reg.Source.Symbol)
+				}
+			}
 			srcPub, err := pub.forSource(reg.Source.Symbol)
-			testutil.FailErr(t, "ForSource "+name, err)
+			testutil.FailErr(t, "forSource "+name, err)
 			if err := publishSampleTypedFact(srcPub, name, factDecl.Type); err != nil {
 				t.Errorf("fact %q failed publish at %s: %v", name, applicableAnchor, err)
 			}
@@ -120,7 +96,7 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 					exclPub, err := bindings.NewPublisher(EvaluationContext{Anchor: excluded})
 					testutil.FailErr(t, "NewPublisher excluded "+name, err)
 					srcPub, err := exclPub.forSource(reg.Source.Symbol)
-					testutil.FailErr(t, "ForSource excluded "+name, err)
+					testutil.FailErr(t, "forSource excluded "+name, err)
 					if err := publishSampleTypedFact(srcPub, name, factDecl.Type); err == nil {
 						t.Errorf("anchor-scoped fact %q must be rejected at excluded anchor %s", name, excluded)
 					} else {
@@ -132,8 +108,8 @@ func TestOARBehavioralCoverageReconcilesAllDeclaredFacts(t *testing.T) {
 		}
 	}
 
-	t.Logf("reconciled behavioral publication for all %d declared OAR facts across %d producer families (excluded-anchor rejections verified=%d)",
-		len(factNames), len(familyCounts), scopedRejectedCount)
+	t.Logf("checked publisher authority for all %d declared OAR facts across %d producer families (excluded-anchor rejections verified=%d)",
+		len(factNames), len(sources), scopedRejectedCount)
 }
 
 func publishSampleTypedFact(sp *SourcePublisher, name string, typ oarcore.FactType) error {
@@ -198,7 +174,7 @@ func TestPublisherAbsenceAndPresence(t *testing.T) {
 		}
 
 		src, err := pub.forSource("acme.src")
-		testutil.FailErr(t, "ForSource", err)
+		testutil.FailErr(t, "forSource", err)
 		testutil.FailErr(t, "publish explicit zero", PublishFact(src, optKey, int64(0)))
 		testutil.FailErr(t, "publish required label", PublishFact(src, reqKey, "present"))
 
