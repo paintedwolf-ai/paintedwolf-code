@@ -388,6 +388,9 @@ func applyReplacesKeepTx(
 	gateBaselineJSON string,
 	now time.Time,
 ) (int, error) {
+	if err := extendBillingDayTx(ctx, tx, basis, in.TimeZone, now); err != nil {
+		return 0, err
+	}
 	replacesID, ownerID, curState, curRev := basis.WatchID, basis.OwnerPersonID, string(basis.State), basis.Revision
 	authBytes, err := json.Marshal(in.Authority)
 	if err != nil {

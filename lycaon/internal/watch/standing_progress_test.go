@@ -76,6 +76,10 @@ func TestWW07PagedSleepAndRestart(t *testing.T) {
 					t.Fatalf("early dispatch at %d", processed)
 				}
 			}
+			if len(h.dispatched) != 1 {
+				t.Fatalf("dispatch count=%d", len(h.dispatched))
+			}
+			h.saveTurn(WatchRun{RunID: h.dispatched[0].RunID, SessionID: h.dispatched[0].SessionID})
 			reopenProgressStore(t, h)
 			var rows, keys, missed, events, count int
 			var last string

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/cost"
 	"path"
 	"strings"
 	"time"
@@ -197,22 +198,6 @@ func standingConditionsOverlap(existing, candidate []awaitstore.Condition) bool 
 	return false
 }
 
-func (e *StandingEngine) RecordChatProvenance(ctx context.Context, prov StandingChatProvenance) error {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(prov.SessionID) == "" {
-		return nil
-	}
-	recordedAt := prov.RecordedAt
-	if recordedAt.IsZero() {
-		recordedAt = e.store.clock.Now()
-	}
-	_, err := e.store.db.ExecContext(ctx, `INSERT OR REPLACE INTO standing_watch_chat_provenance
-		(session_id, project_id, watch_id, watch_name, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		strings.TrimSpace(prov.SessionID), strings.TrimSpace(prov.ProjectID),
-		strings.TrimSpace(prov.WatchID), strings.TrimSpace(prov.WatchName),
-		strings.TrimSpace(prov.RunID), recordedAt.UTC().Format(time.RFC3339Nano))
-	return err
-}
-
 func (e *StandingEngine) LookupChatProvenance(ctx context.Context, sessionID string) (StandingChatProvenance, bool, bool, error) {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
 		return StandingChatProvenance{}, false, false, nil
@@ -236,20 +221,11 @@ func (e *StandingEngine) LookupChatProvenance(ctx context.Context, sessionID str
 	return prov, true, existsInt == 1, nil
 }
 
-func (e *StandingEngine) ActiveRunSpendLimit(ctx context.Context, sessionID string) (float64, bool) {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(sessionID) == "" {
-		return 0, false
+func (e *StandingEngine) ActiveRunSpend(ctx context.Context, sessionID string) (cost.RunSpend, error) {
+	if e == nil || !e.store.Configured() {
+		return cost.RunSpend{}, cost.ErrWatchAccounting
 	}
-	var limitUSD float64
-	var allowUnpriced int
-	err := e.store.db.QueryRowContext(ctx,
-		`SELECT spend_limit_usd, allow_unpriced FROM watch_runs
-		 WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')
-		 ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
-	if err != nil || allowUnpriced == 1 || limitUSD <= 0 {
-		return 0, false
-	}
-	return limitUSD, true
+	return cost.ActiveWatchSpend(ctx, e.store.db, sessionID)
 }
 
 func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, afterRunID string, limit int) ([]WatchRun, string, error) {
@@ -268,14 +244,13 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 		FROM watch_runs WHERE watch_id = ? AND project_id = ?`
 	args := []any{strings.TrimSpace(watchID), strings.TrimSpace(projectID)}
 	if strings.TrimSpace(afterRunID) != "" {
-		var cursorSched, cursorCreated string
-		if err := e.store.db.QueryRowContext(ctx, `SELECT scheduled_for, created_at FROM watch_runs WHERE run_id = ? AND watch_id = ?`,
-			strings.TrimSpace(afterRunID), strings.TrimSpace(watchID)).Scan(&cursorSched, &cursorCreated); err == nil {
-			query += ` AND (scheduled_for < ? OR (scheduled_for = ? AND created_at < ?) OR (scheduled_for = ? AND created_at = ? AND run_id < ?))`
-			args = append(args, cursorSched, cursorSched, cursorCreated, cursorSched, cursorCreated, strings.TrimSpace(afterRunID))
-		}
+		query += ` AND (rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id) <
+ (SELECT rtrim(scheduled_for,'Z'), rtrim(created_at,'Z'), run_id FROM watch_runs WHERE run_id=? AND watch_id=? AND project_id=?)`
+		args = append(args, strings.TrimSpace(afterRunID), strings.TrimSpace(watchID), strings.TrimSpace(projectID))
 	}
-	query += ` ORDER BY scheduled_for DESC, created_at DESC, run_id DESC LIMIT ?`
+	// Stored timestamps are UTC RFC3339Nano. A missing fraction sorts before
+	// any nonzero fraction once the trailing zone marker has been removed.
+	query += ` ORDER BY rtrim(scheduled_for,'Z') DESC,rtrim(created_at,'Z') DESC,run_id DESC LIMIT ?`
 	args = append(args, limit+1)
 	rows, err := e.store.db.QueryContext(ctx, query, args...)
 	if err != nil {

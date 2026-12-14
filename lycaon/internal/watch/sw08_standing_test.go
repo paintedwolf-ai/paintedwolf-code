@@ -128,9 +128,6 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 				sid = "run-chat-" + run.RunID[:8]
 				testdbseed.InsertSession(t, sqlDB, sid, sw.ProjectID)
 				_, _ = sqlDB.ExecContext(ctx, `UPDATE sessions SET seen_at = ? WHERE id = ?`, start.Format(time.RFC3339Nano), sid)
-				_ = h.engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-					SessionID: sid, ProjectID: sw.ProjectID, WatchID: sw.WatchID, WatchName: sw.Name, RunID: run.RunID,
-				})
 			} else if sw.Target.Kind == "existing_chat" {
 				sid = sw.Target.SessionID
 			}
@@ -139,6 +136,11 @@ func newStandingHarness(t *testing.T, start time.Time) *standingHarness {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
 			defer func() { _ = tx.Rollback() }()
+			if sw.Target.Kind == "new_chat" && run.SessionID == "" {
+				if err := h.engine.LinkRunSessionTx(ctx, tx, run.RunID, sid); err != nil {
+					return watch.StandingRunDispatchOutcome{}, err
+				}
+			}
 			if err := h.engine.AdmitRunTx(ctx, tx, run.RunID, sid); err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}

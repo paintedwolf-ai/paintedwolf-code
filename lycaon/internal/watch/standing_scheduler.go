@@ -109,6 +109,10 @@ func handleStandingScheduleEntry(ctx context.Context, e *StandingEngine, key str
 		return fireStandingTimer(ctx, e, strings.TrimPrefix(key, standingTimerPrefix), now)
 	case strings.HasPrefix(key, standingGapPrefix):
 		return flushPendingStandingChange(ctx, e, strings.TrimPrefix(key, standingGapPrefix), now)
+	case strings.HasPrefix(key, standingSessionPrefix):
+		return e.reconcileExecutions(ctx, strings.TrimPrefix(key, standingSessionPrefix))
+	case strings.HasPrefix(key, standingOutcomePrefix):
+		return e.retryDispatchOutcome(ctx, strings.TrimPrefix(key, standingOutcomePrefix))
 	case strings.HasPrefix(key, standingRetryPrefix):
 		return e.DispatchProjectRuns(ctx, strings.TrimPrefix(key, standingRetryPrefix))
 	default:
@@ -154,11 +158,10 @@ func recoverStandingWatches(ctx context.Context, e *StandingEngine, now time.Tim
 		}
 	}
 
+	if err := e.recoverExecutions(ctx); err != nil {
+		return err
+	}
 	for pid := range projects {
-		if _, err := e.store.db.ExecContext(ctx,
-			`UPDATE watch_runs SET status='pending',reserved_at=NULL,execution_json=NULL WHERE project_id=? AND status='queued' AND reserved_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM prompt_submissions WHERE id=watch_runs.run_id)`, pid); err != nil {
-			return err
-		}
 		e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+pid, now)
 	}
 	return nil
@@ -187,7 +190,7 @@ func queryEnabledStandingRegistrations(ctx context.Context, s *Store) ([]Registr
 
 func queryActiveStandingRunProjects(ctx context.Context, s *Store) (map[string]bool, error) {
 	projects := map[string]bool{}
-	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running')`)
+	rRows, rErr := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM watch_runs WHERE status IN ('pending', 'queued', 'running','waiting_for_owner')`)
 	if rErr != nil {
 		return nil, rErr
 	}

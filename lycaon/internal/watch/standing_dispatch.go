@@ -17,6 +17,12 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 	if e == nil || !e.store.Configured() || strings.TrimSpace(projectID) == "" {
 		return nil
 	}
+	e.mu.RLock()
+	recovering := e.recovering
+	e.mu.RUnlock()
+	if recovering {
+		return nil
+	}
 	projectID = strings.TrimSpace(projectID)
 	rows, err := e.store.db.QueryContext(ctx, `SELECT run_id,scheduled_for,created_at FROM watch_runs WHERE project_id=? AND status IN ('pending','queued') AND reserved_at IS NULL`, projectID)
 	if err != nil {
@@ -182,15 +188,34 @@ func summarizeRunConditionDetail(detail map[string]any, scheduledFor time.Time) 
 	}
 }
 
-// LinkRunSession records the run's target session ID before asynchronous turn execution starts.
-func (e *StandingEngine) LinkRunSession(ctx context.Context, runID, sessionID string) error {
-	if e == nil || !e.store.Configured() || strings.TrimSpace(runID) == "" || strings.TrimSpace(sessionID) == "" {
-		return nil
+// LinkRunSessionTx binds a new chat to its immutable reservation. The host
+// inserts the session and this provenance in a single transaction.
+func (e *StandingEngine) LinkRunSessionTx(ctx context.Context, tx *sql.Tx, runID, sessionID string) error {
+	var snapshot string
+	err := tx.QueryRowContext(ctx, `UPDATE watch_runs SET session_id=?,created_session_id=?
+ WHERE run_id=? AND status='queued' AND reserved_at IS NOT NULL AND session_id IS NULL AND created_session_id IS NULL
+ AND EXISTS(SELECT 1 FROM sessions s WHERE s.id=? AND s.project_id=watch_runs.project_id)
+ RETURNING execution_json`, sessionID, sessionID, runID, sessionID).Scan(&snapshot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrStandingWithdrawn
 	}
-	_, err := e.store.db.ExecContext(ctx,
-		`UPDATE watch_runs SET session_id = ? WHERE run_id = ? AND status='queued' AND reserved_at IS NOT NULL AND COALESCE(session_id, '') = ''`,
-		strings.TrimSpace(sessionID), strings.TrimSpace(runID))
-	return err
+	if err != nil {
+		return err
+	}
+	var sw StandingWatch
+	if err := json.Unmarshal([]byte(snapshot), &sw); err != nil {
+		return err
+	}
+	if sw.Target.Kind != "new_chat" {
+		return ErrStandingWithdrawn
+	}
+	if err := e.verifyRunTargetTx(ctx, tx, sw); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO standing_watch_chat_provenance(session_id,project_id,watch_id,watch_name,run_id,created_at) VALUES(?,?,?,?,?,?)`, sessionID, sw.ProjectID, sw.WatchID, sw.Name, runID, e.store.clock.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	return publishWatchEventTx(ctx, e, tx, "watch_run.updated", sw.ProjectID, sessionID, sw.WatchID, runID, sw.Revision)
 }
 
 func (e *StandingEngine) MarkWaitingForOwner(ctx context.Context, sessionID string) error {
@@ -208,10 +233,10 @@ func (e *StandingEngine) MarkWaitingForOwner(ctx context.Context, sessionID stri
 	if err != nil {
 		return err
 	}
-	return e.MarkWaitingForOwnerByID(ctx, runID, sessionID)
+	return e.MarkWaitingForOwnerByID(ctx, runID, sessionID, "")
 }
 
-func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, sessionID string) error {
+func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, sessionID, checkpointID string) error {
 	if e == nil || !e.store.Configured() || strings.TrimSpace(runID) == "" {
 		return nil
 	}
@@ -234,10 +259,8 @@ func (e *StandingEngine) MarkWaitingForOwnerByID(ctx context.Context, runID, ses
 	defer func() { _ = tx.Rollback() }()
 	res, err := tx.ExecContext(ctx,
 		`UPDATE watch_runs
-		 SET status = 'waiting_for_owner',
-		     session_id = CASE WHEN ? != '' THEN ? ELSE session_id END
-		 WHERE run_id = ? AND status = 'running' AND session_id=?`,
-		sessionID, sessionID, runID, sessionID)
+		 SET status='waiting_for_owner', checkpoint_id=NULLIF(?,'')
+ WHERE run_id=? AND status='running' AND session_id=?`, checkpointID, runID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -293,7 +316,7 @@ func (e *StandingEngine) resumeRun(ctx context.Context, expected, sessionID stri
 	} else if full {
 		return ErrStandingBusy
 	}
-	res, err := tx.ExecContext(ctx, "UPDATE watch_runs SET status = 'running' WHERE run_id = ? AND session_id=? AND status = 'waiting_for_owner'", runID, sessionID)
+	res, err := tx.ExecContext(ctx, "UPDATE watch_runs SET status = 'running',checkpoint_id=NULL WHERE run_id = ? AND session_id=? AND status = 'waiting_for_owner'", runID, sessionID)
 	if err != nil {
 		return err
 	}
@@ -349,6 +372,12 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if run.Status == RunQueued && status == RunFailed {
+		if suspended, err := e.suspendFailedReservationTx(ctx, tx, runID); suspended || err != nil {
+			return err
+		}
+	}
 
 	res, err := tx.ExecContext(ctx,
 		`UPDATE watch_runs
@@ -433,7 +462,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	} else if completedOneShot {
 		retireWatchRuntime(e.store, sw.WatchID)
 	}
-	return e.DispatchProjectRuns(ctx, run.ProjectID)
+	return dispatchStandingOrRetry(ctx, e, run.ProjectID)
 }
 
 func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessionID string) error {
@@ -494,8 +523,11 @@ func suspendStanding(ctx context.Context, e *StandingEngine, sw StandingWatch, r
 
 func pruneCompletedStandingWatches(ctx context.Context, s *Store, now time.Time) error {
 	cutoff := now.Add(-CompletedRetentionWindow).UTC().Format(time.RFC3339Nano)
+	if _, err := s.db.ExecContext(ctx, `UPDATE watch_runs SET prompt_snapshot='',gate_snapshot_json=NULL,execution_json=NULL WHERE ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z') AND (prompt_snapshot!='' OR gate_snapshot_json IS NOT NULL OR execution_json IS NOT NULL)`, cutoff); err != nil {
+		return err
+	}
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND ended_at <= ?`, cutoff)
+		`DELETE FROM watch_registrations WHERE owner_kind = 'person' AND state = 'completed' AND ended_at IS NOT NULL AND rtrim(ended_at,'Z')<=rtrim(?,'Z')`, cutoff)
 	return err
 }
 
@@ -549,21 +581,6 @@ func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (strin
 		return "", false, nil
 	}
 	return runID, err == nil, err
-}
-
-func countDispatchedRunsTodayTx(ctx context.Context, tx *sql.Tx, watchID, tz string, now time.Time) (int, error) {
-	loc, err := loadConditionLocation(tz)
-	if err != nil || loc == nil {
-		loc = time.UTC
-	}
-	localNow := now.In(loc)
-	dayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).UTC().Format(time.RFC3339Nano)
-	dayEnd := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, 1).UTC().Format(time.RFC3339Nano)
-	var count int
-	err = tx.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM watch_runs WHERE watch_id = ? AND started_at IS NOT NULL AND started_at >= ? AND started_at < ?`,
-		watchID, dayStart, dayEnd).Scan(&count)
-	return count, err
 }
 
 // foldStandingName is the one definition of standing_watch_settings.name_folded,

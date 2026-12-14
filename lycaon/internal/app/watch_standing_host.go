@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"database/sql"
+	"github.com/google/uuid"
 
 	"encoding/json"
 	"errors"
@@ -89,8 +91,8 @@ func wireStandingWatchHost(b *serveBuilder, watchStore *watch.Store) {
 	engine := watchStore.Standing()
 	if b.sessions != nil && b.sessions.Manager != nil {
 		mgr := b.sessions.Manager
-		if mgr.Limits != nil {
-			mgr.Limits.SetRunSpendLookup(engine.ActiveRunSpendLimit)
+		if mgr.Runner != nil && mgr.Runner.Spend != nil {
+			mgr.Runner.Spend.SetRunSpendLookup(engine.ActiveRunSpend)
 		}
 		if mgr.Chats != nil {
 			mgr.Chats.SetOnSessionUnavailable(func(ctx context.Context, sessionID string) {
@@ -174,10 +176,8 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if tracker.isActive(ev.SessionID) {
 			return
 		}
-		if ev.Status == api.CheckpointStatusPending {
-			_ = engine.MarkWaitingForOwner(ctx, ev.SessionID)
-		} else {
-			_ = engine.MarkResumed(ctx, ev.SessionID)
+		if err := engine.ReconcileSession(ctx, ev.SessionID); err != nil {
+			slog.WarnContext(ctx, "checkpoint reconciliation deferred", "error", err)
 		}
 		return
 	}
@@ -196,29 +196,12 @@ func observeStandingWatchEvent(ctx context.Context, b *serveBuilder, engine *wat
 		if ev.Status == api.SessionStatusIdle {
 			b.watchStore().OfferAmbientWake(ev.ID)
 		}
-		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) && !sessionHasOpenCheckpoint(b, ctx, ev.ID) {
-			status := watch.RunCompleted
-			switch ev.IdleDisposition {
-			case api.SessionIdleDispositionCompleted:
-			case api.SessionIdleDispositionTurnError:
-				status = watch.RunFailed
-			case api.SessionIdleDispositionUserStopped, api.SessionIdleDispositionInterrupted:
-				status = watch.RunCanceled
+		if ev.Status == api.SessionStatusIdle && !tracker.isActive(ev.ID) {
+			if err := engine.ReconcileSession(ctx, ev.ID); err != nil {
+				slog.WarnContext(ctx, "watch reconciliation deferred", "error", err)
 			}
-			_ = engine.SettleRun(ctx, ev.ID, status)
 		}
 	}
-}
-
-func sessionHasOpenCheckpoint(b *serveBuilder, ctx context.Context, sessionID string) bool {
-	if b.storage.Database == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	var count int
-	err := b.storage.Database.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM checkpoints WHERE session_id = ? AND status = 'pending'`,
-		strings.TrimSpace(sessionID)).Scan(&count)
-	return err == nil && count > 0
 }
 
 func standingModelPriceCheck(b *serveBuilder, ctx context.Context, _, modelID string) (bool, error) {
@@ -295,27 +278,16 @@ func dispatchStandingWatchRun(
 	ownerCtx := people.WithCaller(ctx, people.Person{ID: sw.OwnerPersonID, Role: api.PersonRoleOwner})
 	if sw.Target.Kind == "new_chat" {
 		if sessionID == "" {
-			sess, err := b.storage.Sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{
-				ProjectID:  sw.ProjectID,
-				Posture:    api.SessionPostureBuild,
-				ProviderID: providerID,
-				Model:      model,
-			}, sw.ProjectID)
+			sessionID = uuid.NewString()
+			_, err := b.storage.Sessions.Sessions.CreateReserved(ownerCtx, sessionID, api.CreateSessionRequest{
+				ProjectID: sw.ProjectID, Posture: api.SessionPostureBuild, ProviderID: providerID, Model: model,
+			}, sw.ProjectID, api.SessionStatusIdle, func(txCtx context.Context, tx *sql.Tx) error {
+				return engine.LinkRunSessionTx(txCtx, tx, run.RunID, sessionID)
+			})
 			if err != nil {
 				return watch.StandingRunDispatchOutcome{}, err
 			}
-			sessionID = sess.ID
-			_ = engine.RecordChatProvenance(ctx, watch.StandingChatProvenance{
-				SessionID: sessionID,
-				ProjectID: sw.ProjectID,
-				WatchID:   sw.WatchID,
-				WatchName: sw.Name,
-				RunID:     run.RunID,
-			})
-			if linkErr := engine.LinkRunSession(ctx, run.RunID, sessionID); linkErr != nil {
-				slog.WarnContext(ctx, "link standing watch run session before dispatch", "run_id", run.RunID, "session_id", sessionID, "err", linkErr)
-				return watch.StandingRunDispatchOutcome{SessionID: sessionID}, linkErr
-			}
+			watch.NotifyEvents(b.watchStore())
 		}
 	} else {
 		sessionID = strings.TrimSpace(sw.Target.SessionID)
@@ -347,8 +319,11 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
-	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context) (func(context.Context) error, error) {
-		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID); err != nil {
+	if !sw.AllowUnpriced {
+		runCtx = cost.WithRequiredLedger(runCtx, run.RunID)
+	}
+	runCtx = hitl.WithCheckpointExecution(runCtx, func(waitCtx context.Context, checkpointID string) (func(context.Context) error, error) {
+		if err := engine.MarkWaitingForOwnerByID(waitCtx, run.RunID, sessionID, checkpointID); err != nil {
 			return nil, err
 		}
 		return func(resumeCtx context.Context) error {
@@ -364,6 +339,13 @@ func dispatchStandingWatchRun(
 	wg.Add(1)
 	go func(runID, sid string) {
 		defer wg.Done()
+		finish := func(status watch.WatchRunStatus) error {
+			err := engine.FinishDispatch(runCtx, runID, sid, status)
+			if err != nil {
+				slog.WarnContext(runCtx, "watch outcome deferred", "run_id", runID, "error", err)
+			}
+			return err
+		}
 		defer releaseOutcome()
 		leftTracker := false
 		leaveTracker := func() {
@@ -380,7 +362,7 @@ func dispatchStandingWatchRun(
 			eligible, retryable := b.sessions.Manager.Submissions.AmbientWakeEligible(turnCtx, sid)
 			if !eligible {
 				if retryable {
-					requeueErr := engine.RequeueBusyRunByID(runCtx, runID)
+					requeueErr := finish(watch.RunPending)
 					unlockDispatch()
 					leaveTracker()
 					if requeueErr == nil {
@@ -416,25 +398,23 @@ func dispatchStandingWatchRun(
 		var daily *watch.DailyCapReachedError
 		switch {
 		case errors.Is(runErr, watch.ErrStandingBusy):
-			_ = engine.RequeueBusyRunByID(runCtx, runID)
+			_ = finish(watch.RunPending)
 		case errors.As(runErr, &daily):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunSkippedDailyCap)
+			_ = finish(watch.RunSkippedDailyCap)
 		case errors.Is(runErr, watch.ErrStandingWithdrawn) || errors.Is(runErr, watch.ErrSessionStopped):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
-		case errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFenced)
+			_ = finish(watch.RunCanceled)
+		case errors.Is(runErr, cost.ErrWatchAccounting) || errors.Is(runErr, spendguard.ErrCeiling) || (resp != nil && resp.Outcome == promptresult.OutcomeSpendLimit):
+			_ = finish(watch.RunFenced)
 		case errors.Is(runErr, lifecycle.ErrStopping):
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCanceled)
+			_ = finish(watch.RunCanceled)
 		case runErr != nil:
 			slog.WarnContext(runCtx, "standing watch run turn failed", "run_id", runID, "session_id", sid, "err", runErr)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
+			_ = finish(watch.RunFailed)
 		case !admitted:
 			slog.WarnContext(runCtx, "standing watch run turn blocked before admission", "run_id", runID, "session_id", sid)
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunFailed)
-		case sessionHasOpenCheckpoint(b, runCtx, sid):
-			_ = engine.MarkWaitingForOwnerByID(runCtx, runID, sid)
+			_ = finish(watch.RunFailed)
 		default:
-			_ = engine.SettleRunByID(runCtx, runID, sid, watch.RunCompleted)
+			_ = finish(watch.RunCompleted)
 		}
 	}(run.RunID, sessionID)
 	return watch.StandingRunDispatchOutcome{SessionID: sessionID}, nil

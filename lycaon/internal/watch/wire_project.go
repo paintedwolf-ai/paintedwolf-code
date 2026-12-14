@@ -326,6 +326,7 @@ func StandingWatchToWire(sw StandingWatch, runs []WatchRun) wire.StandingWatch {
 		RunSpendLimitNanoUsd: USDToNanoUSD(sw.RunSpendLimitUSD),
 		AllowUnpriced:        sw.AllowUnpriced,
 		DailyRunCap:          sw.DailyRunCap,
+		DailyResetAt:         sw.DailyResetAt,
 		TimeZone:             sw.TimeZone,
 		State:                string(sw.State),
 		StateReason:          stateReason,

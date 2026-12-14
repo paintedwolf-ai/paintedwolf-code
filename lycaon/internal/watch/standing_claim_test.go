@@ -67,7 +67,7 @@ func TestWW07DualDispatchExcludesWaitingTarget(t *testing.T) {
 	if len(h.dispatched) != 1 || h.dispatched[0].RunID != first.RunID {
 		t.Fatalf("dispatches %v", h.dispatched)
 	}
-	testutil.FailErr(t, "release project capacity", h.engine.MarkWaitingForOwnerByID(ctx, first.RunID, "chat-1"))
+	testutil.FailErr(t, "release project capacity", h.engine.MarkWaitingForOwnerByID(ctx, first.RunID, "chat-1", ""))
 	if len(h.dispatched) != 1 {
 		t.Fatal("waiting target reused")
 	}
@@ -90,7 +90,7 @@ func TestWW07ApprovalMustAcquireExecutingSlot(t *testing.T) {
 		runs = append(runs, manualClaim(t, h, createProgressWatch(t, h, fmt.Sprintf("job %d", i), nil)))
 	}
 	held := runs[0]
-	testutil.FailErr(t, "wait for approval", h.engine.MarkWaitingForOwnerByID(ctx, held.RunID, held.SessionID))
+	testutil.FailErr(t, "wait for approval", h.engine.MarkWaitingForOwnerByID(ctx, held.RunID, held.SessionID, ""))
 	if len(h.dispatched) != MaxConcurrentProjectRuns+1 {
 		t.Fatalf("waiting slot was not released: %v", h.dispatched)
 	}
@@ -240,5 +240,54 @@ func TestWW07DebounceByAlternativeSurvivesEditAndGap(t *testing.T) {
 	testutil.FailErr(t, "dispatch delayed row", h.store.AdvanceDue(ctx))
 	if len(h.dispatched) != 3 || h.dispatched[2].RunID == current.RunID {
 		t.Fatalf("dispatches=%v", h.dispatched)
+	}
+}
+
+func TestWH07StandingWatchFolderLostDuringAdmission(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("linked-%v", linked), func(t *testing.T) {
+			ctx := t.Context()
+			h := newWW07StandingHarness(t, time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC))
+			sw, err := h.engine.Create(ctx, h.ownerID, StandingWatchInput{ProjectID: h.projectID, Name: "Checks", Prompt: "Review", Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}}})
+			testutil.FailErr(t, "create", err)
+			h.onDispatch = func(StandingWatch, WatchRun, string) (StandingRunDispatchOutcome, error) {
+				return StandingRunDispatchOutcome{}, nil
+			}
+			run := manualClaim(t, h, sw)
+			link := func() {
+				tx, err := h.db.BeginTx(ctx, nil)
+				testutil.FailErr(t, "link transaction", err)
+				defer func() { _ = tx.Rollback() }()
+				testutil.FailErr(t, "link", h.engine.LinkRunSessionTx(ctx, tx, run.RunID, "chat-1"))
+				testutil.FailErr(t, "commit link", tx.Commit())
+			}
+			if linked {
+				link()
+			}
+			_, err = h.db.ExecContext(ctx, "DELETE FROM project_roots WHERE project_id=?", h.projectID)
+			testutil.FailErr(t, "detach", err)
+			tx, err := h.db.BeginTx(ctx, nil)
+			testutil.FailErr(t, "host transaction", err)
+			if linked {
+				err = h.engine.AdmitRunTx(ctx, tx, run.RunID, "chat-1")
+			} else {
+				err = h.engine.LinkRunSessionTx(ctx, tx, run.RunID, "chat-1")
+			}
+			testutil.FailErr(t, "abort host transaction", tx.Rollback())
+			var invalid *ValidationError
+			if !errors.As(err, &invalid) || invalid.Field != "target.kind" {
+				t.Fatalf("missing workspace %v", err)
+			}
+			testutil.FailErr(t, "report rejected launch", h.engine.FinishDispatch(ctx, run.RunID, "", RunFailed))
+			paused, err := h.engine.Get(ctx, h.projectID, sw.WatchID)
+			if err != nil || paused.State != StatePaused || paused.StateReason != "target_unavailable" {
+				t.Fatalf("watch after launch failure %+v %v", paused, err)
+			}
+			var canceled bool
+			testutil.FailErr(t, "read execution", h.db.QueryRowContext(ctx, `SELECT status='canceled' AND reserved_at IS NULL AND started_at IS NULL AND billing_start_ns IS NULL FROM watch_runs WHERE run_id=?`, run.RunID).Scan(&canceled))
+			if !canceled {
+				t.Fatal("failed launch still holds a slot or allowance")
+			}
+		})
 	}
 }

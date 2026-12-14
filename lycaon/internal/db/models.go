@@ -2273,6 +2273,8 @@ type StandingWatchSettings struct {
 	ModelID             string         `json:"model_id"`
 	RunSpendLimitUsd    float64        `json:"run_spend_limit_usd"`
 	AllowUnpriced       int64          `json:"allow_unpriced"`
+	BillingStartNs      int64          `json:"billing_start_ns"`
+	BillingResetNs      int64          `json:"billing_reset_ns"`
 	DailyRunCap         int64          `json:"daily_run_cap"`
 	TimeZone            string         `json:"time_zone"`
 	IntervalAnchor      string         `json:"interval_anchor"`
@@ -2391,6 +2393,17 @@ type WaitLeases struct {
 	ResumeDeliveredAt sql.NullString `json:"resume_delivered_at"`
 }
 
+type WatchBillableSessions struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+}
+
+type WatchCallEstimates struct {
+	ID      string      `json:"id"`
+	Amount  interface{} `json:"amount"`
+	Missing interface{} `json:"missing"`
+}
+
 type WatchDeliveries struct {
 	DeliveryID      string         `json:"delivery_id"`
 	SessionID       string         `json:"session_id"`
@@ -2466,9 +2479,24 @@ type WatchRegistrations struct {
 	EndedAt              sql.NullString `json:"ended_at"`
 }
 
+type WatchRunCharges struct {
+	CallID           string `json:"call_id"`
+	RunID            string `json:"run_id"`
+	EstimatedNanoUsd int64  `json:"estimated_nano_usd"`
+	Missing          int64  `json:"missing"`
+}
+
+type WatchRunWorkers struct {
+	JobID string `json:"job_id"`
+	RunID string `json:"run_id"`
+}
+
 type WatchRuns struct {
 	RunID               string         `json:"run_id"`
 	WatchID             string         `json:"watch_id"`
+	BillingStartNs      sql.NullInt64  `json:"billing_start_ns"`
+	CreatedSessionID    sql.NullString `json:"created_session_id"`
+	CheckpointID        sql.NullString `json:"checkpoint_id"`
 	ProjectID           string         `json:"project_id"`
 	RunKey              string         `json:"run_key"`
 	Status              string         `json:"status"`

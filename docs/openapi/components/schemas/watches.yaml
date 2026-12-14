@@ -481,6 +481,10 @@ components:
           maximum: 100000000000
         allow_unpriced:
           type: boolean
+        daily_reset_at:
+          type: string
+          format: date-time
+          description: UTC instant when the current run allowance resets.
         daily_run_cap:
           type: integer
           minimum: 1
