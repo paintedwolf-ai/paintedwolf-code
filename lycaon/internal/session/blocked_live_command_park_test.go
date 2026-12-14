@@ -252,10 +252,12 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	cfg.Enabled = true
 	cfg.ModelContextWindow = 2000
 	cfg.BudgetTriggerPct = 50
-	cfg.HardCeilingTokens = 1700
-	cfg.TargetTokens = 1000
+	cfg.HardCeilingTokens = 0
+	cfg.TargetTokens = 0
 	cfg.ChunkTokenThreshold = 1_000_000
 	cfg.KeepRecentMessages = 2
+	cfg, err := compaction.NormalizeConfig(cfg)
+	testutil.FailErr(t, "normalize compaction config", err)
 
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: llm.NewMockProvider(testMockConfig(t)), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -279,6 +281,20 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	testutil.FailErr(t, "append canonical history", sessionStore.Transcript.AppendMessages(t.Context(), sess.ID, seed...))
 	mgr.Runner.History.ObserveTokens(sess.ID, sess.ProviderID, sess.Model, cfg.ModelContextWindow, cfg.ModelContextWindow)
 
+	assertSeedIntact := func(phase string) {
+		t.Helper()
+		canonical, listErr := sessionStore.Transcript.ListMessages(t.Context(), sess.ID)
+		testutil.FailErr(t, "list canonical history "+phase, listErr)
+		if len(canonical) < len(seed) {
+			t.Fatalf("canonical history %s shrank to %d messages, want at least %d", phase, len(canonical), len(seed))
+		}
+		for i := range seed {
+			if canonical[i].ID != seed[i].ID || canonical[i].Role != seed[i].Role || canonical[i].Content != seed[i].Content {
+				t.Fatalf("canonical message %d mutated %s: got id=%q role=%q len=%d", i, phase, canonical[i].ID, canonical[i].Role, len(canonical[i].Content))
+			}
+		}
+	}
+
 	_, err = mgr.Submissions.Prompt(t.Context(), sess.ID, "first attempt")
 	testutil.FailErr(t, "first prompt", err)
 	mgr.Runner.History.Wait()
@@ -294,16 +310,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if failedView.Continuation.Reason != "references_only" || failedView.CoveredThroughOrd == 0 {
 		t.Fatalf("failed synthesis view = reason:%q covered:%d, want references_only with coverage", failedView.Continuation.Reason, failedView.CoveredThroughOrd)
 	}
-	canonical, err := sessionStore.Transcript.ListMessages(t.Context(), sess.ID)
-	testutil.FailErr(t, "list canonical history after failure", err)
-	if len(canonical) < len(seed) {
-		t.Fatalf("canonical history shrank to %d messages, want at least %d", len(canonical), len(seed))
-	}
-	for i := range seed {
-		if canonical[i].ID != seed[i].ID || canonical[i].Content != seed[i].Content {
-			t.Fatalf("canonical message %d mutated after failure: got id=%q len=%d", i, canonical[i].ID, len(canonical[i].Content))
-		}
-	}
+	assertSeedIntact("after failure")
 
 	// Prompt fitting does not lower the durable retry threshold.
 	mgr.Runner.History.SetCompactor(compaction.NewSimpleCompactor(cfg, llmtest.Summarizer{Structured: compaction.SummaryFormatRequested, Text: "validated continuation"}))
@@ -332,6 +339,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if !hasSummary {
 		t.Fatalf("successful retry continuation facts = %+v, want validated continuation", retryView.Continuation.Summary.Facts)
 	}
+	assertSeedIntact("after retry")
 }
 
 func TestWorkerChildProjectDirIsDelegationNotOverlay(t *testing.T) {
