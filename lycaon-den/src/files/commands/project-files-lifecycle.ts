@@ -3,6 +3,7 @@ import { recoverPickRefusal } from "../../components/git/git-worktree-inspection
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ApiErrorCode, ProjectSourceLifecycleResponse } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";

@@ -45,7 +45,7 @@ describe("included model readiness", () => {
   });
 
   it("renders an explicit unknown presentation for an unrecognized runtime state", () => {
-    expect(localGenerationView(includedProvider({ state: "future_state" as never }))).toMatchObject({
+    expect(localGenerationView(includedProvider({ state: "future_state" as never, recovery_action: "none" }))).toMatchObject({
       label: "Unknown",
       ready: false,
       busy: false,
