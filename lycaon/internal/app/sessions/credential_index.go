@@ -22,6 +22,18 @@ import (
 	"github.com/lycaon/lycaon/internal/workscope"
 )
 
+type credentialFullRequest struct {
+	reason string
+	cause  string
+	stream string
+}
+
+type credentialRootTrace struct {
+	jobSeq  uint64
+	stepSeq uint64
+	owner   credentialJobOwner
+}
+
 // credentialRoot is one admitted root. known belongs to the holder of the
 // root's access lock; the remaining state is guarded by credentialIndex.mu.
 type credentialRoot struct {
@@ -41,9 +53,7 @@ type credentialRoot struct {
 	validated                 time.Time
 	err                       error
 	full                      bool
-	fullReason                string
-	fullCause                 string
-	fullStream                string
+	fullReq                   credentialFullRequest
 	queue                     []queuedCredentialEvent
 	queueAge                  credentialQueueAge
 	credQueue                 []queuedCredentialEvent
@@ -57,9 +67,7 @@ type credentialRoot struct {
 	passes          int
 	settled         chan struct{}
 
-	jobSeq  uint64
-	stepSeq uint64
-	owner   credentialJobOwner
+	trace credentialRootTrace
 
 	// Counts of the running step, read by waiters without the root's lock.
 	directories, credentialFiles atomic.Int64
@@ -535,14 +543,14 @@ func (i *credentialIndex) schedule(ctx context.Context, root *credentialRoot) {
 		return
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	root.jobSeq++
+	root.trace.jobSeq++
 	caller := observability.CallIdentityFromContext(ctx)
 	ownerRole := string(caller.Role)
 	if ownerRole == "" {
 		ownerRole = string(observability.CallRoleBackground)
 	}
-	root.owner = credentialJobOwner{
-		jobSeq: root.jobSeq,
+	root.trace.owner = credentialJobOwner{
+		jobSeq: root.trace.jobSeq,
 		callID: caller.CallID,
 		role:   ownerRole,
 		spanID: caller.SpanID,
@@ -623,7 +631,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			(cov.Faulted || cov.Overflowed || root.validatedComplete || root.validatedStableIncomplete ||
 				cov.LossEpoch != root.lossEpoch || (root.incarnation != 0 && cov.Incarnation != root.incarnation))
 		if !root.ready || root.full || needsCoverageRepair {
-			reason, cause, trigStream := root.fullReason, root.fullCause, root.fullStream
+			reason, cause, trigStream := root.fullReq.reason, root.fullReq.cause, root.fullReq.stream
 			if reason == "" {
 				reason, cause = reasonFullRequested, "full_requested"
 				if !root.ready && root.passes == 0 {
@@ -636,7 +644,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 				trigStream = "shared"
 			}
 			qSize, oldestMS := len(root.queue), root.queueAge.oldestAgeMS(now)
-			root.full, root.fullReason, root.fullCause, root.fullStream = false, "", "", ""
+			root.full, root.fullReq = false, credentialFullRequest{}
 			epoch := repochange.CurrentEpoch(root.path)
 			credEpoch := repochange.CurrentCredentialEpoch(root.path)
 			root.queue = slices.DeleteFunc(root.queue, func(item queuedCredentialEvent) bool {
@@ -677,7 +685,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			if pub := repochange.PublicationAfter(root.path, root.epoch); pub != nil {
 				return root.makeStep(root.epoch, false, nil, pub, cov, "publication_wait", reasonPublicationWait, root.epoch.Value, 0, 0, 0, discarded), true
 			}
-			root.full, root.fullReason, root.fullCause = true, reasonEpochMismatch, "gap"
+			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap"}
 			continue
 		}
 		qSize, oldestMS := len(root.queue), root.queueAge.oldestAgeMS(now)
@@ -696,7 +704,7 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			}
 			root.queueAge.remove(item.ageSeq)
 			root.queue = root.queue[1:]
-			root.full, root.fullReason, root.fullCause = true, reasonEpochGap, "gap"
+			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap"}
 			continue
 		}
 		root.queueAge.remove(item.ageSeq)
@@ -716,12 +724,12 @@ func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.Creden
 			if opening, ok := canSuppressOpeningLocked(root, event, cov); ok {
 				return root.makeStep(epoch, false, nil, nil, cov, "opening_suppressed", reason, earliest, opening.Epoch.Value, qSize, oldestMS, discarded), true
 			}
-			root.full, root.fullReason, root.fullCause = true, reason, "resync"
+			root.full, root.fullReq = true, credentialFullRequest{reason: reason, cause: "resync"}
 			continue
 		case event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0:
 			return root.makeStep(epoch, false, event.Paths, nil, cov, "worktree_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true
 		}
-		root.full, root.fullReason, root.fullCause = true, reason, "full_requested"
+		root.full, root.fullReq = true, credentialFullRequest{reason: reason, cause: "full_requested"}
 	}
 }
 
@@ -744,7 +752,7 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, c
 			}
 			root.credQueueAge.remove(item.ageSeq)
 			root.credQueue = root.credQueue[1:]
-			root.full, root.fullReason, root.fullCause, root.fullStream = true, reasonEpochGap, "gap", "credential"
+			root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochGap, cause: "gap", stream: "credential"}
 			return credentialStep{}, false, true
 		}
 		root.credQueueAge.remove(item.ageSeq)
@@ -757,14 +765,14 @@ func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot, c
 		if event.Kind == repochange.WorktreeChanged && !hasResyncChange(event) && len(event.Paths) > 0 {
 			return root.makeCredentialStep(epoch, event.Paths, nil, cov, "credential_delta", reason, earliest, event.OpenedEpoch, qSize, oldestMS, discarded), true, false
 		}
-		root.full, root.fullReason, root.fullCause, root.fullStream = true, reason, "full_requested", "credential"
+		root.full, root.fullReq = true, credentialFullRequest{reason: reason, cause: "full_requested", stream: "credential"}
 		return credentialStep{}, false, true
 	}
 	if !repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
 		if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
 			return root.makeCredentialStep(root.credEpoch, nil, publication, cov, "publication_wait", reasonPublicationWait, root.credEpoch.Value, 0, 0, 0, discarded), true, false
 		}
-		root.full, root.fullReason, root.fullCause, root.fullStream = true, reasonEpochMismatch, "gap", "credential"
+		root.full, root.fullReq = true, credentialFullRequest{reason: reasonEpochMismatch, cause: "gap", stream: "credential"}
 		return credentialStep{}, false, true
 	}
 	return credentialStep{}, false, false
