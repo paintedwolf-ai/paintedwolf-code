@@ -386,6 +386,9 @@ func (h *nativeWASIHost) handleFdWrite(mem []byte, args []uint64) uint32 {
 				return wasiErrnoIO
 			}
 			if err != nil {
+				if isStreamClosedPipe(err) {
+					return wasiErrnoPipe
+				}
 				return wasiErrnoIO
 			}
 			continue

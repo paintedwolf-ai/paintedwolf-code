@@ -38,7 +38,7 @@ type CommandServices struct {
 	verifyTool        *native.VerifyTool
 	commandOutputTool *command.CommandOutputTool
 	commandStopTool   *command.CommandStopTool
-	pythonRunner      *portablePythonRunner
+	pythonRunner      *PortablePythonRunner
 	reviews           *toolexecution.Approvals
 	paths             *toolexecution.Boundary
 }

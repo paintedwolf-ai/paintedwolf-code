@@ -96,6 +96,7 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 		fallthrough // Both outcomes retain the published reference places.
 	case MergeStageFailed:
 		o.Facts = o.Facts.WithPythonReferencePlaces(child.Facts.PythonUnresolvedPlaces...)
+		o.Facts = o.Facts.WithPythonStageRuntimes(child.Facts.PythonStageRuntimes...)
 	case MergeProgram:
 		o.Facts = o.Facts.Merge(child.Facts)
 		o.CommandStarted = o.CommandStarted || child.CommandStarted

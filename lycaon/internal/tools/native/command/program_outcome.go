@@ -2,6 +2,7 @@ package command
 
 import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -47,6 +48,9 @@ type ProgramOutcome struct {
 	// Refusal is the host decision that stopped the program; the output and
 	// status of every child that ran before it stay in this outcome.
 	Refusal *ProgramRefusal `json:"refusal,omitempty"`
+	// PythonRuntimes records typed selected-runtime facts for reached Python stages,
+	// including partial completion and host stops.
+	PythonRuntimes []guidance.PythonStageRuntimeFact `json:"python_runtimes,omitempty"`
 	// ProgressUpdate is the independently settled optional progress_update result.
 	ProgressUpdate *ProgramProgressOutcome `json:"progress_update,omitempty"`
 	// SourceWindow is the observation window of a program that launched an

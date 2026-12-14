@@ -92,7 +92,10 @@ func (s *Service) finalizeResponse(
 	if view == "" {
 		view = "workspace"
 	}
-	parentOpID := strings.TrimSpace(req.CallID)
+	parentOpID := strings.TrimSpace(req.Stage.StageExecutionID)
+	if parentOpID == "" {
+		parentOpID = strings.TrimSpace(req.CallID)
+	}
 	if parentOpID == "" {
 		parentOpID = resp.ExecutionID
 	}
@@ -222,10 +225,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 	}
 	resp.InlineBudgetBytes = budget
 
-	screenedStdout, redStdout := pythonevidence.ScreenText(scr, resp.Stdout)
-	screenedStderr, redStderr := pythonevidence.ScreenText(scr, resp.Stderr)
+	screenedStdout, redStdout := resp.Stdout, 0
+	if !resp.StageStdoutUsed {
+		screenedStdout, redStdout = pythonevidence.ScreenText(scr, resp.Stdout)
+	}
+	screenedStderr, redStderr := resp.Stderr, 0
+	if !resp.StageStderrUsed {
+		screenedStderr, redStderr = pythonevidence.ScreenText(scr, resp.Stderr)
+	}
 	resp.UnresolvedPlaces = unresolvedPlaces(screenedStdout, screenedStderr, docs, scr)
-	redactedTotal := redStdout + redStderr
+	redactedTotal := resp.RedactedCount + redStdout + redStderr
 
 	if resp.Stop != nil && resp.Stop.Reason != "" {
 		cp := *resp.Stop
@@ -235,9 +244,24 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 		resp.Stop = &cp
 	}
 
-	// Enforce inline budget and retain overflow in RetainedArtifactStore.
-	if len(screenedStdout) > budget {
+	retentionLimit := DefaultRetainedCaptureBytes
+	if s.retainedStore != nil {
+		if maxBytes := int(s.retainedStore.MaxArtifactBytes()); maxBytes > 0 {
+			retentionLimit = maxBytes
+		}
+	}
+	if retentionLimit < budget {
+		retentionLimit = budget
+	}
+
+	// Enforce inline budget and retain full screened overflow up to retentionLimit
+	// (screened before any cutoff so sensitive values spanning a boundary cannot leak).
+	if len(screenedStdout) > budget || resp.StdoutTruncated {
 		resp.StdoutTruncated = true
+		retainedData := screenedStdout
+		if len(retainedData) > retentionLimit {
+			retainedData = retainedData[:retentionLimit]
+		}
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
 				SessionID:         scope.SessionID,
@@ -248,7 +272,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				ParentOperationID: parentOpID,
 				Producer:          pythonevidence.ProducerPython,
 				MediaType:         "text/plain",
-				Data:              []byte(screenedStdout),
+				Data:              []byte(retainedData),
 			}); err == nil {
 				resp.RetainedStdoutArtifactID = summary.ArtifactID
 				if persist, ok := s.receiptSink.(interface {
@@ -258,13 +282,21 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				}
 			}
 		}
-		resp.Stdout = screenedStdout[:budget]
+		if len(screenedStdout) > budget {
+			resp.Stdout = screenedStdout[:budget]
+		} else {
+			resp.Stdout = screenedStdout
+		}
 	} else {
 		resp.Stdout = screenedStdout
 	}
 
-	if len(screenedStderr) > budget {
+	if len(screenedStderr) > budget || resp.StderrTruncated {
 		resp.StderrTruncated = true
+		retainedData := screenedStderr
+		if len(retainedData) > retentionLimit {
+			retainedData = retainedData[:retentionLimit]
+		}
 		if s.retainedStore != nil {
 			if summary, err := s.retainedStore.Put(ctx, pythonevidence.PutRequest{
 				SessionID:         scope.SessionID,
@@ -275,12 +307,16 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 				ParentOperationID: parentOpID,
 				Producer:          pythonevidence.ProducerPython,
 				MediaType:         "text/plain",
-				Data:              []byte(screenedStderr),
+				Data:              []byte(retainedData),
 			}); err == nil {
 				resp.RetainedStderrArtifactID = summary.ArtifactID
 			}
 		}
-		resp.Stderr = screenedStderr[:budget]
+		if len(screenedStderr) > budget {
+			resp.Stderr = screenedStderr[:budget]
+		} else {
+			resp.Stderr = screenedStderr
+		}
 	} else {
 		resp.Stderr = screenedStderr
 	}

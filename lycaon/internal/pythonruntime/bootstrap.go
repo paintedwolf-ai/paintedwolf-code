@@ -477,6 +477,12 @@ def _pw_bootstrap():
                 raise ImportError("console script callable is outside bundled packages")
             # Resolve and verify the bundled entry before making project imports available.
             sys.path[:] = [cwd] + base_path
+            if cfg["cli"] == "markdown-it" and mod_name == "markdown_it.cli.parse" and hasattr(module, "interactive"):
+                def _pw_markdown_it_stdin():
+                    raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read().encode("utf-8")
+                    rendered = module.MarkdownIt().render(raw.decode("utf-8", errors="ignore"))
+                    sys.stdout.write(rendered)
+                module.interactive = _pw_markdown_it_stdin
             raise SystemExit(entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:

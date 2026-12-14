@@ -33,9 +33,46 @@ type ToolResultFacts struct {
 	CommandExitedZero bool
 	// PythonUnresolvedPlaces records the finished run’s output and published paths for post-invoke guidance.
 	PythonUnresolvedPlaces []PythonReferencePlaces
+	// PythonStageRuntimes records typed selected-runtime facts for reached Python command stages.
+	PythonStageRuntimes []PythonStageRuntimeFact
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+}
+
+// PythonStageRuntimeFact records typed selected-runtime facts for one reached
+// Python command stage on the final observation and durable history, including
+// partial completion or guest stop.
+type PythonStageRuntimeFact struct {
+	Command          string `json:"command"`
+	InitiatingTool   string `json:"initiating_tool"`
+	ProgramID        string `json:"program_id,omitempty"`
+	StageExecutionID string `json:"stage_execution_id,omitempty"`
+	RuntimeKind      string `json:"runtime_kind"`
+	Backend          string `json:"backend,omitempty"`
+	EngineTag        string `json:"engine_tag,omitempty"`
+	RuntimeImageID   string `json:"runtime_image_id,omitempty"`
+	ExecutionID      string `json:"execution_id,omitempty"`
+	ReceiptID        string `json:"receipt_id,omitempty"`
+	ExitCode         int    `json:"exit_code"`
+	CleanCompletion  bool   `json:"clean_completion"`
+	StopCode         string `json:"stop_code,omitempty"`
+}
+
+// WithPythonStageRuntimes combines selected-runtime observations from individual command stages.
+func (f ToolResultFacts) WithPythonStageRuntimes(observations ...PythonStageRuntimeFact) ToolResultFacts {
+	for _, observation := range observations {
+		dup := slices.ContainsFunc(f.PythonStageRuntimes, func(old PythonStageRuntimeFact) bool {
+			if observation.StageExecutionID != "" && old.StageExecutionID == observation.StageExecutionID {
+				return true
+			}
+			return observation.ExecutionID != "" && old.ExecutionID == observation.ExecutionID
+		})
+		if !dup {
+			f.PythonStageRuntimes = append(slices.Clone(f.PythonStageRuntimes), observation)
+		}
+	}
+	return f
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -178,6 +215,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next = next.WithRendered(code)
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
+	next = next.WithPythonStageRuntimes(other.PythonStageRuntimes...)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {
