@@ -36,6 +36,15 @@ func buildEightDirNestedCheckoutFixture(t *testing.T, root string) {
 	testutil.FailErr(t, "write status.md", os.WriteFile(filepath.Join(root, "status.md"), []byte("ready\n"), 0o600))
 }
 
+type credentialRootCounters struct {
+	BaselinePasses      int64
+	RepairPasses        int64
+	ScopeSteps          int64
+	EpochOnlySteps      int64
+	TotalDirectories    int64
+	TotalCandidateOpens int64
+}
+
 func rootCounters(files *credentialFiles, projectID, rootID string) credentialRootCounters {
 	files.index.mu.Lock()
 	defer files.index.mu.Unlock()
@@ -43,7 +52,14 @@ func rootCounters(files *credentialFiles, projectID, rootID string) credentialRo
 	if root == nil {
 		return credentialRootCounters{}
 	}
-	return root.countersLocked()
+	return credentialRootCounters{
+		BaselinePasses:      root.counts.baselinePasses,
+		RepairPasses:        root.counts.repairPasses,
+		ScopeSteps:          root.counts.scopeSteps,
+		EpochOnlySteps:      root.counts.epochOnlySteps,
+		TotalDirectories:    root.counts.totalDirectories.Load(),
+		TotalCandidateOpens: root.counts.totalCandidateOpens.Load(),
+	}
 }
 
 func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {

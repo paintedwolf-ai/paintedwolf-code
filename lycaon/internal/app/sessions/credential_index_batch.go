@@ -55,16 +55,6 @@ func (s *credentialPendingStream) oldestAgeMS(now time.Time) int64 {
 	return oldest
 }
 
-func (s *credentialPendingStream) reset() {
-	s.events = nil
-	s.age = credentialQueueAge{}
-	s.totalPaths = 0
-	s.overflowed = false
-	s.overflowEpoch = repochange.Epoch{}
-	s.overflowEarliest = 0
-	s.overflowQueuedAt = time.Time{}
-}
-
 func eventPathCount(ev repochange.Event) int {
 	if len(ev.Changes) > 0 {
 		return len(ev.Changes)
@@ -161,7 +151,7 @@ func (s *credentialPendingStream) discardUpTo(cut repochange.Epoch) int {
 	return discarded
 }
 
-func (s *credentialPendingStream) popFront() queuedCredentialEvent {
+func (s *credentialPendingStream) popFront() {
 	item := s.events[0]
 	s.age.remove(item.ageSeq)
 	s.events = s.events[1:]
@@ -169,7 +159,6 @@ func (s *credentialPendingStream) popFront() queuedCredentialEvent {
 	if len(s.events) == 0 || s.totalPaths < 0 {
 		s.totalPaths = 0
 	}
-	return item
 }
 
 func eventEarliestEpoch(ev repochange.Event) uint64 {
@@ -519,9 +508,9 @@ func tryAdvanceIrrelevantLocked(root *credentialRoot, ev repochange.Event, isCre
 
 // drainIrrelevantPrefixLocked advances any contiguous prefix of proven-irrelevant
 // content-only events accumulated while a step was active. Requires i.mu.
-func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) int {
+func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) {
 	if !root.ready || root.err != nil || root.full {
-		return 0
+		return
 	}
 	stream := &root.pending
 	cursor := root.epoch
@@ -553,5 +542,4 @@ func drainIrrelevantPrefixLocked(root *credentialRoot, isCredStream bool) int {
 		}
 		root.counts.epochOnlySteps += int64(drained)
 	}
-	return drained
 }

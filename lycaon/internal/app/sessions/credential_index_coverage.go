@@ -68,18 +68,18 @@ func (r *credentialRoot) coverageInvalid(cov repochange.CredentialWatchCoverage,
 		return true
 	}
 	if cov.Complete {
-		return r.incarnation != 0 && cov.Incarnation != 0 && (cov.Incarnation != r.incarnation || cov.LossEpoch != r.lossEpoch)
+		return r.covState.incarnation != 0 && cov.Incarnation != 0 && (cov.Incarnation != r.covState.incarnation || cov.LossEpoch != r.covState.lossEpoch)
 	}
 	if !cov.StableIncomplete {
 		return true
 	}
-	if r.incarnation != 0 && cov.Incarnation != r.incarnation {
+	if r.covState.incarnation != 0 && cov.Incarnation != r.covState.incarnation {
 		return true
 	}
-	if cov.LossEpoch != r.lossEpoch {
+	if cov.LossEpoch != r.covState.lossEpoch {
 		return true
 	}
-	if r.validatedComplete {
+	if r.covState.validatedComplete {
 		return true
 	}
 	return now.Sub(r.validated) >= repochange.CoverageRevalidationInterval
@@ -120,13 +120,13 @@ func canSuppressOpeningLocked(root *credentialRoot, event repochange.Event, cov 
 	if !ok {
 		return repochange.OpeningProvenance{}, false
 	}
-	if !root.ready || !root.validatedComplete || !cov.Complete {
+	if !root.ready || !root.covState.validatedComplete || !cov.Complete {
 		return repochange.OpeningProvenance{}, false
 	}
-	if root.incarnation == 0 || cov.Incarnation != root.incarnation || opening.Incarnation != root.incarnation {
+	if root.covState.incarnation == 0 || cov.Incarnation != root.covState.incarnation || opening.Incarnation != root.covState.incarnation {
 		return repochange.OpeningProvenance{}, false
 	}
-	if cov.LossEpoch != root.lossEpoch {
+	if cov.LossEpoch != root.covState.lossEpoch {
 		return repochange.OpeningProvenance{}, false
 	}
 	if filepath.Clean(event.ProjectDir) != filepath.Clean(root.path) {
