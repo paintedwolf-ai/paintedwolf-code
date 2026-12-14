@@ -164,7 +164,7 @@ def bialy_scripts():
     """The bialy replay_eval and train modules with a stub laya, leaving the interpreter's
     path and modules as they were (this suite imports the custom-model train)."""
     names = ("laya", "laya.common", "corpus", "rows", "headfile", "replay_eval", "train",
-             "rank_inputs", "partition", "train_rerank")
+             "training_inputs", "partition", "train_rerank")
     saved_path = list(sys.path)
     saved_modules = {name: sys.modules.get(name) for name in names}
     for name in names:
@@ -225,6 +225,23 @@ class DecideScriptsMainTest(unittest.TestCase):
         self.assertEqual(report["overall"]["turns"], 2)
         self.assertEqual(sorted(report["by_host"]), ["alpha", "beta"])
         self.assertEqual(report["by_host"]["alpha"]["turns"], 1)
+
+    def test_choice_markers_align_after_truncation_and_kind_name_sort(self):
+        with bialy_scripts() as scripts, tempfile.TemporaryDirectory() as raw:
+            tools = {"instructions": "load", "options": {"write": "w", "read": "r", "command": "c"}}
+            item = scripts.train.multi_item(FixtureTokenizer(), "{}", tools,
+                                             {"write": 1, "read": None, "command": 0}, 128, 2, "tools")
+            self.assertEqual(item["target"], [1.0, 0.0])
+            self.assertEqual(item["weight"], [1.0, 0.0])
+            self.assertEqual(len(item["markers"]), 2)
+
+            corpus = scripts.train.Corpus.load(self.write_corpus(Path(raw)))
+            row = decide_row("worker", "task")
+            kind, = scripts.train.build_items(
+                [row], corpus, random.Random(1), FixtureTokenizer(), 256, 128, ["kind"],
+                1, 0, "all", {}, "consensus", {"requests": True},
+            )
+            self.assertEqual(kind["label"], sorted(corpus.spec["kind"]["options"]).index(row["labels"]["kind"]))
 
     def test_rank_training_paths_keep_served_score_order_and_token_alignment(self):
         with bialy_scripts() as scripts, tempfile.TemporaryDirectory() as raw:

@@ -41,7 +41,7 @@ from laya.common import QTYPES, build_sequence, collate_items
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import headfile  # noqa: E402
-from rank_inputs import candidate_text, rank_question  # noqa: E402
+from training_inputs import candidate_text, rank_question  # noqa: E402
 import partition  # noqa: E402
 
 NEIGHBOURS_PER_ROW = 2
