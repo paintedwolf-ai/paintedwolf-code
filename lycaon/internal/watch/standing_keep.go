@@ -48,6 +48,39 @@ func (e *StandingEngine) replayKeep(ctx context.Context, q db.DBTX, reg Registra
 	return sw, *receipt, nil
 }
 
+func (e *StandingEngine) prepareKeepReplacement(ctx context.Context, actorPersonID string, draft *StandingDraft, in *StandingWatchInput, baseRevision int) (string, standingAction, error) {
+	var replacesID string
+	if draft != nil {
+		replacesID = strings.TrimSpace(draft.Replaces)
+		if in.Name == "" {
+			in.Name = draft.Name
+		}
+		if in.Prompt == "" {
+			in.Prompt = draft.Prompt
+		}
+	}
+	action := replaceWatch
+	if in.Enable != nil && *in.Enable {
+		if replacesID == "" {
+			return "", "", &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "enable", Message: "enable requires a disabled replacement"}
+		}
+		action = takeWatch
+	}
+	if replacesID != "" {
+		basis, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, in.ProjectID, replacesID, baseRevision, action)
+		if err != nil {
+			return "", "", err
+		}
+		if in.Gate == nil && !in.ClearGate && basis.Gate != nil {
+			if err := verifyStandingRoots(ctx, e.store.db, in.ProjectID, basis.Authority, nil, basis.Gate); err != nil {
+				return "", "", err
+			}
+		}
+		inheritKeepSettings(in, basis)
+	}
+	return replacesID, action, nil
+}
+
 // Apply replacement settings from the same revision reviewed again under the writer lock.
 func inheritKeepSettings(in *StandingWatchInput, basis StandingWatch) {
 	if in.Gate == nil && !in.ClearGate {
@@ -174,34 +207,9 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
-	var replacesID string
-	if draft := agentReg.Standing; draft != nil {
-		replacesID = strings.TrimSpace(draft.Replaces)
-		if in.Name == "" {
-			in.Name = draft.Name
-		}
-		if in.Prompt == "" {
-			in.Prompt = draft.Prompt
-		}
-	}
-	action := replaceWatch
-	if in.Enable != nil && *in.Enable {
-		if replacesID == "" {
-			return StandingWatch{}, CancelReceipt{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "enable", Message: "enable requires a disabled replacement"}
-		}
-		action = takeWatch
-	}
-	if replacesID != "" {
-		basis, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, in.ProjectID, replacesID, baseRevision, action)
-		if err != nil {
-			return StandingWatch{}, CancelReceipt{}, err
-		}
-		if in.Gate == nil && !in.ClearGate && basis.Gate != nil {
-			if err := verifyStandingRoots(ctx, e.store.db, in.ProjectID, basis.Authority, nil, basis.Gate); err != nil {
-				return StandingWatch{}, CancelReceipt{}, err
-			}
-		}
-		inheritKeepSettings(&in, basis)
+	replacesID, action, err := e.prepareKeepReplacement(ctx, actorPersonID, agentReg.Standing, &in, baseRevision)
+	if err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
 	}
 	if in.TimeZone == "" {
 		in.TimeZone = zone
