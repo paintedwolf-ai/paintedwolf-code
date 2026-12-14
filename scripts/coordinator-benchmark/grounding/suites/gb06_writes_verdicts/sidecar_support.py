@@ -9,10 +9,10 @@ import re
 import sqlite3
 import time
 from typing import Any
+from grounding.sidecar_runtime import commit_workspace
 import uuid
 
 from harness_requests import tool_call
-from grounding.sidecar_runtime import commit_workspace
 from grounding.sidecar_records import (
     query_stored_findings as _query_stored_findings,
     query_tool_results as _query_tool_results,
