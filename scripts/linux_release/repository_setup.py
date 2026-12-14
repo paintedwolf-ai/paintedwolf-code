@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from scripts.release_semver import release_channels, linux_package_version, parse
 from .rpm_build import prepare_tree
+from .native_package_records import SetupFile, SetupPackage, SetupReceipt
 from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable
@@ -114,13 +115,13 @@ cp -a {tree}/. %{{buildroot}}/
     sign("detached", checksums, destination / "SHA256SUMS.asc", catalog, private, rehearsal)
     verify("detached", checksums, destination / "SHA256SUMS.asc", catalog, rehearsal)
     immutable(destination / "package-key.asc", public.read_bytes())
-    receipt = {"format_version": 1, "rehearsal": rehearsal, "published": False, "family": family,
-               "channel": channel, "version": manifest["version"], "source_commit": manifest["source_commit"],
-               "repository_generation": identity(manifest), "inventory_sha256": manifest["inventory_sha256"],
-               "signing_generation": selected["generation"], "key_fingerprint": selected["fingerprint"],
-               "package": {"file": artifact.name, "sha256": digest(artifact), "bytes": artifact.stat().st_size},
-               "installed_files": [{"path": name, "sha256": hashlib.sha256(data).hexdigest()}
-                                   for name, data in sorted(paths.items())]}
+    receipt = SetupReceipt(format_version=1, rehearsal=rehearsal, published=False, family=family,
+               channel=channel, version=manifest["version"], source_commit=manifest["source_commit"],
+               repository_generation=identity(manifest), inventory_sha256=manifest["inventory_sha256"],
+               signing_generation=selected["generation"], key_fingerprint=selected["fingerprint"],
+               package=SetupPackage(file=artifact.name, sha256=digest(artifact), bytes=artifact.stat().st_size),
+               installed_files=[SetupFile(path=name, sha256=hashlib.sha256(data).hexdigest())
+                                   for name, data in sorted(paths.items())])
     immutable(destination / "setup.json", encoded(receipt))
     return receipt
 

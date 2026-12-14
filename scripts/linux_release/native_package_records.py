@@ -91,3 +91,30 @@ class PacmanManifest(TypedDict):
 
 def package_manifest(source_commit: str, version: str, packages: list[PackageIdentity]) -> dict:
     return {"format_version": 1, "source_commit": source_commit, "version": version, "packages": packages}
+
+
+class SetupPackage(TypedDict):
+    file: str
+    sha256: str
+    bytes: int
+
+
+class SetupFile(TypedDict):
+    path: str
+    sha256: str
+
+
+class SetupReceipt(TypedDict):
+    format_version: int
+    family: str
+    source_commit: str
+    version: str
+    channel: str
+    repository_generation: str
+    inventory_sha256: str
+    signing_generation: int
+    key_fingerprint: str
+    rehearsal: bool
+    published: bool
+    package: SetupPackage
+    installed_files: list[SetupFile]
