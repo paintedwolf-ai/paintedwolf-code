@@ -190,6 +190,10 @@ class HTTPResponse:
     headers: dict[str, str]
 
 
+def primary_root(path: Path, label: str) -> dict[str, object]:
+    return {"path": str(path.resolve()), "label": label, "is_primary": True}
+
+
 class CF04SidecarClient:
     """CF04-specific sidecar client wrapping CF02 SidecarDriver + extra D1 root/workspace/source routes."""
 

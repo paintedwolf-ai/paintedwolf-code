@@ -16,6 +16,7 @@ from ..driver_provenance import collect_run_provenance
 from ..live_controls import wait_catalog_settled
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from .cf04_common import (
+    primary_root,
     CF04SidecarClient,
     finalize_family_evidence,
     sha256_bytes,
@@ -84,7 +85,7 @@ def _verify_k06_scenario(
     defects: list[dict[str, object]] = []
     # Attach initial root via POST /v1/projects, then attach remaining roots via POST /v1/projects/{id}/roots
     first_label, first_path, _ = root_dirs[0]
-    proj = client.create_project([{"path": str(first_path.resolve()), "label": first_label, "is_primary": True}])
+    proj = client.create_project([primary_root(first_path, first_label)])
     project_id = str(proj["id"])
     root_ids_by_path: dict[str, str] = {}
     for r in proj.get("roots") or []:
