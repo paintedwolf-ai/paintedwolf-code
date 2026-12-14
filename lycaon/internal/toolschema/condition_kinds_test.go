@@ -28,7 +28,7 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	t.Helper()
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
+		t.Fatalf("unmarshal condition-kind schema: %v", err)
 	}
 	decls, _ := doc["x-paintedwolf-condition-kinds"].(map[string]any)
 	if decls == nil {
@@ -43,7 +43,7 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	decls[kind] = decl
 	out, err := yaml.Marshal(doc)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("marshal condition-kind schema: %v", err)
 	}
 	return out
 }

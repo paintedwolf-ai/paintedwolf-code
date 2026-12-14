@@ -959,7 +959,14 @@
         "not_observed",
         "ignored",
         "unverified"
-      ]
+      ],
+      "groups": {
+        "recorded": [
+          "open",
+          "reopened",
+          "fixed"
+        ]
+      }
     },
     "FindingLevel": {
       "values": [
@@ -1244,6 +1251,20 @@
       "values": [
         "owner"
       ]
+    },
+    "ProgressItemState": {
+      "values": [
+        "pending",
+        "done",
+        "na",
+        "optional"
+      ],
+      "groups": {
+        "initial": [
+          "pending",
+          "optional"
+        ]
+      }
     },
     "ProgressState": {
       "values": [
