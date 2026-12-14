@@ -62,14 +62,17 @@ def complete_leg_request(brief: str, objectives_met: list[str], *, leg_status: s
 
 
 def worker_task(
-    agent_type: str, *, goal: str, done_when: str, mode: str, paths: Sequence[str],
+    agent_type: str, *, goal: str, done_when: str, mode: str, paths: Sequence[str], name: str | None = None,
 ) -> dict[str, Any]:
     """Build an initial worker dispatch with one explicit completion criterion."""
-    return {
+    task: dict[str, Any] = {
         "agent_type": agent_type,
         "brief": {"goal": goal, "done_when": [done_when]},
         "scope": {"mode": mode, "paths": list(paths)},
     }
+    if name is not None:
+        task["name"] = name
+    return task
 
 
 def workflow_request(workflow_id: str, version: str, request: str) -> dict[str, str]:

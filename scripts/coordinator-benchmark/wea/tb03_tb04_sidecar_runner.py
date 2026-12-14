@@ -32,7 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from harness_requests import complete_leg_request, tool_call
+from harness_requests import worker_task, complete_leg_request, tool_call
 from vocab_catalog import worker_unsuccessful
 from wea.observers import (
     wait_child_session,
@@ -1088,7 +1088,10 @@ def _slot_w07_06_instruct_worker_planned(ctx: SlotContext) -> dict[str, Any]:
             ctx.app, sid, "fanout_plan",
             {
                 "workers": [
-                    {"name": "w07-planned", "agent_type": "implementer", "scope": {"mode": "write", "paths": ["pl.txt"]}, "brief": {"goal": "Planned work", "done_when": ["done"]}}
+                    worker_task(
+                        "implementer", name="w07-planned", goal="Planned work",
+                        done_when="done", mode="write", paths=["pl.txt"],
+                    )
                 ]
             },
         )

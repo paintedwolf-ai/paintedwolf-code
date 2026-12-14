@@ -66,7 +66,7 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
-from harness_requests import complete_leg_request, source_write_request, editor_open_request, tool_call
+from harness_requests import worker_task, complete_leg_request, source_write_request, editor_open_request, tool_call
 from application_environment import sidecar_overrides
 
 
@@ -479,12 +479,10 @@ def _run_write_worker_edit(
         app,
         parent_sid,
         "task",
-        {
-            "agent_type": "implementer",
-            "name": worker_name,
-            "brief": {"goal": goal, "done_when": [goal]},
-            "scope": {"mode": "write", "paths": scope_paths},
-        },
+        worker_task(
+            "implementer", name=worker_name, goal=goal,
+            done_when=goal, mode="write", paths=scope_paths,
+        ),
     )
     job_id = _extract_job_id(task_res)
     task_code = _extract_refusal_code(task_res)

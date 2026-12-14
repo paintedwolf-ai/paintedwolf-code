@@ -43,6 +43,7 @@ from wait_watch.observers import (  # noqa: E402
     SourceObserver,
     StorageObserver,
     canonical_sha256,
+    Correlation,
     correlate_observers,
     parse_rfc3339_ns,
 )
@@ -518,7 +519,7 @@ def _run_c19_cold_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.Pa
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": watch_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=watch_handle, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors else "fail"
     bundle = {
@@ -719,7 +720,7 @@ def _run_c20_stop_fence_sessions(engine_bin: pathlib.Path, slot_dir: pathlib.Pat
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": watch_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=watch_handle, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors and all(bool(v) for v in checks.values()) else "fail"
     bundle = {
@@ -827,7 +828,7 @@ def _run_c20_stop_command_observation(engine_bin: pathlib.Path, slot_dir: pathli
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "handle": cmd_handle, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, handle=cmd_handle, workspace_id=project_id, clock_domain="system"),
     )
     # Per D5, command outcome under Stop carries no product fail verdict; only harness execution errors fail.
     verdict = "pass" if not errors else "fail"
@@ -1051,7 +1052,7 @@ def _run_c21_budget_sidecar_restart(engine_bin: pathlib.Path, slot_dir: pathlib.
         admission=admission_obs.snapshot(),
         rendered_input=rendered_obs.snapshot(),
         den=den_obs.snapshot(),
-        correlation={"session_id": session_id, "workspace_id": project_id, "clock_domain": "system"},
+        correlation=Correlation(session_id=session_id, workspace_id=project_id, clock_domain="system"),
     )
     verdict = "pass" if not errors and all(bool(v) for k, v in checks.items() if isinstance(v, bool)) else "fail"
     bundle = {
