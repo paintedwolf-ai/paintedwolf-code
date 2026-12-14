@@ -27,19 +27,27 @@ type credentialRoot struct {
 	projectID, id, path, label string
 	known                      map[string]bool
 
-	epoch     repochange.Epoch
-	ready     bool
-	validated time.Time
-	err       error
-	full      bool
-	queue     []repochange.Event
-	running   bool
+	epoch                     repochange.Epoch
+	credEpoch                 repochange.Epoch
+	lossEpoch                 uint64
+	incarnation               uint64
+	validatedComplete         bool
+	validatedStableIncomplete bool
+	invalidatedRepairs        int
+	ready                     bool
+	validated         time.Time
+	err               error
+	full              bool
+	queue             []repochange.Event
+	credQueue         []repochange.Event
+	running           bool
 	// applying marks a step taken off the queue but not yet settled.
-	applying  bool
-	cancel    context.CancelFunc
-	withdrawn bool
-	passes    int
-	settled   chan struct{}
+	applying        bool
+	cancel          context.CancelFunc
+	unregisterWatch func()
+	withdrawn       bool
+	passes          int
+	settled         chan struct{}
 
 	// Counts of the running step, read by waiters without the root's lock.
 	directories, credentialFiles atomic.Int64
@@ -47,10 +55,15 @@ type credentialRoot struct {
 
 // credentialStep waits for publication, reconciles files, or records an epoch.
 type credentialStep struct {
-	epoch       repochange.Epoch
-	full        bool
-	paths       []string
-	publication <-chan struct{}
+	epoch             repochange.Epoch
+	credEpoch         repochange.Epoch
+	lossEpoch         uint64
+	incarnation       uint64
+	validatedComplete bool
+	isCredStream      bool
+	full              bool
+	paths             []string
+	publication       <-chan struct{}
 }
 
 type credentialIndex struct {
@@ -58,7 +71,7 @@ type credentialIndex struct {
 	access   keylock.Group
 	work     workscope.Group
 	events   activityPublisher
-	coverage func(string) repochange.WatchCoverage
+	coverage func(string) repochange.CredentialWatchCoverage
 	now      func() time.Time
 	after    func(time.Duration) <-chan time.Time
 	stop     func()
@@ -73,7 +86,7 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 	return &credentialIndex{
 		files:     files,
 		events:    events,
-		coverage:  repochange.Coverage,
+		coverage:  repochange.CredentialCoverage,
 		now:       time.Now,
 		after:     time.After,
 		roots:     map[string]*credentialRoot{},
@@ -104,7 +117,12 @@ func (c *credentialFiles) startCredentialIndex() {
 		return
 	}
 	i := c.index
-	i.stop = repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) { i.changed(ctx, event) })
+	stopShared := repochange.RegisterObserver(func(ctx context.Context, event repochange.Event) { i.changed(ctx, event) })
+	stopCred := repochange.RegisterCredentialObserver(func(ctx context.Context, event repochange.Event) { i.credentialChanged(ctx, event) })
+	i.stop = func() {
+		stopShared()
+		stopCred()
+	}
 }
 
 func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
@@ -115,7 +133,20 @@ func (c *credentialFiles) closeCredentialIndex(ctx context.Context) error {
 	if c.index.stop != nil {
 		c.index.stop()
 	}
-	return c.index.work.Wait(ctx)
+	err := c.index.work.Wait(ctx)
+	c.index.mu.Lock()
+	var unregs []func()
+	for _, root := range c.index.roots {
+		if root.unregisterWatch != nil {
+			unregs = append(unregs, root.unregisterWatch)
+			root.unregisterWatch = nil
+		}
+	}
+	c.index.mu.Unlock()
+	for _, unreg := range unregs {
+		unreg()
+	}
+	return err
 }
 
 // Start begins indexing the project's roots without waiting for them.
@@ -162,21 +193,42 @@ func (i *credentialIndex) projectCurrent(ctx context.Context, projectID string) 
 		}
 	}
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
+		i.mu.Unlock()
 		return true, nil
 	}
+	checkRoots := make([]*credentialRoot, 0, len(admitted))
 	for key, row := range admitted {
 		root := i.roots[key]
-		if root == nil || root.path != row.Path || root.withdrawn || !i.current(root) {
+		if root == nil || root.path != row.Path || root.withdrawn {
+			i.mu.Unlock()
 			return false, nil
 		}
+		checkRoots = append(checkRoots, root)
 	}
 	for key, root := range i.roots {
 		if root.projectID == projectID && !root.withdrawn {
 			if _, ok := admitted[key]; !ok {
+				i.mu.Unlock()
 				return false, nil
 			}
+		}
+	}
+	i.mu.Unlock()
+
+	covs := make(map[*credentialRoot]repochange.CredentialWatchCoverage, len(checkRoots))
+	for _, root := range checkRoots {
+		covs[root] = i.sampleCoverage(root.path)
+	}
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if _, forgotten := i.forgotten[projectID]; forgotten {
+		return true, nil
+	}
+	for _, root := range checkRoots {
+		if root.withdrawn || !i.currentLocked(root, covs[root]) {
+			return false, nil
 		}
 	}
 	return true, nil
@@ -208,7 +260,17 @@ func (c *credentialFiles) Await(ctx context.Context, wait tools.CredentialWait) 
 			}
 			replaced = replaced || withdrawn
 		}
-		if !replaced {
+		if replaced {
+			continue
+		}
+		if len(roots) <= 1 {
+			return nil
+		}
+		current, err := c.index.projectCurrent(ctx, wait.ProjectID)
+		if err != nil {
+			return err
+		}
+		if current {
 			return nil
 		}
 	}
@@ -221,21 +283,37 @@ func (i *credentialIndex) admit(ctx context.Context, projectID string) ([]*crede
 		return nil, err
 	}
 	var admitted []db.ProjectRoots
+	regs := make(map[string]func(), len(rows))
 	for _, row := range rows {
 		if !confine.PathObservationRestricted(row.Path) {
 			admitted = append(admitted, row)
-			// The watcher binds before any pass reads its epoch.
-			repochange.EnsureRoot(ctx, row.Path)
+			// Register credential consumer before any baseline cut reads epochs.
+			regs[credentialRootKey(row.ProjectID, row.ID)] = repochange.RegisterCredentialRoot(ctx, row.Path)
 		}
 	}
 	i.revalidateDenied(admitted)
-	return i.reconcileRoots(ctx, projectID, admitted), nil
+	roots := i.reconcileRootsWithRegistrations(ctx, projectID, admitted, regs)
+	return roots, nil
 }
 
 func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, admitted []db.ProjectRoots) []*credentialRoot {
+	return i.reconcileRootsWithRegistrations(ctx, projectID, admitted, nil)
+}
+
+func (i *credentialIndex) reconcileRootsWithRegistrations(ctx context.Context, projectID string, admitted []db.ProjectRoots, regs map[string]func()) []*credentialRoot {
+	covs := make(map[string]repochange.CredentialWatchCoverage, len(admitted))
+	for _, row := range admitted {
+		covs[credentialRootKey(row.ProjectID, row.ID)] = i.sampleCoverage(row.Path)
+	}
+	var releaseUnregs []func()
 	i.mu.Lock()
-	defer i.mu.Unlock()
 	if _, forgotten := i.forgotten[projectID]; forgotten {
+		i.mu.Unlock()
+		for _, unreg := range regs {
+			if unreg != nil {
+				unreg()
+			}
+		}
 		return nil
 	}
 	attached := make(map[string]bool, len(admitted))
@@ -246,13 +324,28 @@ func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, 
 		root := i.roots[key]
 		if root == nil || root.path != row.Path {
 			replacement := newCredentialRoot(row)
+			if regs != nil {
+				replacement.unregisterWatch = regs[key]
+				delete(regs, key)
+			}
 			if root != nil {
+				if root.unregisterWatch != nil {
+					releaseUnregs = append(releaseUnregs, root.unregisterWatch)
+					root.unregisterWatch = nil
+				}
 				i.detach(root)
 				// Both generations use the same access lock for this key.
 				replacement.known = root.known
 			}
 			root = replacement
 			i.roots[key] = root
+		} else if regs != nil && regs[key] != nil {
+			if root.unregisterWatch == nil {
+				root.unregisterWatch = regs[key]
+			} else {
+				releaseUnregs = append(releaseUnregs, regs[key])
+			}
+			delete(regs, key)
 		}
 		root.label = row.Label
 		roots = append(roots, root)
@@ -263,7 +356,16 @@ func (i *credentialIndex) reconcileRoots(ctx context.Context, projectID string, 
 		}
 	}
 	for _, root := range roots {
-		i.kick(ctx, root)
+		i.kickLocked(ctx, root, covs[root.key()])
+	}
+	i.mu.Unlock()
+	for _, unreg := range releaseUnregs {
+		unreg()
+	}
+	for _, unreg := range regs {
+		if unreg != nil {
+			unreg()
+		}
 	}
 	return roots
 }
@@ -286,13 +388,29 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 		defer activity.finish(ctx)
 	}
 	kicked := false
+	i.mu.Lock()
+	startPasses := root.passes
+	i.mu.Unlock()
 	for {
+		cov := i.sampleCoverage(root.path)
 		i.mu.Lock()
 		if root.withdrawn {
 			i.mu.Unlock()
 			return true, nil
 		}
-		if i.current(root) {
+		if i.currentLocked(root, cov) {
+			i.mu.Unlock()
+			return false, nil
+		}
+		// When coverage is unavailable or had a non-capacity registration
+		// failure (not faulted/overflowed), do not grant a 15-minute window,
+		// but allow THIS admission to complete once its own fresh full pass
+		// finishes with current epochs.
+		if !cov.Complete && !cov.StableIncomplete && !cov.Faulted && !cov.Overflowed &&
+			root.ready && root.err == nil && len(root.queue) == 0 && len(root.credQueue) == 0 && !root.applying &&
+			root.passes > startPasses &&
+			repochange.EpochCurrent(root.path, root.epoch) &&
+			repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
 			i.mu.Unlock()
 			return false, nil
 		}
@@ -309,7 +427,10 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 				return false, fmt.Errorf("credential-file index: %w", err)
 			}
 			kicked = true
-			i.kick(ctx, root)
+			if !cov.Complete && !cov.StableIncomplete {
+				root.full = true
+			}
+			i.kickLocked(ctx, root, cov)
 			i.mu.Unlock()
 			continue
 		}
@@ -329,20 +450,9 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 	}
 }
 
-// current requires i.mu.
-func (i *credentialIndex) current(root *credentialRoot) bool {
-	return root.ready && root.err == nil && len(root.queue) == 0 && !root.applying &&
-		!root.coverageExpired(i.coverage(root.path), i.now()) &&
-		repochange.EpochCurrent(root.path, root.epoch)
-}
-
-func (r *credentialRoot) coverageExpired(coverage repochange.WatchCoverage, now time.Time) bool {
-	return !coverage.Complete && now.Sub(r.validated) >= repochange.CoverageRevalidationInterval
-}
-
-// kick clears a failed pass and schedules a stale root. It requires i.mu.
-func (i *credentialIndex) kick(ctx context.Context, root *credentialRoot) {
-	if root.running || root.withdrawn || i.current(root) {
+// kickLocked clears a failed pass and schedules a stale root. It requires i.mu.
+func (i *credentialIndex) kickLocked(ctx context.Context, root *credentialRoot, cov repochange.CredentialWatchCoverage) {
+	if root.running || root.withdrawn || i.currentLocked(root, cov) {
 		return
 	}
 	var denied *projectroot.CoverageDenied
@@ -381,8 +491,9 @@ func (i *credentialIndex) signal(root *credentialRoot) {
 
 func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 	for {
+		cov := i.sampleCoverage(root.path)
 		i.mu.Lock()
-		step, ok := i.next(root)
+		step, ok := i.nextLocked(root, cov)
 		if !ok || ctx.Err() != nil {
 			root.running, root.cancel = false, nil
 			i.signal(root)
@@ -400,25 +511,53 @@ func (i *credentialIndex) run(ctx context.Context, root *credentialRoot) {
 		root.applying = true
 		i.mu.Unlock()
 		err := i.apply(ctx, root, step)
+		var endCov repochange.CredentialWatchCoverage
+		if err == nil && step.full {
+			endCov = i.sampleCoverage(root.path)
+		}
 		i.mu.Lock()
-		i.settle(root, step, err)
+		i.settle(root, step, endCov, err)
 		i.mu.Unlock()
 	}
 }
 
-// next chooses the root's next step. It requires i.mu.
+// next chooses the root's next step (sampling coverage outside i.mu is the
+// caller's responsibility in production; tests calling next under i.mu use the
+// configured coverage callback).
 func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
+	return i.nextLocked(root, i.sampleCoverage(root.path))
+}
+
+// nextLocked chooses the root's next step. It requires i.mu.
+func (i *credentialIndex) nextLocked(root *credentialRoot, cov repochange.CredentialWatchCoverage) (credentialStep, bool) {
 	for {
 		if root.withdrawn || root.err != nil {
 			return credentialStep{}, false
 		}
-		if !root.ready || root.full || root.coverageExpired(i.coverage(root.path), i.now()) {
+		needsCoverageRepair := root.coverageInvalid(cov, i.now()) &&
+			(cov.Faulted || cov.Overflowed || root.validatedComplete || root.validatedStableIncomplete ||
+				cov.LossEpoch != root.lossEpoch || (root.incarnation != 0 && cov.Incarnation != root.incarnation))
+		if !root.ready || root.full || needsCoverageRepair {
 			root.full = false
 			epoch := repochange.CurrentEpoch(root.path)
+			credEpoch := repochange.CurrentCredentialEpoch(root.path)
 			root.queue = slices.DeleteFunc(root.queue, func(event repochange.Event) bool {
 				return eventEpoch(event).BootID == epoch.BootID && event.WorktreeEpoch <= epoch.Value
 			})
-			return credentialStep{epoch: epoch, full: true}, true
+			root.credQueue = slices.DeleteFunc(root.credQueue, func(event repochange.Event) bool {
+				return eventEpoch(event).BootID == credEpoch.BootID && event.WorktreeEpoch <= credEpoch.Value
+			})
+			return credentialStep{
+				epoch: epoch, credEpoch: credEpoch,
+				lossEpoch: cov.LossEpoch, incarnation: cov.Incarnation, validatedComplete: cov.Complete,
+				full: true,
+			}, true
+		}
+		if step, ok, retry := i.nextCredentialStreamStepLocked(root); ok || retry {
+			if retry {
+				continue
+			}
+			return step, true
 		}
 		if len(root.queue) == 0 {
 			if repochange.EpochCurrent(root.path, root.epoch) {
@@ -448,7 +587,7 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 		switch {
 		case event.Kind == repochange.IndexChanged:
 			return credentialStep{epoch: epoch}, true
-		case event.Kind == repochange.HeadMoved && i.coverage(root.path).Complete:
+		case event.Kind == repochange.HeadMoved && cov.Complete:
 			// The watcher delivers the changed worktree paths as their own events.
 			return credentialStep{epoch: epoch}, true
 		case event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0:
@@ -458,20 +597,72 @@ func (i *credentialIndex) next(root *credentialRoot) (credentialStep, bool) {
 	}
 }
 
+func (i *credentialIndex) nextCredentialStreamStepLocked(root *credentialRoot) (credentialStep, bool, bool) {
+	for len(root.credQueue) > 0 {
+		event := root.credQueue[0]
+		epoch := eventEpoch(event)
+		if epoch.BootID == root.credEpoch.BootID && epoch.Value <= root.credEpoch.Value {
+			root.credQueue = root.credQueue[1:]
+			continue
+		}
+		if !event.ContiguousAfter(root.credEpoch) {
+			if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
+				return credentialStep{publication: publication}, true, false
+			}
+			root.credQueue = root.credQueue[1:]
+			root.full = true
+			return credentialStep{}, false, true
+		}
+		root.credQueue = root.credQueue[1:]
+		if event.Kind == repochange.WorktreeChanged && len(event.Paths) > 0 {
+			return credentialStep{credEpoch: epoch, paths: event.Paths, isCredStream: true}, true, false
+		}
+		root.full = true
+		return credentialStep{}, false, true
+	}
+	if !repochange.CredentialEpochCurrent(root.path, root.credEpoch) {
+		if publication := repochange.CredentialPublicationAfter(root.path, root.credEpoch); publication != nil {
+			return credentialStep{publication: publication}, true, false
+		}
+		root.full = true
+		return credentialStep{}, false, true
+	}
+	return credentialStep{}, false, false
+}
+
 // settle records a step's outcome. It requires i.mu.
-func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, err error) {
+func (i *credentialIndex) settle(root *credentialRoot, step credentialStep, endCov repochange.CredentialWatchCoverage, err error) {
 	root.applying = false
 	if err != nil {
 		if denied := projectroot.DeniedCoverage(root.path, err); denied != nil {
 			err = denied
 		}
 		root.err, root.ready = err, false
+	} else if step.full {
+		if scanLossOccurred(step, endCov) {
+			root.invalidatedRepairs++
+			root.ready = false
+			if root.invalidatedRepairs >= maxInvalidatedRepairs {
+				root.err = errCredentialCoverageLost
+			} else {
+				root.full = true
+			}
+			i.signal(root)
+			return
+		}
+		root.invalidatedRepairs = 0
+		root.epoch = step.epoch
+		root.credEpoch = step.credEpoch
+		root.lossEpoch = endCov.LossEpoch
+		root.incarnation = endCov.Incarnation
+		root.validatedComplete = endCov.Complete
+		root.validatedStableIncomplete = endCov.StableIncomplete
+		root.ready, root.validated = true, i.now()
+		root.passes++
+	} else if step.isCredStream {
+		root.credEpoch = step.credEpoch
 	} else {
 		root.epoch = step.epoch
-		if step.full {
-			root.ready, root.validated = true, i.now()
-			root.passes++
-		}
 	}
 	i.signal(root)
 }
@@ -504,7 +695,7 @@ func eventEpoch(event repochange.Event) repochange.Epoch {
 	return repochange.Epoch{BootID: event.EpochBootID, Value: event.WorktreeEpoch}
 }
 
-// changed queues a watcher event for every admitted root it names.
+// changed queues a shared-stream watcher event for every admitted root it names.
 func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -517,6 +708,22 @@ func (i *credentialIndex) changed(ctx context.Context, event repochange.Event) {
 			return compareUint(queued.WorktreeEpoch, value)
 		})
 		root.queue = slices.Insert(root.queue, at, event)
+		i.schedule(ctx, root)
+	}
+}
+
+// credentialChanged queues a credential-only boundary event for every admitted root it names.
+func (i *credentialIndex) credentialChanged(ctx context.Context, event repochange.Event) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, root := range i.roots {
+		if !root.ready && !root.running || !sameCredentialRootDir(root.path, event.ProjectDir) {
+			continue
+		}
+		at, _ := slices.BinarySearchFunc(root.credQueue, event.WorktreeEpoch, func(queued repochange.Event, value uint64) int {
+			return compareUint(queued.WorktreeEpoch, value)
+		})
+		root.credQueue = slices.Insert(root.credQueue, at, event)
 		i.schedule(ctx, root)
 	}
 }
@@ -549,6 +756,7 @@ func (i *credentialIndex) withdraw(ctx context.Context, root *credentialRoot) {
 	}
 	go func() {
 		defer finish()
+		defer i.unregisterRoot(root)
 		if err := i.retire(ctx, root); err != nil && !errors.Is(err, context.Canceled) {
 			slog.WarnContext(ctx, "credential-file evidence retirement failed", "root", root.path, "error", err)
 		}

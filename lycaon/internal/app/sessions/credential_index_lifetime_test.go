@@ -130,7 +130,9 @@ func TestCredentialEvidenceConsumersShareOneBuildAcrossCallerCancellation(t *tes
 	epoch := time.Unix(1700000000, 0)
 	now.Store(epoch.UnixNano())
 	files.index.now = func() time.Time { return time.Unix(0, now.Load()) }
-	files.index.coverage = func(string) repochange.WatchCoverage { return repochange.WatchCoverage{Watching: true} }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+	}
 
 	armed := make(chan chan time.Time, 8)
 	files.index.after = func(time.Duration) <-chan time.Time {
