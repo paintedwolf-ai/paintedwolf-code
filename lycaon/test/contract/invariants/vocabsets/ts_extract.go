@@ -3,6 +3,7 @@ package vocabsets
 import (
 	"bytes"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,7 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 	files := r.Tree("lycaon-den/src", ".ts", ".tsx")
 	generated := tsConstants{}
 	modules := tsModules{}
+	projections := generatedRecordDomains(r, modules)
 	for _, file := range files {
 		if file.Rel == "api/vocab-groups.generated.ts" {
 			modules["lycaon-den/src/"+file.Rel] = tsGroupTables(r, file.Bytes())
@@ -46,7 +48,9 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkTSNode(tree.RootNode(), lang, src, rel, tsBindings(tree.RootNode(), lang, src, rel, generated, modules), &out)
+		imports := tsBindings(tree.RootNode(), lang, src, rel, generated, modules)
+		imports.projections = projections
+		walkTSNode(tree.RootNode(), lang, src, rel, imports, &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production TypeScript files")
@@ -72,6 +76,10 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 	case "object":
 		if members, exhaustive, ok := imports.tsObjectStringKeyMembers(node, lang, src); ok {
 			domain, full := imports.recordDomain(node, lang, src)
+			nonSet := ""
+			if full && slices.Equal(members, imports.projections[domain]) {
+				nonSet = "complete Record over a generated literal union"
+			}
 			shape := "record"
 			if exhaustive {
 				shape = "typed-record"
@@ -84,6 +92,7 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 				Location:   tsCollectionBinding(node, lang, src),
 				Domain:     domain,
 				Exhaustive: full,
+				NonSet:     nonSet,
 				Members:    members,
 			})
 		}

@@ -29,9 +29,7 @@ var openAPI = invariants.File(openAPIPath)
 
 // spec is docs/openapi.yaml, parsed once per corpus.
 func spec(r *invariants.Run) *wirespec.Spec {
-	return invariants.Part(r.Corpus, "openapi", func() (*wirespec.Spec, error) {
-		return wirespec.ParseSpec(r.Bytes(openAPIPath))
-	})
+	return r.Corpus.OpenAPI()
 }
 
 // must ends the check when err is not nil, naming what failed.
