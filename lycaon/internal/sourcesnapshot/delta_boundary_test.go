@@ -220,8 +220,8 @@ func TestDeltaBeneathCarriedBoundaryMatchesDirectCapture(t *testing.T) {
 		store := openSnapshotStore(t)
 		root := t.TempDir()
 		writeSource(t, root, "src/keep.go", "package src\n")
-		for _, name := range []string{"data/sub/f0.go", "data/sub/f1.go", "data/sub/f2.go", "data/sub/f3.go"} {
-			writeSource(t, root, name, "package sub // "+name+"\n")
+		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+			writeSource(t, root, name, "package data // "+name+"\n")
 		}
 		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 100, SubtreeEntries: 3, WalkEntries: 100})
 		first := publishInitialSnapshot(t, store, root, scope)
@@ -229,13 +229,13 @@ func TestDeltaBeneathCarriedBoundaryMatchesDirectCapture(t *testing.T) {
 			t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
 		}
 
-		writeSource(t, root, "data/sub/f3.go", "package sub // edited\n")
-		second := publishControlledDelta(t, store, root, scope, first, "data/sub/f3.go")
+		writeSource(t, root, "data/f3.go", "package data // edited\n")
+		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
 		assertSnapshotMatchesDirect(t, store, second, root, scope)
 
-		testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "data", "sub", "f2.go")))
-		testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "data", "sub", "f3.go")))
-		third := publishControlledDelta(t, store, root, scope, second, "data/sub/f2.go", "data/sub/f3.go")
+		testutil.FailErr(t, "remove f2", os.Remove(filepath.Join(root, "data", "f2.go")))
+		testutil.FailErr(t, "remove f3", os.Remove(filepath.Join(root, "data", "f3.go")))
+		third := publishControlledDelta(t, store, root, scope, second, "data/f2.go", "data/f3.go")
 		if third.AdmissionMode != AdmissionScope {
 			t.Fatalf("after lift admission = %q boundaries=%+v, want scope", third.AdmissionMode, third.Boundaries)
 		}
