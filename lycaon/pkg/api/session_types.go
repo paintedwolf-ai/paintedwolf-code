@@ -402,28 +402,6 @@ const (
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
 )
 
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
-)
-
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
