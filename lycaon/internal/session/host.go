@@ -263,9 +263,9 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	turnSettlement.Clocks = turnClocks
 	m.Coordinator.Nudges = turnnudges.New(m.Coordinator.Loading.Ledger, turnSpend)
 	turnInstructions := instructions.New(store.Sessions, store.Transcript, turnTranscript, captures, m.Coordinator.Guidance.DeliverPending)
-	turnInstructions.SetWaitEnds(func(sessionID string) []string {
+	turnInstructions.SetWaitEnds(func(ctx context.Context, sessionID string) []string {
 		var texts []string
-		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(sessionID) {
+		for _, ended := range m.Coordinator.Runtime.CoordinatorLoop().Deliveries.TakeEndedWaits(ctx, sessionID) {
 			texts = append(texts, loopwake.WaitEndedText(ended))
 		}
 		return texts
