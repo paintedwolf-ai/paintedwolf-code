@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/governance"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -939,10 +941,27 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := gitrepo.CanonicalDir(attachCredentialRoot(t, files))
 	buildEightDirFixture(t, root)
+	// Add 7 nonempty batch directories so the real anchored streaming scanner
+	// completes successive real batches and fires production reportWorkUnit calls.
+	for i := 0; i < 7; i++ {
+		dir := filepath.Join(root, fmt.Sprintf("real-batch-%d", i))
+		testutil.FailErr(t, "mkdir batch dir", os.MkdirAll(dir, 0o755))
+		testutil.FailErr(t, "write batch file", os.WriteFile(filepath.Join(dir, "note.txt"), []byte("ok\n"), 0o644))
+	}
 
 	bgHold := newCI04Hold("bg_credential_scan")
 	var holdEnabled atomic.Bool
 	holdEnabled.Store(true)
+
+	type workUnitEvent struct {
+		joinedJobID string
+		cumulative  uint64
+	}
+	workCh := make(chan workUnitEvent, 32)
+	stepGate := make(chan struct{})
+	var closeStepGateOnce sync.Once
+	releaseAllWork := func() { closeStepGateOnce.Do(func() { close(stepGate) }) }
+	defer releaseAllWork()
 
 	type waitEnteredEvent struct {
 		rootID      string
@@ -956,6 +975,13 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	files.index.onScan = func(_, _ string) {
 		if holdEnabled.Load() {
 			_ = bgHold.block(t.Context())
+		}
+	}
+	files.index.onWorkUnit = func(_, _, joinedJobID string, cumulative uint64) {
+		workCh <- workUnitEvent{joinedJobID: joinedJobID, cumulative: cumulative}
+		select {
+		case <-stepGate:
+		case <-t.Context().Done():
 		}
 	}
 	files.index.onWaitEntered = func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner) {
@@ -986,6 +1012,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	reg := toolstest.NewRegistry()
 
+	pub := &events.Publisher{}
 	deps := promptloop.PromptLoopDeps{
 		Context: promptloop.ContextDeps{
 			Tools:  reg,
@@ -1009,6 +1036,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 			},
 		},
 		Projection: promptloop.ProjectionDeps{
+			Events:         pub,
 			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
 		},
@@ -1069,33 +1097,64 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		t.Fatalf("stalled snapshot = %+v, want credential_wait joined=%q owner=%+v", firstSnap, waitEv.joinedJobID, waitEv.owner)
 	}
 
-	// Actual completed work units on the joined job every 20s across 120s (>90s)
-	// must keep the foreground attempt alive without false cancellation!
+	// Release initial scan hold so the real background scanner processes
+	// successive nonempty directory batches and fires production reportWorkUnit
+	// calls naturally (zero manual counter mutation!).
+	holdEnabled.Store(false)
+	bgHold.releaseOnce()
+
+	var lastCumulative uint64
 	for step := 0; step < 6; step++ {
-		total := int64(rootEntry.trace.jobWorkUnits.Add(1))
-		rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, total)
+		var ev workUnitEvent
+		select {
+		case ev = <-workCh:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for real production work unit batch %d", step+1)
+		}
+		if ev.joinedJobID != waitEv.joinedJobID || ev.cumulative <= lastCumulative {
+			t.Fatalf("unexpected real work unit at step %d: %+v (prev=%d wantJob=%q)", step+1, ev, lastCumulative, waitEv.joinedJobID)
+		}
+		lastCumulative = ev.cumulative
+		if step == 0 {
+			// Real production cumulative progress must clear stalled in the same credential_wait phase.
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				snap := pub.SessionActivities(sess.ID)
+				if len(snap) == 1 && !snap[0].Stalled && snap[0].LocalPhase == api.ActivityLocalPhaseCredentialWait {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("real scan batch did not clear stalled flag on active lease: %+v", snap)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
 		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
 		fakeClock.advance(20 * time.Second)
 		select {
 		case err := <-turnDone:
-			t.Fatalf("progressing joined scan canceled prematurely at step %d: %v", step+1, err)
+			t.Fatalf("progressing joined scan canceled prematurely at real batch %d: %v", step+1, err)
 		default:
+		}
+		if step < 5 {
+			stepGate <- struct{}{}
 		}
 	}
 	if got := coordCount.Load(); got != 0 {
 		t.Fatalf("dispatched %d provider writes while credential scan still held, want 0", got)
 	}
 
-	// Duplicate cumulative progress (same count) must NOT reset the deadline:
-	// advancing 10s more (30s since last real unit) must surface a fresh stall!
-	dupCount := int64(rootEntry.trace.jobWorkUnits.Load())
+	// Real work is now paused on stepGate. Duplicate cumulative progress (same count)
+	// must NOT reset the deadline: advancing 10s more (30s since last real batch)
+	// must surface a fresh stall!
+	dupCount := int64(lastCumulative)
 	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, dupCount)
 	fakeClock.advance(10 * time.Second)
 	var secondSnap observability.PrepStallSnapshot
 	select {
 	case secondSnap = <-stalledCh:
 	case <-time.After(3 * time.Second):
-		t.Fatal("expected stalled snapshot after duplicate work-unit report did not reset clock")
+		t.Fatal("expected stalled snapshot after real work stopped and duplicate report did not reset clock")
 	}
 	if secondSnap.Phase != "credential_wait" || secondSnap.JoinedJobID != waitEv.joinedJobID || secondSnap.Cancel == nil {
 		t.Fatalf("second stalled snapshot = %+v", secondSnap)
@@ -1122,9 +1181,8 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 		t.Fatalf("waiter not detached after cancel: %d remaining", remainingWaiters)
 	}
 
-	// Release background scan and verify clean foreground retry succeeds with 1 transport write.
-	holdEnabled.Store(false)
-	bgHold.releaseOnce()
+	// Release remaining background scan work and verify clean foreground retry succeeds with 1 screened dispatch.
+	releaseAllWork()
 	deps.Model.PrepClock = observability.PhaseClock{}
 	_, retryErr := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, TurnID: "turn-bg-join", AttemptID: "att-2",
