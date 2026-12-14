@@ -1,3 +1,4 @@
+import { MANAGED_SECRET_SCOPE, MANAGED_SECRET_USE_OUTCOME } from "../../api/vocab.generated.ts";
 import { SECRET_COPY_LIFETIME_MS } from "../../utils/secret-clipboard.ts";
 import type {
   ManagedSecret,
@@ -251,7 +252,7 @@ export function secretScopeLabel(secret: ManagedSecret): string {
 }
 
 export function secretScopeHint(secret: ManagedSecret): string {
-  return secret.scope === "chat"
+  return secret.scope === MANAGED_SECRET_SCOPE.CHAT
     ? MANAGED_SECRETS_COPY.chatScopeHint
     : MANAGED_SECRETS_COPY.projectScopeHint;
 }
@@ -281,7 +282,7 @@ export function secretCustodyLabel(secret: ManagedSecret): string {
 }
 
 export function useOutcomeLabel(use: ManagedSecretUse): string {
-  return use.outcome === "resolved" ? DELIVERY_LABEL[use.delivery] : USE_OUTCOME_LABEL[use.outcome];
+  return use.outcome === MANAGED_SECRET_USE_OUTCOME.RESOLVED ? DELIVERY_LABEL[use.delivery] : USE_OUTCOME_LABEL[use.outcome];
 }
 
 export function draftProblemMessage(problem: DraftProblem): string {
