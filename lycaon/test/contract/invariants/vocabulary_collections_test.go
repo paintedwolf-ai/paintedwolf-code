@@ -15,15 +15,15 @@ import (
 func TestVocabularyCollectionsFollowUsesAndDomains(t *testing.T) {
 	const platform = "lycaon/config/packs/painted-wolf/platform/"
 	base := map[string]string{
-		"docs/openapi/vocab/Side.yaml": "name: Side\nvalues: [{id: left}, {id: right}]\n",
-		"docs/openapi/vocab/Region.yaml": "name: Region\nvalues: [{id: left}, {id: right}, {id: center}]\n",
-		platform+"tools/native-tools.yaml": "{}",
-		platform+"tools/lycaon-tools.yaml": "{}",
-		platform+"policy/sample.yaml": "{}",
-		platform+"host/providers.yaml": "{}",
-		platform+"host/coordinator-surfaces.yaml": "{}",
-		platform+"host/session-postures.yaml": "{}",
-		platform+"guidance/evidence-kinds.yaml": "{}",
+		"docs/openapi/vocab/Side.yaml":                                                   "name: Side\nvalues: [{id: left}, {id: right}]\n",
+		"docs/openapi/vocab/Region.yaml":                                                 "name: Region\nvalues: [{id: left}, {id: right}, {id: center}]\n",
+		platform + "tools/native-tools.yaml":                                             "{}",
+		platform + "tools/lycaon-tools.yaml":                                             "{}",
+		platform + "policy/sample.yaml":                                                  "{}",
+		platform + "host/providers.yaml":                                                 "{}",
+		platform + "host/coordinator-surfaces.yaml":                                      "{}",
+		platform + "host/session-postures.yaml":                                          "{}",
+		platform + "guidance/evidence-kinds.yaml":                                        "{}",
 		"lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml": "{}",
 		"lycaon/pkg/api/types.go": `package api
 type Region string
@@ -59,24 +59,28 @@ const labels: Partial<Record<Region, number>> = {left: 1, right: 2};
 `,
 		"lycaon/config/validation.yaml": "required: [left, right, center]\n",
 	}
-	for _, changed := range []bool{false,true} {
-		files:=base
-		if changed{files=invariantstest.With(base,mutations)}
-		c:=invariantstest.Fixture(t,files)
+	for _, changed := range []bool{false, true} {
+		files := base
+		if changed {
+			files = invariantstest.With(base, mutations)
+		}
+		c := invariantstest.Fixture(t, files)
 		defer c.Close()
-		for _,rule := range vocabsets.Family.Invariants {
-			res:=invariants.Evaluate(c,rule)
+		for _, rule := range vocabsets.Family.Invariants {
+			res := invariants.Evaluate(c, rule)
 			if !changed {
-				invariantstest.Expect(t,res,invariantstest.Passes,0)
+				invariantstest.Expect(t, res, invariantstest.Passes, 0)
 				continue
 			}
-			if rule.Name=="literal-sets-do-not-copy-declared-vocabularies"{
-				invariantstest.Expect(t,res,invariantstest.Violates,len(mutations))
-				for file:=range mutations {
-					if !strings.Contains(strings.Join(res.Violations,"\n"),file+":"){t.Errorf("missing classification in %s: %v",file,res.Violations)}
+			if rule.Name == "literal-sets-do-not-copy-declared-vocabularies" {
+				invariantstest.Expect(t, res, invariantstest.Violates, len(mutations))
+				for file := range mutations {
+					if !strings.Contains(strings.Join(res.Violations, "\n"), file+":") {
+						t.Errorf("missing classification in %s: %v", file, res.Violations)
+					}
 				}
-			}else{
-				invariantstest.Expect(t,res,invariantstest.Violates,1)
+			} else {
+				invariantstest.Expect(t, res, invariantstest.Violates, 1)
 			}
 		}
 	}
