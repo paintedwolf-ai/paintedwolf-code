@@ -307,8 +307,13 @@ func pythonCommandTurn(agent string) tools.InvocationTurn {
 
 func seedPythonProgress(t *testing.T, app *ServeApp, projectID, session string) {
 	t.Helper()
-	testdbseed.InsertWorkflowRun(t, app.DB, "run-"+session, session, projectID)
-	_, err := app.Boards.Progress.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "Publish the Python fixture", State: progress.ProgressStatePending}}}, progress.ApplyOptions{})
+	run, err := app.Workflows.Manager.Ambient.EnsureSessionWorkflow(t.Context(), session)
+	testutil.FailErr(t, "bind session workflow", err)
+	if run == nil {
+		// The directly created child has no worker launch to establish its workflow.
+		testdbseed.InsertWorkflowRun(t, app.DB, "run-"+session, session, projectID)
+	}
+	_, err = app.Boards.Progress.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "Publish the Python fixture", State: progress.ProgressStatePending}}}, progress.ApplyOptions{})
 	testutil.FailErr(t, "create progress for command publication", err)
 }
 
