@@ -5,7 +5,7 @@ description: Design or change sign-in, identity provider callbacks, session cook
 
 # Design authentication and sessions
 
-Use this when establishing, renewing or ending identity. If the question is what a signed-in caller may do to a record, follow the resource policy in `secure-a-feature`.
+Use this when establishing, renewing or ending identity. Check record permissions separately from sign-in.
 
 1. Locate the provider configuration and the handler for the transition. {% if can_run.rg %}In `command`, use `rg -n -m 3 'signIn|signOut|session' src/` within the affected package.{% elif profile_can_request.command %}Use `request_tools(need="command")` to inspect the provider integration.{% else %}Use the supplied flow and flag missing provider settings.{% endif %} Identify the component that owns identity and the one that enforces the session.
 2. Record the previous state, required proof, new state and what must stop working. Example — after switching accounts, cached private views and active subscriptions must belong to the new account.

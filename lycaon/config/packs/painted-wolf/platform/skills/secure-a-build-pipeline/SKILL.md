@@ -5,7 +5,7 @@ description: Harden CI workflows, runner permissions, build credentials, depende
 
 # Secure a build pipeline
 
-Use this when changing who or what can influence a build or publication. For a routine version bump, use `upgrade-dependencies`.
+Use this when changing who or what can influence a build or publication. For a routine version bump, follow the project’s dependency update process.
 
 1. Trace one trigger through its jobs to the artifact or deployment. {% if can_git_read %}In `command`, list tracked definitions with `git ls-files -- '.github/workflows/*' '.gitlab-ci.yml' 'Jenkinsfile'` or the declared CI path.{% elif can_request_git_read %}Use `request_tools(need="command")` before inspecting tracked workflows.{% elif can_run.rg %}Find workflow files with `rg --files -g '*.yml' -g '*.yaml'` in the CI directory in `command`.{% else %}Use supplied definitions and flag missing includes.{% endif %}
 2. Record the source, runner, credentials and permitted effects per job. Example — a contributor build can produce a test report but cannot publish packages.
