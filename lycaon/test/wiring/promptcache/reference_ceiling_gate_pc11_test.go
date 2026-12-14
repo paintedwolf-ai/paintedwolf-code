@@ -1960,10 +1960,11 @@ func pc11DeclaredCompactionTrigger(
 }
 
 type pc11HistTurn struct {
-	capTokens int
-	minTokens int
-	rows      int
-	isSummary bool
+	capTokens         int
+	minTokens         int
+	rows              int
+	isSummary         bool
+	isProtectedIntent bool
 }
 
 // pc11MeetsCompactionSavingsFloor checks both the absolute minimum savings
@@ -2014,7 +2015,12 @@ func pc11EvaluateBackgroundAdoptionBounded(
 		initialSlice = 80
 	}
 	maxPageRows := min(messageview.MaxCompactionRows, initialSlice*4)
-	eligibleTurns := histTurns[:min(len(histTurns), max(0, eligibleCount))]
+	eligibleStart := 0
+	for eligibleStart < len(histTurns) && histTurns[eligibleStart].isProtectedIntent {
+		eligibleStart++
+	}
+	eligibleEnd := min(len(histTurns), max(eligibleStart, eligibleCount))
+	eligibleTurns := histTurns[eligibleStart:eligibleEnd]
 
 	for pageLimit := initialSlice; ; {
 		drops, simRows, droppedNewTokens, droppedNewRows, exhausted := pc11SliceBackgroundPage(
@@ -2272,6 +2278,14 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	curHistCap := 0
 	curHistMin := 0
 	curRows := 0
+	// Build-mode ambient implement workflow persists 2 MessageKindWorkflowBoundary
+	// canonical rows before Compaction 1 (admission.go:262 "started" + journal.go:69
+	// phase transition); readBoundedSuffix (canonical_window.go:181) counts them
+	// toward maxRows before FilterPromptHistory strips them from the CompactionView.
+	workflowBoundaryChromeRows := 0
+	if workload == "implementation_long" {
+		workflowBoundaryChromeRows = 2
+	}
 	wsStart := 0
 	cutCount := 0
 	firstCutStep := 0
@@ -2312,7 +2326,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		fgFit, fgTargetRoom := pc11ForegroundFitTrigger(calibratedActive, fitFrameInput, curHistDriver, stepNewCap, hardCeiling, physicalResidual)
 		_, rowTriggered, _, backgroundEligible := pc11DeclaredCompactionTrigger(
 			budgetEst, manifest.Window.EffectiveLiveBudgetTokens, hardCeiling,
-			curRows, curRows+stepRows, maxLiveRows, compPolicy,
+			curRows+workflowBoundaryChromeRows, curRows+stepRows+workflowBoundaryChromeRows, maxLiveRows, compPolicy,
 		)
 		authorizedCut := false
 		retCap := 0
@@ -2365,18 +2379,30 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				if firstCutStep == 0 {
 					firstCutStep = step
 				}
-				for i := 0; i < dropCount; i++ {
+				dropStart := 0
+				for dropStart < len(histTurns) && histTurns[dropStart].isProtectedIntent {
+					dropStart++
+				}
+				for i := dropStart; i < dropStart+dropCount; i++ {
 					dropped := histTurns[i]
 					curHistDriver -= dropped.capTokens
 					curHistCap -= dropped.capTokens
 					curHistMin -= dropped.minTokens
 					curRows -= dropped.rows
 				}
-				histTurns = histTurns[dropCount:]
+				// CompactionView covers through coveredThroughOrd post-FilterPromptHistory,
+				// so initial workflow boundary chrome rows are never reloaded again.
+				workflowBoundaryChromeRows = 0
 				// Account for the 2-row compaction replacement (compactor.go:142-175):
-				// 1 user checkpoint bridge + 1 assistant continuation summary.
-				histTurns = append([]pc11HistTurn{{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}}, histTurns...)
-				wsStart = max(1, wsStart-dropCount+1)
+				// 1 user checkpoint bridge + 1 assistant continuation summary placed
+				// after any protected leading opener.
+				summaryTurn := pc11HistTurn{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}
+				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
+				updated = append(updated, histTurns[:dropStart]...)
+				updated = append(updated, summaryTurn)
+				updated = append(updated, histTurns[dropStart+dropCount:]...)
+				histTurns = updated
+				wsStart = max(dropStart+1, wsStart-dropCount+1)
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
 				curRows += pc11CompactionReplacementRows
@@ -2385,7 +2411,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 		}
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
-		histTurns = append(histTurns, pc11HistTurn{capTokens: stepNewCap, minTokens: stepNewMin, rows: stepRows})
+		histTurns = append(histTurns, pc11HistTurn{
+			capTokens:         stepNewCap,
+			minTokens:         stepNewMin,
+			rows:              stepRows,
+			isProtectedIntent: step == 1,
+		})
 		curHistDriver += stepNewCap
 		curHistCap += stepNewCap
 		curHistMin += stepNewMin
@@ -3702,7 +3733,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					budgetEst := perSendBase + accHist + ps.newHistoryCapTokens
 					_, rowTrig, _, bgElig := pc11DeclaredCompactionTrigger(
 						budgetEst, man32k.Window.EffectiveLiveBudgetTokens, hardCeiling,
-						accRows, accRows+stepRows, plan.inputs.MaxLiveHistoryRows, compPolicy,
+						accRows+2, accRows+stepRows+2, plan.inputs.MaxLiveHistoryRows, compPolicy,
 					)
 					adoptBg := false
 					if !fgFit && bgElig {
@@ -3716,7 +3747,11 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
-					simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, rows: stepRows})
+					if ps.occurrenceIndex == 1 {
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, rows: stepRows, isProtectedIntent: true})
+					} else {
+						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, rows: stepRows})
+					}
 					accHist += ps.newHistoryCapTokens
 					accRows += stepRows
 				}
@@ -4126,6 +4161,17 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	if drops, adopt := pc11EvaluateBackgroundAdoption(tinyTurns, 1500, 200, 50000, true, policy); !adopt || drops != 80 {
 		t.Fatalf("expected rowTriggered page growth from 80->160 rows when first page fails savings, got drops=%d adopt=%v", drops, adopt)
 	}
+	// 8. Protected leading human opener (LatestUserRequestID, e.g. direct_claude
+	//    messages[0] with root AGENTS.md = 1056 tokens) must NEVER be dropped by
+	//    background compaction even when it alone exceeds summary + min_savings.
+	protectedOpenerOnly := []pc11HistTurn{
+		{capTokens: 1056, rows: 1, isProtectedIntent: true},
+		{capTokens: 400, rows: 16},
+	}
+	if _, adopt := pc11EvaluateBackgroundAdoptionBounded(protectedOpenerOnly, 1, 1456, 17, 0, false, policy); adopt {
+		t.Fatal("expected background adoption refused when only the protected leading opener precedes wsStart")
+	}
+
 	// Percentage-only failure (40% dominates 256 absolute minimum):
 	// 800 input - 512 summary = 288 saved (>= 256 absolute, but < ceil(800*40/100)=320).
 	pct40 := policy
