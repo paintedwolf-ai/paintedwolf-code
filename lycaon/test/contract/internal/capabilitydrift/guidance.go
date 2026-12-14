@@ -4,12 +4,11 @@ package capabilitydrift
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -95,7 +94,7 @@ func AdmissionDenial(w rejectinventory.Witness) bool {
 	if w.FailureClass != api.FailureClassPolicyRejection && w.FailureClass != api.FailureClassIsolationRejection {
 		return false
 	}
-	if slices.Contains([]string{policycode.ApprovalDenied.String(), policycode.ApprovalExpired.String(), policycode.ApprovalCanceled.String()}, w.Code) {
+	if approvaloutcome.IsCode(w.Code) {
 		return false
 	}
 	switch isolation.Disposition(w.Disposition) {

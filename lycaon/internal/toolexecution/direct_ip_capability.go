@@ -381,8 +381,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 	if err != nil {
 		return err
 	}
-	switch {
-	case hitl.CheckpointAuthorizes(final):
+	if hitl.CheckpointAuthorizes(final) {
 		// An approval with no card (a live quiet) chose no option, so nothing
 		// installed the once-permit the answer grants.
 		if final.CheckpointID == "" && e.directIPRuntime != nil {
@@ -398,7 +397,11 @@ func (e *Capabilities) awaitDirectIPCapability(
 			DeclaredDestinations: declared,
 		})
 		return nil
-	case final.Status == hitl.DecisionStatusRejected || final.Status == hitl.DecisionStatusApproved:
+	}
+	switch final.Status {
+	case hitl.DecisionStatusPending:
+		// A pending checkpoint has no terminal lifecycle event.
+	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
 			SessionID:            action.Scope.SessionID,
@@ -407,8 +410,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceHuman,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
-	case final.Status == hitl.DecisionStatusExpired:
+	case hitl.DecisionStatusExpired:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
 			SessionID:            action.Scope.SessionID,
@@ -417,8 +419,7 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceExpiry,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
-	case final.Status == hitl.DecisionStatusCanceled:
+	case hitl.DecisionStatusCanceled:
 		source := authzledger.AuthorizationSourceUserStop
 		if final.ResolvedBy == authzledger.ResolvedByHostStop {
 			source = authzledger.AuthorizationSourceHostStop
@@ -431,10 +432,8 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  source,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
-	default:
-		return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 	}
+	return isolationCheckpointReject(policycode.SandboxDirectIpDenied, final)
 }
 
 func DirectIPTargetLabel(command string) string {

@@ -56,7 +56,7 @@ func fixtureInventory(t *testing.T) rejectinventory.Inventory {
 // has a witness that reached it.
 func discovery(inv rejectinventory.Inventory, witnesses []rejectinventory.Witness) verdict {
 	v := verdict{Check: "discovery", Pass: true}
-	for _, f := range rejectinventory.UnwitnessedDecisions(inv, func(rejectinventory.Site) bool { return true }, witnesses) {
+	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {
 		v.Pass = false
 		v.Findings = append(v.Findings, f.String())
 	}
@@ -177,6 +177,9 @@ func TestCapabilityDriftStages(t *testing.T) {
 		r := declined.receipts[0]
 		decline := rejectinventory.Witness{Tool: r.Tool, Recipient: recipientProfile, State: admitted.ID, Inputs: fixture.Args(),
 			Code: r.Failure.Code, FailureClass: r.Failure.Class, Status: string(r.Status), Invoked: r.Invoked}
+		if r.Isolation != nil {
+			decline.Disposition = r.Isolation.Disposition
+		}
 		witnesses := []rejectinventory.Witness{witness, decline}
 		requests := map[string]modelcall.CompletionRequest{admitted.ID: declined.requests[0]}
 		disc, guide := discovery(inv, witnesses), guidanceCheck(requests, witnesses)
