@@ -45,6 +45,21 @@ def _parse_find_paths(stdout: str) -> set[str]:
     return out
 
 
+def _parse_rg_files_paths(stdout: str) -> set[str]:
+    """Parse raw rg --files output without re-filtering dot-prefixed paths.
+
+    The rg --files reference already applies visibility rules; silently dropping
+    dot-prefixed lines here would hide leaked .gitignore, .paintedwolf/*, or
+    ../outside paths.
+    """
+    out: set[str] = set()
+    for line in stdout.splitlines():
+        p = line.strip().removeprefix("./")
+        if p:
+            out.add(p)
+    return out
+
+
 def _parse_grep_files(stdout: str) -> set[str]:
     out: set[str] = set()
     for line in stdout.splitlines():
@@ -404,7 +419,7 @@ def evaluate_g01_observation(
                         if (ref_files_before is not None and ref_files_after is not None)
                         else union_ref
                     )
-                    observed = _parse_find_paths(effective_stdout)
+                    observed = _parse_rg_files_paths(effective_stdout)
                     extra = sorted(observed - union_ref)
                     if extra:
                         cold_issues.append(f"cold rg_files claimed paths absent from reference window: {extra[:5]}")
@@ -475,7 +490,7 @@ def evaluate_g01_observation(
                     f"{route} inline stdout was truncated (omitted_lines={omitted}) and complete output is unavailable"
                 )
             else:
-                observed = _parse_find_paths(effective_stdout)
+                observed = _parse_rg_files_paths(effective_stdout) if route == "rg_files" else _parse_find_paths(effective_stdout)
                 extra = sorted(observed - union_ref)
                 if extra:
                     issues.append(f"{route} claimed paths absent from reference window: {extra[:5]}")

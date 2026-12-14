@@ -428,6 +428,20 @@ class TestIS01OracleCases(unittest.TestCase):
         )
         self.assertEqual(invented["verdict"], "DEFECT", invented)
 
+        # Negative control 2b: dot-prefixed leak (.gitignore, .paintedwolf/leak, ../outside)
+        # alongside valid output must be caught as DEFECT on both cold and settled rg_files.
+        for leaked in (".gitignore", ".paintedwolf/leak", "../outside"):
+            for cold_flag in (True, False):
+                dot_leak = evaluate_g01_observation(
+                    "rg_files",
+                    mk_call(exact_stdout + f"{leaked}\n"),
+                    cold_no_complete_gen=cold_flag,
+                    tree_mutated_during_call=False,
+                    ref_files_before=ref,
+                    ref_files_after=ref,
+                )
+                self.assertEqual(dot_leak["verdict"], "DEFECT", (leaked, cold_flag, dot_leak))
+
         # Negative control 3: truncated inline stdout without complete_stdout is DEFECT.
         trunc_no_complete = evaluate_g01_observation(
             "rg_files",
