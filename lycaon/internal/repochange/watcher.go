@@ -60,10 +60,10 @@ type worktreeWatcher struct {
 	// mountMissing detects when a root's backing mount has fallen back to an
 	// underlying volume, whose directory must not be watched as the project.
 	mountMissing func() bool
-	refs        refObserver
-	debounce    *debouncer
-	loopContext context.Context
-	syncCh      chan chan SettleStatus
+	refs         refObserver
+	debounce     *debouncer
+	loopContext  context.Context
+	syncCh       chan chan SettleStatus
 }
 
 func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegistrations) (*worktreeWatcher, error) {
@@ -81,18 +81,18 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	}
 	rootInfo, _ := os.Stat(root)
 	w := &worktreeWatcher{
-		scope:     sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
-		root:      root,
-		watcher:   fw,
-		budget:    budget,
-		maxDirs:   maxDirs,
+		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
+		root:        root,
+		watcher:     fw,
+		budget:      budget,
+		maxDirs:     maxDirs,
 		recursive:   descriptors.RecursiveWatch,
 		done:        make(chan struct{}),
 		watched:     map[string]int{},
 		watchOwners: map[string]watchConsumers{},
 		rootInfo:    rootInfo,
-		refs:      refObserver{root: root, physicalRoot: physicalRoot},
-		syncCh:    make(chan chan SettleStatus),
+		refs:        refObserver{root: root, physicalRoot: physicalRoot},
+		syncCh:      make(chan chan SettleStatus),
 	}
 	w.mountMissing = watchMountOutage(root, physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
@@ -172,9 +172,6 @@ func (w *worktreeWatcher) addDirFor(path string, cost int, consumer watchConsume
 		w.watchOwners = map[string]watchConsumers{}
 	}
 	w.watchOwners[path] = consumer
-	if info, statErr := os.Lstat(path); statErr == nil {
-		w.cred.setWatchedInfo(path, info)
-	}
 	w.spent += cost
 	return addRegistered
 }

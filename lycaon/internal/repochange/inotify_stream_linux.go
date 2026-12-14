@@ -98,8 +98,12 @@ func (s *inotifyStream) addWatch(logicalPath, watchTarget string, keepAlive *os.
 		return 0, unix.EOVERFLOW
 	}
 	uwd := uint32(wd)
-	if existing, ok := s.byPath[path]; ok && existing.wd == uwd {
-		return existing.regID, nil
+	if existing, ok := s.byPath[path]; ok {
+		if existing.wd == uwd {
+			return existing.regID, nil
+		}
+		delete(s.byWd, existing.wd)
+		_, _ = unix.InotifyRmWatch(s.fd, existing.wd)
 	}
 	if prev, ok := s.byWd[uwd]; ok && prev.path != path {
 		delete(s.byPath, prev.path)

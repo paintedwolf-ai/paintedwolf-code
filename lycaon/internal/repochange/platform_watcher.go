@@ -26,8 +26,10 @@ type platformWatcher interface {
 // anchoredPlatformWatcher installs a directory watch bound directly to an
 // already-open root-confined directory handle, eliminating path-resolution
 // races between ancestor verification and kernel watch installation.
+// replaced reports true when an existing watch on path was bound to a different
+// underlying directory object and had to be replaced.
 type anchoredPlatformWatcher interface {
-	AddAnchored(path string, dir *os.File) error
+	AddAnchored(path string, dir *os.File) (replaced bool, err error)
 }
 
 // SettleStatus reports the outcome of a watcher barrier and debouncer delivery.

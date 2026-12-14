@@ -106,10 +106,10 @@ func (s *watchStartup) finish() chan struct{} {
 // CredentialWatchCoverage describes watcher completeness for the credential
 // consumer on one root, independent of catalog BoundaryPath exclusions.
 type CredentialWatchCoverage struct {
-	Root               string
-	Watching           bool
-	Registered         bool
-	Starting           bool
+	Root       string
+	Watching   bool
+	Registered bool
+	Starting   bool
 	// Ready is non-nil while Starting is true and closes once the watcher
 	// event loop is operational (or the watcher closes).
 	Ready              <-chan struct{}
@@ -430,7 +430,7 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.F
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if prevCost, exists := w.watched[path]; exists {
+	if _, exists := w.watched[path]; exists {
 		prevInfo := w.cred.watchedInfo[path]
 		if prevInfo != nil && info != nil && os.SameFile(prevInfo, info) {
 			if w.watchOwners == nil {
@@ -439,18 +439,13 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.F
 			w.watchOwners[path] = w.consumersOfLocked(path) | consumer
 			return addRegistered
 		}
-		// Existing watch string points to a different (or unverified) object:
-		// replace the physical watch on the new descriptor while preserving
-		// existing consumers, and invalidate coverage so repair is required.
+		// Existing watch string is either unverified (installed via path Add by
+		// another consumer) or proven to belong to a different object. Upgrade
+		// or replace it via AddAnchored WITHOUT removing the existing watch
+		// first, so a failed replacement never drops another consumer's coverage.
 		existingOwners := w.consumersOfLocked(path)
-		_ = w.watcher.Remove(path)
-		if err := anchored.AddAnchored(path, dir); err != nil {
-			delete(w.watched, path)
-			delete(w.watchOwners, path)
-			w.cred.deleteWatchedInfo(path)
-			w.refs.forget(path)
-			w.spent -= prevCost
-			w.budget.Give(prevCost)
+		replaced, err := anchored.AddAnchored(path, dir)
+		if err != nil {
 			w.noteRegistrationFailureLocked(path, err)
 			w.lossEpoch++
 			return addFailed
@@ -460,15 +455,18 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.F
 		}
 		w.watchOwners[path] = existingOwners | consumer
 		w.cred.setWatchedInfo(path, info)
-		w.lossEpoch++
-		return addFailed
+		if replaced || (prevInfo != nil && (info == nil || !os.SameFile(prevInfo, info))) {
+			w.lossEpoch++
+			return addFailed
+		}
+		return addRegistered
 	}
 	if w.recursive {
 		cost = 0
 	} else if len(w.watched) >= w.maxDirs || !w.budget.Take(cost) {
 		return addExhausted
 	}
-	if err := anchored.AddAnchored(path, dir); err != nil {
+	if _, err := anchored.AddAnchored(path, dir); err != nil {
 		w.budget.Give(cost)
 		w.noteRegistrationFailureLocked(path, err)
 		if errors.Is(err, errAnchoredWatchUnsupported) {
@@ -487,88 +485,85 @@ func (w *worktreeWatcher) addAnchoredDirFor(path string, dir *os.File, info os.F
 	return addRegistered
 }
 
-// openAnchoredDir walks relSlash component-by-component using os.Root.OpenRoot
-// (which refuses symlinks at each directory component) and opens the final
-// directory once, verifying Lstat and Fstat refer to the exact same object.
-func openAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (*os.File, os.FileInfo, bool) {
+// descendAnchoredParent walks every intermediate component of relSlash,
+// checking Lstat(seg) for non-symlink directories (excluding .git and private
+// paths) and verifying nextRoot.Stat(".") matches segInfo via os.SameFile after
+// each OpenRoot(seg) step so concurrent in-root symlink swaps cannot redirect
+// descent. It returns the leaf's parent *os.Root, leaf name, leaf Lstat info,
+// and a close function for any intermediate roots opened during descent.
+func descendAnchoredParent(rootHandle *os.Root, rootPath, relSlash string) (*os.Root, string, os.FileInfo, func(), bool) {
 	relSlash = filepath.ToSlash(filepath.Clean(relSlash))
 	if relSlash == "." || relSlash == "" || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
-		return nil, nil, false
+		return nil, "", nil, nil, false
 	}
 	segments := strings.Split(relSlash, "/")
 	curRoot := rootHandle
 	var openedRoots []*os.Root
-	defer func() {
+	closeRoots := func() {
 		for _, r := range openedRoots {
 			_ = r.Close()
 		}
-	}()
+	}
 	for idx, seg := range segments {
 		prefix := strings.Join(segments[:idx+1], "/")
 		if seg == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
-			return nil, nil, false
+			closeRoots()
+			return nil, "", nil, nil, false
 		}
 		segInfo, err := curRoot.Lstat(seg)
 		if err != nil || segInfo.Mode()&os.ModeSymlink != 0 || !segInfo.IsDir() {
-			return nil, nil, false
+			closeRoots()
+			return nil, "", nil, nil, false
 		}
 		if idx < len(segments)-1 {
 			nextRoot, err := curRoot.OpenRoot(seg)
 			if err != nil {
-				return nil, nil, false
+				closeRoots()
+				return nil, "", nil, nil, false
 			}
 			openedRoots = append(openedRoots, nextRoot)
+			dotInfo, statErr := nextRoot.Stat(".")
+			if statErr != nil || !dotInfo.IsDir() || !os.SameFile(segInfo, dotInfo) {
+				closeRoots()
+				return nil, "", nil, nil, false
+			}
 			curRoot = nextRoot
 			continue
 		}
-		dirFile, err := curRoot.Open(seg)
-		if err != nil {
-			return nil, nil, false
-		}
-		fstat, err := dirFile.Stat()
-		if err != nil || !fstat.IsDir() || !os.SameFile(segInfo, fstat) {
-			_ = dirFile.Close()
-			return nil, nil, false
-		}
-		return dirFile, fstat, true
+		return curRoot, seg, segInfo, closeRoots, true
 	}
-	return nil, nil, false
+	closeRoots()
+	return nil, "", nil, nil, false
+}
+
+// openAnchoredDir descends relSlash via descendAnchoredParent (verifying Lstat
+// and nextRoot.Stat(".") os.SameFile on every intermediate segment) and opens
+// the leaf directory once, verifying Lstat and Fstat refer to the same object.
+func openAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (*os.File, os.FileInfo, bool) {
+	parentRoot, leaf, leafInfo, closeRoots, ok := descendAnchoredParent(rootHandle, rootPath, relSlash)
+	if !ok {
+		return nil, nil, false
+	}
+	defer closeRoots()
+	dirFile, err := parentRoot.Open(leaf)
+	if err != nil {
+		return nil, nil, false
+	}
+	fstat, err := dirFile.Stat()
+	if err != nil || !fstat.IsDir() || !os.SameFile(leafInfo, fstat) {
+		_ = dirFile.Close()
+		return nil, nil, false
+	}
+	return dirFile, fstat, true
 }
 
 func lstatAnchoredDir(rootHandle *os.Root, rootPath, relSlash string) (os.FileInfo, bool) {
-	relSlash = filepath.ToSlash(filepath.Clean(relSlash))
-	if relSlash == "." || relSlash == "" || relSlash == ".." || strings.HasPrefix(relSlash, "../") {
+	_, _, leafInfo, closeRoots, ok := descendAnchoredParent(rootHandle, rootPath, relSlash)
+	if !ok {
 		return nil, false
 	}
-	segments := strings.Split(relSlash, "/")
-	curRoot := rootHandle
-	var openedRoots []*os.Root
-	defer func() {
-		for _, r := range openedRoots {
-			_ = r.Close()
-		}
-	}()
-	for idx, seg := range segments {
-		prefix := strings.Join(segments[:idx+1], "/")
-		if seg == ".git" || IsPrivatePath(filepath.Join(rootPath, filepath.FromSlash(prefix))) {
-			return nil, false
-		}
-		segInfo, err := curRoot.Lstat(seg)
-		if err != nil || segInfo.Mode()&os.ModeSymlink != 0 || !segInfo.IsDir() {
-			return nil, false
-		}
-		if idx < len(segments)-1 {
-			nextRoot, err := curRoot.OpenRoot(seg)
-			if err != nil {
-				return nil, false
-			}
-			openedRoots = append(openedRoots, nextRoot)
-			curRoot = nextRoot
-			continue
-		}
-		return segInfo, true
-	}
-	return nil, false
+	closeRoots()
+	return leafInfo, true
 }
 
 func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {

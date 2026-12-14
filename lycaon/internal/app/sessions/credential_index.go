@@ -36,12 +36,12 @@ type credentialRoot struct {
 	invalidatedRepairs        int
 	failedCoverage            repochange.CredentialWatchCoverage
 	ready                     bool
-	validated         time.Time
-	err               error
-	full              bool
-	queue             []repochange.Event
-	credQueue         []repochange.Event
-	running           bool
+	validated                 time.Time
+	err                       error
+	full                      bool
+	queue                     []repochange.Event
+	credQueue                 []repochange.Event
+	running                   bool
 	// applying marks a step taken off the queue but not yet settled.
 	applying        bool
 	cancel          context.CancelFunc
