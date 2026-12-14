@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,10 +29,39 @@ func testWorkerCharter(goal string) api.WorkerTaskCharter {
 	return api.WorkerTaskCharter{Goal: goal, DoneWhen: []string{"Return grounded results."}}
 }
 
+func recallProjectedSchemaForViews(views ...any) map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"record": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"view": map[string]any{
+						"type": "string",
+						"enum": views,
+					},
+				},
+			},
+		},
+	}
+}
+
 func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	inventory := `{"scan_ids":["scan-1"],"groups":[{"id":"group:unmentioned","level":"unknown"}],"next_offset":50}`
-	webReader, err := prompts.DeclaredReader(nil, "web_research")
-	testutil.FailErr(t, "DeclaredReader web_research", err)
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	webReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+		WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID:        "web_research",
+		Plan:             toolsurface.Compile([]string{"recall"}, nil),
+		Offered:          []string{"recall"},
+		ProjectedSchemas: map[string]map[string]any{"recall": recallProjectedSchemaForViews("scan.findings")},
+	})
+	testutil.FailErr(t, "NewReader web_research authorized scan.findings", err)
 	if webReader.Facts()["profile_has_recall_scan_findings"] != true {
 		t.Fatalf("web_research must authorize scan.findings continuation, got %v", webReader.Facts()["profile_has_recall_scan_findings"])
 	}
@@ -98,15 +128,18 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		}
 	}
 
-	// Without scan.findings authorization (rootless), inventory stays intact while continuation is omitted.
-	profiles, err := sandbox.LoadToolProfiles()
-	testutil.FailErr(t, "LoadToolProfiles", err)
+	// Without scan.findings authorization on the turn projection, inventory stays intact while continuation is omitted.
 	noFindingsReader, err := prompts.NewReader(prompts.HostFacts{
-		Profiles: profiles, RootCount: 0, HasGit: false, WebSearch: true,
-	}, prompts.TurnProjection{ProfileID: "web_research", Declared: true})
-	testutil.FailErr(t, "NewReader rootless web_research", err)
+		Profiles: profiles, RootCount: 1, HasGit: true, WebSearch: true,
+	}, prompts.TurnProjection{
+		ProfileID:        "web_research",
+		Plan:             toolsurface.Compile([]string{"recall"}, nil),
+		Offered:          []string{"recall"},
+		ProjectedSchemas: map[string]map[string]any{"recall": recallProjectedSchemaForViews("scan.list")},
+	})
+	testutil.FailErr(t, "NewReader web_research without scan.findings", err)
 	if noFindingsReader.Facts()["profile_has_recall_scan_findings"] != false {
-		t.Fatalf("rootless web_research must not authorize scan.findings, got %v", noFindingsReader.Facts()["profile_has_recall_scan_findings"])
+		t.Fatalf("web_research without scan.findings projected must not authorize scan.findings, got %v", noFindingsReader.Facts()["profile_has_recall_scan_findings"])
 	}
 	outNoFindings, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
 		Reader: noFindingsReader, SessionID: "parent", ProjectDir: t.TempDir(), AgentType: "web-researcher", WorkerJobID: "worker",

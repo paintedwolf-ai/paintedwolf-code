@@ -5,4 +5,4 @@ steps:
         view: "scan.findings"
         params:
           view: "groups"
-    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} only to read a group's findings."
+    say: "Use {% if load %}{{ load }}, then {% endif %}{{ call }} with the run's scan_ids only to read a group's findings."

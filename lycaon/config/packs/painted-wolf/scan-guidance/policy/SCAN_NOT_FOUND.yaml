@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - recall
-requires_facts: [paintedwolf.next_steps, paintedwolf.rejection_code]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.rejection_code]
 when: paintedwolf.rejection_code == "SCAN_NOT_FOUND"
 effect: block
 x-paintedwolf-category: recoverable

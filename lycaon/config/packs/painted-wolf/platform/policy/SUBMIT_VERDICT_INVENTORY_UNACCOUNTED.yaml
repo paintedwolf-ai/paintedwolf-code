@@ -3,7 +3,7 @@ id: SUBMIT_VERDICT_INVENTORY_UNACCOUNTED
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.next_steps, paintedwolf.regressed_group_ids, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unaccounted_group_ids, paintedwolf.unaccounted_omitted]
+requires_facts: [paintedwolf.can_recall, paintedwolf.next_steps, paintedwolf.regressed_group_ids, paintedwolf.rejection_code, paintedwolf.rejection_reason, paintedwolf.unaccounted_group_ids, paintedwolf.unaccounted_omitted]
 when: paintedwolf.rejection_code == "SUBMIT_VERDICT_INVENTORY_UNACCOUNTED"
 effect: block
 x-paintedwolf-category: recoverable

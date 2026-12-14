@@ -4,6 +4,7 @@ package interactions
 // recipient. A recorded fact observed with two classes fails as stale.
 const (
 	srcCommandSticky        = "config/packs/painted-wolf/*/tools/profiles: command is sticky in every shipped profile, so it is never loadable"
+	srcRecallSticky         = "config/packs/painted-wolf/*/tools/profiles and platform/host/coordinator-surfaces.yaml: recall is sticky and offered immediately on every shipped coordinator surface, so it is never loadable"
 	srcTerminalOpenSticky   = "config/packs/painted-wolf/platform/host/coordinator-surfaces.yaml lists terminal_open only on floors, never as loadable"
 	srcCoordinatorRole      = "internal/prompts/reader_facts.go:buildReaderFacts sets isCoordinator from the coordinator profile or a surface"
 	srcWorkerRole           = "internal/prompts/reader_facts.go:buildReaderFacts: a worker profile has no surface, so isCoordinator is false"
@@ -22,24 +23,25 @@ const (
 
 var readerFactConstraints = map[string]map[string]string{
 	RecipientCoordinator: {
-		"agent_tools":                        srcWorkerOnlyFacts,
-		"can_request_command_verify":         srcCommandSticky,
-		"can_request_git_bisect":             srcCommandSticky,
-		"can_request_git_commit":             srcCommandSticky,
-		"can_request_git_read":               srcCommandSticky,
-		"is_coordinator":                     srcCoordinatorRole,
-		"native_edit_limit_mib":              srcEditLimit,
-		"on_worker_branch":                   srcBranchView,
-		"read_globs":                         srcCoordinatorScopes,
-		"recall_may_widen":                   srcCoordinatorRole,
-		"reject_codes":                       srcWorkerOnlyFacts,
-		"runner_inline_wait_seconds":         srcRunnerTimings,
-		"runner_park_seconds":                srcRunnerTimings,
-		"tool_profile":                       srcCoordinatorRole,
-		"visual_review_cadence":              srcCadence,
-		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
-		"worker_check_ins":                   srcWorkerOnlyFacts,
-		"write_globs":                        srcCoordinatorScopes,
+		"agent_tools":                              srcWorkerOnlyFacts,
+		"can_request_command_verify":               srcCommandSticky,
+		"can_request_git_bisect":                   srcCommandSticky,
+		"can_request_git_commit":                   srcCommandSticky,
+		"can_request_git_read":                     srcCommandSticky,
+		"is_coordinator":                           srcCoordinatorRole,
+		"native_edit_limit_mib":                    srcEditLimit,
+		"on_worker_branch":                         srcBranchView,
+		"profile_can_request_recall_scan_findings": srcRecallSticky,
+		"read_globs":                               srcCoordinatorScopes,
+		"recall_may_widen":                         srcCoordinatorRole,
+		"reject_codes":                             srcWorkerOnlyFacts,
+		"runner_inline_wait_seconds":               srcRunnerTimings,
+		"runner_park_seconds":                      srcRunnerTimings,
+		"tool_profile":                             srcCoordinatorRole,
+		"visual_review_cadence":                    srcCadence,
+		"visual_show_terminal_needs_request":       srcTerminalOpenSticky,
+		"worker_check_ins":                         srcWorkerOnlyFacts,
+		"write_globs":                              srcCoordinatorScopes,
 	},
 	RecipientWorker: {
 		"can_ask_user_secret":               srcAskUser,
