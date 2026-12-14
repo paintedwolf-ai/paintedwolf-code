@@ -14,7 +14,7 @@ import (
 	"time"
 
 	fzf "github.com/junegunn/fzf/src"
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fseffect/unixsocket"
 )
 
 const (
@@ -35,7 +35,7 @@ type HostListenerConfig struct {
 type hostListener struct {
 	server     *http.Server
 	listener   net.Listener
-	heldSocket *fseffect.HeldSocketParent
+	heldSocket *unixsocket.HeldSocketParent
 	done       chan struct{}
 	once       sync.Once
 }
@@ -72,7 +72,7 @@ func (l *hostListener) cleanupOwnedSocket() error {
 
 type boundListener struct {
 	ln            net.Listener
-	heldSocket    *fseffect.HeldSocketParent
+	heldSocket    *unixsocket.HeldSocketParent
 	boundAddr     string
 	boundHostAddr fzf.HostListenAddr
 }
@@ -80,9 +80,9 @@ type boundListener struct {
 func bindHostListenerEndpoint(ctx context.Context, addr fzf.HostListenAddr) (boundListener, error) {
 	if addr.Sock != "" {
 		sockPath := addr.Sock
-		held, err := fseffect.OpenSocketParent(sockPath)
+		held, err := unixsocket.OpenSocketParent(sockPath)
 		if err != nil {
-			if errors.Is(err, fseffect.ErrUnixSocketOwnershipUnsupported) {
+			if errors.Is(err, unixsocket.ErrUnixSocketOwnershipUnsupported) {
 				return boundListener{}, &RefusalError{
 					Code:   "FZF_LISTEN_REFUSED",
 					Effect: "listen",
