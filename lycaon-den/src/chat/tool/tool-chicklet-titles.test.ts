@@ -187,14 +187,28 @@ describe("tool-chicklet-titles", () => {
     expect(toolSummaryFields(part).title).toBe("git_status");
   });
 
-  it("renders historical retired edit-family receipts with uncatalogued fallback identity", () => {
-    for (const [tool, args] of Object.entries({
-      edit: { path: "pkg/foo.go" },
-      replace_lines: { path: "pkg/foo.go" },
-      code_rewrite: { path: "pkg/foo.go", pattern: "a", rewrite: "b" },
-    })) {
+  it("renders historical retired edit-family receipts with distinct mapped and uncatalogued fallbacks", () => {
+    const cases: Array<{
+      tool: string;
+      args: Record<string, unknown>;
+      wantResolvedTitle: string | undefined;
+      wantSummaryTitle: string;
+    }> = [
+      // edit, replace_lines, and jq_edit map to command (which declares only the command key).
+      { tool: "edit", args: { path: "pkg/foo.go" }, wantResolvedTitle: undefined, wantSummaryTitle: "edit" },
+      { tool: "replace_lines", args: { path: "pkg/foo.go" }, wantResolvedTitle: undefined, wantSummaryTitle: "replace_lines" },
+      { tool: "jq_edit", args: { path: "cfg.json", query: ".a = 1" }, wantResolvedTitle: undefined, wantSummaryTitle: "jq_edit" },
+      // code_rewrite has no successor presentation mapping, so it uses FALLBACK_CHICKLET_TITLE_KEYS.
+      {
+        tool: "code_rewrite",
+        args: { path: "pkg/foo.go", pattern: "a", rewrite: "b" },
+        wantResolvedTitle: "pkg/foo.go",
+        wantSummaryTitle: "pkg/foo.go",
+      },
+    ];
+    for (const tc of cases) {
       const result = {
-        id: `tr-hist-${tool}`,
+        id: `tr-hist-${tc.tool}`,
         role: "tool" as const,
         origin: "tool" as const,
         authority: "none" as const,
@@ -203,21 +217,26 @@ describe("tool-chicklet-titles", () => {
         tool_result: { content: "ok", outcome: "completed" as const },
         created_at: "t",
       };
-      const withPath = toolPartFromCall(
-        { id: `tc-hist-${tool}`, name: tool, args },
+      expect(resolveChickletTitle(tc.tool, tc.args)).toBe(tc.wantResolvedTitle);
+      expect(resolveChickletTitle(tc.tool, {})).toBeUndefined();
+
+      const withArgs = toolPartFromCall(
+        { id: `tc-hist-${tc.tool}`, name: tc.tool, args: tc.args },
         result,
         "asst",
       );
-      expect(withPath.status).toBe("completed");
-      expect(toolSummaryFields(withPath)).toEqual({ status: "completed", title: tool });
+      expect(withArgs.tool).toBe(tc.tool);
+      expect(withArgs.status).toBe("completed");
+      expect(toolSummaryFields(withArgs)).toEqual({ status: "completed", title: tc.wantSummaryTitle });
 
       const bare = toolPartFromCall(
-        { id: `tc-hist-bare-${tool}`, name: tool, args: {} },
+        { id: `tc-hist-bare-${tc.tool}`, name: tc.tool, args: {} },
         result,
         "asst",
       );
+      expect(bare.tool).toBe(tc.tool);
       expect(bare.status).toBe("completed");
-      expect(toolSummaryFields(bare)).toEqual({ status: "completed", title: tool });
+      expect(toolSummaryFields(bare)).toEqual({ status: "completed", title: tc.tool });
     }
   });
 
