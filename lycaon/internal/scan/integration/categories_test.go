@@ -1,30 +1,45 @@
 package integration
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
+		scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestResolveScanCategoriesAll(t *testing.T) {
-	got, err := scan.ResolveScanCategories([]api.ScanCategory{"all"})
+	cfg, err := scancatalog.LoadScannerConfig()
 	if err != nil {
-		t.Fatalf("ResolveScanCategories: %v", err)
+		t.Fatal(err)
 	}
-	if len(got) != len(scan.PackScanCategories()) {
-		t.Fatalf("got %v", got)
-	}
-	seen := make(map[api.ScanCategory]bool, len(got))
-	for _, c := range got {
-		if !api.IsKnownScanCategory(c) {
-			t.Fatalf("unknown category %q", c)
+	want := make(map[api.ScanCategory]bool)
+	for _, entry := range cfg.Scanners {
+		slot := api.ScanCategory(scancatalog.PrimaryCategory(entry.Categories))
+		tags := scanoutput.SecurityCategories(slot)
+		if !slices.Equal(tags, entry.CategoriesAPI()) {
+			t.Errorf("scanner %s publishes %v but is registered for %v", entry.ID, tags, entry.Categories)
 		}
-		seen[c] = true
+		for _, tag := range entry.CategoriesAPI() {
+			want[tag] = true
+		}
 	}
-	for _, c := range scan.PackScanCategories() {
-		if !seen[c] {
-			t.Fatalf("missing %q in %v", c, got)
+	for _, input := range [][]any{{"all"}, {"all", "all"}, {"", "all", string(api.ScanCategorySecurity)}} {
+		got, err := scan.ParseScanCategoryArgs(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(want)==0 || len(got)!=len(want) {
+			t.Fatalf("request %v resolved to %v, expected bundled categories %v", input, got, want)
+		}
+		seen := make(map[api.ScanCategory]bool)
+		for _, category := range got {
+			if !want[category] || seen[category] {
+				t.Fatalf("unexpected or repeated category %q in %v", category, got)
+			}
+			seen[category]=true
 		}
 	}
 }
@@ -43,15 +58,5 @@ func TestResolveScanCategoriesDefaultEmpty(t *testing.T) {
 	}
 	if len(got) != 2 || got[0] != api.ScanCategorySecurity || got[1] != api.ScanCategorySecret {
 		t.Fatalf("default = %v", got)
-	}
-}
-
-func TestParseScanCategoryArgsAll(t *testing.T) {
-	got, err := scan.ParseScanCategoryArgs([]any{"all"})
-	if err != nil {
-		t.Fatalf("ParseScanCategoryArgs: %v", err)
-	}
-	if len(got) != len(scan.PackScanCategories()) {
-		t.Fatalf("got %v", got)
 	}
 }
