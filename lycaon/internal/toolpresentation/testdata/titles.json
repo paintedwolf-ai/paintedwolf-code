@@ -23,13 +23,6 @@
     "title": "Terminal session"
   },
   {
-    "tool": "held_result",
-    "args": {
-      "handle": "held-2"
-    },
-    "title": "Held tool call"
-  },
-  {
     "tool": "preview_overlay",
     "args": {
       "overlay_id": "job",

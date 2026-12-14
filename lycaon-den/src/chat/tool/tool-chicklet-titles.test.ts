@@ -240,10 +240,10 @@ describe("tool-chicklet-titles", () => {
     }
   });
 
-  it("titles the argument-free source_history call with its declared fallback", () => {
-    expect(resolveChickletTitle("source_history", {})).toBe(TOOL_TITLE_FALLBACKS.source_history);
-    expect(TOOL_TITLE_FALLBACKS.source_history).toBeTruthy();
-    expect(resolveChickletTitle("source_history", { path: "main.go" })).toBe("main.go");
+  it("titles an argument-free call with its declared fallback", () => {
+    expect(resolveChickletTitle("preview_overlay", {})).toBe(TOOL_TITLE_FALLBACKS.preview_overlay);
+    expect(TOOL_TITLE_FALLBACKS.preview_overlay).toBeTruthy();
+    expect(resolveChickletTitle("preview_overlay", { path: "main.go" })).toBe("main.go");
   });
 
   it("shows only the tool name for a handle-only call", () => {
