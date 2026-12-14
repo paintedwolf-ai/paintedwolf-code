@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -59,7 +60,7 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}},
 		{"read", "TOOL_NOT_OFFERED", "field github.com/lycaon/lycaon/internal/tools.InvocationTurn.TurnOfferedToolNames", promptloop.ContractTurn{OfferedTools: []string{"command"}}},
 		{"write", "COORDINATOR_ORCHESTRATE_WRITE_DENIED", pkg + ".surfaceAllowsTool", promptloop.ContractTurn{Plan: toolsurface.Compile([]string{"read"}, nil)}},
-		{"missing", toolrejection.ToolOwnerFailedCode, "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}},
+		{"missing", policycode.ToolOwnerFailed.String(), "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}},
 		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}},
 		{"read", tooloutput.ToolResultTooLargeCode, "(*" + pkg + ".toolBatch).fitToolOutput", promptloop.ContractTurn{}},
 	} {
