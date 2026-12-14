@@ -718,6 +718,9 @@ func (i *credentialIndex) readAnchoredFile(
 	if err := i.observe(ctx, root, rel, raw, batch); err != nil {
 		return false, err
 	}
+	if i.onAnchoredHook != nil {
+		i.onAnchoredHook("after_observe", rel)
+	}
 	return true, nil
 }
 
