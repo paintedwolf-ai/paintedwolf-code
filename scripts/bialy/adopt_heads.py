@@ -18,7 +18,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import decision_head_contract  # noqa: E402
 import headfile  # noqa: E402
 import preload  # noqa: E402

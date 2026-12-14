@@ -57,7 +57,6 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(__file__))
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 import decision_head_contract  # noqa: E402
 import rows as rowfile  # noqa: E402
 from corpus import Corpus, KINDS  # noqa: E402

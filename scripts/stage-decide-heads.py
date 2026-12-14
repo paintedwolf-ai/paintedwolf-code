@@ -10,9 +10,9 @@ import struct
 import sys
 import tempfile
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_BIALY_DIR = str(Path(__file__).resolve().parent / "bialy")
+if _BIALY_DIR not in sys.path:
+    sys.path.insert(0, _BIALY_DIR)
 import decision_head_contract
 
 REQUIRED = decision_head_contract.required_release_heads()

@@ -16,9 +16,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Iterable
 
-_SCRIPTS_DIR = str(Path(__file__).resolve().parents[1])
-if _SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SCRIPTS_DIR)
+_BIALY_DIR = str(Path(__file__).resolve().parents[1] / "bialy")
+if _BIALY_DIR not in sys.path:
+    sys.path.insert(0, _BIALY_DIR)
 import decision_head_contract  # noqa: E402
 
 
