@@ -125,6 +125,12 @@ func contentAndDetectorDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) int64 { return gc.Content.ContentSegmentCount }),
 		bindScalar("paintedwolf.content_contains_untrusted", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Content.ContentContainsUntrusted }),
+		bindScalar("paintedwolf.json_unescaped_newline", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "unescaped_newline" }),
+		bindScalar("paintedwolf.json_unexpected_end", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "unexpected_end" }),
+		bindScalar("paintedwolf.json_invalid_escape", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "invalid_escape" }),
 		bindScalar("prompt_injection_score", oarcore.TypeDouble, oarcopy.ProfileContentSafety, srcDet, allAnchorsApp, CaptureDetector, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) float64 { return gc.Content.PromptInjectionScore }),
 		bindScalar("jailbreak_score", oarcore.TypeDouble, oarcopy.ProfileContentSafety, srcDet, allAnchorsApp, CaptureDetector, AbsenceZeroDefault, AuthorityAuthoritative,
@@ -235,18 +241,6 @@ func hostCounterDomainBindings() []domainFactBinding {
 	}
 }
 
-// credentialAnchorScopedFacts are facts that apply exclusively at AnchorCredentialAssignment.
-var credentialAnchorScopedFacts = map[string]bool{
-	"paintedwolf.listed":                    true,
-	"paintedwolf.credential_length":         true,
-	"paintedwolf.credential_distinct_words": true,
-	"paintedwolf.credential_longest_run":    true,
-	"paintedwolf.credential_run_classes":    true,
-	"paintedwolf.credential_fingerprint":    true,
-	"paintedwolf.credential_harvested":      true,
-	"paintedwolf.credential_ignored":        true,
-}
-
 func credentialDomainBindings() []domainFactBinding {
 	credApp := FactApplicability{Anchors: []string{AnchorCredentialAssignment}}
 	srcEvent := FactSource{Symbol: CredentialSourceSymbol, Kind: SourceTypedEvent}
@@ -329,12 +323,6 @@ func allTypedDomainBindings() []domainFactBinding {
 }
 
 var hostTypedDomainBindings = allTypedDomainBindings()
-
-var declaredSupportsCapabilityFacts = map[string]bool{
-	"paintedwolf.supports_socket_paths":     true,
-	"paintedwolf.supports_local_listen":     true,
-	"paintedwolf.supports_loopback_connect": true,
-}
 
 func invocationRecoveryRegistrations() []BindingRegistration {
 	srcCat := FactSource{Symbol: InvocationRecoverySourceSymbol, Kind: SourceCatalogProperty}

@@ -18,7 +18,7 @@ func registerCommandFormRecoveryFacts(ctx context.Context, gc *oar.GuardContext,
 	put := func(bare string, compute func() any) {
 		published := "paintedwolf." + bare
 		gc.RegisterProvider(published, func(target *oar.GuardContext) error {
-			target.PublishLazyObservation(oar.RecoveryToolsSourceSymbol, published, compute())
+			target.RecoveryFacts().Publish(published, compute())
 			return nil
 		})
 	}

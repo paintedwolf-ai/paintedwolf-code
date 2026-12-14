@@ -92,8 +92,12 @@ func requiredHostTargets(
 			requiredFactAnchors[f.Name] = []string{AnchorToolRejected}
 		}
 	}
-	for name := range env.Facts {
-		if credentialAnchorScopedFacts[name] {
+	for _, b := range credentialDomainBindings() {
+		name := b.registration.Name
+		if name == "paintedwolf.assignment" {
+			continue
+		}
+		if _, ok := env.Facts[name]; ok {
 			requiredFactAnchors[name] = []string{AnchorCredentialAssignment}
 		}
 	}

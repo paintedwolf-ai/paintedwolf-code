@@ -675,13 +675,10 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.json_unescaped_newline
    type: bool
-   diagnostic: true
  - name: paintedwolf.json_unexpected_end
    type: bool
-   diagnostic: true
  - name: paintedwolf.json_invalid_escape
    type: bool
-   diagnostic: true
  - name: paintedwolf.tool_discovery_status
    type: string
    diagnostic: true

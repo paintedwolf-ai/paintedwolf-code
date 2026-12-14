@@ -245,6 +245,7 @@ type ContentFacts struct {
 	JailbreakScore           float64
 	PIIEntities              []any
 	SecretMatches            []any
+	ToolCallDiagnostic       string
 }
 
 type RejectionFacts struct {

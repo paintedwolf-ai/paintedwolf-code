@@ -401,7 +401,7 @@ func TestAuthorityPrecedenceBlocksRawPublishedAndDiagnosticSpoofing(t *testing.T
 		"profile":               "diag_spoofed_profile",
 		"batch_phase":           "diag_spoofed_phase",
 		"socket_url_references": "diag_spoofed_socket",
-		"reason":                "bare_repo_scope",
+		"bare_repo_scope":       true,
 		"undeclared_extra_key":  "opaque_detail",
 	}
 
@@ -456,13 +456,13 @@ what: "task callable"
 	gcA := NewGuardContext()
 	gcA.Session.SessionID = "sess-a"
 	gcA.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.task_callable", true)
+		target.RecoveryFacts().Publish("paintedwolf.task_callable", true)
 		return nil
 	})
 	gcB := NewGuardContext()
 	gcB.Session.SessionID = "sess-b"
 	gcB.RegisterProvider("paintedwolf.task_callable", func(target *GuardContext) error {
-		target.PublishLazyObservation(RecoveryToolsSourceSymbol, "paintedwolf.task_callable", false)
+		target.RecoveryFacts().Publish("paintedwolf.task_callable", false)
 		return nil
 	})
 
@@ -485,7 +485,7 @@ what: "task callable"
 	// Verify wrong source symbol on lazy observation is rejected.
 	gcBad := NewGuardContext()
 	gcBad.Anchor = AnchorToolPreInvoke
-	gcBad.PublishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
+	gcBad.publishLazyObservation(SessionSourceSymbol, "paintedwolf.task_callable", true)
 	if _, err := activationWithDeclaration(gcBad, InstalledEngineDeclaration()); err == nil {
 		t.Fatal("wrong source symbol for lazy observation must be rejected")
 	}
