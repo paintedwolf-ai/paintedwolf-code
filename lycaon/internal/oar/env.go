@@ -212,9 +212,9 @@ func EvaluateCondition(when string, gc *GuardContext) (bool, error) {
 // the condition and activation that decided this branch, including detector-local
 // projections that must never enter the occurrence cache.
 type conditionInputs struct {
-	rule *oarcore.Rule
+	rule       *oarcore.Rule
 	activation map[string]any
-	functions map[string]func(any) (any, error)
+	functions  map[string]func(any) (any, error)
 }
 
 func evalCondition(holder *evalHolder, when string, gc *GuardContext, compiled *oarcore.Rule, detector bool) (bool, conditionInputs, error) {

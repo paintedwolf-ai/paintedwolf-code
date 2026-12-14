@@ -108,7 +108,7 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	pipeline := NewGuardPipeline(NewRuleSet([]*Rule{first, second}), loader, nil)
 	pipeline.SetDetectors(registry)
 	pipeline.EnableAnchor(AnchorContentOutput)
-	recorder := &RuleBranchRecorder{ObserveConditions:true}
+	recorder := &RuleBranchRecorder{ObserveConditions: true}
 	previous := ActiveRuleBranchRecorder.Swap(recorder)
 	t.Cleanup(func() { ActiveRuleBranchRecorder.Store(previous) })
 	res, err := pipeline.EvaluateBlock(t.Context(), AnchorContentOutput, NewGuardContext())
@@ -119,7 +119,7 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	if len(res.Trace.Entries) != 2 || res.Trace.Entries[1].Outcome != TracePassed {
 		t.Fatalf("trace = %#v, want second detector passed", res.Trace.Entries)
 	}
-	for rule, expected := range map[*Rule]bool{first:true, second:false} {
+	for rule, expected := range map[*Rule]bool{first: true, second: false} {
 		hit := recorder.Conditions[rule.Qualified()+"#when"]
 		if hit == nil || len(hit.Vectors) != 1 || !hit.Vectors[0].Recomposes || hit.Vectors[0].Decision != expected {
 			t.Fatalf("detector %s observed facts disagree with the decision: %+v", rule.ID, hit)

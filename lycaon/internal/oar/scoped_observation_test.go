@@ -152,8 +152,8 @@ func TestStepObservationKeepsTheOccurrenceDeclaration(t *testing.T) {
 		gc.Session.WorkerLeg = worker
 		result := ResolveNextSteps(t.Context(), rule, gc)
 		testutil.FailErr(t, "resolve step with captured declaration", result.Err)
-		if (len(result.Calls)>0) != worker {
-			t.Fatalf("worker=%t resolved %+v",worker,result)
+		if (len(result.Calls) > 0) != worker {
+			t.Fatalf("worker=%t resolved %+v", worker, result)
 		}
 	}
 	hit := recorder.Conditions["REACH#steps[0].when"]
