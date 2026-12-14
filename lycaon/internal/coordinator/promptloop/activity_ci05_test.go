@@ -9,24 +9,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type ci05StreamClient struct {
-	streamFn func(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error)
-}
-
-func (c *ci05StreamClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	return &modelcall.Completion{Content: "ok"}, nil
-}
-
-func (c *ci05StreamClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	return c.streamFn(ctx, req)
-}
 
 type ci05ActivityRecorder struct {
 	mu     sync.Mutex
@@ -76,27 +63,20 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	releasePolicy := make(chan struct{})
 	dispatched := make(chan struct{})
 	releaseDispatch := make(chan struct{})
-
-	// Capture stall snapshot to simulate a delayed old stall callback firing
-	// AFTER same-phase recovery and AFTER outbound_gate transition.
 	stallSnapCh := make(chan observability.PrepStallSnapshot, 4)
 
-	client := &ci05StreamClient{
-		streamFn: func(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-			llm.NotifyDispatch(ctx)
+	provider := &prepScreenedProvider{
+		onStream: func(context.Context) {
 			close(dispatched)
 			<-releaseDispatch
-			ch := make(chan modelcall.StreamChunk, 1)
-			ch <- modelcall.StreamChunk{Delta: "ok", Done: true}
-			close(ch)
-			return ch, nil
 		},
 	}
+	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
 
 	turn := &modelTurn{
 		Deps: ModelDeps{
-			LLM:       client,
-			PrepClock: clock.PhaseClock(),
+			LLMService: llmSvc,
+			PrepClock:  clock.PhaseClock(),
 			OnPrepStall: func(snap observability.PrepStallSnapshot) {
 				stallSnapCh <- snap
 			},
@@ -116,9 +96,9 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 						enteredPolicy <- childCtx
 						select {
 						case <-releasePolicy:
-							return tools.AgentPolicyBinding{}, nil
+							return nil, nil
 						case <-ctx.Done():
-							return tools.AgentPolicyBinding{}, ctx.Err()
+							return nil, ctx.Err()
 						}
 					},
 				},
@@ -152,7 +132,7 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	})
 
 	// 3. Advance 30s without progress -> stalled=true in policy_binding.
-	clock.Advance(observability.PrepStallThreshold)
+	clock.advance(observability.PrepStallThreshold)
 	stalledEv := rec.waitFor(t, "stalled policy_binding lease", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Status == api.ActivityStatusActive && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhasePolicyBinding
 	})
@@ -239,21 +219,29 @@ func TestCI05ActivityLeaseRejectsDelayedSupersededMonitorAndSeq(t *testing.T) {
 	}
 }
 
+type ci05NoCallClient struct {
+	t *testing.T
+}
+
+func (c *ci05NoCallClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	c.t.Error("provider Complete must not be called after 90s local prep stall cancellation")
+	return nil, errors.New("unexpected provider call")
+}
+
+func (c *ci05NoCallClient) Stream(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.t.Error("provider Stream must not be called after 90s local prep stall cancellation")
+	return nil, errors.New("unexpected provider call")
+}
+
 func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 10, 0, 0, time.UTC))
 	rec := newCI05ActivityRecorder()
 	pub := &events.Publisher{ActivityObserver: rec}
 
 	entered := make(chan struct{})
-	client := &ci05StreamClient{
-		streamFn: func(context.Context, modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-			t.Error("provider stream must not be called after 90s local prep stall cancellation")
-			return nil, errors.New("unexpected provider call")
-		},
-	}
 	turn := &modelTurn{
 		Deps: ModelDeps{
-			LLM:       client,
+			LLM:       &ci05NoCallClient{t: t},
 			PrepClock: clock.PhaseClock(),
 		},
 		Context: &promptContext{
@@ -284,12 +272,12 @@ func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 		return ev.Kind == api.ActivityKindPreparingContext && ev.Status == api.ActivityStatusActive
 	})
 	<-entered
-	clock.Advance(observability.PrepStallThreshold)
+	clock.advance(observability.PrepStallThreshold)
 	rec.waitFor(t, "stalled history_read", func(ev api.ActivityEvent) bool {
 		return ev.ActivityID == opened.ActivityID && ev.Stalled && ev.LocalPhase == api.ActivityLocalPhaseHistoryRead
 	})
 
-	clock.Advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
+	clock.advance(observability.PrepNoProgressCancelTimeout - observability.PrepStallThreshold)
 	err := <-errCh
 	if _, ok := observability.AsLocalPreparationStalled(err); !ok {
 		t.Fatalf("expected LocalPreparationStalledError, got %v", err)

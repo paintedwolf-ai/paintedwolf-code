@@ -216,11 +216,14 @@ func TestCredentialWaitClosesLeaseOnRootWithdrawalAndSimultaneousRoots(t *testin
 
 	// Attach a second root while r1 is blocked.
 	r2Dir := t.TempDir()
-	_, err := files.db.Queries.AddProjectRoot(t.Context(), db.AddProjectRootParams{
+	err := files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 		ID:        "r2",
 		ProjectID: "proj-1",
 		Path:      r2Dir,
 		Label:     "extra_root",
+		IsPrimary: 0,
+		AddedAt:   "2026-01-01T00:00:00Z",
+		Kind:      "attached",
 	})
 	testutil.FailErr(t, "attach second root", err)
 
