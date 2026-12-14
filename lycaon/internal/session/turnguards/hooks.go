@@ -114,7 +114,7 @@ func (m *Service) BeforeFinish(
 			return nil
 		})
 	}
-	decision, implState, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, workersIdle, true, turnTools, invokeAllowed)
+	decision, implState := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, workersIdle, true, turnTools, invokeAllowed)
 	if decision.Status == promptresult.EligibilityStatusSideReply || decision.Status == promptresult.EligibilityStatusExempt {
 		return nil, false
 	}
