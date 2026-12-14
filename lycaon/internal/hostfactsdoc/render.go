@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -32,7 +33,11 @@ func Generate(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCat
 		}
 	}
 	profilePath := filepath.Join(moduleRoot, "config", filepath.FromSlash(config.OARProfile.String()))
-	decl, err := oar.LoadEngineDeclaration(profilePath)
+	raw, err := os.ReadFile(profilePath) // #nosec G304 -- bundled profile under moduleRoot
+	if err != nil {
+		return nil, fmt.Errorf("read engine declaration: %w", err)
+	}
+	decl, err := oar.ParseEngineDeclaration(raw)
 	if err != nil {
 		return nil, fmt.Errorf("load engine declaration: %w", err)
 	}

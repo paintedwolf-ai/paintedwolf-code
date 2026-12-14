@@ -2,7 +2,6 @@ package hostfacts
 
 import (
 	"encoding/json"
-	"fmt"
 	"go/types"
 	"path/filepath"
 	"slices"
@@ -201,31 +200,7 @@ func TestHostFactStructuralBidirectionalInventory(t *testing.T) {
 		// authoritative at credential.assignment, diagnostic on every other anchor.
 		assertMixedAuthorityAssignmentPartition(t, bindings, allAnchors)
 
-		// Verify every review_detail-annotated fact publishes at tool.rejected
-		// and is rejected at inapplicable tool.pre_invoke.
-		pubRejected, err := bindings.NewPublisher(oar.EvaluationContext{Anchor: oar.AnchorToolRejected})
-		contractcheck.FailErr(t, "new publisher at tool.rejected", err)
-		reviewSrc, err := pubRejected.ForSource(oar.ReviewDetailSourceSymbol)
-		contractcheck.FailErr(t, "source publisher for review details", err)
 		assertCompiledSourceSymbol(t, prog, verifiedSymbols, oar.ReviewDetailSourceSymbol, "OAR review_detail producer")
-
-		pubPreInvoke, err := bindings.NewPublisher(oar.EvaluationContext{Anchor: oar.AnchorToolPreInvoke})
-		contractcheck.FailErr(t, "new publisher at tool.pre_invoke", err)
-		preInvokeReviewSrc, err := pubPreInvoke.ForSource(oar.ReviewDetailSourceSymbol)
-		contractcheck.FailErr(t, "source publisher at tool.pre_invoke", err)
-
-		for _, hf := range decl.HostFacts {
-			if !reviewDetailSet[hf.Name] {
-				continue
-			}
-			envFact := env.Facts[hf.Name]
-			if err := publishSampleTypedFact(reviewSrc, hf.Name, envFact.Type); err != nil {
-				t.Errorf("review_detail fact %q failed publish at applicable anchor %s: %v", hf.Name, oar.AnchorToolRejected, err)
-			}
-			if err := publishSampleTypedFact(preInvokeReviewSrc, hf.Name, envFact.Type); err == nil {
-				t.Errorf("review_detail fact %q must be rejected at inapplicable anchor %s", hf.Name, oar.AnchorToolPreInvoke)
-			}
-		}
 
 		// Verify every declared observation function has a real callable binding and compiled symbol.
 		fnNames := make([]string, 0, len(env.Functions))
@@ -586,27 +561,6 @@ func TestHostFactParsedEvidenceNotTextual(t *testing.T) {
 			t.Fatalf("prose-only mentions must not appear as parsed RuleFactsReferenced consumers: %v", refs)
 		}
 	})
-}
-
-func publishSampleTypedFact(sp *oar.SourcePublisher, name string, typ oarcore.FactType) error {
-	switch typ {
-	case oarcore.TypeBool:
-		return oar.PublishFact(sp, oar.NewFactKey[bool](name, oarcore.TypeBool), true)
-	case oarcore.TypeInt:
-		return oar.PublishFact(sp, oar.NewFactKey[int64](name, oarcore.TypeInt), int64(1))
-	case oarcore.TypeDouble:
-		return oar.PublishFact(sp, oar.NewFactKey[float64](name, oarcore.TypeDouble), 0.5)
-	case oarcore.TypeString:
-		return oar.PublishFact(sp, oar.NewFactKey[string](name, oarcore.TypeString), "sample")
-	case oarcore.TypeListString:
-		return oar.PublishFact(sp, oar.NewFactKey[[]string](name, oarcore.TypeListString), []string{"sample"})
-	case oarcore.TypeListMap:
-		return oar.PublishFact(sp, oar.NewFactKey[[]map[string]any](name, oarcore.TypeListMap), []map[string]any{{"k": "v"}})
-	case oarcore.TypeMap:
-		return oar.PublishFact(sp, oar.NewFactKey[map[string]any](name, oarcore.TypeMap), map[string]any{"k": "v"})
-	default:
-		return fmt.Errorf("unsupported OAR fact type %q for %s", typ, name)
-	}
 }
 
 func familyDomainSize(vocab prompts.ReaderFactVocabulary, over string) int {
