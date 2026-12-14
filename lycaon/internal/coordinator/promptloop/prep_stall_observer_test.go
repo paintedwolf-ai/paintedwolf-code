@@ -2,6 +2,7 @@ package promptloop
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,7 +11,11 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/policytest"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -75,49 +80,79 @@ func (c *prepTestClock) advance(d time.Duration) {
 	c.mu.Unlock()
 }
 
-type prepGateStreamClient struct {
-	beforeDispatch func(ctx context.Context) error
-	onDispatch     func(ctx context.Context)
-	dispatches     atomic.Int64
+type prepDirectStreamClient struct {
+	onDispatch func(ctx context.Context)
+	dispatches atomic.Int64
 }
 
-func (*prepGateStreamClient) OwnsDispatchObserver() bool { return true }
-
-func (c *prepGateStreamClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+func (c *prepDirectStreamClient) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
 	return &modelcall.Completion{Content: "ok", ProviderID: "test", Model: "test-model", FinishReason: "end_turn"}, nil
 }
 
-func (c *prepGateStreamClient) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	if c.beforeDispatch != nil {
-		if err := c.beforeDispatch(ctx); err != nil {
-			return nil, err
-		}
-	}
-	if ctx.Err() != nil {
-		return nil, context.Cause(ctx)
-	}
-	inner := llm.WithClientDispatch(prepStreamSink{parent: c})
-	return inner.Stream(ctx, req)
-}
-
-type prepStreamSink struct {
-	parent *prepGateStreamClient
-}
-
-func (s prepStreamSink) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	return s.parent.Complete(ctx, req)
-}
-
-func (s prepStreamSink) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	s.parent.dispatches.Add(1)
-	if s.parent.onDispatch != nil {
-		s.parent.onDispatch(ctx)
+func (c *prepDirectStreamClient) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	c.dispatches.Add(1)
+	if c.onDispatch != nil {
+		c.onDispatch(ctx)
 	}
 	ch := make(chan modelcall.StreamChunk, 2)
 	ch <- modelcall.StreamChunk{Content: "ok", ProviderID: "test", Model: "test-model"}
 	ch <- modelcall.StreamChunk{Done: true, FinishReason: "end_turn", ProviderID: "test", Model: "test-model"}
 	close(ch)
 	return ch, nil
+}
+
+type prepScreenedProvider struct {
+	onStream   func(ctx context.Context)
+	dispatches atomic.Int64
+}
+
+func (p *prepScreenedProvider) ID() string                       { return "test-screened" }
+func (p *prepScreenedProvider) Name() string                     { return "Test Screened" }
+func (p *prepScreenedProvider) Profile() providerprofile.Profile { return providerprofile.Default() }
+func (p *prepScreenedProvider) Models() []modelinfo.Entry {
+	return []modelinfo.Entry{{ID: "test-model", ContextLength: 200000, MaxTokens: 4096}}
+}
+func (p *prepScreenedProvider) Complete(context.Context, modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	p.dispatches.Add(1)
+	return &modelcall.Completion{Content: "ok", ProviderID: p.ID(), Model: "test-model", FinishReason: "end_turn"}, nil
+}
+func (p *prepScreenedProvider) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	p.dispatches.Add(1)
+	if p.onStream != nil {
+		p.onStream(ctx)
+	}
+	ch := make(chan modelcall.StreamChunk, 2)
+	ch <- modelcall.StreamChunk{Content: "ok", ProviderID: p.ID(), Model: "test-model"}
+	ch <- modelcall.StreamChunk{Done: true, FinishReason: "end_turn", ProviderID: p.ID(), Model: "test-model"}
+	close(ch)
+	return ch, nil
+}
+
+func buildScreenedPromptLoopService(
+	t *testing.T,
+	provider *prepScreenedProvider,
+	evidenceFn func(ctx context.Context, projectID, rootSessionID string) ([]secretmatch.Remembered, error),
+) *llm.Service {
+	t.Helper()
+	t.Setenv("LYCAON_LLM_MOCK", "0")
+	t.Setenv("LYCAON_LLM_MANUAL", "0")
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build matcher", err)
+	screen := llm.NewModelSecretScreen(matcher, nil)
+	screen.SetManagedSecretEvidence(evidenceFn)
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
+	testutil.FailErr(t, "open provider catalog", err)
+	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
+	testutil.FailErr(t, "build provider registry", err)
+	reg.SetOutboundSecretScreen(screen)
+	testutil.FailErr(t, "register screened provider", reg.Register(provider))
+	policy := policytest.New(t, llm.ModelPolicy{
+		Coordinator: llm.ModelRef{ProviderID: provider.ID(), Model: "test-model"},
+	})
+	return &llm.Service{
+		Registry: reg,
+		Router:   llm.NewStaticModelRouter(policy),
+	}
 }
 
 func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallbacks(t *testing.T) {
@@ -129,22 +164,31 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			releaseOnce := sync.OnceFunc(func() { close(release) })
 			defer releaseOnce()
 
-			client := &prepGateStreamClient{}
-			if phaseKind == "outbound_gate" {
-				client.beforeDispatch = func(ctx context.Context) error {
+			sess := &api.Session{ID: "sess-obs-" + phaseKind, ProjectID: "proj-1", Posture: api.SessionPostureBuild}
+			ownerCh := make(chan observability.PrepStallSnapshot, 2)
+			ctxObserverCh := make(chan observability.PrepStallSnapshot, 2)
+
+			directClient := &prepDirectStreamClient{}
+			screenedProvider := &prepScreenedProvider{}
+			modelDeps := ModelDeps{
+				PrepClock:   clock.PhaseClock(),
+				OnPrepStall: func(snap observability.PrepStallSnapshot) { ownerCh <- snap },
+			}
+			if phaseKind == "assembly" {
+				// Keep direct LLM injection covered for assembly stalls.
+				modelDeps.LLM = directClient
+			} else {
+				// Exercise the real sessionRoutingClient LLMService registry/router screened path.
+				modelDeps.LLMService = buildScreenedPromptLoopService(t, screenedProvider, func(ctx context.Context, _, _ string) ([]secretmatch.Remembered, error) {
 					_, span := observability.BeginBlockingPhase(ctx, "outbound_required_wait", nil,
 						"owner_job_seq", uint64(9), "owner_call_id", "owner-9", "joined_job_id", "gate-job-9")
 					defer span.End(nil)
 					close(entered)
-					// Even if dependency ignores ctx.Done and returns nil after cancel, transport must not run.
+					// Even if screening ignores ctx.Done and returns nil after cancel, transport must not run.
 					<-release
-					return nil
-				}
+					return nil, nil
+				})
 			}
-
-			sess := &api.Session{ID: "sess-obs-" + phaseKind, ProjectID: "proj-1", Posture: api.SessionPostureBuild}
-			ownerCh := make(chan observability.PrepStallSnapshot, 2)
-			ctxObserverCh := make(chan observability.PrepStallSnapshot, 2)
 
 			deps := PromptLoopDeps{
 				Context: ContextDeps{
@@ -164,11 +208,7 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 						return h, nil
 					},
 				},
-				Model: ModelDeps{
-					LLM:         client,
-					PrepClock:   clock.PhaseClock(),
-					OnPrepStall: func(snap observability.PrepStallSnapshot) { ownerCh <- snap },
-				},
+				Model: modelDeps,
 				Projection: ProjectionDeps{
 					AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
 					UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
@@ -192,12 +232,6 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			}()
 
 			testutil.AwaitClosed(t, phaseKind+" entered", entered)
-			select {
-			case <-clock.armed:
-			case <-time.After(2 * time.Second):
-				t.Fatal("clock did not arm")
-			}
-
 			clock.advance(30 * time.Second)
 			var ctxSnap, ownerSnap observability.PrepStallSnapshot
 			select {
@@ -225,7 +259,7 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			case <-time.After(3 * time.Second):
 				t.Fatalf("%s: turn did not exit after cancel", phaseKind)
 			}
-			if got := client.dispatches.Load(); got != 0 {
+			if got := directClient.dispatches.Load() + screenedProvider.dispatches.Load(); got != 0 {
 				t.Fatalf("%s: late transport occurred after stall cancel: %d dispatches", phaseKind, got)
 			}
 		})
@@ -243,7 +277,7 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 		defer closeProgress()
 		defer closeDispatch()
 
-		client := &prepGateStreamClient{
+		client := &prepDirectStreamClient{
 			onDispatch: func(context.Context) {
 				close(dispatched)
 			},
@@ -293,13 +327,6 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 		}()
 
 		testutil.AwaitClosed(t, "progressing_work entered", entered)
-		select {
-		case <-clock.armed:
-		case <-time.After(2 * time.Second):
-			t.Fatal("clock did not arm")
-		}
-
-		// Stall at 30s, capture snapshot.
 		clock.advance(30 * time.Second)
 		var snap observability.PrepStallSnapshot
 		select {
@@ -316,7 +343,6 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 		// Release dispatch and verify turn succeeds with 1 transport write (no stale cancel!).
 		closeDispatch()
 		testutil.AwaitClosed(t, "dispatched after progress", dispatched)
-		// Also invoke stale snap.Cancel() after dispatch -> still a no-op.
 		snap.Cancel()
 
 		select {
@@ -330,7 +356,7 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 		}
 	})
 
-	t.Run("dispatch_interleaving_stale_cancel_preserves_normal_provider_stream", func(t *testing.T) {
+	t.Run("dispatch_interleaving_stale_cancel_and_watchdog_stopped_for_live_stream", func(t *testing.T) {
 		clock := newPrepTestClock(time.Date(2026, 12, 14, 18, 0, 0, 0, time.UTC))
 		gateEntered := make(chan struct{})
 		proceedGate := make(chan struct{})
@@ -341,26 +367,26 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 		defer closeGate()
 		defer closeStream()
 
-		client := &prepGateStreamClient{
-			beforeDispatch: func(ctx context.Context) error {
-				_, span := observability.BeginBlockingPhase(ctx, "outbound_gate_race", nil,
-					"owner_job_seq", uint64(19), "joined_job_id", "gate-race-19")
-				defer span.End(nil)
-				close(gateEntered)
-				<-proceedGate
-				return nil
-			},
-			onDispatch: func(ctx context.Context) {
+		provider := &prepScreenedProvider{
+			onStream: func(ctx context.Context) {
 				close(streamChunkReady)
 				<-streamProceed
 				if ctx.Err() != nil {
-					t.Errorf("live provider stream context canceled by stale stall callback: %v", context.Cause(ctx))
+					t.Errorf("live provider stream context canceled after dispatch: %v", context.Cause(ctx))
 				}
 			},
 		}
+		svc := buildScreenedPromptLoopService(t, provider, func(ctx context.Context, _, _ string) ([]secretmatch.Remembered, error) {
+			_, span := observability.BeginBlockingPhase(ctx, "outbound_gate_race", nil,
+				"owner_job_seq", uint64(19), "joined_job_id", "gate-race-19")
+			defer span.End(nil)
+			close(gateEntered)
+			<-proceedGate
+			return nil, nil
+		})
 
 		sess := &api.Session{ID: "sess-dispatch-race", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
-		stalledCh := make(chan observability.PrepStallSnapshot, 2)
+		stalledCh := make(chan observability.PrepStallSnapshot, 4)
 		deps := PromptLoopDeps{
 			Context: ContextDeps{
 				Tools:  toolstest.NewRegistry(),
@@ -373,7 +399,7 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 				},
 			},
 			Model: ModelDeps{
-				LLM:         client,
+				LLMService:  svc,
 				PrepClock:   clock.PhaseClock(),
 				OnPrepStall: func(snap observability.PrepStallSnapshot) { stalledCh <- snap },
 			},
@@ -403,8 +429,9 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			t.Fatal("expected outbound gate stall at 30s")
 		}
 
-		// Release gate so NotifyDispatch -> gateMon.Stop() runs, then fire concurrent stale Cancel()s
-		// while the provider stream is live.
+		// Release screening so real screened dispatch notifies observer -> gateMon.Stop() runs,
+		// then fire concurrent stale Cancel()s AND advance the prep clock by 120s while the
+		// provider stream is live: neither may trip the preparation watchdog or cancel the stream.
 		closeGate()
 		testutil.AwaitClosed(t, "provider stream dispatched", streamChunkReady)
 		var wg sync.WaitGroup
@@ -416,15 +443,16 @@ func TestPrepStallObserverBothPhasesPreserveObserverCancelAndRejectStaleCallback
 			}()
 		}
 		wg.Wait()
+		clock.advance(120 * time.Second)
 		closeStream()
 
 		select {
 		case err := <-done:
-			testutil.FailErr(t, "normal provider stream must survive stale cancellation", err)
+			testutil.FailErr(t, "already-dispatched provider stream must survive stale cancel and 120s clock advance", err)
 		case <-time.After(3 * time.Second):
 			t.Fatal("turn did not complete")
 		}
-		if got := client.dispatches.Load(); got != 1 {
+		if got := provider.dispatches.Load(); got != 1 {
 			t.Fatalf("dispatches = %d, want 1", got)
 		}
 	})
