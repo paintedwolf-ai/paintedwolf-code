@@ -176,7 +176,12 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 	}
 	failure := probe.register(t, awaitstore.Condition{Kind: "worker_failed", Handles: []string{"job-failed"}}, watch.Authority{})
 	held := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{"job-held"}}, watch.Authority{})
-	unknown := probe.register(t, awaitstore.Condition{Kind: "next_worker_done", Handles: []string{"job-unknown"}}, watch.Authority{})
+	unknown, err := ws.Register(t.Context(), watch.RegisterRequest{
+		Owner:        probe.owner,
+		InvocationID: "ingress-next_worker_done-unknown",
+		Conditions:   []awaitstore.Condition{{Kind: "next_worker_done", Handles: []string{"job-unknown"}}},
+	})
+	testutil.FailErr(t, "register unknown status watch", err)
 	for _, st := range []string{"complete", "failed", "needs_decision", "held"} {
 		_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-"+st, st, "done")
 	}
@@ -186,8 +191,8 @@ func TestWatchProducersHooksAndOutcomeBridge(t *testing.T) {
 
 	_ = bridge.OnWorkerWatchTerminal(t.Context(), parent.ID, "job-failed", "failed", "done")
 	probe.expectMatch(t, failure, "worker_failed")
-	probe.expectMatch(t, held, "held")
-	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown); err != nil || insp.LatestMatch != nil {
+	probe.expectMatch(t, held, "next_worker_done")
+	if insp, err := ws.Inspect(t.Context(), probe.owner, unknown.Handle); err != nil || insp.LatestMatch != nil {
 		t.Fatalf("unknown summary status unexpectedly matched: insp=%+v err=%v", insp, err)
 	}
 
