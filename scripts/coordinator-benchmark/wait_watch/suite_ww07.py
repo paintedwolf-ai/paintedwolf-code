@@ -44,7 +44,7 @@ from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from progress import save  # noqa: E402
 
 from wait_watch.barriers import TimerGuard  # noqa: E402
-from wait_watch.checker import SCHEMA_VERSION  # noqa: E402
+from wait_watch.checker import DesktopObservers, SCHEMA_VERSION  # noqa: E402
 from wait_watch.driver import WaitWatchDriver, _git_head, _host_identity  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
@@ -263,13 +263,13 @@ def _build_slot_bundle(
         "error": error,
         "checks": checks,
         "expectations": {"expected_outcome": "pass", "slot_id": slot_id},
-        "observers": {
-            "source": source_obs.snapshot(),
-            "storage": storage_snap,
-            "admission": admission_obs.snapshot(),
-            "rendered_input": rendered_obs.snapshot(),
-            "den": DenObserver(status="not_run", os_name=host["os"]).snapshot(),
-        },
+        "observers": DesktopObservers(
+            source=source_obs.snapshot(),
+            storage=storage_snap,
+            admission=admission_obs.snapshot(),
+            rendered_input=rendered_obs.snapshot(),
+            den=DenObserver(status="not_run", os_name=host["os"]).snapshot(),
+        ),
         "sha256_digests": {},
     }
     bundle["sha256_digests"]["bundle_payload"] = canonical_sha256(bundle["checks"])

@@ -16,7 +16,7 @@ __all__ = (
     "TOOL_RESULT_OUTCOMES", "failed_tool_outcome", "routing_policy", "select_model",
     "approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc",
     "editor_replace_request", "editor_content_request", "source_write_request", "source_restore_request",
-    "source_transfer_request", "project_removal_request",
+    "source_transfer_request", "project_removal_request", "recording_provider",
     "complete_leg_request",
     "secret_create_request", "tool_call", "worker_task", "workflow_request",
 )
@@ -41,6 +41,14 @@ def editor_replace_request(*, operation_id: str, client_id: str, expected_revisi
                                  content=content, eol=eol),
         "mixed_eol": mixed_eol,
         "history_vector": history_vector, "session_id": session_id,
+    }
+
+
+def recording_provider(*, provider_id: str, label: str, endpoint: str, model_id: str) -> dict[str, Any]:
+    return {
+        "id": provider_id, "kind": "openai-compatible", "label": label,
+        "base_url": endpoint + "/v1", "requires_api_key": False,
+        "models": [{"id": model_id, "context_length": 200000}],
     }
 
 

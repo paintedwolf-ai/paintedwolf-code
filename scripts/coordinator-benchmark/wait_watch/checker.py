@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from typing import Any
+from typing import Any, TypedDict
 
 SCHEMA_VERSION = 1
 
@@ -24,7 +24,19 @@ POSITIVE_CONTROL_NAMES = (
     "retention_gaps",
 )
 
-REQUIRED_OBSERVERS = ("source", "storage", "admission", "rendered_input")
+
+class CoreObservers(TypedDict):
+    source: dict
+    storage: dict
+    admission: dict
+    rendered_input: dict
+
+
+class DesktopObservers(CoreObservers):
+    den: dict
+
+
+REQUIRED_OBSERVERS = tuple(CoreObservers.__annotations__)
 
 
 def _digest(obj: Any) -> str:

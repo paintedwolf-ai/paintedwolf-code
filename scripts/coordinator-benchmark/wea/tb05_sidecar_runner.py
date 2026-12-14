@@ -51,6 +51,7 @@ from wea.tb05_edits import (
     build_read_call,
     build_route_write_call,
     build_tb05_slot_catalog,
+    edit_verdict,
     evaluate_e01_slot,
     evaluate_e02_slot,
     evaluate_e03_slot,
@@ -991,12 +992,7 @@ def run_sidecar_batch(
                         prov=prov,
                         typed_result={"error": f"{type(exc).__name__}: {exc}"},
                         independent_observation={"error": str(exc)},
-                        verdict={
-                            "verdict": "fail",
-                            "passed": False,
-                            "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                            "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                        },
+                        verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                         duration_ms=0,
                     )
                 receipts.append(rec)
@@ -1032,12 +1028,7 @@ def run_sidecar_batch(
                 prov=prov,
                 typed_result={"error": f"{type(exc).__name__}: {exc}"},
                 independent_observation={"error": str(exc)},
-                verdict={
-                    "verdict": "fail",
-                    "passed": False,
-                    "failures": [{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}],
-                    "failed_rule_ids": ["SLOT_RUNTIME_EXCEPTION"],
-                },
+                verdict=edit_verdict([{"rule_id": "SLOT_RUNTIME_EXCEPTION", "message": str(exc)}]),
                 duration_ms=int((time.monotonic() - t0) * 1000),
             )
         receipts.append(rec)
