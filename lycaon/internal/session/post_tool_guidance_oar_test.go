@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
+	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,6 +44,13 @@ func newPostToolGuidanceManager(t *testing.T) *Host {
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	pipeline.EnableAnchor(oar.AnchorCredentialAssignment)
 	mgr, _ := newTestManager(t)
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
+	testutil.FailErr(t, "build secretmatch matcher", err)
+	mgr.Coordinator.Feedback.SetAdvisoryRetention(policyfeedback.AdvisoryRetentionDeps{
+		ScreenText: func(ctx context.Context, _ string, text string) (string, error) {
+			return matcher.RedactString(ctx, text), nil
+		},
+	})
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(rejectFmt, nil))
 	return mgr
