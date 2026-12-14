@@ -502,7 +502,7 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 }
 
 func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
-	return observability.BeginBlockingPhase(ctx, "credential_build", func() []any {
+	return observability.BeginBlockingPhase(ctx, "credential_step", func() []any {
 		return []any{
 			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
 			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
