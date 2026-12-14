@@ -54,6 +54,7 @@ import {
   LLM_RETRY_REASON,
   MESSAGE_ROLE,
 } from "../../api/vocab.generated.ts";
+import { TOOL_ACTIVITY_ROLE, TOOL_CARD_KIND } from "../tool/tool-presentation-vocab.ts";
 
 /** Signal source breaks equal-weight ties. */
 export type ActivityLabelSource =
@@ -208,11 +209,11 @@ function waitConditionsLabel(triggers: readonly string[]): string | null {
 }
 
 function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
-  if (part.args?.background === true && part.kind === "command") {
+  if (part.args?.background === true && part.kind === TOOL_CARD_KIND.COMMAND) {
     return THINKING_BACKGROUND_COMMAND_LABEL;
   }
   const tool = presentedToolName(part.tool);
-  if (catalogOwn(TOOL_ACTIVITY_PRESENTATION, tool)?.role === "endpoint" && isLoopbackTarget(part.args)) {
+  if (catalogOwn(TOOL_ACTIVITY_PRESENTATION, tool)?.role === TOOL_ACTIVITY_ROLE.ENDPOINT && isLoopbackTarget(part.args)) {
     return "Testing endpoint";
   }
   const mapped = catalogOwn(TOOL_CHICKLET_RUNNING_LABELS, tool);

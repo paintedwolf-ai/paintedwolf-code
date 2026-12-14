@@ -34,6 +34,7 @@ import {
   TOOL_CARD_KINDS,
   type ToolCardKind,
 } from "./tool-presentation.generated.ts";
+import { TOOL_CARD_KIND } from "./tool-presentation-vocab.ts";
 import { MESSAGE_ORIGIN_EXTERNALLY_AUTHORED } from "../../api/message-origin.generated.ts";
 import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
@@ -44,6 +45,8 @@ import {
 import {
   ACTION_FACT_KIND,
   BACKGROUND_PROCESS_TERMINATION_REASON,
+  COMMAND_ACTIVITY_STATE,
+  COMMAND_PROGRAM_STATE,
   INVOCATION_STATUS,
   TOOL_RESULT_OUTCOME,
 } from "../../api/vocab.generated.ts";
@@ -133,7 +136,8 @@ const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  return catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName)) ?? "generic";
+  const kind = catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName));
+  return kind === undefined ? TOOL_CARD_KIND.GENERIC : kind;
 }
 
 function toolOutputText(msg?: Message): string | null {
@@ -172,8 +176,8 @@ function statusFromToolResult(
   }
   const program = resultMsg?.tool_result?.command_program;
   if (program) {
-    if (program.state === "running" || program.state === "waiting") return "running";
-    if (program.state !== "completed") return "error";
+    if (program.state === COMMAND_PROGRAM_STATE.RUNNING || program.state === COMMAND_PROGRAM_STATE.WAITING) return "running";
+    if (program.state !== COMMAND_PROGRAM_STATE.COMPLETED) return "error";
     return withHandle(resultMsg?.tool_result?.process)?.running ? "running" : "completed";
   }
   if (!output && !resultMsg?.tool_result?.content_ref) return "running";
@@ -187,7 +191,7 @@ function statusFromToolResult(
 function processDisplayStatus(snapshot: BackgroundProcessSnapshot): ToolPartStatus {
   if (snapshot.running) return "running";
   const state = snapshot.activity?.state;
-  return state === "failed" || state === "refused" || snapshot.terminationReason === BACKGROUND_PROCESS_TERMINATION_REASON.TIMED_OUT ? "error" : "completed";
+  return state === COMMAND_ACTIVITY_STATE.FAILED || state === COMMAND_ACTIVITY_STATE.REFUSED || snapshot.terminationReason === BACKGROUND_PROCESS_TERMINATION_REASON.TIMED_OUT ? "error" : "completed";
 }
 
 /** Resolves status against the live process mirror. */

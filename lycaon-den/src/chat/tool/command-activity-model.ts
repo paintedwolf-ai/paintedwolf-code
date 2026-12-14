@@ -3,6 +3,7 @@ import { activitySpanEntryKey, type ActivitySpanEntry } from "../transcript/proj
 import type { ToolPartView } from "./tool-part-model.ts";
 import { addReceiptScope, commandActivityStatus, FORM_PROGRAM_TOOLS, isOutputReadTool, programActivityFacts, receiptScope, resolveCommandActivityProgram } from "./command-activity-facts.ts";
 import { createCommandActivityMemory, type ActivityCallMemory, type CommandActivityMemory } from "./command-activity-memory.ts";
+import { COMMAND_ACTIVITY_PHASE } from "../../api/vocab.generated.ts";
 
 /** Groups rank within their host phase by the tier the host declares. */
 const ACTIVITY_PHASE_RANK = { inspect: 10, execute: 20, mutate: 30 } as const satisfies Record<NonNullable<CommandActivity["phase"]>, number>;
@@ -98,7 +99,7 @@ export function createCommandActivityProjection(memory = createCommandActivityMe
       for (const [index, fact] of facts.entries()) {
         const identity = activityIdentity(program.id, fact.id);
         const membership = state.activities.get(identity);
-        const canLead = programTool && fact.phase === "inspect" && !fact.job_handle;
+        const canLead = programTool && fact.phase === COMMAND_ACTIVITY_PHASE.INSPECT && !fact.job_handle;
         if (!canLead) lastRow = undefined;
         const preceding = index === 0 && lastRow?.commandActivity?.fact.group === fact.group ? lastRow : undefined;
         const target = membership?.folded ? rows.get(membership.rowKey)

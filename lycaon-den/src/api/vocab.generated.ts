@@ -3,6 +3,7 @@
 
 import type {
   ActionFactKind,
+  ActionResultOutcome,
   ActivityKind,
   ActivityStatus,
   AdvisoryKind,
@@ -39,14 +40,24 @@ import type {
   BlueprintStatus,
   BlueprintTranscriptStatus,
   BoardDetailLevel,
+  BriefingAttemptStatus,
   BriefingFailureKind,
   BriefingFailureStage,
+  BriefingTextForm,
   CLIOpenAction,
   CheckpointKind,
   CheckpointStatus,
   CitationGroundingCheckStatus,
   CitationVerdict,
   CodeScanStatus,
+  CommandActivityPhase,
+  CommandActivityState,
+  CommandExecutionState,
+  CommandProgramProgressState,
+  CommandProgramState,
+  CommandProgressReceiptState,
+  CommitComparisonStage,
+  CompletionLegStatus,
   CompletionReportAskEffort,
   CompletionReportDefectCode,
   CompletionReportFindingDisposition,
@@ -65,7 +76,9 @@ import type {
   CoordinatorBatchPhase,
   CostEstimateCoverage,
   CostScope,
+  DetectionPackRejectCode,
   DraftStatus,
+  EditorActionPreset,
   ElevatedAccessEffect,
   EventScopeKind,
   EventTopic,
@@ -74,6 +87,7 @@ import type {
   ExtensionDiagnosticSeverity,
   ExtensionMetaPackStatus,
   ExtensionPackKind,
+  ExtensionPackageChangeKind,
   ExtensionSuggestionStatus,
   ExtensionUnitStatus,
   ExtensionsDesiredScope,
@@ -95,6 +109,7 @@ import type {
   FindingLevel,
   FormatTool,
   FullPassMemberPhase,
+  HistoryStorageLaneId,
   HostCapability,
   HostContinuationFailure,
   HostResourceAccess,
@@ -105,13 +120,21 @@ import type {
   HostResourceLocalServiceTransport,
   HostResourcePromptMode,
   HostResourceStatus,
+  InvocationEvidencePolicy,
+  InvocationLifecycle,
+  InvocationRecoveryPolicy,
+  InvocationReversibility,
   InvocationStatus,
   LLMCallStatus,
   LLMRetryReason,
   LandedChangeScope,
   LegStatus,
   LocalDataBucketId,
+  LocalModelSelectionState,
+  LocalRuntimeState,
   LogFormat,
+  LoopbackHolderKind,
+  ManagedFilesState,
   McpCheckRowStatus,
   McpCredentialWire,
   McpProviderClass,
@@ -134,6 +157,7 @@ import type {
   NoticeScope,
   NoticeTier,
   OutlineKind,
+  PackageIdentityStatus,
   PersonRole,
   PoolSelection,
   PresenceAuthenticator,
@@ -142,6 +166,7 @@ import type {
   ProgressChangeKind,
   ProgressState,
   ProjectEventAction,
+  ProjectRemovalCheckState,
   PromptCacheTier,
   PromptReferenceKind,
   ProviderEndpointStyle,
@@ -150,6 +175,7 @@ import type {
   RewindMode,
   ScanCategory,
   ScanCoverageStatus,
+  ScanGuidanceSeverity,
   ScanTargetKind,
   ScanTrigger,
   ScanWarningKind,
@@ -159,8 +185,10 @@ import type {
   SearchIssueReason,
   SearchReplaceHunkContext,
   SearchReplacePreviewState,
+  SearchReplaceSkipReason,
   SearchResultStatus,
   SearchScopeMode,
+  SecretIgnoreStatus,
   SecretScreenStatus,
   SecretSpanState,
   SessionBackgroundDirectStatus,
@@ -174,18 +202,27 @@ import type {
   SettingsArea,
   SettingsScope,
   SocketCapabilityAuthority,
+  SourceCaptureState,
   SourceChangeOp,
   SourceChangeOrigin,
   SourceCommandWindowState,
+  SourceContentAvailability,
   SourceEncoding,
   SourceGitChangeKind,
   SourceGitHistoryState,
   SourceHeadMatch,
   SourceIndexState,
+  SourceOperationPhase,
+  SourceOperationState,
+  SourceStepBriefingScopeKind,
   SourceSymbolKind,
   SourceTipState,
   SourceTreeSectionKind,
+  SourceVerdict,
   SourceVerify,
+  SourceVersionState,
+  SourceViewKind,
+  SourceViewState,
   SourceWatchState,
   SourceWindowBoundaryReason,
   SourceWindowCoverage,
@@ -193,6 +230,8 @@ import type {
   SourceWorkspaceKind,
   SpawnReason,
   TaskScopeMode,
+  ThinkingCapabilityState,
+  ThinkingMode,
   ToolResultOutcome,
   ToolResultUiVisibility,
   TrustSurfaceGroup,
@@ -209,10 +248,13 @@ import type {
   WaitDeliveryState,
   WakeReason,
   WakeState,
+  WebResearchCredentialSource,
   WebResearchProviderKind,
   WebResearchProviderRole,
   WebSearchProvider,
   WorkerBlockerClass,
+  WorkerDependencyState,
+  WorkerInstructOutcome,
   WorkerInstructionStatus,
   WorkerMergeStatus,
   WorkerMessageSenderRole,
@@ -221,6 +263,7 @@ import type {
   WorkerPromotePathOutcome,
   WorkerPromoteResolutionAction,
   WorkerResultDisposition,
+  WorkerRosterWorkspaceState,
   WorkerState,
   WorkerStateReason,
   WorkerStatus,
@@ -251,6 +294,31 @@ export const ACTION_FACT_KIND = {
   CONTAINMENT: "containment",
   LOADED_BY: "loaded_by",
 } as const satisfies Record<string, ActionFactKind>;
+
+export const ACTION_RESULT_OUTCOME = {
+  PASSED: "passed",
+  FAILED: "failed",
+  REFUSED: "refused",
+  INTERRUPTED: "interrupted",
+  COMPLETED: "completed",
+  CREATED: "created",
+  UPDATED: "updated",
+  DELETED: "deleted",
+  MOVED: "moved",
+  COPIED: "copied",
+  COMMITTED: "committed",
+  MERGED: "merged",
+  CHECKED_OUT: "checked_out",
+  ANSWERED: "answered",
+  APPROVED: "approved",
+  DECLINED: "declined",
+  PASS: "pass",
+  FAIL: "fail",
+  CAPTURED: "captured",
+  LOADED: "loaded",
+  CANCELLATION_REQUESTED: "cancellation_requested",
+  CANCELED: "canceled",
+} as const satisfies Record<string, ActionResultOutcome>;
 
 export const ACTIVITY_KIND = {
   PREPARING_CONTEXT: "preparing_context",
@@ -903,6 +971,15 @@ export const BOARD_DETAIL_LEVEL = {
   FORENSIC: "forensic",
 } as const satisfies Record<string, BoardDetailLevel>;
 
+export const BRIEFING_ATTEMPT_STATUS = {
+  ABSENT: "absent",
+  IDLE: "idle",
+  PENDING: "pending",
+  COMPLETE: "complete",
+  FAILED: "failed",
+  CANCELED: "canceled",
+} as const satisfies Record<string, BriefingAttemptStatus>;
+
 export const BRIEFING_FAILURE_KIND = {
   UNAVAILABLE_GENERATOR: "unavailable_generator",
   SLOT_BUSY: "slot_busy",
@@ -923,6 +1000,16 @@ export const BRIEFING_FAILURE_STAGE = {
   GENERATION: "generation",
   PARSE: "parse",
 } as const satisfies Record<string, BriefingFailureStage>;
+
+export const BRIEFING_TEXT_FORM = {
+  PROSE: "prose",
+  LITERAL: "literal",
+  RECENT_RESULTS: "recent_results",
+  ACTION: "action",
+  RECEIPTS: "receipts",
+  CALL_RESULT: "call_result",
+  DIFFS: "diffs",
+} as const satisfies Record<string, BriefingTextForm>;
 
 export const CLI_OPEN_ACTION = {
   OPEN: "open",
@@ -963,6 +1050,68 @@ export const CODE_SCAN_STATUS = {
   CANCELED: "canceled",
   SUPERSEDED: "superseded",
 } as const satisfies Record<string, CodeScanStatus>;
+
+export const COMMAND_ACTIVITY_PHASE = {
+  INSPECT: "inspect",
+  EXECUTE: "execute",
+  MUTATE: "mutate",
+} as const satisfies Record<string, CommandActivityPhase>;
+
+export const COMMAND_ACTIVITY_STATE = {
+  RUNNING: "running",
+  WAITING: "waiting",
+  COMPLETED: "completed",
+  REFUSED: "refused",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, CommandActivityState>;
+
+export const COMMAND_EXECUTION_STATE = {
+  PREPARED: "prepared",
+  WAITING: "waiting",
+  RUNNING: "running",
+  COMPLETED: "completed",
+  REFUSED: "refused",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+} as const satisfies Record<string, CommandExecutionState>;
+
+export const COMMAND_PROGRAM_PROGRESS_STATE = {
+  UNCHANGED: "unchanged",
+  COMMITTED: "committed",
+  REJECTED: "rejected",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, CommandProgramProgressState>;
+
+export const COMMAND_PROGRAM_STATE = {
+  RUNNING: "running",
+  WAITING: "waiting",
+  COMPLETED: "completed",
+  REJECTED: "rejected",
+  FAILED: "failed",
+  INTERRUPTED: "interrupted",
+} as const satisfies Record<string, CommandProgramState>;
+
+export const COMMAND_PROGRESS_RECEIPT_STATE = {
+  RUNNING: "running",
+  UNCHANGED: "unchanged",
+  COMMITTED: "committed",
+  REJECTED: "rejected",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, CommandProgressReceiptState>;
+
+export const COMMIT_COMPARISON_STAGE = {
+  WORKING: "working",
+  STAGED: "staged",
+  UNSTAGED: "unstaged",
+} as const satisfies Record<string, CommitComparisonStage>;
+
+export const COMPLETION_LEG_STATUS = {
+  COMPLETE: "complete",
+  PARTIAL: "partial",
+  BLOCKED: "blocked",
+} as const satisfies Record<string, CompletionLegStatus>;
 
 export const COMPLETION_REPORT_ASK_EFFORT = {
   SMALL: "small",
@@ -1100,12 +1249,27 @@ export const COST_SCOPE = {
   PROJECT: "project",
 } as const satisfies Record<string, CostScope>;
 
+export const DETECTION_PACK_REJECT_CODE = {
+  PROJECT_UNKNOWN_ID: "project_unknown_id",
+  PROJECT_FIELDS_FORBIDDEN: "project_fields_forbidden",
+  PROJECT_UNREADABLE: "project_unreadable",
+  DUPLICATE_ID: "duplicate_id",
+  INVALID_ENTRY: "invalid_entry",
+} as const satisfies Record<string, DetectionPackRejectCode>;
+
 export const DRAFT_STATUS = {
   LIVE: "live",
   COMMITTED: "committed",
   WITHDRAWN: "withdrawn",
   REJECTED: "rejected",
 } as const satisfies Record<string, DraftStatus>;
+
+export const EDITOR_ACTION_PRESET = {
+  INSPECT_FILE: "inspect_file",
+  EDIT_FILE: "edit_file",
+  EDIT_SIBLING: "edit_sibling",
+  FIX_FINDING: "fix_finding",
+} as const satisfies Record<string, EditorActionPreset>;
 
 export const ELEVATED_ACCESS_EFFECT = {
   DIRECT_NETWORK: "direct_network",
@@ -1196,6 +1360,15 @@ export const EXTENSION_PACK_KIND = {
   GIT: "git",
   PATH: "path",
 } as const satisfies Record<string, ExtensionPackKind>;
+
+export const EXTENSION_PACKAGE_CHANGE_KIND = {
+  ADDED: "added",
+  REMOVED: "removed",
+  UPGRADED: "upgraded",
+  DOWNGRADED: "downgraded",
+  REVISED: "revised",
+  UNCHANGED: "unchanged",
+} as const satisfies Record<string, ExtensionPackageChangeKind>;
 
 export const EXTENSION_SUGGESTION_STATUS = {
   AVAILABLE: "available",
@@ -1362,6 +1535,39 @@ export const FULL_PASS_MEMBER_PHASE = {
   NOT_STARTED: "not_started",
 } as const satisfies Record<string, FullPassMemberPhase>;
 
+export const HISTORY_STORAGE_LANE_ID = {
+  STORE_DB: "store.db",
+  STORE_DB_WAL: "store.db-wal",
+  STORE_DB_SHM: "store.db-shm",
+  STORE_DB_JOURNAL: "store.db-journal",
+  ARTIFACT_CLEANUP: "artifact_cleanup",
+  ATTACHMENTS: "attachments",
+  CHECKPOINT_CONTENT: "checkpoint_content",
+  SOURCE_CONTENT: "source_content",
+  MODEL_AND_EVIDENCE: "model_and_evidence",
+  RECORDINGS: "recordings",
+  ARTIFACTS: "artifacts",
+  DOCUMENT_OUTBOX: "document-outbox",
+  UPGRADE_RECOVERY: "upgrade-recovery",
+  WORKER_BRANCHES: "worker-branches",
+  SESSION_CHECKPOINTS: "session-checkpoints",
+  DRAFTS: "drafts",
+  WORKER_BASELINES: "worker-baselines",
+  RESTORE_RECOVERY: "restore_recovery",
+  WEB_INDEX: "web_index",
+  SOURCE_OBSERVATIONS: "source_observations",
+  SOURCE_CATALOG: "source_catalog",
+  FETCH_CACHE: "fetch_cache",
+  OSV_CACHE: "osv_cache",
+  MODELFEED: "modelfeed",
+  PRICING_CACHE: "pricing_cache",
+  BROWSER_CACHE: "browser_cache",
+  EXTENSION_CACHE: "extension_cache",
+  DEBUG_LOGS: "debug_logs",
+  SCAN_SCRATCH: "scan_scratch",
+  SESSION_SCRATCH: "session_scratch",
+} as const satisfies Record<string, HistoryStorageLaneId>;
+
 export const HOST_CAPABILITY = {
   SHARED_DEVICE: "shared_device",
 } as const satisfies Record<string, HostCapability>;
@@ -1421,6 +1627,38 @@ export const HOST_RESOURCE_STATUS = {
   UNKNOWN: "unknown",
 } as const satisfies Record<string, HostResourceStatus>;
 
+export const INVOCATION_EVIDENCE_POLICY = {
+  RESULT: "result",
+  COMMIT: "commit",
+  JOURNAL: "journal",
+  JOB: "job",
+  ATTEMPT: "attempt",
+  CONTROL: "control",
+} as const satisfies Record<string, InvocationEvidencePolicy>;
+
+export const INVOCATION_LIFECYCLE = {
+  READ_ONLY: "read_only",
+  DB_TRANSACTION: "db_transaction",
+  JOURNALED_MUTATION: "journaled_mutation",
+  DURABLE_JOB: "durable_job",
+  EFFECT_ATTEMPT: "effect_attempt",
+  EPHEMERAL_CONTROL: "ephemeral_control",
+} as const satisfies Record<string, InvocationLifecycle>;
+
+export const INVOCATION_RECOVERY_POLICY = {
+  NONE: "none",
+  OWNER: "owner",
+  JOURNAL: "journal",
+  RESUME: "resume",
+  ABANDON: "abandon",
+} as const satisfies Record<string, InvocationRecoveryPolicy>;
+
+export const INVOCATION_REVERSIBILITY = {
+  REVERSIBLE: "reversible",
+  RECOVERABLE: "recoverable",
+  IRREVERSIBLE: "irreversible",
+} as const satisfies Record<string, InvocationReversibility>;
+
 export const INVOCATION_STATUS = {
   RUNNING: "running",
   COMPLETED: "completed",
@@ -1477,6 +1715,25 @@ export const LOCAL_DATA_BUCKET_ID = {
   SESSION_SCRATCH: "session_scratch",
 } as const satisfies Record<string, LocalDataBucketId>;
 
+export const LOCAL_MODEL_SELECTION_STATE = {
+  UNCONFIGURED: "unconfigured",
+  SELECTED: "selected",
+  OPTED_OUT: "opted_out",
+} as const satisfies Record<string, LocalModelSelectionState>;
+
+export const LOCAL_RUNTIME_STATE = {
+  IDLE: "idle",
+  LOADING: "loading",
+  READY: "ready",
+  REPAIRING: "repairing",
+  UNAVAILABLE: "unavailable",
+  REPAIR_REQUIRED: "repair_required",
+  INSUFFICIENT_MEMORY: "insufficient_memory",
+  DOWNLOADING: "downloading",
+  OPTED_OUT: "opted_out",
+  STOPPED: "stopped",
+} as const satisfies Record<string, LocalRuntimeState>;
+
 export const LOG_FORMAT = {
   JSON_LINES: "json_lines",
   LOGFMT: "logfmt",
@@ -1487,6 +1744,20 @@ export const LOG_FORMAT = {
   CLF: "clf",
   COMBINED: "combined",
 } as const satisfies Record<string, LogFormat>;
+
+export const LOOPBACK_HOLDER_KIND = {
+  THIS_SESSION: "this_session",
+  OTHER_SESSION: "other_session",
+  CONTAINER_FORWARDER: "container_forwarder",
+  EXTERNAL_PROCESS: "external_process",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, LoopbackHolderKind>;
+
+export const MANAGED_FILES_STATE = {
+  PENDING: "pending",
+  REMOVED: "removed",
+  RETAINED: "retained",
+} as const satisfies Record<string, ManagedFilesState>;
 
 export const MCP_CHECK_ROW_STATUS = {
   HEALTHY: "healthy",
@@ -1673,6 +1944,13 @@ export const OUTLINE_KIND = {
   LOG_DIGEST: "log_digest",
 } as const satisfies Record<string, OutlineKind>;
 
+export const PACKAGE_IDENTITY_STATUS = {
+  RESOLVED: "resolved",
+  NOT_FOUND: "not_found",
+  UNAVAILABLE: "unavailable",
+  UNSUPPORTED: "unsupported",
+} as const satisfies Record<string, PackageIdentityStatus>;
+
 export const PERSON_ROLE = {
   OWNER: "owner",
 } as const satisfies Record<string, PersonRole>;
@@ -1687,6 +1965,7 @@ export const PRESENCE_AUTHENTICATOR = {
   MACOS_USER_PRESENCE: "macos_user_presence",
   WINDOWS_USER_PRESENCE: "windows_user_presence",
   LINUX_USER_PRESENCE: "linux_user_presence",
+  LINUX_APP_PASSWORD: "linux_app_password",
 } as const satisfies Record<string, PresenceAuthenticator>;
 
 export const PREVIEW_EVENT_OP = {
@@ -1724,6 +2003,11 @@ export const PROJECT_EVENT_ACTION = {
   UPDATED: "updated",
   DELETED: "deleted",
 } as const satisfies Record<string, ProjectEventAction>;
+
+export const PROJECT_REMOVAL_CHECK_STATE = {
+  CHECKED: "checked",
+  UNKNOWN: "unknown",
+} as const satisfies Record<string, ProjectRemovalCheckState>;
 
 export const PROMPT_CACHE_TIER = {
   STANDING: "standing",
@@ -1781,6 +2065,12 @@ export const SCAN_COVERAGE_STATUS = {
   PARTIAL: "partial",
   UNAVAILABLE: "unavailable",
 } as const satisfies Record<string, ScanCoverageStatus>;
+
+export const SCAN_GUIDANCE_SEVERITY = {
+  ERROR: "error",
+  WARNING: "warning",
+  INFO: "info",
+} as const satisfies Record<string, ScanGuidanceSeverity>;
 
 export const SCAN_TARGET_KIND = {
   FULL: "full",
@@ -1847,6 +2137,16 @@ export const SEARCH_REPLACE_PREVIEW_STATE = {
   LIMITED: "limited",
 } as const satisfies Record<string, SearchReplacePreviewState>;
 
+export const SEARCH_REPLACE_SKIP_REASON = {
+  SOURCE_PATH_DENIED: "source_path_denied",
+  SOURCE_BINARY: "source_binary",
+  SOURCE_TOO_LARGE: "source_too_large",
+  SOURCE_WRITE_CONFLICT: "source_write_conflict",
+  SOURCE_NOT_FOUND: "source_not_found",
+  SOURCE_WRITE_FAILED: "source_write_failed",
+  NO_HUNKS_SELECTED: "no_hunks_selected",
+} as const satisfies Record<string, SearchReplaceSkipReason>;
+
 export const SEARCH_RESULT_STATUS = {
   COMPLETE: "complete",
   LIMITED: "limited",
@@ -1858,6 +2158,14 @@ export const SEARCH_SCOPE_MODE = {
   CURRENT: "current",
   SLUG: "slug",
 } as const satisfies Record<string, SearchScopeMode>;
+
+export const SECRET_IGNORE_STATUS = {
+  ACTIVE: "active",
+  EXPIRED: "expired",
+  PROTECTED: "protected",
+  UNTRUSTED: "untrusted",
+  INVALID: "invalid",
+} as const satisfies Record<string, SecretIgnoreStatus>;
 
 export const SECRET_SCREEN_STATUS = {
   PENDING: "pending",
@@ -1944,6 +2252,12 @@ export const SOCKET_CAPABILITY_AUTHORITY = {
   OUTSIDE_SANDBOX_DAEMON: "outside_sandbox_daemon",
 } as const satisfies Record<string, SocketCapabilityAuthority>;
 
+export const SOURCE_CAPTURE_STATE = {
+  STORED: "stored",
+  METADATA_ONLY: "metadata_only",
+  NOT_APPLICABLE: "not_applicable",
+} as const satisfies Record<string, SourceCaptureState>;
+
 export const SOURCE_CHANGE_OP = {
   WRITE: "write",
   CREATE: "create",
@@ -1962,6 +2276,16 @@ export const SOURCE_COMMAND_WINDOW_STATE = {
   ENDED: "ended",
   INTERRUPTED: "interrupted",
 } as const satisfies Record<string, SourceCommandWindowState>;
+
+export const SOURCE_CONTENT_AVAILABILITY = {
+  AVAILABLE: "available",
+  ABSENT: "absent",
+  DIRECTORY: "directory",
+  UNAVAILABLE: "unavailable",
+  NOT_CAPTURED: "not_captured",
+  BINARY: "binary",
+  UNRESOLVED: "unresolved",
+} as const satisfies Record<string, SourceContentAvailability>;
 
 export const SOURCE_ENCODING = {
   UTF_8: "utf-8",
@@ -2011,6 +2335,33 @@ export const SOURCE_INDEX_STATE = {
   FAILED: "failed",
 } as const satisfies Record<string, SourceIndexState>;
 
+export const SOURCE_OPERATION_PHASE = {
+  PREPARING: "preparing",
+  PRESERVING: "preserving",
+  COPYING: "copying",
+  RESTORING: "restoring",
+  VERIFYING: "verifying",
+  APPLYING: "applying",
+  COMPLETED: "completed",
+  INTERRUPTED: "interrupted",
+} as const satisfies Record<string, SourceOperationPhase>;
+
+export const SOURCE_OPERATION_STATE = {
+  QUEUED: "queued",
+  RUNNING: "running",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELED: "canceled",
+  INTERRUPTED: "interrupted",
+} as const satisfies Record<string, SourceOperationState>;
+
+export const SOURCE_STEP_BRIEFING_SCOPE_KIND = {
+  FILE: "file",
+  COMMAND: "command",
+  GIT: "git",
+  OUTSIDE: "outside",
+} as const satisfies Record<string, SourceStepBriefingScopeKind>;
+
 export const SOURCE_SYMBOL_KIND = {
   FUNCTION: "function",
   METHOD: "method",
@@ -2031,10 +2382,35 @@ export const SOURCE_TREE_SECTION_KIND = {
   WORKERS: "workers",
 } as const satisfies Record<string, SourceTreeSectionKind>;
 
+export const SOURCE_VERDICT = {
+  PASSED: "passed",
+  FAILED: "failed",
+  UNVERIFIABLE: "unverifiable",
+} as const satisfies Record<string, SourceVerdict>;
+
 export const SOURCE_VERIFY = {
   STAT: "stat",
   CONTENT: "content",
 } as const satisfies Record<string, SourceVerify>;
+
+export const SOURCE_VERSION_STATE = {
+  CONTENT: "content",
+  DIRECTORY: "directory",
+  LINK: "link",
+  ABSENT: "absent",
+  UNRESOLVED: "unresolved",
+} as const satisfies Record<string, SourceVersionState>;
+
+export const SOURCE_VIEW_KIND = {
+  TREE: "tree",
+  COMPARISON: "comparison",
+} as const satisfies Record<string, SourceViewKind>;
+
+export const SOURCE_VIEW_STATE = {
+  PREPARING: "preparing",
+  READY: "ready",
+  FAILED: "failed",
+} as const satisfies Record<string, SourceViewState>;
 
 export const SOURCE_WATCH_STATE = {
   LIVE: "live",
@@ -2083,6 +2459,17 @@ export const TASK_SCOPE_MODE = {
   READ: "read",
   WRITE: "write",
 } as const satisfies Record<string, TaskScopeMode>;
+
+export const THINKING_CAPABILITY_STATE = {
+  UNKNOWN: "unknown",
+  UNSUPPORTED: "unsupported",
+  SUPPORTED: "supported",
+} as const satisfies Record<string, ThinkingCapabilityState>;
+
+export const THINKING_MODE = {
+  APPLICATION: "application",
+  FIXED: "fixed",
+} as const satisfies Record<string, ThinkingMode>;
 
 export const TOOL_RESULT_OUTCOME = {
   COMPLETED: "completed",
@@ -2227,6 +2614,12 @@ export const WAKE_STATE = {
   SUPERSEDED: "superseded",
 } as const satisfies Record<string, WakeState>;
 
+export const WEB_RESEARCH_CREDENTIAL_SOURCE = {
+  NONE: "none",
+  STORED: "stored",
+  ENVIRONMENT: "environment",
+} as const satisfies Record<string, WebResearchCredentialSource>;
+
 export const WEB_RESEARCH_PROVIDER_KIND = {
   KEYED: "keyed",
   KEYED_EXTRA: "keyed_extra",
@@ -2301,6 +2694,17 @@ export const WORKER_BLOCKER_CLASS = {
   SANDBOX: "sandbox",
 } as const satisfies Record<string, WorkerBlockerClass>;
 
+export const WORKER_DEPENDENCY_STATE = {
+  READY: "ready",
+  WAITING: "waiting",
+  BLOCKED: "blocked",
+} as const satisfies Record<string, WorkerDependencyState>;
+
+export const WORKER_INSTRUCT_OUTCOME = {
+  QUEUED: "queued",
+  STARTED: "started",
+} as const satisfies Record<string, WorkerInstructOutcome>;
+
 export const WORKER_INSTRUCTION_STATUS = {
   APPLIED: "applied",
   QUEUED: "queued",
@@ -2359,6 +2763,15 @@ export const WORKER_RESULT_DISPOSITION = {
   REJECTED: "rejected",
   SHELVED: "shelved",
 } as const satisfies Record<string, WorkerResultDisposition>;
+
+export const WORKER_ROSTER_WORKSPACE_STATE = {
+  SHARED: "shared",
+  RETAINED: "retained",
+  PREPARING: "preparing",
+  REFRESHED: "refreshed",
+  RESET: "reset",
+  RECOVERING: "recovering",
+} as const satisfies Record<string, WorkerRosterWorkspaceState>;
 
 export const WORKER_STATE = {
   PLANNED: "planned",

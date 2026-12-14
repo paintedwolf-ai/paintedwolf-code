@@ -61,6 +61,8 @@ const ARTIFACT_SOURCE_OPTIONS = [
 
 const ARTIFACTS_PAGE_SIZE = 12;
 
+const ALL_FILTER = "all" as const;
+
 export function ProjectArtifactsView(props: Props) {
   createEffect(() => undefined, () => { requestFirstTimeTip("project-artifacts"); });
 
@@ -123,7 +125,8 @@ export function ProjectArtifactsView(props: Props) {
         session_id?: string;
       } = { limit: ARTIFACTS_PAGE_SIZE };
       if (args.cursor) query.cursor = args.cursor;
-      if (args.source !== "all") query.source = args.source;
+      const ALL_SOURCES = "all" as const;
+  if (args.source !== ALL_SOURCES) query.source = args.source;
       if (args.chat !== "all") query.session_id = args.chat;
       return c.listProjectArtifacts(args.projectId, query);
     },
@@ -142,7 +145,7 @@ export function ProjectArtifactsView(props: Props) {
 
   const items = createMemo(() => artifacts.value()?.artifacts ?? []);
   const hasActiveFilter = () =>
-    sourceFilter() !== "all" || chatFilter() !== "all";
+    sourceFilter() !== ALL_FILTER || chatFilter() !== ALL_FILTER;
   // Cursor follow-up pages omit facets, so keep the last session list for this project.
   const retainedSessions = createMemo<readonly string[]>((previous) => {
     const displayed = artifacts.displayed();

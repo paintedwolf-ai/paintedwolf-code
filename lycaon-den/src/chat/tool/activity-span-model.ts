@@ -5,6 +5,7 @@ import type { ToolActivityRole } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
 import type { ActivitySpanEntry, RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { LOCAL_AI_LABEL } from "../turnload/turn-load-rows.ts";
+import { TOOL_ACTIVITY_ROLE, TOOL_CARD_KIND } from "./tool-presentation-vocab.ts";
 
 const INDEX_WARMING_ACTIVITY = { headline: "researching", weight: 1, role: "research" as const } as const;
 /** A decision row joins its span the way request_tools does: it never names the work. */
@@ -37,7 +38,7 @@ export function omitIndexWarmingFromTranscript(
 function entryCommandLabel(entry: ActivitySpanEntry): string {
   if (entry.kind === "index_warming") return "index warming";
   if (entry.kind === "turn_load") return LOCAL_AI_LABEL;
-  if (classifyToolKind(entry.part.tool) === "skill") return "skill";
+  if (classifyToolKind(entry.part.tool) === TOOL_CARD_KIND.SKILL) return "skill";
   return entry.part.commandActivity?.fact.label ?? (entry.part.tool.trim().toLowerCase() || "tool activity");
 }
 
@@ -75,7 +76,7 @@ export function activityCandidate(
   const weight = presentation?.weight ?? UNKNOWN_TOOL_WEIGHT;
   const role = presentation?.role;
 
-  if (role === "endpoint" && isLoopbackTarget(item.part.args)) {
+  if (role === TOOL_ACTIVITY_ROLE.ENDPOINT && isLoopbackTarget(item.part.args)) {
     headline = "testing endpoints";
   }
 
@@ -104,13 +105,13 @@ export function detectCompositeHeadline(
   let hasCommand = false;
 
   for (const candidate of run) {
-    if (candidate.role === "interface_test") hasInterfaceTest = true;
+    if (candidate.role === TOOL_ACTIVITY_ROLE.INTERFACE_TEST) hasInterfaceTest = true;
     if (candidate.headline === "testing endpoints") {
       hasLocalEndpoint = true;
     }
-    if (candidate.role === "automated_test") hasAutomatedTest = true;
-    if (candidate.role === "inspection") hasInspection = true;
-    if (candidate.role === "command") hasCommand = true;
+    if (candidate.role === TOOL_ACTIVITY_ROLE.AUTOMATED_TEST) hasAutomatedTest = true;
+    if (candidate.role === TOOL_ACTIVITY_ROLE.INSPECTION) hasInspection = true;
+    if (candidate.role === TOOL_ACTIVITY_ROLE.COMMAND) hasCommand = true;
   }
 
   if (

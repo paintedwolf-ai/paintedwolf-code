@@ -26,7 +26,11 @@ import { visualProducerEntryKey } from "../../chat/visual/visual-artifact-canoni
 import { TranscriptVisualSlot } from "../transcript/TranscriptVisualSlot.tsx";
 import { ActionPreview } from "./ActionPreview.tsx";
 import { activityCoverageNotices, useActionCoverage } from "../../chat/action/action-source-coverage.ts";
-import { ACTION_FACT_KIND, EXTERNAL_ACCESS_DECISION } from "../../api/vocab.generated.ts";
+import {
+  ACTION_FACT_KIND,
+  ACTION_RESULT_OUTCOME,
+  EXTERNAL_ACCESS_DECISION,
+} from "../../api/vocab.generated.ts";
 
 const RAN_FIELD = "ran.text";
 
@@ -177,13 +181,13 @@ function ActionFacts(props: { facts: readonly ActionFact[]; allowedHosts: Readon
             <div data-kind={fact.kind} data-tone={dangerous(fact) ? "danger" : undefined}>
               <dt>{ACTION_FACT_LABELS[fact.kind]}</dt>
               <dd>
-                <Show when={fact.kind === "source_observation"} fallback={formatFact(fact)}>
+                <Show when={fact.kind === ACTION_FACT_KIND.SOURCE_OBSERVATION} fallback={formatFact(fact)}>
                   <ul class="den-action-card__observation">
                     <Show when={fact.caption}>{(notice) => <li>{notice()}</li>}</Show>
                     <For each={activityCoverageNotices(fact.source_coverage)}>{(notice) => <li>{notice}</li>}</For>
                   </ul>
                 </Show>
-                <Show when={fact.kind === "network"}>
+                <Show when={fact.kind === ACTION_FACT_KIND.NETWORK}>
                   <BlockHosts hosts={(fact.hosts ?? []).filter((host) => props.allowedHosts.has(host))} />
                 </Show>
               </dd>
@@ -225,7 +229,7 @@ function BlockHosts(props: { hosts: readonly string[] }) {
 }
 
 function dangerous(fact: ActionFact): boolean {
-  if (fact.kind === ACTION_FACT_KIND.RESULT) return fact.outcome === "failed" || fact.outcome === "refused" || fact.outcome === "interrupted" || fact.outcome === "fail";
+  if (fact.kind === ACTION_FACT_KIND.RESULT) return fact.outcome === ACTION_RESULT_OUTCOME.FAILED || fact.outcome === ACTION_RESULT_OUTCOME.REFUSED || fact.outcome === ACTION_RESULT_OUTCOME.INTERRUPTED || fact.outcome === ACTION_RESULT_OUTCOME.FAIL;
   if (fact.kind === ACTION_FACT_KIND.STEPS) return (fact.failed ?? 0) > 0;
   if (fact.kind === ACTION_FACT_KIND.FOUND) return (fact.high ?? 0) > 0;
   return fact.kind === ACTION_FACT_KIND.STOPPED_BY && fact.by === "host_stop";

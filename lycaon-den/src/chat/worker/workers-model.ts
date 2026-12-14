@@ -20,6 +20,7 @@ import {
 import {
   EVENT_SCOPE_KIND,
   MESSAGE_ROLE,
+  WORKER_DEPENDENCY_STATE,
   WORKER_MERGE_STATUS,
   WORKER_RESULT_DISPOSITION,
   WORKER_STATUS,
@@ -641,7 +642,7 @@ export function syncWorkerFromTaskToolMessage(
 }
 
 export function canCancelWorker(worker: WorkerTask): boolean {
-  return worker.status === "running" || worker.status === "pending" || worker.status === "waiting" || worker.status === "held";
+  return worker.status === WORKER_STATUS.RUNNING || worker.status === WORKER_STATUS.PENDING || worker.status === WORKER_STATUS.WAITING || worker.status === WORKER_STATUS.HELD;
 }
 
 /** Real worker jobs for the session family, including failed and canceled runs. */
@@ -653,9 +654,9 @@ export function sessionWorkerRows(
 
 export function workerDependencyLabel(worker: WorkerTask): string | undefined {
   if (worker.status !== WORKER_STATUS.PENDING) return undefined;
-  const blocked = worker.dependencies?.filter((item) => item.state === "blocked").length ?? 0;
+  const blocked = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.BLOCKED).length ?? 0;
   if (blocked > 0) return blocked === 1 ? "1 producer needs attention" : `${blocked} producers need attention`;
-  const waiting = worker.dependencies?.filter((item) => item.state === "waiting").length ?? 0;
+  const waiting = worker.dependencies?.filter((item) => item.state === WORKER_DEPENDENCY_STATE.WAITING).length ?? 0;
   if (waiting > 0) return waiting === 1 ? "Waiting for 1 producer" : `Waiting for ${waiting} producers`;
   return undefined;
 }

@@ -6,10 +6,11 @@ import {
   TOOL_PROGRAM_ACTIVITY,
 } from "./tool-presentation.generated.ts";
 import { TOOL_RESULT_UI_VISIBILITY } from "../../api/vocab.generated.ts";
+import { TOOL_PROGRAM_ACTIVITY_KIND } from "./tool-presentation-vocab.ts";
 
 export const FORM_PROGRAM_TOOLS: ReadonlySet<string> = new Set(
   Object.entries(TOOL_PROGRAM_ACTIVITY)
-    .filter(([, activity]) => activity === "form")
+    .filter(([, activity]) => activity === TOOL_PROGRAM_ACTIVITY_KIND.FORM)
     .map(([name]) => name),
 );
 

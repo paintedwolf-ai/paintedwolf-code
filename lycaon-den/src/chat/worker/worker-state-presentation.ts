@@ -8,7 +8,9 @@ import type { PendingWorkerApproval } from "./worker-approval-model.ts";
 import { workerFailureDisplay } from "./worker-failure-model.ts";
 import { summaryRowStatus, workerDependencyLabel } from "./workers-model.ts";
 import {
+  WORKER_DEPENDENCY_STATE,
   WORKER_RESULT_DISPOSITION,
+  WORKER_ROSTER_WORKSPACE_STATE,
   WORKER_STATE,
   WORKER_STATE_REASON,
   WORKER_STATUS,
@@ -47,7 +49,7 @@ function derivedWorkerState(
     return "working";
   }
   if (worker.status === WORKER_STATUS.PENDING) {
-    return worker.dependencies?.some((d) => d.state !== "ready")
+    return worker.dependencies?.some((d) => d.state !== WORKER_DEPENDENCY_STATE.READY)
       ? "waiting"
       : "working";
   }
@@ -64,7 +66,7 @@ function derivedWorkerState(
 
 /** Parked is the typed wait: the board's reason or the job's waiting status; reason text only describes it. */
 function workerParked(worker?: WorkerTask, boardWorker?: BoardWorker): boolean {
-  return boardWorker?.reason === "parked" || worker?.status === "waiting";
+  return boardWorker?.reason === WORKER_STATE_REASON.PARKED || worker?.status === WORKER_STATUS.WAITING;
 }
 
 /** Sentence-case status badge label when collaboration state facts are present. */
@@ -207,7 +209,7 @@ export function workerFactActivityLine(
     const summary = clipOneLine(worker.result?.summary, 120);
     if (summary) return summary;
   }
-  if (boardWorker?.workspace_state === "refreshed") return "Workspace refreshed";
-  if (boardWorker?.workspace_state === "reset") return "Workspace reset";
+  if (boardWorker?.workspace_state === WORKER_ROSTER_WORKSPACE_STATE.REFRESHED) return "Workspace refreshed";
+  if (boardWorker?.workspace_state === WORKER_ROSTER_WORKSPACE_STATE.RESET) return "Workspace reset";
   return null;
 }

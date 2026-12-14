@@ -9,6 +9,7 @@ import {
   TOOL_TITLE_FALLBACKS,
   TOOL_TITLE_FORMATS,
 } from "./tool-presentation.generated.ts";
+import { TOOL_TITLE_FORMAT } from "./tool-presentation-vocab.ts";
 
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {
@@ -178,13 +179,13 @@ export function resolveChickletTitle(
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
   const format = catalogOwn(TOOL_TITLE_FORMATS, presentedToolName(tool));
-  if (format === "recall") {
+  if (format === TOOL_TITLE_FORMAT.RECALL) {
     return recallToolChickletTitle(args);
   }
-  if (format === "wait") {
+  if (format === TOOL_TITLE_FORMAT.WAIT) {
     return waitToolChickletTitle(args);
   }
-  if (format === "page_act") {
+  if (format === TOOL_TITLE_FORMAT.PAGE_ACT) {
     return pageActChickletTitle(args);
   }
   const composite = compositeToolTitle(tool, args);

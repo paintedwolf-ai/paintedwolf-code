@@ -13,6 +13,7 @@ import {
 } from "../../../settings/providers/models-editor-model.ts";
 import { kindIsAmbientOnly, kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
+import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
 
 /** Provider labels share the project label limit. */
 export const PROVIDER_LABEL_MAX = 64;
@@ -105,7 +106,7 @@ export function endpointStyle(value: string | undefined): ProviderEndpointStyle 
 
 /** Only URL and region styles take a typed endpoint. */
 export function endpointEditable(style: ProviderEndpointStyle | "unknown"): style is "url" | "region" {
-  return style === "url" || style === "region";
+  return style === PROVIDER_ENDPOINT_STYLE.URL || style === PROVIDER_ENDPOINT_STYLE.REGION;
 }
 
 /** The endpoint style a person types a value for; undefined for derived and unknown styles. */
@@ -159,7 +160,7 @@ export function formShowsApiKeyField(
 /** Copy for a provider whose tool-call support is not `supported`. */
 
 export function toolCallStateCopy(provider: ProviderMeta): string {
-  if (providerToolCallSupport(provider) === "unsupported") {
+  if (providerToolCallSupport(provider) === THINKING_CAPABILITY_STATE.UNSUPPORTED) {
     return MODELS_SETTINGS_COPY.noToolCallsWarning;
   }
   if (provider.models.length === 0) {
@@ -182,7 +183,7 @@ export function contextWindowStateCopy(_provider: ProviderMeta): string {
 export function secretScreenTrustEndpointNote(
   provider: ProviderMeta,
 ): string | undefined {
-  if (endpointStyle(provider.endpoint_style) !== "url") return undefined;
+  if (endpointStyle(provider.endpoint_style) !== PROVIDER_ENDPOINT_STYLE.URL) return undefined;
   return providerEndpointIsLoopback(provider.base_url)
     ? MODELS_SETTINGS_COPY.secretScreenTrustLoopbackNote
     : MODELS_SETTINGS_COPY.secretScreenTrustRemoteNote;

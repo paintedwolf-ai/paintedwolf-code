@@ -17,7 +17,7 @@ import {
 import { CLIENT_NOTICES } from "../../notices/client-notices.generated.ts";
 import { clientNoticeError } from "../../notices/client-notices.ts";
 import type { NoticeInput } from "../../notices/notice-model.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, MANAGED_FILES_STATE } from "../../api/vocab.generated.ts";
 
 /** Failures after which the removal may still have settled on the host. */
 const OUTCOME_UNKNOWN_CODES = ["internal_error", "host_fault"] as const;
@@ -254,9 +254,9 @@ export function createProjectRemoval(options: {
           options.report(error);
         }
       }
-      const managedFilesMessage = result.managed_files_state === "pending"
+      const managedFilesMessage = result.managed_files_state === MANAGED_FILES_STATE.PENDING
         ? "The project was removed. Cleanup of its managed files is pending."
-        : result.managed_files_state === "retained" && result.project_state === "deleted"
+        : result.managed_files_state === MANAGED_FILES_STATE.RETAINED && result.project_state === "deleted"
           ? "The project was removed. Its managed files could not be identified for cleanup."
           : "";
       if (result.reason || managedFilesMessage || result.project_state !== "deleted") {

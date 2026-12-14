@@ -278,6 +278,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{id}/workers/{worker_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the worker workspace a job writes in
+         * @description Summary of the worker's own copy of the project that holds this job's
+         *     writes, for links that name only the job. Computed from database facts
+         *     and volume stats; takes no lease and rebuilds nothing. A job without
+         *     its own copy of the project (one that reads the shared project tree or
+         *     reviews a result) has no worker workspace.
+         */
+        get: operations["getWorkerJobWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sessions/{id}/messages": {
         parameters: {
             query?: never;
@@ -7530,6 +7554,8 @@ export interface components {
             reason?: string;
             /** @description The excerpt submitted; absent for items that were not sent. */
             text?: string;
+            /** @description How the stored text reads; absent on records stored before the host declared it. */
+            text_form?: components["schemas"]["BriefingTextForm"];
         };
         BriefingRecordSection: {
             section_id: string;
@@ -9014,6 +9040,8 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
+            /** @description What an instruct_worker call did. */
+            instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
@@ -10191,7 +10219,7 @@ export interface components {
             managed_rules: components["schemas"]["ManagedApprovalRule"][];
             merged_from: string[];
             /** @description Effective ask-line (light|balanced|strict), after project overlay merge. */
-            approval_posture?: components["schemas"]["ApprovalPosture"];
+            approval_posture: components["schemas"]["ApprovalPosture"];
             /** @description Effective AI rationale toggle after merge. Default true. */
             ai_rationale_enabled: boolean;
             /** @description Effective never-ask override after merge. True means the approval layer is disabled outright — no discretionary, substrate, secret-screen, or detection asks. Global-only: a project overlay may restore asking but can never set this true. Default false. */
@@ -10412,7 +10440,7 @@ export interface components {
              * @description Credential source selected for this instance; environment hints are never a source.
              * @enum {string}
              */
-            credential_source?: "none" | "stored" | "ambient";
+            credential_source: "none" | "stored" | "ambient";
             /**
              * Format: date-time
              * @description When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
@@ -12209,6 +12237,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             group: string;
+            /** @description Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group. */
+            headline_tier: number;
             phase?: components["schemas"]["CommandActivityPhase"];
             label: string;
             subject: string;
@@ -12350,6 +12380,8 @@ export interface components {
             source?: string;
             /** @description Optional MIME type for this text projection. */
             media_type?: string;
+            /** @description Family the host detected for a payload attachment. Absent on other parts. */
+            attachment_kind?: components["schemas"]["AttachmentKind"];
             /**
              * Format: uuid
              * @description Host-stamped visual derived from this attachment or path reference. Edit restoration keeps the original source part instead of relinking this derived image again.
@@ -12613,7 +12645,11 @@ export interface components {
         };
         IndexWarmingMeta: {
             trigger: string;
-            tier?: string;
+            /**
+             * @description Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.
+             * @enum {string}
+             */
+            tier?: "crawl" | "crawl+seed";
             topic?: string;
             hosts?: string[];
             pages?: number;
@@ -12729,6 +12765,24 @@ export interface components {
             agent_type?: string;
             delegation_id?: string;
             leg_id?: string;
+        };
+        /**
+         * @description What an instruction to a worker did.
+         * @enum {string}
+         */
+        WorkerInstructOutcome: "queued" | "started";
+        WorkerInstructReceipt: {
+            outcome: components["schemas"]["WorkerInstructOutcome"];
+            /**
+             * Format: int64
+             * @description The worker round the instruction reached.
+             */
+            round?: number;
+            /**
+             * Format: int64
+             * @description The instruction's place in the worker conversation.
+             */
+            instruction_seq: number;
         };
         /** @description A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message. */
         ToolCompletion: {
@@ -12859,6 +12913,14 @@ export interface components {
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
         };
+        /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
+        FileEditCheckout: {
+            /** Format: uuid */
+            worktree_id: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+        };
         /**
          * @description The tool result list a file edit reference indexes. `file_edit` is file_edits; `overlay_promotion` is the promoted files.
          * @enum {string}
@@ -12879,6 +12941,7 @@ export interface components {
              * @description Attached folder containing the file. Absent for edits outside attached folders.
              */
             root_id?: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             reference: components["schemas"]["FileEditReference"];
             added: number;
             removed: number;
@@ -12896,6 +12959,7 @@ export interface components {
             /** @description The write removed the file; its diff has no current file target. */
             deleted?: boolean;
             path: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             before?: string | null;
             after: string;
         };
@@ -13372,9 +13436,17 @@ export interface components {
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_port" | "destination_set" | "path_access" | "secret" | "package_set";
+        /**
+         * @description Registry identity the host resolved for a package target.
+         * @enum {string}
+         */
+        PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported";
         ApprovalTarget: {
             kind: string;
             label: string;
+            identity_status?: components["schemas"]["PackageIdentityStatus"];
+            /** @description Listeners holding the reviewed local ports, on local listen and loopback connect targets. */
+            holders?: components["schemas"]["LoopbackListenerHolder"][];
             details?: {
                 [key: string]: unknown;
             };
@@ -14460,6 +14532,11 @@ export interface components {
          */
         SourceOperationState: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
         /**
+         * @description Current work phase of a durable file operation. Progress counts describe that phase and may reset on phase changes.
+         * @enum {string}
+         */
+        SourceOperationPhase: "preparing" | "preserving" | "copying" | "restoring" | "verifying" | "applying" | "completed" | "interrupted";
+        /**
          * @description Completed in-app creation. Only the normalized path comes back — a new
          *     file is read through GET /source like any other, which is where the
          *     editor gets the sha256 its first save must echo.
@@ -14509,8 +14586,7 @@ export interface components {
             operation_id: string;
             complete: boolean;
             state: components["schemas"]["SourceOperationState"];
-            /** @description Current work phase. Progress counts describe that phase and may reset on phase changes. */
-            phase: string;
+            phase: components["schemas"]["SourceOperationPhase"];
             /** @enum {string} */
             operation: "createProjectSourceEntry" | "deleteProjectSource" | "renameProjectSource" | "copyProjectSource" | "undoProjectSourceHistory" | "redoProjectSourceHistory";
             /** @description Cancellation is available before filesystem publication; published changes finish reconciliation and support undo through file history. */
@@ -16540,6 +16616,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description How a briefing input's stored text reads. The host declares it for every input it records.
+         * @enum {string}
+         */
+        BriefingTextForm: "prose" | "literal" | "recent_results" | "action" | "receipts" | "call_result" | "diffs";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -17214,13 +17295,18 @@ export interface components {
             exclude?: string[];
             files: components["schemas"]["SearchReplaceApplyFile"][];
         };
+        /**
+         * @description Why a selected file was left unchanged by a search-and-replace apply.
+         * @enum {string}
+         */
+        SearchReplaceSkipReason: "source_path_denied" | "source_binary" | "source_too_large" | "source_write_conflict" | "source_not_found" | "source_write_failed" | "no_hunks_selected";
         SearchReplaceFileOutcome: {
             /** Format: uuid */
             root_id: string;
             path: string;
             applied: boolean;
             skipped: boolean;
-            reason?: string;
+            reason?: components["schemas"]["SearchReplaceSkipReason"];
             matches?: number;
         };
         SearchReplaceApplyResponse: {
@@ -17628,11 +17714,15 @@ export interface components {
             since_at: string;
             asks: components["schemas"]["ApprovalRecentAskRow"][];
         };
+        /**
+         * @description Why a project detection-pack row was refused. Clients branch on this rather than on detail.
+         * @enum {string}
+         */
+        DetectionPackRejectCode: "project_unknown_id" | "project_fields_forbidden" | "project_unreadable" | "duplicate_id" | "invalid_entry";
         DetectionPackRejectedRow: {
             /** @description The pack id the row named. Absent when the row omitted one. */
             id?: string;
-            /** @description Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail. */
-            code: string;
+            code: components["schemas"]["DetectionPackRejectCode"];
             /** @description What was wrong, for display beside the row. */
             detail?: string;
         };
@@ -17732,8 +17822,13 @@ export interface components {
              */
             content_bytes: number;
         };
+        /**
+         * @description A store whose retained bytes Storage settings reports.
+         * @enum {string}
+         */
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
         HistoryStorageLane: {
-            id: string;
+            id: components["schemas"]["HistoryStorageLaneId"];
             /**
              * Format: int64
              * @description Retained file bytes, deduplicated within the lane. This is not exclusive filesystem allocation. The upgrade-recovery lane reports zero here because its independent snapshots may share physical extents with live files.
@@ -17948,12 +18043,19 @@ export interface components {
             active?: string;
             candidates: string[];
         };
+        /**
+         * @description The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+         * @enum {string}
+         */
+        EditorActionPreset: "inspect_file" | "edit_file" | "edit_sibling" | "fix_finding";
         ContributionEditorAction: {
             id: string;
             title: string;
             target_kind: string;
             target_required?: boolean;
-            preset: string;
+            preset: components["schemas"]["EditorActionPreset"];
+            /** @description True when the preset's boundary lets the action write; a read-only action answers in prose. */
+            writes: boolean;
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -20554,6 +20656,51 @@ export interface operations {
                 };
             };
             /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWorkerJobWorkspace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SessionId"];
+                /** @description Worker job in the session family. */
+                worker_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's worker workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkerWorkspaceDescriptor"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace facts are temporarily unavailable */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -34755,6 +34902,8 @@ export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
 export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
+export type WorkerInstructOutcome = components["schemas"]["WorkerInstructOutcome"];
+export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
@@ -34769,6 +34918,7 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
 export type FileEditPreview = components["schemas"]["FileEditPreview"];
@@ -34815,6 +34965,7 @@ export type ApprovalPathAccess = components["schemas"]["ApprovalPathAccess"];
 export type ApprovalPathSubject = components["schemas"]["ApprovalPathSubject"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type PackageIdentityStatus = components["schemas"]["PackageIdentityStatus"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
@@ -34922,6 +35073,7 @@ export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRe
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
 export type SourceOperationState = components["schemas"]["SourceOperationState"];
+export type SourceOperationPhase = components["schemas"]["SourceOperationPhase"];
 export type ProjectSourceEntryCreatedResponse = components["schemas"]["ProjectSourceEntryCreatedResponse"];
 export type ProjectSourceLifecycleResponse = components["schemas"]["ProjectSourceLifecycleResponse"];
 export type SourceHistoryMutationResponse = components["schemas"]["SourceHistoryMutationResponse"];
@@ -35064,6 +35216,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type BriefingTextForm = components["schemas"]["BriefingTextForm"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];
@@ -35136,6 +35289,7 @@ export type SearchReplaceFilePreview = components["schemas"]["SearchReplaceFileP
 export type SearchReplacePreviewResponse = components["schemas"]["SearchReplacePreviewResponse"];
 export type SearchReplaceApplyFile = components["schemas"]["SearchReplaceApplyFile"];
 export type SearchReplaceApplyRequest = components["schemas"]["SearchReplaceApplyRequest"];
+export type SearchReplaceSkipReason = components["schemas"]["SearchReplaceSkipReason"];
 export type SearchReplaceFileOutcome = components["schemas"]["SearchReplaceFileOutcome"];
 export type SearchReplaceApplyResponse = components["schemas"]["SearchReplaceApplyResponse"];
 export type AttentionClass = components["schemas"]["AttentionClass"];
@@ -35184,6 +35338,7 @@ export type ApprovalGrantRevokeResult = components["schemas"]["ApprovalGrantRevo
 export type RevokeApprovalGrantsResponse = components["schemas"]["RevokeApprovalGrantsResponse"];
 export type ApprovalRecentAskRow = components["schemas"]["ApprovalRecentAskRow"];
 export type ApprovalRecentAsksResponse = components["schemas"]["ApprovalRecentAsksResponse"];
+export type DetectionPackRejectCode = components["schemas"]["DetectionPackRejectCode"];
 export type DetectionPackRejectedRow = components["schemas"]["DetectionPackRejectedRow"];
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
@@ -35199,6 +35354,7 @@ export type LocalDataStatus = components["schemas"]["LocalDataStatus"];
 export type HistoryRetentionRule = components["schemas"]["HistoryRetentionRule"];
 export type HistoryRetentionPolicy = components["schemas"]["HistoryRetentionPolicy"];
 export type HistoryClassUsage = components["schemas"]["HistoryClassUsage"];
+export type HistoryStorageLaneId = components["schemas"]["HistoryStorageLaneId"];
 export type HistoryStorageLane = components["schemas"]["HistoryStorageLane"];
 export type HistoryProtection = components["schemas"]["HistoryProtection"];
 export type HistoryStorageStatus = components["schemas"]["HistoryStorageStatus"];
@@ -35225,6 +35381,7 @@ export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];
 export type ContributionBindingDefault = components["schemas"]["ContributionBindingDefault"];
+export type EditorActionPreset = components["schemas"]["EditorActionPreset"];
 export type ContributionEditorAction = components["schemas"]["ContributionEditorAction"];
 export type ContributionSyntaxStyle = components["schemas"]["ContributionSyntaxStyle"];
 export type ContributionIconNode = components["schemas"]["ContributionIconNode"];

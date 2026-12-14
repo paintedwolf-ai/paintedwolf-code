@@ -3,6 +3,7 @@ import {
   TOOL_CHICKLET_TITLE_KEYS,
   TOOL_TITLE_FORMATS,
 } from "./tool-presentation.generated.ts";
+import { TOOL_TITLE_FORMAT } from "./tool-presentation-vocab.ts";
 
 function displayLine(value: string): string | undefined {
   for (const line of value.split("\n")) {
@@ -49,15 +50,16 @@ export function truncateTitle(text: string, max = 96): string {
 export function compositeToolTitle(tool: string, args: Record<string, unknown>): string | null {
   const presented = presentedToolName(tool);
   const format = catalogOwn(TOOL_TITLE_FORMATS, presented);
+  if (format === undefined) return null;
   const text = (key: string) => titleArgument(args[key]) ?? "";
   switch (format) {
-    case "pair": {
+    case TOOL_TITLE_FORMAT.PAIR: {
       const keys = catalogOwn(TOOL_CHICKLET_TITLE_KEYS, presented);
       const a = keys?.[0] ? text(keys[0]) : "";
       const b = keys?.[1] ? text(keys[1]) : "";
       return a && b ? pairTitle(a, " → ", b) : a || b;
     }
-    case "command_pipeline": {
+    case TOOL_TITLE_FORMAT.COMMAND_PIPELINE: {
       if (text("command")) return text("command");
       const stages: string[] = [];
       if (Array.isArray(args.pipeline)) {
@@ -71,7 +73,13 @@ export function compositeToolTitle(tool: string, args: Record<string, unknown>):
       const second = stages[1];
       return second ? pairTitle(first, " | ", second, 96 - suffix.length) + suffix : first;
     }
-    default: return null;
+    case TOOL_TITLE_FORMAT.PAGE_ACT:
+    case TOOL_TITLE_FORMAT.RECALL:
+    case TOOL_TITLE_FORMAT.WAIT:
+      return null;
+    default:
+      format satisfies never;
+      return null;
   }
 }
 

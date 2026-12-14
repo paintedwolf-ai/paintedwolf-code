@@ -24,7 +24,7 @@ export function messagePresentation(msg: Pick<Message, "kind" | "role">): Messag
     case MESSAGE_ROLE.ASSISTANT:
     case MESSAGE_ROLE.TOOL:
       return msg.role;
-    case "system":
+    case MESSAGE_ROLE.SYSTEM:
       return "fallback";
     default:
       msg.role satisfies never;

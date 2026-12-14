@@ -167,7 +167,8 @@ function Opener(props: { opener: ActionOpener; part: ToolPartView; projectId?: s
             if (!target || target.kind !== "live" || !target.rootId) return undefined;
             // Only a host-recorded kind makes a navigation target; otherwise the link asks the host.
             const entryKind = target.entryKind;
-            if (!entryKind || entryKind === "unknown") return undefined;
+            const UNKNOWN_ENTRY_KIND = "unknown" as const;
+  if (!entryKind || entryKind === UNKNOWN_ENTRY_KIND) return undefined;
             return {
               project_id: target.projectId,
               root_id: target.rootId,

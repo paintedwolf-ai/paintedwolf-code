@@ -1,5 +1,5 @@
 import type { ActionDescriptor, ActionFact, ActionFactKind } from "../../api/types.ts";
-import { ACTION_FACT_KIND } from "../../api/vocab.generated.ts";
+import { ACTION_FACT_KIND, ACTION_RESULT_OUTCOME } from "../../api/vocab.generated.ts";
 
 /** The label each fact kind shows; the host sends only the kind. */
 export const ACTION_FACT_LABELS: Readonly<Record<ActionFactKind, string>> = {
@@ -139,7 +139,7 @@ export function formatFact(fact: ActionFact): string {
 function compactFact(fact: ActionFact): string {
   switch (fact.kind) {
     case ACTION_FACT_KIND.RESULT:
-      if (fact.exit_code !== undefined && (fact.outcome === "passed" || fact.outcome === "failed")) return `Exited ${fact.exit_code}`;
+      if (fact.exit_code !== undefined && (fact.outcome === ACTION_RESULT_OUTCOME.PASSED || fact.outcome === ACTION_RESULT_OUTCOME.FAILED)) return `Exited ${fact.exit_code}`;
       return outcome(fact);
     case ACTION_FACT_KIND.STEPS: return fact.sequence?.length ? count(fact.sequence.length, "actions") : count(fact.count ?? 0, "steps");
     case ACTION_FACT_KIND.CHANGED: return fact.added || fact.removed ? `+${fact.added ?? 0} −${fact.removed ?? 0}` : count(fact.files ?? 0, "files");

@@ -6,6 +6,7 @@ import { presentedToolName } from "./presented-tool-name.ts";
 import type { ToolPartView, ToolPartStatus } from "./tool-part-model.ts";
 import { OUTPUT_READ_TOOLS } from "./tool-presentation.generated.ts";
 import { FORM_PROGRAM_TOOLS } from "./tool-transcript-visibility.ts";
+import { COMMAND_ACTIVITY_STATE, COMMAND_PROGRAM_STATE } from "../../api/vocab.generated.ts";
 
 export { FORM_PROGRAM_TOOLS };
 
@@ -47,8 +48,8 @@ export function addReceiptScope(scopes: CommandReceiptScope[], scope: CommandRec
 }
 
 function status(fact: CommandActivity): ToolPartStatus {
-  if (fact.state === "running" || fact.state === "waiting") return "running";
-  if (fact.state === "failed" || fact.state === "refused" || fact.state === "interrupted") return "error";
+  if (fact.state === COMMAND_ACTIVITY_STATE.RUNNING || fact.state === COMMAND_ACTIVITY_STATE.WAITING) return "running";
+  if (fact.state === COMMAND_ACTIVITY_STATE.FAILED || fact.state === COMMAND_ACTIVITY_STATE.REFUSED || fact.state === COMMAND_ACTIVITY_STATE.INTERRUPTED) return "error";
   return "completed";
 }
 
@@ -83,7 +84,7 @@ export function resolveCommandActivityProgram(
 }
 
 function programOutcome(part: ToolPartView, program: CommandProgramReceipt): CommandActivity {
-  const state = program.state === "rejected" ? "refused" : program.state;
+  const state = program.state === COMMAND_PROGRAM_STATE.REJECTED ? "refused" : program.state;
   const outcome = state === "completed" && program.status_code !== undefined
     ? `Exited ${program.status_code}`
     : { running: "Running", waiting: "Waiting", refused: "Refused", failed: "Failed", interrupted: "Interrupted", completed: "Completed" }[state];

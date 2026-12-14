@@ -9,6 +9,7 @@ import {
 } from "../../chat/checkpoint/approval-display.ts";
 import { checkpointKindKnown, type PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.ts";
 import { APPROVAL_SUBJECT_KIND, CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
+import { TOOL_CARD_KIND } from "../../chat/tool/tool-presentation-vocab.ts";
 
 /** Labels both queue rows and minimized cards. */
 export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
@@ -27,7 +28,7 @@ export function checkpointRowLabel(checkpoint: PendingCheckpoint): string {
       }
       const tool = approvalToolName(checkpoint.tool_approval);
       const isCommandProgram = Boolean(
-        tool && classifyToolKind(tool) === "command" && isFormProgramTool(tool),
+        tool && classifyToolKind(tool) === TOOL_CARD_KIND.COMMAND && isFormProgramTool(tool),
       );
       const action =
         tool && !isCommandProgram ? copy.useTool(tool) : copy.runCommand;

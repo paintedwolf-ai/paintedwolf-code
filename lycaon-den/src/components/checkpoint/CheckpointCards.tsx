@@ -25,6 +25,7 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
 import { KeyedIndex } from "../keyed-index.tsx";
 import { createResolvedFocusReturn } from "./resolved-focus-return.ts";
+import { CHECKPOINT_KIND } from "../../api/vocab.generated.ts";
 
 type ProjectsStore = ReturnType<typeof createProjectsStore>;
 
@@ -225,7 +226,7 @@ export function CheckpointCards(props: Props) {
             }
             onContentApply={(body) => void decisions.onContentApply(checkpoint(), body)}
             onSkipReviewPath={
-              checkpoint().kind === "content_apply"
+              checkpoint().kind === CHECKPOINT_KIND.CONTENT_APPLY
                 ? (mode) => void decisions.skipReviewPath(checkpoint(), mode)
                 : undefined
             }

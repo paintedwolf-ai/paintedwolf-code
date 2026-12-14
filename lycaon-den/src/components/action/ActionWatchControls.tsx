@@ -17,6 +17,7 @@ import {
   sessionWatchesFor,
 } from "../../watches/watches-store.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
+import { TOOL_WATCH_ROLE } from "../../chat/tool/tool-presentation-vocab.ts";
 
 type Props = {
   part: ToolPartView;
@@ -29,14 +30,14 @@ type Props = {
 function parseWatchHandlesFromPart(part: ToolPartView): string[] {
   const handles: string[] = [];
   const watchRole = catalogOwn(TOOL_WATCH_ROLES, presentedToolName(part.tool));
-  if (watchRole === "control" && typeof part.args?.handle === "string") {
+  if (watchRole === TOOL_WATCH_ROLE.CONTROL && typeof part.args?.handle === "string") {
     const h = part.args.handle.trim();
     if (h) handles.push(h);
   }
   if (typeof part.output === "string" && part.output.trim().startsWith("{")) {
     try {
       const parsed = JSON.parse(part.output) as Record<string, unknown>;
-      if (watchRole === "create" && typeof parsed.handle === "string") {
+      if (watchRole === TOOL_WATCH_ROLE.CREATE && typeof parsed.handle === "string") {
         handles.push(parsed.handle.trim());
       }
       if (Array.isArray(parsed.derived_watches)) {
