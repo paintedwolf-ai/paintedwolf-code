@@ -582,7 +582,11 @@ components:
         standing_watch:
           x-go-pointer: true
           $ref: '#/components/schemas/StandingWatch'
-    ProjectWatchListResponse:
+    ProjectWatchSnapshot:
+      description: |
+        Watches and recent runs share an event position for reconciliation.
+        The owner filter selects watches. Agent-only snapshots return an
+        empty runs array. Spend estimates include all enabled standing watches in the project.
       x-go-generate: true
       type: object
       required:

@@ -5845,8 +5845,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List agent watches and person-owned standing watches for a project */
-        get: operations["listProjectWatches"];
+        /** Get the project watch snapshot */
+        get: operations["getProjectWatchSnapshot"];
         put?: never;
         /**
          * Create a person-owned standing watch in a project
@@ -11741,7 +11741,12 @@ export interface components {
             agent_watch?: components["schemas"]["AgentWatch"];
             standing_watch?: components["schemas"]["StandingWatch"];
         };
-        ProjectWatchListResponse: {
+        /**
+         * @description Watches and recent runs share an event position for reconciliation.
+         *     The owner filter selects watches. Agent-only snapshots return an
+         *     empty runs array. Spend estimates include all enabled standing watches in the project.
+         */
+        ProjectWatchSnapshot: {
             /**
              * Format: int64
              * @description Monotone project watch event position, independent of the editable watch revision.
@@ -33583,7 +33588,7 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    listProjectWatches: {
+    getProjectWatchSnapshot: {
         parameters: {
             query?: {
                 owner?: "agent" | "person" | "all";
@@ -33596,13 +33601,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Project watches and configured daily spend estimate */
+            /** @description Project watches, standing run history, event position and daily spend estimate */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ProjectWatchListResponse"];
+                    "application/json": components["schemas"]["ProjectWatchSnapshot"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -34578,7 +34583,7 @@ export type AgentWatch = components["schemas"]["AgentWatch"];
 export type WatchRun = components["schemas"]["WatchRun"];
 export type StandingWatch = components["schemas"]["StandingWatch"];
 export type ProjectWatch = components["schemas"]["ProjectWatch"];
-export type ProjectWatchListResponse = components["schemas"]["ProjectWatchListResponse"];
+export type ProjectWatchSnapshot = components["schemas"]["ProjectWatchSnapshot"];
 export type AgentWatchListResponse = components["schemas"]["AgentWatchListResponse"];
 export type WatchRunListResponse = components["schemas"]["WatchRunListResponse"];
 export type CreateStandingWatchRequest = components["schemas"]["CreateStandingWatchRequest"];

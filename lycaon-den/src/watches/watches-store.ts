@@ -7,7 +7,7 @@ import type {
   AgentWatchListResponse,
   AgentWatchReceipt,
   ProjectWatch,
-  ProjectWatchListResponse,
+  ProjectWatchSnapshot,
   StandingWatch,
   WatchEvent,
   WatchRun,
@@ -273,7 +273,7 @@ export function sessionWatchesFor(sessionId: string): SessionWatchesView {
   return publishedSessions().get(id) ?? EMPTY_SESSION_VIEW(id);
 }
 
-function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchListResponse, changed: ReadonlySet<string>) {
+function applyProjectWatchesSnapshot(s: ProjectState, snap: ProjectWatchSnapshot, changed: ReadonlySet<string>) {
   if (snap.sequence < s.snapshot) return;
   s.snapshot = snap.sequence;
   s.sequence = Math.max(s.sequence, snap.sequence);
@@ -406,7 +406,7 @@ export async function refreshProjectWatches(
   await readWatchSnapshot(s, () => projectStates.get(pid) === s,
     () => {
       s.resync = false;
-      return client.listProjectWatches(pid, { owner: "all" });
+      return client.getProjectWatchSnapshot(pid, { owner: "all" });
     },
     (snapshot, changed) => applyProjectWatchesSnapshot(s, snapshot, changed), () => publishProjectWatches(pid));
   if (!s.loading && s.resync && projectStates.get(pid) === s) void refreshProjectWatches(client, pid);
