@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 
+from .. import installed_evidence as evidence
 from . import update_source
 from .desktop import USER, fresh, validate_host
 from .plan import controller, read as selection
@@ -18,7 +19,7 @@ from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.guests import verify_execution_receipt
 from ..campaign.capacity import limits
 from ..campaign.environment import release
-from ..installed_evidence import ExecutionBinding, artifacts, retained_file
+from ..installed_evidence import artifacts, retained_file
 from ..campaign.execution import read
 from ..installed_results import admit
 from ..campaign.runtime import file_identity, stable
@@ -108,7 +109,7 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     if len(variants) != 1:
         raise ValueError('hosted Ubuntu baseline differs from the independently declared support catalog')
     nonce = secrets.token_hex(16)
-    request = ExecutionBinding(
+    request = evidence.ExecutionBinding(
         format_version=1,
         execution_nonce=nonce,
         source_commit=selected['source_commit'],
