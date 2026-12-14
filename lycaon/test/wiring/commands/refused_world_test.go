@@ -673,7 +673,7 @@ func pathTemplates() []pathTemplate {
 		command("list_dir", "ls -la '{d}'"),
 		{covers: "code_rewrite", tool: "code_rewrite", args: map[string]any{"pattern": "Old", "rewrite": "New", "lang": "go", "path": "{d}", "recursive": true}},
 		{covers: "restore_version", tool: "restore_version", args: map[string]any{"path": "{f}"}},
-		{covers: "source_history", tool: "source_history", args: map[string]any{"mode": "version", "path": "{f}"}},
+		{covers: "recall.source.history", tool: "recall", args: map[string]any{"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "version", "path": "{f}"}}}},
 		{covers: "scan_pack", tool: "scan_pack", args: map[string]any{"paths": []any{"{d}"}}},
 		{covers: "view_image", tool: "view_image", args: map[string]any{"path": "{f}"}},
 		{covers: "view_video", tool: "view_video", args: map[string]any{"path": "{f}"}},

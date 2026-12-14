@@ -94,13 +94,26 @@ func decodeWorkerHistory(t *testing.T, results map[string]string, callID string)
 	if start < 0 || end < start {
 		t.Fatalf("%s result = %q, want a JSON body", callID, raw)
 	}
+	var envelope struct {
+		Record *struct {
+			Data json.RawMessage `json:"data"`
+		} `json:"record"`
+	}
+	payload := []byte(raw[start : end+1])
+	if err := json.Unmarshal(payload, &envelope); err == nil && envelope.Record != nil && len(envelope.Record.Data) > 0 {
+		payload = envelope.Record.Data
+	}
 	var result workerHistoryResult
-	testutil.FailErr(t, "decode "+callID, json.Unmarshal([]byte(raw[start:end+1]), &result))
+	testutil.FailErr(t, "decode "+callID, json.Unmarshal(payload, &result))
 	return result
 }
 
 func historyCall(id string, args map[string]any) api.ToolCall {
-	return api.ToolCall{ID: id, Name: "source_history", Args: args}
+	rec := map[string]any{"view": "source.history"}
+	if len(args) > 0 {
+		rec["params"] = args
+	}
+	return api.ToolCall{ID: id, Name: "recall", Args: map[string]any{"record": rec}}
 }
 
 func commandCall(id, source string) api.ToolCall {
@@ -165,7 +178,6 @@ func writeScope() *api.TaskScope {
 
 func TestSourceHistoryACOV04WriteWorkerWindowIsItsWholeBranch(t *testing.T) {
 	jobID, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("write", `printf 'package main\n// edited\n' > main.go`),
 		historyCall("overview", map[string]any{}),
 	)
@@ -181,7 +193,6 @@ func TestSourceHistoryACOV04WriteWorkerWindowIsItsWholeBranch(t *testing.T) {
 func TestSourceHistoryACOV15WorkerWithNothingToShow(t *testing.T) {
 	t.Run("write worker before its first write", func(t *testing.T) {
 		jobID, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-			api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 			historyCall("overview", map[string]any{}),
 		)
 		overview := decodeWorkerHistory(t, results, "overview")
@@ -212,7 +223,6 @@ func TestSourceHistoryACOV15WorkerWithNothingToShow(t *testing.T) {
 
 func TestSourceHistoryACDF14WriteWorkerDiffStartsAtTheBranchPreimage(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("write", `printf 'package main\n// edited\n' > main.go`),
 		historyCall("diff", map[string]any{"path": "main.go", "mode": "diff"}),
 	)
@@ -256,7 +266,6 @@ func unrecordedRow(t *testing.T, rows []workerHistoryRow, path, op string) {
 
 func TestSourceHistoryACOV18ExternalProgramChangesAppearUnrecorded(t *testing.T) {
 	jobID, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		generatorCall("generate"),
 		historyCall("overview", map[string]any{}),
 	)
@@ -271,7 +280,6 @@ func TestSourceHistoryACOV18ExternalProgramChangesAppearUnrecorded(t *testing.T)
 
 func TestSourceHistoryACOV20PathWithALedgerRowIsNotDuplicated(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("write", `printf 'package main\n// edited\n' > main.go`),
 		generatorCall("generate"),
 		historyCall("overview", map[string]any{}),
@@ -291,7 +299,6 @@ func TestSourceHistoryACOV20PathWithALedgerRowIsNotDuplicated(t *testing.T) {
 
 func TestSourceHistoryACDF15DefaultDiffOnAnUnrecordedFile(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		generatorCall("generate"),
 		historyCall("created", map[string]any{"path": "gen.txt", "mode": "diff"}),
 		historyCall("modified", map[string]any{"path": "main.go", "mode": "diff"}),
@@ -327,7 +334,6 @@ func TestSourceHistoryACDF15DefaultDiffOnAnUnrecordedFile(t *testing.T) {
 
 func TestSourceHistoryACDF16DiffShowsTheGeneratorsRewriteOfARecordedFile(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("write", `printf 'package main\n// edited\n' > main.go`),
 		generatorCall("generate"),
 		historyCall("overview", map[string]any{}),
@@ -351,7 +357,6 @@ func TestSourceHistoryACDF16DiffShowsTheGeneratorsRewriteOfARecordedFile(t *test
 // A FIFO has no writer, so a blocking open in the diff would never return.
 func TestSourceHistoryACDF17SpecialFileAnswersWithANote(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("fifo", `external -- /bin/sh -c 'mkfifo pipe'`),
 		historyCall("overview", map[string]any{}),
 		historyCall("diff", map[string]any{"path": "pipe", "mode": "diff"}),
@@ -367,7 +372,6 @@ func TestSourceHistoryACDF17SpecialFileAnswersWithANote(t *testing.T) {
 // marks the worker's session as exposed.
 func TestSourceHistoryACDF19CredentialDiffMarksTheWorkersSession(t *testing.T) {
 	jobID, results, h := runWorkerScriptOnHarness(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("generate", `external -- /bin/sh -c 'printf "TOKEN=generated-value\n" > .env'`),
 		historyCall("diff", map[string]any{"path": ".env", "mode": "diff"}),
 	)
@@ -388,7 +392,6 @@ func TestSourceHistoryACDF19CredentialDiffMarksTheWorkersSession(t *testing.T) {
 
 func TestSourceHistoryACDF20NativeCreateThenProgramDeleteIsAbsent(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("write", `printf 'scratch\n' > tmp.txt`),
 		commandCall("remove", `external -- /bin/sh -c 'rm tmp.txt'`),
 		historyCall("diff", map[string]any{"path": "tmp.txt", "mode": "diff"}),
@@ -401,7 +404,6 @@ func TestSourceHistoryACDF20NativeCreateThenProgramDeleteIsAbsent(t *testing.T) 
 
 func TestSourceHistoryACDF21NativeMoveOnAWorkerBranch(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("move", `mv main.go moved.go`),
 		historyCall("new", map[string]any{"path": "moved.go", "mode": "diff"}),
 		historyCall("old", map[string]any{"path": "main.go", "mode": "diff"}),
@@ -425,7 +427,6 @@ func TestSourceHistoryACDF21NativeMoveOnAWorkerBranch(t *testing.T) {
 // program wrote or changed there keeps its row, so nothing generated is hidden.
 func TestSourceHistoryACOV21DirectoryMoveOnAWorkerBranch(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		commandCall("move", `mv pkg lib`),
 		commandCall("generate", `external -- /bin/sh -c 'printf "package pkg // changed\n" > lib/two.go; printf "generated\n" > lib/gen.txt'`),
 		historyCall("overview", map[string]any{}),
@@ -465,7 +466,6 @@ func TestSourceHistoryACOV21DirectoryMoveOnAWorkerBranch(t *testing.T) {
 // the move stays visible.
 func TestSourceHistoryACDF21MoveKeepsWhatAProgramDidBeforeIt(t *testing.T) {
 	_, results := runWorkerScript(t, orchestration.ProfileImplementer, writeScope(),
-		api.ToolCall{ID: "load", Name: "request_tools", Args: map[string]any{"need": "source_history"}},
 		generatorCall("generate"),
 		commandCall("move edited", `mv main.go moved.go`),
 		commandCall("move generated", `mv gen.txt moved.txt`),

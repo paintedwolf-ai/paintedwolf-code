@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -81,8 +82,19 @@ func (f *workerFlow) wantPrimary(rel, content string) {
 // run makes one coordinator tool call that must succeed.
 func (f *workerFlow) run(tool string, args map[string]any) string {
 	f.t.Helper()
-	f.call.Identity.ToolCallID = uuid.NewString()
-	out, err := f.h.ToolRegistry.Run(f.ctx, tool, args, f.call)
+	call := f.call
+	call.Identity.ToolCallID = uuid.NewString()
+	if tool == "recall" {
+		call.Turn.TurnOfferedToolNames = []string{"recall"}
+		call.Turn.TurnToolPlan = toolsurface.Compile([]string{"recall"}, nil)
+		call.Turn.RecallViewGrants = map[string]bool{
+			"held.call": true, "source.history": true, "worker.history": true,
+			"shared.findings": true, "workflow.review": true,
+		}
+		call.Turn.TurnRootCount = 1
+		call.Turn.TurnRootCountKnown = true
+	}
+	out, err := f.h.ToolRegistry.Run(f.ctx, tool, args, call)
 	testutil.FailErr(f.t, tool, err)
 	return out
 }

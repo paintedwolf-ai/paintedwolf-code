@@ -79,11 +79,20 @@ func TestOfferedCallsWorkWhenFollowed(t *testing.T) {
 		s := p.replay(t)
 		result := s.call(t, "restore_version", map[string]any{"path": "notes.txt"})
 		calls := nextCalls(t, result)
-		if len(calls) != 1 || calls[0].Tool != "source_history" {
+		if len(calls) != 1 || calls[0].Tool != "recall" {
 			t.Fatalf("next calls = %+v, feedback %+v", calls, result.Feedback)
 		}
 		args := calls[0].Args
-		args["path"] = "notes.txt"
+		rec, _ := args["record"].(map[string]any)
+		if rec == nil || rec["view"] != "source.history" {
+			t.Fatalf("next call record = %+v, want source.history", args)
+		}
+		params, _ := rec["params"].(map[string]any)
+		if params == nil {
+			params = map[string]any{}
+			rec["params"] = params
+		}
+		params["path"] = "notes.txt"
 		if ran := s.call(t, calls[0].Tool, args); ran.Outcome != wire.ToolResultOutcomeCompleted {
 			t.Fatalf("offered history call outcome = %s, want completed: %+v", ran.Outcome, ran.Feedback)
 		}
