@@ -5,6 +5,7 @@ import { syncCachedProjectsToDisk } from "../chat/session/session-chat-persist.t
 import { toProjectSummary, type ProjectSummary } from "../project/project-summary.ts";
 import type { CachedProject } from "../../shared/app-state-types.ts";
 import { cachedToProject } from "./boot-cache-model.ts";
+import { recordOutsideRoot } from "../files/source/outside-namespace.ts";
 import {
   type LoadState,
   isLoaded,
@@ -34,6 +35,12 @@ function sortRecentFirst(projects: readonly Project[]): Project[] {
   return [...projects].sort(
     (a, b) => parseTs(b.last_opened_at) - parseTs(a.last_opened_at),
   );
+}
+
+function seedOutsideRoot(project: Project): void {
+  if (project.outside_root_id) {
+    recordOutsideRoot(project.id, project.outside_root_id);
+  }
 }
 
 export function createProjectsStore(
@@ -85,6 +92,7 @@ export function createProjectsStore(
 
   function write(project: Project): void {
     registryVersion++;
+    seedOutsideRoot(project);
     const without = state.projects.filter((p) => p.id !== project.id);
     const next = sortRecentFirst([project, ...without]);
     setRegistryView((draft) => { draft.projects = next; });
@@ -150,6 +158,7 @@ export function createProjectsStore(
       registryRead = undefined;
       registryVersion++;
       const next = sortRecentFirst(projects.map(withHold));
+      for (const project of next) seedOutsideRoot(project);
       setRegistryView((draft) => {
         draft.projects = next;
         draft.registry = loaded(null);
@@ -210,7 +219,9 @@ export function createProjectsStore(
     seedFromSnapshot(cached: readonly CachedProject[]) {
       if (cached.length === 0) return;
       // Cached rows do not settle the registry.
-      setRegistryView((draft) => { draft.projects = sortRecentFirst(cached.map(cachedToProject)); });
+      const next = sortRecentFirst(cached.map(cachedToProject));
+      for (const project of next) seedOutsideRoot(project);
+      setRegistryView((draft) => { draft.projects = next; });
     },
     recentFirst(): Project[] {
       return sortRecentFirst(state.projects);
