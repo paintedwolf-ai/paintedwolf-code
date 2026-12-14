@@ -2,6 +2,7 @@ package guidance
 
 import (
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -161,5 +162,33 @@ func TestPythonReferenceObservationsDeduplicateExecution(t *testing.T) {
 	}
 	if _, ok := got.PythonUnresolvedPlaces[0].StreamReferences["original"]; !ok {
 		t.Fatal("duplicate execution replaced its first observation")
+	}
+}
+
+func TestSourceNavObservationMergePreservesEarlierDeadline(t *testing.T) {
+	t1 := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(25 * time.Millisecond)
+
+	// Deadline-only observation merged with a later observation must keep t1 (not drop or extend).
+	deadlineOnly := SourceNavObservation{CaptureDeadline: t1}
+	later := SourceNavObservation{
+		InvocationID:    "inv-1",
+		CaptureDeadline: t2,
+		Reads:           []SourceNavReadWindow{{Path: "a.go", FirstLine: 1, LastLine: 5}},
+	}
+	merged := deadlineOnly.Merge(later)
+	if !merged.CaptureDeadline.Equal(t1) || len(merged.Reads) != 1 {
+		t.Fatalf("deadline-only merge = %+v, want deadline=%v and 1 read", merged, t1)
+	}
+
+	// Reverse order and equal InvocationID must also preserve earlier deadline without extending.
+	rev := later.Merge(deadlineOnly)
+	if !rev.CaptureDeadline.Equal(t1) {
+		t.Fatalf("reverse deadline merge = %v, want %v", rev.CaptureDeadline, t1)
+	}
+	dup := SourceNavObservation{InvocationID: "inv-1", CaptureDeadline: t2, Reads: later.Reads}.
+		Merge(SourceNavObservation{InvocationID: "inv-1", CaptureDeadline: t1, Reads: later.Reads})
+	if !dup.CaptureDeadline.Equal(t1) {
+		t.Fatalf("equal-invocation merge = %v, want %v", dup.CaptureDeadline, t1)
 	}
 }

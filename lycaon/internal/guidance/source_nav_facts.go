@@ -72,17 +72,35 @@ func (o SourceNavObservation) Empty() bool {
 	return len(o.Reads) == 0 && len(o.Writes) == 0 && len(o.AreaReads) == 0
 }
 
+func earlierDeadline(a, b time.Time) time.Time {
+	if a.IsZero() {
+		return b
+	}
+	if b.IsZero() || a.Before(b) {
+		return a
+	}
+	return b
+}
+
 // Merge combines observations from staged tool execution and settlement while
-// preserving invocation-scoped facts without duplicating identical invocation IDs.
+// preserving invocation-scoped facts without duplicating identical invocation IDs
+// and without dropping or extending an earlier capture deadline.
 func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObservation {
+	deadline := earlierDeadline(o.CaptureDeadline, other.CaptureDeadline)
 	if other.Empty() {
-		return o
+		out := o
+		out.CaptureDeadline = deadline
+		return out
 	}
 	if o.Empty() {
-		return other
+		out := other
+		out.CaptureDeadline = deadline
+		return out
 	}
 	if o.InvocationID != "" && other.InvocationID != "" && o.InvocationID == other.InvocationID {
-		return o
+		out := o
+		out.CaptureDeadline = deadline
+		return out
 	}
 	out := SourceNavObservation{
 		InvocationID:    o.InvocationID,
@@ -91,7 +109,7 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		Reads:           append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
 		Writes:          append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
 		AreaReads:       append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
-		CaptureDeadline: o.CaptureDeadline,
+		CaptureDeadline: deadline,
 	}
 	if out.InvocationID == "" {
 		out.InvocationID = other.InvocationID
@@ -101,9 +119,6 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 	}
 	if out.CallerID == "" {
 		out.CallerID = other.CallerID
-	}
-	if out.CaptureDeadline.IsZero() {
-		out.CaptureDeadline = other.CaptureDeadline
 	}
 	return out
 }
