@@ -10,12 +10,12 @@ import (
 // LiteralSet is one literal collection of two or more distinct string members
 // extracted from production source or configuration.
 type LiteralSet struct {
-	File    string
+	File     string
 	Location string // exact schema path for configuration choices
-	Line    int
-	Lang    string
-	Shape   string
-	Members []string
+	Line     int
+	Lang     string
+	Shape    string
+	Members  []string
 	// Domain identifies the vocabulary at the collection's use site. Empty
 	// means unresolved. Such collections still participate in both checks.
 	Domain string
