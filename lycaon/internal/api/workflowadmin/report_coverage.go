@@ -225,10 +225,10 @@ func (a *runAccount) accountWorkers(manifest workflowdef.Manifest, vars map[stri
 			check := report.ReportCheck{Kind: report.CheckArea, Subject: leg.Subject}
 			unfinished.Of++
 			partial.Of++
-			switch leg.Status {
-			case "complete":
+			switch wire.CompletionLegStatus(leg.Status) {
+			case wire.CompletionLegStatusComplete:
 				check.State = report.CheckDone
-			case "partial":
+			case wire.CompletionLegStatusPartial:
 				check.State = report.CheckPartial
 				partial.Count++
 				partial.Names = append(partial.Names, leg.Subject)
@@ -259,7 +259,7 @@ func (a *runAccount) accountWorkers(manifest workflowdef.Manifest, vars map[stri
 			continue
 		}
 		helpers.Of++
-		complete := wire.WorkerTaskLegStatus(task) == "complete"
+		complete := wire.WorkerTaskLegStatus(task) == string(wire.CompletionLegStatusComplete)
 		if !complete {
 			helpers.Count++
 			helpers.Names = append(helpers.Names, task.AgentType)

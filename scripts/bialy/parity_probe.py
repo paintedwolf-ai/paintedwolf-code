@@ -79,7 +79,7 @@ def main():
     agent = laya.load(args.model, device=device)
     model = agent.model
     tensors = load_file(args.head, device=device)
-    for module in ("head", "scorer", "type_emb"):
+    for module in headfile.HEAD_MODULES:
         state = {k[len(module) + 1:]: v for k, v in tensors.items() if k.startswith(module + ".")}
         if state:
             getattr(model, module).load_state_dict(state)

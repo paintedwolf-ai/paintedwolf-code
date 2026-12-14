@@ -12,11 +12,12 @@ import (
 // process marks an external process launch so folding, subjects, and row
 // targets never compare display labels.
 type activityRule struct {
-	role, group, label, phase string
-	process                   bool
+	role, group, label string
+	phase              api.CommandActivityPhase
+	process            bool
 }
 
-func makeActivityRule(role, group, label, phase string) activityRule {
+func makeActivityRule(role, group, label string, phase api.CommandActivityPhase) activityRule {
 	return activityRule{role: role, group: group, label: label, phase: phase}
 }
 

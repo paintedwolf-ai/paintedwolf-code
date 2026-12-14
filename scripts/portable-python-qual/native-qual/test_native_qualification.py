@@ -220,11 +220,15 @@ class InstalledScenario:
                 assert self.workbook_workflow_started
             self.prompt_ids.append(body["operation_id"])
             if len(self.prompt_ids) == 1:
-                raise RuntimeError("session_preparing")
+                from qual_wire import ApiRequestError
+                raise ApiRequestError(method, path, 409, json.dumps({"code": "session_preparing"}))
             self.write_execution_evidence()
             return 200, {}
+        if path.endswith("/checkpoints?status=pending"):
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            return 200, {"checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/bootstrap"):
-            pending = [{"id": "checkpoint", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
+            pending = [{"id": "checkpoint", "status": "pending", "plan": {"options": [{"action": "approve", "id": "selected"}]}}]
             return 200, {"pending_checkpoints": pending if self.session_polls == 1 else []}
         if path.endswith("/checkpoints/checkpoint"):
             self.approvals.append(body)
@@ -233,7 +237,7 @@ class InstalledScenario:
             return 200, [{"role": "tool", "content": "retained transcript"}]
         if path == "/v1/sessions/session-qualified":
             self.session_polls += 1
-            status = "running" if self.session_polls == 1 or self.workbook else "idle"
+            status = "busy" if self.session_polls == 1 or self.workbook else "idle"
             return 200, {"status": status}
         raise AssertionError(f"unexpected request {method} {path}")
 

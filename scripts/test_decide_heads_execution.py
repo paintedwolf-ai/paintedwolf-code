@@ -2,14 +2,24 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("stage_heads", Path(__file__).with_name("stage-decide-heads.py"))
 staging = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(staging)
+
+
+def _write_head(directory: Path, name: str, metadata: dict) -> dict:
+    header = json.dumps({"__metadata__": metadata}).encode()
+    data = struct.pack("<Q", len(header)) + header
+    (directory / f"{name}.safetensors").write_bytes(data)
+    return {"sha256": hashlib.sha256(data).hexdigest(), "label": metadata["label"]}
 
 
 class DecisionReleaseTests(unittest.TestCase):
@@ -91,6 +101,98 @@ class DecisionReleaseTests(unittest.TestCase):
                 self.save()
                 with self.assertRaises(ValueError):
                     staging.stage(self.manifest, self.source, self.destination)
+
+    def test_reordered_manifest_and_rank_heads_with_corpus_independent_encoding(self):
+        self.release["preload"]["encoding"] = "independent"
+        self.release["heads"] = {}
+        # Put rank heads before turn-load and give rank heads their own corpus metadata
+        # with non-preload encoding/budgets; only turn-load carries the preload contract.
+        self.release["heads"]["unit-rank"] = _write_head(
+            self.source,
+            "unit-rank",
+            {"format": "pw-decide-head/1", "model": "test-model", "label": "unit-rank", "corpus": "rank-corpus-v1", "max_len": "512"},
+        )
+        self.release["heads"]["code-rank"] = _write_head(
+            self.source,
+            "code-rank",
+            {"format": "pw-decide-head/1", "model": "test-model", "label": "code-rank", "corpus": "rank-corpus-v2", "tool_encoding": "joint"},
+        )
+        self.release["heads"]["turn-load"] = _write_head(
+            self.source,
+            "turn-load",
+            {"format": "pw-decide-head/1", "model": "test-model", "label": "turn-load", "corpus": "test-corpus", "tool_encoding": "independent", "max_len": "1024", "head_max_len": "512"},
+        )
+        self.save()
+        staging.stage(self.manifest, self.source, self.destination)
+        self.assertEqual(len(list(self.destination.glob("*.safetensors"))), 3)
+
+    def test_wrong_preload_encoding_rejected_even_when_turn_load_is_not_first(self):
+        self.release["preload"]["encoding"] = "independent"
+        self.release["heads"] = {
+            "unit-rank": _write_head(
+                self.source,
+                "unit-rank",
+                {"format": "pw-decide-head/1", "model": "test-model", "label": "unit-rank", "corpus": "rank-corpus"},
+            ),
+            "code-rank": _write_head(
+                self.source,
+                "code-rank",
+                {"format": "pw-decide-head/1", "model": "test-model", "label": "code-rank"},
+            ),
+            "turn-load": _write_head(
+                self.source,
+                "turn-load",
+                {"format": "pw-decide-head/1", "model": "test-model", "label": "turn-load", "corpus": "test-corpus", "tool_encoding": "joint", "max_len": "1024", "head_max_len": "512"},
+            ),
+        }
+        self.save()
+        with self.assertRaisesRegex(ValueError, "turn-load: encoding differs"):
+            staging.stage(self.manifest, self.source, self.destination)
+        self.assertTrue((self.destination / "prior-release").exists())
+
+    def test_missing_mandatory_pin_is_rejected_and_web_rank_is_optional(self):
+        for mandatory in sorted(staging.REQUIRED):
+            with self.subTest(missing=mandatory):
+                heads = dict(self.release["heads"])
+                heads.pop(mandatory)
+                manifest = dict(self.release, heads=heads)
+                self.manifest.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, "must pin"):
+                    staging.stage(self.manifest, self.source, self.destination)
+                self.assertTrue((self.destination / "prior-release").exists())
+
+        # Optional web-rank with its own corpus metadata is accepted alongside mandatory heads.
+        self.release["heads"]["web-rank"] = _write_head(
+            self.source,
+            "web-rank",
+            {"format": "pw-decide-head/1", "model": "test-model", "label": "web-rank", "corpus": "web-corpus"},
+        )
+        self.save()
+        staging.stage(self.manifest, self.source, self.destination)
+        self.assertEqual(len(list(self.destination.glob("*.safetensors"))), 4)
+
+        # Undeclared/disallowed head name is rejected.
+        self.release["heads"]["retention"] = _write_head(
+            self.source,
+            "retention",
+            {"format": "pw-decide-head/1", "model": "test-model", "label": "retention"},
+        )
+        self.save()
+        with self.assertRaisesRegex(ValueError, "must pin"):
+            staging.stage(self.manifest, self.source, self.destination)
+
+    def test_cli_runs_cleanly_without_pythonpath_matching_nix_invocation(self):
+        script = Path(__file__).with_name("stage-decide-heads.py")
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        result = subprocess.run(
+            [sys.executable, str(script), "--manifest", str(self.manifest), "--source", str(self.source), "--destination", str(self.destination)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr)
+        self.assertIn("verified test", result.stdout)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,8 @@ from typing import Any
 BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
+from vocab_catalog import session_settled_statuses
+SETTLED_SESSION_STATUSES = session_settled_statuses()
 
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
@@ -45,7 +47,14 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
-from wea.tb07_approvals import _read_checkpoint_and_decision_ro, _read_pending_checkpoint_for_call, _select_option, warm_batch_failure
+from wea.tb07_approvals import (
+    _read_checkpoint_and_decision_ro,
+    _read_pending_checkpoint_for_call,
+    _select_option,
+    _try_stale_approval,
+    build_tool_approval_payload,
+    warm_batch_failure,
+)
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
 TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
@@ -155,9 +164,9 @@ def _wait_pending_bounded(app: Any, session_id: str, *, timeout_s: float = 60.0)
 
 
 def _wait_session_idle(app: Any, session_id: str, phase: str, *, timeout_s: float = 30.0) -> None:
-    """Wait for a session to return to idle/aborted without failing on intentional abort/interrupted rows."""
+    """Wait for a session to return to a declared settled status."""
     app.wait_for(
-        lambda: (app.request(f"/v1/sessions/{session_id}") or {}).get("status") in {"idle", "aborted"},
+        lambda: (app.request(f"/v1/sessions/{session_id}") or {}).get("status") in SETTLED_SESSION_STATUSES,
         phase,
         None,
         timeout=timeout_s,
@@ -174,12 +183,12 @@ def _close_session_turn(app: Any, session_id: str, *, timeout_s: float = 20.0) -
                 app.request("/harness/llm/respond", {"id": pend["id"], "content": "Completed TB07 step."})
                 break
             state = app.request(f"/v1/sessions/{session_id}") or {}
-            if state.get("status") in {"idle", "aborted"}:
+            if state.get("status") in SETTLED_SESSION_STATUSES:
                 return
         time.sleep(0.05)
     with contextlib.suppress(Exception):
         state = app.request(f"/v1/sessions/{session_id}") or {}
-        if state.get("status") not in {"idle", "aborted"}:
+        if state.get("status") not in SETTLED_SESSION_STATUSES:
             app.request(f"/v1/sessions/{session_id}/abort", {})
     with contextlib.suppress(Exception):
         _wait_session_idle(app, session_id, f"close {session_id}", timeout_s=timeout_s)
@@ -293,7 +302,7 @@ def _call_with_checkpoint_inspect(
                     cp_info["rung"] = str(opt.get("rung") or "")
                     app.request(
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": opt["id"]},
+                        build_tool_approval_payload(plan, str(opt["id"])),
                     )
                 else:
                     guidance = "Denied by TB07 sidecar runner." if action == "reject" else "Unexpected ask in no-ask probe."
@@ -1376,23 +1385,6 @@ def _run_warmed_slots(
             app.close(cleanup=False)
 
     return list(receipts)
-
-
-def _try_stale_approval(
-    app: Any, session_id: str, checkpoint_id: str, option_id: str,
-) -> tuple[int, Any]:
-    try:
-        return 200, app.request(
-            f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
-            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
-        )
-    except urllib.error.HTTPError as exc:
-        with exc:
-            body = exc.read().decode("utf-8", errors="replace")
-        try:
-            return exc.code, json.loads(body)
-        except json.JSONDecodeError:
-            return exc.code, body
 
 
 def _run_a12_restart_slots(

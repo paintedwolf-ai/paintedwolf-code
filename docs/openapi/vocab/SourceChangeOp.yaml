@@ -1,8 +1,13 @@
 # SourceChangeOp — closed set of source_changed SSE ops.
 name: SourceChangeOp
 go_const_prefix: SourceChangeOp
+groups:
+  write: The source change creates or modifies file content or path rather than deleting it.
 values:
   - id: write
+    groups: [write]
   - id: create
+    groups: [write]
   - id: rename
+    groups: [write]
   - id: delete
