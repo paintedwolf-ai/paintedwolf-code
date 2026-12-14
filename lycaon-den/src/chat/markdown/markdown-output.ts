@@ -20,13 +20,19 @@ export function prepareMarkdownSource(text: string): string {
   return out;
 }
 
+const XML_ENTITIES: Readonly<Record<string, string>> = {
+  "&lt;": "<",
+  "&gt;": ">",
+  "&amp;": "&",
+  "&quot;": '"',
+  "&#39;": "'",
+};
+
 function decodeXmlText(raw: string): string {
-  return raw
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
+  return raw.replace(
+    /&(?:lt|gt|amp|quot|#39);/g,
+    (entity) => XML_ENTITIES[entity] ?? entity,
+  );
 }
 
 function tagText(xml: string, tag: string): string {
