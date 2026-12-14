@@ -2,8 +2,7 @@ import { SourceOperationStoppedError } from "../../api/source-operation.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import type { ProjectSourceLifecycleResponse } from "../../api/types.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import type { ApiErrorCode, ProjectSourceLifecycleResponse } from "../../api/types.ts";
 import type { SourceChange } from "../../api/types.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import { childTreePath, fileDisplayName } from "../components/project-files-model.ts";
@@ -114,7 +113,7 @@ export async function copySourcePath(
 export type DeleteSourceResult =
   | { ok: true }
   | { ok: false; cancelled: true }
-  | { ok: false; code: string; message: string; retryable: boolean; suggestedAction?: string };
+  | { ok: false; code?: ApiErrorCode; message: string; retryable: boolean; suggestedAction?: string };
 
 export async function deleteSourcePath(
   client: LifecycleClient,
@@ -149,7 +148,7 @@ export async function deleteSourcePath(
     if (err instanceof LycaonApiError) {
       return {
         ok: false,
-        code: err.code ?? "internal_error",
+        ...(err.code ? { code: err.code } : {}),
         retryable: err.retryable === true,
         suggestedAction: err.suggestedAction,
         message: err.message.trim() || "Could not move to trash.",
@@ -157,7 +156,6 @@ export async function deleteSourcePath(
     }
     return {
       ok: false,
-      code: "internal_error",
       retryable: true,
       message: err instanceof Error ? err.message : "Could not move to trash.",
     };

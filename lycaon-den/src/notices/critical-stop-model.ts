@@ -79,16 +79,27 @@ function offlineCriticalStop(
   startFailure?: SidecarStartFailure | null,
   startDetail?: string | null,
 ): CriticalStopSpec {
-  const facts = startFailure ? START_FAILURES[startFailure] : undefined;
-  const copy = startFailure ? CLIENT_NOTICES[startFailure] : CLIENT_NOTICES.offline;
+  if (!startFailure) {
+    const copy = CLIENT_NOTICES.offline;
+    return {
+      code: OFFLINE_STOP_CODE,
+      title: copy.title,
+      message: copy.message,
+      retryFailed: copy.suggestedAction,
+      recovery: "reconnect",
+      diagnostic: startDetail?.trim() || undefined,
+    };
+  }
+  const facts = START_FAILURES[startFailure];
+  const copy = CLIENT_NOTICES[startFailure];
   return {
-    code: startFailure ?? OFFLINE_STOP_CODE,
+    code: startFailure,
     title: copy.title,
     message: copy.message,
     retryFailed: copy.suggestedAction,
-    recovery: facts?.recovery ?? "reconnect",
-    ...(facts?.resettable ? { resettable: true } : {}),
-    diagnostic: facts?.showDiagnostic === false ? undefined : startDetail?.trim() || undefined,
+    recovery: facts.recovery,
+    ...(facts.resettable ? { resettable: true } : {}),
+    diagnostic: facts.showDiagnostic === false ? undefined : startDetail?.trim() || undefined,
   };
 }
 

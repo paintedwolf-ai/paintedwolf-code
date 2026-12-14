@@ -168,8 +168,12 @@ export function fullPassMemberStatus(member: SecurityFullPassMember): string {
       return "Waiting";
     case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Not started";
+    case "started":
+      return member.scan ? fullScanScanStatus(member.scan) : "Pending";
+    default:
+      member.phase satisfies never;
+      return "Unknown";
   }
-  return member.scan ? fullScanScanStatus(member.scan) : "Pending";
 }
 
 const scannerList = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
@@ -206,8 +210,12 @@ export function fullPassMemberReadout(
         : "Starts with the other scanners";
     case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Left the pass before it started";
+    case "started":
+      return member.scan ? fullScanProgressReadout(member.scan) : "";
+    default:
+      member.phase satisfies never;
+      return "";
   }
-  return member.scan ? fullScanProgressReadout(member.scan) : "";
 }
 
 export function fullPassMemberRatio(member: SecurityFullPassMember): number {

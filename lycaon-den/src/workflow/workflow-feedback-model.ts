@@ -110,14 +110,17 @@ export function retainAskDockMeta(
 export function askUserDockMeta(
   pending: PendingFeedback,
   entryMeta?: WorkflowFeedbackMeta,
-): WorkflowFeedbackMeta {
+): WorkflowFeedbackMeta | undefined {
   if (entryMeta && entryMeta.phase_id === pending.phase_id) {
     return entryMeta;
+  }
+  if (!pending.response_type) {
+    return undefined;
   }
   return {
     phase_id: pending.phase_id,
     prompt: pending.prompt,
-    response_type: pending.response_type ?? "text",
+    response_type: pending.response_type,
     options: pending.options,
     allow_other: pending.allow_other,
     artifact_id: pending.artifact_id,

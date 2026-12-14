@@ -5,25 +5,35 @@ json_schema: docs/schemas/events/event-topic.generated.json
 values:
   - id: session
     payload: session/events.yaml#/components/schemas/SessionEvent
+    den_dispatch: store
   - id: message
     payload: events.yaml#/components/schemas/MessageEvent
+    den_dispatch: store
   - id: worker
     payload: events.yaml#/components/schemas/WorkerEvent
+    den_dispatch: store
   - id: checkpoint
     payload: checkpoint.yaml#/components/schemas/CheckpointEvent
+    den_dispatch: store
   - id: board
     payload: events.yaml#/components/schemas/BoardEvent
+    den_dispatch: subscriber
   - id: cost
     payload: cost.yaml#/components/schemas/CostEvent
+    den_dispatch: subscriber
   - id: llm
     go: LLM
     payload: events.yaml#/components/schemas/LLMCallEvent
+    den_dispatch: store
   - id: continuation_notice
     payload: session/continuations.yaml#/components/schemas/ContinuationNotice
+    den_dispatch: store
   - id: continuation
     payload: session/continuations.yaml#/components/schemas/ActionContinuation
+    den_dispatch: store
   - id: activity
     payload: events.yaml#/components/schemas/ActivityEvent
+    den_dispatch: store
     comment: >-
       Session-scoped, host-observed work currently occupying a live turn. Start
       and terminal events share one activity id so clients never infer liveness
@@ -31,91 +41,116 @@ values:
   - id: oar
     go: OAR
     payload: events.yaml#/components/schemas/OAROnFireEvent
+    den_dispatch: subscriber
     comment: >-
       Session-scoped record emitted by an Open Agent Rules publish_event action.
       The payload is the portable minimum: qualified rule identity, anchor, and
       effect.
   - id: scan
     payload: scan/execution.yaml#/components/schemas/CodeScanEvent
+    den_dispatch: store
   - id: providers
     payload: events.yaml#/components/schemas/ProviderEvent
+    den_dispatch: subscriber
   - id: model_policy
     payload: events.yaml#/components/schemas/ModelPolicyEvent
+    den_dispatch: subscriber
   - id: settings
     payload: events.yaml#/components/schemas/SettingsEvent
+    den_dispatch: subscriber
   - id: workflow
     payload: workflow.yaml#/components/schemas/WorkflowEvent
+    den_dispatch: store
   - id: grounding
     payload: settings/verification.yaml#/components/schemas/GroundingEvent
+    den_dispatch: subscriber
   - id: findings
     payload: findings.yaml#/components/schemas/FindingsEvent
+    den_dispatch: subscriber
   - id: progress
     payload: progress.yaml#/components/schemas/ProgressEvent
+    den_dispatch: subscriber
   - id: queue
     payload: queue.yaml#/components/schemas/QueueEvent
+    den_dispatch: subscriber
   - id: project
     payload: project/identity.yaml#/components/schemas/ProjectEvent
+    den_dispatch: subscriber
   - id: project_background
     payload: events.yaml#/components/schemas/ProjectBackgroundEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped background command lifecycle and listening port changes.
   - id: process
     payload: events.yaml#/components/schemas/BackgroundProcessEvent
+    den_dispatch: subscriber
   - id: preview
     payload: events.yaml#/components/schemas/PreviewEvent
+    den_dispatch: subscriber
     comment: Streams read-only live page frames (CDP screencast) for Den.
   - id: attention
     payload: attention.yaml#/components/schemas/AttentionView
+    den_dispatch: subscriber
     comment: >-
       Device-scoped. Published with an empty project key so the hub fans it out
       to every subscriber.
   - id: cli_open
     go: CLIOpen
     payload: events.yaml#/components/schemas/CLIOpenEvent
+    den_dispatch: subscriber
     comment: >-
       Device-scoped, like attention: `lycaon open` names a project the window
       may not currently be showing, so it cannot be filtered to one project.
   - id: source_changed
     payload: events.yaml#/components/schemas/SourceChangesEvent
+    den_dispatch: subscriber
     comment: Project-scoped file changes. Session ids only attribute producers.
   - id: source_operation
     payload: project/source-operations.yaml#/components/schemas/SourceOperationEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped file operation status. Every persisted transition or
       progress save publishes the operation as the operation list would return it.
   - id: source_index
     payload: project/source-index.yaml#/components/schemas/SourceIndexCoverageEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped file index coverage for one root. Published when a pass
       starts, its first readable or final generation publishes, or it fails;
       never per batch.
   - id: file_briefing
     payload: project/file-briefings.yaml#/components/schemas/FileBriefingEvent
+    den_dispatch: subscriber
     comment: Project file briefing progress.
   - id: briefing
     payload: project/briefings.yaml#/components/schemas/BriefingEvent
+    den_dispatch: subscriber
     comment: >-
       Step, activity and worker briefing snapshots, and resets that clear
       earlier epochs after summaries are turned off.
   - id: artifact
     payload: events.yaml#/components/schemas/ArtifactEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped. A durable visual artifact was written or deleted. Carries
       no bytes: the gallery re-reads the list, so one artifact's metadata,
       reference counts, and tile all render from one place.
   - id: agent_presence
     payload: agent-presence.yaml#/components/schemas/AgentPresenceEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped, ephemeral. Each event carries one chat's complete
       presence; clients replace that chat's value and re-read the snapshot
       when the stream reopens.
   - id: editor_document
     payload: events.yaml#/components/schemas/EditorDocumentEvent
+    den_dispatch: subscriber
     comment: >-
       Content-free state after lease, path, divergence, and screening transitions;
       draft bytes accompany only transitions that changed document content.
   - id: preflight
     payload: events.yaml#/components/schemas/PreflightEvent
+    den_dispatch: subscriber
     comment: >-
       Device-scoped. Host readiness changed while the app was running — a
       capability that was fine at boot is not any more, or has recovered. Carries
@@ -123,6 +158,7 @@ values:
       tier, and scope are rendered from one place regardless of what woke it.
   - id: turn_clock
     payload: progress.yaml#/components/schemas/TurnClock
+    den_dispatch: store
     comment: >-
       Session-tree active-time clock, published on the edges where it actually
       transitions (first turn in, last turn out, run reset). Den ticks locally
@@ -131,6 +167,7 @@ values:
       a clock, and the progress digest only refreshes on checklist writes.
   - id: turn_load
     payload: turn-load.yaml#/components/schemas/TurnLoad
+    den_dispatch: store
     comment: >-
       One decision-engine receipt as it lands: the turn decision before the
       model's first call or a request_tools or skills_read resolution.
@@ -139,6 +176,7 @@ values:
       event drew.
   - id: chat_vault
     payload: presence.yaml#/components/schemas/ChatVault
+    den_dispatch: store
     comment: >-
       Session-scoped, ephemeral. A chat was unlocked, a use extended its
       unlock, or the unlock ended. Each event carries the chat's complete
@@ -146,6 +184,7 @@ values:
       reopens.
   - id: source_view
     payload: source-views/views.yaml#/components/schemas/SourceViewEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped, content-free retained source presentation invalidation.
       View owners refresh bounded state and rows; paths, queries, failures, and
@@ -153,12 +192,14 @@ values:
   - id: watch.updated
     go: WatchUpdated
     payload: watches.yaml#/components/schemas/WatchEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped watch lifecycle, delivery, draft, or revision change for an
       agent watch or person-owned standing watch.
   - id: watch_run.updated
     go: WatchRunUpdated
     payload: watches.yaml#/components/schemas/WatchRunEvent
+    den_dispatch: subscriber
     comment: >-
       Project-scoped standing-watch run creation, dispatch, hold, or terminal
       settlement.

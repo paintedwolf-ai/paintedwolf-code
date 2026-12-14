@@ -201,6 +201,9 @@ export async function rejectHunkInFile(
 ): Promise<FileMutationOutcome> {
   const name = fileBasename(target.path);
   if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
+    if (!target.encoding) {
+      return { ok: false, conflict: false, error: "File is no longer editable." };
+    }
     return applyFileUndo(
       client,
       projectId,
@@ -210,7 +213,7 @@ export async function rejectHunkInFile(
         path: target.path,
         content: applyHunkReject(target.after, target.before, target.hunk) ||
           target.before,
-        encoding: target.encoding ?? "utf-8",
+        encoding: target.encoding,
       },
       target.sessionId,
       { label: `Rejected hunk in ${name}` },

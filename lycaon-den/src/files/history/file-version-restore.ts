@@ -161,7 +161,7 @@ export async function restoreRetainedVersion(args: {
   const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
     ? { state: "content", sha256: response.sha256 }
     : { state: "absent" };
-  const undo: FileUndo = response.previous_version_id
+  const undo: FileUndo | undefined = response.previous_version_id
     ? {
         kind: "version",
         versionId: response.previous_version_id,
@@ -215,7 +215,7 @@ export async function restoreListedCommit(args: {
   const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
     ? { state: "content", sha256: response.sha256 }
     : { state: "absent" };
-  const undo: FileUndo = response.previous_version_id
+  const undo: FileUndo | undefined = response.previous_version_id
     ? {
         kind: "version",
         versionId: response.previous_version_id,
@@ -236,9 +236,12 @@ function restoreUndoWithoutVersion(
   buffer: FileBuffer,
   base: SourceTip,
   restored: SourceTip,
-): FileUndo {
+): FileUndo | undefined {
   if (base.state === SOURCE_TIP_STATE.ABSENT) {
     return { kind: "delete", rootId: buffer.rootId, path: buffer.path };
+  }
+  if (!buffer.encoding) {
+    return undefined;
   }
   if (restored.state === SOURCE_TIP_STATE.ABSENT) {
     return {
@@ -246,7 +249,7 @@ function restoreUndoWithoutVersion(
       rootId: buffer.rootId,
       path: buffer.path,
       content: filesBufferBase(buffer),
-      encoding: buffer.encoding ?? "utf-8",
+      encoding: buffer.encoding,
     };
   }
   return {
@@ -254,7 +257,7 @@ function restoreUndoWithoutVersion(
     rootId: buffer.rootId,
     path: buffer.path,
     content: filesBufferBase(buffer),
-    encoding: buffer.encoding ?? "utf-8",
+    encoding: buffer.encoding,
     baseSha256: restored.sha256 ?? "",
   };
 }
