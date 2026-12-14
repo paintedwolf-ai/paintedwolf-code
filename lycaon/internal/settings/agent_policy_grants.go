@@ -14,7 +14,7 @@ import (
 
 // ApprovalCategoryAgentPolicy is a chat lease over changes to project files
 // that steer or authorize agents.
-const ApprovalCategoryAgentPolicy ApprovalCategory = hitl.ApprovalGrantCategoryAgentPolicy
+const ApprovalCategoryAgentPolicy = ApprovalCategory(hitl.ApprovalGrantCategoryAgentPolicy)
 
 // Agent-policy lease patterns name whole trust surfaces or exact files.
 const (
