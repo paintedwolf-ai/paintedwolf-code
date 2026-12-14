@@ -2,11 +2,11 @@ package vocabsets
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
-	"go/constant"
-	"strings"
 	"strconv"
+	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
@@ -41,9 +41,9 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 				return true
 			}
 			out = append(out, LiteralSet{
-				File: rel,
-				Domain: goDomain(info, lit, vocabs, r.Go().Module),
-				NonSet: goNonSet(info, lit, parents, r.Go().Module),
+				File:    rel,
+				Domain:  goDomain(info, lit, vocabs, r.Go().Module),
+				NonSet:  goNonSet(info, lit, parents, r.Go().Module),
 				Line:    fset.Position(lit.Pos()).Line,
 				Lang:    "go",
 				Shape:   shape,
@@ -88,12 +88,12 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 		return ""
 	}
 	var arg ast.Expr = lit
-	for i := len(parents)-1; i>=0; i-- {
+	for i := len(parents) - 1; i >= 0; i-- {
 		call, ok := parents[i].(*ast.CallExpr)
 		if !ok {
 			return ""
 		}
-		if id, ok := call.Fun.(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("append") && len(call.Args)>0 && call.Args[0]==arg {
+		if id, ok := call.Fun.(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("append") && len(call.Args) > 0 && call.Args[0] == arg {
 			arg = call
 			continue
 		}
@@ -106,12 +106,12 @@ func goNonSet(info *types.Info, lit *ast.CompositeLit, parents []ast.Node, modul
 			return ""
 		}
 		switch fn.Pkg().Path() {
-		case module+"/internal/gitexec":
-			if strings.HasPrefix(fn.Name(), "Run") && len(call.Args)>2 && call.Args[2] == arg {
+		case module + "/internal/gitexec":
+			if strings.HasPrefix(fn.Name(), "Run") && len(call.Args) > 2 && call.Args[2] == arg {
 				return "git argv"
 			}
 		case "os/exec":
-			if (fn.Name()=="Command" || fn.Name()=="CommandContext") && call.Ellipsis.IsValid() && call.Args[len(call.Args)-1] == arg {
+			if (fn.Name() == "Command" || fn.Name() == "CommandContext") && call.Ellipsis.IsValid() && call.Args[len(call.Args)-1] == arg {
 				return "process argv"
 			}
 		}
@@ -129,7 +129,7 @@ func goCompositeStringMembers(lit *ast.CompositeLit, info *types.Info) (string, 
 			if !ok {
 				return "", nil, false
 			}
-			s, ok := goStringLiteral(kv.Key,info)
+			s, ok := goStringLiteral(kv.Key, info)
 			if !ok {
 				return "", nil, false
 			}
@@ -139,7 +139,7 @@ func goCompositeStringMembers(lit *ast.CompositeLit, info *types.Info) (string, 
 		if _, kv := elt.(*ast.KeyValueExpr); kv {
 			return "", nil, false
 		}
-		s, ok := goStringLiteral(elt,info)
+		s, ok := goStringLiteral(elt, info)
 		if !ok {
 			return "", nil, false
 		}
@@ -153,7 +153,7 @@ func goCompositeStringMembers(lit *ast.CompositeLit, info *types.Info) (string, 
 
 func goStringLiteral(expr ast.Expr, info *types.Info) (string, bool) {
 	if info != nil {
-		if val := info.Types[expr].Value; val != nil && val.Kind()==constant.String {
+		if val := info.Types[expr].Value; val != nil && val.Kind() == constant.String {
 			return constant.StringVal(val), true
 		}
 	}

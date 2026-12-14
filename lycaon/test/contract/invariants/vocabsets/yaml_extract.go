@@ -1,9 +1,9 @@
 package vocabsets
 
 import (
-	"strings"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"gopkg.in/yaml.v3"
+	"strings"
 )
 
 func extractYAMLSets(r *invariants.Run) []LiteralSet {
@@ -47,8 +47,8 @@ func walkYAMLNode(node *yaml.Node, rel, parentKey string, out *[]LiteralSet) {
 			if len(members) >= 2 {
 				*out = append(*out, LiteralSet{
 					File:    rel,
-					NonSet: yamlNonSet(parentKey),
-					Domain: yamlBinding(node, parentKey),
+					NonSet:  yamlNonSet(parentKey),
+					Domain:  yamlBinding(node, parentKey),
 					Line:    node.Line,
 					Lang:    "yaml",
 					Shape:   "sequence",

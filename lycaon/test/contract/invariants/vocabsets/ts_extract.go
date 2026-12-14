@@ -28,7 +28,7 @@ func extractTSSets(r *invariants.Run) []LiteralSet {
 		if err != nil {
 			r.Fatalf("parse %s: %v", rel, err)
 		}
-		walkTSNode(tree.RootNode(), lang, src, rel, tsTypeImports(tree.RootNode(),lang,src,rel), &out)
+		walkTSNode(tree.RootNode(), lang, src, rel, tsTypeImports(tree.RootNode(), lang, src, rel), &out)
 		tree.Release()
 	}
 	r.Expect(scanned, "production TypeScript files")
@@ -52,19 +52,19 @@ func walkTSNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		}
 	case "object":
 		if members, exhaustive, ok := tsObjectStringKeyMembers(node, lang, src); ok {
-			domain,full := imports.recordDomain(node,lang,src)
+			domain, full := imports.recordDomain(node, lang, src)
 			shape := "record"
 			if exhaustive {
 				shape = "typed-record"
 			}
 			*out = append(*out, LiteralSet{
-				File:    rel,
-				Line:    int(node.StartPoint().Row) + 1,
-				Lang:    "ts",
-				Shape:   shape,
-				Domain:domain,
-				Exhaustive:full,
-				Members: members,
+				File:       rel,
+				Line:       int(node.StartPoint().Row) + 1,
+				Lang:       "ts",
+				Shape:      shape,
+				Domain:     domain,
+				Exhaustive: full,
+				Members:    members,
 			})
 		}
 	}

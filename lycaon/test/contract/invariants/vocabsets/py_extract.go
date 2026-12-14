@@ -39,7 +39,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		if members, ok := pySequenceStringMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
-				NonSet: pyNonSet(node, lang, src),
+				NonSet:  pyNonSet(node, lang, src),
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "py",
 				Shape:   node.Type(lang),
@@ -50,7 +50,7 @@ func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte
 		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
 			*out = append(*out, LiteralSet{
 				File:    rel,
-				NonSet: pyNonSet(node, lang, src),
+				NonSet:  pyNonSet(node, lang, src),
 				Line:    int(node.StartPoint().Row) + 1,
 				Lang:    "py",
 				Shape:   "dict",

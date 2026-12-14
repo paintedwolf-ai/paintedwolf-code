@@ -12,7 +12,7 @@ import (
 // Family is the literal-vocabulary-set rule table across Go, TypeScript,
 // Python, and YAML configuration.
 var Family = invariants.Family{
-	Name: "vocab-sets",
+	Name:       "vocab-sets",
 	NeedsTypes: true,
 	Invariants: []invariants.Invariant{
 		{
