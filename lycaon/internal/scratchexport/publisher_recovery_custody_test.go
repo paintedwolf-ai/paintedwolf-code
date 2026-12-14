@@ -918,3 +918,192 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 		}
 	})
 }
+
+func TestCentralizedQuotaReconciliationAcrossFailurePaths(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("ordinary cleanup failure holds quota immediately and after restart", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		const payload = "ordinary-cleanup-fail"
+		payloadLen := int64(len(payload))
+		quota := NewSessionQuota(payloadLen)
+		pub := &Publisher{Quota: quota}
+
+		// Force ordinary failWithIntent where staged file exists with mismatched
+		// identity (cleanup fails) by simulating rename collision after swapping staged file.
+		// Even simpler: pre-create destination collision and swap staged file in after_ready_intent
+		// without returning a crash error!
+		testutil.FailErr(t, "create colliding dest", os.WriteFile(filepath.Join(scratchRoot, "collide.txt"), []byte("existing"), 0o600))
+		// First stage to a free dest, then create collide.txt AND replace staged file inside after_ready_intent.
+		testutil.FailErr(t, "remove collide", os.Remove(filepath.Join(scratchRoot, "collide.txt")))
+		pub.faultHook = func(stage string) error {
+			if stage == "after_ready_intent" {
+				// Create destination occupant so rename fails with ErrDestinationExists,
+				// and substitute staged file with a distinct inode so guarded cleanup fails!
+				if err := os.WriteFile(filepath.Join(scratchRoot, "collide.txt"), []byte("occupant"), 0o600); err != nil {
+					return err
+				}
+				stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
+				entries, err := os.ReadDir(stageDir)
+				if err != nil || len(entries) != 1 {
+					return errors.New("expected 1 staged file")
+				}
+				stagedAbs := filepath.Join(stageDir, entries[0].Name())
+				otherAbs := filepath.Join(stageDir, "sub.other")
+				if err := os.WriteFile(otherAbs, []byte(payload), 0o600); err != nil {
+					return err
+				}
+				return os.Rename(otherAbs, stagedAbs)
+			}
+			return nil
+		}
+
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-cleanfail",
+			InvocationID: "inv-cleanfail-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "collide.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte(payload), limit, false, nil)
+			},
+		})
+		if !errors.Is(err, ErrCleanupFailed) {
+			t.Fatalf("expected ErrCleanupFailed on ordinary cleanup failure, got %v", err)
+		}
+		// Immediately (before restart), another invocation cannot consume those bytes!
+		if quota.Reserved("sess-cleanfail") != payloadLen {
+			t.Fatalf("expected immediate quota hold %d, got %d", payloadLen, quota.Reserved("sess-cleanfail"))
+		}
+		pub.faultHook = nil
+		if _, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-cleanfail",
+			InvocationID: "inv-cleanfail-competitor",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "other.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("x"), limit, false, nil)
+			},
+		}); !errors.Is(err, ErrQuotaExceeded) {
+			t.Fatalf("competitor immediately after cleanup failure err = %v, want ErrQuotaExceeded", err)
+		}
+
+		// After restart, Recover restores the hold and preserves the substituted file.
+		freshQuota := NewSessionQuota(payloadLen)
+		restarted := &Publisher{Quota: freshQuota}
+		_, err = restarted.Recover(ctx, hostMetaRoot, scratchRoot, "sess-cleanfail")
+		testutil.FailErr(t, "Recover after ordinary cleanup failure", err)
+		if freshQuota.Reserved("sess-cleanfail") != payloadLen {
+			t.Fatalf("expected restored hold %d after restart, got %d", payloadLen, freshQuota.Reserved("sess-cleanfail"))
+		}
+	})
+
+	t.Run("failed post-rename settlement holds quota immediately before restart", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		const payload = "post-rename-hold"
+		payloadLen := int64(len(payload))
+		baseQuota := NewSessionQuota(payloadLen)
+		failQuota := &failingSettleQuota{SessionQuota: baseQuota, settleErr: errors.New("settle io failure")}
+		pub := &Publisher{Quota: failQuota}
+
+		_, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-prhold",
+			InvocationID: "inv-prhold-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "retained.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte(payload), limit, false, nil)
+			},
+		})
+		if err == nil {
+			t.Fatalf("expected settle error")
+		}
+		// Immediately (before restart!), retained post-rename bytes must stay held.
+		if baseQuota.Reserved("sess-prhold") != payloadLen {
+			t.Fatalf("post-rename retained bytes escaped immediate hold: reserved=%d want %d", baseQuota.Reserved("sess-prhold"), payloadLen)
+		}
+		if _, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-prhold",
+			InvocationID: "inv-prhold-competitor",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "other.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("x"), limit, false, nil)
+			},
+		}); !errors.Is(err, ErrQuotaExceeded) {
+			t.Fatalf("competitor immediately after post-rename failure err = %v, want ErrQuotaExceeded", err)
+		}
+	})
+
+	t.Run("disappearance after ready releases quota hold", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		hostMetaRoot := t.TempDir()
+		const payload = "disappeared-after-ready"
+		payloadLen := int64(len(payload))
+		quota := NewSessionQuota(payloadLen)
+		pub := &Publisher{
+			Quota: quota,
+			faultHook: func(stage string) error {
+				if stage == "after_ready_intent" {
+					return errors.New("crash after ready")
+				}
+				return nil
+			},
+		}
+		_, _ = pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-disappear",
+			InvocationID: "inv-disappear-1",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "gone.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte(payload), limit, false, nil)
+			},
+		})
+		if quota.Reserved("sess-disappear") != payloadLen {
+			t.Fatalf("expected hold %d after ready crash, got %d", payloadLen, quota.Reserved("sess-disappear"))
+		}
+
+		// Remove the staged file so neither staged nor destination exists.
+		stageDir := filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir))
+		entries, err := os.ReadDir(stageDir)
+		testutil.FailErr(t, "readdir stage", err)
+		for _, e := range entries {
+			testutil.FailErr(t, "remove staged", os.Remove(filepath.Join(stageDir, e.Name())))
+		}
+
+		pub.faultHook = nil
+		_, err = pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-disappear")
+		testutil.FailErr(t, "Recover after disappearance", err)
+		if quota.Reserved("sess-disappear") != 0 || quota.Used("sess-disappear") != 0 {
+			t.Fatalf("expected hold cleared when nothing remains: reserved=%d used=%d", quota.Reserved("sess-disappear"), quota.Used("sess-disappear"))
+		}
+		if avail, _ := quota.Available(ctx, "sess-disappear"); avail != payloadLen {
+			t.Fatalf("available = %d, want %d", avail, payloadLen)
+		}
+	})
+
+	t.Run("cancelled context propagates Hold error in Recover", func(t *testing.T) {
+		scratchRoot := t.TempDir()
+		quota := NewSessionQuota(1024)
+		pub := &Publisher{Quota: quota}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		intent := PublicationIntent{
+			SessionID:    "sess-cancel",
+			InvocationID: "inv-cancel-1",
+			StagedRel:    stageSubdir + "/x.tmp",
+			Bytes:        10,
+		}
+		testutil.FailErr(t, "mkdir stage", os.MkdirAll(filepath.Join(scratchRoot, filepath.FromSlash(stageSubdir)), 0o700))
+		testutil.FailErr(t, "write staged", os.WriteFile(filepath.Join(scratchRoot, filepath.FromSlash(intent.StagedRel)), []byte("0123456789"), 0o600))
+		if _, err := pub.reconcileIntentQuota(cancelled, scratchRoot, intent); !errors.Is(err, context.Canceled) {
+			t.Fatalf("reconcileIntentQuota with cancelled ctx err = %v, want context.Canceled", err)
+		}
+	})
+}

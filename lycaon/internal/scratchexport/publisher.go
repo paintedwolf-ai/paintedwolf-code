@@ -320,7 +320,11 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		NoReplace: true,
 	})
 	if err != nil {
-		return p.failWithIntent(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if err := p.injectFault("after_stage_replace"); err != nil {
 		// Crash simulation between staging Replace and verified identity binding:
@@ -330,14 +334,22 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	}
 	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
 	if err != nil {
-		return p.failWithIntent(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	intent.StagedIdentity = stagedIdentity
 	intent.StagedStat = stagedStat
 	intent.Bytes = stagedResult.Bytes
 	intent.SHA256 = stagedResult.SHA256
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		return p.failWithIntent(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if err := p.injectFault("after_stage"); err != nil {
 		// Crash simulation: leave intentStaging + exact StagedIdentity and keep
@@ -346,7 +358,11 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return Receipt{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return p.failWithIntent(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 
 	// 7. Transition host-owned intent to "ready" (binding exact StagedIdentity,
@@ -354,7 +370,11 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	// dest.RelPath is immediately covered by host custody enforcement.
 	intent.State = intentReady
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		return p.failWithIntent(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if err := p.injectFault("after_ready_intent"); err != nil {
 		// Crash simulation: leave intentReady before rename and keep quota hold.
@@ -362,7 +382,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return Receipt{}, err
 	}
 
-	// 7. Atomic no-replace rename into existing parent directory.
+	// 8. Atomic no-replace rename into existing parent directory.
 	renameErr := fseffect.RelocateGuardedExistingParent(
 		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(stagedRel)},
 		fseffect.Location{Root: req.ScratchRoot, Rel: filepath.FromSlash(dest.RelPath)},
@@ -370,7 +390,11 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	)
 	if renameErr != nil {
 		mapped := mapPublishError(req.ScratchRoot, dest, renameErr)
-		return p.failWithIntent(ctx, req, intentRel, intent, mapped)
+		retained, failErr := p.failWithIntent(ctx, req, intentRel, intent, mapped)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if err := p.injectFault("after_rename"); err != nil {
 		// Crash simulation: dest is now visible; intentReady enforces custody
@@ -379,18 +403,30 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return Receipt{}, err
 	}
 
-	// 8. Verify exact published bytes, digest, and file version; commit provenance;
+	// 9. Verify exact published bytes, digest, and file version; commit provenance;
 	// settle quota once; persist intentPublished BEFORE recording outcome.
 	version, err := verifyPublishedRegularFile(req.ScratchRoot, dest.RelPath, stagedResult.Bytes, stagedIdentity, stagedResult.SHA256)
 	if err != nil {
-		return p.failAfterRename(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if err := p.Provenance.Record(req.HostMetaRoot, buildOriginRecord(intent, version)); err != nil {
-		return p.failAfterRename(ctx, req, intentRel, intent, err)
+		retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
+		if retained {
+			settledQuota = true
+		}
+		return Receipt{}, failErr
 	}
 	if p.Quota != nil {
 		if err := p.Quota.Settle(ctx, req.SessionID, req.InvocationID, stagedResult.Bytes); err != nil {
-			return p.failAfterRename(ctx, req, intentRel, intent, err)
+			retained, failErr := p.failAfterRename(ctx, req, intentRel, intent, err)
+			if retained {
+				settledQuota = true
+			}
+			return Receipt{}, failErr
 		}
 	}
 	settledQuota = true
@@ -461,7 +497,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 	return Receipt{}, cause
 }
 
-func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
+func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (bool, error) {
 	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity, intent.SHA256, intent.StagedStat)
 	cleaned := cleanupErr == nil || errors.Is(cleanupErr, fs.ErrNotExist)
 
@@ -471,43 +507,71 @@ func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, inte
 	intent.FailureDetail = cause.Error()
 	persistErr := writeIntent(req.HostMetaRoot, intentRel, intent)
 
+	// Reconcile quota around actual retained state: if staged bytes remain on
+	// disk (e.g. cleanup failed or identity was unbound), hold them immediately
+	// even if ctx was cancelled.
+	holdCtx := ctx
+	if holdCtx == nil || holdCtx.Err() != nil {
+		holdCtx = context.WithoutCancel(context.Background())
+	}
+	retained, holdErr := p.reconcileIntentQuota(holdCtx, req.ScratchRoot, intent)
+
 	recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause))
+	var errs []error
+	errs = append(errs, cause)
+	if holdErr != nil {
+		errs = append(errs, holdErr)
+	}
 	if persistErr != nil {
-		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: persist failed intent: %w", ErrOutcomePersistence, persistErr))
+		errs = append(errs, fmt.Errorf("%w: persist failed intent: %w", ErrOutcomePersistence, persistErr))
 	}
 	if recErr != nil {
-		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+		errs = append(errs, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
 	}
 	if !cleaned {
-		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrCleanupFailed, cleanupErr))
+		errs = append(errs, fmt.Errorf("%w: %w", ErrCleanupFailed, cleanupErr))
+	}
+	if len(errs) > 1 {
+		return retained, errors.Join(errs...)
 	}
 	_ = removeFile(req.HostMetaRoot, intentRel)
-	return Receipt{}, cause
+	return retained, cause
 }
 
-func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
+func (p *Publisher) failAfterRename(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (bool, error) {
 	// Transition durably to intentFailed with PostRename=true so recovery across
 	// restart never contradicts the failure outcome already delivered, while
-	// ensuring retained bytes are charged once and conservative custody persists
-	// durably even after the failed intent is cleared.
+	// ensuring retained bytes stay held immediately, are charged once, and
+	// conservative custody persists durably even after the failed intent is cleared.
 	intent.State = intentFailed
 	intent.PostRename = true
 	intent.StagedCleanupDone = true
 	intent.FailureCode = ErrorCode(cause)
 	intent.FailureDetail = cause.Error()
 
-	// Best-effort durable conservative provenance now; recoverFailedIntent
-	// enforces it before clearing the intent if this write also fails.
 	if matches, _ := verifyFileMatchesIntent(req.ScratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
 		_ = p.recordConservativePostRenameProvenance(req.HostMetaRoot, req.ScratchRoot, intent)
 	}
+	holdCtx := ctx
+	if holdCtx == nil || holdCtx.Err() != nil {
+		holdCtx = context.WithoutCancel(context.Background())
+	}
+	retained, holdErr := p.reconcileIntentQuota(holdCtx, req.ScratchRoot, intent)
+
+	var errs []error
+	errs = append(errs, cause)
+	if holdErr != nil {
+		errs = append(errs, holdErr)
+	}
 	if persistErr := writeIntent(req.HostMetaRoot, intentRel, intent); persistErr != nil {
-		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: persist post-rename failure intent: %w", ErrOutcomePersistence, persistErr))
+		errs = append(errs, fmt.Errorf("%w: persist post-rename failure intent: %w", ErrOutcomePersistence, persistErr))
+		return retained, errors.Join(errs...)
 	}
 	if recErr := p.recordOutcome(ctx, req.SessionID, req.InvocationID, NewExportFailure(intent.DisplayPath, cause)); recErr != nil {
-		return Receipt{}, errors.Join(cause, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+		errs = append(errs, fmt.Errorf("%w: %w", ErrOutcomePersistence, recErr))
+		return retained, errors.Join(errs...)
 	}
-	return Receipt{}, cause
+	return retained, errors.Join(errs...)
 }
 
 func (p *Publisher) recordConservativePostRenameProvenance(hostMetaRoot, scratchRoot string, intent PublicationIntent) error {

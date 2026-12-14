@@ -159,6 +159,9 @@ func (p *Publisher) recoverFailedIntent(
 	if !intent.StagedCleanupDone {
 		cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
 		if err != nil {
+			if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+				return &intent, holdErr
+			}
 			report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
 			return &intent, nil
 		}
@@ -173,15 +176,21 @@ func (p *Publisher) recoverFailedIntent(
 	// If failure happened after rename and our exact file is still retained at
 	// DestRel (never touching a subsequent unrelated replacement), ensure
 	// durable conservative custody and exact-once quota settlement BEFORE
-	// clearing the failed intent.
+	// clearing the failed intent. Otherwise release any hold when nothing remains.
 	if intent.PostRename {
 		if matches, _ := verifyFileMatchesIntent(scratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
 			if err := p.recordConservativePostRenameProvenance(hostMetaRoot, scratchRoot, intent); err != nil {
+				if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+					return &intent, holdErr
+				}
 				report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
 				return &intent, nil
 			}
 			if !intent.QuotaSettled && p.Quota != nil {
 				if err := p.Quota.Settle(ctx, intent.SessionID, intent.InvocationID, intent.Bytes); err != nil {
+					if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+						return &intent, holdErr
+					}
 					report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
 					return &intent, nil
 				}
@@ -190,7 +199,11 @@ func (p *Publisher) recoverFailedIntent(
 					return &intent, err
 				}
 			}
+		} else if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+			return &intent, holdErr
 		}
+	} else if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+		return &intent, holdErr
 	}
 	outcome := ExportOutcome{
 		Destination: intent.DisplayPath,
@@ -221,15 +234,17 @@ func (p *Publisher) recoverStagingIntent(
 		// never delete an unrelated replacement, never discard recovery evidence,
 		// and maintain a conservative quota hold for the unresolved on-disk bytes
 		// so another invocation cannot consume them before or after restart.
-		p.holdAmbiguousStagedBytes(ctx, scratchRoot, intent)
+		if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+			return &intent, holdErr
+		}
 		report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
 		return &intent, nil
 	}
 	if cleaned {
 		report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
 	}
-	if p.Quota != nil {
-		p.Quota.ReleaseHold(intent.SessionID, intent.InvocationID)
+	if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+		return &intent, holdErr
 	}
 
 	intent.State = intentFailed
@@ -261,7 +276,9 @@ func (p *Publisher) recoverReadyIntent(
 			// Original-file substitution or tampered staged file: never delete
 			// an unrelated replacement, preserve recovery evidence, and maintain
 			// a conservative quota hold for the unresolved on-disk bytes.
-			p.holdAmbiguousStagedBytes(ctx, scratchRoot, intent)
+			if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+				return &intent, holdErr
+			}
 			report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
 			return &intent, nil
 		}
@@ -286,6 +303,10 @@ func (p *Publisher) recoverReadyIntent(
 	}
 
 	// Never serve an orphaned or substituted file as verified content.
+	// Release any quota hold if neither staged nor matching destination remains.
+	if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+		return &intent, holdErr
+	}
 	report.RejectedOrphans = append(report.RejectedOrphans, intent.DestRel)
 	intent.State = intentFailed
 	intent.StagedCleanupDone = true
@@ -337,11 +358,17 @@ func (p *Publisher) failReadyDuringRecovery(
 ) (*PublicationIntent, error) {
 	cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
 	if err != nil {
+		if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+			return &intent, holdErr
+		}
 		report.PreservedFailures = append(report.PreservedFailures, intent.IntentID)
 		return &intent, nil
 	}
 	if cleaned {
 		report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
+	}
+	if _, holdErr := p.reconcileIntentQuota(ctx, scratchRoot, intent); holdErr != nil {
+		return &intent, holdErr
 	}
 	intent.State = intentFailed
 	intent.StagedCleanupDone = true
@@ -380,18 +407,48 @@ func (p *Publisher) cleanupGuardedTemp(scratchRoot string, intent PublicationInt
 	return true, nil
 }
 
-func (p *Publisher) holdAmbiguousStagedBytes(ctx context.Context, scratchRoot string, intent PublicationIntent) {
-	if p == nil || p.Quota == nil {
-		return
+// retainedBytesForIntent inspects scratchRoot for any on-disk bytes still
+// associated with intent (either at StagedRel or, for post-rename/ready
+// intents, matching our entry at DestRel).
+func retainedBytesForIntent(scratchRoot string, intent PublicationIntent) (int64, bool) {
+	root, err := fseffect.OpenReadRoot(scratchRoot)
+	if err != nil {
+		return intent.Bytes, true
 	}
-	held := intent.Bytes
-	if root, err := fseffect.OpenReadRoot(scratchRoot); err == nil {
-		if st, statErr := root.Stat(intent.StagedRel, false, nil); statErr == nil && st.Size > held {
-			held = st.Size
+	defer func() { _ = root.Close() }()
+
+	if intent.StagedRel != "" {
+		if st, statErr := root.Stat(intent.StagedRel, false, nil); statErr == nil {
+			return max(intent.Bytes, st.Size), true
+		} else if !errors.Is(statErr, fs.ErrNotExist) {
+			return intent.Bytes, true
 		}
-		_ = root.Close()
 	}
-	_ = p.Quota.Hold(ctx, intent.SessionID, intent.InvocationID, held)
+	if intent.PostRename || intent.State == intentReady {
+		if matches, _ := verifyFileMatchesIntent(scratchRoot, intent.DestRel, intent.StagedIdentity, intent.Bytes, intent.SHA256); matches {
+			return intent.Bytes, true
+		}
+	}
+	return 0, false
+}
+
+// reconcileIntentQuota centralizes quota accounting around retained on-disk
+// state: it places/refreshes an idempotent conservative hold when bytes remain
+// on disk (checking and returning any Hold error), and releases any hold when
+// nothing remains.
+func (p *Publisher) reconcileIntentQuota(ctx context.Context, scratchRoot string, intent PublicationIntent) (bool, error) {
+	heldBytes, exists := retainedBytesForIntent(scratchRoot, intent)
+	if p == nil || p.Quota == nil {
+		return exists, nil
+	}
+	if !exists {
+		p.Quota.ReleaseHold(intent.SessionID, intent.InvocationID)
+		return false, nil
+	}
+	if err := p.Quota.Hold(ctx, intent.SessionID, intent.InvocationID, heldBytes); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func loadIntent(hostMetaRoot, intentRel string) (PublicationIntent, error) {
