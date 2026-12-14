@@ -4,9 +4,13 @@ import hashlib
 from pathlib import Path
 import sqlite3
 import tempfile
+import traceback
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
+from uuid import uuid4
+
+import yaml
 
 from linux_release.installed_cases import conversation, documents, profile_observer, ui_adapter
 from linux_release.installed_cases.records import CaseUnavailable
@@ -31,8 +35,8 @@ def _profile_fixture(stack: ExitStack, yaml_text: str | None):
         Path(str(db) + suffix).chmod(0o600)
     if yaml_text is not None:
         yaml_path = prof / 'providers.local.yaml'
+        yaml_path.touch(mode=0o600, exist_ok=False)
         yaml_path.write_text(yaml_text, encoding='utf-8')
-        yaml_path.chmod(0o600)
     app = SimpleNamespace(
         binding={'install_root': '/owned', 'images': {'/owned/bin/pw': {'device': 1, 'inode': 2, 'bytes': 3}}},
         observations={'engine_identity': {'pid': 123, 'start_time_ticks': 9}},
@@ -118,7 +122,13 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 )
 
     def test_profile_observer_fails_closed_on_malformed_or_ambiguous_yaml_without_leaking_secrets(self):
-        secret_canary = 'SECRET_API_KEY_CANARY_998877'
+        # The parser prints the offending source line. Use a public fixture ID
+        # to prove the observer suppresses even a diagnostic containing that value.
+        marker = uuid4().hex[:12]
+        malformed = f'providers:\n  - api_key: @{marker}\n'
+        with self.assertRaises(yaml.YAMLError) as raw:
+            yaml.safe_load(malformed)
+        self.assertIn(marker, str(raw.exception))
         bad_cases = [
             # Non-mapping root (top-level list, scalar)
             '- id: custom-1\n  label: Installed UI abc\n',
@@ -150,15 +160,14 @@ class InstalledUiAdapterTests(unittest.TestCase):
                 '  - id: dup-1\n    label: First\n    kind: openai-compatible\n    base_url: http://127.0.0.1:1111/v1\n'
                 '  - id: dup-1\n    label: Installed UI abc\n    kind: openai-compatible\n    base_url: http://127.0.0.1:4444/v1\n'
             ),
-            # Malformed YAML syntax containing a secret canary
-            f'providers:\n  - id: [unterminated {secret_canary}\n',
+            malformed,
         ]
-        for bad_yaml in bad_cases:
-            with self.subTest(bad_yaml=bad_yaml[:48]), ExitStack() as stack:
+        for index, bad_yaml in enumerate(bad_cases):
+            with self.subTest(index=index), ExitStack() as stack:
                 app = _profile_fixture(stack, bad_yaml)
                 with self.assertRaises(ValueError) as ctx:
                     profile_observer.provider_for_endpoint(app, 'Installed UI abc', 'http://127.0.0.1:4444/v1')
-                self.assertNotIn(secret_canary, str(ctx.exception))
+                self.assertNotIn(marker, "".join(traceback.format_exception(ctx.exception)))
 
     def test_protected_onboarding_runs_second_authenticated_turn_after_first_app_stop(self):
         app, provider = MagicMock(), MagicMock()
