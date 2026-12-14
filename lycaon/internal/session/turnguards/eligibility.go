@@ -35,7 +35,7 @@ func (m *Service) CheckReportEligibility(
 	if m == nil || sess == nil {
 		return nil
 	}
-	decision, _, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
+	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
 	return decision.Disposition()
 }
 
@@ -50,7 +50,7 @@ func (m *Service) EvaluateReportEligibility(
 	turnTools []string,
 	invokeAllowed bool,
 ) workeroutcomes.ReportEligibilityDecision {
-	decision, _, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
+	decision, _ := m.evaluateFinishEligibility(ctx, sess, history, surfaceID, true, false, turnTools, invokeAllowed)
 	return decision
 }
 
@@ -63,12 +63,12 @@ func (m *Service) evaluateFinishEligibility(
 	hasCallerWorkersIdle bool,
 	turnTools []string,
 	invokeAllowed bool,
-) (workeroutcomes.ReportEligibilityDecision, surface.ImplementSessionState, progress.Snapshot) {
+) (workeroutcomes.ReportEligibilityDecision, surface.ImplementSessionState) {
 	if m == nil || sess == nil {
 		return workeroutcomes.ReportEligibilityDecision{
 			Status:   promptresult.EligibilityStatusExempt,
 			Eligible: true,
-		}, surface.ImplementSessionState{}, progress.Snapshot{}
+		}, surface.ImplementSessionState{}
 	}
 
 	var implState surface.ImplementSessionState
@@ -153,7 +153,7 @@ func (m *Service) evaluateFinishEligibility(
 		History:             history,
 	}
 	decision := workeroutcomes.EvaluateReportEligibility(req)
-	return decision, implState, snap
+	return decision, implState
 }
 
 func uint64ToInt64(v uint64) int64 {

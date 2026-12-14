@@ -46,12 +46,10 @@ func (s *deferredTurnSettlementStore) peekEligibility(sessionID string) *promptr
 	return s.eligibility[sessionID]
 }
 
-func (s *deferredTurnSettlementStore) takeEligibility(sessionID string) *promptresult.EligibilityDisposition {
+func (s *deferredTurnSettlementStore) clearEligibility(sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	disp := s.eligibility[sessionID]
 	delete(s.eligibility, sessionID)
-	return disp
 }
 
 func (s *deferredTurnSettlementStore) markRetry(sessionID string) {
@@ -203,7 +201,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		return nil
 	}
 	if promptFailed {
-		m.deferredTurnSettlement.takeEligibility(sessionID)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
 		m.deferredTurnSettlement.put(sessionID, m.Disposition(true))
 		return nil
 	}
@@ -216,7 +214,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
 			hostCtx, sessionID, settlementFacts,
 		)
-		m.deferredTurnSettlement.takeEligibility(sessionID)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
 		if continuation == loopwake.UserTurnContinues {
 			m.deferredTurnSettlement.remove(sessionID)
 			return nil
@@ -236,12 +234,12 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	}
 	if m.workflows != nil {
 		if err := m.workflows.Phases.ReconcileTurnCompletion(hostCtx, sessionID); err != nil {
-			m.deferredTurnSettlement.takeEligibility(sessionID)
+			m.deferredTurnSettlement.clearEligibility(sessionID)
 			return m.Failure(sessionID, fmt.Errorf("reconcile workflow turn completion: %w", err))
 		}
 	}
 	if closeoutBlocked != nil {
-		m.deferredTurnSettlement.takeEligibility(sessionID)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
 		m.batch.Reconcile(hostCtx, sessionID)
 		m.batch.DisarmTerminal(hostCtx, sessionID)
 		if m.workflows != nil {
@@ -261,7 +259,7 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 	continuation := rt.CoordinatorLoop().Waits.OnTurnComplete(
 		hostCtx, sessionID, settlementFacts,
 	)
-	m.deferredTurnSettlement.takeEligibility(sessionID)
+	m.deferredTurnSettlement.clearEligibility(sessionID)
 	m.batch.Reconcile(hostCtx, sessionID)
 	m.batch.DisarmTerminal(hostCtx, sessionID)
 	if m.workflows != nil {
@@ -455,7 +453,7 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 			m.deferredTurnSettlement.noteEligibility(sessionID, entry.eligibility)
 		}
 		continuation := loop.Waits.OnTurnComplete(ctx, sessionID, facts)
-		m.deferredTurnSettlement.takeEligibility(sessionID)
+		m.deferredTurnSettlement.clearEligibility(sessionID)
 		switch continuation {
 		case loopwake.UserTurnSettled:
 		case loopwake.UserTurnSettleOnQuiescence:
