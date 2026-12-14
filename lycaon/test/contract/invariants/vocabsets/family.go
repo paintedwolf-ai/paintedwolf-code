@@ -60,6 +60,20 @@ var vocabCopyExemptions = []invariants.Exemption{
 // three-or-more-member literal sets appearing in multiple files. A stale row
 // fails the contract.
 var duplicateSetExemptions = []invariants.Exemption{
+	{Key: duplicateIdentity([]string{".db", ".sqlite", ".sqlite3"},
+		participant("scripts/coordinator-benchmark/wea/canary.py", "scan_for_canaries/for_statement/for_statement/comparison_operator/set", "set"),
+		participant("scripts/linux_release/installed_cases/desktop_low_disk.py", "_find_sqlite_databases/for_statement/for_statement/comparison_operator/set", "set"),
+	), Reason: "The canary chooses a read-only row scan by lowercased suffix. Installed low-disk integrity discovery also probes file headers, including extensionless stores."},
+	{Key: yamlParticipants([]string{"attempts", "model", "provider_id", "status"},
+		stockPacks+"platform/host/user-notices/provider_overloaded.yaml#/context_schema/optional",
+		stockPacks+"platform/host/user-notices/provider_rate_limited.yaml#/context_schema/optional",
+		stockPacks+"platform/host/user-notices/provider_server_error.yaml#/context_schema/optional",
+	), Reason: "TestProviderHTTPNoticeContexts checks every optional field against full and sparse typed failures projected through the same providerHTTPContext."},
+	{Key: yamlParticipants([]string{"chmod", "chown", "code_rewrite", "delete", "edit", "git_checkout", "git_commit", "git_merge", "git_restore", "git_stash", "handoff_*", "jq_edit", "plan_from_blueprint", "replace_lines", "secret_*", "state_*", "write"},
+		stockPacks+"plan/tools/profiles/plan_review_readonly.yaml#/deny_tools",
+		stockPacks+"platform/tools/profiles/explore_readonly.yaml#/deny_tools",
+		stockPacks+"platform/tools/profiles/worker_readonly.yaml#/deny_tools",
+	), Reason: "Plan review, exploration and worker execution grant permissions independently. TestProfileDenialsAtNativeBoundary checks each against the native catalog, including wildcard denies under open access."},
 	{Key: duplicateIdentity([]string{"linux", "macos", "windows"},
 		participant("lycaon/cmd/codegen-dependency-inventory/manifests.go", "targetLabel", "map"),
 		participant("lycaon/internal/hostos/conventions.go", "=conventions", "map"),
