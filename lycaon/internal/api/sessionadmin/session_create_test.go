@@ -8,7 +8,7 @@ import (
 )
 
 func TestValidSessionPosture(t *testing.T) {
-	for _, mode := range sessionposture.AllSessionPostures() {
+	for _, mode := range wire.AllSessionPostureValues() {
 		if !sessionposture.Valid(mode) {
 			t.Fatalf("sessionposture.Valid(%q) = false, want true", mode)
 		}

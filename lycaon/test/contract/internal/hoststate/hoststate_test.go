@@ -3,8 +3,7 @@ package hoststate_test
 import (
 	"slices"
 	"testing"
-
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 )
@@ -32,8 +31,8 @@ func TestHostStateEnumeratesAllPosturesSurfacesAndAgents(t *testing.T) {
 	for _, p := range postures {
 		postureIDs = append(postureIDs, string(p.ID))
 	}
-	wantPostures := make([]string, 0, len(sessionposture.AllSessionPostures()))
-	for _, p := range sessionposture.AllSessionPostures() {
+	wantPostures := make([]string, 0, len(api.AllSessionPostureValues()))
+	for _, p := range api.AllSessionPostureValues() {
 		wantPostures = append(wantPostures, string(p))
 	}
 	slices.Sort(wantPostures)

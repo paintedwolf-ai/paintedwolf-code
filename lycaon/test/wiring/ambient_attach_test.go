@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -144,7 +143,7 @@ func TestBuildChatSessionFailsClosedWithoutAmbientAttach(t *testing.T) {
 // build-only, so other postures reach idle with no active run.
 func TestNonBuildPosturesPrepareWithoutRun(t *testing.T) {
 	fixture := newAmbientAttachFixture(t, true)
-	for _, posture := range sessionposture.AllSessionPostures() {
+	for _, posture := range wire.AllSessionPostureValues() {
 		if posture == wire.SessionPostureBuild {
 			continue
 		}

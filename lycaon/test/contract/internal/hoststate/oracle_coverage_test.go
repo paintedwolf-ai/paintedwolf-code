@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -367,7 +366,7 @@ func TestProjectedSchemaToolsParityAcrossNarrowingAndPartialAvailability(t *test
 			surfID string
 			runCtx api.CoordinatorRunContext
 		}
-		for _, posture := range sessionposture.AllSessionPostures() {
+		for _, posture := range api.AllSessionPostureValues() {
 			narrowed, nErr := hoststate.NarrowProfilesForPosture(stock.Profiles, posture, false)
 			contractcheck.FailErr(t, "NarrowProfilesForPosture", nErr)
 			for _, mode := range []api.SessionMode{api.SessionModeAgent, api.SessionModeAsk} {

@@ -42,7 +42,7 @@ var (
 )
 
 // DecodeCatalog decodes a session-postures YAML document using the single
-// posture schema and validates every posture identifier against AllSessionPostures.
+// posture schema and validates every posture identifier against api.AllSessionPostureValues.
 func DecodeCatalog(data []byte, source string) (map[api.SessionPosture]CatalogEntry, error) {
 	var raw catalogFile
 	if err := config.DecodeYAML(data, &raw); err != nil {
@@ -89,7 +89,7 @@ func loadShippedCatalog() (map[api.SessionPosture]CatalogEntry, error) {
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("session-postures: postures required")
 	}
-	for _, p := range AllSessionPostures() {
+	for _, p := range api.AllSessionPostureValues() {
 		entry, ok := entries[p]
 		if !ok {
 			return nil, fmt.Errorf("session-postures: missing posture %q", p)

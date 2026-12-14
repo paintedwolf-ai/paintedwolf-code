@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPhaseRequiresAgentReadsPostureCatalog(t *testing.T) {
@@ -11,7 +12,7 @@ func TestPhaseRequiresAgentReadsPostureCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCatalog: %v", err)
 	}
-	for _, p := range sessionposture.AllSessionPostures() {
+	for _, p := range api.AllSessionPostureValues() {
 		manifest := FinalizeManifest(Manifest{
 			ID:      "ask-posture-check",
 			Version: "1.0.0",

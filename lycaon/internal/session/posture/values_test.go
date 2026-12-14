@@ -6,10 +6,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPostureValidationMatchesAllSessionPostures(t *testing.T) {
-	all := AllSessionPostures()
+func TestPostureValidationMatchesAllSessionPostureValues(t *testing.T) {
+	all := api.AllSessionPostureValues()
 	if len(all) == 0 {
-		t.Fatal("AllSessionPostures returned empty slice")
+		t.Fatal("AllSessionPostureValues returned empty slice")
 	}
 	for _, p := range all {
 		if !Valid(p) {
@@ -34,7 +34,7 @@ func TestPostureCatalogPropertiesCoverEveryPosture(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadCatalog: %v", err)
 	}
-	for _, p := range AllSessionPostures() {
+	for _, p := range api.AllSessionPostureValues() {
 		entry, ok := entries[p]
 		if !ok {
 			t.Fatalf("missing catalog entry for %q", p)

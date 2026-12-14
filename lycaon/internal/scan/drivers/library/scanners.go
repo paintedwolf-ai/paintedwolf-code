@@ -203,6 +203,8 @@ func scalibrCapabilities() *plugin.Capabilities {
 		osType = plugin.OSMac
 	case hostos.CatalogWindows:
 		osType = plugin.OSWindows
+	case hostos.CatalogUnsupported:
+		osType = plugin.OSUnknown
 	}
 	return &plugin.Capabilities{
 		OS:            osType,

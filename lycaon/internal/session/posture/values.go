@@ -7,14 +7,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// AllSessionPostures is the closed posture enum.
-func AllSessionPostures() []api.SessionPosture {
-	return api.AllSessionPostureValues()
-}
-
 // Valid reports whether p is a known SessionPosture value.
 func Valid(p api.SessionPosture) bool {
-	return slices.Contains(AllSessionPostures(), p)
+	return slices.Contains(api.AllSessionPostureValues(), p)
 }
 
 // ValidSessionPosture reports whether s is a known SessionPosture value after
