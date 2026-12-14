@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/capability"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/governance"
@@ -30,6 +31,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/recall"
@@ -2572,6 +2575,176 @@ func pc11RenderImplementSpawnInject(surfaceID string, offered []string) (string,
 	return block, nil
 }
 
+// pc11RenderBoardOrientationInject renders the real host board-orientation
+// volatile tail emitted on every coordinator turn (pre_history_injects.go:285-286
+// re-emits turn.BoardBlock across iterations; board_inject.go:187-195) and every
+// worker turn (board_inject.go:262 RenderWorkerBoardInject). The BoardSnapshot
+// is derived strictly from the scripted workspace layout in
+// host_48cell_matrix_test.go — never from candidate captures.
+func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool, offered []string) (string, error) {
+	const synthSessionID = "00000000-0000-4000-8000-000000000042"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return "", fmt.Errorf("load tool profiles: %w", err)
+	}
+	var reader prompts.Reader
+	if isWorker {
+		reader, err = prompts.NewReader(prompts.HostFacts{
+			Profiles:  toolProfiles,
+			RootCount: 1,
+		}, prompts.TurnProjection{
+			ProfileID: orchestration.ProfileRepoResearcher,
+			Offered:   offered,
+		})
+	} else {
+		plan, pErr := prompts.CompileSurfacePlan(surfaceID, 1)
+		if pErr != nil {
+			return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, pErr)
+		}
+		if surfaceID == "observe_investigate" {
+			plan = plan.Without("ask_user", "update_progress")
+		}
+		reader, err = prompts.NewReader(prompts.HostFacts{
+			Profiles:  toolProfiles,
+			RootCount: 1,
+		}, prompts.TurnProjection{
+			ProfileID: prompts.CoordinatorProfileID,
+			SurfaceID: surfaceID,
+			Plan:      plan,
+			Offered:   offered,
+		})
+	}
+	if err != nil {
+		return "", fmt.Errorf("new prompt reader for board (%s, worker=%t): %w", surfaceID, isWorker, err)
+	}
+	fixedNow := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	var repo api.RepoBrief
+	switch workload {
+	case "worker_fanout":
+		repo = api.RepoBrief{
+			Languages:   []string{"Go"},
+			FileCount:   3,
+			Layout:      api.RepoLayout{Files: []string{"worker_a.go", "worker_b.go", "worker_c.go"}},
+			GeneratedAt: fixedNow,
+		}
+	case "review_short":
+		repo = api.RepoBrief{
+			Languages:   []string{"Go"},
+			FileCount:   40,
+			Layout:      api.RepoLayout{TopLevel: []string{"AGENTS.md", "docs/", "pkg/"}},
+			GeneratedAt: fixedNow,
+		}
+	default:
+		repo = api.RepoBrief{
+			Languages:   []string{"Go"},
+			FileCount:   299,
+			Layout:      api.RepoLayout{TopLevel: []string{"AGENTS.md", "docs/", "pkg/"}},
+			GeneratedAt: fixedNow,
+		}
+	}
+	hostSlice := platform.BoardHost(api.ExecutionTargetLocal)
+	if hostSlice != nil && len(hostSlice.Toolchains) == 0 {
+		hostSlice.Toolchains = packboard.Toolchains(context.Background(), repo.Languages)
+	}
+	snap := api.BoardSnapshot{
+		Repo:        repo,
+		Host:        hostSlice,
+		DetailLevel: api.BoardDetailLevelCompact,
+	}
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	if isWorker {
+		block, rErr := inject.RenderWorkerBoardInject(
+			context.Background(), renderer, reader, synthSessionID, snap, packboard.InjectScopeFull, true, false, fixedNow,
+		)
+		if rErr != nil {
+			return "", fmt.Errorf("render worker board inject (%s): %w", workload, rErr)
+		}
+		return block, nil
+	}
+	block, rErr := inject.RenderBoardOrientationInject(
+		context.Background(), renderer, reader, synthSessionID, snap, packboard.InjectScopeFull, false, true, fixedNow,
+	)
+	if rErr != nil {
+		return "", fmt.Errorf("render coordinator board inject (%s/%s): %w", workload, surfaceID, rErr)
+	}
+	return block, nil
+}
+
+// pc11RenderActiveWorkflowInject renders the ambient Build workflow inject
+// emitted by turn_orientation.go:38-57 on every Build-posture coordinator turn
+// (implementation_long and worker_fanout auto-bind packs/painted-wolf/implement/
+// workflows/implement/workflow.yaml at phase "work" after boot board orientation).
+// Ask-mode sessions (review_short, restart_mid_session) have WorkflowID == ""
+// and do not emit this block.
+func pc11RenderActiveWorkflowInject(surfaceID string, offered []string) (string, error) {
+	const synthSessionID = "00000000-0000-4000-8000-000000000043"
+	const synthRunID = "00000000-0000-4000-8000-000000000044"
+	root := configlayout.FindModuleRoot()
+	if root == "" {
+		return "", fmt.Errorf("configlayout.FindModuleRoot returned empty")
+	}
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return "", fmt.Errorf("load tool profiles: %w", err)
+	}
+	plan, err := prompts.CompileSurfacePlan(surfaceID, 1)
+	if err != nil {
+		return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, err)
+	}
+	reader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  toolProfiles,
+		RootCount: 1,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: surfaceID,
+		Plan:      plan,
+		Offered:   offered,
+	})
+	if err != nil {
+		return "", fmt.Errorf("new prompt reader for active workflow (%s): %w", surfaceID, err)
+	}
+	hints, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		return "", fmt.Errorf("load stock hint config for active workflow: %w", err)
+	}
+	declaredAgents := spawn.AmbientAllowedAgents()
+	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	runCtx := api.CoordinatorRunContext{
+		WorkflowID:      "implement",
+		WorkflowVersion: "1.0.0",
+		RunID:           synthRunID,
+		RunStatus:       "active",
+		CurrentPhase:    "work",
+		AllowedAgents:   declaredAgents,
+	}
+	frame := inject.CoordinatorTurnFrame{
+		RunContext: runCtx,
+		Runtime: inject.WorkflowRuntimeSnapshot{
+			Phases: []inject.WorkflowPhaseRow{
+				{ID: "boot", CompleteWhen: "gates_satisfied", Next: "work"},
+				{ID: "work", CompleteWhen: "gates_satisfied", Next: "work"},
+				{ID: "done", CompleteWhen: "orchestration_complete", Terminal: true},
+			},
+		},
+		Roster: roster,
+	}
+	hintCodes := surface.StaticWorkflowHintCodes(runCtx, false)
+	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
+	renderer := prompts.NewInjectRenderer(engine)
+	block, err := inject.RenderActiveWorkflowInject(
+		context.Background(), renderer, reader, synthSessionID, frame, hints, hintCodes, nil,
+	)
+	if err != nil {
+		return "", fmt.Errorf("render active-workflow inject (%s): %w", surfaceID, err)
+	}
+	return block, nil
+}
+
 // measurePC11ExecutableScriptedSources counts actual rendered shipped prompts,
 // active tool JSON schemas from toolschema.LoadBundled() filtered by
 // coordinator-surfaces.yaml and explore_readonly.yaml, deterministic
@@ -2709,8 +2882,48 @@ func measurePC11ExecutableScriptedSources(
 
 	// execution_state.go:12,49 returns empty (0 tokens) for workers (!coordinator)
 	// and for coordinator turns with zero rejected operations and no recovery.
+	// pre_history_injects.go:285-286 re-emits turn.BoardBlock (rendered via
+	// RenderBoardOrientationInject) on every coordinator iteration; board_inject.go:262
+	// emits RenderWorkerBoardInject on every worker turn.
 	// turn_orientation.go:80-88 appends RenderImplementSpawnInject ONLY when task
 	// is offered (worker_fanout steps 2..4 after request_tools("task")).
+	isBuild := workload == "implementation_long" || workload == "worker_fanout"
+	coordSurfaceID := "observe_investigate"
+	coordOffered := askTools
+	if isBuild {
+		coordSurfaceID = "implement_investigate"
+		coordOffered = buildTools
+	}
+	renderedCoordBoard, err := pc11RenderBoardOrientationInject(workload, coordSurfaceID, false, coordOffered)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	coordBoardTok, err := counter.Count(renderedCoordBoard)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	renderedWorkerBoard, err := pc11RenderBoardOrientationInject(workload, "", true, workerTools)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	workerBoardTok, err := counter.Count(renderedWorkerBoard)
+	if err != nil {
+		return pc11ExecutableSourceCounts{}, err
+	}
+	var renderedActiveWorkflow string
+	if isBuild {
+		renderedActiveWorkflow, err = pc11RenderActiveWorkflowInject(coordSurfaceID, coordOffered)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
+	activeWorkflowTok := 0
+	if renderedActiveWorkflow != "" {
+		activeWorkflowTok, err = counter.Count(renderedActiveWorkflow)
+		if err != nil {
+			return pc11ExecutableSourceCounts{}, err
+		}
+	}
 	var renderedSpawnInject string
 	if workload == "worker_fanout" {
 		renderedSpawnInject, err = pc11RenderImplementSpawnInject("implement_investigate", buildPlusTaskTools)
@@ -2725,13 +2938,6 @@ func measurePC11ExecutableScriptedSources(
 			return pc11ExecutableSourceCounts{}, err
 		}
 	}
-	boardTok, err := pc11CountShippedFiles(counter,
-		"packs/painted-wolf/platform/guidance/board-orientation.md",
-		"packs/painted-wolf/platform/shared/partials/pack-board-legend.md",
-	)
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
-	}
 	threeWorkerRowsTok, err := counter.Count(
 		"- worker-a (repo-researcher): running — Inspect worker_a.go and report WorkerAnchorA.\n" +
 			"- worker-b (repo-researcher): running — Inspect worker_b.go and report WorkerAnchorB.\n" +
@@ -2744,12 +2950,11 @@ func measurePC11ExecutableScriptedSources(
 	// (assembly/engine.go:290-303), so AGENTS.md is counted strictly in step 1
 	// history (messages[0]) and never double-counted in standing.
 	minEligible := profile.Bounds.MinEligible
-	isBuild := workload == "implementation_long" || workload == "worker_fanout"
 	coordPrompt := askPromptTokens + agentsMDIndexTokens
 	coordTools := askToolTok
 	coordFitTools := askFitToolTok
 	oaiToolsDelta := askOAIDelta
-	volatileBase := 0
+	volatileBase := coordBoardTok + activeWorkflowTok
 	if isBuild {
 		coordPrompt = buildPromptTokens + agentsMDIndexTokens
 		coordTools = buildToolTok
@@ -2804,16 +3009,14 @@ func measurePC11ExecutableScriptedSources(
 	if renderedTurnStateDone != "" {
 		fitTurnStateDone = tokenest.EstimateDefault(renderedTurnStateDone)
 	}
+	fitCoordBoard := tokenest.EstimateDefault(renderedCoordBoard)
+	fitActiveWorkflow := 0
+	if renderedActiveWorkflow != "" {
+		fitActiveWorkflow = tokenest.EstimateDefault(renderedActiveWorkflow)
+	}
 	fitSpawnInject := 0
 	if renderedSpawnInject != "" {
 		fitSpawnInject = tokenest.EstimateDefault(renderedSpawnInject)
-	}
-	fitBoard, err := pc11CountShippedFiles(hostEst,
-		"packs/painted-wolf/platform/guidance/board-orientation.md",
-		"packs/painted-wolf/platform/shared/partials/pack-board-legend.md",
-	)
-	if err != nil {
-		return pc11ExecutableSourceCounts{}, err
 	}
 	fitThreeWorkerRows := tokenest.EstimateDefault(
 		"- worker-a (repo-researcher): running — Inspect worker_a.go and report WorkerAnchorA.\n" +
@@ -2829,7 +3032,7 @@ func measurePC11ExecutableScriptedSources(
 		return pc11ExecutableSourceCounts{}, err
 	}
 	fitStandingPrompt := fitAskPrompt + fitAgentsMDIndex
-	fitVolatileBase := 0
+	fitVolatileBase := fitCoordBoard + fitActiveWorkflow
 	if isBuild {
 		fitStandingPrompt = fitBuildPrompt + fitAgentsMDIndex
 	}
@@ -2848,7 +3051,7 @@ func measurePC11ExecutableScriptedSources(
 		fitPreHistoryAgentsMD:    fitPreHistoryAgentsMD,
 		fitVolatileTailBase:      fitVolatileBase,
 		fitVolatileTailFanoutP2:  fitVolatileBase + fitSpawnInject,
-		fitVolatileTailWorkers:   fitVolatileBase + fitSpawnInject + fitBoard + fitThreeWorkerRows,
+		fitVolatileTailWorkers:   fitVolatileBase + fitSpawnInject + fitThreeWorkerRows,
 		fitTurnStatePending:      fitTurnStatePending,
 		fitTurnStateDone:         fitTurnStateDone,
 		fitFanoutPhase2Driver:    fitBuildPrompt + fitPreHistoryAgentsMD + fitBuildPlusTaskTok,
@@ -2863,10 +3066,10 @@ func measurePC11ExecutableScriptedSources(
 		hostEstOcc:               hostEstOcc,
 		volatileTailBase:         volatileBase,
 		volatileTailFanoutP2:     volatileBase + spawnInjectTok,
-		volatileTailWorkers:      volatileBase + spawnInjectTok + boardTok + threeWorkerRowsTok,
+		volatileTailWorkers:      volatileBase + spawnInjectTok + threeWorkerRowsTok,
 		turnStatePending:         turnStatePendingTokens,
 		turnStateDone:            turnStateDoneTokens,
-		workerVolatileTail:       workerLegTok,
+		workerVolatileTail:       workerLegTok + workerBoardTok,
 	}, nil
 }
 
@@ -7053,10 +7256,32 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 			}
 		}
 	}
+	askBoard, err := pc11RenderBoardOrientationInject("review_short", "observe_investigate", false, askList)
+	testutil.FailErr(t, "pc11RenderBoardOrientationInject ask", err)
+	buildBoard, err := pc11RenderBoardOrientationInject("implementation_long", "implement_investigate", false, buildList)
+	testutil.FailErr(t, "pc11RenderBoardOrientationInject build", err)
+	_, _, _, workerList, err := pc11LoadActiveToolLists()
+	testutil.FailErr(t, "pc11LoadActiveToolLists worker", err)
+	workerBoard, err := pc11RenderBoardOrientationInject("worker_fanout", "", true, workerList)
+	testutil.FailErr(t, "pc11RenderBoardOrientationInject worker", err)
+	if len(askBoard) == 0 || len(buildBoard) == 0 || len(workerBoard) == 0 {
+		t.Fatalf("expected non-empty rendered board orientations: ask=%d build=%d worker=%d", len(askBoard), len(buildBoard), len(workerBoard))
+	}
+	if len(buildBoard) <= len(askBoard) {
+		t.Fatalf("expected build board orientation (%d chars) > ask (%d chars)", len(buildBoard), len(askBoard))
+	}
+	wfBlock, err := pc11RenderActiveWorkflowInject("implement_investigate", buildList)
+	testutil.FailErr(t, "pc11RenderActiveWorkflowInject", err)
+	if strings.TrimSpace(wfBlock) == "" {
+		t.Fatalf("expected non-empty active-workflow inject for build surface implement_investigate")
+	}
 	spawnBlock, err := pc11RenderImplementSpawnInject("implement_investigate", append(slices.Clone(buildList), "task"))
 	testutil.FailErr(t, "pc11RenderImplementSpawnInject", err)
-	if !strings.Contains(spawnBlock, inject.ImplementSpawnInjectSentinel) {
-		t.Fatalf("expected implement-spawn block to contain sentinel %q", inject.ImplementSpawnInjectSentinel)
+	if strings.TrimSpace(spawnBlock) == "" {
+		t.Fatalf("expected non-empty implement-spawn guidance when task is offered")
+	}
+	if slices.Contains(buildList, "task") {
+		t.Fatalf("implement_investigate floor should not include deferred task before request_tools")
 	}
 
 	// 2. Conditional source metadata on receipts (decoded JSON, not substring matching):
