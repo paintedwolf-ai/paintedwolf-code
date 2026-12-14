@@ -22,13 +22,11 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/egressproxy"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -60,21 +58,13 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 		t.Fatal("DiscoverImageDir returned empty path")
 	}
 
-	approvalStore, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "create approval store", err)
-	testutil.FailErr(t, "configure strict egress posture", approvalStore.PutGlobal(settings.ApprovalConfig{
-		Posture: gate.PostureStrict,
-	}))
 	t.Cleanup(func() {
 		confine.SetEgressRuleEvaluator(nil)
 		confine.SetEgressPostureResolver(nil)
 		confine.SetApprovalsDisabledSource(nil)
 	})
 
-	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
-	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
-	rt.Host.Authority.SealApprovalGate()
+	rt, _ := buildQualificationRuntime(t, os.Getenv(configdir.EnvConfigDir))
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
 		t.Fatal("discovered runtime was reported unavailable")

@@ -28,6 +28,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
@@ -78,6 +79,7 @@ func buildQualificationRuntime(t *testing.T, cfgDir string) (execution.Runtime, 
 	catalog := extpackstest.StockCatalog(t)
 	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
 	testutil.FailErr(t, "execution.Build qualification runtime", err)
+	rt.Host.Authority.SetDetectionSource(settingstest.EmptySources().Detections)
 	rt.Host.Authority.SealApprovalGate()
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
