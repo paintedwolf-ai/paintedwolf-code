@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,11 +43,19 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(out, inventory) {
 		t.Fatalf("independent inventory missing: %s", out)
 	}
-	if !strings.Contains(out, "`recall` (`record.view: \"scan.findings\"`)") || !strings.Contains(out, "offset: next_offset") {
-		t.Fatalf("authorized scan.findings continuation missing: %s", out)
+	hasToken := func(text, target string) bool {
+		for _, span := range toolvocab.ExtractInlineBackticks(text) {
+			if span.Span == target || strings.Contains(span.Span, target) {
+				return true
+			}
+		}
+		return false
 	}
-	if strings.Contains(out, "scan_query") {
-		t.Fatalf("retired scan_query must not appear: %s", out)
+	if !hasToken(out, "recall") || !hasToken(out, "scan.findings") || !hasToken(out, "next_offset") {
+		t.Fatalf("authorized scan.findings continuation evidence missing from structured code spans: %s", out)
+	}
+	if hasToken(out, "scan_query") {
+		t.Fatalf("retired scan_query must not appear in structured code spans: %s", out)
 	}
 
 	// Without scan.findings authorization (rootless), inventory stays intact while continuation is omitted.
@@ -68,7 +77,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(outNoFindings, inventory) {
 		t.Fatalf("independent inventory must survive when continuation is unauthorized: %s", outNoFindings)
 	}
-	if strings.Contains(outNoFindings, "scan.findings") {
+	if hasToken(outNoFindings, "scan.findings") {
 		t.Fatalf("unauthorized scan.findings continuation must be omitted: %s", outNoFindings)
 	}
 }

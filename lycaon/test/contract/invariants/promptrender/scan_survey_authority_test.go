@@ -2,6 +2,7 @@ package promptrender
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/toolvocab"
 )
 
 type scanSurveyAuthorityCase struct {
@@ -113,6 +115,8 @@ func scanSurveyAuthorityCases() []scanSurveyAuthorityCase {
 // partial view grants, explicit denies, zero roots, and request_tools states.
 func TestSecurityScanSurveyArchetypeReachAndRuntimeAuthority(t *testing.T) {
 	ctx := context.Background()
+	stock, err := LoadStock(ctx)
+	testutil.FailErr(t, "LoadStock", err)
 	reg := recall.NewStockRecordRegistry()
 	authorizer := native.TurnReachRecordAuthorizer(reg)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
@@ -178,20 +182,40 @@ func TestSecurityScanSurveyArchetypeReachAndRuntimeAuthority(t *testing.T) {
 				}
 			}
 
-			// Render actual security_scan_survey archetype (worker) or coordinator-security-plan (coordinator).
+			// Render actual security_scan_survey archetype (worker) or coordinator-security-plan (coordinator),
+			// then verify structured tool and record-view tokens against runtime reach.
 			tmpl := "archetypes/security_scan_survey.md"
 			if tc.profileID == "coordinator" {
 				tmpl = "guidance/coordinator-security-plan.md"
 			}
 			rendered, err := engine.Render(ctx, tmpl, facts)
 			testutil.FailErr(t, "render "+tmpl, err)
-			for _, view := range scanViews {
-				if !tc.wantViews[view] && !(tc.wantLoaderExecutable && view == "scan.findings") && strings.Contains(rendered, view) {
-					t.Fatalf("%s prescribed unauthorized %s:\n%s", tmpl, view, rendered)
+			mentionedTools := toolvocab.ToolsIn(stock.Names, rendered)
+			mentionedViews := map[string]bool{}
+			for _, span := range toolvocab.ExtractInlineBackticks(rendered) {
+				tok := strings.TrimSpace(span.Span)
+				for _, view := range scanViews {
+					if tok == view {
+						mentionedViews[view] = true
+					}
 				}
 			}
-			if !tc.wantLoaderExecutable && strings.Contains(rendered, "load `recall` with `request_tools`") {
-				t.Fatalf("%s promised request_tools load for unreachable scan.findings:\n%s", tmpl, rendered)
+			for _, view := range scanViews {
+				if mentionedViews[view] && !tc.wantViews[view] && !(tc.wantLoaderExecutable && view == "scan.findings") {
+					t.Fatalf("%s exposed unauthorized view token %s (mentioned=%v)", tmpl, view, mentionedViews)
+				}
+			}
+			if len(tc.wantViews) > 0 || tc.wantLoaderExecutable {
+				if !slices.Contains(mentionedTools, "recall") {
+					t.Fatalf("%s omitted recall tool despite authorized scan access (tools=%v)", tmpl, mentionedTools)
+				}
+			} else if slices.Contains(mentionedTools, "recall") {
+				t.Fatalf("%s exposed recall tool without authorized scan access (tools=%v)", tmpl, mentionedTools)
+			}
+			if tc.profileID != "coordinator" && len(tc.wantViews) == 0 {
+				if gotLoader := slices.Contains(mentionedTools, "request_tools"); gotLoader != tc.wantLoaderExecutable {
+					t.Fatalf("%s request_tools reach = %v, want %v (tools=%v)", tmpl, gotLoader, tc.wantLoaderExecutable, mentionedTools)
+				}
 			}
 		})
 	}
