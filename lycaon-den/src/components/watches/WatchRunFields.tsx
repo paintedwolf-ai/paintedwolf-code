@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import { draftLimits, targetProblem, type WatchDraft } from "../../watches/watch-draft.ts";
 import { formatNanoUsdShort } from "../../watches/watch-format.ts";
+import { ShowLatest } from "../primitives/ShowLatest.tsx";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
@@ -141,10 +142,10 @@ export function WatchRunFields(props: Props) {
           <Show when={!timerOnly()}>
             <p class="den-stage-activity-hint">Only timer conditions can use a gate.</p>
           </Show>
-          <Show when={props.draft.gate}>
+          <ShowLatest when={props.draft.gate}>
             {selector => <WatchSelectorFields fields={props.fields} prefix="gate" label="Gate" selector={selector()}
               onChange={gate => props.change({ gate })} />}
-          </Show>
+          </ShowLatest>
           <DenCheckbox class="den-stage-activity-wide" checked={props.draft.allowUnpriced}
             onChange={event => props.change({ allowUnpriced: event.currentTarget.checked })}>
             Allow unpriced models. Spend limits cannot be enforced for these models.
