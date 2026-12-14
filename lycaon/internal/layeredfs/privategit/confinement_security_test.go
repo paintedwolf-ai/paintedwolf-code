@@ -270,12 +270,22 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 		}
 
 		bigPath := filepath.Join(srcDir, "big")
-		testutil.FailErr(t, "write big", os.WriteFile(bigPath, []byte("0123456789abcdef"), 0o644))
-		origLimit := storeObjectCopyMaxBytes
-		storeObjectCopyMaxBytes = 8
-		t.Cleanup(func() { storeObjectCopyMaxBytes = origLimit })
-		if _, _, err := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, "big", filepath.Join(dstDir, "big-out")); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		bigFile, err := os.OpenFile(bigPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		testutil.FailErr(t, "create sparse big", err)
+		err = bigFile.Truncate(maxStoreObjectBytes + 1)
+		closeErr := bigFile.Close()
+		testutil.FailErr(t, "close sparse big", closeErr)
+		testutil.FailErr(t, "truncate sparse big", err)
+		bigOut := filepath.Join(dstDir, "big-out")
+		n, published, err := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, "big", bigOut)
+		if !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("copyFileAtomicReadOnlyFromRoot oversized err = %v, want ErrUnauthorizedGitTarget", err)
+		}
+		if n != 0 || published {
+			t.Fatalf("copyFileAtomicReadOnlyFromRoot oversized returned n=%d published=%v, want 0/false", n, published)
+		}
+		if _, statErr := os.Lstat(bigOut); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("oversized destination lstat err = %v, want os.ErrNotExist", statErr)
 		}
 	})
 
