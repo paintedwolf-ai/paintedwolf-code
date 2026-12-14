@@ -1,0 +1,470 @@
+package sessions
+
+import (
+	"container/heap"
+	"context"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/tools"
+)
+
+const (
+	scopeWholeWalk       = "whole_walk"
+	scopeDelta           = "delta"
+	scopeEpochOnly       = "epoch_only"
+	scopePublicationWait = "publication_wait"
+)
+
+const (
+	coverageComplete   = "complete"
+	coverageIncomplete = "incomplete"
+)
+
+const (
+	reasonColdAdmit       = "cold_admit"
+	reasonFullRequested   = "full_requested"
+	reasonCoverageExpired = "coverage_expired"
+	reasonEpochMismatch   = "epoch_mismatch"
+	reasonEpochGap        = "epoch_gap"
+	reasonWatcherEvent    = "watcher_event"
+	reasonMutationEvent   = "mutation_event"
+	reasonGitHostEvent    = "git_host_event"
+	reasonTTLEvent        = "ttl_event"
+	reasonIndexOnly       = "index_only"
+	reasonHeadMoved       = "head_moved"
+	reasonPublicationWait = "publication_wait"
+	reasonResync          = "resync"
+	reasonUnknown         = "unknown"
+)
+
+type queuedCredentialEvent struct {
+	event    repochange.Event
+	queuedAt time.Time
+	ageSeq   uint64
+}
+
+type queuedAgeEntry struct {
+	at  time.Time
+	seq uint64
+}
+
+type queuedAgeHeap []queuedAgeEntry
+
+func (h queuedAgeHeap) Len() int { return len(h) }
+func (h queuedAgeHeap) Less(a, b int) bool {
+	if h[a].at.Equal(h[b].at) {
+		return h[a].seq < h[b].seq
+	}
+	return h[a].at.Before(h[b].at)
+}
+func (h queuedAgeHeap) Swap(a, b int) { h[a], h[b] = h[b], h[a] }
+func (h *queuedAgeHeap) Push(x any)   { *h = append(*h, x.(queuedAgeEntry)) }
+func (h *queuedAgeHeap) Pop() any {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+// credentialQueueAge tracks the oldest live queued event in O(log n) push and O(1) amortized peek.
+type credentialQueueAge struct {
+	nextSeq uint64
+	entries queuedAgeHeap
+	live    map[uint64]struct{}
+}
+
+func (a *credentialQueueAge) push(at time.Time) uint64 {
+	a.nextSeq++
+	seq := a.nextSeq
+	if a.live == nil {
+		a.live = make(map[uint64]struct{})
+	}
+	a.live[seq] = struct{}{}
+	heap.Push(&a.entries, queuedAgeEntry{at: at, seq: seq})
+	return seq
+}
+
+func (a *credentialQueueAge) remove(seq uint64) {
+	if seq == 0 || a.live == nil {
+		return
+	}
+	delete(a.live, seq)
+	if len(a.live) == 0 {
+		a.entries = a.entries[:0]
+	}
+}
+
+func (a *credentialQueueAge) oldestAgeMS(now time.Time) int64 {
+	for len(a.entries) > 0 {
+		top := a.entries[0]
+		if _, ok := a.live[top.seq]; ok {
+			if top.at.IsZero() {
+				return 0
+			}
+			return max(int64(0), now.Sub(top.at).Milliseconds())
+		}
+		heap.Pop(&a.entries)
+	}
+	return 0
+}
+
+type credentialJobOwner struct {
+	jobSeq uint64
+	callID string
+	role   string
+	spanID string
+}
+
+// credentialStepStats holds live counters and timing breakdown for one step.
+type credentialStepStats struct {
+	enumerations atomic.Int64
+	directories  atomic.Int64
+	candidates   atomic.Int64
+	bytes        atomic.Int64
+	seedNS       atomic.Int64
+	harvestNS    atomic.Int64
+	readNS       atomic.Int64
+	authoredNS   atomic.Int64
+	commitNS     atomic.Int64
+	lockWaitNS   atomic.Int64
+	pubWaitNS    atomic.Int64
+}
+
+// credentialStepRecord is the immutable diagnostic record for one root step.
+type credentialStepRecord struct {
+	ProjectID                string
+	RootID                   string
+	JobSeq                   uint64
+	StepNumber               uint64
+	OwnerCallID              string
+	OwnerRole                string
+	InputEpoch               uint64
+	StartEpoch               uint64
+	EndEpoch                 uint64
+	EpochBootID              string
+	Coverage                 string
+	CoverageCause            string
+	ProducerReason           string
+	SelectedScope            string
+	FullFlag                 bool
+	EarliestRepresentedEpoch uint64
+	OpeningEpoch             uint64
+	QueueSize                int
+	OldestAgeMS              int64
+	DiscardedPreCut          int
+	ScopeCount               int
+	ScopeMaxDepth            int
+	RootIncluded             bool
+	Enumerations             int64
+	Directories              int64
+	Candidates               int64
+	Bytes                    int64
+	SeedMS                   int64
+	HarvestMS                int64
+	ReadMS                   int64
+	AuthoredMS               int64
+	CommitMS                 int64
+	LockWaitMS               int64
+	PublicationWaitMS        int64
+	Result                   observability.PhaseResult
+	DurationMS               int64
+}
+
+func (r credentialStepRecord) slogAttrs() []any {
+	return []any{
+		"project_id", r.ProjectID,
+		"root_id", r.RootID,
+		"job_seq", r.JobSeq,
+		"step_number", r.StepNumber,
+		"owner_call_id", r.OwnerCallID,
+		"owner_role", r.OwnerRole,
+		"input_epoch", r.InputEpoch,
+		"start_epoch", r.StartEpoch,
+		"end_epoch", r.EndEpoch,
+		"epoch_boot_id", r.EpochBootID,
+		"coverage", r.Coverage,
+		"coverage_cause", r.CoverageCause,
+		"producer_reason", r.ProducerReason,
+		"selected_scope", r.SelectedScope,
+		"full", r.FullFlag,
+		"earliest_represented_epoch", r.EarliestRepresentedEpoch,
+		"opening_epoch", r.OpeningEpoch,
+		"queue_size", r.QueueSize,
+		"oldest_age_ms", r.OldestAgeMS,
+		"discarded_pre_cut", r.DiscardedPreCut,
+		"scope_count", r.ScopeCount,
+		"scope_max_depth", r.ScopeMaxDepth,
+		"root_included", r.RootIncluded,
+		"enumerations", r.Enumerations,
+		"directories", r.Directories,
+		"candidates", r.Candidates,
+		"bytes", r.Bytes,
+		"seed_ms", r.SeedMS,
+		"harvest_ms", r.HarvestMS,
+		"publication_wait_ms", r.PublicationWaitMS,
+	}
+}
+
+func classifySelectedScope(full bool, paths []string, isPubWait bool) (scope string, count, maxDepth int, rootIncluded bool) {
+	if isPubWait {
+		return scopePublicationWait, 0, 0, false
+	}
+	if full {
+		return scopeWholeWalk, 1, 0, true
+	}
+	if len(paths) == 0 {
+		return scopeEpochOnly, 0, 0, false
+	}
+	count = len(paths)
+	for _, raw := range paths {
+		clean := filepath.ToSlash(filepath.Clean(raw))
+		if clean == "." || clean == "" {
+			rootIncluded = true
+			continue
+		}
+		depth := strings.Count(clean, "/") + 1
+		if depth > maxDepth {
+			maxDepth = depth
+		}
+	}
+	// A scope of dot is always reported as a whole walk even when the scheduler selected a delta.
+	if rootIncluded {
+		return scopeWholeWalk, count, maxDepth, true
+	}
+	return scopeDelta, count, maxDepth, false
+}
+
+func coverageEnum(cov repochange.WatchCoverage) string {
+	if cov.Complete {
+		return coverageComplete
+	}
+	return coverageIncomplete
+}
+
+func producerReasonForEvent(ev repochange.Event) string {
+	switch ev.Kind {
+	case repochange.IndexChanged:
+		return reasonIndexOnly
+	case repochange.HeadMoved:
+		return reasonHeadMoved
+	}
+	if ev.ProducerCause != "" && ev.ProducerCause != repochange.CauseUnknown {
+		return string(ev.ProducerCause)
+	}
+	if ev.OpenedEpoch != 0 {
+		return string(repochange.CauseOpeningBind)
+	}
+	hasResync := false
+	for _, ch := range ev.Changes {
+		if ch.Kind == repochange.WorktreeChangeResync {
+			hasResync = true
+			break
+		}
+	}
+	switch ev.Source {
+	case repochange.SourceWatcher:
+		if hasResync {
+			return string(repochange.CauseWatcherResync)
+		}
+		return reasonWatcherEvent
+	case repochange.SourceMutation:
+		if hasResync {
+			return string(repochange.CauseMutationResync)
+		}
+		return reasonMutationEvent
+	case repochange.SourceGitHost:
+		return reasonGitHostEvent
+	case repochange.SourceTTL:
+		return reasonTTLEvent
+	default:
+		if hasResync {
+			return reasonResync
+		}
+		return reasonUnknown
+	}
+}
+
+func callIdentityForWait(ctx context.Context, wait tools.CredentialWait) observability.CallIdentity {
+	id := observability.CallIdentityFromContext(ctx)
+	if wait.SessionID != "" && id.SessionID == "" {
+		id.SessionID = wait.SessionID
+	}
+	if wait.CallID != "" {
+		id.CallID = wait.CallID
+	}
+	if wait.TurnID != "" {
+		id.TurnID = wait.TurnID
+	}
+	if wait.AttemptID != "" {
+		id.AttemptID = wait.AttemptID
+	}
+	if wait.Role != "" {
+		id.Role = observability.CallRole(wait.Role)
+	}
+	if wait.ParentSpanID != "" {
+		id.ParentSpanID = wait.ParentSpanID
+	}
+	return id
+}
+
+func (i *credentialIndex) phaseClockContext(ctx context.Context) context.Context {
+	return observability.WithPhaseClock(ctx, observability.PhaseClock{
+		Now:   i.now,
+		After: i.after,
+	})
+}
+
+func (i *credentialIndex) recordStep(rec credentialStepRecord) {
+	if i.onStep != nil {
+		i.onStep(rec)
+	}
+}
+
+func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot, kicked bool) *observability.PhaseSpan {
+	i.mu.Lock()
+	owner := root.owner
+	stepSeq := root.stepSeq
+	i.mu.Unlock()
+	callerID := observability.CallIdentityFromContext(ctx).CallID
+	waitMode := "waiter"
+	if kicked || (callerID != "" && owner.callID == callerID) {
+		waitMode = "owner"
+	}
+	_, span := observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_wait", func() []any {
+		i.mu.Lock()
+		curOwner := root.owner
+		curStep := root.stepSeq
+		qSize := len(root.queue)
+		i.mu.Unlock()
+		return []any{
+			"project_id", root.projectID,
+			"root_id", root.id,
+			"owner_job_seq", curOwner.jobSeq,
+			"owner_step_seq", curStep,
+			"owner_call_id", curOwner.callID,
+			"owner_role", curOwner.role,
+			"directories", root.directories.Load(),
+			"candidates", root.credentialFiles.Load(),
+			"queue_size", qSize,
+		}
+	},
+		"project_id", root.projectID,
+		"root_id", root.id,
+		"wait_mode", waitMode,
+		"owner_job_seq", owner.jobSeq,
+		"owner_step_seq", stepSeq,
+		"owner_call_id", owner.callID,
+		"owner_role", owner.role,
+	)
+	return span
+}
+
+func endWaitSpan(span *observability.PhaseSpan, withdrawn bool, err error) {
+	if span == nil {
+		return
+	}
+	switch {
+	case withdrawn:
+		span.EndWithResult(observability.PhaseResultWithdrawn, nil)
+	case err != nil:
+		span.End(err)
+	default:
+		span.EndWithResult(observability.PhaseResultOK, nil)
+	}
+}
+
+func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []string, pub <-chan struct{}, cov repochange.WatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
+	root.stepSeq++
+	scope, count, maxDepth, rootInc := classifySelectedScope(full, paths, pub != nil)
+	return credentialStep{
+		epoch: epoch, full: full, paths: paths, publication: pub,
+		inputEpoch: root.epoch, earliestEpoch: earliest, openingEpoch: opening,
+		coverage: cov, coverageCause: cause, producerReason: reason,
+		selectedScope: scope, scopeCount: count, scopeMaxDepth: maxDepth, rootIncluded: rootInc,
+		queueSize: qSize, oldestAgeMS: oldestMS, discardedPreCut: discardedPreCut,
+		jobSeq: root.owner.jobSeq, stepNumber: root.stepSeq,
+		ownerCallID: root.owner.callID, ownerRole: root.owner.role,
+	}
+}
+
+func (i *credentialIndex) awaitPublication(ctx context.Context, root *credentialRoot, step credentialStep) {
+	pubStarted := i.now()
+	_, pubSpan := observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_publication_wait", nil,
+		"project_id", root.projectID, "root_id", root.id,
+		"job_seq", step.jobSeq, "step_number", step.stepNumber,
+		"input_epoch", step.inputEpoch.Value, "producer_reason", step.producerReason,
+	)
+	var pubErr error
+	select {
+	case <-step.publication:
+	case <-ctx.Done():
+		pubErr = ctx.Err()
+	}
+	pubMS := max(int64(0), i.now().Sub(pubStarted).Milliseconds())
+	pubSpan.End(pubErr, "publication_wait_ms", pubMS)
+	rec := step.toRecord(root, nil, pubMS, pubErr, pubMS)
+	i.recordStep(rec)
+}
+
+func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepStats, pubMS int64, err error, durMS int64) credentialStepRecord {
+	rec := credentialStepRecord{
+		ProjectID: root.projectID, RootID: root.id,
+		JobSeq: step.jobSeq, StepNumber: step.stepNumber,
+		OwnerCallID: step.ownerCallID, OwnerRole: step.ownerRole,
+		InputEpoch: step.inputEpoch.Value, StartEpoch: step.inputEpoch.Value,
+		EndEpoch: step.epoch.Value, EpochBootID: step.epoch.BootID,
+		Coverage: coverageEnum(step.coverage), CoverageCause: step.coverageCause,
+		ProducerReason: step.producerReason, SelectedScope: step.selectedScope,
+		FullFlag: step.full, EarliestRepresentedEpoch: step.earliestEpoch,
+		OpeningEpoch: step.openingEpoch, QueueSize: step.queueSize,
+		OldestAgeMS: step.oldestAgeMS, DiscardedPreCut: step.discardedPreCut, ScopeCount: step.scopeCount,
+		ScopeMaxDepth: step.scopeMaxDepth, RootIncluded: step.rootIncluded,
+		PublicationWaitMS: pubMS, Result: stepResult(err), DurationMS: durMS,
+	}
+	if rec.EpochBootID == "" {
+		rec.EpochBootID = step.inputEpoch.BootID
+	}
+	if stats != nil {
+		rec.Enumerations = stats.enumerations.Load()
+		rec.Directories = stats.directories.Load()
+		rec.Candidates = stats.candidates.Load()
+		rec.Bytes = stats.bytes.Load()
+		rec.SeedMS = stats.seedNS.Load() / int64(time.Millisecond)
+		rec.HarvestMS = stats.harvestNS.Load() / int64(time.Millisecond)
+		rec.ReadMS = stats.readNS.Load() / int64(time.Millisecond)
+		rec.AuthoredMS = stats.authoredNS.Load() / int64(time.Millisecond)
+		rec.CommitMS = stats.commitNS.Load() / int64(time.Millisecond)
+		rec.LockWaitMS = stats.lockWaitNS.Load() / int64(time.Millisecond)
+	}
+	return rec
+}
+
+func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
+	return observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_build", func() []any {
+		return []any{
+			"project_id", root.projectID, "root_id", root.id,
+			"job_seq", step.jobSeq, "step_number", step.stepNumber,
+			"selected_scope", step.selectedScope, "producer_reason", step.producerReason,
+			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
+			"candidates", stats.candidates.Load(), "bytes", stats.bytes.Load(),
+		}
+	},
+		"project_id", root.projectID, "root_id", root.id,
+		"job_seq", step.jobSeq, "step_number", step.stepNumber,
+		"owner_call_id", step.ownerCallID, "owner_role", step.ownerRole,
+		"input_epoch", step.inputEpoch.Value, "start_epoch", step.inputEpoch.Value,
+		"end_epoch", step.epoch.Value, "epoch_boot_id", step.epoch.BootID,
+		"coverage", coverageEnum(step.coverage), "coverage_cause", step.coverageCause,
+		"producer_reason", step.producerReason, "selected_scope", step.selectedScope,
+		"full", step.full, "earliest_represented_epoch", step.earliestEpoch,
+		"opening_epoch", step.openingEpoch, "queue_size", step.queueSize,
+		"oldest_age_ms", step.oldestAgeMS, "scope_count", step.scopeCount,
+		"scope_max_depth", step.scopeMaxDepth, "root_included", step.rootIncluded,
+	)
+}

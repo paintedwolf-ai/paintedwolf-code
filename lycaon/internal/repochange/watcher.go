@@ -362,12 +362,12 @@ func watchMountPoint(physicalRoot string) string {
 
 func (w *worktreeWatcher) notifyResync() {
 	if w.debounce != nil {
-		w.debounce.NotifyWorktreeChanges(w.loopContext, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+		w.debounce.NotifyWorktreeChangesWithCause(w.loopContext, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 		return
 	}
 	Notify(w.loopContext, Event{
 		ProjectDir: w.root, Kind: WorktreeChanged,
-		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher,
+		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherResync,
 	})
 }
 
@@ -450,7 +450,7 @@ func (w *worktreeWatcher) loop(ctx context.Context) {
 			if !ok {
 				return
 			}
-			w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+			w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherResync)
 			w.refs.reconcile(ctx, w.addMeasuredDir)
 		case ack := <-w.syncCh:
 			status := w.drainPending(ctx)
@@ -475,7 +475,7 @@ func (w *worktreeWatcher) handleWatcherError(ctx context.Context, err error) {
 		return
 	}
 	slog.WarnContext(ctx, "worktree watcher coverage interrupted", "root", w.root, "error", err)
-	w.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	w.debounce.NotifyWorktreeChangesWithCause(ctx, w.root, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher, CauseWatcherDrop)
 	w.refs.reconcile(ctx, w.addMeasuredDir)
 }
 
@@ -552,7 +552,7 @@ func (w *worktreeWatcher) recoverOverflow(ctx context.Context) {
 	count := w.overflows
 	w.mu.Unlock()
 	slog.WarnContext(ctx, "worktree watcher event queue overflowed; rescanning the root", "root", w.root, "overflows", count)
-	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher})
+	Notify(ctx, Event{ProjectDir: w.root, Kind: WorktreeChanged, Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, Source: SourceWatcher, ProducerCause: CauseWatcherOverflow})
 	w.refs.reconcile(ctx, w.addMeasuredDir)
 	w.mu.Lock()
 	w.overflowed = false
