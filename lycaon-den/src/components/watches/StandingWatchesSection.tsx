@@ -16,6 +16,7 @@ import {
 import { BrowseOverflowMenu } from "../browse/BrowseOverflowMenu.tsx";
 import type { ContextMenuItem } from "../ContextMenu.tsx";
 import type { ActivityActions } from "./activity-actions.ts";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { StandingWatchRunHistory } from "./StandingWatchRunHistory.tsx";
 
@@ -30,14 +31,14 @@ type Props = {
   client: () => LycaonClient | null;
   isDisconnected: boolean;
   onSelectWatch: (watchId: string | null) => void;
-  onEdit: (watchId: string) => void;
+  onEdit: (watchId: string, trigger: HTMLElement | null) => void;
   onOpenSession: (sessionId: string) => void;
 };
 
 export function StandingWatchesSection(props: Props) {
   const spend = () => formatActivitySpendHeader(props.standingWatches, props.hasUnpriced);
   const disabledFor = (id: string) => props.isDisconnected || props.actions.busy(id);
-  const menuItemsFor = (w: StandingWatch): ContextMenuItem[] => {
+  const menuItemsFor = (w: StandingWatch, opener: () => HTMLElement | null): ContextMenuItem[] => {
     const disabled = disabledFor(w.watch_id);
     const items: ContextMenuItem[] = [];
     if (w.state === "enabled" || w.state === "paused") {
@@ -87,7 +88,7 @@ export function StandingWatchesSection(props: Props) {
       label: "Edit",
       disabled,
       testId: `standing-watch-edit-${w.watch_id}`,
-      onSelect: () => props.onEdit(w.watch_id),
+      onSelect: () => props.onEdit(w.watch_id, opener()),
     });
 
     items.push({
@@ -123,6 +124,8 @@ export function StandingWatchesSection(props: Props) {
         <ul class="den-stage-activity-rows" data-testid="standing-watches-list">
           <For each={props.standingWatches} keyed={watch => watch.watch_id}>
             {watch => {
+              let actions!: HTMLDivElement;
+              const opener = () => actions.querySelector<HTMLElement>('[aria-haspopup="menu"]');
               const id = () => watch().watch_id;
               const selected = () => props.selectedWatchId === id();
               const next = () => {
@@ -141,22 +144,23 @@ export function StandingWatchesSection(props: Props) {
                     <button type="button" class="den-stage-activity-disclosure" aria-expanded={selected()}
                       data-testid={`standing-watch-select-${id()}`} data-activity-action="history"
                       onClick={() => props.onSelectWatch(selected() ? null : id())}>
-                      <span class="text-den-body font-medium text-den-text-primary" data-testid={`standing-watch-name-${id()}`}>
-                        {watch().name}
+                      <span class="flex items-center gap-den-1 text-den-body font-medium text-den-text-primary" data-testid={`standing-watch-name-${id()}`}>
+                        <ThemeIcon slot="chevron-down" size={12} class={selected() ? "shrink-0" : "shrink-0 -rotate-90"} />
+                        <span class="min-w-0">{watch().name}</span>
                       </span>
                       <span class="den-stage-activity-hint" data-testid={`standing-watch-summary-${id()}`}>
                         {formatWatchConditionsSummary(watch().conditions, { timeZone: watch().time_zone, repeat: true })}
                       </span>
                       <span class="den-stage-activity-hint" data-testid={`standing-watch-state-${id()}`}>{next()}</span>
                     </button>
-                    <div class="den-stage-activity-row-actions">
+                    <div ref={actions} class="den-stage-activity-row-actions">
                       <Show when={!props.narrow}>
                         <DenButton compact variant="ghost" disabled={disabledFor(id())}
                           data-activity-action="edit" data-testid={`standing-watch-edit-${id()}`}
-                          onClick={() => props.onEdit(id())}>Edit</DenButton>
+                          onClick={event => props.onEdit(id(), event.currentTarget)}>Edit</DenButton>
                       </Show>
                       <BrowseOverflowMenu testId={`standing-watch-menu-${id()}`} label={`Actions for ${watch().name}`}
-                        variant="icon" disabled={disabledFor(id())} items={menuItemsFor(watch())} />
+                        variant="icon" disabled={disabledFor(id())} items={menuItemsFor(watch(), opener)} />
                     </div>
                   </div>
                   <Show when={props.actions.error(id())}>

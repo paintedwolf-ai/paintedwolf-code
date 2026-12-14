@@ -3,6 +3,7 @@ import type { WatchGate } from "../../api/types.ts";
 import type { ConditionDraft, Day } from "../../watches/watch-conditions.ts";
 import { isValidTimeZone } from "../../watches/watch-format.ts";
 import { formatLocalDateTimeInput, resolveWatchInstant } from "../../watches/watch-instant.ts";
+import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenCheckbox } from "../primitives/DenCheckbox.tsx";
 import { DenField } from "../primitives/DenField.tsx";
@@ -63,9 +64,9 @@ export function StandingWatchConditionFields(props: Props) {
     <fieldset class="den-stage-activity-group" data-testid="standing-watch-conditions-fieldset">
       <legend class="den-stage-activity-heading">
         <span>Conditions{props.highlighted ? " (changed)" : ""}</span>
-        <DenButton type="button" variant="ghost" compact id={props.fields.id("conditions")}
+        <DenButton type="button" variant="link" compact class="inline-flex items-center gap-den-1" id={props.fields.id("conditions")}
           data-testid="standing-watch-add-condition" disabled={props.conditions.length >= 8}
-          onClick={add}>Add condition</DenButton>
+          onClick={add}><ThemeIcon slot="plus" size={14} />Add condition</DenButton>
       </legend>
       <Show when={multiple()}><p class="den-stage-activity-hint">Any condition can trigger a run.</p></Show>
       <For each={props.conditions.map(row => row.id)}>

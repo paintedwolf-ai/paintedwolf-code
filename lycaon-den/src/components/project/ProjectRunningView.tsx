@@ -168,7 +168,7 @@ function ActivityStage(props: Props) {
       title={<span class="den-stage-activity-title" tabindex={-1} ref={title}>{titleText()}</span>}
       primary={editor() || completed() ? undefined : (
         <div class="den-stage-activity-command">
-          <DenButton variant="primary" compact disabled={!canWrite()}
+          <DenButton variant="primary" compact class="inline-flex items-center gap-den-1" disabled={!canWrite()}
             data-activity-action="create" aria-label="New standing watch" data-tip="New standing watch"
             data-testid="activity-new-standing-watch"
             onClick={event => { origin = event.currentTarget; newWatch(); }}>
@@ -188,8 +188,8 @@ function ActivityStage(props: Props) {
         <Scrollport class="den-stage-activity-scroll" contentClass="den-stage-activity-content" viewportRef={listMounted}
           viewport={{
             "data-testid": "activity-list-viewport",
-            onFocusIn: event => { if (event.target instanceof HTMLElement) origin = event.target; },
-            onClick: event => { if (event.target instanceof Element) origin = event.target.closest("button"); },
+            onFocusIn: event => { if (event.target instanceof HTMLElement && viewport.contains(event.target)) origin = event.target; },
+            onClick: event => { if (event.target instanceof Element && viewport.contains(event.target)) origin = event.target.closest("button"); },
           }}>
           <Show when={completed()} keyed fallback={
             <>
@@ -212,7 +212,7 @@ function ActivityStage(props: Props) {
                   });
                 }}
                 selectedWatchId={expanded()} client={client} isDisconnected={!client()}
-                onSelectWatch={setExpanded} onEdit={id => route({ watchId: id })}
+                onSelectWatch={setExpanded} onEdit={(id, trigger) => { origin = trigger; route({ watchId: id }); }}
                 onOpenSession={props.onOpenSession} />
               <ActivityLiveSection actions={actions}
                 runningGroups={background().runningGroups}
