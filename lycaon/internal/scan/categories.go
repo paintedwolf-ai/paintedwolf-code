@@ -21,7 +21,7 @@ func PackScanCategories() []api.ScanCategory {
 // Empty input defaults to security+secret. "all" expands to PackScanCategories.
 func ResolveScanCategories(in []api.ScanCategory) ([]api.ScanCategory, error) {
 	if len(in) == 0 {
-		return []api.ScanCategory{api.ScanCategorySecurity, api.ScanCategorySecret}, nil
+		return api.ScanCategoryRequestDefaultValues(), nil
 	}
 	wantAll := false
 	out := make([]api.ScanCategory, 0, len(in))
@@ -44,7 +44,7 @@ func ResolveScanCategories(in []api.ScanCategory) ([]api.ScanCategory, error) {
 		return normalizeCategories(PackScanCategories()), nil
 	}
 	if len(out) == 0 {
-		return []api.ScanCategory{api.ScanCategorySecurity, api.ScanCategorySecret}, nil
+		return api.ScanCategoryRequestDefaultValues(), nil
 	}
 	return normalizeCategories(out), nil
 }

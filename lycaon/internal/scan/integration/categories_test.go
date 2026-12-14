@@ -26,6 +26,11 @@ func TestResolveScanCategoriesAll(t *testing.T) {
 			want[tag] = true
 		}
 	}
+	for _, nonSlot := range append(api.AllScanCategoryValues(), "", "unknown-new-category") {
+		if !nonSlot.IsSlot() && len(scanoutput.SecurityCategories(nonSlot)) != 0 {
+			t.Errorf("non-slot %q published a scanner classification", nonSlot)
+		}
+	}
 	for _, input := range [][]any{{"all"}, {"all", "all"}, {"", "all", string(api.ScanCategorySecurity)}} {
 		got, err := scan.ParseScanCategoryArgs(input)
 		if err != nil {

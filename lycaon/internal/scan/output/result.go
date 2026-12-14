@@ -36,7 +36,10 @@ type Result struct {
 // SecurityCategories tags a security scanner and its findings with the
 // primary category first, as required by scanner selection.
 func SecurityCategories(primary api.ScanCategory) []api.ScanCategory {
-	return mergeScanCategories(nil, primary, api.ScanCategorySecurity)
+	if !primary.IsSlot() {
+		return nil
+	}
+	return []api.ScanCategory{primary, api.ScanCategorySecurity}
 }
 
 // CoverageForResult combines engine gaps with the structured source admission facts.
