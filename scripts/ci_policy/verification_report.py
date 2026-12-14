@@ -13,7 +13,14 @@ from ci_policy import memory_budgets, retained_go_failures
 ROOT = Path(__file__).resolve().parents[2]
 EXCERPT_LINES = 60
 TOP_MEMORY_PACKAGES = 10
+KIB = 1024
 MIB = 1024 * 1024
+STEP_SUMMARY_MAX_BYTES = 256 * KIB
+EXCERPT_MAX_BYTES = 16 * KIB
+EXCERPT_LINE_MAX_BYTES = 4 * KIB
+MIN_EXCERPT_BYTES = 256
+LINE_TRUNCATED_SUFFIX = " ... [line truncated]"
+EXCERPT_TRUNCATED_NOTE = "[output truncated; full evidence is preserved in the uploaded verification artifacts]"
 GO_PROGRESS = re.compile(r"^=== (RUN|PAUSE|CONT|NAME)\b|^\s*--- (PASS|SKIP):")
 
 
@@ -104,14 +111,96 @@ def memory_summary_lines(measured, unavailable_count, limit=TOP_MEMORY_PACKAGES)
     return lines
 
 
-def excerpt(failure):
-    """The digest's failure output, or the end of the stage log when no digest isolated one."""
+def _utf8_len(text):
+    return len(text.encode("utf-8"))
+
+
+def _lines_bytes(lines):
+    return _utf8_len("\n".join(lines)) if lines else 0
+
+
+def _truncate_utf8(text, max_bytes, suffix=""):
+    """Truncate text to at most max_bytes UTF-8 bytes on a valid character boundary."""
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text, False
+    if max_bytes <= 0:
+        return "", True
+    suffix_raw = suffix.encode("utf-8")
+    if len(suffix_raw) >= max_bytes:
+        return suffix_raw[:max_bytes].decode("utf-8", errors="ignore"), True
+    kept = raw[: max_bytes - len(suffix_raw)].decode("utf-8", errors="ignore")
+    return kept + suffix, True
+
+
+def _code_fence(lines):
+    """Return a backtick fence longer than any backtick run in lines."""
+    longest = 0
+    for line in lines:
+        for match in re.finditer(r"`+", line):
+            longest = max(longest, len(match.group(0)))
+    return "`" * max(3, longest + 1)
+
+
+def _fit_lines(lines, budget, tail=False):
+    ordered = reversed(lines) if tail else lines
+    kept = []
+    used = 0
+    for line in ordered:
+        sep = 1 if kept else 0
+        line_bytes = _utf8_len(line)
+        if used + sep + line_bytes <= budget:
+            kept.append(line)
+            used += sep + line_bytes
+        else:
+            if not kept:
+                base = line.removesuffix(LINE_TRUNCATED_SUFFIX)
+                clipped, _ = _truncate_utf8(base, budget, suffix=LINE_TRUNCATED_SUFFIX)
+                if clipped:
+                    kept.append(clipped)
+            break
+    if tail:
+        kept.reverse()
+    return kept
+
+
+def _bounded_excerpt(failure, max_bytes=EXCERPT_MAX_BYTES, max_line_bytes=EXCERPT_LINE_MAX_BYTES):
+    """Return bounded excerpt lines and whether any line or section was truncated."""
     for key, tail in (("output", False), ("log", True)):
         path = failure.get(key)
-        if path and Path(path).is_file():
-            lines = [line for line in Path(path).read_text(errors="replace").splitlines() if not GO_PROGRESS.match(line)]
-            return lines[-EXCERPT_LINES:] if tail else lines[:EXCERPT_LINES]
-    return []
+        if not (path and Path(path).is_file()):
+            continue
+        raw_lines = [line for line in Path(path).read_text(errors="replace").splitlines() if not GO_PROGRESS.match(line)]
+        selected = raw_lines[-EXCERPT_LINES:] if tail else raw_lines[:EXCERPT_LINES]
+        if not selected:
+            return [], False
+        line_cap = min(max_line_bytes, max_bytes)
+        bounded = []
+        truncated = False
+        for line in selected:
+            clipped, was_clipped = _truncate_utf8(line, line_cap, suffix=LINE_TRUNCATED_SUFFIX)
+            bounded.append(clipped)
+            truncated = truncated or was_clipped
+        total_bytes = _lines_bytes(bounded)
+        if total_bytes <= max_bytes and not truncated:
+            return bounded, False
+        notice = EXCERPT_TRUNCATED_NOTE
+        notice_bytes = _utf8_len(notice)
+        if total_bytes <= max_bytes and total_bytes + 1 + notice_bytes <= max_bytes:
+            return [*bounded, notice], True
+        budget = max_bytes - notice_bytes - 1
+        if budget <= 0:
+            note_only, _ = _truncate_utf8(notice, max_bytes)
+            return ([note_only] if note_only else []), True
+        kept = _fit_lines(bounded, budget, tail=tail)
+        return ([notice, *kept] if tail else [*kept, notice]), True
+    return [], False
+
+
+def excerpt(failure, max_bytes=EXCERPT_MAX_BYTES, max_line_bytes=EXCERPT_LINE_MAX_BYTES):
+    """The digest's failure output, or the end of the stage log when no digest isolated one."""
+    lines, _ = _bounded_excerpt(failure, max_bytes=max_bytes, max_line_bytes=max_line_bytes)
+    return lines
 
 
 def named_subject(failure):
@@ -126,16 +215,103 @@ def annotation(failure):
     return f"::error title={failure['stage']} {failure['status']}::{message}".replace("\n", "%0A")
 
 
-def summary_lines(failure):
+def _failure_heading(failure):
     subject = f" · `{named_subject(failure)}`" if named_subject(failure) else ""
     tests = ", ".join(f"`{test}`" for test in failure["tests"])
     reason = f" ({failure['reason']})" if failure.get("reason") else ""
     heading = f"- **{failure['status']}** `{failure['stage']}`{subject}" + (f": {tests}" if tests else "") + reason
-    body = excerpt(failure)
+    clipped, _ = _truncate_utf8(heading, EXCERPT_LINE_MAX_BYTES, suffix=LINE_TRUNCATED_SUFFIX)
+    return clipped
+
+
+def _wrap_excerpt(heading, body):
     if not body:
         return [heading]
-    return [heading, "  <details><summary>Output</summary>", "", "  ```text",
-            *(f"  {line}" for line in body), "  ```", "  </details>"]
+    fence = _code_fence(body)
+    return [
+        heading,
+        "  <details><summary>Output</summary>",
+        "",
+        f"  {fence}text",
+        *(f"  {line}" for line in body),
+        f"  {fence}",
+        "  </details>",
+    ]
+
+
+def summary_lines(failure, max_excerpt_bytes=EXCERPT_MAX_BYTES):
+    heading = _failure_heading(failure)
+    body = excerpt(failure, max_bytes=max_excerpt_bytes)
+    return _wrap_excerpt(heading, body)
+
+
+def _summary_truncation_notice(omitted_failures):
+    if omitted_failures > 0:
+        noun = "failure" if omitted_failures == 1 else "failures"
+        return (f"_{omitted_failures} additional {noun} omitted to stay within the step summary size limit; "
+                "full evidence is preserved in the uploaded verification artifacts._")
+    return ("_Some failure output was truncated to stay within the step summary size limit; "
+            "full evidence is preserved in the uploaded verification artifacts._")
+
+
+def render_summary(status, record, found, measured, unavailable_count, max_bytes=STEP_SUMMARY_MAX_BYTES):
+    """Render a UTF-8 byte-bounded Markdown step summary with balanced code fences."""
+    lines = [f"### Verification: {status}", ""]
+    if record:
+        elapsed = (record.get("finished_at", time.time()) - record["started_at"]) / 60
+        lines += [f"Targets: `{', '.join(record['targets'])}`", "", f"Elapsed: {elapsed:.1f} minutes.", ""]
+        if record["status"] == "running":
+            lines += ["The task invocation did not return a verdict; inspect the retained evidence.", ""]
+    else:
+        lines += ["No catalog task invocation was recorded; inspect the setup or custom job steps.", ""]
+    footer = memory_summary_lines(measured, unavailable_count)
+    footer += ["Receipts, stage logs, and available reports are retained with this job's artifacts.", ""]
+    if found:
+        lines += ["#### Not passed", ""]
+        used_bytes = _lines_bytes(lines)
+        tail_reserve = 1 + 1 + _lines_bytes(footer)
+        notice_reserve = 1 + max(
+            _utf8_len(_summary_truncation_notice(len(found))),
+            _utf8_len(_summary_truncation_notice(0)),
+        )
+        summary_truncated = False
+        omitted_failures = 0
+        headings = [_failure_heading(failure) for failure in found]
+        heading_costs = [1 + _utf8_len(heading) for heading in headings]
+        remaining_headings = sum(heading_costs)
+        for index, (failure, heading, heading_cost) in enumerate(zip(found, headings, heading_costs)):
+            remaining_headings -= heading_cost
+            available = max_bytes - used_bytes - tail_reserve - notice_reserve
+            if heading_cost > available:
+                omitted_failures = len(found) - index
+                summary_truncated = True
+                break
+            excerpt_available = available - remaining_headings
+            wrapper_overhead = _lines_bytes(_wrap_excerpt(heading, [""])) - 2
+            indent_reserve = (EXCERPT_LINES + 1) * 2
+            excerpt_budget = min(EXCERPT_MAX_BYTES, excerpt_available - 1 - wrapper_overhead - indent_reserve)
+            block = None
+            if excerpt_budget >= MIN_EXCERPT_BYTES:
+                body, was_truncated = _bounded_excerpt(failure, max_bytes=excerpt_budget)
+                candidate = _wrap_excerpt(heading, body)
+                if 1 + _lines_bytes(candidate) <= excerpt_available:
+                    block = candidate
+                    if was_truncated and excerpt_budget < EXCERPT_MAX_BYTES:
+                        summary_truncated = True
+            if block is None:
+                block = [heading]
+                if any(failure.get(key) and Path(failure[key]).is_file() for key in ("output", "log")):
+                    summary_truncated = True
+            lines += block
+            used_bytes += 1 + _lines_bytes(block)
+        if summary_truncated:
+            lines.append(_summary_truncation_notice(omitted_failures))
+        lines.append("")
+    lines += footer
+    text = "\n".join(lines)
+    if _utf8_len(text) > max_bytes:
+        text, _ = _truncate_utf8(text, max_bytes)
+    return text
 
 
 def source():
@@ -171,23 +347,9 @@ def report(status):
     if record:
         record["passed_stages"] = passed_stages(root)
         path.write_text(json.dumps(record, indent=2) + "\n")
-    lines = [f"### Verification: {status}", ""]
-    if record:
-        elapsed = (record.get("finished_at", time.time()) - record["started_at"]) / 60
-        lines += [f"Targets: `{', '.join(record['targets'])}`", "", f"Elapsed: {elapsed:.1f} minutes.", ""]
-        if record["status"] == "running":
-            lines += ["The task invocation did not return a verdict; inspect the retained evidence.", ""]
-    else:
-        lines += ["No catalog task invocation was recorded; inspect the setup or custom job steps.", ""]
-    found = failures(root)
-    if found:
-        lines += ["#### Not passed", ""]
-        for failure in found:
-            lines += summary_lines(failure)
-            print("\n".join([annotation(failure), *excerpt(failure), ""]), flush=True)
-        lines.append("")
+    for failure in found:
+        print("\n".join([annotation(failure), *excerpt(failure), ""]), flush=True)
     measured, unavailable_count = package_memory(root)
-    lines += memory_summary_lines(measured, unavailable_count)
-    lines += ["Receipts, stage logs, and available reports are retained with this job's artifacts.", ""]
-    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a") as output:
-        output.write("\n".join(lines))
+    summary_text = render_summary(status, record, found, measured, unavailable_count)
+    with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+        output.write(summary_text)

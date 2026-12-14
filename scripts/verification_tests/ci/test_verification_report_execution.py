@@ -1,10 +1,28 @@
 import json
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from ci_policy import verification_report as ci
+
+
+def _assert_balanced_markdown(test_case, text):
+    """Verify every Markdown code fence and <details> block is properly closed."""
+    open_fence = None
+    for line in text.splitlines():
+        match = re.match(r"^ {0,3}(`{3,})(.*)$", line)
+        if not match:
+            continue
+        ticks, rest = match.group(1), match.group(2)
+        if open_fence is None:
+            test_case.assertNotIn("`", rest)
+            open_fence = len(ticks)
+        elif len(ticks) >= open_fence and rest.strip() == "":
+            open_fence = None
+    test_case.assertIsNone(open_fence, "unclosed Markdown code fence in summary")
+    test_case.assertEqual(text.count("<details>"), text.count("</details>"))
 
 
 class VerificationReportTests(unittest.TestCase):
@@ -142,3 +160,156 @@ class VerificationReportTests(unittest.TestCase):
             self.assertIn("2 packages had unavailable memory observations.", text)
             self.assertLess(text.index("`example/pkg12`"), text.index("`example/pkg11`"))
             self.assertLess(text.index("`example/pkg11`"), text.index("`example/pkg03`"))
+
+    def test_oversized_single_line_excerpt_is_bounded_with_balanced_fences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / "verification" / "batch"
+            (batch / "stage-001-failures").mkdir(parents=True)
+            oversized = batch / "stage-001-failures" / "pkg.log"
+            payload = '{"event":"failure","detail":"' + ("x" * (2 * ci.MIB)) + '"}'
+            oversized.write_text(payload + "\n", encoding="utf-8")
+            receipt = {
+                "status": "failed",
+                "names": ["test:full"],
+                "evidence": [{"stage": "test:full", "results": {
+                    "example/big": {"status": "failed", "tests": ["TestHugeLine"], "output": str(oversized)},
+                }}],
+            }
+            (batch / "1-go.json").write_text(json.dumps(receipt))
+            (root / "ci").mkdir(parents=True)
+            (root / "ci" / "run.json").write_text(json.dumps({
+                "lane": "ready", "targets": ["test:full"],
+                "started_at": 100.0, "finished_at": 160.0, "status": "failed",
+            }))
+            summary = root / "summary.md"
+            source = {"sha": "a" * 40, "tree": "b" * 40}
+            with patch.object(ci, "artifact_root", return_value=root), patch.object(ci, "source", return_value=source), \
+                    patch.dict(ci.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                    patch("builtins.print"):
+                ci.report("failure")
+            raw = summary.read_bytes()
+            self.assertLessEqual(len(raw), ci.STEP_SUMMARY_MAX_BYTES)
+            text = raw.decode("utf-8")
+            self.assertIn('{"event":"failure","detail":"', text)
+            self.assertIn(ci.LINE_TRUNCATED_SUFFIX, text)
+            self.assertIn("uploaded verification artifacts", text)
+            _assert_balanced_markdown(self, text)
+
+    def test_multiple_failures_exceeding_cap_are_bounded_and_balanced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch = root / "verification" / "batch"
+            (batch / "stage-001-failures").mkdir(parents=True)
+            results = {}
+            for index in range(30):
+                out = batch / "stage-001-failures" / f"pkg-{index:02d}.log"
+                lines = [f"failure {index:02d} line {line:02d}: " + ("a" * 400) for line in range(ci.EXCERPT_LINES)]
+                out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                results[f"example/pkg{index:02d}"] = {
+                    "status": "failed",
+                    "tests": [f"TestFailure{index:02d}"],
+                    "output": str(out),
+                }
+            receipt = {
+                "status": "failed",
+                "names": ["test:full"],
+                "evidence": [{"stage": "test:full", "results": results}],
+            }
+            (batch / "1-go.json").write_text(json.dumps(receipt))
+            (root / "ci").mkdir(parents=True)
+            (root / "ci" / "run.json").write_text(json.dumps({
+                "lane": "ready", "targets": ["test:full"],
+                "started_at": 100.0, "finished_at": 160.0, "status": "failed",
+            }))
+            summary = root / "summary.md"
+            source = {"sha": "a" * 40, "tree": "b" * 40}
+            with patch.object(ci, "artifact_root", return_value=root), patch.object(ci, "source", return_value=source), \
+                    patch.dict(ci.os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                    patch("builtins.print"):
+                ci.report("failure")
+            raw = summary.read_bytes()
+            self.assertLessEqual(len(raw), ci.STEP_SUMMARY_MAX_BYTES)
+            text = raw.decode("utf-8")
+            self.assertIn("`example/pkg00`", text)
+            self.assertIn("`example/pkg29`", text)
+            self.assertIn("uploaded verification artifacts", text)
+            _assert_balanced_markdown(self, text)
+
+    def test_many_failures_omit_excess_headings_and_stay_within_cap(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "stage.log"
+            log.write_text("\n".join(f"tail line {i}: " + ("z" * 300) for i in range(40)) + "\n", encoding="utf-8")
+            found = [
+                {"stage": "test:full", "subject": f"example/pkg{i:03d}", "status": "failed",
+                 "tests": [f"TestCase{i:03d}"], "output": None, "log": str(log)}
+                for i in range(40)
+            ]
+            cap = 2048
+            text = ci.render_summary("failure", {"targets": ["test:full"], "started_at": 100.0,
+                                                 "finished_at": 160.0, "status": "running"},
+                                     found, [], 0, max_bytes=cap)
+            raw = text.encode("utf-8")
+            self.assertLessEqual(len(raw), cap)
+            self.assertIn("omitted to stay within the step summary size limit", text)
+            self.assertIn("uploaded verification artifacts", text)
+            _assert_balanced_markdown(self, text)
+
+    def test_multibyte_utf8_truncation_preserves_valid_boundaries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for token in ("é", "中", "🐺"):
+                out = root / f"{ord(token)}.log"
+                # Repeat multibyte characters well past EXCERPT_LINE_MAX_BYTES so the cut lands mid-character.
+                out.write_text(token * (ci.EXCERPT_LINE_MAX_BYTES + 17) + "\n", encoding="utf-8")
+                failure = {"stage": "test:full", "subject": "example/utf8", "status": "failed",
+                           "tests": ["TestUTF8"], "output": str(out), "log": None}
+                summary = ci.render_summary("failure", {}, [failure], [], 0, max_bytes=ci.STEP_SUMMARY_MAX_BYTES)
+                raw = summary.encode("utf-8")
+                self.assertLessEqual(len(raw), ci.STEP_SUMMARY_MAX_BYTES)
+                decoded = raw.decode("utf-8")
+                self.assertNotIn("\ufffd", decoded)
+                self.assertIn(token, decoded)
+                self.assertIn(ci.LINE_TRUNCATED_SUFFIX, decoded)
+                _assert_balanced_markdown(self, decoded)
+            # Direct helper boundary checks including 0 and tiny caps smaller than suffix.
+            self.assertEqual(ci._truncate_utf8("🐺🐺", 0), ("", True))
+            clipped, was_clipped = ci._truncate_utf8("🐺🐺🐺", 5, suffix="…end")
+            self.assertTrue(was_clipped)
+            self.assertLessEqual(len(clipped.encode("utf-8")), 5)
+            clipped.encode("utf-8").decode("utf-8")
+
+    def test_code_fences_remain_balanced_when_output_contains_backticks_and_tight_caps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            out = root / "fenced.log"
+            out.write_text("before\n```json\n{\"a\": 1}\n```\nafter\n", encoding="utf-8")
+            failure = {"stage": "test:full", "subject": "example/md", "status": "failed",
+                       "tests": ["TestFence"], "output": str(out), "log": None}
+            lines = ci.summary_lines(failure)
+            text = "\n".join(lines)
+            self.assertIn("````text", text)
+            _assert_balanced_markdown(self, text)
+            # Empty file and tiny excerpt cap edge cases.
+            empty = root / "empty.log"
+            empty.write_text("", encoding="utf-8")
+            self.assertEqual(ci.excerpt({"output": str(empty), "log": None}), [])
+            tiny = ci.excerpt(failure, max_bytes=32)
+            self.assertLessEqual(len("\n".join(tiny).encode("utf-8")), 32)
+            # Tail log excerpt truncation preserves the end of the log.
+            tail_log = root / "tail.log"
+            tail_log.write_text("\n".join(f"line-{i:02d}-" + ("q" * 200) for i in range(30)) + "\n", encoding="utf-8")
+            tail_lines = ci.excerpt({"output": None, "log": str(tail_log)}, max_bytes=600)
+            self.assertEqual(tail_lines[0], ci.EXCERPT_TRUNCATED_NOTE)
+            self.assertIn("line-29-", tail_lines[-1])
+            self.assertLessEqual(len("\n".join(tail_lines).encode("utf-8")), 600)
+            # Single line larger than excerpt budget after line cap triggers fallback clip.
+            one_big = root / "one_big.log"
+            one_big.write_text("m" * 2000 + "\n", encoding="utf-8")
+            clipped_lines = ci.excerpt({"output": str(one_big), "log": None}, max_bytes=300)
+            self.assertLessEqual(len("\n".join(clipped_lines).encode("utf-8")), 300)
+            # Pathologically tiny summary cap still obeys exact byte bound without unclosed fences.
+            tiny_summary = ci.render_summary("failure", {}, [failure], [], 0, max_bytes=64)
+            self.assertLessEqual(len(tiny_summary.encode("utf-8")), 64)
+            _assert_balanced_markdown(self, tiny_summary)
