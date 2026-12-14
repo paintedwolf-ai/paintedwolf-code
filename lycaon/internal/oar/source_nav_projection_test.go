@@ -1,35 +1,101 @@
 package oar
 
-import "testing"
+import (
+	"path/filepath"
+	"strings"
+	"testing"
 
-func TestProjectedSourceNavPolicySuppressesEmptySummary(t *testing.T) {
-	t.Parallel()
+	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcore"
+)
 
-	for _, policy := range []string{"SOURCE_AREA_CONTEXT", "SOURCE_READ_CONTEXT", "SOURCE_WRITE_CALLS"} {
+func TestProjectedSourceNavPolicySuppressesEmptySummaryAndRendersAllRoutes(t *testing.T) {
+	moduleRoot := configlayout.FindModuleRoot()
+	repoRoot := filepath.Dir(moduleRoot)
+	schemasDir := filepath.Join(repoRoot, "schemas")
+	if err := InstallEngineDeclarationBundled(schemasDir); err != nil {
+		t.Fatalf("install engine declaration: %v", err)
+	}
+	loader, err := NewLoader(schemasDir)
+	if err != nil {
+		t.Fatalf("oar loader: %v", err)
+	}
+	rs, err := loader.LoadEffectivePolicy()
+	if err != nil {
+		t.Fatalf("load stock OAR policy: %v", err)
+	}
+	hints, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("load hint config: %v", err)
+	}
+	pipeline := NewGuardPipeline(rs, loader, NewCounterStore())
+	pipeline.EnableAnchor(AnchorToolPost)
+	renderer := NewRenderer(guidance.NewStaticRejectFormatter(hints), nil)
+
+	routes := []struct {
+		policy  string
+		summary string
+	}{
+		{
+			policy:  "SOURCE_AREA_CONTEXT",
+			summary: "Area pkg: 2 files, 0 subdirs; guides: README.md.",
+		},
+		{
+			policy:  "SOURCE_READ_CONTEXT",
+			summary: "Read pkg/a.go:10-20 is inside func Handle (lines 5-40).",
+		},
+		{
+			policy:  "SOURCE_WRITE_CALLS",
+			summary: "Calls named Compute: 2 sites in 1 file (complete) e.g. pkg/use.go:14.",
+		},
+	}
+
+	for _, tc := range routes {
+		for _, blank := range []struct {
+			name    string
+			summary string
+		}{
+			{name: "empty", summary: ""},
+			{name: "whitespace", summary: "   \t\n"},
+		} {
+			gc := &GuardContext{
+				Anchor: AnchorToolPost,
+				Tool:   "command",
+				Source: SourceFacts{
+					SourceNavPolicy:  tc.policy,
+					SourceNavSummary: blank.summary,
+				},
+			}
+			got := activation(gc)
+			if got["paintedwolf.source_nav_policy"] != "" {
+				t.Fatalf("%s (%s summary) projected policy %q, want empty", tc.policy, blank.name, got["paintedwolf.source_nav_policy"])
+			}
+			res := pipeline.Evaluate(t.Context(), gc)
+			if res.Blocked || len(res.Advisories) != 0 {
+				t.Fatalf("%s (%s summary) fired unexpectedly: blocked=%v advisories=%+v", tc.policy, blank.name, res.Blocked, res.Advisories)
+			}
+		}
+
 		gc := &GuardContext{
+			Anchor: AnchorToolPost,
+			Tool:   "command",
 			Source: SourceFacts{
-				SourceNavPolicy:  policy,
-				SourceNavSummary: "",
+				SourceNavPolicy:  tc.policy,
+				SourceNavSummary: tc.summary,
 			},
 		}
 		got := activation(gc)
-		if got["paintedwolf.source_nav_policy"] != "" {
-			t.Fatalf("%s with empty summary projected %q, want empty", policy, got["paintedwolf.source_nav_policy"])
+		if got["paintedwolf.source_nav_policy"] != tc.policy {
+			t.Fatalf("%s projected policy %q, want %q", tc.policy, got["paintedwolf.source_nav_policy"], tc.policy)
 		}
-
-		gc.Source.SourceNavSummary = "   \t\n"
-		got = activation(gc)
-		if got["paintedwolf.source_nav_policy"] != "" {
-			t.Fatalf("%s with whitespace summary projected %q, want empty", policy, got["paintedwolf.source_nav_policy"])
+		res := pipeline.Evaluate(t.Context(), gc)
+		if res.Blocked || len(res.Advisories) != 1 || res.Advisories[0].Code != tc.policy || res.Advisories[0].Effect != oarcore.EffectWarn {
+			t.Fatalf("%s normal route unexpected evaluation: blocked=%v advisories=%+v", tc.policy, res.Blocked, res.Advisories)
 		}
-
-		gc.Source.SourceNavSummary = "non-empty summary"
-		got = activation(gc)
-		if got["paintedwolf.source_nav_policy"] != policy {
-			t.Fatalf("%s with non-empty summary projected %q, want %q", policy, got["paintedwolf.source_nav_policy"], policy)
-		}
-		if got["paintedwolf.source_nav_summary"] != "non-empty summary" {
-			t.Fatalf("%s summary = %q, want non-empty summary", policy, got["paintedwolf.source_nav_summary"])
+		rendered := renderer.RenderAdvisory(res.Advisories[0], gc)
+		if !strings.Contains(rendered, tc.summary) {
+			t.Fatalf("%s rendered advisory missing summary %q: %q", tc.policy, tc.summary, rendered)
 		}
 	}
 }

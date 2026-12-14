@@ -61,9 +61,10 @@ type PendingNote struct {
 	deliveredReads []deliveredReadRecord
 }
 
-// HasNote reports whether a winning navigation note was prepared for OAR projection.
+// HasNote reports whether a winning navigation note with a nonblank summary was
+// prepared for OAR projection.
 func (p PendingNote) HasNote() bool {
-	return p.Note.Policy != ""
+	return strings.TrimSpace(p.Note.Policy) != "" && strings.TrimSpace(p.Note.Summary) != ""
 }
 
 const defaultForegroundMaxParseFiles = 8
@@ -163,7 +164,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 1: SOURCE_WRITE_CALLS (changed callable declarations).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyWriteCalls] && len(in.Observation.Writes) > 0 {
-		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil {
+		if note, ok := evaluateWriteCalls(ctx, evalCtx, in, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil && strings.TrimSpace(note.Summary) != "" {
 			pending.Note = note
 			return pending, true
 		}
@@ -171,7 +172,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 2: SOURCE_READ_CONTEXT (missing enclosing name > missing boundary).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyReadContext] && len(in.Observation.Reads) > 0 {
-		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil {
+		if cand, ok := evaluateReadContext(evalCtx, in, priorDelivered, claimedReads); ok && evalCtx.Err() == nil && strings.TrimSpace(cand.summary) != "" {
 			if tok, reserved := s.reserveRead(in.SessionID, sessGen, tGen, cand.unitKey); reserved {
 				unitCopy := cand.unitKey
 				pending.Note = Note{
@@ -192,7 +193,7 @@ func (s *Service) Prepare(ctx context.Context, in EvaluateInput) (PendingNote, b
 
 	// Priority 3: SOURCE_AREA_CONTEXT (first read in an authorized directory per session).
 	if evalCtx.Err() == nil && !in.DisabledPolicies[PolicyAreaContext] && len(in.Observation.AreaReads) > 0 {
-		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil {
+		if note, areaKey, ok := evaluateAreaContext(ctx, evalCtx, in, claimedAreas, s.captures, s.manifests, s.publisher, startBg); ok && ctx.Err() == nil && strings.TrimSpace(note.Summary) != "" {
 			if tok, reserved := s.reserveArea(in.SessionID, sessGen, areaKey); reserved {
 				areaCopy := areaKey
 				pending.Note = note

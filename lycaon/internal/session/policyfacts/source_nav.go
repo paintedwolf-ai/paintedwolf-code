@@ -68,8 +68,8 @@ func (m *Service) observeSourceNavigation(
 		return sourcenav.PendingNote{}, false
 	}
 	if pending.HasNote() {
-		gc.Source.SourceNavPolicy = pending.Note.Policy
-		gc.Source.SourceNavSummary = pending.Note.Summary
+		gc.Source.SourceNavPolicy = strings.TrimSpace(pending.Note.Policy)
+		gc.Source.SourceNavSummary = strings.TrimSpace(pending.Note.Summary)
 	}
 	return pending, true
 }
