@@ -62,7 +62,7 @@ const emptyList = {
   sequence: 1, runs: [],
   daily_spend_cap_nano_usd: 0, has_unpriced_standing_watch: false, enabled_standing_total: 0, watches: [],
 };
-const emptyClient = stubClient({ listProjectWatches: async () => emptyList });
+const emptyClient = stubClient({ getProjectWatchSnapshot: async () => emptyList });
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -256,7 +256,7 @@ describe("ProjectRunningView", () => {
 
     let resolveStop!: (res: BackgroundProcessStopResult) => void;
     const client = stubClient({
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
@@ -364,7 +364,7 @@ describe("ProjectRunningView", () => {
         running: true,
       });
     const client = stubClient({
-      listProjectWatches: vi.fn(async () => ({
+      getProjectWatchSnapshot: vi.fn(async () => ({
         watches: [],
         daily_spend_cap_nano_usd: 0,
         has_unpriced_standing_watch: false,
@@ -455,7 +455,7 @@ describe("ProjectRunningView", () => {
 
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           daily_spend_cap_nano_usd: 0,
           has_unpriced_standing_watch: false,
           sequence: 1, runs: [], enabled_standing_total: 0,
@@ -497,7 +497,7 @@ describe("ProjectRunningView", () => {
 
     await refreshProjectWatches(
       stubClient({
-        listProjectWatches: vi.fn(async () => ({
+        getProjectWatchSnapshot: vi.fn(async () => ({
           daily_spend_cap_nano_usd: 16_000_000_000,
           has_unpriced_standing_watch: false,
           sequence: 1, runs: [], enabled_standing_total: 1,
@@ -513,20 +513,20 @@ describe("ProjectRunningView", () => {
 
   it("holds proposal review until its session watch and standing basis arrive", async () => {
     const { projectId, sessionId, standingId, standing, watch } = reviewFixture();
-    let resolveProjectWatches!: (result: Awaited<ReturnType<LycaonClient["listProjectWatches"]>>) => void;
-    const listProjectWatches = vi.fn(() => new Promise<Awaited<ReturnType<LycaonClient["listProjectWatches"]>>>(
+    let resolveProjectWatches!: (result: Awaited<ReturnType<LycaonClient["getProjectWatchSnapshot"]>>) => void;
+    const getProjectWatchSnapshot = vi.fn(() => new Promise<Awaited<ReturnType<LycaonClient["getProjectWatchSnapshot"]>>>(
       (resolve) => { resolveProjectWatches = resolve; },
     ));
     const listWatches = vi.fn(async () => ({ watches: [watch] }));
     const appStore = createAppStore();
     appStore.actions.setSidecarStatus("connected");
-    const client = stubClient({ listProjectWatches, listWatches, listWatchRuns: async () => ({ runs: [] }) });
+    const client = stubClient({ getProjectWatchSnapshot, listWatches, listWatchRuns: async () => ({ runs: [] }) });
 
     render(() => (
       <ProjectRunningView projectId={projectId} appStore={appStore} client={client}
         onOpenSession={vi.fn()} />
     ));
-    await waitFor(() => expect(listProjectWatches).toHaveBeenCalledWith(projectId, { owner: "all" }));
+    await waitFor(() => expect(getProjectWatchSnapshot).toHaveBeenCalledWith(projectId, { owner: "all" }));
     openRunningStage({ projectId, prefillFromWatch: { sessionId, handle: watch.handle, reviewChanges: true } });
     await waitFor(() => expect(listWatches).toHaveBeenCalledWith(sessionId));
     await waitFor(() => expect(sessionWatchesFor(sessionId).byHandle.has(watch.handle)).toBe(true));
@@ -551,10 +551,10 @@ describe("ProjectRunningView", () => {
     appStore.actions.setSidecarStatus("connected");
     const bg = deferred<{ revision: number; processes: ProjectBackgroundProcess[] }>();
     const watches = deferred<typeof emptyList>();
-    const listProjectWatches = vi.fn().mockReturnValueOnce(watches.promise).mockResolvedValue(emptyList);
+    const getProjectWatchSnapshot = vi.fn().mockReturnValueOnce(watches.promise).mockResolvedValue(emptyList);
     const listProjectBackgroundProcesses = vi.fn().mockReturnValueOnce(bg.promise)
       .mockResolvedValue({ revision: 2, processes: [] });
-    const client = stubClient({ listProjectWatches, listProjectBackgroundProcesses });
+    const client = stubClient({ getProjectWatchSnapshot, listProjectBackgroundProcesses });
     render(() => <ProjectRunningView projectId="proj_1" appStore={appStore} client={client} onOpenSession={vi.fn()} />);
     const command = () => screen.getByRole<HTMLButtonElement>("button", { name: "New standing watch" });
     expect(command().disabled).toBe(true);
@@ -589,7 +589,7 @@ describe("ProjectRunningView", () => {
     const background = deferred<{ revision: number; processes: ProjectBackgroundProcess[] }>();
     const watches = deferred<typeof emptyList>();
     const client = stubClient({
-      listProjectWatches: () => watches.promise, listProjectBackgroundProcesses: () => background.promise,
+      getProjectWatchSnapshot: () => watches.promise, listProjectBackgroundProcesses: () => background.promise,
     });
     openRunningStage({ projectId: "proj_1", sessionId: "sess_1" });
     render(() => <ProjectRunningView projectId="proj_1" appStore={appStore} client={client} onOpenSession={vi.fn()} />);
@@ -690,7 +690,7 @@ describe("ProjectRunningView", () => {
     const updateStandingWatch = vi.fn().mockRejectedValueOnce(new LycaonApiError("Stale", 409, "watch_revision_conflict"));
     const client = stubClient({
       updateStandingWatch, listWatchRuns: async () => ({ runs: [] }),
-      listProjectWatches: async () => ({ ...emptyList, watches: [{
+      getProjectWatchSnapshot: async () => ({ ...emptyList, watches: [{
         watch_id: standingId, project_id: projectId, owner_kind: "person", revision: next.revision, standing_watch: next,
       }] }),
     });
@@ -749,7 +749,7 @@ describe("ProjectRunningView", () => {
     appStore.actions.setSidecarStatus("connected");
     const response = deferred<StandingWatch>();
     const createStandingWatch = vi.fn(() => response.promise);
-    const client = stubClient({ createStandingWatch, listProjectWatches: async () => emptyList,
+    const client = stubClient({ createStandingWatch, getProjectWatchSnapshot: async () => emptyList,
       listProjectBackgroundProcesses: async () => ({ revision: 1, processes: [] }) });
     const sink = vi.fn();
     const unregister = registerOpenRunningStageSink(sink);

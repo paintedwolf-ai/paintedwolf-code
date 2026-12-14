@@ -272,7 +272,7 @@ func (e *StandingEngine) suspendFailedReservationTx(ctx context.Context, tx *sql
 	if err != nil {
 		return false, err
 	}
-	reason, err := standingAccessLoss(ctx, e, tx, sw)
+	reason, err := standingAccessLoss(ctx, tx, sw)
 	if reason == "" || err != nil {
 		return false, err
 	}

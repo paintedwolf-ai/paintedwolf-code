@@ -196,14 +196,6 @@ func subscribeWatchSampler(s *Store, reg Registration, now time.Time) {
 	}
 }
 
-func (sm *Sampler) subscriberCountLocked() int {
-	total := 0
-	for _, g := range sm.groupsByID {
-		total += len(g.subscribers)
-	}
-	return total
-}
-
 func (sm *Sampler) unsubscribeWatch(watchID string, heap *DeadlineHeap) {
 	if sm == nil || watchID == "" {
 		return

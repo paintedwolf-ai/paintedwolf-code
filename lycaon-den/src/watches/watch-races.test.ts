@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import type { AgentWatch, ProjectWatchListResponse, StandingWatch, WatchRun } from "../api/types.ts";
+import type { AgentWatch, ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
 import { LycaonApiError } from "../api/http.ts";
 import { lookupStandingWatch } from "./watch-lookup.ts";
 import { stubClient } from "../test/client-fixture.ts";
@@ -25,7 +25,7 @@ const watch: StandingWatch = {
   daily_run_cap: 8, time_zone: "UTC", state: "enabled", revision: 1, created_at: now, updated_at: now,
 };
 
-function list(...rows: StandingWatch[]): ProjectWatchListResponse {
+function list(...rows: StandingWatch[]): ProjectWatchSnapshot {
   return {
     sequence: 0, runs: [], watches: rows.map(standing_watch => ({
       watch_id: standing_watch.watch_id, owner_kind: "person", project_id: "project",
@@ -38,10 +38,10 @@ function list(...rows: StandingWatch[]): ProjectWatchListResponse {
 beforeEach(() => retainProjectWatchesProject(null));
 
 it("coalesces intervening creation, deletion and run events without publishing an obsolete list", async () => {
-  const stale = deferred<ProjectWatchListResponse>();
-  const fresh = deferred<ProjectWatchListResponse>();
+  const stale = deferred<ProjectWatchSnapshot>();
+  const fresh = deferred<ProjectWatchSnapshot>();
   const read = vi.fn().mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
-  const client = stubClient({ listProjectWatches: read });
+  const client = stubClient({ getProjectWatchSnapshot: read });
   const deleted = { ...watch, watch_id: "deleted" };
   upsertStandingWatchInStore(deleted);
   const loading = refreshProjectWatches(client, "project");
@@ -84,7 +84,7 @@ it("keeps terminal session results through an invalidated snapshot and ignores l
   await loading;
   expect(read).toHaveBeenCalledTimes(2);
   expect(sessionWatchesFor("session").byHandle.get("handle")).toEqual(terminal);
-  const client = stubClient({ listWatches: async () => ({ watches: [source] }), listProjectWatches: async () => list(watch) });
+  const client = stubClient({ listWatches: async () => ({ watches: [source] }), getProjectWatchSnapshot: async () => list(watch) });
   const reads = [refreshProjectWatches(client, "project"), refreshSessionWatches(client, "session")];
   retainProjectWatchesProject(null);
   await Promise.all(reads);
@@ -93,12 +93,12 @@ it("keeps terminal session results through an invalidated snapshot and ignores l
 });
 
 it("orders explicit reads independently from write invalidation and recovers from errors", async () => {
-  const slow = deferred<ProjectWatchListResponse>();
-  const listProjectWatches = vi.fn().mockReturnValueOnce(slow.promise)
+  const slow = deferred<ProjectWatchSnapshot>();
+  const getProjectWatchSnapshot = vi.fn().mockReturnValueOnce(slow.promise)
     .mockResolvedValueOnce(list(watch))
     .mockRejectedValueOnce(new Error("Disconnected"))
     .mockResolvedValueOnce(list({ ...watch, name: "Recovered", revision: 2 }));
-  const client = stubClient({ listProjectWatches });
+  const client = stubClient({ getProjectWatchSnapshot });
   const view = () => projectWatchesFor("project");
   const superseded = refreshProjectWatches(client, "project");
   await refreshProjectWatches(client, "project");
@@ -143,14 +143,14 @@ it("distinguishes requeue of the active run from a separate queued run and retai
 
 it("hydrates unaffected watches during continuous events without an unbounded read loop", async () => {
   const other = { ...watch, watch_id: "other" };
-  const listProjectWatches = vi.fn(async () => {
+  const getProjectWatchSnapshot = vi.fn(async () => {
     upsertStandingWatchInStore({ ...watch, revision: ++revision });
     return list(other, watch);
   });
   let revision = 1;
-  await refreshProjectWatches(stubClient({ listProjectWatches }), "project");
+  await refreshProjectWatches(stubClient({ getProjectWatchSnapshot }), "project");
   const result = projectWatchesFor("project");
-  expect(listProjectWatches).toHaveBeenCalledTimes(2);
+  expect(getProjectWatchSnapshot).toHaveBeenCalledTimes(2);
   expect(result).toMatchObject({ hydrated: true, loading: false });
   expect(result.standingById.get("other")?.revision).toBe(1);
   expect(result.standingById.get(watch.watch_id)?.revision).toBe(3);

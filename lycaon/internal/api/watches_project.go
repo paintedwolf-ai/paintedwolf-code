@@ -17,7 +17,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Request) {
+func (h *Watches) handleGetProjectWatchSnapshot(w http.ResponseWriter, r *http.Request) {
 	proj, ok := requestscope.ProjectByURLID(h.projectRegistry, h.responses, w, r)
 	if !ok {
 		return
@@ -31,7 +31,7 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if h.watches == nil || !h.watches.Configured() {
-		httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchListResponse{Watches: []wire.ProjectWatch{}})
+		httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchSnapshot{Watches: []wire.ProjectWatch{}})
 		return
 	}
 
@@ -108,7 +108,7 @@ func (h *Watches) handleListProjectWatches(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchListResponse{
+	httpio.WriteJSON(w, http.StatusOK, wire.ProjectWatchSnapshot{
 		Watches: items, Sequence: sequence, Runs: window,
 		DailySpendCapNanoUsd:     dailyCapNano,
 		HasUnpricedStandingWatch: hasUnpriced,
