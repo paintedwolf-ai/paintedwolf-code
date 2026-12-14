@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // When an activity entry applies. Entries of a command or operation are tried
@@ -18,13 +20,6 @@ const (
 	ActivityNotReadOnly = "not_read_only"
 	ActivityMutation    = "mutation"
 	ActivityOtherwise   = "otherwise"
-)
-
-// Activity phases: the typed fold and headline key of a command activity row.
-const (
-	ActivityPhaseInspect = "inspect"
-	ActivityPhaseMutate  = "mutate"
-	ActivityPhaseExecute = "execute"
 )
 
 // Activity roles. A row is primary unless its entry declares another role.
@@ -63,10 +58,10 @@ type ActivityEntry struct {
 	Group string `yaml:"group" json:"group"`
 	// HeadlineTier ranks the entry's display group within its phase when naming
 	// a span of activities (0 = setup/bookkeeping, 1 = main work, 2 = codebase-wide).
-	HeadlineTier int    `yaml:"headline_tier,omitempty" json:"headline_tier,omitempty"`
-	Label        string `yaml:"label" json:"label"`
-	Phase        string `yaml:"phase" json:"phase"`
-	Role         string `yaml:"role,omitempty" json:"role,omitempty"`
+	HeadlineTier int                      `yaml:"headline_tier,omitempty" json:"headline_tier,omitempty"`
+	Label        string                   `yaml:"label" json:"label"`
+	Phase        api.CommandActivityPhase `yaml:"phase" json:"phase"`
+	Role         string                   `yaml:"role,omitempty" json:"role,omitempty"`
 	// Process marks an external process launch, whose row shows its command.
 	Process bool `yaml:"process,omitempty" json:"process,omitempty"`
 	// NeedsReads applies the entry only when the execution names read paths.
@@ -92,9 +87,7 @@ func (e ActivityEntry) Validate() error {
 	default:
 		return fmt.Errorf("activity when %q is not declared", e.When)
 	}
-	switch e.Phase {
-	case ActivityPhaseInspect, ActivityPhaseMutate, ActivityPhaseExecute:
-	default:
+	if !slices.Contains(api.AllCommandActivityPhaseValues(), e.Phase) {
 		return fmt.Errorf("activity phase %q is not declared", e.Phase)
 	}
 	switch e.Role {

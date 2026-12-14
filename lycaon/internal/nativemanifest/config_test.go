@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestBundledApprovalReversibilityExhaustive(t *testing.T) {
@@ -234,12 +235,22 @@ func TestActivityEntryValidateChecksHeadlineTierRange(t *testing.T) {
 		When:  nativemanifest.ActivityAlways,
 		Group: "Reading files",
 		Label: "Read file",
-		Phase: nativemanifest.ActivityPhaseInspect,
+		Phase: api.CommandActivityPhaseInspect,
 	}
-	for _, tier := range []int{0, 1, 2} {
+	for _, phase := range api.AllCommandActivityPhaseValues() {
+		for _, tier := range []int{0, 1, 2} {
+			entry := base
+			entry.Phase = phase
+			entry.HeadlineTier = tier
+			testutil.FailErr(t, "valid phase and headline_tier", entry.Validate())
+		}
+	}
+	for _, phase := range []api.CommandActivityPhase{"", "unknown_phase"} {
 		entry := base
-		entry.HeadlineTier = tier
-		testutil.FailErr(t, "valid headline_tier", entry.Validate())
+		entry.Phase = phase
+		if err := entry.Validate(); err == nil {
+			t.Fatalf("activity phase %q should be rejected", phase)
+		}
 	}
 	for _, tier := range []int{-1, 3} {
 		entry := base
