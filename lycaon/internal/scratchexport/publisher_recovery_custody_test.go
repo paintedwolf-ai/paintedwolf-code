@@ -2,6 +2,8 @@ package scratchexport
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -656,5 +659,39 @@ func TestPublisherPostRenameSettlementFailureAcrossRestartConsistent(t *testing.
 	testutil.FailErr(t, "Inspect post-rename file custody", err)
 	if !assess.Found || !assess.ExternalUntrusted || !slices.Equal(assess.SourceURLs, []string{"https://example.test/postfail"}) {
 		t.Fatalf("custody lost after post-rename failure: %+v", assess)
+	}
+}
+
+func TestRemoveStagedFileFailsClosedWithoutFingerprint(t *testing.T) {
+	scratchRoot := t.TempDir()
+	stagedRel := stageSubdir + "/no-fp.tmp"
+	stagedAbs := filepath.Join(scratchRoot, filepath.FromSlash(stagedRel))
+	testutil.FailErr(t, "mkdir stage", os.MkdirAll(filepath.Dir(stagedAbs), 0o700))
+	payload := []byte("exact-staged-bytes")
+	testutil.FailErr(t, "write staged", os.WriteFile(stagedAbs, payload, 0o600))
+	id, err := fspath.EntryIdentity(stagedAbs)
+	testutil.FailErr(t, "EntryIdentity", err)
+
+	// No fingerprint and no digest -> must fail closed and preserve file.
+	if err := removeStagedFile(scratchRoot, stagedRel, id, "", nil); !errors.Is(err, ErrProvenanceMismatch) {
+		t.Fatalf("missing fingerprint and digest err = %v, want ErrProvenanceMismatch", err)
+	}
+	if _, statErr := os.Lstat(stagedAbs); statErr != nil {
+		t.Fatalf("file was deleted despite missing fingerprint and digest: %v", statErr)
+	}
+
+	// No fingerprint and mismatched digest -> must fail closed and preserve file.
+	if err := removeStagedFile(scratchRoot, stagedRel, id, "0000000000000000000000000000000000000000000000000000000000000000", nil); !errors.Is(err, ErrProvenanceMismatch) {
+		t.Fatalf("mismatched digest without fingerprint err = %v, want ErrProvenanceMismatch", err)
+	}
+	if _, statErr := os.Lstat(stagedAbs); statErr != nil {
+		t.Fatalf("file was deleted despite digest mismatch: %v", statErr)
+	}
+
+	// No fingerprint with exact matching digest + identity -> succeeds safely.
+	sum := sha256.Sum256(payload)
+	testutil.FailErr(t, "removeStagedFile with exact digest fallback", removeStagedFile(scratchRoot, stagedRel, id, hex.EncodeToString(sum[:]), nil))
+	if _, statErr := os.Lstat(stagedAbs); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("expected file removed after exact digest match, stat err = %v", statErr)
 	}
 }

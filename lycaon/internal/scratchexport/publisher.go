@@ -306,6 +306,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		StagedStat:        stagedStat,
 		Format:            framed.Format,
 		Bytes:             stagedResult.Bytes,
+		SHA256:            stagedResult.SHA256,
 		Complete:          framed.Complete,
 		Lines:             framed.Lines,
 		Rows:              framed.Rows,
@@ -318,7 +319,7 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		CreatedAt:         time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err := writeIntent(req.HostMetaRoot, intentRel, intent); err != nil {
-		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity, stagedStat)
+		_ = removeStagedFile(req.ScratchRoot, stagedRel, stagedIdentity, stagedResult.SHA256, stagedStat)
 		return p.failBeforeStaging(ctx, req, dest.DisplayPath, err)
 	}
 	if err := p.injectFault("after_stage"); err != nil {
@@ -441,7 +442,7 @@ func (p *Publisher) failBeforeStaging(ctx context.Context, req PublishRequest, d
 }
 
 func (p *Publisher) failWithIntent(ctx context.Context, req PublishRequest, intentRel string, intent PublicationIntent, cause error) (Receipt, error) {
-	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity, intent.StagedStat)
+	cleanupErr := removeStagedFile(req.ScratchRoot, intent.StagedRel, intent.StagedIdentity, intent.SHA256, intent.StagedStat)
 	cleaned := cleanupErr == nil || errors.Is(cleanupErr, fs.ErrNotExist)
 
 	intent.State = intentFailed
@@ -642,10 +643,11 @@ func mapPublishError(scratchRoot string, dest Destination, err error) error {
 }
 
 // removeStagedFile deletes ONLY the exact validated private staging path whose
-// entry identity and stat fingerprint match the recorded staged file. It refuses
-// empty identities or changed metadata (including recycled-inode substitutions)
-// so an unrelated replacement can never be deleted.
-func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string, expectedStat *scratch.StatFingerprint) error {
+// entry identity and stat fingerprint match the recorded staged file. When no
+// stat fingerprint is available, it fails closed unless the held file's exact
+// SHA-256 matches expectedSHA, so an unrelated or recycled-inode replacement
+// can never be deleted.
+func removeStagedFile(scratchRoot, stagedRel, expectedIdentity, expectedSHA string, expectedStat *scratch.StatFingerprint) error {
 	if expectedIdentity == "" {
 		return fmt.Errorf("%w: missing staged entry identity", ErrProvenanceMismatch)
 	}
@@ -668,6 +670,19 @@ func removeStagedFile(scratchRoot, stagedRel, expectedIdentity string, expectedS
 				if !ok || liveFP != *expectedStat {
 					return ErrProvenanceMismatch
 				}
+				return nil
+			}
+			if expectedSHA == "" {
+				return fmt.Errorf("%w: missing both stat fingerprint and digest", ErrProvenanceMismatch)
+			}
+			f, err := target.Open()
+			if err != nil {
+				return err
+			}
+			digest, hashErr := hashReader(f)
+			_ = f.Close()
+			if hashErr != nil || digest != expectedSHA {
+				return ErrProvenanceMismatch
 			}
 			return nil
 		},
