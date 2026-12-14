@@ -194,6 +194,15 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 	return true, nil
 }
 
+func dirEntryHasExactName(dirRoot *os.Root, target string) (bool, error) {
+	dirFile, err := dirRoot.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = dirFile.Close() }()
+	return dirContainsExactName(dirFile, target)
+}
+
 func dirContainsExactName(dirFile *os.File, target string) (bool, error) {
 	for {
 		entries, readErr := dirFile.ReadDir(credentialDirReadBatch)

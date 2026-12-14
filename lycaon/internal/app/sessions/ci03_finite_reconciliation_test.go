@@ -1389,6 +1389,7 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 	for _, mode := range []string{"80ms-cadence", "deterministic-writer"} {
 		t.Run(mode, func(t *testing.T) {
 			repochangetest.Acquire(t)
+			t.Cleanup(sync.OnceFunc(repochange.UseDebounce(t.Context(), time.Millisecond)))
 			t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 			f := programtest.New(t, programtest.Options{})
 			rootDir := f.Dir
@@ -1398,8 +1399,16 @@ func TestCI03ProductionPathA4CoordinatorAndCommandUnderActiveChurn(t *testing.T)
 			testutil.FailErr(t, "attach programtest root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
 				ID: "r1", ProjectID: "proj-1", Path: rootDir, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
 			}))
-			files.index.coverage = func(string) repochange.CredentialWatchCoverage {
-				return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 62}
+			files.index.coverage = func(p string) repochange.CredentialWatchCoverage {
+				cov := repochange.CredentialCoverage(p)
+				cov.Watching = true
+				cov.Registered = true
+				cov.Complete = true
+				cov.Starting = false
+				if cov.Incarnation == 0 {
+					cov.Incarnation = 62
+				}
+				return cov
 			}
 			files.startCredentialIndex()
 			t.Cleanup(func() {
