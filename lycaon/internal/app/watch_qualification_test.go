@@ -102,16 +102,21 @@ func (q *watchQualificationTurn) charge(ctx context.Context, sid string, in prom
 	if completion.Content == "" {
 		return nil, errors.New("empty mock result")
 	}
-	if err = tracker.RecordUsage(ctx, event); err != nil {
+	if err := tracker.RecordUsage(ctx, event); err != nil {
 		return nil, err
 	}
 	spend, err := cost.ActiveWatchSpend(ctx, q.db, sid)
-	if err != nil || spend.RunID != in.SubmissionID || spend.NanoUSD != nanos {
-		return nil, fmt.Errorf("run attribution %+v: %v", spend, err)
+	if err != nil {
+		return nil, fmt.Errorf("read attributed spend: %w", err)
+	}
+	if spend.RunID != in.SubmissionID || spend.NanoUSD != nanos {
+		return nil, fmt.Errorf("wrong run attribution %+v", spend)
 	}
 	event.ID = uuid.NewString()
-	if _, err = cost.OpenReceipt(ctx, tracker, event); !errors.Is(err, cost.ErrWatchAccounting) {
-		return nil, fmt.Errorf("second receipt exceeded cap: %v", err)
+	if _, err := cost.OpenReceipt(ctx, tracker, event); err == nil {
+		return nil, errors.New("second receipt exceeded cap")
+	} else if !errors.Is(err, cost.ErrWatchAccounting) {
+		return nil, fmt.Errorf("check second receipt: %w", err)
 	}
 	return &promptresult.Result{}, nil
 }
@@ -199,7 +204,8 @@ func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 		t.Fatalf("persisted settings %+v: %v", sw, err)
 	}
 	var chat string
-	for _, reuse := range []bool{false, true} {
+	exerciseChat := func(reuse bool) {
+		t.Helper()
 		q.release = make(chan struct{})
 		run, err := engine.RunNow(ctx, actor, project, sw.WatchID, sw.Revision)
 		testutil.FailErr(t, "admit", err)
@@ -268,6 +274,8 @@ func TestAC04StandingWatchAdmissionConcurrentReopenAndDeletion(t *testing.T) {
 			sw = next
 		}
 	}
+	exerciseChat(false)
+	exerciseChat(true)
 }
 
 // A host-initiated turn without a surviving executor cannot replay. Close the
