@@ -2731,7 +2731,7 @@ func pc11RenderActiveWorkflowInject(surfaceID string, offered []string) (string,
 				{ID: "done", CompleteWhen: "orchestration_complete", Terminal: true},
 			},
 		},
-		Roster: roster,
+		Roster: &roster,
 	}
 	hintCodes := surface.StaticWorkflowHintCodes(runCtx, false)
 	engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{ModuleRoot: root})
