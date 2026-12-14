@@ -313,7 +313,7 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 				abs:      curAbs,
 			}, nil
 		}
-		nextRoot, err := cur.OpenRoot(seg)
+		nextRoot, nextInfo, err := openVerifiedChildDir(cur, seg)
 		if err != nil {
 			if ownCur {
 				_ = cur.Close()
@@ -322,17 +322,6 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 				return anchoredScanTarget{outcome: scanTargetRetireOnly}, nil
 			}
 			return anchoredScanTarget{}, err
-		}
-		nextInfo, err := nextRoot.Stat(".")
-		if err != nil || !nextInfo.IsDir() || !os.SameFile(info, nextInfo) {
-			_ = nextRoot.Close()
-			if ownCur {
-				_ = cur.Close()
-			}
-			if err != nil {
-				return anchoredScanTarget{}, err
-			}
-			return anchoredScanTarget{}, errCredentialIdentityMismatch
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -350,6 +339,35 @@ func openAnchoredTarget(rootHandle *os.Root, rootInfo fs.FileInfo, rootPath, rel
 		rel:     rel,
 		abs:     curAbs,
 	}, nil
+}
+
+// openVerifiedChildDir opens a single-component child directory under parent
+// with non-following Lstat, OpenRoot, and SameFile continuity verification.
+// Symlinks, non-directories, and .git directories are rejected.
+func openVerifiedChildDir(parent *os.Root, seg string) (*os.Root, fs.FileInfo, error) {
+	if seg == ".git" {
+		return nil, nil, errCredentialIdentityMismatch
+	}
+	lstatInfo, err := parent.Lstat(seg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.IsDir() {
+		return nil, nil, errCredentialIdentityMismatch
+	}
+	childRoot, err := parent.OpenRoot(seg)
+	if err != nil {
+		return nil, nil, err
+	}
+	childInfo, err := childRoot.Stat(".")
+	if err != nil || !childInfo.IsDir() || !os.SameFile(lstatInfo, childInfo) {
+		_ = childRoot.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		return nil, nil, errCredentialIdentityMismatch
+	}
+	return childRoot, childInfo, nil
 }
 
 type childDirEntry struct {
@@ -535,30 +553,12 @@ func (i *credentialIndex) descendAnchoredSubdirs(
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		lstatInfo, err := dirRoot.Lstat(child.name)
+		childRoot, childInfo, err := openVerifiedChildDir(dirRoot, child.name)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
 			return err
-		}
-		if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.IsDir() {
-			return errCredentialIdentityMismatch
-		}
-		childRoot, err := dirRoot.OpenRoot(child.name)
-		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				continue
-			}
-			return err
-		}
-		childInfo, err := childRoot.Stat(".")
-		if err != nil || !childInfo.IsDir() || !os.SameFile(lstatInfo, childInfo) {
-			_ = childRoot.Close()
-			if err != nil {
-				return err
-			}
-			return errCredentialIdentityMismatch
 		}
 		walkErr := i.walkAnchoredDir(ctx, root, childRoot, childInfo, child.rel, child.abs, batch, stats, seen, walkedDirs, seeds, flushSeeds)
 		_ = childRoot.Close()
@@ -712,17 +712,9 @@ func anchoredLstatByComponents(rootHandle *os.Root, rel string) (fs.FileInfo, er
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return nil, fs.ErrNotExist
 		}
-		nextRoot, err := cur.OpenRoot(seg)
+		nextRoot, _, err := openVerifiedChildDir(cur, seg)
 		if err != nil {
 			return nil, err
-		}
-		nextInfo, err := nextRoot.Stat(".")
-		if err != nil || !nextInfo.IsDir() || !os.SameFile(info, nextInfo) {
-			_ = nextRoot.Close()
-			if err != nil {
-				return nil, err
-			}
-			return nil, errCredentialIdentityMismatch
 		}
 		if ownCur {
 			_ = cur.Close()
@@ -763,7 +755,7 @@ func (i *credentialIndex) exactSpellingExistsInRoot(root *credentialRoot, rootHa
 		if idx == len(segments)-1 {
 			return true, nil
 		}
-		nextRoot, err := cur.OpenRoot(seg)
+		nextRoot, _, err := openVerifiedChildDir(cur, seg)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				return false, nil
@@ -833,7 +825,7 @@ func (i *credentialIndex) readAnchoredFile(
 	if i.onAnchoredHook != nil {
 		i.onAnchoredHook("before_open", rel)
 	}
-	file, err := parentDir.Open(name)
+	file, err := openAnchoredRegularFile(parentDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, batch.observe(secretharvest.FileContent{ProjectID: root.projectID, RootID: root.id, Path: rel}, false)
 	}
