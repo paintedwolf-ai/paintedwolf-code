@@ -11,7 +11,8 @@ type Pace<T> = {
 
 /** Sample expensive sources on a fixed clock, or coalesce changes until a visual swap. */
 export function createPacedValue<T>(source: Accessor<T>, options: Pace<T>) {
-  const [value, setValue] = createSignal<T>(untrack(source));
+  const initial = untrack(source);
+  const [value, setValue] = createSignal<T>(() => initial);
   const [out, setOut] = createSignal(false);
   const visible = () => options.visible?.() ?? true;
   const immediate = createMemo(() => options.immediate?.() ?? false);
