@@ -43,31 +43,22 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	if !strings.Contains(out, inventory) {
 		t.Fatalf("independent inventory missing: %s", out)
 	}
+	const wantContinuation = `recall(record={view:"scan.findings",params:{scan_ids,kind:"sca",view:"groups",offset:next_offset}})`
 	hasContinuation := func(text string) bool {
 		for _, line := range strings.Split(text, "\n") {
 			if strings.Contains(line, inventory) {
 				continue
 			}
-			var hasRecall, hasView, hasOffsetMap bool
 			for _, span := range toolvocab.ExtractInlineBackticks(line) {
-				tok := strings.TrimSpace(span.Span)
-				switch tok {
-				case "recall":
-					hasRecall = true
-				case `record.view: "scan.findings"`:
-					hasView = true
-				case "offset: next_offset":
-					hasOffsetMap = true
+				if strings.TrimSpace(span.Span) == wantContinuation {
+					return true
 				}
-			}
-			if hasRecall && hasView && hasOffsetMap {
-				return true
 			}
 		}
 		return false
 	}
 	if !hasContinuation(out) {
-		t.Fatalf("authorized scan.findings continuation with recall, record.view, and offset: next_offset mapping missing: %s", out)
+		t.Fatalf("authorized scan.findings continuation %q missing: %s", wantContinuation, out)
 	}
 	for _, span := range toolvocab.ExtractInlineBackticks(out) {
 		if strings.TrimSpace(span.Span) == "scan_query" {
@@ -98,7 +89,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		t.Fatalf("unauthorized scan.findings continuation must be omitted: %s", outNoFindings)
 	}
 	for _, span := range toolvocab.ExtractInlineBackticks(outNoFindings) {
-		if strings.TrimSpace(span.Span) == `record.view: "scan.findings"` || strings.TrimSpace(span.Span) == "scan.findings" {
+		if strings.Contains(span.Span, "scan.findings") {
 			t.Fatalf("unauthorized scan.findings view token must be omitted: %s", outNoFindings)
 		}
 	}
