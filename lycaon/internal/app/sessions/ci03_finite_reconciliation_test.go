@@ -189,30 +189,38 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("burst-deduplicates-overlapping-scopes-and-preserves-post-cut", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
-		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
-		testutil.FailErr(t, "hold root access", err)
-
-		// Enqueue overlapping scopes while access is held so they freeze into one batch.
+		files, rootDir, r, _ := setup(t)
+		// Enqueue all overlapping events under i.mu before scheduling so they
+		// freeze together as a single finite batch.
+		var evs []repochange.Event
 		for _, ch := range []repochange.WorktreeChange{
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees/a", Kind: repochange.WorktreeChangeStructural},
 			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 		} {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: rootDir,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{ch},
+			ep := repochange.Advance(rootDir)
+			evs = append(evs, repochange.Event{
+				ProjectDir:    rootDir,
+				Kind:          repochange.WorktreeChanged,
+				Source:        repochange.SourceWatcher,
+				Changes:       []repochange.WorktreeChange{ch},
+				EpochBootID:   ep.BootID,
+				WorktreeEpoch: ep.Value,
 			})
 		}
-		// Release access and let the frozen batch reconcile.
-		release()
+		files.index.mu.Lock()
+		now := files.index.now()
+		for _, ev := range evs {
+			r.pending.enqueue(ev, now)
+		}
+		files.index.schedule(t.Context(), r)
+		files.index.mu.Unlock()
+
 		testutil.FailErr(t, "await deduped burst", awaitCredentials(t.Context(), files))
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.TotalDirectories != 15 {
-			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 dirs=15 (8+7)", got)
+		if got.BaselinePasses != 1 || got.RepairPasses != 0 || got.ScopeSteps != 1 || got.TotalDirectories != 15 {
+			t.Fatalf("burst dedup counters = %+v, want baseline=1 repair=0 scope=1 dirs=15 (8+7)", got)
 		}
 		// A later edit after the cut still reconciles.
 		testutil.FailErr(t, "post-cut rotation", os.WriteFile(filepath.Join(rootDir, "worktrees", "b", "deep", ".env"), []byte("TOKEN=post-cut-3333\n"), 0o600))
@@ -235,10 +243,8 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 	})
 
 	t.Run("burst-with-resync-folds-into-single-full-cut", func(t *testing.T) {
-		files, rootDir, _, _ := setup(t)
-		release, err := files.index.access.Acquire(t.Context(), credentialRootKey("proj-1", "r1"))
-		testutil.FailErr(t, "hold root access", err)
-
+		files, rootDir, r, _ := setup(t)
+		var evs []repochange.Event
 		for _, ch := range []repochange.WorktreeChange{
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
 			{Path: "worktrees", Kind: repochange.WorktreeChangeStructural},
@@ -246,18 +252,28 @@ func TestCI03FiniteBatchReplayExactCounts(t *testing.T) {
 			{Path: "status.md", Kind: repochange.WorktreeChangeContent},
 			{Path: ".", Kind: repochange.WorktreeChangeResync},
 		} {
-			repochange.Notify(t.Context(), repochange.Event{
-				ProjectDir: rootDir,
-				Kind:       repochange.WorktreeChanged,
-				Source:     repochange.SourceWatcher,
-				Changes:    []repochange.WorktreeChange{ch},
+			ep := repochange.Advance(rootDir)
+			evs = append(evs, repochange.Event{
+				ProjectDir:    rootDir,
+				Kind:          repochange.WorktreeChanged,
+				Source:        repochange.SourceWatcher,
+				Changes:       []repochange.WorktreeChange{ch},
+				EpochBootID:   ep.BootID,
+				WorktreeEpoch: ep.Value,
 			})
 		}
-		release()
+		files.index.mu.Lock()
+		now := files.index.now()
+		for _, ev := range evs {
+			r.pending.enqueue(ev, now)
+		}
+		files.index.schedule(t.Context(), r)
+		files.index.mu.Unlock()
+
 		testutil.FailErr(t, "await folded resync burst", awaitCredentials(t.Context(), files))
 		got := rootCounters(files, "proj-1", "r1")
-		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.TotalDirectories != 16 {
-			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 dirs=16 (8+8)", got)
+		if got.BaselinePasses != 1 || got.RepairPasses != 1 || got.ScopeSteps != 0 || got.TotalDirectories != 16 {
+			t.Fatalf("folded resync burst counters = %+v, want baseline=1 repair=1 scope=0 dirs=16 (8+8)", got)
 		}
 	})
 }
@@ -313,11 +329,11 @@ func TestCI03ContinuousUnrelatedWriterProgress(t *testing.T) {
 
 	// Tool admission with writer still active.
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register cmd probe", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register cmd probe", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "ok", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	out, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+	out, err := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "coord", ToolCallID: "c1", Agent: "implement"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})
@@ -433,11 +449,11 @@ func TestCI03OversizeIdentityReplacementAndSafeErrors(t *testing.T) {
 
 	// Tool admission also gets sanitized ToolReject without triggering another scan.
 	registry := tools.NewDefaultRegistry()
-	testutil.FailErr(t, "register tool", registry.Register("probe", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register tool", registry.Register("wait", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "unexpected", nil
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
-	_, toolErr := executor.Invoke(t.Context(), "probe", map[string]any{}, tools.ToolContext{
+	_, toolErr := executor.Invoke(t.Context(), "wait", map[string]any{}, tools.ToolContext{
 		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "s-tool", ToolCallID: "tc1", Agent: "implement"},
 		Effects:  tools.InvocationEffects{CredentialFiles: files},
 	})
@@ -577,15 +593,22 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	files.RetryCoverage("proj-1")
 	testutil.FailErr(t, "recover after deliberate retry", awaitCredentials(t.Context(), files))
 
-	// Now delete .env and fail the vault commit: root.known MUST retain .env so
-	// the failed deletion does not disappear from the next full reconciliation.
+	// Now delete .env alongside a new .env.next so the vault commit must persist
+	// a changed payload, and fail the vault commit: root.known MUST retain .env
+	// so the failed deletion does not disappear from the next full reconciliation.
+	files.startCredentialIndex()
+	t.Cleanup(func() { testutil.FailErr(t, "close index", files.closeCredentialIndex(context.Background())) })
 	testutil.FailErr(t, "remove .env", os.Remove(envPath))
+	testutil.FailErr(t, "add .env.next", os.WriteFile(filepath.Join(rootDir, ".env.next"), []byte("NEXT=vault-write-trigger-2222\n"), 0o600))
 	store.failSet.Store(true)
 	repochange.Notify(t.Context(), repochange.Event{
 		ProjectDir: rootDir,
 		Kind:       repochange.WorktreeChanged,
 		Source:     repochange.SourceWatcher,
-		Changes:    []repochange.WorktreeChange{{Path: ".env", Kind: repochange.WorktreeChangeStructural}},
+		Changes: []repochange.WorktreeChange{
+			{Path: ".env", Kind: repochange.WorktreeChangeStructural},
+			{Path: ".env.next", Kind: repochange.WorktreeChangeStructural},
+		},
 	})
 	if delErr := awaitCredentials(t.Context(), files); !errors.Is(delErr, projectroot.ErrCoverageStorage) {
 		t.Fatalf("failed deletion await = %v, want ErrCoverageStorage", delErr)
@@ -602,10 +625,17 @@ func TestCI03TransientStorageBudgetAndFailedDeletionRetry(t *testing.T) {
 	store.failSet.Store(false)
 	files.RetryCoverage("proj-1")
 	testutil.FailErr(t, "retry failed deletion", awaitCredentials(t.Context(), files))
+	var sawInitialRetired, sawNextActive bool
 	for _, v := range files.harvest.FileValues("proj-1") {
-		if !v.Retired {
-			t.Fatalf("deleted .env binding stayed active after retry: %+v", v)
+		if v.Secret() == "persist-initial-1111" && v.Retired {
+			sawInitialRetired = true
 		}
+		if v.Secret() == "vault-write-trigger-2222" && !v.Retired {
+			sawNextActive = true
+		}
+	}
+	if !sawInitialRetired || !sawNextActive {
+		t.Fatalf("retry after failed deletion did not retire .env and commit .env.next: %+v", files.harvest.FileValues("proj-1"))
 	}
 }
 
