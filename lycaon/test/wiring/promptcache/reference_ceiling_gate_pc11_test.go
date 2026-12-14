@@ -601,6 +601,7 @@ func pc11RenderScriptedCompactionReplacement(
 			if modNum <= 0 {
 				modNum = t.readIdx
 			}
+			exitZero := 0
 			src := messageview.ContinuationSource{
 				MessageID:   fmt.Sprintf("00000000-0000-4000-8000-%012d", hiOrd),
 				Ord:         hiOrd,
@@ -609,6 +610,15 @@ func pc11RenderScriptedCompactionReplacement(
 				Handles:     []string{fmt.Sprintf("read#%d", t.readIdx), fmt.Sprintf("command#%d", t.readIdx)},
 				Disposition: "reference",
 				Tokens:      t.driverTokens(),
+				Execution: &messageview.ContinuationExecution{
+					CallID:        pc11HostToolCallID(t.readIdx),
+					Outcome:       string(api.ToolResultOutcomeCompleted),
+					Status:        string(api.InvocationStatusCompleted),
+					Invoked:       true,
+					SourceVerdict: api.SourceVerdictPassed,
+					ProgramState:  "completed",
+					ExitCode:      &exitZero,
+				},
 			}
 			record.Sources = append(record.Sources, src)
 			if prior == nil || hiOrd > prior.ThroughOrd {
@@ -710,28 +720,34 @@ func pc11MeasureOmissionNotices(intervals [][2]int64, counter promptcachesim.Uni
 }
 
 type pc11ScriptedOccurrenceSizes struct {
-	firstUserPrompt        int
-	firstUserPromptBinding int // canonical EstimateMessagesTokens (no pre-history AGENTS.md)
-	requestToolsTask       int
-	fanoutDispatch3        int
-	updateProgress         int
-	catModFirstMin         int // step 2: mod001.go WITH hidden sentinel
-	catModFirstCap         int
-	catModFirstBinding     int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
-	catModFirstFitBinding  int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
-	catModTurnMin          int // step >= 3: mod002.go+ WITHOUT hidden sentinel
-	catModTurnCap          int
-	catModTurnBinding      int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
-	catModTurnFitBinding   int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
-	openaiToolCallDelta    int // wire_openai.go:183-190 JSON tool_call wrapper delta vs Anthropic tool_use
-	writeImplTurn          int
-	restartBoot2Turn       int
-	restartCkptTok         int
-	restartBoot2PromptTok  int
-	recallIndexTurn        int
-	recallRecordTurn       int
-	workerPromptTurn       int
-	workerReadTurn         int
+	firstUserPrompt            int
+	firstUserPromptBinding     int // canonical EstimateMessagesTokens (no pre-history AGENTS.md)
+	requestToolsTask           int
+	fanoutDispatch3            int
+	updateProgress             int
+	catModFirstMin             int // step 2: mod001.go WITH hidden sentinel
+	catModFirstCap             int
+	catModFirstBinding         int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
+	catModFirstFitBinding      int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
+	catModTurnMin              int // step >= 3: mod002.go+ WITHOUT hidden sentinel
+	catModTurnCap              int
+	catModTurnBinding          int // canonical EstimateMessagesTokens (unprojected, compaction.go:76)
+	catModTurnFitBinding       int // projected EstimateMessagesTokens (assembly/engine.go:352 -> request_fit.go:103)
+	openaiToolCallDelta        int // command read tool_call JSON framing delta vs Anthropic tool_use
+	openaiRequestToolsDelta    int // request_tools tool_call JSON framing delta
+	openaiFanoutDispatch3Delta int // sum of 3 parallel task tool_call JSON framing deltas
+	openaiUpdateProgressDelta  int // update_progress tool_call JSON framing delta
+	openaiWriteImplDelta       int // write command tool_call JSON framing delta
+	openaiRecallIndexDelta     int // recall index tool_call JSON framing delta
+	openaiRecallRecordDelta    int // recall record tool_call JSON framing delta
+	writeImplTurn              int
+	restartBoot2Turn           int
+	restartCkptTok             int
+	restartBoot2PromptTok      int
+	recallIndexTurn            int
+	recallRecordTurn           int
+	workerPromptTurn           int
+	workerReadTurn             int
 }
 
 const (
@@ -792,12 +808,47 @@ func pc11CountAnthropicTurn(counter promptcachesim.UnitCounter, toolUseText stri
 	return total, nil
 }
 
+// pc11OpenAIToolCallDelta computes the exact wire_openai.go:183-190 JSON
+// tool_call framing delta over Anthropic "name:args" for a specific scripted
+// tool invocation (including JSON escaping and per-block counter floor).
+func pc11OpenAIToolCallDelta(counter promptcachesim.UnitCounter, hostCallID, toolName, argsJSON string) (int, error) {
+	oaiCallJSON, err := json.Marshal(struct {
+		Role     string `json:"role"`
+		ID       string `json:"id"`
+		Type     string `json:"type"`
+		Function struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}{
+		Role: "assistant",
+		ID:   hostCallID,
+		Type: "function",
+		Function: struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		}{Name: toolName, Arguments: argsJSON},
+	})
+	if err != nil {
+		return 0, err
+	}
+	oaiTok, err := counter.Count(string(oaiCallJSON))
+	if err != nil {
+		return 0, err
+	}
+	anthTok, err := counter.Count(toolName + ":" + argsJSON)
+	if err != nil {
+		return 0, err
+	}
+	return max(0, oaiTok-anthTok), nil
+}
+
 // pc11ProjectCommandResultBlocks constructs a deterministic bound command
 // receipt matching host_48cell_matrix_test.go and projects it through the real
 // transcript.ProjectFor (projectCommandResult) path, returning every projected
 // tool content block and the underlying raw command JSON (with handle tags).
 func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, error) {
-	return pc11ProjectCommandResultBlocksForRead(callID, "", stdout, 1)
+	return pc11ProjectCommandResultBlocksWithEffects(callID, "", stdout, 1, 0)
 }
 
 // pc11ProjectCommandResultBlocksForRead builds a bound command tool message
@@ -805,6 +856,10 @@ func pc11ProjectCommandResultBlocks(callID, stdout string) ([]string, string, er
 // batch_commit.go:58-61: "[read#N <path>:1-<lines>]\n[command#N]\n") and
 // projects it through transcript.ProjectFor.
 func pc11ProjectCommandResultBlocksForRead(callID, relPath, stdout string, readIdx int) ([]string, string, error) {
+	return pc11ProjectCommandResultBlocksWithEffects(callID, relPath, stdout, readIdx, 0)
+}
+
+func pc11ProjectCommandResultBlocksWithEffects(callID, relPath, stdout string, readIdx, completedEffects int) ([]string, string, error) {
 	if readIdx <= 0 {
 		readIdx = 1
 	}
@@ -837,6 +892,7 @@ func pc11ProjectCommandResultBlocksForRead(callID, relPath, stdout string, readI
 			InlineBudgetBytes: 12 << 10,
 		}},
 		ExecutedChildren: 1,
+		CompletedEffects: completedEffects,
 	}
 	rawBytes, err := literaljson.Marshal(outcome)
 	if err != nil {
@@ -1041,6 +1097,11 @@ func pc11RenderRootAgentsMD() (string, error) {
 // one bound transcript.ProjectFor receipt per invocation with per-block token
 // counting and per-result chunk capping.
 func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitCounter) (int, error) {
+	total, _, err := pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold, counter)
+	return total, err
+}
+
+func pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold int, counter promptcachesim.UnitCounter) (total, oaiDelta int, err error) {
 	// Tool call IDs follow providerwire/tool_calls.go:155 ("call_" + 8 hex chars).
 	specs := []struct {
 		callID, name, goal, handle, invID, msgID string
@@ -1049,15 +1110,14 @@ func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitC
 		{"call_00000003", "worker-b", "Inspect worker_b.go and report WorkerAnchorB.", "task#2", "00000000-0000-4000-8000-000000000102", "00000000-0000-4000-8000-000000000112"},
 		{"call_00000004", "worker-c", "Inspect worker_c.go and report WorkerAnchorC.", "task#3", "00000000-0000-4000-8000-000000000103", "00000000-0000-4000-8000-000000000113"},
 	}
-	total := 0
 	for _, s := range specs {
 		args := wiring.TaskToolArgs(orchestration.ProfileRepoResearcher, s.goal)
 		args["name"] = s.name
-		argsJSON, err := json.Marshal(args)
-		if err != nil {
-			return 0, fmt.Errorf("marshal task args %s: %w", s.callID, err)
+		argsJSON, mErr := json.Marshal(args)
+		if mErr != nil {
+			return 0, 0, fmt.Errorf("marshal task args %s: %w", s.callID, mErr)
 		}
-		resJSON, err := json.Marshal(map[string]any{
+		resJSON, mErr := json.Marshal(map[string]any{
 			"worker":             s.name,
 			"agent_type":         orchestration.ProfileRepoResearcher,
 			"status":             "enqueued",
@@ -1065,24 +1125,29 @@ func pc11MeasureFanoutDispatch3(chunkThreshold int, counter promptcachesim.UnitC
 			"sibling_files_live": false,
 			"workspace_kind":     "primary",
 		})
-		if err != nil {
-			return 0, fmt.Errorf("marshal task result %s: %w", s.callID, err)
+		if mErr != nil {
+			return 0, 0, fmt.Errorf("marshal task result %s: %w", s.callID, mErr)
 		}
-		blocks, err := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON), []string{s.handle})
-		if err != nil {
-			return 0, err
+		blocks, pErr := pc11ProjectGenericToolBlocksWithIDs("task", s.callID, s.invID, s.msgID, string(resJSON), []string{s.handle})
+		if pErr != nil {
+			return 0, 0, pErr
 		}
-		useTok, err := counter.Count("task:" + string(argsJSON))
-		if err != nil {
-			return 0, err
+		useTok, cErr := counter.Count("task:" + string(argsJSON))
+		if cErr != nil {
+			return 0, 0, cErr
 		}
-		resTok, err := counter.Count(blocks[0])
-		if err != nil {
-			return 0, err
+		resTok, cErr := counter.Count(blocks[0])
+		if cErr != nil {
+			return 0, 0, cErr
+		}
+		dOAI, dErr := pc11OpenAIToolCallDelta(counter, s.callID, "task", string(argsJSON))
+		if dErr != nil {
+			return 0, 0, dErr
 		}
 		total += useTok + min(chunkThreshold, resTok)
+		oaiDelta += dOAI
 	}
-	return total, nil
+	return total, oaiDelta, nil
 }
 
 func pc11PreviewRunes(s string, maxRunes int) string {
@@ -1714,35 +1779,10 @@ func pc11MeasureModReadTurns(
 	firstFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod001Args) + tokenest.EstimateDefault(mod001Blocks[0])
 	turnFitBinding = tokenest.EstimateDefault("command") + tokenest.EstimateDefault(mod002Args) + tokenest.EstimateDefault(mod002Blocks[0])
 	// OpenAI tool_call JSON framing delta vs Anthropic "name:args" (wire_openai.go:183-190).
-	oaiCallJSON, mErr := json.Marshal(struct {
-		Role     string `json:"role"`
-		ID       string `json:"id"`
-		Type     string `json:"type"`
-		Function struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-		} `json:"function"`
-	}{
-		Role: "assistant",
-		ID:   "call_h48_002",
-		Type: "function",
-		Function: struct {
-			Name      string `json:"name"`
-			Arguments string `json:"arguments"`
-		}{Name: "command", Arguments: mod002Args},
-	})
-	if mErr != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", mErr
-	}
-	oaiCallTok, err := counter.Count(string(oaiCallJSON))
+	openaiToolCallDelta, err = pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(2), "command", mod002Args)
 	if err != nil {
 		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
 	}
-	anthCallTok, err := counter.Count(mod002Use)
-	if err != nil {
-		return 0, 0, 0, 0, 0, 0, 0, 0, 0, "", err
-	}
-	openaiToolCallDelta = max(0, oaiCallTok-anthCallTok)
 	return firstMin, min(chunkThreshold, mod001TurnCap), min(chunkThreshold, firstBinding), min(chunkThreshold, firstFitBinding),
 		turnMin, min(chunkThreshold, mod002TurnCap), min(chunkThreshold, turnBinding), min(chunkThreshold, turnFitBinding),
 		openaiToolCallDelta, mod001RawJSON, nil
@@ -1862,11 +1902,16 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	reqTaskTok, err := pc11CountAnthropicTurn(counter, `request_tools:{"need":"task"}`, reqTaskBlocks...)
+	reqTaskArgs := `{"need":"task"}`
+	reqTaskTok, err := pc11CountAnthropicTurn(counter, "request_tools:"+reqTaskArgs, reqTaskBlocks...)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	fanoutTok, err := pc11MeasureFanoutDispatch3(chunkThreshold, counter)
+	oaiReqTaskDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "request_tools", reqTaskArgs)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	fanoutTok, oaiFanoutDelta, err := pc11MeasureFanoutDispatch3WithOAIDelta(chunkThreshold, counter)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1883,7 +1928,7 @@ func measurePC11ScriptedOccurrences(
 		"closed_item_ids":       []string{"p1"},
 		"removed_item_ids":      []string{},
 		"acknowledged_results":  []string{},
-		"reconciliation_status": "clean",
+		"reconciliation_status": "not_requested",
 		"snapshot":              updProgSnap,
 	})
 	if err != nil {
@@ -1893,7 +1938,12 @@ func measurePC11ScriptedOccurrences(
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	updProgTok, err := pc11CountAnthropicTurn(counter, `update_progress:{"update":[{"id":"p1","state":"done"}]}`, updProgBlocks...)
+	updProgArgs := `{"update":[{"id":"p1","state":"done"}]}`
+	updProgTok, err := pc11CountAnthropicTurn(counter, "update_progress:"+updProgArgs, updProgBlocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	oaiUpdProgDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(1), "update_progress", updProgArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1902,15 +1952,34 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	writeCmd := fmt.Sprintf("printf 'package h48pkg\\n// applied %s\\n' > pkg/impl_applied.go", windowMode)
-	writeBlocks, _, err := pc11ProjectCommandResultBlocks("call_h48_write_296", "")
+	writeArgs := fmt.Sprintf(`{"command":%q}`, writeCmd)
+	writeBlocks, _, err := pc11ProjectCommandResultBlocksWithEffects("call_h48_write_296", "", "", 296, 1)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
-	writeImplTok, err := pc11CountAnthropicTurn(counter, fmt.Sprintf(`command:{"command":%q}`, writeCmd), writeBlocks...)
+	writeImplTok, err := pc11CountAnthropicTurn(counter, "command:"+writeArgs, writeBlocks...)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	oaiWriteImplDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(296), "command", writeArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	recIdxTok, recBodyTok, err := pc11MeasureRecallTurns(workload, firstPrompt, mod001RawJSON, chunkThreshold, counter)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	anchorQuery := "H48Anchor001"
+	if workload == "restart_mid_session" {
+		anchorQuery = "H48RestartAnchor001"
+	}
+	recIdxArgs := fmt.Sprintf(`{"history":{"search":%q,"through_ord":900}}`, anchorQuery)
+	oaiRecIdxDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(2), "recall", recIdxArgs)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	recBodyArgs := `{"record":{"body_part":1,"message_id":"00000000-0000-4000-8000-000000000202","source_seq":6}}`
+	oaiRecBodyDelta, err := pc11OpenAIToolCallDelta(counter, pc11HostToolCallID(2), "recall", recBodyArgs)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
@@ -1919,28 +1988,34 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	return pc11ScriptedOccurrenceSizes{
-		firstUserPrompt:        firstTok,
-		firstUserPromptBinding: tokenest.EstimateDefault(firstPrompt),
-		requestToolsTask:       min(chunkThreshold, reqTaskTok),
-		fanoutDispatch3:        fanoutTok,
-		updateProgress:         min(chunkThreshold, updProgTok),
-		catModFirstMin:         modFirstMin,
-		catModFirstCap:         modFirstCap,
-		catModFirstBinding:     modFirstBinding,
-		catModFirstFitBinding:  modFirstFitBinding,
-		catModTurnMin:          modTurnMin,
-		catModTurnCap:          modTurnCap,
-		catModTurnBinding:      modTurnBinding,
-		catModTurnFitBinding:   modTurnFitBinding,
-		openaiToolCallDelta:    oaiToolCallDelta,
-		writeImplTurn:          min(chunkThreshold, writeImplTok),
-		restartBoot2Turn:       min(chunkThreshold, restartBoot2Tok),
-		restartCkptTok:         min(chunkThreshold, restartCkptTok),
-		restartBoot2PromptTok:  min(chunkThreshold, restartBoot2PromptTok),
-		recallIndexTurn:        recIdxTok,
-		recallRecordTurn:       recBodyTok,
-		workerPromptTurn:       workerPromptTok,
-		workerReadTurn:         workerReadTok,
+		firstUserPrompt:            firstTok,
+		firstUserPromptBinding:     tokenest.EstimateDefault(firstPrompt),
+		requestToolsTask:           min(chunkThreshold, reqTaskTok),
+		fanoutDispatch3:            fanoutTok,
+		updateProgress:             min(chunkThreshold, updProgTok),
+		catModFirstMin:             modFirstMin,
+		catModFirstCap:             modFirstCap,
+		catModFirstBinding:         modFirstBinding,
+		catModFirstFitBinding:      modFirstFitBinding,
+		catModTurnMin:              modTurnMin,
+		catModTurnCap:              modTurnCap,
+		catModTurnBinding:          modTurnBinding,
+		catModTurnFitBinding:       modTurnFitBinding,
+		openaiToolCallDelta:        oaiToolCallDelta,
+		openaiRequestToolsDelta:    oaiReqTaskDelta,
+		openaiFanoutDispatch3Delta: oaiFanoutDelta,
+		openaiUpdateProgressDelta:  oaiUpdProgDelta,
+		openaiWriteImplDelta:       oaiWriteImplDelta,
+		openaiRecallIndexDelta:     oaiRecIdxDelta,
+		openaiRecallRecordDelta:    oaiRecBodyDelta,
+		writeImplTurn:              min(chunkThreshold, writeImplTok),
+		restartBoot2Turn:           min(chunkThreshold, restartBoot2Tok),
+		restartCkptTok:             min(chunkThreshold, restartCkptTok),
+		restartBoot2PromptTok:      min(chunkThreshold, restartBoot2PromptTok),
+		recallIndexTurn:            recIdxTok,
+		recallRecordTurn:           recBodyTok,
+		workerPromptTurn:           workerPromptTok,
+		workerReadTurn:             workerReadTok,
 	}, nil
 }
 
@@ -2400,22 +2475,82 @@ func pc11ScriptedCoordinatorTurnFitBindingTokens(workload string, step, totalCoo
 	}
 }
 
-// pc11ScriptedCoordinatorTurnOAIToolExtra returns the OpenAI wire tool_call
-// JSON framing delta (wire_openai.go:183-190) for the tool calls arriving at
-// coordinator step `step`: 0 for opener (step 1) and restart Boot 2 (step 151,
-// checkpoint assistant + user prompt have no tool calls), 3x for worker_fanout
-// step 3 (three parallel task calls), and 1x for single tool-exchange turns.
-func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step int, occ pc11ScriptedOccurrenceSizes) int {
+// pc11ScriptedCoordinatorTurnOAIToolExtra returns the exact per-tool OpenAI
+// wire tool_call JSON framing delta (wire_openai.go:183-190) for the tool
+// call(s) arriving at coordinator step `step`: 0 for opener (step 1) and
+// restart Boot 2 (step 151), per-tool measured deltas for request_tools,
+// 3x parallel task dispatch, update_progress, write command, recall index/record,
+// and command reads.
+func pc11ScriptedCoordinatorTurnOAIToolExtra(workload string, step, totalCoord int, occ pc11ScriptedOccurrenceSizes) int {
 	if step <= 1 {
 		return 0
 	}
-	if workload == "restart_mid_session" && step == 151 {
-		return 0
+	switch workload {
+	case "worker_fanout":
+		switch step {
+		case 2:
+			if occ.openaiRequestToolsDelta > 0 {
+				return occ.openaiRequestToolsDelta
+			}
+			return occ.openaiToolCallDelta
+		case 3:
+			if occ.openaiFanoutDispatch3Delta > 0 {
+				return occ.openaiFanoutDispatch3Delta
+			}
+			return 3 * occ.openaiToolCallDelta
+		default:
+			if occ.openaiUpdateProgressDelta > 0 {
+				return occ.openaiUpdateProgressDelta
+			}
+			return occ.openaiToolCallDelta
+		}
+	case "implementation_long":
+		switch step {
+		case totalCoord - 3:
+			if occ.openaiWriteImplDelta > 0 {
+				return occ.openaiWriteImplDelta
+			}
+		case totalCoord - 2:
+			if occ.openaiUpdateProgressDelta > 0 {
+				return occ.openaiUpdateProgressDelta
+			}
+		case totalCoord - 1:
+			if occ.openaiRecallIndexDelta > 0 {
+				return occ.openaiRecallIndexDelta
+			}
+		case totalCoord:
+			if occ.openaiRecallRecordDelta > 0 {
+				return occ.openaiRecallRecordDelta
+			}
+		}
+		return occ.openaiToolCallDelta
+	case "restart_mid_session":
+		switch step {
+		case 151:
+			return 0
+		case totalCoord - 1:
+			if occ.openaiRecallIndexDelta > 0 {
+				return occ.openaiRecallIndexDelta
+			}
+		case totalCoord:
+			if occ.openaiRecallRecordDelta > 0 {
+				return occ.openaiRecallRecordDelta
+			}
+		}
+		return occ.openaiToolCallDelta
+	default: // review_short
+		switch step {
+		case totalCoord - 1:
+			if occ.openaiRecallIndexDelta > 0 {
+				return occ.openaiRecallIndexDelta
+			}
+		case totalCoord:
+			if occ.openaiRecallRecordDelta > 0 {
+				return occ.openaiRecallRecordDelta
+			}
+		}
+		return occ.openaiToolCallDelta
 	}
-	if workload == "worker_fanout" && step == 3 {
-		return 3 * occ.openaiToolCallDelta
-	}
-	return occ.openaiToolCallDelta
 }
 
 type pc11DeclaredCompactionPolicy struct {
@@ -3430,7 +3565,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			}
 			retMin = visMin
 		}
-		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, src.occ)
+		stepOAIToolExtra := pc11ScriptedCoordinatorTurnOAIToolExtra(workload, step, wSpec.coordCalls, src.occ)
 		// Accrue ONLY actual scripted history turns & rows (never volatile tail or framing overhead).
 		// On restart_mid_session step 151, store Boot 1's checkpoint assistant reply (unprotected,
 		// 1 row, 0 tool calls) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
@@ -4823,7 +4958,7 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 						expectedFirstCut = ps.occurrenceIndex
 						break
 					}
-					stepOAI := pc11ScriptedCoordinatorTurnOAIToolExtra("implementation_long", ps.occurrenceIndex, src32k.occ)
+					stepOAI := pc11ScriptedCoordinatorTurnOAIToolExtra("implementation_long", ps.occurrenceIndex, plan.inputs.ExpectedCoordCalls, src32k.occ)
 					if ps.occurrenceIndex == 1 {
 						simTurns = append(simTurns, pc11HistTurn{capTokens: ps.newHistoryCapTokens, minTokens: ps.minStableHistoryPerTurn, bindingTokens: stepBind, fitBindingTokens: stepFitBind, oaiToolExtra: stepOAI, rows: stepRows, isProtectedIntent: true})
 					} else {
@@ -5464,13 +5599,13 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	//        (checkpoint assistant + user prompt have no tool calls), 3x on fanout step 3,
 	//        and preserved accurately through pc11VisibleTurns across drops.
 	sampleOcc := pc11ScriptedOccurrenceSizes{openaiToolCallDelta: 23}
-	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 1, sampleOcc); got != 0 {
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 1, 300, sampleOcc); got != 0 {
 		t.Fatalf("opener oaiToolExtra = %d, want 0", got)
 	}
-	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 151, sampleOcc); got != 0 {
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("restart_mid_session", 151, 300, sampleOcc); got != 0 {
 		t.Fatalf("restart Boot 2 (step 151) oaiToolExtra = %d, want 0 (no tool calls)", got)
 	}
-	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("worker_fanout", 3, sampleOcc); got != 69 {
+	if got := pc11ScriptedCoordinatorTurnOAIToolExtra("worker_fanout", 3, 4, sampleOcc); got != 69 {
 		t.Fatalf("worker_fanout step 3 oaiToolExtra = %d, want 69 (3*23)", got)
 	}
 	visWithReboot := []pc11HistTurn{
@@ -5991,5 +6126,23 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	}
 	if len(genInv.ToolCallID) != wantCallIDLen {
 		t.Fatalf("non-command tool tool_call_id = %q (len=%d), want host NewToolCallID len=%d", genInv.ToolCallID, len(genInv.ToolCallID), wantCallIDLen)
+	}
+
+	// 3. Scripted compaction continuation populates Execution on command sources
+	//    so HasRecordedDetail() is true and RenderContinuation emits recorded details.
+	dropped := []pc11HistTurn{
+		{capTokens: 350, bindingTokens: 370, startOrd: 4, modIdx: 1, readIdx: 1, rows: 2},
+		{capTokens: 350, bindingTokens: 370, startOrd: 6, modIdx: 2, readIdx: 2, rows: 2},
+	}
+	cont, bindTok, wireTok, err := pc11RenderScriptedCompactionReplacement(131072, nil, dropped, counter)
+	testutil.FailErr(t, "pc11RenderScriptedCompactionReplacement", err)
+	if len(cont.Sources) != 2 || !cont.Sources[0].HasRecordedDetail() || cont.Sources[0].Execution == nil ||
+		cont.Sources[0].Execution.SourceVerdict != api.SourceVerdictPassed ||
+		cont.Sources[0].Execution.ProgramState != "completed" ||
+		cont.Sources[0].Execution.ExitCode == nil || *cont.Sources[0].Execution.ExitCode != 0 {
+		t.Fatalf("continuation source missing recorded execution details: %+v", cont.Sources)
+	}
+	if bindTok <= 0 || wireTok <= 0 {
+		t.Fatalf("expected positive continuation replacement tokens, got bind=%d wire=%d", bindTok, wireTok)
 	}
 }
