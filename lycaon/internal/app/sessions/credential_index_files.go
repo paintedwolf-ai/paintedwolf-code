@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/descriptors"
-	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -175,7 +174,7 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 			repochange.EndCredentialSeed(root.path, seedToken)
 		}
 	}
-	return i.retireUnseenInScope(root, path, seen, batch)
+	return i.retireUnseenInScope(root, rootHandle, path, seen, batch)
 }
 
 func (i *credentialIndex) walkAnchoredScope(
@@ -219,7 +218,7 @@ func (i *credentialIndex) walkAnchoredScope(
 			i.seedAnchoredDirectory(ctx, root, rootHandle, rel, abs, stats, seeds, flushSeeds)
 			return nil
 		}
-		if !entry.Type().IsRegular() || !protectedpath.IsCredentialFile(rel) || repochange.IsPrivatePath(abs) {
+		if !entry.Type().IsRegular() || !isCredentialCandidatePath(rel) || repochange.IsPrivatePath(abs) {
 			return nil
 		}
 		if err := i.read(ctx, root, rootHandle, rel, batch); err != nil {
@@ -281,14 +280,27 @@ func anchoredDirMatchesPath(rootHandle *os.Root, rel, abs string) bool {
 	return os.SameFile(anchoredInfo, absInfo)
 }
 
-func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, scope string, seen map[string]bool, batch *credentialBatch) error {
+func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, rootHandle *os.Root, scope string, seen map[string]bool, batch *credentialBatch) error {
 	// Snapshot known paths before staging deletions so failures retain uncommitted
 	// entries for the next full reconciliation.
+	lowerScope := strings.ToLower(scope)
 	var toRetire []string
 	for known := range root.known {
-		inScope := scope == "." || known == scope || strings.HasPrefix(known, scope+"/")
-		if inScope && !seen[known] {
+		if seen[known] {
+			continue
+		}
+		if scope == "." || known == scope || strings.HasPrefix(known, scope+"/") {
 			toRetire = append(toRetire, known)
+			continue
+		}
+		// Check potential case-alias or case-only rename against the admitted root
+		// outside the index mutex so distinct case-sensitive siblings are preserved
+		// while renamed aliases on case-insensitive volumes are retired cleanly.
+		lowerKnown := strings.ToLower(known)
+		if lowerKnown == lowerScope || strings.HasPrefix(lowerKnown, lowerScope+"/") {
+			if shouldRetireCaseAlias(rootHandle, known, seen) {
+				toRetire = append(toRetire, known)
+			}
 		}
 	}
 	for _, known := range toRetire {
@@ -297,6 +309,65 @@ func (i *credentialIndex) retireUnseenInScope(root *credentialRoot, scope string
 		}
 	}
 	return nil
+}
+
+// shouldRetireCaseAlias verifies against rootHandle whether a previously known
+// path either disappeared or was replaced by a different-case spelling of the
+// same file in seen. Distinct files on case-sensitive volumes return false.
+func shouldRetireCaseAlias(rootHandle *os.Root, known string, seen map[string]bool) bool {
+	knownInfo, err := rootHandle.Lstat(filepath.FromSlash(known))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	if knownInfo.Mode()&os.ModeSymlink != 0 || !knownInfo.Mode().IsRegular() {
+		return true
+	}
+	for seenPath := range seen {
+		if seenPath == known || !strings.EqualFold(seenPath, known) {
+			continue
+		}
+		seenInfo, statErr := rootHandle.Lstat(filepath.FromSlash(seenPath))
+		if statErr != nil || !os.SameFile(knownInfo, seenInfo) {
+			continue
+		}
+		// Same underlying file reached under a different spelling: retire the
+		// stale known key if the on-disk directory entry no longer uses known's
+		// exact spelling.
+		if !exactSpellingExistsInRoot(rootHandle, known) {
+			return true
+		}
+	}
+	return false
+}
+
+func exactSpellingExistsInRoot(rootHandle *os.Root, rel string) bool {
+	segments := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	curDir := "."
+	for _, seg := range segments {
+		entries, err := fs.ReadDir(rootHandle.FS(), curDir)
+		if err != nil {
+			return false
+		}
+		found := false
+		for _, entry := range entries {
+			if entry.Name() == seg {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+		if curDir == "." {
+			curDir = seg
+		} else {
+			curDir = curDir + "/" + seg
+		}
+	}
+	return true
 }
 
 func (i *credentialIndex) read(ctx context.Context, root *credentialRoot, rootHandle *os.Root, path string, batch *credentialBatch) error {

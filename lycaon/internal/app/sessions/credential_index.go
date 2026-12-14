@@ -65,7 +65,6 @@ type credentialRootWorkCounts struct {
 // root's access lock; the remaining state is guarded by credentialIndex.mu.
 type credentialRoot struct {
 	projectID, id, path, label string
-	caseInsensitive            bool
 	fsIdentity                 fs.FileInfo
 	known                      map[string]bool
 	committedKnown             map[string]struct{}
@@ -170,15 +169,14 @@ func newCredentialIndex(files *credentialFiles, events activityPublisher) *crede
 
 func newCredentialRoot(row db.ProjectRoots, fsIdentity fs.FileInfo) *credentialRoot {
 	return &credentialRoot{
-		projectID:       row.ProjectID,
-		id:              row.ID,
-		path:            row.Path,
-		label:           row.Label,
-		caseInsensitive: defaultCaseInsensitiveFS(),
-		fsIdentity:      fsIdentity,
-		known:           map[string]bool{},
-		committedKnown:  map[string]struct{}{},
-		settled:         make(chan struct{}),
+		projectID:      row.ProjectID,
+		id:             row.ID,
+		path:           row.Path,
+		label:          row.Label,
+		fsIdentity:     fsIdentity,
+		known:          map[string]bool{},
+		committedKnown: map[string]struct{}{},
+		settled:        make(chan struct{}),
 	}
 }
 
@@ -206,10 +204,10 @@ func (r *credentialRoot) hasKnownMatchLocked(norm string) bool {
 	if _, ok := r.committedKnown[norm]; ok {
 		return true
 	}
-	target := pathAliasKey(norm, r.caseInsensitive)
+	target := strings.ToLower(norm)
 	prefix := target + "/"
 	for known := range r.committedKnown {
-		alias := pathAliasKey(known, r.caseInsensitive)
+		alias := strings.ToLower(known)
 		if alias == target || strings.HasPrefix(alias, prefix) {
 			return true
 		}
@@ -1081,9 +1079,9 @@ func (i *credentialIndex) handleChanged(ctx context.Context, event repochange.Ev
 			continue
 		}
 		if isCredStream {
-			root.credPending.enqueue(event, now, root.caseInsensitive)
+			root.credPending.enqueue(event, now)
 		} else {
-			root.pending.enqueue(event, now, root.caseInsensitive)
+			root.pending.enqueue(event, now)
 		}
 		i.schedule(ctx, root)
 	}
