@@ -203,8 +203,8 @@ func (r credentialStepRecord) slogAttrs() []any {
 		"root_included", r.RootIncluded,
 		"enumerations", r.Enumerations,
 		"directories", r.Directories,
-		"candidates", r.Candidates,
-		"bytes", r.Bytes,
+		"credential_candidates", r.Candidates,
+		"credential_bytes", r.Bytes,
 		"seed_ms", r.SeedMS,
 		"harvest_ms", r.HarvestMS,
 		"publication_wait_ms", r.PublicationWaitMS,
@@ -349,20 +349,21 @@ func (i *credentialIndex) newWaitSpan(ctx context.Context, root *credentialRoot,
 		qSize := len(root.queue)
 		i.mu.Unlock()
 		return []any{
-			"project_id", root.projectID,
-			"root_id", root.id,
 			"owner_job_seq", curOwner.jobSeq,
 			"owner_step_seq", curStep,
 			"owner_call_id", curOwner.callID,
 			"owner_role", curOwner.role,
 			"directories", root.directories.Load(),
-			"candidates", root.credentialFiles.Load(),
+			"credential_candidates", root.credentialFiles.Load(),
 			"queue_size", qSize,
 		}
 	},
 		"project_id", root.projectID,
 		"root_id", root.id,
 		"wait_mode", waitMode,
+		"initial_owner_job_seq", owner.jobSeq,
+		"initial_owner_call_id", owner.callID,
+		"initial_owner_role", owner.role,
 		"owner_job_seq", owner.jobSeq,
 		"owner_step_seq", stepSeq,
 		"owner_call_id", owner.callID,
@@ -454,11 +455,8 @@ func (step credentialStep) toRecord(root *credentialRoot, stats *credentialStepS
 func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRoot, step credentialStep, stats *credentialStepStats) (context.Context, *observability.PhaseSpan) {
 	return observability.BeginBlockingPhase(i.phaseClockContext(ctx), "credential_build", func() []any {
 		return []any{
-			"project_id", root.projectID, "root_id", root.id,
-			"job_seq", step.jobSeq, "step_number", step.stepNumber,
-			"selected_scope", step.selectedScope, "producer_reason", step.producerReason,
 			"enumerations", stats.enumerations.Load(), "directories", stats.directories.Load(),
-			"candidates", stats.candidates.Load(), "bytes", stats.bytes.Load(),
+			"credential_candidates", stats.candidates.Load(), "credential_bytes", stats.bytes.Load(),
 		}
 	},
 		"project_id", root.projectID, "root_id", root.id,
@@ -470,7 +468,7 @@ func (i *credentialIndex) startBuildSpan(ctx context.Context, root *credentialRo
 		"producer_reason", step.producerReason, "selected_scope", step.selectedScope,
 		"full", step.full, "earliest_represented_epoch", step.earliestEpoch,
 		"opening_epoch", step.openingEpoch, "queue_size", step.queueSize,
-		"oldest_age_ms", step.oldestAgeMS, "scope_count", step.scopeCount,
-		"scope_max_depth", step.scopeMaxDepth, "root_included", step.rootIncluded,
+		"oldest_age_ms", step.oldestAgeMS, "discarded_pre_cut", step.discardedPreCut,
+		"scope_count", step.scopeCount, "scope_max_depth", step.scopeMaxDepth, "root_included", step.rootIncluded,
 	)
 }

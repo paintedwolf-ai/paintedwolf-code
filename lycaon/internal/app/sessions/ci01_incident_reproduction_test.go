@@ -149,9 +149,39 @@ func (c *ci01LogCapture) records(t *testing.T) []map[string]any {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
+		// Verify raw serialized JSON has no duplicate keys before decoding into a map.
+		dec := json.NewDecoder(strings.NewReader(line))
+		if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+			t.Fatalf("expected JSON object in %q: %v", line, err)
+		}
+		seen := map[string]bool{}
+		for dec.More() {
+			k, err := dec.Token()
+			if err != nil {
+				t.Fatalf("read JSON key in %q: %v", line, err)
+			}
+			key, _ := k.(string)
+			if seen[key] {
+				t.Fatalf("duplicate JSON key %q in production log record: %s", key, line)
+			}
+			seen[key] = true
+			var discard any
+			if err := dec.Decode(&discard); err != nil {
+				t.Fatalf("decode JSON value for %q: %v", key, err)
+			}
+		}
 		var rec map[string]any
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatalf("decode slog record %q: %v", line, err)
+		}
+		// Ensure sensitive credential counts are never emitted in clear across build, wait, or terminal records.
+		for _, secretKey := range []string{"credential_candidates", "credential_bytes", "credential_files_read"} {
+			if val, exists := rec[secretKey]; exists && val != "[REDACTED]" {
+				t.Fatalf("sensitive field %q emitted unredacted (%v) in record: %s", secretKey, val, line)
+			}
+		}
+		if _, exists := rec["candidates"]; exists {
+			t.Fatalf("unredacted alias field \"candidates\" emitted in log record: %s", line)
 		}
 		out = append(out, rec)
 	}
@@ -401,6 +431,8 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	// Hold root1 first walk with a causal barrier so we can attach root2 and join waiters.
 	scanEntered := make(chan struct{})
 	releaseScan := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(releaseScan) })
+	t.Cleanup(releaseOnce)
 	var holdOnce sync.Once
 	files.index.onScan = func(rootPath, _ string) {
 		if sameCredentialRootDir(rootPath, root1) {
@@ -408,6 +440,15 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 				close(scanEntered)
 				<-releaseScan
 			})
+		}
+	}
+
+	// Install onWait BEFORE starting either goroutine so there is no concurrent write/read race.
+	waiterJoined := make(chan struct{})
+	var waiterJoinedOnce sync.Once
+	files.index.onWait = func(rootID, waitMode string) {
+		if rootID == "r1" && waitMode == "waiter" {
+			waiterJoinedOnce.Do(func() { close(waiterJoined) })
 		}
 	}
 
@@ -436,13 +477,6 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	}))
 
 	// Coordinator waiter joins the in-flight root1 build; observe deterministically via onWait.
-	waiterJoined := make(chan struct{})
-	var waiterJoinedOnce sync.Once
-	files.index.onWait = func(rootID, waitMode string) {
-		if rootID == "r1" && waitMode == "waiter" {
-			waiterJoinedOnce.Do(func() { close(waiterJoined) })
-		}
-	}
 	waiterDone := make(chan error, 1)
 	go func() {
 		waiterCtx := observability.WithCallIdentity(t.Context(), observability.CallIdentity{
@@ -452,7 +486,7 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 		waiterDone <- files.Await(waiterCtx, tools.CredentialWait{ProjectID: "proj-1", SessionID: "sess-a1"})
 	}()
 	testutil.AwaitClosed(t, "coordinator waiter joined root1 build", waiterJoined)
-	close(releaseScan)
+	releaseOnce()
 
 	testutil.FailErr(t, "owner await", <-ownerDone)
 	testutil.FailErr(t, "waiter await", <-waiterDone)
@@ -462,15 +496,18 @@ func TestCI01TwoRootScheduleAndOpeningVsResyncVsGap(t *testing.T) {
 	repochange.NotifyCoverageResync(t.Context(), root1)
 	testutil.FailErr(t, "settle real NotifyCoverageResync", awaitCredentials(t.Context(), files))
 
-	// Real debouncer for mutation resync and mixed burst (generous window so slow scheduling cannot split the burst).
-	restore := repochange.UseDebounce(t.Context(), 150*time.Millisecond)
-	defer restore()
+	// Control debouncer delivery explicitly with a long window + explicit flush on restore,
+	// so slow scheduling can never split the intended single or mixed burst.
+	restoreMut := repochange.UseDebounce(t.Context(), 10*time.Second)
 	mutDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	restoreMut()
 	testutil.AwaitClosed(t, "debounced mutation resync delivered", mutDone)
 	testutil.FailErr(t, "settle mutation resync", awaitCredentials(t.Context(), files))
 
+	restoreMix := repochange.UseDebounce(t.Context(), 10*time.Second)
 	repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: "status.md", Kind: repochange.WorktreeChangeContent}}, repochange.SourceWatcher, repochange.CauseWatcherEvent)
 	mixDone := repochange.NotifyWorktreeChangesDebouncedWithCause(t.Context(), root1, []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}}, repochange.SourceMutation, repochange.CauseMutationResync)
+	restoreMix()
 	testutil.AwaitClosed(t, "debounced mixed burst delivered", mixDone)
 	testutil.FailErr(t, "settle mixed burst", awaitCredentials(t.Context(), files))
 

@@ -314,7 +314,33 @@ func (s *PhaseSpan) emit(ctx context.Context, level slog.Level, state PhaseState
 	fields = appendIdentityAttrs(fields, s.identity)
 	fields = append(fields, s.baseAttrs...)
 	fields = append(fields, extra...)
-	slog.Log(ctx, level, "host phase", fields...)
+	slog.Log(ctx, level, "host phase", dedupeKeyValues(fields)...)
+}
+
+// dedupeKeyValues collapses duplicate key-value pairs so the latest snapshot wins and no JSON record repeats a key.
+func dedupeKeyValues(kvs []any) []any {
+	if len(kvs) < 4 {
+		return kvs
+	}
+	index := make(map[string]int, len(kvs)/2)
+	out := make([]any, 0, len(kvs))
+	for i := 0; i+1 < len(kvs); i += 2 {
+		key, ok := kvs[i].(string)
+		if !ok {
+			out = append(out, kvs[i], kvs[i+1])
+			continue
+		}
+		if prev, exists := index[key]; exists {
+			out[prev+1] = kvs[i+1]
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, key, kvs[i+1])
+	}
+	if len(kvs)%2 == 1 {
+		out = append(out, kvs[len(kvs)-1])
+	}
+	return out
 }
 
 // IdentityAttrs returns structured slog key-value pairs for id.

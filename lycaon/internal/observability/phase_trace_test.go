@@ -75,6 +75,34 @@ func (c *fakePhaseClock) advanceAndFire(d time.Duration) {
 	}
 }
 
+func assertNoDuplicateJSONKeys(t *testing.T, line string) {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		t.Fatalf("expected JSON object in %q: %v", line, err)
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			t.Fatalf("read JSON key in %q: %v", line, err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			t.Fatalf("expected string key, got %T", keyTok)
+		}
+		if seen[key] {
+			t.Fatalf("duplicate JSON key %q in record: %s", key, line)
+		}
+		seen[key] = true
+		var discard any
+		if err := dec.Decode(&discard); err != nil {
+			t.Fatalf("decode value for %q in %q: %v", key, line, err)
+		}
+	}
+}
+
 func decodeJSONLogLines(t *testing.T, raw string) []map[string]any {
 	t.Helper()
 	var records []map[string]any
@@ -82,6 +110,7 @@ func decodeJSONLogLines(t *testing.T, raw string) []map[string]any {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
+		assertNoDuplicateJSONKeys(t, line)
 		var rec map[string]any
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatalf("decode log line %q: %v", line, err)
@@ -120,11 +149,18 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	utilSpan.End(nil)
 
 	// Coordinator blocking phase emits entered, 5s heartbeat, 30s heartbeat, and canceled terminal record.
+	// Also verifies duplicate key collapse (owner_job_seq updated from 1 to 2) and full redaction of sensitive counts.
 	var heartbeatCount int
 	_, span := BeginBlockingPhase(coordCtx, "credential_wait", func() []any {
 		heartbeatCount++
-		return []any{"directories", 42, "candidates", 3, "credential_files_read", 3}
-	}, "wait_mode", "waiter")
+		return []any{
+			"owner_job_seq", heartbeatCount + 1,
+			"directories", 42,
+			"credential_candidates", 3,
+			"credential_bytes", 128,
+			"credential_files_read", 3,
+		}
+	}, "wait_mode", "waiter", "owner_job_seq", 1)
 
 	clock.waitForAfterCount(t, 1)
 	clock.advanceAndFire(PhaseWaitFirstHeartbeat)
@@ -133,7 +169,7 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	clock.waitForAfterCount(t, 3)
 
 	clock.advanceAndFire(2 * time.Second)
-	span.End(context.Canceled)
+	span.End(context.Canceled, "credential_candidates", 3)
 
 	clock.mu.Lock()
 	intervals := append([]time.Duration(nil), clock.requested...)
@@ -159,16 +195,19 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 			entered++
 		case string(PhaseStateWaiting):
 			waiting++
-			if rec["credential_files_read"] != "[REDACTED]" {
-				t.Fatalf("credential_files_read = %v, want [REDACTED] to preserve redaction", rec["credential_files_read"])
+			if rec["credential_files_read"] != "[REDACTED]" || rec["credential_candidates"] != "[REDACTED]" || rec["credential_bytes"] != "[REDACTED]" {
+				t.Fatalf("sensitive credential counts were not redacted: %v", rec)
 			}
-			if rec["directories"] != float64(42) || rec["candidates"] != float64(3) {
-				t.Fatalf("unexpected structural counts: %v", rec)
+			if rec["directories"] != float64(42) {
+				t.Fatalf("unexpected directories count: %v", rec)
 			}
 		case string(PhaseStateCanceled):
 			canceled++
 			if rec["result"] != string(PhaseResultCanceled) {
 				t.Fatalf("canceled record result = %v, want canceled", rec["result"])
+			}
+			if rec["credential_candidates"] != "[REDACTED]" {
+				t.Fatalf("terminal credential_candidates = %v, want [REDACTED]", rec["credential_candidates"])
 			}
 			if rec["duration_ms"] != float64(37000) {
 				t.Fatalf("canceled duration_ms = %v, want 37000", rec["duration_ms"])
