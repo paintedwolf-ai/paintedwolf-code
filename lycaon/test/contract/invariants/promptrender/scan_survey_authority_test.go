@@ -228,8 +228,13 @@ func TestSecurityScanSurveyArchetypeReachAndRuntimeAuthority(t *testing.T) {
 				t.Fatalf("%s exposed recall tool without authorized scan access (tools=%v)", tmpl, mentionedTools)
 			}
 			if tc.profileID != "coordinator" && len(tc.wantViews) == 0 {
-				if gotLoader := slices.Contains(mentionedTools, "request_tools"); gotLoader != tc.wantLoaderExecutable {
-					t.Fatalf("%s request_tools reach = %v, want %v (tools=%v)", tmpl, gotLoader, tc.wantLoaderExecutable, mentionedTools)
+				triageSection := rendered
+				if _, after, ok := strings.Cut(rendered, "**Scanner triage:**"); ok {
+					triageSection, _, _ = strings.Cut(after, "## Scanner-triage scope and ceiling")
+				}
+				triageTools := toolvocab.ToolsIn(stock.Names, triageSection)
+				if gotLoader := slices.Contains(triageTools, "request_tools"); gotLoader != tc.wantLoaderExecutable {
+					t.Fatalf("%s scanner-triage request_tools reach = %v, want %v (triageTools=%v)", tmpl, gotLoader, tc.wantLoaderExecutable, triageTools)
 				}
 			}
 		})
