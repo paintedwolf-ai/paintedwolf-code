@@ -592,20 +592,24 @@ func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 }
 
 // SocketResolveReject maps a socket resolution failure to its refusal.
-func SocketResolveReject(se *confine.SocketResolveError) *toolrejection.ToolReject {
-	code := policycode.SandboxSocketPathRefused
-	switch se.Code {
-	case confine.SocketResolveInvalid:
-		code = policycode.SandboxSocketPathInvalid
-	case confine.SocketResolveNotFound:
-		code = policycode.SandboxSocketPathNotFound
-	case confine.SocketResolveNotSocket:
-		code = policycode.SandboxSocketPathNotSocket
-	case confine.SocketResolveLimit:
-		code = policycode.SandboxSocketPathLimit
-	case confine.SocketResolveChanged:
-		code = policycode.SandboxSocketPathChanged
-	default:
+func SocketResolveReject(err error) *toolrejection.ToolReject {
+	var se *confine.SocketResolveError
+	if errors.As(err, &se) && se != nil {
+		code := policycode.SandboxSocketPathRefused
+		switch se.Code {
+		case confine.SocketResolveInvalid:
+			code = policycode.SandboxSocketPathInvalid
+		case confine.SocketResolveNotFound:
+			code = policycode.SandboxSocketPathNotFound
+		case confine.SocketResolveNotSocket:
+			code = policycode.SandboxSocketPathNotSocket
+		case confine.SocketResolveLimit:
+			code = policycode.SandboxSocketPathLimit
+		case confine.SocketResolveChanged:
+			code = policycode.SandboxSocketPathChanged
+		default:
+		}
+		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 	}
-	return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
+	return toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathRefused, map[string]any{"reason": err.Error()})
 }
