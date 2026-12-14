@@ -1574,6 +1574,11 @@ func pc11RenderCoordinatorStandingPrompt(
 	if bErr != nil {
 		return 0, fmt.Errorf("render prompt unit slots (%s): %w", surfaceID, bErr)
 	}
+	// Ownership invariant: "procedures" slot is rendered exclusively by
+	// inject.RenderToolProceduresBlock (tool_procedures.go:26-28), never here.
+	if _, hasProc := blocks["procedures"]; hasProc {
+		return 0, fmt.Errorf("prompt unit slots (%s) unexpectedly rendered procedures slot owned by RenderToolProceduresBlock", surfaceID)
+	}
 	if len(blocks) > 0 {
 		prompts.MergeUnitVars(vars, blocks)
 	}
@@ -1582,9 +1587,6 @@ func pc11RenderCoordinatorStandingPrompt(
 		rendered, rErr := engine.Render(context.Background(), tpl, vars)
 		if rErr != nil {
 			return 0, fmt.Errorf("render %s (%s): %w", tpl, surfaceID, rErr)
-		}
-		if strings.Contains(rendered, "### Available tool procedures") {
-			return 0, fmt.Errorf("standing template %s (%s) unexpectedly includes tool procedures (would double-count)", tpl, surfaceID)
 		}
 		n, cErr := counter.Count(rendered)
 		if cErr != nil {
@@ -3718,8 +3720,9 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 					steps:                  append([]pc11ScriptedStepSpec(nil), plan.steps[:preCutStep+1]...),
 				}
 				turnFn := pc11PlanCoordTurnTokenLookup(subPlan)
-				base := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{})
-				mutated := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, pc11SyntheticStandingTokens, turnFn, pc11SyntheticMutator{
+				standingTok := max(pc11SyntheticStandingTokens, ((plan.steps[1].minStableStandingTokens+127)/128)*128)
+				base := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, standingTok, turnFn, pc11SyntheticMutator{})
+				mutated := makeSyntheticCoordinatorReceipt(t, "implementation_long", preCutStep, preCutStep, true, win32k, routeKind, standingTok, turnFn, pc11SyntheticMutator{
 					mutateHistory: func(step int, h []string) []string {
 						if step == preCutStep && len(h) > 0 {
 							const marker = "unauthorized-pre-cut-rewrite-"
@@ -4220,12 +4223,19 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	if trig, _ := pc11ForegroundFitTrigger(false, 15000, 7000, 500, 24576, 24576); trig {
 		t.Fatal("expected uncalibrated first call (Boot 1 / Boot 2) with raw <= ceiling not to trigger foreground fit")
 	}
-	//    (d) Post-fit targetRoom must satisfy calibrated <= ceiling so foreground
-	//        fit never refires continuously on consecutive turns.
-	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15733, 4000, 380, 20889, 24576); !trig {
+	//    (d) Post-fit targetRoom must satisfy calibrated <= ceiling both when
+	//        re-evaluating the fitted turn itself AND on the next turn after
+	//        accruing the prior exchange into history (histReserve headroom).
+	const stepTok = 380
+	if trig, targetRoom := pc11ForegroundFitTrigger(true, 15733, 4000, stepTok, 20889, 24576); !trig {
 		t.Fatal("expected calibrated overage to trigger foreground fit")
-	} else if nextTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom, 380, 20889, 24576); nextTrig {
-		t.Fatalf("post-fit targetRoom=%d still triggered foreground fit on next turn (would cause continuous refiring)", targetRoom)
+	} else {
+		if sameTurnTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom, stepTok, 20889, 24576); sameTurnTrig {
+			t.Fatalf("post-fit targetRoom=%d still triggered foreground fit on the same turn", targetRoom)
+		}
+		if nextTurnTrig, _ := pc11ForegroundFitTrigger(true, 15733, targetRoom+stepTok, stepTok, 20889, 24576); nextTurnTrig {
+			t.Fatalf("post-fit targetRoom=%d+%d triggered foreground fit immediately on next turn (insufficient reserve headroom)", targetRoom, stepTok)
+		}
 	}
 
 	// 3. Canonical input-boundary row accounting:
