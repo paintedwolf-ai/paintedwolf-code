@@ -192,7 +192,7 @@ func TestSelectFetchStageVerifyEngineRelease(t *testing.T) {
 		if err != nil {
 			t.Fatalf("StageEngineArtifact(%s/%s): %v", plat[0], plat[1], err)
 		}
-		if _, err := VerifyStagedEngineArtifact(m, stageRoot, plat[0], plat[1]); err != nil {
+		if _, err := VerifyStagedEngineArtifact(ctx, m, stageRoot, plat[0], plat[1]); err != nil {
 			t.Fatalf("VerifyStagedEngineArtifact(%s/%s): %v", plat[0], plat[1], err)
 		}
 
@@ -200,7 +200,7 @@ func TestSelectFetchStageVerifyEngineRelease(t *testing.T) {
 		if err := os.WriteFile(libPath, []byte("tampered"), 0o755); err != nil {
 			testutil.FailErr(t, "write file", err)
 		}
-		if _, err := VerifyStagedEngineArtifact(m, stageRoot, plat[0], plat[1]); err == nil {
+		if _, err := VerifyStagedEngineArtifact(ctx, m, stageRoot, plat[0], plat[1]); err == nil {
 			t.Fatalf("expected VerifyStagedEngineArtifact to fail on tampered %s/%s library", plat[0], plat[1])
 		}
 	}
@@ -295,7 +295,7 @@ func TestVerifyNativeEngineHandshakeFailClosed(t *testing.T) {
 	}
 
 	// 1. Valid pairing passes.
-	if _, err := VerifyNativeEngineHandshake(HandshakeVerificationInput{
+	if _, err := VerifyNativeEngineHandshake(ctx, HandshakeVerificationInput{
 		BundledManifest:  m,
 		EngineDir:        engineDir,
 		ImageDir:         imgDir,
@@ -362,7 +362,7 @@ func assertNativeHandshakeRejectsMismatches(t *testing.T, input HandshakeVerific
 			tc.mutate(&idCopy, &imCopy)
 			req := input
 			req.ImageManifest, req.ReportedIdentity = &imCopy, &idCopy
-			_, err := VerifyNativeEngineHandshake(req)
+			_, err := VerifyNativeEngineHandshake(t.Context(), req)
 			var ve *NativeEngineVerificationError
 			if !errors.As(err, &ve) {
 				t.Fatalf("expected NativeEngineVerificationError, got %v", err)

@@ -120,7 +120,7 @@ func run(args []string) error {
 		if strings.TrimSpace(*root) == "" {
 			return fmt.Errorf("-root is required for verify mode")
 		}
-		libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, *root, resolvedGOOS, resolvedGOARCH)
+		libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, *root, resolvedGOOS, resolvedGOARCH)
 		if err != nil {
 			return err
 		}
@@ -163,7 +163,7 @@ func run(args []string) error {
 		}, resolvedGOOS, resolvedGOARCH)
 
 	case "verify-bundle":
-		return verifyBundle(*manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
+		return verifyBundle(ctx, *manifestPath, *root, resolvedGOOS, resolvedGOARCH, *buildIdentity)
 
 	case "identity":
 		m, err := loadManifest(*manifestPath)
@@ -225,7 +225,7 @@ func stageBundle(ctx context.Context, opts bundleStagePaths, resolvedGOOS, resol
 	return nil
 }
 
-func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
+func verifyBundle(ctx context.Context, manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity string) error {
 	m, err := loadManifestWithIdentity(manifest, buildIdentity)
 	if err != nil {
 		return err
@@ -237,7 +237,7 @@ func verifyBundle(manifest, root, resolvedGOOS, resolvedGOARCH, buildIdentity st
 	if err != nil {
 		return err
 	}
-	libPath, err := pythonruntime.VerifyStagedEngineArtifact(m, root, resolvedGOOS, resolvedGOARCH)
+	libPath, err := pythonruntime.VerifyStagedEngineArtifact(ctx, m, root, resolvedGOOS, resolvedGOARCH)
 	if err != nil {
 		return err
 	}
