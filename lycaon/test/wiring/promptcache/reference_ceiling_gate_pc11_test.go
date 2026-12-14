@@ -460,20 +460,22 @@ func pc11CountToolSchemaTokens(catalog *toolschema.Config, counter promptcachesi
 }
 
 type pc11ScriptedOccurrenceSizes struct {
-	firstUserPrompt  int
-	requestToolsTask int
-	fanoutDispatch3  int
-	updateProgress   int
-	catModFirstMin   int // step 2: mod001.go WITH hidden sentinel
-	catModFirstCap   int
-	catModTurnMin    int // step >= 3: mod002.go+ WITHOUT hidden sentinel
-	catModTurnCap    int
-	writeImplTurn    int
-	restartBoot2Turn int
-	recallIndexTurn  int
-	recallRecordTurn int
-	workerPromptTurn int
-	workerReadTurn   int
+	firstUserPrompt       int
+	requestToolsTask      int
+	fanoutDispatch3       int
+	updateProgress        int
+	catModFirstMin        int // step 2: mod001.go WITH hidden sentinel
+	catModFirstCap        int
+	catModTurnMin         int // step >= 3: mod002.go+ WITHOUT hidden sentinel
+	catModTurnCap         int
+	writeImplTurn         int
+	restartBoot2Turn      int
+	restartCkptTok        int
+	restartBoot2PromptTok int
+	recallIndexTurn       int
+	recallRecordTurn      int
+	workerPromptTurn      int
+	workerReadTurn        int
 }
 
 const (
@@ -1422,10 +1424,15 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	ckptReply, boot2Prompt := host48RestartBoot2CheckpointAndPrompt()
-	restartBoot2Tok, err := pc11CountPair(counter, ckptReply, boot2Prompt)
+	restartCkptTok, err := counter.Count(ckptReply)
 	if err != nil {
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
+	restartBoot2PromptTok, err := counter.Count(boot2Prompt)
+	if err != nil {
+		return pc11ScriptedOccurrenceSizes{}, err
+	}
+	restartBoot2Tok := restartCkptTok + restartBoot2PromptTok
 	reqTaskRaw, err := literaljson.Marshal(turnload.RequestToolsResult{
 		Need:   "task",
 		Loaded: []string{"task"},
@@ -1495,20 +1502,22 @@ func measurePC11ScriptedOccurrences(
 		return pc11ScriptedOccurrenceSizes{}, err
 	}
 	return pc11ScriptedOccurrenceSizes{
-		firstUserPrompt:  firstTok,
-		requestToolsTask: min(chunkThreshold, reqTaskTok),
-		fanoutDispatch3:  fanoutTok,
-		updateProgress:   min(chunkThreshold, updProgTok),
-		catModFirstMin:   modFirstMin,
-		catModFirstCap:   modFirstCap,
-		catModTurnMin:    modTurnMin,
-		catModTurnCap:    modTurnCap,
-		writeImplTurn:    min(chunkThreshold, writeImplTok),
-		restartBoot2Turn: min(chunkThreshold, restartBoot2Tok),
-		recallIndexTurn:  recIdxTok,
-		recallRecordTurn: recBodyTok,
-		workerPromptTurn: workerPromptTok,
-		workerReadTurn:   workerReadTok,
+		firstUserPrompt:       firstTok,
+		requestToolsTask:      min(chunkThreshold, reqTaskTok),
+		fanoutDispatch3:       fanoutTok,
+		updateProgress:        min(chunkThreshold, updProgTok),
+		catModFirstMin:        modFirstMin,
+		catModFirstCap:        modFirstCap,
+		catModTurnMin:         modTurnMin,
+		catModTurnCap:         modTurnCap,
+		writeImplTurn:         min(chunkThreshold, writeImplTok),
+		restartBoot2Turn:      min(chunkThreshold, restartBoot2Tok),
+		restartCkptTok:        min(chunkThreshold, restartCkptTok),
+		restartBoot2PromptTok: min(chunkThreshold, restartBoot2PromptTok),
+		recallIndexTurn:       recIdxTok,
+		recallRecordTurn:      recBodyTok,
+		workerPromptTurn:      workerPromptTok,
+		workerReadTurn:        workerReadTok,
 	}, nil
 }
 
@@ -2173,25 +2182,30 @@ func pc11SliceBackgroundPage(
 }
 
 // pc11DropForegroundFitTurns drops oldest non-protected turns while over
-// fgTargetRoom or targetRows, preserving every isProtectedIntent turn and at
-// least one trailing turn. Returns droppedCount == 0 when only protected turns
-// remain (no rewrite authorized).
+// fgTargetRoom or targetRows, preserving every isProtectedIntent turn and the
+// latest trailing unprotected exchange. Returns droppedCount == 0 when no
+// droppable turn exists (no rewrite authorized).
 func pc11DropForegroundFitTurns(
 	histTurns []pc11HistTurn,
 	curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, minTailRows int,
 ) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount int) {
 	kept = make([]pc11HistTurn, 0, len(histTurns))
 	newDriver, newCap, newMin, newRows = curHistDriver, curHistCap, curHistMin, curRows
-	remaining := len(histTurns)
+	lastUnprotected := -1
+	for i := len(histTurns) - 1; i >= 0; i-- {
+		if !histTurns[i].isProtectedIntent {
+			lastUnprotected = i
+			break
+		}
+	}
 	for i, turn := range histTurns {
 		overTokens := newDriver > fgTargetRoom
 		overRows := newRows > targetRows && newRows-turn.rows >= minTailRows
-		if !turn.isProtectedIntent && remaining > 1 && (overTokens || overRows) {
+		if !turn.isProtectedIntent && i != lastUnprotected && (overTokens || overRows) {
 			newDriver -= turn.capTokens
 			newCap -= turn.capTokens
 			newMin -= turn.minTokens
 			newRows -= turn.rows
-			remaining--
 			droppedCount++
 			continue
 		}
@@ -2443,13 +2457,11 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		// On restart_mid_session step 151, store Boot 1's checkpoint assistant reply (unprotected,
 		// 1 row) separately from Boot 2's new human user prompt (isProtectedIntent=true, 1 row).
 		if workload == "restart_mid_session" && step == 151 {
-			ckptCap := stepNewCap / 2
-			boot2Cap := stepNewCap - ckptCap
-			ckptMin := stepNewMin / 2
-			boot2Min := stepNewMin - ckptMin
+			ckptCap := src.occ.restartCkptTok
+			boot2Cap := src.occ.restartBoot2PromptTok
 			histTurns = append(histTurns,
-				pc11HistTurn{capTokens: ckptCap, minTokens: ckptMin, rows: 1, isProtectedIntent: false},
-				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Min, rows: 1, isProtectedIntent: true},
+				pc11HistTurn{capTokens: ckptCap, minTokens: ckptCap, rows: 1, isProtectedIntent: false},
+				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, rows: 1, isProtectedIntent: true},
 			)
 		} else {
 			histTurns = append(histTurns, pc11HistTurn{
@@ -4355,6 +4367,14 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	}
 	if _, _, _, _, _, dropped := pc11DropForegroundFitTurns(onlyProtected, 4000, 4000, 4000, 2, 100, 256, 8); dropped != 0 {
 		t.Fatalf("foreground fit dropped %d of protected-only turns, want 0", dropped)
+	}
+	openerPlusOneTrailing := []pc11HistTurn{
+		{capTokens: 1056, rows: 1, isProtectedIntent: true},
+		{capTokens: 500, rows: 2},
+	}
+	keptOne, _, _, _, _, droppedOne := pc11DropForegroundFitTurns(openerPlusOneTrailing, 1556, 1556, 1556, 3, 500, 256, 8)
+	if droppedOne != 0 || len(keptOne) != 2 {
+		t.Fatalf("foreground fit with protected opener + single trailing exchange must drop 0 even when targetRoom < opener: dropped=%d kept=%+v", droppedOne, keptOne)
 	}
 	openerPlusWork := []pc11HistTurn{
 		{capTokens: 1056, rows: 1, isProtectedIntent: true},
