@@ -27,6 +27,8 @@ x-paintedwolf-scenarios:
       python_outside_paths_display: '"/etc/passwd", "/var/log/app.log"'
       python_folders_display: '$repo, $scratch'
       python_outside_read_route: command
+      python_outside_route_command: true
+      python_outside_route_read: false
     expect_contains:
       - 'Refused paths include "/etc/passwd", "/var/log/app.log".'
       - 'Python can use $repo, $scratch.'
@@ -38,6 +40,8 @@ x-paintedwolf-scenarios:
       python_outside_paths_display: '"/opt/data.csv"'
       python_folders_display: '$repo'
       python_outside_read_route: read
+      python_outside_route_command: false
+      python_outside_route_read: true
     expect_contains:
       - 'Refused paths include "/opt/data.csv".'
       - 'Python can use $repo.'
@@ -49,6 +53,8 @@ x-paintedwolf-scenarios:
       python_outside_paths_display: '"/tmp/other.txt"'
       python_folders_display: 'its mounted folders'
       python_outside_read_route: attach
+      python_outside_route_command: false
+      python_outside_route_read: false
     expect_contains:
       - 'Refused paths include "/tmp/other.txt".'
       - 'Python can use its mounted folders.'
