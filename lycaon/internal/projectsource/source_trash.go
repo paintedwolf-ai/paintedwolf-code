@@ -65,7 +65,16 @@ func nearestExisting(path string) string {
 
 // prepareRecoveryArea creates the recovery area once a move aside is approved.
 func prepareRecoveryArea(rootPath string) error {
-	if err := os.MkdirAll(settingsoverlay.RecoveryDir(rootPath), 0o700); err != nil {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	rel, err := filepath.Rel(filepath.Clean(rootPath), filepath.Clean(settingsoverlay.RecoveryDir(rootPath)))
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ErrSourcePathDenied
+	}
+	if err := root.MkdirAll(rel, 0o700); err != nil {
 		return err
 	}
 	_ = gitrepo.EnsureRecoveryExcluded(rootPath)

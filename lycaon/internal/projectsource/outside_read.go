@@ -2,7 +2,6 @@ package projectsource
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,18 +88,7 @@ func openSourceRead(p ProjectSource, path, rootID string) (sourceReadTarget, *os
 			return openOutsideSourceRead(path, rootID, sourceReadBinding(p))
 		}
 	}
-	target, err := resolveSourceReadTarget(p, strings.TrimSpace(path), rootID)
-	if err != nil {
-		return sourceReadTarget{}, nil, err
-	}
-	file, err := os.Open(target.abs)
-	if errors.Is(err, os.ErrNotExist) {
-		return sourceReadTarget{}, nil, ErrSourceNotFound
-	}
-	if err != nil {
-		return sourceReadTarget{}, nil, fmt.Errorf("open source: %w", err)
-	}
-	return target, file, nil
+	return openInternalSourceRead(p, strings.TrimSpace(path), rootID)
 }
 
 func openOutsideSourceRead(path, rootID string, binding projectroot.OutsideBinding) (sourceReadTarget, *os.File, error) {
