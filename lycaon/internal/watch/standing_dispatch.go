@@ -209,7 +209,7 @@ func (e *StandingEngine) LinkRunSessionTx(ctx context.Context, tx *sql.Tx, runID
 	if sw.Target.Kind != "new_chat" {
 		return ErrStandingWithdrawn
 	}
-	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, runWatch); err != nil {
+	if err := e.verifyRunTargetTx(ctx, tx, sw); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO standing_watch_chat_provenance(session_id,project_id,watch_id,watch_name,run_id,created_at) VALUES(?,?,?,?,?,?)`, sessionID, sw.ProjectID, sw.WatchID, sw.Name, runID, e.store.clock.Now().UTC().Format(time.RFC3339Nano)); err != nil {
@@ -372,6 +372,12 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	if run.Status == RunQueued && status == RunFailed {
+		if suspended, err := e.suspendFailedReservationTx(ctx, tx, runID); suspended || err != nil {
+			return err
+		}
+	}
 
 	res, err := tx.ExecContext(ctx,
 		`UPDATE watch_runs

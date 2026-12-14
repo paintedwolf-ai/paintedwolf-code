@@ -41,6 +41,15 @@ func (e *StandingEngine) RunNow(ctx context.Context, actorPersonID, projectID, w
 	} else if hasActive {
 		return WatchRun{}, &RunActiveError{WatchID: watchID, RunID: activeID}
 	}
+	if err := verifyNewChatRoot(ctx, tx, projectID, sw.Target); err != nil {
+		var invalid *ValidationError
+		if errors.As(err, &invalid) && sw.State == StateEnabled {
+			if pauseErr := suspendStandingTx(ctx, e, tx, sw, "target_unavailable"); pauseErr != nil {
+				return WatchRun{}, pauseErr
+			}
+		}
+		return WatchRun{}, err
+	}
 	dispatchedToday, err := countDispatchedRunsTodayTx(ctx, tx, watchID, sw.TimeZone, now)
 	if err != nil {
 		return WatchRun{}, err
