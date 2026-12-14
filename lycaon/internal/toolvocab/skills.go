@@ -532,12 +532,13 @@ func skillToolsOfferedForReaderWith(sk skills.Skill, reader prompts.Reader, loca
 		}
 	}
 	offered := reader.Held()
+	reachable := reader.Reachable()
 	anyOf := sk.AnyOfTools()
 	rendered, renderErr := renderSkillTextProjected(localCache, sk.Body, vars)
 	if renderErr != nil {
 		rendered = sk.Body
 	}
-	res := evalSkillRenderedReach(c, sk, offered, reader.Requestable(), anyOf, rendered)
+	res := evalSkillRenderedReach(c, sk, offered, reachable, reader.Requestable(), anyOf, rendered)
 	if memoKey != "" {
 		skillOfferedForReaderCache.Store(memoKey, res)
 	}
@@ -548,6 +549,7 @@ func evalSkillRenderedReach(
 	c *Catalog,
 	sk skills.Skill,
 	offered map[string]bool,
+	reachable map[string]bool,
 	requestable []string,
 	anyOf []string,
 	rendered string,
@@ -557,12 +559,7 @@ func evalSkillRenderedReach(
 		checkText = desc + "\n" + rendered
 	}
 	analysis := analyzeSkillText(c, checkText)
-	reachable := offered
 	if offered[toolreach.LoaderTool] && len(requestable) > 0 {
-		reachable = maps.Clone(offered)
-		for _, name := range requestable {
-			reachable[name] = true
-		}
 		for _, call := range UnheldCalls(c, checkText, offered, requestable) {
 			if !slices.Contains(anyOf, call.Tool) {
 				return false
@@ -592,11 +589,10 @@ func evalSkillRenderedReach(
 			return false
 		}
 	}
-	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(checkText) {
-			if !slices.Contains(anyOf, name) {
-				return false
-			}
+	for _, name := range toolcontract.MutatingMixedModeInvocationsIn(checkText) {
+		if (!reachable[toolcontract.ReachCommandMutation] || !toolcontract.CommandLanguageReachable(name, reachable)) &&
+			!slices.Contains(anyOf, name) {
+			return false
 		}
 	}
 	if analysis.hasEmptyHandle && !slices.Contains(anyOf, "#") {

@@ -2,6 +2,8 @@ package toolvocab_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -710,5 +712,79 @@ func TestSkillToolsOfferedCommandSpansWhenCommandDeferred(t *testing.T) {
 	}
 	if toolvocab.SkillToolsOfferedForReader(crossBlock, deferredReader) {
 		t.Fatal("skill with request_tools in a different block than its command span was admitted when command is deferred")
+	}
+}
+
+func TestApplyStructuralCodemodDeferredMutationReaders(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "packs", "painted-wolf", "platform", "skills", "apply-a-structural-codemod", "SKILL.md"))
+	testutil.FailErr(t, "read stock apply-a-structural-codemod skill", err)
+	parsed := skills.Parse("apply-a-structural-codemod", raw)
+	if parsed.Error != "" {
+		t.Fatalf("parse stock skill: %s", parsed.Error)
+	}
+	codemod := parsed.Skill
+
+	readOnly, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+	testutil.FailErr(t, "build read-only effects", err)
+	allEffects := toolcontract.AllCommandEffects()
+
+	buildReader := func(t *testing.T, effects toolcontract.CommandEffects, immediate, deferred, deny []string) prompts.Reader {
+		t.Helper()
+		tools := map[string]bool{}
+		sticky := map[string]bool{}
+		for _, name := range immediate {
+			tools[name] = true
+			sticky[name] = true
+		}
+		for _, name := range deferred {
+			tools[name] = true
+		}
+		prof := sandbox.ToolProfile{
+			ID:             "worker",
+			Tools:          tools,
+			StickyTools:    sticky,
+			CommandEffects: effects,
+			DenyTools:      deny,
+		}
+		plan := toolsurface.Compile(immediate, deferred)
+		r, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{prof},
+			RootCount: 1,
+			HasGit:    true,
+		}, prompts.TurnProjection{
+			ProfileID: "worker",
+			Plan:      plan,
+			Offered:   plan.ImmediateNames(),
+		})
+		testutil.FailErr(t, "build reader", err)
+		return r
+	}
+
+	cases := []struct {
+		name      string
+		effects   toolcontract.CommandEffects
+		immediate []string
+		deferred  []string
+		deny      []string
+		want      bool
+	}{
+		{"loaded_mutating", allEffects, []string{"command", "python", "source_history"}, nil, nil, true},
+		{"deferred_mutating", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, true},
+		{"deferred_readonly", readOnly, []string{"request_tools", "python", "source_history"}, []string{"command"}, nil, false},
+		{"deferred_mutating_deny_patch", allEffects, []string{"request_tools", "python", "source_history"}, []string{"command"}, []string{"patch"}, false},
+		{"no_loader_deferred_mutating", allEffects, []string{"python", "source_history"}, []string{"command"}, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := buildReader(t, tc.effects, tc.immediate, tc.deferred, tc.deny)
+			if tc.name == "deferred_mutating" {
+				if r.Held()["command"] || r.Held()[toolcontract.ReachCommandMutation] {
+					t.Fatalf("deferred reader must not mark command or mutation as held: %v", r.Held())
+				}
+			}
+			if got := toolvocab.SkillToolsOfferedForReader(codemod, r); got != tc.want {
+				t.Fatalf("SkillToolsOfferedForReader(apply-a-structural-codemod) = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
