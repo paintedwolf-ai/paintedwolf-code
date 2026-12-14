@@ -159,7 +159,9 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 	}
 
 	// Add a 4th page with 1 fact: evicts p1-fact-08 so page 1 has 0 surviving items.
-	rows4 := append(rows, ContextMessage{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)})
+	rows4 := make([]ContextMessage, len(rows)+1)
+	copy(rows4, rows)
+	rows4[len(rows)] = ContextMessage{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)}
 	replies = append(replies, []string{"p4-fact-01"})
 	call = 0
 	summary4, sources4, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-full-evict"}, rows4, nil)

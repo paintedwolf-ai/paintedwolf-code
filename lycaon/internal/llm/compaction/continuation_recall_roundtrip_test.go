@@ -1,6 +1,7 @@
 package compaction_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -58,29 +59,14 @@ func lineContaining(t *testing.T, text, needle string) string {
 	return ""
 }
 
-func TestContinuationRecallRoundTripAfterCloseAndReopen(t *testing.T) {
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	dataDir := t.TempDir()
-	dbPath := filepath.Join(dataDir, "store.db")
-
-	const (
-		sessionID      = "an09-session-1"
-		otherSessionID = "an09-session-other"
-		projectID      = testdbseed.DefaultProjectID
-	)
-
-	cmdBody := []string{
-		"=== RUN TestInventoryBalance",
-		"--- PASS: TestInventoryBalance (0.01s)",
-		"PASS",
-	}
-	longBody := make([]string, recall.BodyMaxLines+12)
-	for i := range longBody {
-		longBody[i] = fmt.Sprintf("long-output-line-%03d", i+1)
-	}
-	reportBody := "Inventory suite passed after schema check; no regressions detected."
-
-	// Phase 1: open SQLite store, persist session messages, evidence records, blobs, and search index.
+func seedAndRenderContinuationBeforeReopen(
+	t *testing.T,
+	recallCtx context.Context,
+	dataDir, dbPath, sessionID, otherSessionID, projectID string,
+	cmdBody, longBody []string,
+	reportBody string,
+) string {
+	t.Helper()
 	firstDB, err := db.OpenWithOptions(t.Context(), dbPath, db.UpgradeHooks{}, db.StoreOptions{FastTestSync: true})
 	testutil.FailErr(t, "open initial store", err)
 
@@ -92,7 +78,6 @@ func TestContinuationRecallRoundTripAfterCloseAndReopen(t *testing.T) {
 	`, otherSessionID, projectID, now, now, now)
 	testutil.FailErr(t, "insert isolated session", err)
 
-	// Seed canonical transcript rows for command results and completion report.
 	for _, row := range []struct {
 		id, role, kind, content, handlesJSON string
 		ord                                  int64
@@ -134,7 +119,6 @@ func TestContinuationRecallRoundTripAfterCloseAndReopen(t *testing.T) {
 	}))
 	testutil.FailErr(t, "commit search index tx", tx.Commit())
 
-	// Build and render the continuation record before closing the store.
 	code0 := 0
 	record := &messageview.Continuation{
 		Format:      messageview.ContinuationFormat,
@@ -158,12 +142,37 @@ func TestContinuationRecallRoundTripAfterCloseAndReopen(t *testing.T) {
 			},
 		},
 	}
-	recallCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, recall.ToolName))
 	rendered, err := compaction.RenderContinuation(recallCtx, record, true, 0)
 	testutil.FailErr(t, "render continuation record", err)
-
-	// Close the SQLite store completely to simulate process restart.
 	testutil.FailErr(t, "close initial store before reopen", firstDB.Close())
+	return rendered
+}
+
+func TestContinuationRecallRoundTripAfterCloseAndReopen(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "store.db")
+
+	const (
+		sessionID      = "an09-session-1"
+		otherSessionID = "an09-session-other"
+		projectID      = testdbseed.DefaultProjectID
+	)
+
+	cmdBody := []string{
+		"=== RUN TestInventoryBalance",
+		"--- PASS: TestInventoryBalance (0.01s)",
+		"PASS",
+	}
+	longBody := make([]string, recall.BodyMaxLines+12)
+	for i := range longBody {
+		longBody[i] = fmt.Sprintf("long-output-line-%03d", i+1)
+	}
+	reportBody := "Inventory suite passed after schema check; no regressions detected."
+
+	// Phase 1: seed SQLite store, render continuation record, and close DB completely.
+	recallCtx := toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, recall.ToolName))
+	rendered := seedAndRenderContinuationBeforeReopen(t, recallCtx, dataDir, dbPath, sessionID, otherSessionID, projectID, cmdBody, longBody, reportBody)
 
 	// Phase 2: reopen the SQLite store from disk and register the real recall tool.
 	reopenedDB := testdbfixture.OpenPath(t, dbPath)
