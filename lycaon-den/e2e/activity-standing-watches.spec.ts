@@ -1,3 +1,4 @@
+import { sizeActivity } from "./activity/geometry.ts";
 import type { WatchRun, WatchRunListResponse } from "../src/api/types.ts";
 import { expect, type Locator, type Page } from "@playwright/test";
 import {
@@ -87,6 +88,7 @@ webE2e.describe("Activity standing watches", () => {
   });
 
   webE2e("keeps the second folder binding through narrow layout, edits and reload", async ({ page, request }) => {
+    await page.setViewportSize({ width: 1800, height: 1000 });
     const { project, reports } = await projectWithFolders(request);
     try {
       const existing = await seedTimer(request, project.id, "Existing checks");
@@ -101,8 +103,7 @@ webE2e.describe("Activity standing watches", () => {
       await editor.getByLabel("Condition 1 folder").click();
       await page.getByRole("option", { name: /^reports ·/ }).click();
       await editor.getByLabel("Condition 1 file path").fill("status.txt");
-      await stage.evaluate(node => { Object.assign(node.style, { width: "360px", flex: "none" }); });
-      await expect.poll(() => stage.evaluate(node => node.clientWidth)).toBe(360);
+      await sizeActivity(stage, 360, 744);
       await expect(editor.getByLabel("Condition 1 folder")).toContainText("reports");
       await allowMockModel(page, editor);
       await save(page, editor);
@@ -114,8 +115,7 @@ webE2e.describe("Activity standing watches", () => {
       await expect(editor.getByLabel("Condition 1 folder")).toContainText("reports");
       await editor.getByTestId("standing-watch-prompt-input").fill("Summarize changes.");
       await save(page, editor);
-      await page.reload();
-      const refreshed = await openActivity(page, project.id);
+      const refreshed = await openActivity(page, project.id, "reload");
       await expect(refreshed.getByTestId(`standing-watch-row-${id}`)).toBeVisible();
       const after = await perProjectWatch(request, project.id, "Report changes");
       expect(after).toMatchObject({ watch_id: id, prompt: "Summarize changes.", conditions: stored!.conditions });
@@ -175,7 +175,8 @@ webE2e.describe("Activity standing watches", () => {
           expect(chat).toBeTruthy();
           expect(chat).not.toBe(sid);
           const activity = await openActivity(page, project.id);
-          await activity.getByTestId(`standing-watch-select-${kept.watch_id}`).click();
+          const disclosure = activity.getByTestId(`standing-watch-select-${kept.watch_id}`);
+          if (await disclosure.getAttribute("aria-expanded") !== "true") await disclosure.click();
           await activity.getByTestId(`standing-watch-history-chat-${run.run_id}`).click();
           expect(await settledChatSessionId(page)).toBe(chat);
         }
