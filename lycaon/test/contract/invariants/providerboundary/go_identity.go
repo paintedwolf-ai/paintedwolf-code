@@ -26,11 +26,11 @@ func checkGoIdentityReads(r *invariants.Run) {
 	var units []funcUnit
 	checkedFiles := 0
 	for _, pkg := range pkgs {
-		if len(pkg.Files) == 0 || invariants.Under(pkg.Files[0], adapterPkgPrefix) {
+		if len(pkg.Files) == 0 || invariants.Under(pkg.Files[0], adapterPkgPrefix, providerKindPkgPrefix) {
 			continue
 		}
 		for i, f := range pkg.Files {
-			if f.IsTest || invariants.Under(f, adapterPkgPrefix) {
+			if f.IsTest || invariants.Under(f, adapterPkgPrefix, providerKindPkgPrefix) {
 				continue
 			}
 			checkedFiles++

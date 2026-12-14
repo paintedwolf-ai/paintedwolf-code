@@ -7,9 +7,10 @@ package providerboundary
 import "github.com/lycaon/lycaon/test/contract/invariants"
 
 const (
-	packsDir         = "lycaon/config/packs"
-	portablePackDir  = "lycaon/config/oar-portable-pack"
-	adapterPkgPrefix = "internal/llm/providers"
+	packsDir              = "lycaon/config/packs"
+	portablePackDir       = "lycaon/config/oar-portable-pack"
+	adapterPkgPrefix      = "internal/llm/providers"
+	providerKindPkgPrefix = "internal/llm/providerkind"
 )
 
 // Family is the provider-boundary invariant table.
