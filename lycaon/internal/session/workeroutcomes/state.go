@@ -3,8 +3,10 @@ package workeroutcomes
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
@@ -62,6 +64,7 @@ type State struct {
 	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
+	affordances     WorkerAffordances
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -72,11 +75,126 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
+// AffordanceScope carries active intent and progress facts into worker
+// affordance derivation.
+type AffordanceScope struct {
+	ActiveIntentSince  time.Time
+	ActiveIntentJobIDs []string
+	HasPlan            bool
+	HasPendingPlan     bool
+	ResumedAssignment  bool
+}
+
+// AffordanceSnapshot is the per-turn worker-control tool set and observed
+// worker roster returned for a coordinator session.
+type AffordanceSnapshot struct {
+	Tools             []string
+	ObservedKnown     bool
+	ObservationFailed bool
+	ObservedRounds    map[string]int64
+}
+
+// WorkerAffordances derives transient worker-control affordances and observed
+// round ordinals for a coordinator session from its current scoped workers.
+type WorkerAffordances func(ctx context.Context, sessionID string, scope AffordanceScope) (AffordanceSnapshot, error)
+
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
 
 // SetDeliveredWorkerIDs sets how delivered worker result job IDs are listed.
 func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs = list }
+
+// SetWorkerAffordances sets how transient worker-control tools are derived.
+func (m *State) SetWorkerAffordances(fn WorkerAffordances) { m.affordances = fn }
+
+// AffordancesForSession returns the transient worker-control affordances and
+// observed round ordinals justified by sess's current workers and active intent.
+func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, history []api.Message) AffordanceSnapshot {
+	if m == nil || m.affordances == nil || sess == nil || sess.IsWorkerChild() {
+		return AffordanceSnapshot{}
+	}
+	scope := m.buildAffordanceScope(ctx, sess, history)
+	aff, err := m.affordances(ctx, sess.ID, scope)
+	if err != nil {
+		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
+		return AffordanceSnapshot{ObservationFailed: true}
+	}
+	aff.ObservedKnown = true
+	return aff
+}
+
+func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, history []api.Message) AffordanceScope {
+	var scope AffordanceScope
+	if m.progress != nil {
+		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		if strings.TrimSpace(rootID) == "" {
+			rootID = sess.ID
+		}
+		if snap, err := m.progress.Snapshot(ctx, rootID); err == nil && len(snap.Rows) > 0 {
+			scope.HasPlan = true
+			scope.HasPendingPlan = progress.Summarize(snap.Rows).Pending > 0
+		}
+	}
+	// If the projected history window is empty or lost the user-intent boundary
+	// (e.g. after compaction), recover the canonical transcript from the store
+	// rather than blindly adopting every settled worker.
+	if m.transcriptStore != nil {
+		if _, hasIntent := api.LastUserIntentMessage(history); len(history) == 0 || !hasIntent {
+			if canonical, err := m.transcriptStore.GetMessages(ctx, sess.ID); err == nil && len(canonical) > 0 {
+				history = canonical
+			}
+		}
+	}
+	if len(history) == 0 {
+		return scope
+	}
+	since := api.UserIntentBoundary(history)
+	if msg, ok := api.LastUserIntentMessage(history); ok {
+		scope.ActiveIntentSince = msg.CreatedAt
+	}
+	// Collect jobs dispatched or reported BEFORE the active user intent so
+	// late-arriving summaries from superseded intents cannot revive controls.
+	priorIntentJobs := make(map[string]bool)
+	for i := 0; i < since; i++ {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			if id := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+		if msg.WorkerSummary != nil {
+			if id := strings.TrimSpace(msg.WorkerSummary.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+	}
+	addActiveJob := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(scope.ActiveIntentJobIDs, id) {
+			return
+		}
+		scope.ActiveIntentJobIDs = append(scope.ActiveIntentJobIDs, id)
+	}
+	for i := since; i < len(history); i++ {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			addActiveJob(msg.ToolResult.Dispatch.WorkerID)
+		}
+		if msg.WorkerSummary != nil {
+			id := strings.TrimSpace(msg.WorkerSummary.WorkerID)
+			if id == "" || priorIntentJobs[id] {
+				continue
+			}
+			if !scope.ActiveIntentSince.IsZero() && m.workers != nil {
+				if task, ok := m.workers.Get(id); ok && !task.CreatedAt.IsZero() && task.CreatedAt.Before(scope.ActiveIntentSince) {
+					continue
+				}
+			}
+			addActiveJob(id)
+		}
+	}
+	return scope
+}
 
 type StatePorts struct {
 	Workers         CycleLedger

@@ -49,24 +49,25 @@ type ImplementState func(context.Context, *api.Session) surface.ImplementSession
 
 // Service selects additions to the standing tool and instruction surface.
 type Service struct {
-	sessionStore    Sessions
-	compactionStore Compaction
-	turnStore       Turns
-	Ledger          *turnload.Ledger
-	Workspace       *sessionscope.Service
-	decider         decide.Decider
-	router          *llm.StaticModelRouter
-	models          Models
-	cost            cost.CostTracker
-	policy          func() toolpolicy.Engine
-	skills          SkillRoster
-	implement       ImplementState
-	workflows       Workflow
-	workerQueue     Workers
-	skillBody       SkillBodyRenderer
-	hostFacts       func(context.Context, *api.Session) (prompts.HostFacts, error)
-	screenText      func(context.Context, string, string) string
-	events          *events.Publisher
+	sessionStore     Sessions
+	compactionStore  Compaction
+	turnStore        Turns
+	Ledger           *turnload.Ledger
+	Workspace        *sessionscope.Service
+	decider          decide.Decider
+	router           *llm.StaticModelRouter
+	models           Models
+	cost             cost.CostTracker
+	policy           func() toolpolicy.Engine
+	skills           SkillRoster
+	implement        ImplementState
+	workflows        Workflow
+	workerQueue      Workers
+	skillBody        SkillBodyRenderer
+	hostFacts        func(context.Context, *api.Session) (prompts.HostFacts, error)
+	screenText       func(context.Context, string, string) string
+	webSearchEnabled func() bool
+	events           *events.Publisher
 }
 
 func New(sessionStore Sessions, compactionStore Compaction, turnStore Turns, workspace *sessionscope.Service, router *llm.StaticModelRouter, models Models, cost cost.CostTracker, policy func() toolpolicy.Engine, skills SkillRoster, implement ImplementState) *Service {
@@ -83,4 +84,10 @@ func (m *Service) SetPolicy(policy func() toolpolicy.Engine) { m.policy = policy
 
 func (m *Service) SetTextScreen(screen func(context.Context, string, string) string) {
 	m.screenText = screen
+}
+
+func (m *Service) SetWebSearchEnabled(enabled func() bool) {
+	if m != nil {
+		m.webSearchEnabled = enabled
+	}
 }

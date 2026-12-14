@@ -35,6 +35,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// WorkerToolAffordances holds transient worker-control tools and the observed
+// scoped worker roster captured when one model turn is compiled.
+type WorkerToolAffordances struct {
+	Tools  []string
+	Roster tools.TurnWorkerRoster
+}
+
 type ContextDeps struct {
 	Limits                func(context.Context, *api.Session) settings.SessionLimits
 	Tools                 tools.ToolRegistry
@@ -50,7 +57,10 @@ type ContextDeps struct {
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
 	LoadedTools        func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
-	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
+	// WorkerAffordances derives transient worker-control tools and observed
+	// worker round ordinals from the coordinator session's current workers.
+	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
