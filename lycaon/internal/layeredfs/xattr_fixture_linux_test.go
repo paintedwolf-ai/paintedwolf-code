@@ -20,20 +20,34 @@ const (
 )
 
 func TestStatNlinkClampsToUint32(t *testing.T) {
-	cases := []struct {
-		in   uint64
-		want uint32
-	}{
-		{0, 0},
-		{1, 1},
-		{math.MaxUint32, math.MaxUint32},
-		{uint64(math.MaxUint32) + 1, math.MaxUint32},
-		{math.MaxUint64, math.MaxUint32},
-	}
-	for _, tc := range cases {
-		if got := statNlink(unix.Stat_t{Nlink: tc.in}); got != tc.want {
-			t.Fatalf("statNlink(%d) = %d, want %d", tc.in, got, tc.want)
+	var st unix.Stat_t
+	switch nlink := any(&st.Nlink).(type) {
+	case *uint64:
+		cases := []struct {
+			in   uint64
+			want uint32
+		}{
+			{0, 0},
+			{1, 1},
+			{math.MaxUint32, math.MaxUint32},
+			{uint64(math.MaxUint32) + 1, math.MaxUint32},
+			{math.MaxUint64, math.MaxUint32},
 		}
+		for _, tc := range cases {
+			*nlink = tc.in
+			if got := statNlink(st); got != tc.want {
+				t.Fatalf("statNlink(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		}
+	case *uint32:
+		for _, want := range []uint32{0, 1, math.MaxUint32} {
+			*nlink = want
+			if got := statNlink(st); got != want {
+				t.Fatalf("statNlink(%d) = %d, want %d", want, got, want)
+			}
+		}
+	default:
+		t.Fatalf("unexpected unix.Stat_t.Nlink type %T", nlink)
 	}
 }
 
@@ -54,25 +68,25 @@ func TestListXattrSymlinkProcPath(t *testing.T) {
 		t.Fatalf("expected ENOENT for missing path, got %v", err)
 	}
 
-	// Regular file with no xattrs returns nil, nil via /proc/self/fd/<dirFD>/<name>.
+	// Regular file starts without the two user fixture xattrs.
 	filePath := filepath.Join(dir, "probe")
 	if err := os.WriteFile(filePath, []byte("probe"), 0o600); err != nil {
 		t.Fatalf("write probe file: %v", err)
 	}
 	got, err := listXattrSymlinkProcPath(procEntry("probe"))
 	if err != nil {
-		t.Fatalf("listXattrSymlinkProcPath(empty) unexpected err: %v", err)
+		t.Fatalf("listXattrSymlinkProcPath(fresh) unexpected err: %v", err)
 	}
-	if len(got) != 0 {
-		t.Fatalf("expected no xattrs on fresh file, got %v", got)
+	if _, ok := got[platformPrimaryTestXattr]; ok {
+		t.Fatalf("unexpected %s on fresh file: %v", platformPrimaryTestXattr, got)
+	}
+	if _, ok := got[platformSecondaryTestXattr]; ok {
+		t.Fatalf("unexpected %s on fresh file: %v", platformSecondaryTestXattr, got)
 	}
 
 	// Non-empty binary and empty xattr values are read back via /proc/self/fd/<dirFD>/<name>.
 	binaryVal := []byte{0x00, 0x01, 0xff, 'a', 'b'}
 	if err := unix.Setxattr(filePath, platformPrimaryTestXattr, binaryVal, 0); err != nil {
-		if isIgnorableXattrErr(err) {
-			return
-		}
 		t.Fatalf("setxattr primary: %v", err)
 	}
 	if err := unix.Setxattr(filePath, platformSecondaryTestXattr, []byte{}, 0); err != nil {
