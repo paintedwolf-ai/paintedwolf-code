@@ -1,14 +1,19 @@
 # ScanCategory — scanner category ids on CodeScan / settings wire.
 name: ScanCategory
 go_const_prefix: ScanCategory
+groups:
+  slot: Scanner settings select one active scanner for each slot in declaration order.
 values:
   - id: security
   - id: sast
+    groups: [slot]
     go: SAST
   - id: sca
+    groups: [slot]
     go: SCA
   - id: container
   - id: secret
+    groups: [slot]
   - id: lint
   - id: types
   - id: style

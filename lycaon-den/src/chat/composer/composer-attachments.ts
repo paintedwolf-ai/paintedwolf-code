@@ -1,8 +1,9 @@
 /** Composer attachment intake projected by the host readiness response. */
 
 import { readClipboardImage } from "../../utils/clipboard.ts";
+import type { VocabGroupMembers } from "../../api/vocab-group.ts";
 import type { AttachmentCapabilities, AttachmentUploadResponse, AttachmentVideoFacts, ManagedSecret } from "../../api/types.ts";
-import { isApiErrorCodeAttachmentRefusal } from "../../api/vocab-groups.generated.ts";
+import { type API_ERROR_CODE_GROUPS, isApiErrorCodeAttachmentRefusal } from "../../api/vocab-groups.generated.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { preflightReport } from "../../platform/persistence/preflight-report.ts";
 import {
@@ -10,7 +11,7 @@ import {
   normalizeLineRange,
   pathFileChipLabel,
 } from "./path-file-ref.ts";
-import { ATTACHMENT_KIND } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, ATTACHMENT_KIND } from "../../api/vocab.generated.ts";
 
 export function composerAttachmentCapabilities(): AttachmentCapabilities | undefined {
   return preflightReport()?.attachment_capabilities;
@@ -19,12 +20,7 @@ export function composerAttachmentCapabilities(): AttachmentCapabilities | undef
 export const ATTACHMENT_PROVIDER_SEND_HINT =
   "Attached files are sent to the active model provider with your message.";
 
-export type AttachmentRejectCode =
-  | "unsupported_attachment"
-  | "attachment_undecodable"
-  | "attachment_too_large"
-  | "attachment_not_found"
-  | "attachment_unavailable";
+export type AttachmentRejectCode = VocabGroupMembers<typeof API_ERROR_CODE_GROUPS, "attachment_refusal">;
 
 function imageMIMEs(): Set<string> {
   return new Set(composerAttachmentCapabilities()?.image_mime_types ?? []);
@@ -228,11 +224,11 @@ export function mediaMimeFromPath(path: string): string | undefined {
 }
 
 const REJECT_MESSAGES: Record<AttachmentRejectCode, string> = {
-  attachment_too_large: "Attachment is too large for one message",
-  unsupported_attachment: "This file type is not supported as an attachment",
-  attachment_undecodable: "This video can't be decoded — attach an MP4 (H.264) or WebM recording",
-  attachment_not_found: "This attachment is no longer staged — attach it again",
-  attachment_unavailable: "Attachment storage is unavailable — try again",
+  [API_ERROR_CODE.ATTACHMENT_TOO_LARGE]: "Attachment is too large for one message",
+  [API_ERROR_CODE.UNSUPPORTED_ATTACHMENT]: "This file type is not supported as an attachment",
+  [API_ERROR_CODE.ATTACHMENT_UNDECODABLE]: "This video can't be decoded — attach an MP4 (H.264) or WebM recording",
+  [API_ERROR_CODE.ATTACHMENT_NOT_FOUND]: "This attachment is no longer staged — attach it again",
+  [API_ERROR_CODE.ATTACHMENT_UNAVAILABLE]: "Attachment storage is unavailable — try again",
 };
 
 export function rejectMessageForCode(code: AttachmentRejectCode): string {
@@ -604,7 +600,7 @@ export function attachmentRejectCode(err: unknown): AttachmentRejectCode {
   if (code !== undefined && isApiErrorCodeAttachmentRefusal(code) && Object.hasOwn(REJECT_MESSAGES, code)) {
     return code as AttachmentRejectCode;
   }
-  return "attachment_unavailable";
+  return API_ERROR_CODE.ATTACHMENT_UNAVAILABLE;
 }
 
 export function revokeComposerAttachment(att: ComposerPendingAttachment): void {

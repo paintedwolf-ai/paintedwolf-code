@@ -1,3 +1,4 @@
+import { FORMAT_TOOL } from "../../../api/vocab.generated.ts";
 import type { FormatTool } from "../../../api/types.ts";
 import { javascript } from "@codemirror/lang-javascript";
 import { go } from "@codemirror/lang-go";
@@ -204,26 +205,26 @@ const WORD_LANG_SPECS = {
 } satisfies Record<string, WordLangSpec>;
 
 /** Formatters whose configuration sets a language's line width, in priority order. */
-const WEB_FORMATTERS = ["prettier", "biome", "dprint"] as const satisfies readonly FormatTool[];
-const MARKUP_FORMATTERS = ["prettier", "dprint"] as const satisfies readonly FormatTool[];
-const PYTHON_FORMATTERS = ["ruff", "black"] as const satisfies readonly FormatTool[];
-const GO_FORMATTERS = ["golangci"] as const satisfies readonly FormatTool[];
-const RUST_FORMATTERS = ["rustfmt"] as const satisfies readonly FormatTool[];
-const CLANG_FORMATTERS = ["clang_format"] as const satisfies readonly FormatTool[];
-const JAVA_FORMATTERS = ["checkstyle", "clang_format"] as const satisfies readonly FormatTool[];
-const SCALA_FORMATTERS = ["scalafmt"] as const satisfies readonly FormatTool[];
-const SWIFT_FORMATTERS = ["swift_format"] as const satisfies readonly FormatTool[];
-const DART_FORMATTERS = ["dart"] as const satisfies readonly FormatTool[];
-const RUBY_FORMATTERS = ["rubocop"] as const satisfies readonly FormatTool[];
-const PHP_FORMATTERS = ["phpcs", "prettier"] as const satisfies readonly FormatTool[];
-const ELIXIR_FORMATTERS = ["mix_format"] as const satisfies readonly FormatTool[];
-const LUA_FORMATTERS = ["stylua"] as const satisfies readonly FormatTool[];
-const OCAML_FORMATTERS = ["ocamlformat"] as const satisfies readonly FormatTool[];
-const HASKELL_FORMATTERS = ["fourmolu"] as const satisfies readonly FormatTool[];
-const JULIA_FORMATTERS = ["julia_formatter"] as const satisfies readonly FormatTool[];
-const SQL_FORMATTERS = ["sqlfluff"] as const satisfies readonly FormatTool[];
-const SOLIDITY_FORMATTERS = ["foundry", "prettier"] as const satisfies readonly FormatTool[];
-const TOML_FORMATTERS = ["taplo", "dprint"] as const satisfies readonly FormatTool[];
+const WEB_FORMATTERS = [FORMAT_TOOL.PRETTIER, FORMAT_TOOL.BIOME, FORMAT_TOOL.DPRINT] as const satisfies readonly FormatTool[];
+const MARKUP_FORMATTERS = [FORMAT_TOOL.PRETTIER, FORMAT_TOOL.DPRINT] as const satisfies readonly FormatTool[];
+const PYTHON_FORMATTERS = [FORMAT_TOOL.RUFF, FORMAT_TOOL.BLACK] as const satisfies readonly FormatTool[];
+const GO_FORMATTERS = [FORMAT_TOOL.GOLANGCI] as const satisfies readonly FormatTool[];
+const RUST_FORMATTERS = [FORMAT_TOOL.RUSTFMT] as const satisfies readonly FormatTool[];
+const CLANG_FORMATTERS = [FORMAT_TOOL.CLANG_FORMAT] as const satisfies readonly FormatTool[];
+const JAVA_FORMATTERS = [FORMAT_TOOL.CHECKSTYLE, FORMAT_TOOL.CLANG_FORMAT] as const satisfies readonly FormatTool[];
+const SCALA_FORMATTERS = [FORMAT_TOOL.SCALAFMT] as const satisfies readonly FormatTool[];
+const SWIFT_FORMATTERS = [FORMAT_TOOL.SWIFT_FORMAT] as const satisfies readonly FormatTool[];
+const DART_FORMATTERS = [FORMAT_TOOL.DART] as const satisfies readonly FormatTool[];
+const RUBY_FORMATTERS = [FORMAT_TOOL.RUBOCOP] as const satisfies readonly FormatTool[];
+const PHP_FORMATTERS = [FORMAT_TOOL.PHPCS, FORMAT_TOOL.PRETTIER] as const satisfies readonly FormatTool[];
+const ELIXIR_FORMATTERS = [FORMAT_TOOL.MIX_FORMAT] as const satisfies readonly FormatTool[];
+const LUA_FORMATTERS = [FORMAT_TOOL.STYLUA] as const satisfies readonly FormatTool[];
+const OCAML_FORMATTERS = [FORMAT_TOOL.OCAMLFORMAT] as const satisfies readonly FormatTool[];
+const HASKELL_FORMATTERS = [FORMAT_TOOL.FOURMOLU] as const satisfies readonly FormatTool[];
+const JULIA_FORMATTERS = [FORMAT_TOOL.JULIA_FORMATTER] as const satisfies readonly FormatTool[];
+const SQL_FORMATTERS = [FORMAT_TOOL.SQLFLUFF] as const satisfies readonly FormatTool[];
+const SOLIDITY_FORMATTERS = [FORMAT_TOOL.FOUNDRY, FORMAT_TOOL.PRETTIER] as const satisfies readonly FormatTool[];
+const TOML_FORMATTERS = [FORMAT_TOOL.TAPLO, FORMAT_TOOL.DPRINT] as const satisfies readonly FormatTool[];
 const NO_FORMATTERS = [] as const satisfies readonly FormatTool[];
 
 export const PLAIN_TEXT_LABEL = "Plain text";

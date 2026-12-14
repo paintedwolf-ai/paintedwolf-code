@@ -36,3 +36,18 @@ var allScanCategoryValues = []ScanCategory{
 func AllScanCategoryValues() []ScanCategory {
 	return append([]ScanCategory(nil), allScanCategoryValues...)
 }
+
+// IsSlot reports whether the value is in the slot group: Scanner settings
+// select one active scanner for each slot in declaration order.
+func (v ScanCategory) IsSlot() bool {
+	switch v {
+	case ScanCategorySAST, ScanCategorySCA, ScanCategorySecret:
+		return true
+	}
+	return false
+}
+
+// ScanCategorySlotValues returns the slot group in vocab order.
+func ScanCategorySlotValues() []ScanCategory {
+	return []ScanCategory{ScanCategorySAST, ScanCategorySCA, ScanCategorySecret}
+}
