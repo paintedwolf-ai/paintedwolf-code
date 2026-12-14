@@ -181,8 +181,8 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		}
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second page after edit", err)
-		if !hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
-			t.Fatalf("expected truthful non-retryable gap without false completeness or endless refreshing: next=%+v", next)
+		if !hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
+			t.Fatalf("expected truthful non-retryable gap without false catalog_bounded or endless refreshing: next=%+v", next)
 		}
 	})
 
@@ -214,7 +214,7 @@ func TestDeclarationCandidatesChangedEarlierAndEmptyRootsUnderIncompleteCoverage
 		testutil.FailErr(t, "create file in previously empty root0", os.WriteFile(filepath.Join(root0, "new.go"), []byte("package p\nfunc Target() {}\n"), 0600))
 		next, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "second slice after empty root0 create", err)
-		if !hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
+		if !hasIssueReason(next.Issues, IssueSymbolBudget) || hasIssueReason(next.Issues, IssueCatalogBounded) || hasIssueReason(next.Issues, IssueCatalogRefreshing) {
 			t.Fatalf("expected truthful partial gap when finished empty root is unwatched: next=%+v", next)
 		}
 	})
@@ -283,8 +283,10 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 				if len(report.Hits) != want || report.Limited != (attempt < 2) || hasIssueReason(report.Issues, IssueCatalogRefreshing) {
 					t.Fatalf("attempt %d report=%+v", attempt, report)
 				}
-				if attempt > 0 && (!tc.watch || tc.disableSentinel) && !hasIssueReason(report.Issues, IssueCatalogBounded) {
-					t.Fatalf("attempt %d expected truthful partial gap under incomplete/unproven watch: %+v", attempt, report)
+				if attempt > 0 && (!tc.watch || tc.disableSentinel) {
+					if !hasIssueReason(report.Issues, IssueSymbolBudget) || hasIssueReason(report.Issues, IssueCatalogBounded) {
+						t.Fatalf("attempt %d expected truthful partial gap without false catalog_bounded under incomplete/unproven watch: %+v", attempt, report)
+					}
 				}
 				for _, hit := range report.Hits {
 					if seen[hit.Path] {
@@ -299,8 +301,10 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		})
 	}
 
-	t.Run("unchanged multi-page progress with unsaved editor draft", func(t *testing.T) {
+	t.Run("unchanged multi-page progress with unsaved editor draft under unproven watch", func(t *testing.T) {
 		e, leg := candidateFixture(t, 5)
+		repochangetest.Watch(t, leg.PathRoots[0].Path)
+		repochangetest.DisableSentinel(t)
 		e.drafts = func(context.Context, string, string, int, int64, int64) (CodeDraftOverlay, error) {
 			return CodeDraftOverlay{
 				Drafts: []CodeDraft{{Path: "000.go", Text: "package p\nfunc Target() { /* unsaved draft */ }\n"}},
@@ -319,6 +323,34 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		}
 		if leg.Progress.Root != 1 || len(seen) != 5 {
 			t.Fatalf("frontier=%+v seen=%v", leg.Progress, seen)
+		}
+	})
+
+	t.Run("finished roots deduplicate by root path", func(t *testing.T) {
+		var finished *finishedCandidateRoots
+		finished = appendFinishedCandidateRoot(finished, finishedCandidateRoot{rootPath: "/a"})
+		finished = appendFinishedCandidateRoot(finished, finishedCandidateRoot{rootPath: "/a"})
+		finished = appendFinishedCandidateRoot(finished, finishedCandidateRoot{rootPath: "/b"})
+		if len(finished.roots) != 2 {
+			t.Fatalf("expected 2 deduplicated finished roots, got %+v", finished.roots)
+		}
+	})
+
+	t.Run("unproven continuation preserves real catalog_bounded count", func(t *testing.T) {
+		report := ExecutorReport{Code: CodeLegReport{UnobservedDirs: 4}}
+		appendUnprovenContinuationGap(&report)
+		issues := report.CoverageIssues(ExecutorCode)
+		var sawBounded, sawUnproven bool
+		for _, issue := range issues {
+			if issue.Reason == IssueCatalogBounded && issue.Count == 4 {
+				sawBounded = true
+			}
+			if issue.Reason == IssueSymbolBudget && issue.Count == 0 && issue.Limit == 0 && issue.Message == unprovenContinuationMessage {
+				sawUnproven = true
+			}
+		}
+		if !sawBounded || !sawUnproven {
+			t.Fatalf("expected both real catalog_bounded count=4 and unproven continuation gap, got %+v", issues)
 		}
 	})
 

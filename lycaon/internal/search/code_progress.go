@@ -35,6 +35,13 @@ type finishedCandidateRoots struct {
 }
 
 func appendFinishedCandidateRoot(base *finishedCandidateRoots, root finishedCandidateRoot) *finishedCandidateRoots {
+	if base != nil {
+		for _, existing := range base.roots {
+			if existing.rootPath == root.rootPath {
+				return base
+			}
+		}
+	}
 	next := &finishedCandidateRoots{}
 	if base != nil {
 		next.roots = append([]finishedCandidateRoot(nil), base.roots...)
@@ -43,16 +50,18 @@ func appendFinishedCandidateRoot(base *finishedCandidateRoots, root finishedCand
 	return next
 }
 
+const unprovenContinuationMessage = "watch coverage incomplete or unproven across resumed candidate pages"
+
 func appendUnprovenContinuationGap(report *ExecutorReport) {
 	for _, issue := range report.Issues {
-		if issue.Executor == ExecutorCode && issue.Reason == IssueCatalogBounded {
+		if issue.Executor == ExecutorCode && issue.Reason == IssueSymbolBudget && issue.Limit == 0 && issue.Message == unprovenContinuationMessage {
 			return
 		}
 	}
 	report.Issues = append(report.Issues, Issue{
 		Executor: ExecutorCode,
-		Reason:   IssueCatalogBounded,
-		Count:    1,
+		Reason:   IssueSymbolBudget,
+		Message:  unprovenContinuationMessage,
 	})
 }
 
