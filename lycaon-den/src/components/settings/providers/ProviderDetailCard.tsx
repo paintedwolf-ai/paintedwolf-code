@@ -67,6 +67,7 @@ export type ProviderDetailCardProps = {
 
 export function ProviderDetailCard(props: ProviderDetailCardProps) {
   const provider = () => props.provider();
+  const template = () => templateForProvider(provider(), props.kinds());
 
   // The live accessor updates fields without remounting the card.
   return (
@@ -196,7 +197,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       </Show>
       <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>
         {(style) => <>
-        <Show when={provider().kind === "cloudflare-workers-ai"}>
+        <Show when={template()?.requires_account_id}>
           <CloudflareAccountField
             baseUrl={props.card(provider().id).baseUrl}
             testId={`provider-account-id-${provider().id}`}
@@ -208,9 +209,9 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             type="text"
             autocomplete="off"
             data-testid={`provider-endpoint-${provider().id}`}
-            aria-invalid={!!providerEndpointError(provider().kind, props.card(provider().id).baseUrl)}
+            aria-invalid={!!providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)}
             aria-describedby={
-              providerEndpointError(provider().kind, props.card(provider().id).baseUrl)
+              providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)
                 ? `provider-endpoint-error-${provider().id}`
                 : undefined
             }
@@ -225,7 +226,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             }
           />
         </DenField>
-        <Show when={providerEndpointError(provider().kind, props.card(provider().id).baseUrl)}>
+        <Show when={providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl)}>
           {(error) => <>{props.renderEndpointError(provider().id, error())}</>}
         </Show>
         <div class="den-settings-provider-actions">
@@ -234,7 +235,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             data-testid={`provider-save-endpoint-${provider().id}`}
             disabled={
               props.card(provider().id).savingEndpoint ||
-              !!providerEndpointError(provider().kind, props.card(provider().id).baseUrl) ||
+              !!providerEndpointError(template()?.requires_account_id, props.card(provider().id).baseUrl) ||
               !props.card(provider().id).baseUrl.trim()
             }
             onClick={() => props.onSaveEndpoint(provider())}
@@ -249,7 +250,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
           {MODELS_SETTINGS_COPY.providerDerivedEndpointHint}
         </p>
       </Show>
-      <Show when={provider().kind === "azure"}>
+      <Show when={template()?.requires_deployments}>
         <DenField label={MODELS_SETTINGS_COPY.providerDeploymentsLabel}>
           <DenInput
             type="text"
@@ -278,9 +279,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       </Show>
 
       <Show
-        when={kindOffersCredentialChoice(
-          templateForProvider(provider(), props.kinds()),
-        )}
+        when={kindOffersCredentialChoice(template())}
       >
         <DenField label={MODELS_SETTINGS_COPY.providerCredentialLabel}>
           <div
@@ -330,7 +329,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         )}
       </Show>
 
-      <Show when={providerShowsApiKeyControls(provider())}>
+      <Show when={providerShowsApiKeyControls(provider(), template())}>
         <DenField
           label={
             <span class="den-settings-provider-key-label">
@@ -427,7 +426,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       <Show when={provider().configured}>
         <p class="den-settings-hint" data-testid={`provider-test-scope-${provider().id}`}>
           {MODELS_SETTINGS_COPY.testConnectionScopeHint}
-          <Show when={provider().kind === "cloudflare-workers-ai"}>
+          <Show when={template()?.requires_account_id}>
             {" "}{MODELS_SETTINGS_COPY.cloudflareModelAccessHint}
           </Show>
         </p>

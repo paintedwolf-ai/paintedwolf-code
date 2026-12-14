@@ -1,3 +1,4 @@
+import { providerKindProperties } from "./provider-kind-properties.ts";
 import { vi } from "vitest";
 import { render } from "@solidjs/testing-library";
 import type { ProviderMeta } from "../api/types.ts";
@@ -8,6 +9,7 @@ import { ProvidersPanel } from "../components/settings/providers/ProvidersPanel.
 export const providers: ProviderMeta[] = [
   {
     id: "openai",
+    ...providerKindProperties["openai"],
     kind: "openai",
     label: "OpenAI",
     base_url: "https://api.openai.com/v1",
@@ -25,6 +27,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: "fireworks",
+    ...providerKindProperties["fireworks"],
     kind: "fireworks",
     label: "Fireworks",
     base_url: "https://api.fireworks.ai/inference/v1",
@@ -42,6 +45,7 @@ export const providers: ProviderMeta[] = [
   },
   {
     id: "ollama",
+    ...providerKindProperties["ollama"],
     kind: "ollama",
     label: "Ollama",
     base_url: "http://localhost:11434/v1",
@@ -61,18 +65,21 @@ export const providers: ProviderMeta[] = [
 
 export const kinds = [
   {
+    ...providerKindProperties["openai"],
     kind: "openai",
     label: "OpenAI",
     base_url: "https://api.openai.com/v1",
     requires_api_key: true,
   },
   {
+    ...providerKindProperties["fireworks"],
     kind: "fireworks",
     label: "Fireworks",
     base_url: "https://api.fireworks.ai/inference/v1",
     requires_api_key: true,
   },
   {
+    ...providerKindProperties["ollama"],
     kind: "ollama",
     label: "Ollama",
     base_url: "http://localhost:11434/v1",
@@ -81,6 +88,7 @@ export const kinds = [
 ];
 
 export const bedrockKind = {
+  ...providerKindProperties["bedrock"],
   kind: "bedrock",
   label: "Amazon Bedrock",
   base_url: "us-east-1",
@@ -90,6 +98,7 @@ export const bedrockKind = {
 };
 
 export const vertexKind = {
+  ...providerKindProperties["vertex"],
   kind: "vertex",
   label: "Google Vertex AI",
   base_url: "",
@@ -99,6 +108,7 @@ export const vertexKind = {
 };
 
 export const vertexExpressKind = {
+  ...providerKindProperties["vertex-express"],
   kind: "vertex-express",
   label: "Google Vertex AI (express mode)",
   base_url: "https://aiplatform.googleapis.com/v1",
@@ -109,6 +119,7 @@ export const vertexExpressKind = {
 export function bedrockProvider(overrides: Partial<ProviderMeta> = {}): ProviderMeta {
   return {
     id: "bedrock",
+    ...providerKindProperties["bedrock"],
     kind: "bedrock",
     label: "Amazon Bedrock",
     base_url: "us-east-1",

@@ -46,11 +46,12 @@ type ContextDeps struct {
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	// OrchestrateCounts resolves lightweight worker/result counts without enumerating overlay paths.
-	OrchestrateCounts  func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
-	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
-	LoadedTools        func(sessionID string) map[string]bool
-	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
-	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
+	OrchestrateCounts   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
+	RefreshToolContext  func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
+	LoadedTools         func(sessionID string) map[string]bool
+	RequiredLoadedTools func(sessionID string) map[string]bool
+	LiveResources       func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	ProjectRootCount    func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 
@@ -83,6 +84,7 @@ type ContextSurfaceDeps struct {
 
 type ModelDeps struct {
 	FitRequest                       func(context.Context, *api.Session, []api.Message, modelcall.CompletionRequest) (modelcall.CompletionRequest, error)
+	PreviewFitRequest                func(context.Context, *api.Session, []api.Message, modelcall.CompletionRequest) error
 	LLM                              modelcall.LLMClient
 	LLMService                       *llm.Service
 	Cost                             cost.CostTracker

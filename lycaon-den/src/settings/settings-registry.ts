@@ -140,7 +140,7 @@ const SETTING_SPECS = [
   { section: "general", tab: "about", id: "third-party-software", label: "Third-party software", keywords: ["licenses", "notices", "open source"] },
 
   // AI providers
-  { section: "providers", id: "ai-providers", label: MODELS_SETTINGS_COPY.addProvider, keywords: ["api key", "token", "credentials", "provider", "connect", "sign in", "openai", "anthropic", "gemini", "ollama"] },
+  { section: "providers", id: "ai-providers", label: MODELS_SETTINGS_COPY.addProvider, keywords: ["api key", "token", "credentials", "provider", "connect", "sign in"] },
   { section: "providers", id: "default-model", label: "Default model", keywords: ["model", "llm", "coordinator model"] },
   { section: "providers", id: "summarizer-model", label: MODELS_SETTINGS_COPY.defaultSummarizerModelLabel, keywords: ["summarizer model", "summaries", "lite model", "cheap model"] },
   { section: "providers", id: "thinking-overrides", label: "Override thinking", keywords: ["thinking", "reasoning", "extended thinking", "thinking budget"] },

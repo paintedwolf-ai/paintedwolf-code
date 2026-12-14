@@ -16,7 +16,6 @@ import {
   providerDisplayName,
   providerEndpointHost,
   providerIsReady,
-  providerKindIsCustom,
   providerKindTemplateGroups,
   providerStatusLabel,
 } from "../../../settings/providers/models-editor-model.ts";
@@ -111,11 +110,11 @@ export function ProvidersPanel(props: Props) {
   const selectedProvider = () =>
     props.providers.find((p) => p.id === selectedId()) ?? null;
   const canAddProvider = (draft: NewProviderForm) =>
-    !draft.busy && !!draft.kind &&
-    !providerEndpointError(draft.kind, draft.baseUrl) &&
+    !draft.busy && !!templateFor(draft.kind) &&
+    !providerEndpointError(templateFor(draft.kind)?.requires_account_id, draft.baseUrl) &&
     (endpointStyle(templateFor(draft.kind)?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED ||
       (editableEndpointStyle(templateFor(draft.kind)?.endpoint_style) !== undefined && !!draft.baseUrl.trim())) &&
-    (draft.kind !== "azure" || parseConfiguredModels(draft.models).length > 0);
+    (!templateFor(draft.kind)?.requires_deployments || parseConfiguredModels(draft.models).length > 0);
 
   createEffect(
     () => [props.client, props.settingsStore] as const,
@@ -229,7 +228,7 @@ export function ProvidersPanel(props: Props) {
         keyed
       >
         {(style) => <>
-        <Show when={form.kind === "cloudflare-workers-ai"}>
+        <Show when={selectedTemplate()?.requires_account_id}>
           <CloudflareAccountField
             baseUrl={form.baseUrl}
             testId="add-provider-account-id"
@@ -243,9 +242,9 @@ export function ProvidersPanel(props: Props) {
             type="text"
             autocomplete="off"
             data-testid="add-provider-base-url"
-            aria-invalid={!!providerEndpointError(form.kind, form.baseUrl)}
+            aria-invalid={!!providerEndpointError(selectedTemplate()?.requires_account_id, form.baseUrl)}
             aria-describedby={
-              providerEndpointError(form.kind, form.baseUrl)
+              providerEndpointError(selectedTemplate()?.requires_account_id, form.baseUrl)
                 ? "add-provider-endpoint-error"
                 : undefined
             }
@@ -258,7 +257,7 @@ export function ProvidersPanel(props: Props) {
             onInput={(e) => setForm({ baseUrl: e.currentTarget.value })}
           />
         </DenField>
-        <Show when={providerEndpointError(form.kind, form.baseUrl)}>
+        <Show when={providerEndpointError(selectedTemplate()?.requires_account_id, form.baseUrl)}>
           {(error) => (
             <p class="den-settings-warn" id="add-provider-endpoint-error" role="status">
               {error()}
@@ -277,7 +276,7 @@ export function ProvidersPanel(props: Props) {
           {MODELS_SETTINGS_COPY.providerDerivedEndpointHint}
         </p>
       </Show>
-      <Show when={form.kind === "azure"}>
+      <Show when={selectedTemplate()?.requires_deployments}>
         <DenField label={MODELS_SETTINGS_COPY.providerDeploymentsLabel}>
           <DenInput
             type="text"
@@ -292,7 +291,7 @@ export function ProvidersPanel(props: Props) {
           {MODELS_SETTINGS_COPY.providerDeploymentsHint}
         </p>
       </Show>
-      <Show when={providerKindIsCustom(form.kind)}>
+      <Show when={selectedTemplate()?.api_key_optional}>
         <DenCheckbox
           data-testid="add-provider-require-api-key"
           checked={form.requireApiKey}
@@ -338,7 +337,7 @@ export function ProvidersPanel(props: Props) {
           {ambientAuthCopy(selectedTemplate()?.ambient_auth)?.detail ?? ""}
         </p>
       </Show>
-      <Show when={formShowsApiKeyField(form.kind, selectedTemplate(), form.requireApiKey)}>
+      <Show when={formShowsApiKeyField(selectedTemplate(), form.requireApiKey)}>
         <DenField label={MODELS_SETTINGS_COPY.providerApiKeyLabel}>
           <DenInput
             type="password"
