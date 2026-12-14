@@ -26,7 +26,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from wea.checker import check_evidence, record_failure
+from wea.checker import check_evidence, evidence_verdict, record_failure
 from wea.observers import hash_tree
 from wea.provenance import REPO_ROOT
 from wea.replay import export_sanitized_bundle
@@ -289,17 +289,9 @@ def check_tb07_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
                 details=restart,
             )
 
-    failed_rule_ids = sorted({f["rule_id"] for f in failures})
-    verdict = "fail" if failures else "pass"
-    return {
-        "verdict": verdict,
-        "passed": verdict == "pass",
-        "missing_instrumentation": [],
-        "failures": failures,
-        "failed_rule_ids": failed_rule_ids,
-        "retention_gaps_accepted": base.get("retention_gaps_accepted") or [],
-        "notes": base.get("notes") or [],
-    }
+    return evidence_verdict(
+        failures=failures, missing=[], retention_gaps=base.get("retention_gaps_accepted") or [], notes=base.get("notes") or [],
+    )
 
 
 def _read_pending_checkpoint_for_call(app: Any, session_id: str, call_id: str, *, timeout: float = 20.0) -> dict[str, Any]:

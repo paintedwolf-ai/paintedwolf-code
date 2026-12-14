@@ -31,7 +31,7 @@ from wait_watch.barriers import (  # noqa: E402
     GitRefWriterFixture,
     TimerGuard,
 )
-from wait_watch.checker import SCHEMA_VERSION, check_bundle  # noqa: E402
+from wait_watch.checker import DesktopObservers, SCHEMA_VERSION, check_bundle  # noqa: E402
 from wait_watch.driver import (  # noqa: E402
     WaitWatchApplication,
     WaitWatchDriver,
@@ -237,13 +237,7 @@ def _finalize_slot_bundle(
         "slot_assertions": extra_assertions,
         "instrumentation_gaps": list(dict.fromkeys(instrumentation_gaps)),
         "barrier_error": barrier_error,
-        "sha256_digests": {
-            "source": canonical_sha256(source_snap),
-            "storage": canonical_sha256(storage_snap),
-            "admission": canonical_sha256(admission_snap),
-            "rendered_input": canonical_sha256(rendered_snap),
-            "den": canonical_sha256(den_snap),
-        },
+        "sha256_digests": {key: canonical_sha256(observers[key]) for key in DesktopObservers.__annotations__},
     }
 
     checker_verdict = check_bundle(bundle)

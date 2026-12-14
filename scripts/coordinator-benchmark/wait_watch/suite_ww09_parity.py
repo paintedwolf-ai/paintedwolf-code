@@ -24,6 +24,7 @@ from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.harness import SSECollector, create_isolated_session  # noqa: E402
 from portable_command.provenance import resolve_engine_binary  # noqa: E402
 from wait_watch.barriers import ProcessBarrier, TimerGuard  # noqa: E402
+from wait_watch.checker import CoreObservers  # noqa: E402
 from wait_watch.driver import SUPPORTED_CASES, WaitWatchApplication, WaitWatchDriver, run_case  # noqa: E402
 from wait_watch.observers import (  # noqa: E402
     AdmissionObserver,
@@ -273,12 +274,12 @@ def run_watch_boundary_case(
         "run_id": f"{case_id}-{'on' if diag_enabled else 'off'}-s{seed}-{uuid.uuid4().hex[:8]}",
         "case_id": case_id,
         "checker_verdict": {"verdict": verdict, "defect_codes": defect_codes},
-        "observers": {
-            "source": source_obs.snapshot(),
-            "storage": storage_snap,
-            "admission": admission_obs.snapshot(),
-            "rendered_input": rendered_obs.snapshot(),
-        },
+        "observers": CoreObservers(
+            source=source_obs.snapshot(),
+            storage=storage_snap,
+            admission=admission_obs.snapshot(),
+            rendered_input=rendered_obs.snapshot(),
+        ),
     }
 
 

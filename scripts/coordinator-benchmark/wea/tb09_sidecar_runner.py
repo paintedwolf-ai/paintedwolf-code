@@ -64,7 +64,7 @@ from wea.tb09_secrets import (
     verify_outbound_screening_option,
     verify_reference_grammar,
 )
-from harness_requests import routing_policy, approve_option, reject_with_guidance, secret_create_request, tool_call
+from harness_requests import recording_provider, routing_policy, approve_option, reject_with_guidance, secret_create_request, tool_call
 from application_environment import sidecar_overrides
 
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
@@ -769,14 +769,7 @@ def _run_a10_model_slots(
                 st_c, body_c = _api_call(
                     app_m,
                     "/v1/providers",
-                    {
-                        "id": pid,
-                        "kind": "openai-compatible",
-                        "label": f"TB09 {pid}",
-                        "base_url": f"{ep.base_url}/v1",
-                        "requires_api_key": False,
-                        "models": [{"id": mid, "context_length": 200000}],
-                    },
+                    recording_provider(provider_id=pid, label=f"TB09 {pid}", endpoint=ep.base_url, model_id=mid),
                     method="POST",
                 )
                 if st_c not in (200, 201):

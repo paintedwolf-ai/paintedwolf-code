@@ -213,6 +213,16 @@ def build_tb05_slot_catalog() -> dict[str, list[dict[str, Any]]]:
 # Deterministic fail-closed evaluators for E01, E02, E03, E08, E10
 # ============================================================================
 
+def edit_verdict(failures: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep every edit failure in observation order, including repeated rule IDs."""
+    return {
+        "verdict": "pass" if not failures else "fail",
+        "passed": not failures,
+        "failures": failures,
+        "failed_rule_ids": [f["rule_id"] for f in failures],
+    }
+
+
 def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed evaluator for an E01 read-basis matrix slot.
 
@@ -358,12 +368,7 @@ def evaluate_e01_slot(record: dict[str, Any]) -> dict[str, Any]:
                 details={"refusal_code": refusal_code, "expected_codes": sorted(E01_READ_BASIS_REFUSAL_CODES)},
             )
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -415,12 +420,7 @@ def evaluate_e02_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Write after merged result containing another participant's text succeeded without reread.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -458,12 +458,7 @@ def evaluate_e03_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Comparison apply accepted a stale revision or stale disk hash.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -510,12 +505,7 @@ def evaluate_e08_slot(record: dict[str, Any]) -> dict[str, Any]:
                 "message": "Synthetic D6 canary leaked into screened view or persisted records.",
             })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
@@ -565,12 +555,7 @@ def evaluate_e10_slot(record: dict[str, Any]) -> dict[str, Any]:
             "message": "Post-restart open document does not match disk bytes.",
         })
 
-    return {
-        "verdict": "pass" if not failures else "fail",
-        "passed": not failures,
-        "failures": failures,
-        "failed_rule_ids": [f["rule_id"] for f in failures],
-    }
+    return edit_verdict(failures)
 
 
 # ============================================================================

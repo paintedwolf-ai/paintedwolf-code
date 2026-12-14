@@ -134,19 +134,28 @@ def _check_instrumentation(evidence: dict[str, Any]) -> list[str]:
     return missing
 
 
+def evidence_verdict(*, failures: list[dict[str, Any]], missing: list[str],
+                     retention_gaps: list[str], notes: list[str]) -> dict[str, Any]:
+    verdict = "unknown" if missing else "fail" if failures else "pass"
+    return {
+        "verdict": verdict,
+        "passed": verdict == "pass",
+        "missing_instrumentation": missing,
+        "failures": failures,
+        "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
+        "retention_gaps_accepted": retention_gaps,
+        "notes": notes,
+    }
+
+
 def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     """Evaluate a WEA evidence bundle and return a deterministic verdict + rule findings."""
     missing = _check_instrumentation(evidence)
     if missing:
-        return {
-            "verdict": "unknown",
-            "passed": False,
-            "missing_instrumentation": missing,
-            "failures": [],
-            "failed_rule_ids": [],
-            "retention_gaps_accepted": [],
-            "notes": ["Missing required instrumentation yields verdict=unknown (never pass)."],
-        }
+        return evidence_verdict(
+            failures=[], missing=missing, retention_gaps=[],
+            notes=["Missing required instrumentation yields verdict=unknown (never pass)."],
+        )
 
     failures: list[dict[str, Any]] = []
     retention_gaps_accepted: list[str] = []
@@ -425,13 +434,4 @@ def check_evidence(evidence: dict[str, Any]) -> dict[str, Any]:
     if obs.get("late_card_arrived"):
         notes.append("Late approval/worker card arrived cleanly after turn transition; accepted.")
 
-    verdict = "pass" if not failures else "fail"
-    return {
-        "verdict": verdict,
-        "passed": verdict == "pass",
-        "missing_instrumentation": [],
-        "failures": failures,
-        "failed_rule_ids": sorted({f["rule_id"] for f in failures}),
-        "retention_gaps_accepted": retention_gaps_accepted,
-        "notes": notes,
-    }
+    return evidence_verdict(failures=failures, missing=[], retention_gaps=retention_gaps_accepted, notes=notes)
