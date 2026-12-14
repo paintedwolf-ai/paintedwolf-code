@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/scan"
-		scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +31,7 @@ func TestResolveScanCategoriesAll(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(want)==0 || len(got)!=len(want) {
+		if len(want) == 0 || len(got) != len(want) {
 			t.Fatalf("request %v resolved to %v, expected bundled categories %v", input, got, want)
 		}
 		seen := make(map[api.ScanCategory]bool)
@@ -39,7 +39,7 @@ func TestResolveScanCategoriesAll(t *testing.T) {
 			if !want[category] || seen[category] {
 				t.Fatalf("unexpected or repeated category %q in %v", category, got)
 			}
-			seen[category]=true
+			seen[category] = true
 		}
 	}
 }
