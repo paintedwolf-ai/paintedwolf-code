@@ -956,9 +956,23 @@ func TestMixedBoundedAndUnparseableNoticesKeepDistinctIDs(t *testing.T) {
 	if fitted.Messages[idx61].HostSignalID != formatOmissionSignal(61, 79) {
 		t.Fatalf("earlier notice signal = %q, want 61..79", fitted.Messages[idx61].HostSignalID)
 	}
+	if fitted.Messages[idxBare].HostSignalID != formatOmissionSignal(81, 99) {
+		t.Fatalf("second notice signal = %q, want 81..99", fitted.Messages[idxBare].HostSignalID)
+	}
 	for _, idx := range []int{idx61, idxBare} {
 		if strings.Contains(fitted.Messages[idx].Content, "recall(") {
 			t.Fatalf("stale callable recall text leaked in notice %s: %q", fitted.Messages[idx].ID, fitted.Messages[idx].Content)
 		}
+	}
+	reappliedFitted := svc.ApplyView(t.Context(), sess, fitted.Messages)
+	rIdx61 := indexOfID(reappliedFitted, historyCoverageNoticeID+":61:79")
+	rIdx80 := indexOfID(reappliedFitted, canonical[79].ID)
+	rIdxBare := indexOfID(reappliedFitted, historyCoverageNoticeID)
+	rIdx100 := indexOfID(reappliedFitted, canonical[99].ID)
+	if rIdx61 < 0 || rIdxBare < 0 || !(rIdx61 < rIdx80 && rIdx80 < rIdxBare && rIdxBare < rIdx100) {
+		t.Fatalf("reapplied fitted: unexpected notice order idx61=%d idx80=%d idxBare=%d idx100=%d", rIdx61, rIdx80, rIdxBare, rIdx100)
+	}
+	if reappliedFitted[rIdx61].HostSignalID != formatOmissionSignal(61, 79) || reappliedFitted[rIdxBare].HostSignalID != formatOmissionSignal(81, 99) {
+		t.Fatalf("reapplied fitted signals = (%q, %q), want (61..79, 81..99)", reappliedFitted[rIdx61].HostSignalID, reappliedFitted[rIdxBare].HostSignalID)
 	}
 }
