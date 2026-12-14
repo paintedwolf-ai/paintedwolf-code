@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/projectcontrib"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -771,6 +772,19 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	catalogSvc.Configure(moduleRoot, boot, surfaces)
 	catalogSvc.SetCatalogViewCache(catalogview.NewCache(moduleRoot, slog.Default()))
 	t.Cleanup(func() { catalogSvc.Stop() })
+
+	overlayB, ovErr := project.ResolveProjectOverlay(pB, sessB.WorkspaceRootID)
+	testutil.FailErr(t, "ResolveProjectOverlay B", ovErr)
+	if len(overlayB.Paths) == 0 || !surfaces.Applies(projectcontrib.SurfaceExtensionConfig, *pB) {
+		t.Fatalf("projectB overlay/trust not active: paths=%v applies=%v roots=%+v",
+			overlayB.Paths, surfaces.Applies(projectcontrib.SurfaceExtensionConfig, *pB), pB.Roots)
+	}
+	mergedB, _, mErr := extpacks.LoadMergedDesired(overlayB.Paths)
+	testutil.FailErr(t, "LoadMergedDesired B", mErr)
+	if len(mergedB.Disabled) == 0 {
+		t.Fatalf("LoadMergedDesired B returned empty Disabled for paths=%v (desiredPath=%s)",
+			overlayB.Paths, extpacks.ProjectDesiredPath(dirB))
+	}
 
 	viewA := catalogSvc.ViewForSessionID(ctx, sessA.ID)
 	viewB := catalogSvc.ViewForSessionID(ctx, sessB.ID)
