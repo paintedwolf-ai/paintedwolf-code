@@ -1,6 +1,6 @@
 //go:build linux
 
-package fseffect
+package unixsocket
 
 import (
 	"bytes"

@@ -264,12 +264,16 @@ func buildHostCallbacks(
 				existing = existing[len(existing)-maxSize:]
 			}
 			content := strings.Join(existing, "\n") + "\n"
-			rel, err := filepath.Rel(cwd, resolved)
+			rootDir := cwd
+			if evalCwd, evalErr := filepath.EvalSymlinks(cwd); evalErr == nil {
+				rootDir = evalCwd
+			}
+			rel, err := filepath.Rel(rootDir, resolved)
 			if err != nil {
 				return err
 			}
 			_, err = fseffect.Replace(fseffect.ReplaceRequest{
-				Location: fseffect.Location{Root: cwd, Rel: rel},
+				Location: fseffect.Location{Root: rootDir, Rel: rel},
 				Source:   bytes.NewReader([]byte(content)),
 				Mode:     0o600,
 			})
