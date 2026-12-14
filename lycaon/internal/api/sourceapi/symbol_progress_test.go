@@ -252,52 +252,103 @@ func TestSymbolExecutorResetsOnCatalogRefreshingWithoutEndlessLoop(t *testing.T)
 }
 
 func TestSymbolExecutorWatchUnprovenMixedGapsAndReset(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 2)
-	entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
-	testutil.FailErr(t, "acquire progress", err)
-	entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
-		return []projectsource.DeclarationSearchHit{
-			{RootID: p.Roots[0].ID, Path: "f000.go"},
-			{RootID: p.Roots[0].ID, Path: "f001.go"},
-		}, projectsource.DeclarationCoverage{
-			Gaps: []projectsource.DeclarationGap{
-				{Reason: projectsource.DeclarationWatchUnproven},
-				{Reason: "catalog_bounded", Count: 3},
-				{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
-			},
-		}, nil
-	}
-	release()
-
-	result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
-	testutil.FailErr(t, "execute mixed-gap symbol search", err)
-	if result.Exhaustive || result.Status != search.ResultStatusPartial {
-		t.Fatalf("expected partial non-exhaustive result, got exhaustive=%v status=%s", result.Exhaustive, result.Status)
-	}
-	var sawUnproven, sawBounded, sawBudget bool
-	for _, iss := range result.Issues {
-		switch iss.Reason {
-		case search.IssueWatchUnproven:
-			sawUnproven = true
-		case search.IssueCatalogBounded:
-			sawBounded = iss.Count == 3
-		case search.IssueSymbolBudget:
-			sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+	t.Run("watch_unproven alone prevents exhaustiveness", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		testutil.FailErr(t, "acquire progress", err)
+		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
 		}
-	}
-	if !sawUnproven || !sawBounded || !sawBudget {
-		t.Fatalf("mixed gaps lost or conflated: %+v", result.Issues)
-	}
+		release()
 
-	// Expire/reset the progress entry and confirm watch_unproven does not outlive it.
-	entry, release, err = e.progress.acquire(t.Context(), p, leg, nil, true)
-	testutil.FailErr(t, "reacquire progress", err)
-	entry.used = time.Now().Add(-symbolProgressTTL)
-	release()
+		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute watch_unproven symbol search", err)
+		if result.Exhaustive || result.Status != search.ResultStatusPartial || len(result.Issues) != 1 || result.Issues[0].Reason != search.IssueWatchUnproven {
+			t.Fatalf("expected non-exhaustive partial result with only watch_unproven: exhaustive=%v status=%s issues=%+v", result.Exhaustive, result.Status, result.Issues)
+		}
+	})
 
-	fresh, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
-	testutil.FailErr(t, "execute fresh symbol search after expiration", err)
-	if !fresh.Exhaustive || len(fresh.Issues) != 0 || len(fresh.Hits) != 2 {
-		t.Fatalf("expected clean exhaustive result after reset: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
-	}
+	t.Run("mixed gaps preserve catalog_bounded and symbol_budget alongside watch_unproven", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		entry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		testutil.FailErr(t, "acquire progress", err)
+		entry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+				{RootID: p.Roots[0].ID, Path: "f001.go"},
+			}, projectsource.DeclarationCoverage{
+				Gaps: []projectsource.DeclarationGap{
+					{Reason: projectsource.DeclarationWatchUnproven},
+					{Reason: "catalog_bounded", Count: 3},
+					{Reason: projectsource.DeclarationSymbolBudget, Count: 2, Limit: int(symbolRevalidateByteLimit)},
+				},
+			}, nil
+		}
+		release()
+
+		result, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute mixed-gap symbol search", err)
+		if result.Exhaustive || result.Status != search.ResultStatusPartial {
+			t.Fatalf("expected partial non-exhaustive result, got exhaustive=%v status=%s", result.Exhaustive, result.Status)
+		}
+		var sawUnproven, sawBounded, sawBudget bool
+		for _, iss := range result.Issues {
+			switch iss.Reason {
+			case search.IssueWatchUnproven:
+				sawUnproven = true
+			case search.IssueCatalogBounded:
+				sawBounded = iss.Count == 3
+			case search.IssueSymbolBudget:
+				sawBudget = iss.Count == 2 && iss.Limit == int(symbolRevalidateByteLimit)
+			}
+		}
+		if !sawUnproven || !sawBounded || !sawBudget {
+			t.Fatalf("mixed gaps lost or conflated: %+v", result.Issues)
+		}
+	})
+
+	t.Run("expired cached entry clears retained watch_unproven gap", func(t *testing.T) {
+		e, p, leg := symbolProgressFixture(t, 2)
+		expiredEntry, release, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		testutil.FailErr(t, "acquire progress", err)
+		expiredEntry.discovery = func(context.Context, projectsource.DeclarationSearchQuery) ([]projectsource.DeclarationSearchHit, projectsource.DeclarationCoverage, error) {
+			return []projectsource.DeclarationSearchHit{
+				{RootID: p.Roots[0].ID, Path: "f000.go"},
+			}, projectsource.DeclarationCoverage{
+				Limited: true,
+				Gaps:    []projectsource.DeclarationGap{{Reason: projectsource.DeclarationWatchUnproven}},
+			}, nil
+		}
+		release()
+
+		partial, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute partial watch_unproven slice", err)
+		if partial.Exhaustive || partial.Status != search.ResultStatusPartial {
+			t.Fatalf("expected partial slice with watch_unproven: exhaustive=%v status=%s issues=%+v", partial.Exhaustive, partial.Status, partial.Issues)
+		}
+
+		// Expire the actual cached entry after release() under the cache lock so
+		// withdraw() cannot overwrite entry.used with time.Now().
+		e.progress.mu.Lock()
+		expiredEntry.used = time.Now().Add(-symbolProgressTTL - time.Second)
+		e.progress.mu.Unlock()
+
+		reacquired, releaseNew, err := e.progress.acquire(t.Context(), p, leg, nil, true)
+		testutil.FailErr(t, "reacquire after expiry", err)
+		releaseNew()
+		if reacquired == expiredEntry {
+			t.Fatal("expected expired cached progress entry to be evicted and replaced")
+		}
+
+		fresh, err := search.NewRouter(nil, nil, e).Execute(t.Context(), &search.RoutedPlan{Symbol: leg}, 100)
+		testutil.FailErr(t, "execute fresh symbol search after expiry", err)
+		if !fresh.Exhaustive || len(fresh.Issues) != 0 || len(fresh.Hits) != 2 {
+			t.Fatalf("expected clean exhaustive result after expiry: exhaustive=%v hits=%d issues=%+v", fresh.Exhaustive, len(fresh.Hits), fresh.Issues)
+		}
+	})
 }
