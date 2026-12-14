@@ -323,6 +323,7 @@ jobs:
           ./internal/layeredfs/adapter/nfsdarwin
           ./internal/layeredfs/claim
           ./internal/lineage
+          ./internal/pythonnative
           ./internal/repochange
           ./internal/session/approvalstate
           ./internal/socketref

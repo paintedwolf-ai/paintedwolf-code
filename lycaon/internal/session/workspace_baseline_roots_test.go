@@ -8,7 +8,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -265,24 +264,5 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 	summary := workercompletion.SummarizeChangedEntries(gotEntries, nil)
 	if summary.Files != 3 || summary.Deleted != 1 || summary.Directories != 2 {
 		t.Fatalf("summary = %+v, want Files=3 Deleted=1 Directories=2", summary)
-	}
-}
-
-func TestDarwinDeviceIDPreservesBitPattern(t *testing.T) {
-	cases := []struct {
-		in   int32
-		want uint64
-	}{
-		{0, 0},
-		{1, 1},
-		{0x01000004, 0x01000004},
-		{math.MaxInt32, 0x000000007fffffff},
-		{-1, 0xffffffffffffffff},
-		{math.MinInt32, 0xffffffff80000000},
-	}
-	for _, tc := range cases {
-		if got := darwinDeviceID(tc.in); got != tc.want {
-			t.Fatalf("darwinDeviceID(%d) = %#x, want %#x", tc.in, got, tc.want)
-		}
 	}
 }

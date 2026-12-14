@@ -3,10 +3,15 @@
 package session
 
 import (
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -227,5 +232,54 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 	}
 	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
 		t.Fatalf("declined redirect created %s: %v", dirA, err)
+	}
+}
+
+type syntheticPathFileInfo struct {
+	sys any
+}
+
+func (syntheticPathFileInfo) Name() string       { return "workspace" }
+func (syntheticPathFileInfo) Size() int64        { return 0 }
+func (syntheticPathFileInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o755 }
+func (syntheticPathFileInfo) ModTime() time.Time { return time.Time{} }
+func (syntheticPathFileInfo) IsDir() bool        { return true }
+func (f syntheticPathFileInfo) Sys() any         { return f.sys }
+
+func TestCapturePathIdentityPreservesDeviceID(t *testing.T) {
+	var st syscall.Stat_t
+	devField := reflect.ValueOf(&st).Elem().FieldByName("Dev")
+	if !devField.IsValid() {
+		return
+	}
+	if devField.CanInt() {
+		cases := []struct {
+			in   int64
+			want uint64
+		}{
+			{0, 0},
+			{1, 1},
+			{0x01000004, 0x01000004},
+			{math.MaxInt32, 0x000000007fffffff},
+			{-1, 0xffffffffffffffff},
+			{math.MinInt32, 0xffffffff80000000},
+		}
+		for _, tc := range cases {
+			devField.SetInt(tc.in)
+			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
+			if !ok || id.Dev != tc.want {
+				t.Fatalf("capturePathIdentity(Dev=%d) = (%#x, %v), want (%#x, true)", tc.in, id.Dev, ok, tc.want)
+			}
+		}
+		return
+	}
+	if devField.CanUint() {
+		for _, want := range []uint64{0, 1, 0x01000004, math.MaxUint64} {
+			devField.SetUint(want)
+			id, ok := capturePathIdentity(syntheticPathFileInfo{sys: &st})
+			if !ok || id.Dev != want {
+				t.Fatalf("capturePathIdentity(Dev=%#x) = (%#x, %v), want (%#x, true)", want, id.Dev, ok, want)
+			}
+		}
 	}
 }
