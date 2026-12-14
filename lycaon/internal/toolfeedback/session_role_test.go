@@ -1,7 +1,6 @@
 package toolfeedback
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/curationctx"
@@ -35,7 +34,7 @@ func TestOccurrenceSessionRoleFollowsIdentityAndParent(t *testing.T) {
 	}
 }
 
-// BlockPlane.Evaluate publishes paintedwolf.session_role through the typed
+// BlockPlane publishes paintedwolf.session_role through the typed
 // binding from the real curationctx session parent link into compiled rules.
 func TestBlockPlanePublishesSessionRoleThroughCompiledRules(t *testing.T) {
 	rs := oar.NewRuleSet([]*oar.Rule{
@@ -63,42 +62,45 @@ func TestBlockPlanePublishesSessionRoleThroughCompiledRules(t *testing.T) {
 	cases := []struct {
 		name     string
 		sess     curationctx.Session
-		wantCode string
+		wantRule string
 	}{
 		{
 			name:     "coordinator_root_session",
 			sess:     curationctx.Session{SessionID: "root-1", ParentSessionID: "", Posture: "build", Mode: "auto", Surface: "worker"},
-			wantCode: "BP_COORDINATOR_ROLE",
+			wantRule: "BP_COORDINATOR_ROLE",
 		},
 		{
 			name:     "worker_child_session",
 			sess:     curationctx.Session{SessionID: "child-1", ParentSessionID: "root-1", Posture: "build", Mode: "auto", Surface: "coordinator"},
-			wantCode: "BP_WORKER_ROLE",
+			wantRule: "BP_WORKER_ROLE",
 		},
 		{
 			name:     "swapped_parent_only",
 			sess:     curationctx.Session{SessionID: "", ParentSessionID: "root-1", Posture: "build", Mode: "auto"},
-			wantCode: "BP_WORKER_ROLE",
+			wantRule: "BP_WORKER_ROLE",
 		},
 		{
 			name:     "unscoped_with_posture_and_mode",
 			sess:     curationctx.Session{SessionID: "", ParentSessionID: "", Posture: "build", Mode: "auto", Surface: "coordinator"},
-			wantCode: "",
+			wantRule: "",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := curationctx.WithSession(t.Context(), tc.sess)
-			err := bp.Evaluate(ctx, oar.AnchorToolPreInvoke, "read", "default", nil, nil)
-			if tc.wantCode == "" {
-				if err != nil {
-					t.Fatalf("Evaluate() = %v, want nil", err)
+			decision, err := bp.evaluateBlock(ctx, oar.AnchorToolPreInvoke, "read", "default", nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantRule == "" {
+				if decision != nil {
+					t.Fatalf("unscoped occurrence triggered %+v", decision)
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantCode) {
-				t.Fatalf("Evaluate() = %v, want error containing %q", err, tc.wantCode)
+			if decision == nil || decision.Rule != tc.wantRule || decision.Effect != oarcore.EffectBlock {
+				t.Fatalf("decision = %+v, want block by %q", decision, tc.wantRule)
 			}
 		})
 	}
