@@ -529,18 +529,28 @@ func host48RestartBoot2CheckpointAndPrompt() (checkpointReply, boot2Prompt strin
 		"Continue after restart at call 150, inspect pkg/mod151.go through pkg/mod297.go, and recover H48RestartAnchor001."
 }
 
-// pc11CountProjectedToolSchemas applies host Ask/Build tool clamping
-// (ask_tool_plan.go:42 clampAskMode, toolschema/projection.go:96-125) and
-// returns three separate counts:
-//   - wireTokens: billed Anthropic schema count ({"name","description","input_schema"})
-//   - fitTokens: foreground fit tool estimate (modelcall/request_budget.go:61-65)
-//   - oaiDelta: OpenAI {"type":"function","function":{...}} wrapper delta (wire_openai.go:88)
-func pc11CountProjectedToolSchemas(
+// pc11CoordinatorWatchConditions reads the coordinator profile's declared
+// watch_conditions from the shipped tool profiles (executor_tool_metadata.go:121-126).
+func pc11CoordinatorWatchConditions(profiles []sandbox.ToolProfile) []string {
+	for _, p := range profiles {
+		if p.ID == prompts.CoordinatorProfileID {
+			return slices.Clone(p.WatchConditions)
+		}
+	}
+	return nil
+}
+
+// pc11ProjectToolMetas applies host Ask/Build tool clamping and schema
+// projection (ask_tool_plan.go:42, executor_tool_metadata.go:121-155,
+// toolschema/projection.go:96-125, tools.ProjectProviderToolMeta) and returns
+// both the ordered provider ToolMetas and the ProjectedSchemas map for
+// prompts.TurnProjection (preparation.go:29-52).
+func pc11ProjectToolMetas(
 	catalog *toolschema.Config,
-	counter promptcachesim.UnitCounter,
+	watchConditions []string,
 	names []string,
 	askMode bool,
-) (wireTokens, fitTokens, oaiDelta int, err error) {
+) ([]tools.ToolMeta, map[string]map[string]any, error) {
 	hasWait := slices.Contains(names, "wait")
 	hasProgress := !askMode && slices.Contains(names, "update_progress")
 	buildEffects, err := toolcontract.NewCommandEffects(
@@ -549,7 +559,7 @@ func pc11CountProjectedToolSchemas(
 		toolcontract.CommandNetworkEgress,
 	)
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("construct build command effects: %w", err)
+		return nil, nil, fmt.Errorf("construct build command effects: %w", err)
 	}
 	opts := toolschema.ProjectOptions{
 		CommandReadOnly:     askMode,
@@ -557,6 +567,8 @@ func pc11CountProjectedToolSchemas(
 		AskMode:             askMode,
 	}
 	var unresolved []string
+	metas := make([]tools.ToolMeta, 0, len(names))
+	projected := make(map[string]map[string]any, len(names))
 	for _, name := range names {
 		meta, ok := catalog.ToolMeta(name)
 		if !ok {
@@ -564,16 +576,12 @@ func pc11CountProjectedToolSchemas(
 			continue
 		}
 		if askMode && (!tools.AllowedInAsk(tools.ToolMeta{Name: meta.Name}) || meta.Name == "ask_user") {
-			// clampAskMode drops non-Ask tools (e.g. update_progress) and headless
-			// Ask sessions omit ask_user, yielding the exact 11 projected Ask tools.
 			continue
 		}
 		desc := meta.Description
 		rawArgs := meta.ArgsSchema
-		if meta.Name == "command" {
-			// executor_tool_metadata.go:138-155: ProjectCommandMeta composes
-			// admitted command_effects fragments into Description and narrows
-			// read-only / park / progress parameters.
+		switch meta.Name {
+		case "command":
 			effects := buildEffects
 			externalHidden := false
 			if askMode {
@@ -591,59 +599,88 @@ func pc11CountProjectedToolSchemas(
 			if !hasWait {
 				rawArgs = toolschema.PruneCommandParkSchema(rawArgs)
 			}
+		case "watch":
+			if len(watchConditions) > 0 {
+				rawArgs = toolschema.PruneWaitConditionSchema(rawArgs, watchConditions)
+			}
 		}
 		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, rawArgs, opts)
-		// worker_tool_plan.go:186 -> tools.ProjectProviderToolMeta (provider_projection.go:10-23)
-		// trims descriptions and compacts update_progress.objective on provider sends.
 		provMeta := tools.ProjectProviderToolMeta(tools.ToolMeta{
 			Name:        meta.Name,
 			Description: desc,
 			ArgsSchema:  projArgs,
 		})
-		desc = provMeta.Description
-		projArgs = provMeta.ArgsSchema
+		metas = append(metas, provMeta)
+		if provMeta.ArgsSchema != nil {
+			projected[provMeta.Name] = provMeta.ArgsSchema
+		}
+	}
+	if len(unresolved) > 0 {
+		return nil, nil, fmt.Errorf("unresolved tool schema(s) in bundled catalog: %v", unresolved)
+	}
+	return metas, projected, nil
+}
+
+// pc11CountProjectedToolSchemas applies host Ask/Build tool clamping
+// (ask_tool_plan.go:42 clampAskMode, executor_tool_metadata.go:121-155,
+// toolschema/projection.go:96-125) and returns three separate counts:
+//   - wireTokens: billed Anthropic schema count ({"name","description","input_schema"})
+//   - fitTokens: foreground fit tool estimate (modelcall/request_budget.go:61-65)
+//   - oaiDelta: OpenAI {"type":"function","function":{...}} wrapper delta (wire_openai.go:88)
+func pc11CountProjectedToolSchemas(
+	catalog *toolschema.Config,
+	counter promptcachesim.UnitCounter,
+	names []string,
+	askMode bool,
+) (wireTokens, fitTokens, oaiDelta int, err error) {
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("load tool profiles: %w", err)
+	}
+	metas, _, err := pc11ProjectToolMetas(catalog, pc11CoordinatorWatchConditions(toolProfiles), names, askMode)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	for _, provMeta := range metas {
 		raw, mErr := json.Marshal(map[string]any{
-			"name":         meta.Name,
-			"description":  desc,
-			"input_schema": projArgs,
+			"name":         provMeta.Name,
+			"description":  provMeta.Description,
+			"input_schema": provMeta.ArgsSchema,
 		})
 		if mErr != nil {
-			return 0, 0, 0, fmt.Errorf("marshal projected tool schema %q: %w", name, mErr)
+			return 0, 0, 0, fmt.Errorf("marshal projected tool schema %q: %w", provMeta.Name, mErr)
 		}
 		nWire, cErr := counter.Count(string(raw))
 		if cErr != nil {
-			return 0, 0, 0, fmt.Errorf("count projected tool schema %q: %w", name, cErr)
+			return 0, 0, 0, fmt.Errorf("count projected tool schema %q: %w", provMeta.Name, cErr)
 		}
 		wireTokens += nWire
 
 		// modelcall/request_budget.go:61-65: name + description + 16 + marshaled args.
-		argsBytes, aErr := json.Marshal(projArgs)
+		argsBytes, aErr := json.Marshal(provMeta.ArgsSchema)
 		if aErr != nil {
-			return 0, 0, 0, fmt.Errorf("marshal projected args schema %q: %w", name, aErr)
+			return 0, 0, 0, fmt.Errorf("marshal projected args schema %q: %w", provMeta.Name, aErr)
 		}
-		fitTokens += tokenest.EstimateDefault(meta.Name) + tokenest.EstimateDefault(desc) + 16 + tokenest.EstimateDefault(string(argsBytes))
+		fitTokens += tokenest.EstimateDefault(provMeta.Name) + tokenest.EstimateDefault(provMeta.Description) + 16 + tokenest.EstimateDefault(string(argsBytes))
 
 		wrapped, wErr := json.Marshal(map[string]any{
 			"type": "function",
 			"function": map[string]any{
-				"name":        meta.Name,
-				"description": desc,
-				"parameters":  projArgs,
+				"name":        provMeta.Name,
+				"description": provMeta.Description,
+				"parameters":  provMeta.ArgsSchema,
 			},
 		})
 		if wErr != nil {
-			return 0, 0, 0, fmt.Errorf("marshal openai tool schema %q: %w", name, wErr)
+			return 0, 0, 0, fmt.Errorf("marshal openai tool schema %q: %w", provMeta.Name, wErr)
 		}
 		nWrap, wrapErr := counter.Count(string(wrapped))
 		if wrapErr != nil {
-			return 0, 0, 0, fmt.Errorf("count openai tool schema %q: %w", name, wrapErr)
+			return 0, 0, 0, fmt.Errorf("count openai tool schema %q: %w", provMeta.Name, wrapErr)
 		}
 		if nWrap > nWire {
 			oaiDelta += nWrap - nWire
 		}
-	}
-	if len(unresolved) > 0 {
-		return 0, 0, 0, fmt.Errorf("unresolved tool schema(s) in bundled catalog: %v", unresolved)
 	}
 	return wireTokens, fitTokens, oaiDelta, nil
 }
@@ -2380,10 +2417,15 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("load tool profiles: %w", err)
 	}
+	schemas, err := toolschema.LoadBundled()
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("load bundled tool schemas: %w", err)
+	}
 	mode := api.SessionModeAgent
 	if surfaceID == "observe_investigate" {
 		mode = api.SessionModeAsk
 	}
+	askMode := mode == api.SessionModeAsk
 	plan, err := surface.CompileToolPlan(surface.TurnProfile{
 		SurfaceID:   surfaceID,
 		SessionMode: mode,
@@ -2391,16 +2433,32 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("compile surface tool plan %s: %w", surfaceID, err)
 	}
+	declaredAgents := spawn.AmbientAllowedAgents()
+	if askMode {
+		declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
+	}
+	roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+	offered := plan.ImmediateNames()
+	_, projectedSchemas, err := pc11ProjectToolMetas(schemas, pc11CoordinatorWatchConditions(toolProfiles), offered, askMode)
+	if err != nil {
+		return prompts.Reader{}, fmt.Errorf("project tool schemas %s: %w", surfaceID, err)
+	}
 	reader, err := prompts.NewReader(prompts.HostFacts{
 		SessionMode:           string(mode),
 		Profiles:              toolProfiles,
+		Schemas:               schemas,
 		RootCount:             1,
-		CommandExternalHidden: mode == api.SessionModeAsk,
+		WebSearch:             true,
+		PythonSession:         toolcontract.PythonSession{HasProject: true, AskMode: askMode},
+		CommandExternalHidden: askMode,
+		SessionScratchDir:     "/tmp/pc11-scratch",
+		SpawnAllowlist:        roster.Effective,
 	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: surfaceID,
-		Plan:      plan,
-		Offered:   plan.ImmediateNames(),
+		ProfileID:        prompts.CoordinatorProfileID,
+		SurfaceID:        surfaceID,
+		Plan:             plan,
+		Offered:          offered,
+		ProjectedSchemas: projectedSchemas,
 	})
 	if err != nil {
 		return prompts.Reader{}, fmt.Errorf("new prompt reader %s: %w", surfaceID, err)
@@ -2647,10 +2705,15 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 		}
 		reader, err = prompts.DeclaredReader(stockCatalog, orchestration.ProfileRepoResearcher)
 	} else {
+		schemas, sErr := toolschema.LoadBundled()
+		if sErr != nil {
+			return "", fmt.Errorf("load bundled tool schemas for board: %w", sErr)
+		}
 		mode := api.SessionModeAgent
 		if surfaceID == "observe_investigate" {
 			mode = api.SessionModeAsk
 		}
+		askMode := mode == api.SessionModeAsk
 		plan, pErr := surface.CompileToolPlan(surface.TurnProfile{
 			SurfaceID:   surfaceID,
 			SessionMode: mode,
@@ -2658,16 +2721,31 @@ func pc11RenderBoardOrientationInject(workload, surfaceID string, isWorker bool,
 		if pErr != nil {
 			return "", fmt.Errorf("compile surface plan %s: %w", surfaceID, pErr)
 		}
+		declaredAgents := spawn.AmbientAllowedAgents()
+		if askMode {
+			declaredAgents = prompts.ReadOnlyAgents(declaredAgents)
+		}
+		roster := inject.ResolveAgentRoster(surfaceID, declaredAgents, 1, false, true)
+		_, projectedSchemas, pErr := pc11ProjectToolMetas(schemas, pc11CoordinatorWatchConditions(toolProfiles), offered, askMode)
+		if pErr != nil {
+			return "", fmt.Errorf("project tool schemas for board %s: %w", surfaceID, pErr)
+		}
 		reader, err = prompts.NewReader(prompts.HostFacts{
 			SessionMode:           string(mode),
 			Profiles:              toolProfiles,
+			Schemas:               schemas,
 			RootCount:             1,
-			CommandExternalHidden: mode == api.SessionModeAsk,
+			WebSearch:             true,
+			PythonSession:         toolcontract.PythonSession{HasProject: true, AskMode: askMode},
+			CommandExternalHidden: askMode,
+			SessionScratchDir:     "/tmp/pc11-scratch",
+			SpawnAllowlist:        roster.Effective,
 		}, prompts.TurnProjection{
-			ProfileID: prompts.CoordinatorProfileID,
-			SurfaceID: surfaceID,
-			Plan:      plan,
-			Offered:   offered,
+			ProfileID:        prompts.CoordinatorProfileID,
+			SurfaceID:        surfaceID,
+			Plan:             plan,
+			Offered:          offered,
+			ProjectedSchemas: projectedSchemas,
 		})
 	}
 	if err != nil {
@@ -7572,6 +7650,22 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	testutil.FailErr(t, "CompileToolPlan observe_investigate Ask", err)
 	if askPlan.Addressable("update_progress") || askPlan.Addressable("ask_user") {
 		t.Fatalf("observe_investigate in Ask mode without active workflow must omit update_progress and ask_user")
+	}
+	// Verify shared pc11ProjectToolMetas prunes read-only command fields in Ask mode
+	// and preserves coordinator watch_conditions.
+	toolProfiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	_, askProjected, err := pc11ProjectToolMetas(catalog, pc11CoordinatorWatchConditions(toolProfiles), askList, true)
+	testutil.FailErr(t, "pc11ProjectToolMetas ask", err)
+	if cmdProps, ok := askProjected["command"]["properties"].(map[string]any); ok {
+		for _, pruned := range toolschema.CommandReadOnlyPrunedFields() {
+			if _, stillPresent := cmdProps[pruned]; stillPresent {
+				t.Fatalf("Ask-projected command schema must prune %q", pruned)
+			}
+		}
+	}
+	if _, hasWatch := askProjected["watch"]; !hasWatch {
+		t.Fatalf("Ask-projected schemas must retain watch")
 	}
 	for _, surfaceID := range []string{"observe_investigate", "implement_investigate"} {
 		rdr, rErr := pc11CompileSurfaceToolPlan(surfaceID)
