@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+// EvaluateCondition parses and evaluates a condition in package oarcore tests.
+func EvaluateCondition(source string, env *Environment, facts map[string]any, functions map[string]func(any) (any, error)) (bool, error) {
+	if strings.TrimSpace(source) == "" {
+		return true, nil
+	}
+	rule, err := CompileCondition(source, env)
+	if err != nil {
+		return false, err
+	}
+	return rule.EvaluateCondition(facts, functions)
+}
+
 func TestEvaluateConditionRuntime(t *testing.T) {
 	env := sharedTestEnv(t, nil)
 	ok, err := EvaluateCondition("", env, map[string]any{}, nil)
