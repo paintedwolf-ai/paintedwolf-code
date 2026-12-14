@@ -52,19 +52,20 @@ func (b *Runtime) Build(ctx context.Context, options Options, database *db.Store
 		b.Client = llm.WrapLLMClientIfDebug(b.Client, "mock")
 	}
 
-	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime)
+	var modelFeedOverride *modelfeed.Feed
+	if options.ModelFeedDocument != "" {
+		modelFeedOverride, err = fixtureModelFeed(options.ModelFeedDocument, dataDir)
+		if err != nil {
+			return fmt.Errorf("model feed fixture: %w", err)
+		}
+	}
+
+	b.Service, err = llm.NewService(ctx, b.Client, options.LocalRuntime, modelFeedOverride)
 	if err != nil {
 		return fmt.Errorf("llm service: %w", err)
 	}
 	service := b.Service
 	resources.Track("llm-service", 45, service.Close)
-	if options.ModelFeedDocument != "" {
-		feed, err := fixtureModelFeed(options.ModelFeedDocument, dataDir)
-		if err != nil {
-			return fmt.Errorf("model feed fixture: %w", err)
-		}
-		service.Registry.SetModelFeed(ctx, feed)
-	}
 	if !mockEnabled && (b.Service == nil || b.Service.Registry == nil || !b.Service.Registry.AnyConfigured()) {
 		slog.WarnContext(ctx, "no LLM provider configured; prompts will fail until a provider API key is set")
 	}

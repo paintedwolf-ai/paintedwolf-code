@@ -183,3 +183,15 @@ func TestFeedResolvesAgainOnSameHostRedirect(t *testing.T) {
 		t.Fatalf("err=%v resolutions=%d transports=%d", err, calls, tr.closed)
 	}
 }
+
+func TestNewFeedTransportDisablesKeepAlivesAndHTTP2(t *testing.T) {
+	target, err := url.Parse("https://feed.example/api.json")
+	testutil.FailErr(t, "parse feed url", err)
+	tr := newFeedTransport(target, []netip.Addr{netip.MustParseAddr("8.8.8.8")})
+	if !tr.DisableKeepAlives {
+		t.Fatal("feed transport must disable keep-alives for one-shot hops")
+	}
+	if tr.ForceAttemptHTTP2 {
+		t.Fatal("feed transport must disable HTTP/2 pooling for one-shot hops")
+	}
+}

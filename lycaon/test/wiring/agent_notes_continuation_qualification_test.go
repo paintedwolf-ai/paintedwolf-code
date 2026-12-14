@@ -659,7 +659,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 
 	writeAnthropicLocalCatalog(t, storeDir, anthropicSrv.URL())
 
-	h := BuildForTestAt(t, storeDir)
+	h := BuildForTestAt(t, storeDir, WithModelFeedFixture())
 	h.Start(t)
 
 	llmSvc := h.Sessions.Manager.Coordinator.Model.LLMService
@@ -1243,7 +1243,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	genBeforeClose := viewAccepted.Generation
 	testutil.FailErr(t, "close initial host before reopen", h.Close())
 
-	reopened := BuildForTestAt(t, storeDir)
+	reopened := BuildForTestAt(t, storeDir, WithModelFeedFixture())
 	reopened.Start(t)
 	reopenCtx := reopened.OwnerCtx(t, ctx)
 
@@ -1539,7 +1539,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	testutil.FailErr(t, "seed previous ContinuationFormat view", reopened.Store.Compaction.PutCompactionView(reopenCtx, sess.ID, staleView))
 	testutil.FailErr(t, "close reopened host before format rebuild", reopened.Close())
 
-	reopenFmt1 := BuildForTestAt(t, storeDir)
+	reopenFmt1 := BuildForTestAt(t, storeDir, WithModelFeedFixture())
 	reopenFmt1.Start(t)
 	reopenFmt1Ctx := reopenFmt1.OwnerCtx(t, ctx)
 	if _, ok, err := reopenFmt1.Store.Compaction.GetCompactionView(reopenFmt1Ctx, sess.ID); err != nil || ok {
@@ -1566,7 +1566,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	rebuiltGen := rebuiltView.Generation
 	testutil.FailErr(t, "close reopenFmt1", reopenFmt1.Close())
 
-	reopenFmt2 := BuildForTestAt(t, storeDir)
+	reopenFmt2 := BuildForTestAt(t, storeDir, WithModelFeedFixture())
 	reopenFmt2.Start(t)
 	reopenFmt2Ctx := reopenFmt2.OwnerCtx(t, ctx)
 	reusedAfterRebuild, ok, err := reopenFmt2.Store.Compaction.GetCompactionView(reopenFmt2Ctx, sess.ID)

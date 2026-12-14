@@ -608,7 +608,7 @@ func TestServiceStartupRequiresAdmittedIncludedModel(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	configtest.Overlay(t, map[config.Rel]string{config.ModelPolicy: emptyModelPolicyYAML})
 	t.Setenv("LYCAON_NATIVEGEN_MODEL_DIR", t.TempDir())
-	svc, err := NewService(t.Context(), nil, nil)
+	svc, err := NewService(t.Context(), nil, nil, nil)
 	testutil.FailErr(t, "create service", err)
 	t.Cleanup(func() { _ = svc.Close(t.Context()) })
 	if _, ok := svc.Catalog.Get(IncludedProviderID); !ok {

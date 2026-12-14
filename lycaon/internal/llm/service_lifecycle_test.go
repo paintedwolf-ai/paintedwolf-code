@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
+	"github.com/lycaon/lycaon/internal/modelfeed"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -47,7 +48,7 @@ func TestCanceledServiceAllocationDoesNotCreateDeviceState(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, filepath.Join(home, "device"))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	service, err := NewService(ctx, nil, nil)
+	service, err := NewService(ctx, nil, nil, nil)
 	if service != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled allocation = %v, %v", service, err)
 	}
@@ -93,7 +94,7 @@ func TestCanceledAllocationDrainsInitialProviderDiscovery(t *testing.T) {
 			done := make(chan result, 1)
 			go func() {
 				if kind == "service" {
-					service, err := NewService(ctx, nil, nil)
+					service, err := NewService(ctx, nil, nil, nil)
 					done <- result{service != nil, err}
 					return
 				}
@@ -167,7 +168,7 @@ func TestGenerationStoreFailureKeepsExternalProviderAccessible(t *testing.T) {
 	store := modelstore.New(dir, nil)
 	local := nativegen.Availability{Store: store, Runtime: nativegen.NewRuntime(nativegen.RuntimeConfig{ModelStore: store})}
 	t.Cleanup(func() { _ = local.Runtime.Close() })
-	svc, err := NewService(t.Context(), nil, &local)
+	svc, err := NewService(t.Context(), nil, &local, nil)
 	testutil.FailErr(t, "start configured providers", err)
 	t.Cleanup(func() { _ = svc.Close(t.Context()) })
 	if status := svc.Registry.LocalGenerationStatus(); status.State != "unavailable" || status.Detail == "" {
@@ -214,5 +215,33 @@ func TestServiceCloseReleasesIdleDiscoverySocket(t *testing.T) {
 	case <-closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("discovery peer still connected after service closed")
+	}
+}
+
+func TestNewServiceUsesSuppliedModelFeed(t *testing.T) {
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	t.Setenv("LYCAON_LLM_MOCK", "")
+	refreshed := make(chan string, 1)
+	feed, err := modelfeed.New(modelfeed.Options{
+		CacheDir: t.TempDir(),
+		GetBytes: func(_ context.Context, rawURL string) ([]byte, error) {
+			select {
+			case refreshed <- rawURL:
+			default:
+			}
+			return []byte(`{}`), nil
+		},
+	})
+	testutil.FailErr(t, "create fixture feed", err)
+	svc, err := NewService(t.Context(), nil, nil, feed)
+	testutil.FailErr(t, "create service with fixture feed", err)
+	t.Cleanup(func() { testutil.FailErr(t, "close service", svc.Close(t.Context())) })
+	if got := svc.Registry.ModelFeed(); got != feed {
+		t.Fatalf("registry model feed = %p, want supplied %p", got, feed)
+	}
+	select {
+	case <-refreshed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("startup refresh did not use supplied model feed")
 	}
 }

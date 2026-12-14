@@ -21,7 +21,9 @@ import (
 )
 
 // NewService loads catalog, credentials, policy, registry, and router.
-func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability) (*Service, error) {
+// When modelFeed is non-nil, it is installed before startup refresh begins so
+// callers supplying a fixture feed never dial the live model feed.
+func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.Availability, modelFeed *modelfeed.Feed) (*Service, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -46,9 +48,13 @@ func NewService(ctx context.Context, mock modelcall.LLMClient, local *nativegen.
 		return nil, err
 	}
 	registry.thinkingPolicy.Store(policy)
-	feed, feedErr := modelfeed.New(modelfeed.Options{})
-	if feedErr != nil {
-		return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.Close(context.WithoutCancel(ctx)))
+	feed := modelFeed
+	if feed == nil {
+		var feedErr error
+		feed, feedErr = modelfeed.New(modelfeed.Options{})
+		if feedErr != nil {
+			return nil, errors.Join(fmt.Errorf("modelfeed: %w", feedErr), registry.Close(context.WithoutCancel(ctx)))
+		}
 	}
 	registry.SetModelFeed(ctx, feed)
 	if err := ctx.Err(); err != nil {
