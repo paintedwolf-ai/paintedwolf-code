@@ -16,6 +16,12 @@ MAX_TRANSACTIONS = 128
 MAX_DOCUMENT = 16 << 10
 
 
+class NativeInput(TypedDict):
+    format_version: int
+    binding: evidence.ExecutionBinding
+    vm_id: str
+
+
 class Focus(TypedDict):
     launch: dict
     entry: dict

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 from ..support_matrix import native_dispatch
-from ..installed_evidence import ReleaseSnapshot, object_fields
+from ..installed_evidence import ReleaseSnapshot, fresh_package, object_fields
 from ..campaign.environment import CompletedQuery, package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
 from .native_workflows import PACKAGE, native_lock, prepare_install, query
@@ -75,8 +75,7 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
     output.mkdir(parents=True, mode=0o700, exist_ok=False)
     evidence = output / 'evidence'
     evidence.mkdir()
-    inputs = {'native_packages': {'format_version': 1, 'current_package': str(packages / artifact_id),
-        'installation': {'operation': 'fresh-install', 'expected_absent': True}}}
+    inputs = {'native_packages': fresh_package(packages / artifact_id)}
     installed = prepare_install(final, source, artifact_id, packages, install, inputs, evidence)
     report = {'format_version': 1, 'execution': execution, 'status': 'failed', 'bootstrap_only': True,
         'gui_initialized': False, 'pristine_operating_system': False, 'installation': installed,

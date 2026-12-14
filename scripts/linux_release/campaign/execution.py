@@ -181,7 +181,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
         execution_binding = execution.copy()
         mailbox = Mailbox(execution_binding, input_vm_id)
         mailbox.create()
-        binding['native_input'] = {'format_version': 1, 'vm_id': input_vm_id, 'binding': execution_binding}
+        binding['native_input'] = mailbox.native_input()
     if case_inputs is not None:
         binding["case_inputs"] = case_inputs
     if transaction is not None:

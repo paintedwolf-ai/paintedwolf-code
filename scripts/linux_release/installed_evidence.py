@@ -27,6 +27,20 @@ class ExecutionBinding(TypedDict):
     variant_id: str
 
 
+class NativePackagePath(TypedDict):
+    format_version: int
+    current_package: str
+
+
+class NativePackageInput(NativePackagePath, total=False):
+    installation: dict
+
+
+def fresh_package(path: Path) -> NativePackageInput:
+    return NativePackageInput(format_version=1, current_package=str(path),
+                              installation={'operation': 'fresh-install', 'expected_absent': True})
+
+
 class CaseResult(TypedDict):
     id: str
     status: str
