@@ -2,8 +2,14 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -86,28 +92,93 @@ func TestCollectAndGenerateOARFactKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectOARFactKeyEntries: %v", err)
 	}
+	wantEntries := map[string]oarFactKeyEntry{
+		"KeySharedFlag": {
+			varName: "KeySharedFlag", published: "shared_flag",
+			goType: "bool", oarType: "oarcore.TypeBool",
+		},
+		"KeyHostSharedFlag": {
+			varName: "KeyHostSharedFlag", published: "testhost.shared_flag",
+			goType: "bool", oarType: "oarcore.TypeBool",
+		},
+		"KeyCountVal": {
+			varName: "KeyCountVal", published: "count_val",
+			goType: "int64", oarType: "oarcore.TypeInt",
+		},
+		"KeyRatioVal": {
+			varName: "KeyRatioVal", published: "ratio_val",
+			goType: "float64", oarType: "oarcore.TypeDouble",
+		},
+		"KeyLabelVal": {
+			varName: "KeyLabelVal", published: "label_val",
+			goType: "string", oarType: "oarcore.TypeString",
+		},
+		"KeyItemsVal": {
+			varName: "KeyItemsVal", published: "items_val",
+			goType: "[]string", oarType: "oarcore.TypeListString", profile: "std.list",
+		},
+		"KeyMetaVal": {
+			varName: "KeyMetaVal", published: "meta_val",
+			goType: "map[string]any", oarType: "oarcore.TypeMap",
+		},
+		"KeyRecordsVal": {
+			varName: "KeyRecordsVal", published: "records_val",
+			goType: "[]map[string]any", oarType: "oarcore.TypeListMap",
+		},
+		"KeyMutates": {
+			varName: "KeyMutates", published: "testhost.mutates",
+			goType: "bool", oarType: "oarcore.TypeBool", toolProp: "mutates_path",
+		},
+		"KeyCanRead": {
+			varName: "KeyCanRead", published: "testhost.can_read",
+			goType: "bool", oarType: "oarcore.TypeBool", canCall: "can_read",
+		},
+	}
+	if len(entries) != len(wantEntries) {
+		t.Fatalf("collectOARFactKeyEntries returned %d entries, want %d", len(entries), len(wantEntries))
+	}
+	for _, got := range entries {
+		want, ok := wantEntries[got.varName]
+		if !ok {
+			t.Errorf("unexpected collected entry %+v", got)
+			continue
+		}
+		if got != want {
+			t.Errorf("entry %s = %+v, want %+v", got.varName, got, want)
+		}
+	}
+
 	src, err := generateOARFactKeysSource(entries)
 	if err != nil {
 		t.Fatalf("generateOARFactKeysSource: %v", err)
 	}
-	text := string(src)
-	for _, want := range []string{
-		`KeySharedFlag`,
-		`NewFactKey[bool]("shared_flag", oarcore.TypeBool)`,
-		`KeyHostSharedFlag`,
-		`NewFactKey[bool]("testhost.shared_flag", oarcore.TypeBool)`,
-		`NewFactKey[int64]("count_val", oarcore.TypeInt)`,
-		`NewFactKey[float64]("ratio_val", oarcore.TypeDouble)`,
-		`NewFactKey[string]("label_val", oarcore.TypeString)`,
-		`NewProfileFactKey[[]string]("items_val", oarcore.TypeListString, "std.list")`,
-		`NewFactKey[map[string]any]("meta_val", oarcore.TypeMap)`,
-		`NewFactKey[[]map[string]any]("records_val", oarcore.TypeListMap)`,
-		`{Property: "mutates_path", Key: KeyMutates}`,
-		`"can_read": KeyCanRead`,
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("generated OAR fact keys source missing %q", want)
+	parsedKeys, parsedToolProps, parsedCanCall := parseGeneratedOARFactKeys(t, src)
+	if len(parsedKeys) != len(wantEntries) {
+		t.Fatalf("parsed %d key declarations, want %d", len(parsedKeys), len(wantEntries))
+	}
+	for name, want := range wantEntries {
+		got, ok := parsedKeys[name]
+		if !ok {
+			t.Errorf("generated source missing var %s", name)
+			continue
 		}
+		wantFn := "NewFactKey"
+		if want.profile != "" {
+			wantFn = "NewProfileFactKey"
+		}
+		if got.fn != wantFn || got.goType != want.goType || got.published != want.published ||
+			got.oarType != want.oarType || got.profile != want.profile {
+			t.Errorf("generated var %s = %+v, want fn=%s goType=%s published=%s oarType=%s profile=%q",
+				name, got, wantFn, want.goType, want.published, want.oarType, want.profile)
+		}
+	}
+	wantToolProps := map[string]string{"mutates_path": "KeyMutates"}
+	if !maps.Equal(parsedToolProps, wantToolProps) {
+		t.Errorf("generatedToolPropertyFacts = %v, want %v", parsedToolProps, wantToolProps)
+	}
+	wantCanCall := map[string]string{"can_read": "KeyCanRead"}
+	if !maps.Equal(parsedCanCall, wantCanCall) {
+		t.Errorf("generatedCanCallFactKeys = %v, want %v", parsedCanCall, wantCanCall)
 	}
 
 	badEnv := &oarcore.Environment{
@@ -118,6 +189,118 @@ func TestCollectAndGenerateOARFactKeys(t *testing.T) {
 	if _, err := collectOARFactKeyEntries(decl, badEnv); err == nil {
 		t.Fatal("collectOARFactKeyEntries accepted unsupported fact type, want error")
 	}
+}
+
+type parsedFactKeyDecl struct {
+	fn        string
+	goType    string
+	published string
+	oarType   string
+	profile   string
+}
+
+func parseGeneratedOARFactKeys(t *testing.T, src []byte) (
+	keys map[string]parsedFactKeyDecl,
+	toolProps map[string]string,
+	canCall map[string]string,
+) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "fact_keys.generated.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse generated OAR fact keys source: %v", err)
+	}
+	keys = make(map[string]parsedFactKeyDecl)
+	toolProps = make(map[string]string)
+	canCall = make(map[string]string)
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
+				continue
+			}
+			name := vs.Names[0].Name
+			switch name {
+			case "generatedToolPropertyFacts":
+				lit, ok := vs.Values[0].(*ast.CompositeLit)
+				if !ok {
+					t.Fatalf("generatedToolPropertyFacts value is %T, want *ast.CompositeLit", vs.Values[0])
+				}
+				for _, elt := range lit.Elts {
+					item, ok := elt.(*ast.CompositeLit)
+					if !ok {
+						t.Fatalf("tool property element is %T, want *ast.CompositeLit", elt)
+					}
+					var prop, key string
+					for _, field := range item.Elts {
+						kv, ok := field.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						switch types.ExprString(kv.Key) {
+						case "Property":
+							prop = mustUnquoteASTString(t, kv.Value)
+						case "Key":
+							key = types.ExprString(kv.Value)
+						}
+					}
+					toolProps[prop] = key
+				}
+			case "generatedCanCallFactKeys":
+				lit, ok := vs.Values[0].(*ast.CompositeLit)
+				if !ok {
+					t.Fatalf("generatedCanCallFactKeys value is %T, want *ast.CompositeLit", vs.Values[0])
+				}
+				for _, elt := range lit.Elts {
+					kv, ok := elt.(*ast.KeyValueExpr)
+					if !ok {
+						t.Fatalf("can-call element is %T, want *ast.KeyValueExpr", elt)
+					}
+					canCall[mustUnquoteASTString(t, kv.Key)] = types.ExprString(kv.Value)
+				}
+			default:
+				call, ok := vs.Values[0].(*ast.CallExpr)
+				if !ok {
+					t.Fatalf("var %s value is %T, want *ast.CallExpr", name, vs.Values[0])
+				}
+				idx, ok := call.Fun.(*ast.IndexExpr)
+				if !ok {
+					t.Fatalf("var %s call target is %T, want *ast.IndexExpr", name, call.Fun)
+				}
+				if len(call.Args) < 2 || len(call.Args) > 3 {
+					t.Fatalf("var %s call has %d args, want 2 or 3", name, len(call.Args))
+				}
+				parsed := parsedFactKeyDecl{
+					fn:        types.ExprString(idx.X),
+					goType:    types.ExprString(idx.Index),
+					published: mustUnquoteASTString(t, call.Args[0]),
+					oarType:   types.ExprString(call.Args[1]),
+				}
+				if len(call.Args) == 3 {
+					parsed.profile = mustUnquoteASTString(t, call.Args[2])
+				}
+				keys[name] = parsed
+			}
+		}
+	}
+	return keys, toolProps, canCall
+}
+
+func mustUnquoteASTString(t *testing.T, expr ast.Expr) string {
+	t.Helper()
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		t.Fatalf("expected string literal, got %T (%s)", expr, types.ExprString(expr))
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		t.Fatalf("unquote %s: %v", lit.Value, err)
+	}
+	return s
 }
 
 func TestReviewFactsValidationAndSync(t *testing.T) {
