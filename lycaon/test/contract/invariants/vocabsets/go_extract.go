@@ -42,7 +42,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 			}
 			out = append(out, LiteralSet{
 				File:       rel,
-				Location:   goUse(lit, parents),
+				Location:   goUse(info, lit, parents),
 				TableValue: goTableValue(info, lit, r.Go().Module),
 				Domain:     goDomain(info, lit, vocabs, r.Go().Module),
 				Exhaustive: goValueProjection(info, lit),
@@ -60,7 +60,7 @@ func extractGoSets(r *invariants.Run) []LiteralSet {
 
 // Identify direct package tables separately from local declarations and
 // assignments. An unrelated use in the same file must remain visible.
-func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
+func goUse(info *types.Info, lit *ast.CompositeLit, parents []ast.Node) string {
 	var scope, name string
 	var fields []string
 	for _, node := range parents {
@@ -81,6 +81,15 @@ func goUse(lit *ast.CompositeLit, parents []ast.Node) string {
 		case *ast.AssignStmt:
 			if len(p.Lhs) == 1 && len(p.Rhs) == 1 && p.Rhs[0] == lit {
 				name = types.ExprString(p.Lhs[0])
+			}
+		}
+	}
+	// Keep fields of separately appended records distinct from a returned
+	// map in the same function, even when they have overlapping keys.
+	if info != nil && len(parents) > 0 {
+		if call, ok := parents[len(parents)-1].(*ast.CallExpr); ok && len(call.Args) >= 2 && call.Args[0] != lit {
+			if id, ok := call.Fun.(*ast.Ident); ok && info.Uses[id] == types.Universe.Lookup("append") {
+				return scope + "/append(" + types.ExprString(call.Args[0]) + ")"
 			}
 		}
 	}
