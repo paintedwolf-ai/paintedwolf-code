@@ -321,8 +321,26 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if viewErr != nil || !ok || failedView.Continuation == nil {
 		t.Fatalf("failed synthesis did not retain a view: ok=%v err=%v", ok, viewErr)
 	}
-	if failedView.Continuation.Reason != "references_only" || failedView.CoveredThroughOrd == 0 {
-		t.Fatalf("failed synthesis view = reason:%q covered:%d, want references_only with coverage", failedView.Continuation.Reason, failedView.CoveredThroughOrd)
+	if failedView.Continuation.Reason != "references_only" || failedView.Continuation.ThroughOrd == 0 || failedView.Continuation.SummaryThroughOrd != 0 || failedView.CoveredThroughOrd <= failedView.Continuation.ThroughOrd {
+		t.Fatalf("failed synthesis view = reason:%q through:%d summary_through:%d covered:%d, want references_only with through>0, summary_through==0, covered>through",
+			failedView.Continuation.Reason, failedView.Continuation.ThroughOrd, failedView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
+	}
+	var retainedTail []api.Message
+	for _, msg := range failedView.Messages {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			continue
+		}
+		if msg.Ord <= failedView.Continuation.ThroughOrd || msg.Ord > failedView.CoveredThroughOrd {
+			t.Fatalf("failed synthesis retained row %q ord=%d outside (%d, %d]", msg.ID, msg.Ord, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+		}
+		retainedTail = append(retainedTail, msg)
+	}
+	if len(retainedTail) == 0 {
+		t.Fatalf("failed synthesis view has no retained tail rows between through_ord=%d and covered_through_ord=%d", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+	}
+	lastRetained := retainedTail[len(retainedTail)-1]
+	if lastRetained.Ord != failedView.CoveredThroughOrd || (failedView.CoveredThroughID != "" && lastRetained.ID != failedView.CoveredThroughID) {
+		t.Fatalf("failed synthesis last retained row = id:%q ord:%d, want id:%q covered_through_ord:%d", lastRetained.ID, lastRetained.Ord, failedView.CoveredThroughID, failedView.CoveredThroughOrd)
 	}
 	assertSeedIntact("after failure")
 
@@ -337,15 +355,45 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		t.Fatalf("immediate retry did not dispatch a provider request: before=%d after=%d", reqsBeforeRetry, len(capture.requests))
 	}
 	retryReq := capture.requests[reqsBeforeRetry]
-	deliveredRecovery := false
-	for _, msg := range retryReq.Messages {
-		if messageview.IsCompactionSummary(msg.ContentParts) && strings.Contains(msg.Content, fmt.Sprintf("%d", failedView.Continuation.ThroughOrd)) {
-			deliveredRecovery = true
+	summaryIdx := -1
+	var summaryMsg api.Message
+	for i, msg := range retryReq.Messages {
+		if messageview.IsCompactionSummary(msg.ContentParts) {
+			summaryIdx = i
+			summaryMsg = msg
 			break
 		}
 	}
-	if !deliveredRecovery {
-		t.Fatalf("immediate retry request did not carry the published recovery view (through_ord=%d, covered_through_ord=%d)", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+	if summaryIdx < 0 {
+		t.Fatalf("immediate retry request did not carry a compaction continuation message")
+	}
+	refBoundary := fmt.Sprintf("[host:compacted history through ordinal %d]", failedView.Continuation.ThroughOrd)
+	compactBoundary := fmt.Sprintf("Canonical observations through ordinal %d remain on record.", failedView.Continuation.ThroughOrd)
+	if !strings.Contains(summaryMsg.Content, refBoundary) && !strings.Contains(summaryMsg.Content, compactBoundary) {
+		t.Fatalf("immediate retry continuation message did not carry rendered through_ord=%d boundary (covered_through_ord=%d): %q", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd, summaryMsg.Content)
+	}
+	if !strings.Contains(summaryMsg.Content, "Some covered observations have no accepted prose summary.") {
+		t.Fatalf("immediate retry continuation message missing reference-only notice: %q", summaryMsg.Content)
+	}
+	for _, msg := range retryReq.Messages {
+		if msg.Ord > 0 && msg.Ord <= failedView.Continuation.ThroughOrd {
+			t.Fatalf("immediate retry request leaked compacted row %q ord=%d <= through_ord=%d", msg.ID, msg.Ord, failedView.Continuation.ThroughOrd)
+		}
+	}
+	searchFrom := summaryIdx + 1
+	for _, wantTail := range retainedTail {
+		foundIdx := -1
+		for i := searchFrom; i < len(retryReq.Messages); i++ {
+			gotMsg := retryReq.Messages[i]
+			if gotMsg.ID == wantTail.ID && gotMsg.Ord == wantTail.Ord && gotMsg.Role == wantTail.Role && gotMsg.Content == wantTail.Content {
+				foundIdx = i
+				break
+			}
+		}
+		if foundIdx < 0 {
+			t.Fatalf("immediate retry request missing retained tail row id=%q ord=%d (covered_through_ord=%d)", wantTail.ID, wantTail.Ord, failedView.CoveredThroughOrd)
+		}
+		searchFrom = foundIdx + 1
 	}
 	assembledInput := modelcall.EstimateRequestInput(retryReq)
 	headroom := min(1024, max(0, cfg.ModelContextWindow/8))
@@ -391,8 +439,21 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 	if viewErr != nil || !ok || retryView.Continuation == nil {
 		t.Fatalf("enrichment view: ok=%v err=%v", ok, viewErr)
 	}
-	if retryView.Continuation.Reason == "references_only" || retryView.Continuation.SummaryThroughOrd <= failedView.CoveredThroughOrd {
-		t.Fatalf("enrichment did not summarize past failed baseline: reason=%q summary_through_ord=%d failed_covered=%d", retryView.Continuation.Reason, retryView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd)
+	t.Logf("recovery_ordinal_boundaries: failed_through=%d failed_summary=%d failed_covered=%d enriched_through=%d enriched_summary=%d enriched_covered=%d",
+		failedView.Continuation.ThroughOrd, failedView.Continuation.SummaryThroughOrd, failedView.CoveredThroughOrd,
+		retryView.Continuation.ThroughOrd, retryView.Continuation.SummaryThroughOrd, retryView.CoveredThroughOrd)
+	if retryView.Continuation.Reason == "references_only" ||
+		retryView.Continuation.SummaryThroughOrd <= failedView.Continuation.SummaryThroughOrd ||
+		retryView.Continuation.SummaryThroughOrd <= failedView.Continuation.ThroughOrd ||
+		retryView.Continuation.ThroughOrd < retryView.Continuation.SummaryThroughOrd ||
+		retryView.Continuation.ThroughOrd <= failedView.Continuation.ThroughOrd {
+		t.Fatalf("enrichment did not advance summary coverage past failed continuation boundary: reason=%q summary_through=%d through=%d failed_summary=%d failed_through=%d",
+			retryView.Continuation.Reason, retryView.Continuation.SummaryThroughOrd, retryView.Continuation.ThroughOrd,
+			failedView.Continuation.SummaryThroughOrd, failedView.Continuation.ThroughOrd)
+	}
+	if retryView.CoveredThroughOrd <= failedView.CoveredThroughOrd || retryView.CoveredThroughOrd < retryView.Continuation.ThroughOrd {
+		t.Fatalf("enrichment did not advance splice coverage past failed splice boundary: covered=%d through=%d failed_covered=%d",
+			retryView.CoveredThroughOrd, retryView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
 	}
 	hasSummary := false
 	for _, fact := range retryView.Continuation.Summary.Facts {
