@@ -466,6 +466,43 @@ func TestDeltaProbeStaleChildAfterAncestorReplacement(t *testing.T) {
 		assertSnapshotMatchesDirect(t, store, second, root, scope)
 	})
 
+	t.Run("replaced_by_in_root_symlink_to_sibling", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "a/file.go", "package a // file\n")
+		writeSource(t, root, "a/stale.go", "package a // stale\n")
+		writeSource(t, root, "b/file.go", "package b // target\n")
+		writeSource(t, root, "b/keep.go", "package b // keep\n")
+
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 5, SubtreeEntries: 100, WalkEntries: 100})
+		first := publishInitialSnapshot(t, store, root, scope)
+		if first.FileCount != 4 {
+			t.Fatalf("initial files = %d, want 4", first.FileCount)
+		}
+
+		testutil.FailErr(t, "remove a", os.RemoveAll(filepath.Join(root, "a")))
+		testutil.FailErr(t, "symlink a to b", os.Symlink("b", filepath.Join(root, "a")))
+
+		second := publishControlledDelta(t, store, root, scope, first, "a/file.go")
+		entries := entryPaths(t, store, second)
+		if len(entries) != 2 {
+			t.Fatalf("after in-root symlink replacement entries = %v, want only b/file.go and b/keep.go", entries)
+		}
+		if _, leaked := entries["a/file.go"]; leaked {
+			t.Fatalf("symlink alias a/file.go was admitted: %v", entries)
+		}
+		if _, stale := entries["a/stale.go"]; stale {
+			t.Fatalf("stale sibling a/stale.go remained after ancestor replacement: %v", entries)
+		}
+		if _, ok := entries["b/file.go"]; !ok {
+			t.Fatalf("real target b/file.go lost: %v", entries)
+		}
+		if _, ok := entries["b/keep.go"]; !ok {
+			t.Fatalf("real target b/keep.go lost: %v", entries)
+		}
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+	})
+
 	t.Run("replaced_by_regular_file", func(t *testing.T) {
 		store := openSnapshotStore(t)
 		root := t.TempDir()

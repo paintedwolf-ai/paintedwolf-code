@@ -139,12 +139,27 @@ func (s *Store) reconcileDeltaPath(
 }
 
 // isExistingAdmittedRegularFile reports whether rel is already admitted in the
-// candidate's base manifest and still resolves to a confined regular file inside
-// rootHandle. Ordinary content edits to such files cannot increase any ancestor
-// directory's entry count, so they avoid directory listing probes.
+// candidate's base manifest and still resolves to a regular file through only
+// real (non-symlink) directories inside rootHandle.
+//
+// os.Root enforces confinement within the root but follows in-root intermediate
+// symlinks; checking each ancestor component with Lstat rejects in-root symlink
+// aliases without listing any directory.
 func (s *Store) isExistingAdmittedRegularFile(ctx context.Context, c *rootCandidate, rootHandle *os.Root, rel string) (bool, error) {
 	if !c.isDelta() {
 		return false, nil
+	}
+	for _, dir := range ancestorDirs(rel) {
+		if dir == "." {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		info, err := rootHandle.Lstat(filepath.FromSlash(dir))
+		if err != nil || !info.IsDir() {
+			return false, nil
+		}
 	}
 	info, err := rootHandle.Lstat(filepath.FromSlash(rel))
 	if err != nil || !info.Mode().IsRegular() {
@@ -242,8 +257,9 @@ func (s *Store) probeDirCap(ctx context.Context, rootHandle *os.Root, dir string
 		if !info.IsDir() {
 			return dirProbeReconcile, nil
 		}
-		// OpenRoot enforces confined non-symlink directory traversal without
-		// blocking on a concurrent FIFO replacement.
+		// OpenRoot confines directory opening to rootHandle without blocking on
+		// a concurrent FIFO replacement; top-down component Lstat above rejects
+		// in-root symlinks before descending.
 		sub, err = rootHandle.OpenRoot(relOS)
 		if err == nil {
 			defer func() { _ = sub.Close() }()
