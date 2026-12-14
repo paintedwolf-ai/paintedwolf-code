@@ -206,6 +206,9 @@ func (i *credentialIndex) scan(ctx context.Context, root *credentialRoot, path s
 }
 
 func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileInfo, error) {
+	if expected == nil || !expected.IsDir() || expected.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, errCredentialRootIdentityChanged
+	}
 	rootHandle, err := os.OpenRoot(rootPath)
 	if err != nil {
 		return nil, nil, err
@@ -215,7 +218,7 @@ func openVerifiedRoot(rootPath string, expected fs.FileInfo) (*os.Root, fs.FileI
 		_ = rootHandle.Close()
 		return nil, nil, err
 	}
-	if expected != nil && !os.SameFile(expected, info) {
+	if !info.IsDir() || !os.SameFile(expected, info) {
 		_ = rootHandle.Close()
 		return nil, nil, errCredentialRootIdentityChanged
 	}

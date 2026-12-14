@@ -921,8 +921,10 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 			t.Fatal("healthy root reported not current")
 		}
 
-		// Remove rootDir completely WITHOUT advancing watcher epochs: Lstat fails.
-		testutil.FailErr(t, "remove attached dir", os.RemoveAll(rootDir))
+		// Move rootDir aside (keeping the old directory alive so its inode cannot
+		// be immediately reused) WITHOUT advancing watcher epochs: Lstat fails.
+		movedAside := filepath.Join(parent, "attached-old")
+		testutil.FailErr(t, "move attached dir aside", os.Rename(rootDir, movedAside))
 		cur, err = files.Current(t.Context(), "proj-1")
 		testutil.FailErr(t, "current after missing dir", err)
 		if cur {
@@ -932,7 +934,8 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 			t.Fatal("Await succeeded on missing root directory")
 		}
 
-		// Recreate a DIFFERENT directory at the exact same path (new inode) with a new secret.
+		// Recreate a DIFFERENT directory at the exact same path (guaranteed distinct
+		// inode while movedAside remains alive) with a new secret.
 		testutil.FailErr(t, "recreate attached dir", os.Mkdir(rootDir, 0o700))
 		testutil.FailErr(t, "seed replaced .env", os.WriteFile(filepath.Join(rootDir, ".env"), []byte("TOKEN=replaced-dir-2222\n"), 0o600))
 		testutil.FailErr(t, "recover replaced directory", awaitCredentials(t.Context(), files))
@@ -1001,6 +1004,58 @@ func TestCI03RootIdentityRevalidationAndConcurrentRootAddition(t *testing.T) {
 		}
 		if !sawB {
 			t.Fatal("Await returned without harvesting newly added root B")
+		}
+	})
+
+	t.Run("first-admission-symlink-blocked-without-observing-target-then-admits-real-dir", func(t *testing.T) {
+		files := credentialFilesFixture(t)
+		parent := t.TempDir()
+		outside := t.TempDir()
+		testutil.FailErr(t, "seed outside target", os.WriteFile(filepath.Join(outside, ".env"), []byte("TOKEN=outside-symlink-target-9999\n"), 0o600))
+		rootPath := filepath.Join(parent, "symlinked-root")
+		testutil.FailErr(t, "create symlink root", os.Symlink(outside, rootPath))
+		testutil.FailErr(t, "attach symlinked root", files.queries.CreateProjectRoot(t.Context(), db.CreateProjectRootParams{
+			ID: "r1", ProjectID: "proj-1", Path: rootPath, Label: "root", IsPrimary: 1, AddedAt: "2026-01-01T00:00:00Z", Kind: "attached",
+		}))
+		files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+			return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true, Incarnation: 53}
+		}
+		var scans atomic.Int32
+		files.index.onScan = func(string, string) { scans.Add(1) }
+		t.Cleanup(func() {
+			cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			testutil.FailErr(t, "close index", files.closeCredentialIndex(cleanupCtx))
+		})
+
+		// First admission must refuse the symlinked root without scheduling any scan
+		// or observing the symlink target.
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		err := awaitCredentials(ctx, files)
+		var issue *projectroot.CoverageIssue
+		if !errors.As(err, &issue) {
+			t.Fatalf("symlink first admission error = %v, want CoverageIssue", err)
+		}
+		if got := scans.Load(); got != 0 {
+			t.Fatalf("symlink first admission ran %d scans, want 0", got)
+		}
+		if len(files.harvest.FileValues("proj-1")) != 0 {
+			t.Fatalf("symlink first admission observed target values: %+v", files.harvest.FileValues("proj-1"))
+		}
+
+		// Replace symlink with a real directory containing a credential: ONE fresh
+		// admission succeeds and harvests only the real directory's credential.
+		testutil.FailErr(t, "remove symlink", os.Remove(rootPath))
+		testutil.FailErr(t, "create real root dir", os.Mkdir(rootPath, 0o700))
+		testutil.FailErr(t, "seed real .env", os.WriteFile(filepath.Join(rootPath, ".env"), []byte("TOKEN=real-root-admitted-4444\n"), 0o600))
+		testutil.FailErr(t, "admit real directory", awaitCredentials(ctx, files))
+		if got := scans.Load(); got != 1 {
+			t.Fatalf("real directory admission ran %d scans, want 1", got)
+		}
+		vals := files.harvest.FileValues("proj-1")
+		if len(vals) != 1 || vals[0].Secret() != "real-root-admitted-4444" {
+			t.Fatalf("real directory values = %+v, want only real-root-admitted-4444", vals)
 		}
 	})
 }
