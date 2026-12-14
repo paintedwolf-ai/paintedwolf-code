@@ -49,16 +49,32 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 		NextOffset int      `json:"next_offset"`
 	}
 	testutil.FailErr(t, "unmarshal inventory payload", json.Unmarshal([]byte(inventory), &invPayload))
-	if _, err := recall.NewStockRecordRegistry().ValidateRequest(recall.RecordRequest{
+	scanIDs := make([]any, len(invPayload.ScanIDs))
+	for i, id := range invPayload.ScanIDs {
+		scanIDs[i] = id
+	}
+	stockReg := recall.NewStockRecordRegistry()
+	if err := stockReg.ValidateRequest(recall.RecordRequest{
 		View: "scan.findings",
 		Params: map[string]any{
-			"scan_ids": invPayload.ScanIDs,
+			"scan_ids": scanIDs,
 			"kind":     "sca",
 			"view":     "groups",
 			"offset":   invPayload.NextOffset,
 		},
 	}); err != nil {
 		t.Fatalf("inventory continuation request must satisfy scan.findings contract: %v", err)
+	}
+	if err := stockReg.ValidateRequest(recall.RecordRequest{
+		View: "scan.findings",
+		Params: map[string]any{
+			"scan_ids": scanIDs,
+			"kind":     "sca",
+			"view":     "groups",
+			"offset":   -1,
+		},
+	}); err == nil {
+		t.Fatal("negative offset must fail scan.findings contract validation")
 	}
 	hasScanFindingsCall := func(text string) bool {
 		for _, line := range strings.Split(text, "\n") {
