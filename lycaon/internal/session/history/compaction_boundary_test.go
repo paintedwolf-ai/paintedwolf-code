@@ -322,6 +322,83 @@ func TestCompactionFirstGroupBoundedReadAndAbandonedCall(t *testing.T) {
 	}
 }
 
+func TestCompactionAbandonedFirstGroupFollowedBySecondToolGroupOrUnsettledDraft(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	cfg := boundaryTestConfig()
+
+	seedAbandonedPrefix := func(t *testing.T, sqlStore *store.Repositories, sessionID string, tail []api.Message) []api.Message {
+		t.Helper()
+		rows := make([]api.Message, 0, UncompactedLimit+1+len(tail))
+		rows = append(rows, api.Message{
+			ID: "abandoned-asst", Role: api.MessageRoleAssistant,
+			ToolCalls: []api.ToolCall{{ID: "abandoned-c1", Name: "read"}},
+		})
+		for i := range UncompactedLimit {
+			rows = append(rows, api.Message{
+				ID: fmt.Sprintf("sys-%03d", i), Role: api.MessageRoleSystem,
+				Kind: api.MessageKindIndexWarming, Visibility: api.MessageVisibilityInternal, Content: "internal",
+			})
+		}
+		rows = append(rows, tail...)
+		return seedBoundaryRows(t, sqlStore, sessionID, rows)
+	}
+
+	// 1. Next assistant starts a second tool-call group whose result is right after it:
+	// completeFirstToolGroup must extend through the second group's tool result (never stop on the bare assistant).
+	t.Run("second_tool_group_completes_within_budget", func(t *testing.T) {
+		svc, sqlStore, sess := newTurnSession(t, cfg)
+		canonical := seedAbandonedPrefix(t, sqlStore, sess.ID, []api.Message{
+			{ID: "second-asst", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "second-c2", Name: "read"}}},
+			{ID: "second-res", Role: api.MessageRoleTool, Content: "res-c2", ToolResult: &api.ToolResult{
+				Tool: "read", ToolCallID: "second-c2", AssistantMessageID: "second-asst", Content: "res-c2", Outcome: api.ToolResultOutcomeCompleted}},
+		})
+		orig, coveredOrd, coveredID, _, _, err := svc.loadCompactionPage(t.Context(), sess)
+		testutil.FailErr(t, "load page", err)
+		wantLast := canonical[len(canonical)-1]
+		if coveredOrd != wantLast.Ord || coveredID != wantLast.ID {
+			t.Fatalf("boundary = (%d,%s), want second-res (%d,%s)", coveredOrd, coveredID, wantLast.Ord, wantLast.ID)
+		}
+		filtered := api.FilterPromptHistory(orig)
+		assertPairedExchanges(t, filtered)
+		if countID(filtered, "second-asst") != 1 || countID(filtered, "second-res") != 1 {
+			t.Fatalf("second group missing in filtered prompt: asst=%d res=%d", countID(filtered, "second-asst"), countID(filtered, "second-res"))
+		}
+	})
+
+	// 2. Next assistant starts a second tool-call group with no result yet (in-flight):
+	// must defer safely without advancing coverage over the unanswered second assistant.
+	t.Run("second_tool_group_inflight_defers_safely", func(t *testing.T) {
+		svc, sqlStore, sess := newTurnSession(t, cfg)
+		seedAbandonedPrefix(t, sqlStore, sess.ID, []api.Message{
+			{ID: "second-inflight", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "second-pending", Name: "read"}}},
+		})
+		sc := svc.Compactor.(*compaction.SimpleCompactor)
+		hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+		if hasMore || wrote {
+			t.Fatalf("inflight second group: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
+		}
+		if _, ok, _ := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID); ok {
+			t.Fatal("must not publish coverage over unanswered second assistant tool call")
+		}
+	})
+
+	// 3. Next assistant is an unsettled live draft: must not treat as closing turn or cover it.
+	t.Run("unsettled_live_draft_not_covered", func(t *testing.T) {
+		svc, sqlStore, sess := newTurnSession(t, cfg)
+		seedAbandonedPrefix(t, sqlStore, sess.ID, []api.Message{
+			{ID: "live-draft", Role: api.MessageRoleAssistant, DraftStatus: api.DraftStatusLive, Content: "streaming..."},
+		})
+		sc := svc.Compactor.(*compaction.SimpleCompactor)
+		hasMore, wrote := svc.runBackgroundCompactionPage(t.Context(), sess.ID, sc)
+		if hasMore || wrote {
+			t.Fatalf("live draft after abandoned call: hasMore=%v wrote=%v, want false, false", hasMore, wrote)
+		}
+		if _, ok, _ := sqlStore.Compaction.GetCompactionView(t.Context(), sess.ID); ok {
+			t.Fatal("must not publish coverage over unsettled live draft")
+		}
+	})
+}
+
 func TestAdoptLegacyIncompleteViewPreservesCanonicalAcrossWorkStartAdvance(t *testing.T) {
 	cases := []struct {
 		name      string
