@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
@@ -132,14 +132,14 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 			pipe2.EnableAnchor(oar.AnchorToolRejected)
 
 			gc1 := oar.NewGuardContext()
-			gc1.ReviewObservation = oar.ReviewObservationFromReject(toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, run1Values))
+			gc1.ReviewObservation = oar.ReviewObservationFromReject(oarcopy.NewReviewDetails(oar.ReviewDetailSourceSymbol, run1Values))
 			res1, err := pipe1.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc1)
 			contractcheck.FailErr(t, "evaluate run1 for "+tc.fact, err)
 			if res1.Decision == nil || res1.Decision.Rule != rule1.Qualified() {
 				t.Fatalf("%s run1 expected rule %s to fire, got %+v", tc.fact, rule1.ID, res1.Decision)
 			}
 			gc2 := oar.NewGuardContext()
-			gc2.ReviewObservation = oar.ReviewObservationFromReject(toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, run2Values))
+			gc2.ReviewObservation = oar.ReviewObservationFromReject(oarcopy.NewReviewDetails(oar.ReviewDetailSourceSymbol, run2Values))
 			res1Swapped, err := pipe1.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc2)
 			contractcheck.FailErr(t, "evaluate run1 with swapped values for "+tc.fact, err)
 			if res1Swapped.Decision != nil {
@@ -460,7 +460,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 
 		gcBad := oar.NewGuardContext()
 		gcBad.ReviewObservation = oar.ReviewObservationFromReject(
-			toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, map[string]any{
+			oarcopy.NewReviewDetails(oar.ReviewDetailSourceSymbol, map[string]any{
 				"paintedwolf.review_attempt": "malformed-string-not-int",
 			}),
 		)
@@ -626,7 +626,7 @@ func TestOAROccurrenceIsolationAuthorityAndExtensionRule(t *testing.T) {
 		gcAuth.Published["paintedwolf.review_reason"] = "spoofed_other"
 		gcAuth.Published["paintedwolf.anchor"] = oar.AnchorToolPreInvoke
 		gcAuth.ReviewObservation = oar.ReviewObservationFromReject(
-			toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, map[string]any{
+			oarcopy.NewReviewDetails(oar.ReviewDetailSourceSymbol, map[string]any{
 				"paintedwolf.review_reason": "real_verdict_refusal",
 			}),
 		)
