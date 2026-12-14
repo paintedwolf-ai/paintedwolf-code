@@ -20,11 +20,11 @@ import (
 // publishes file content reaches review under the write identity, so a rule
 // scoped to write holds the change and a rule for another tool does not.
 func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
-	forms := []struct{ name, tool, other, file, seed, command string }{
-		{"tee", "write", "content_apply", "a.txt", "old\n", "printf 'new\\n' | tee a.txt"},
-		{"sed_in_place", "write", "content_apply", "a.txt", "old\n", "sed -i 's/old/new/' a.txt"},
-		{"yq_in_place", "write", "content_apply", "a.json", "{\"a\":1}\n", "yq -i '.a = 2' a.json"},
-		{"patch", "write", "content_apply", "a.txt", "old\n", "printf -- '--- a.txt\\n+++ a.txt\\n@@ -1 +1 @@\\n-old\\n+new\\n' | patch -p0"},
+	forms := []struct{ name, tool, other, file, seed, wantAfter, command string }{
+		{"tee", "write", "content_apply", "a.txt", "old\n", "new\n", "printf 'new\\n' | tee a.txt"},
+		{"sed_in_place", "write", "content_apply", "a.txt", "old\n", "new\n", "sed -i 's/old/new/' a.txt"},
+		{"yq_in_place", "write", "content_apply", "a.json", "{\"a\":1}\n", "{\"a\":2}\n", "yq -i '.a = 2' a.json"},
+		{"patch", "write", "content_apply", "a.txt", "old\n", "new\n", "printf -- '--- a.txt\\n+++ a.txt\\n@@ -1 +1 @@\\n-old\\n+new\\n' | patch -p0"},
 	}
 	for _, form := range forms {
 		t.Run(form.name+"/held", func(t *testing.T) {
@@ -38,8 +38,11 @@ func TestReviewRuleScopedToAToolHoldsItsCommandForm(t *testing.T) {
 			}()
 			kind := wire.CheckpointKindContentApply
 			card := awaitContentApplyCard(t, ctx, run.h, run.session, done)
-			if card.ContentApply == nil || card.ContentApply.Tool != form.tool || !strings.HasSuffix(card.ContentApply.Path, form.file) {
-				t.Fatalf("content_apply payload = %+v, want tool=%q path ending %q", card.ContentApply, form.tool, form.file)
+			if card.ContentApply == nil || card.ContentApply.Tool != form.tool ||
+				!strings.HasSuffix(card.ContentApply.Path, form.file) ||
+				strings.TrimSpace(card.ContentApply.After) != strings.TrimSpace(form.wantAfter) {
+				t.Fatalf("content_apply payload = %+v, want tool=%q path ending %q after=%q",
+					card.ContentApply, form.tool, form.file, form.wantAfter)
 			}
 			if got := run.read(t); got != form.seed {
 				t.Fatalf("file changed before the decision: %q", got)
@@ -84,8 +87,10 @@ func TestReviewRuleWithoutAToolHoldsAQueryPublication(t *testing.T) {
 	}()
 	kind := wire.CheckpointKindContentApply
 	card := awaitContentApplyCard(t, ctx, run.h, run.session, done)
-	if card.ContentApply == nil || card.ContentApply.Tool != "write" || !strings.HasSuffix(card.ContentApply.Path, "a.yaml") {
-		t.Fatalf("wildcard content_apply payload = %+v, want tool=write path ending a.yaml", card.ContentApply)
+	if card.ContentApply == nil || card.ContentApply.Tool != "write" ||
+		!strings.HasSuffix(card.ContentApply.Path, "a.yaml") ||
+		strings.TrimSpace(card.ContentApply.After) != "a: 2" {
+		t.Fatalf("wildcard content_apply payload = %+v, want tool=write path ending a.yaml after=\"a: 2\"", card.ContentApply)
 	}
 	_, err := run.h.Sessions.Checkpoints.ResolveCheckpoint(run.h.OwnerCtx(t, ctx), run.session, card.ID, kind, nil, &hitl.ContentApplyResolve{
 		Decision: wire.ContentApplyReject,
@@ -110,17 +115,15 @@ func awaitContentApplyCard(t *testing.T, ctx context.Context, h *wiring.Harness,
 		default:
 		}
 		allPending, err := h.Sessions.Checkpoints.ListPending(ctx, session, nil)
-		if err != nil || len(allPending) == 0 {
+		testutil.FailErr(t, "list pending checkpoints", err)
+		if len(allPending) == 0 {
 			return false
 		}
-		for _, cp := range allPending {
-			if cp.Kind == wire.CheckpointKindContentApply {
-				card = cp
-				return true
-			}
+		if len(allPending) != 1 || allPending[0].Kind != wire.CheckpointKindContentApply {
+			t.Fatalf("expected exactly 1 content_apply checkpoint, got %d: %+v", len(allPending), allPending)
 		}
-		t.Fatalf("unexpected pending checkpoint(s) instead of content_apply: %+v", allPending)
-		return false
+		card = allPending[0]
+		return true
 	})
 	return card
 }

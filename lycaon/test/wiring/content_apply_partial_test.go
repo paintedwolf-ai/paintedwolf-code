@@ -53,18 +53,20 @@ func TestContentApplyPartialReturnsOneHostComposedResult(t *testing.T) {
 		default:
 		}
 		allPending, listErr := h.Sessions.Checkpoints.ListPending(ctx, sess.ID, nil)
-		if listErr != nil || len(allPending) == 0 {
+		testutil.FailErr(t, "list pending checkpoints", listErr)
+		if len(allPending) == 0 {
 			return false
 		}
 		if len(allPending) != 1 || allPending[0].Kind != wire.CheckpointKindContentApply {
-			t.Fatalf("unexpected pending checkpoint(s) while waiting for content_apply: %+v", allPending)
+			t.Fatalf("expected exactly 1 content_apply checkpoint, got %d: %+v", len(allPending), allPending)
 		}
 		if allPending[0].ContentApply == nil || len(allPending[0].ContentApply.Hunks) != 2 {
 			t.Fatalf("content_apply checkpoint missing expected 2 hunks: %+v", allPending[0].ContentApply)
 		}
-		if allPending[0].ContentApply.Tool != "write" || allPending[0].ContentApply.Path != "notes.txt" {
-			t.Fatalf("content_apply payload = (tool=%q path=%q), want (write, notes.txt)",
-				allPending[0].ContentApply.Tool, allPending[0].ContentApply.Path)
+		wantAfter := "ONE\nkeep a\nkeep b\nTHREE\n"
+		if allPending[0].ContentApply.Tool != "write" || allPending[0].ContentApply.Path != "notes.txt" || allPending[0].ContentApply.After != wantAfter {
+			t.Fatalf("content_apply payload = (tool=%q path=%q after=%q), want (write, notes.txt, %q)",
+				allPending[0].ContentApply.Tool, allPending[0].ContentApply.Path, allPending[0].ContentApply.After, wantAfter)
 		}
 		checkpointID = allPending[0].ID
 		selectedHunk = allPending[0].ContentApply.Hunks[1].ID

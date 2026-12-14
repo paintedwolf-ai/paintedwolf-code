@@ -208,17 +208,15 @@ func TestCommandFileSinkAsksBeforeWritingATrackedSecret(t *testing.T) {
 				default:
 				}
 				allPending, err := run.h.Sessions.Checkpoints.ListPending(ctx, run.session, nil)
-				if err != nil || len(allPending) == 0 {
+				testutil.FailErr(t, "list pending checkpoints", err)
+				if len(allPending) == 0 {
 					return false
 				}
-				for _, cp := range allPending {
-					if cp.Kind == kind {
-						card = cp
-						return true
-					}
+				if len(allPending) != 1 || allPending[0].Kind != kind {
+					t.Fatalf("expected exactly 1 tool_approval checkpoint, got %d: %+v", len(allPending), allPending)
 				}
-				t.Fatalf("unexpected pending checkpoint(s) instead of tool_approval: %+v", allPending)
-				return false
+				card = allPending[0]
+				return true
 			})
 			if run.file(t, target) != "TOKEN=old\n" {
 				t.Fatal("bytes landed before the decision")
