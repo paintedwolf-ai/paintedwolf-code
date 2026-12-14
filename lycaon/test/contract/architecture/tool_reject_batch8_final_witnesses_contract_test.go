@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -51,7 +50,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	ctx := t.Context()
 
 	preInvokeRule := &oar.Rule{
-		ID:          hitl.CodeApprovalRuleDenied,
+		ID:          policycode.ApprovalRuleDenied.String(),
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorToolPreInvoke,
 		Effect:      oarcore.EffectBlock,
@@ -65,13 +64,13 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"block_plane nil renderer fallback",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolfeedback.BlockPlane)(nil), "Evaluate"), Target: rejectinventory.DecisionIdentity(toolrejection.FormatDecisionReject), Branch: "outer if Renderer"},
 	)
 
 	postTurnRule := &oar.Rule{
-		ID:          hitl.CodeApprovalRuleDenied,
+		ID:          policycode.ApprovalRuleDenied.String(),
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorCoordinatorPostTurn,
 		Effect:      oarcore.EffectBlock,
@@ -98,7 +97,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"block_plane empty rendered block fallback",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"github.com/lycaon/lycaon/internal/oar.FirstBlock",
 	)
 
@@ -114,7 +113,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"program_policy_block retained block",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/oar.Decision.Effect",
 	)
 

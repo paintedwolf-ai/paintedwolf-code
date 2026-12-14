@@ -54,7 +54,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 	}
 
 	policyRej := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Allowed: false, RejectCode: "TOOL_PROFILE_DENIED"},
+		&platform.PolicyDecision{Allowed: false, RejectCode: policycode.ToolProfileDenied},
 		"write",
 		"explore_readonly",
 	)
