@@ -1100,16 +1100,17 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 			t.Fatalf("worker outside-only window unexpectedly covered %q: %+v", cov.Folder, outcome.SourceWindow.Coverage)
 		}
 	}
-	var sessID, jobID, fileID, recordedPath string
+	var winSessID, opSessID, jobID, fileID, recordedPath string
 	testutil.FailErr(t, "query worker window effect", f.Database.QueryRowContext(t.Context(),
-		`SELECT o.session_id, o.job_id, e.file_id, e.path
+		`SELECT w.session_id, o.session_id, o.job_id, e.file_id, e.path
 		 FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
-		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&sessID, &jobID, &fileID, &recordedPath))
+		 JOIN source_command_windows w ON w.id = o.command_window_id
+		 WHERE o.command_window_id = ?`, outcome.SourceWindow.ID).Scan(&winSessID, &opSessID, &jobID, &fileID, &recordedPath))
 	wantRel, _ := projectroot.OutsideRel(outFile)
-	if sessID != workerSess || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
-		t.Fatalf("worker effect = (sess=%q, job=%q, file_id=%q, path=%q), want (%q, job-worker-explicit, non-empty, %q)",
-			sessID, jobID, fileID, recordedPath, workerSess, wantRel)
+	if winSessID != workerSess || opSessID != f.Session || jobID != "job-worker-explicit" || fileID == "" || recordedPath != wantRel {
+		t.Fatalf("worker effect = (win_sess=%q, op_sess=%q, job=%q, file_id=%q, path=%q), want (%q, %q, job-worker-explicit, non-empty, %q)",
+			winSessID, opSessID, jobID, fileID, recordedPath, workerSess, f.Session, wantRel)
 	}
 	var totalEffects int
 	testutil.FailErr(t, "count worker window effects", f.Database.QueryRowContext(t.Context(),

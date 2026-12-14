@@ -652,20 +652,23 @@ func TestOutsideOnlyWorkerWindowValidationAndIsolation(t *testing.T) {
 	closeAndSettle(t, ctx, workerWin)
 	closeAndSettle(t, ctx, projWin)
 
-	// Verify child session, job ID, file ID, and parent root chat location across all 3 paths.
+	// Verify child session on the command window, owning root chat and job ID on
+	// the operation, file ID, and parent root chat location across all 3 paths.
 	rows, err := store.sqlDB.QueryContext(ctx,
-		`SELECT o.session_id, o.job_id, e.file_id, e.path
+		`SELECT w.session_id, o.session_id, o.job_id, e.file_id, e.path
 		 FROM source_effects e
 		 JOIN source_operations o ON o.id = e.operation_id
+		 JOIN source_command_windows w ON w.id = o.command_window_id
 		 WHERE o.command_window_id = ?`, workerWin.ID)
 	testutil.FailErr(t, "query worker window effects", err)
 	defer func() { _ = rows.Close() }()
 	seen := map[string]string{}
 	for rows.Next() {
-		var sessID, jobID, fileID, rel string
-		testutil.FailErr(t, "scan worker effect", rows.Scan(&sessID, &jobID, &fileID, &rel))
-		if sessID != "worker-chat" || jobID != "job-worker-1" || fileID == "" {
-			t.Fatalf("worker effect (%s): session=%q job=%q file_id=%q, want worker-chat/job-worker-1/non-empty", rel, sessID, jobID, fileID)
+		var winSessID, opSessID, jobID, fileID, rel string
+		testutil.FailErr(t, "scan worker effect", rows.Scan(&winSessID, &opSessID, &jobID, &fileID, &rel))
+		if winSessID != "worker-chat" || opSessID != "root-chat" || jobID != "job-worker-1" || fileID == "" {
+			t.Fatalf("worker effect (%s): win_session=%q op_session=%q job=%q file_id=%q, want worker-chat/root-chat/job-worker-1/non-empty",
+				rel, winSessID, opSessID, jobID, fileID)
 		}
 		seen[rel] = fileID
 	}

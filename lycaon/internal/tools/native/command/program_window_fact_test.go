@@ -7,6 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -43,8 +45,9 @@ func TestLaunchStoppedDuringTheOpenReportsNoWindowFact(t *testing.T) {
 // window for an untargeted stage, and still opens an outside-only window when a
 // later stage carries an explicit target.
 func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testing.T) {
-	scratchDir := t.TempDir()
-	explicitDir := t.TempDir()
+	scratchDir := fspath.CanonicalPath(t.TempDir())
+	explicitDir := fspath.CanonicalPath(t.TempDir())
+	outsideRef := projectroot.OutsideRef("outside-1")
 	var openedSpecs []sourceledger.OutsideRootSpec
 	openCount := 0
 	window := &programWindow{
@@ -64,7 +67,7 @@ func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testi
 	// Stage 1: untargeted worker launch with populated session scratch (implicit)
 	// and a shared-temp grant -> must NOT open any window.
 	untargeted := tools.ToolContext{
-		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker},
+		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker, OutsideRoot: outsideRef},
 		Host:   tools.InvocationHost{SessionScratchDir: scratchDir},
 		Files:  tools.InvocationFiles{GrantedWriteRoots: []string{"/tmp"}},
 	}
@@ -78,7 +81,7 @@ func TestWorkerProgramLateEligibleLaunchOpensWindowAfterUntargetedStage(t *testi
 	// Stage 2: later worker launch carrying an explicit target alongside scratch ->
 	// MUST open the window with ONLY the explicit target (no scratch, no gap).
 	targeted := tools.ToolContext{
-		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker},
+		Source: tools.InvocationSource{SourceWorkspaceKind: api.SourceWorkspaceKindWorker, OutsideRoot: outsideRef},
 		Host:   tools.InvocationHost{SessionScratchDir: scratchDir},
 		Files: tools.InvocationFiles{
 			GrantedWriteRoots:    []string{explicitDir, "/tmp"},
