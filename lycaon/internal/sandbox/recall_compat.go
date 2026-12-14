@@ -75,6 +75,8 @@ func isLiveTool(name string) bool {
 func applyLegacyRecallCompatibility(
 	rawTools map[string]ToolMode,
 	rawDenies []string,
+	explicitViews []string,
+	explicitDenyViews []string,
 	liveCheck func(string) bool,
 ) (
 	tools map[string]bool,
@@ -117,6 +119,18 @@ func applyLegacyRecallCompatibility(
 		}
 	}
 
+	for _, rawView := range explicitViews {
+		view := strings.TrimSpace(rawView)
+		if view == "" {
+			continue
+		}
+		if viewGrants == nil {
+			viewGrants = make(map[string]bool)
+		}
+		viewGrants[view] = true
+		viewSticky[view] = true
+	}
+
 	recallDenied := false
 	for _, pattern := range rawDenies {
 		if matchToolPattern(pattern, "recall") {
@@ -145,6 +159,19 @@ func applyLegacyRecallCompatibility(
 			}
 		}
 		denies = append(denies, pattern)
+	}
+
+	for _, rawView := range explicitDenyViews {
+		view := strings.TrimSpace(rawView)
+		if view == "" {
+			continue
+		}
+		if viewDenies == nil {
+			viewDenies = make(map[string]bool)
+		}
+		viewDenies[view] = true
+		delete(viewGrants, view)
+		delete(viewSticky, view)
 	}
 
 	if recallDenied {

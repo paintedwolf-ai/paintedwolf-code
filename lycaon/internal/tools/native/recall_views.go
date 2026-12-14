@@ -165,27 +165,6 @@ func BindRecallDomainViews(svc *recall.Service, bindings DomainViewBindings) err
 	return nil
 }
 
-// BindRecallRecordViews temporarily delegates the five CT09 stock record views
-// through reg while legacy standalone readers remain registered for CT02
-// gating and A10 side-by-side parity.
-func BindRecallRecordViews(svc *recall.Service, reg *tools.DefaultRegistry) error {
-	if reg == nil {
-		return fmt.Errorf("tool registry required")
-	}
-	delegate := func(op string) DomainReaderFunc {
-		return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
-			return reg.Run(ctx, op, args, tctx)
-		}
-	}
-	return BindRecallDomainViews(svc, DomainViewBindings{
-		HeldCall:       delegate("held_result"),
-		SourceHistory:  delegate("source_history"),
-		WorkerHistory:  delegate("worker_history"),
-		SharedFindings: delegate("read_findings"),
-		WorkflowReview: delegate("read_review"),
-	})
-}
-
 func decodeDomainPayload(raw string) any {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {

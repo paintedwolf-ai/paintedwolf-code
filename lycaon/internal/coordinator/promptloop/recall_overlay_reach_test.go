@@ -575,12 +575,6 @@ func TestDistinctProjectsSameProfileIDCatalogViewsIsolation(t *testing.T) {
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join("..", "..", "..", "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load schemas", err)
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(rt.Registry, svc))
-	testutil.FailErr(t, "register source_history", rt.Registry.Register("source_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{}`, nil
-	}))
-	testutil.FailErr(t, "register worker_history", rt.Registry.Register("worker_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{}`, nil
-	}))
 	rt.Executor.Metadata.SetToolSchemas(schemas)
 
 	// Test resolver mapping persisted session.ProjectID to its built catalogview.View.
@@ -828,12 +822,6 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	schemas, err := toolschema.LoadSchemaDir(filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform", "tools", "schemas"))
 	testutil.FailErr(t, "load schemas", err)
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(rt.Registry, svc))
-	testutil.FailErr(t, "register source_history", rt.Registry.Register("source_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{}`, nil
-	}))
-	testutil.FailErr(t, "register worker_history", rt.Registry.Register("worker_history", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
-		return `{}`, nil
-	}))
 	rt.Executor.Metadata.SetToolSchemas(schemas)
 
 	// Production wiring: sessionID -> real session/catalog.Service.ViewForSessionID.

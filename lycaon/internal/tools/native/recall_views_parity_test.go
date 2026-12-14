@@ -64,13 +64,24 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 	}))
 
 	svc := recall.NewService(sqlDB, dir)
-	testutil.FailErr(t, "bind views", BindRecallRecordViews(svc, reg))
+	delegate := func(op string) DomainReaderFunc {
+		return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			return reg.Run(ctx, op, args, tctx)
+		}
+	}
+	testutil.FailErr(t, "bind views", BindRecallDomainViews(svc, DomainViewBindings{
+		HeldCall:       delegate("held_result"),
+		SourceHistory:  delegate("source_history"),
+		WorkerHistory:  delegate("worker_history"),
+		SharedFindings: delegate("read_findings"),
+		WorkflowReview: delegate("read_review"),
+	}))
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
 	testutil.FailErr(t, "register recall", RegisterRecallTool(reg, svc))
 
-	// All 5 operations are Callable on this turn.
-	offered := []string{"recall", "held_result", "source_history", "worker_history", "read_findings", "read_review"}
+	// All 5 retired views are granted on this turn with root authority.
+	offered := []string{"recall"}
 	plan := toolsurface.Compile(offered, nil)
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
@@ -78,6 +89,15 @@ func TestRecallRecordViewsSideBySideParityAndCanonicalNextRequests(t *testing.T)
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
+			RecallViewGrants: map[string]bool{
+				"held.call":       true,
+				"source.history":  true,
+				"worker.history":  true,
+				"shared.findings": true,
+				"workflow.review": true,
+			},
+			TurnRootCount:      1,
+			TurnRootCountKnown: true,
 		},
 	}
 
@@ -229,7 +249,10 @@ func TestWorkerHistoryIndependentBeforeAndBeforeRoundPagination(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Turn: tools.InvocationTurn{
-			TurnOfferedToolNames: []string{"recall", "worker_history"},
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
 		},
 	}
 
@@ -372,7 +395,12 @@ func TestRecallDomainViewsPreserveInt64CursorsAbove2Pow53(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
 	// 1. Decode initial request through production streamed CollectToolCalls.
@@ -484,7 +512,12 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	exactCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: exactCalls[0].ID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, exactCalls[0].Args, exactCtx); err != nil {
 		t.Fatalf("exact 16 KiB record should be accepted, got %v", err)
@@ -509,7 +542,12 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	outerCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: outerCalls[0].ID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 	if _, err := reg.Run(t.Context(), recall.ToolName, outerCalls[0].Args, outerCtx); err != nil {
 		t.Fatalf("outer-padded valid record should be accepted, got %v", err)
@@ -555,7 +593,12 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 			tctx := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: calls[0].ID},
 				Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-				Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+				Turn: tools.InvocationTurn{
+					TurnOfferedToolNames: []string{"recall"},
+					RecallViewGrants:     map[string]bool{"worker.history": true},
+					TurnRootCount:        1,
+					TurnRootCountKnown:   true,
+				},
 			}
 			_, err := reg.Run(t.Context(), recall.ToolName, calls[0].Args, tctx)
 			var rej *toolrejection.ToolReject
@@ -589,7 +632,12 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 	directCtx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-direct"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", "worker_history"}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 	_, err := reg.Run(t.Context(), recall.ToolName, map[string]any{
 		"record": map[string]any{"view": "worker.history", "params": map[string]any{"worker": strings.Repeat("a", recall.MaxRecordPayloadBytes)}},
@@ -601,12 +649,11 @@ func TestRecallRawRecordPayloadBoundBeforeDispatch(t *testing.T) {
 }
 
 func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
-	if !isLiveOperation("source_history") {
-		t.Fatal("premise failed: source_history must be live on pre-CT02 base")
+	if !isLiveOperation("scan_summary") {
+		t.Fatal("premise failed: scan_summary must be live on pre-CT10 base")
 	}
-	const retiredOp = "retired_reader_op"
-	if isLiveOperation(retiredOp) {
-		t.Fatalf("premise failed: %s must be absent from live toolcontract", retiredOp)
+	if isLiveOperation("source_history") {
+		t.Fatal("premise failed: source_history must be retired and absent from live toolcontract")
 	}
 
 	dir := t.TempDir()
@@ -616,31 +663,31 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 
 	reg := tools.NewDefaultRegistry()
 	svc := recall.NewService(sqlDB, dir)
-	sourceCalls, retiredCalls := 0, 0
+	sourceCalls, liveCalls := 0, 0
 	testutil.FailErr(t, "bind source.history", BindRecallDomainViews(svc, DomainViewBindings{
 		SourceHistory: func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 			sourceCalls++
 			return `{"mode":"lines","rows":[]}`, nil
 		},
 	}))
-	testutil.FailErr(t, "register retired.reader", svc.RecordRegistry().Register(recall.ViewSpec{
-		Name:         "retired.reader",
-		Operation:    retiredOp,
-		Description:  "Test retired view absent from live toolcontract.",
+	testutil.FailErr(t, "register scan.summary", svc.RecordRegistry().Register(recall.ViewSpec{
+		Name:         "scan.summary",
+		Operation:    "scan_summary",
+		Description:  "Live pre-CT10 view for strict intersection control.",
 		ParamsSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 		Handler: func(context.Context, recall.Caller, map[string]any) (*recall.RecordResult, error) {
-			retiredCalls++
-			return &recall.RecordResult{View: "retired.reader", Status: "ok", Data: map[string]any{"ok": true}}, nil
+			liveCalls++
+			return &recall.RecordResult{View: "scan.summary", Status: "ok", Data: map[string]any{"ok": true}}, nil
 		},
 	}))
 
 	workflowBlocked := false
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordVisibility(func(_ context.Context, _ recall.Caller, view string) bool {
-		return !(workflowBlocked && view == "retired.reader")
+		return !(workflowBlocked && view == "source.history")
 	})
 	svc.SetRecordOperationGate(func(_ context.Context, _ recall.Caller, view, _ string, _ map[string]any) error {
-		if workflowBlocked && view == "retired.reader" {
+		if workflowBlocked && view == "source.history" {
 			return &recall.ErrRecordDenied{View: view, Reason: "blocked by workflow/resource gate"}
 		}
 		return nil
@@ -671,91 +718,92 @@ func TestTurnReachRecordAuthorizerStrictIntersection(t *testing.T) {
 
 	// 1. Missing-authority negative: unknown reach fails closed even with ViewGrants.
 	missingAuth := tools.InvocationTurn{
-		RecallViewGrants:   map[string]bool{"source.history": true, "retired.reader": true},
+		RecallViewGrants:   map[string]bool{"scan.summary": true, "source.history": true},
 		RecallRecordOnly:   true,
 		TurnRootCount:      1,
 		TurnRootCountKnown: true,
 	}
-	assertDenied(t, "missing_authority_live", missingAuth, "source.history")
-	assertDenied(t, "missing_authority_retired", missingAuth, "retired.reader")
+	assertDenied(t, "missing_authority_live", missingAuth, "scan.summary")
+	assertDenied(t, "missing_authority_retired", missingAuth, "source.history")
 
 	// 2. Deferred/unloaded restriction + paired positive controls.
 	liveDeferred := tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"recall"},
-		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, []string{"source_history"}),
-		RecallViewGrants:     map[string]bool{"source.history": true},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, []string{"scan_summary"}),
+		RecallViewGrants:     map[string]bool{"scan.summary": true},
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	assertDenied(t, "live_deferred_unloaded", liveDeferred, "source.history")
+	assertDenied(t, "live_deferred_unloaded", liveDeferred, "scan.summary")
 	liveCallable := tools.InvocationTurn{
-		TurnOfferedToolNames: []string{"recall", "source_history"},
-		TurnToolPlan:         toolsurface.Compile([]string{"recall", "source_history"}, nil),
-		RecallViewGrants:     map[string]bool{"source.history": true},
+		TurnOfferedToolNames: []string{"recall", "scan_summary"},
+		TurnToolPlan:         toolsurface.Compile([]string{"recall", "scan_summary"}, nil),
+		RecallViewGrants:     map[string]bool{"scan.summary": true},
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	if _, err := callView(liveCallable, "source.history"); err != nil {
+	if _, err := callView(liveCallable, "scan.summary"); err != nil {
 		t.Fatalf("live_callable positive failed: %v", err)
 	}
 
+	// Post-retirement source.history control: requires callable recall + ViewGrant + roots.
 	retiredDeferred := tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"request_tools"},
 		TurnToolPlan:         toolsurface.Compile([]string{"request_tools"}, []string{"recall"}),
-		RecallViewGrants:     map[string]bool{"retired.reader": true},
+		RecallViewGrants:     map[string]bool{"source.history": true},
 		RecallRecordOnly:     true,
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	assertDenied(t, "retired_recall_deferred", retiredDeferred, "retired.reader")
+	assertDenied(t, "retired_recall_deferred", retiredDeferred, "source.history")
 	retiredCallable := tools.InvocationTurn{
 		TurnOfferedToolNames: []string{"recall"},
 		TurnToolPlan:         toolsurface.Compile([]string{"recall"}, nil),
-		RecallViewGrants:     map[string]bool{"retired.reader": true},
+		RecallViewGrants:     map[string]bool{"source.history": true},
 		RecallRecordOnly:     true,
 		TurnRootCount:        1,
 		TurnRootCountKnown:   true,
 	}
-	if _, err := callView(retiredCallable, "retired.reader"); err != nil {
-		t.Fatalf("retired_callable positive failed: %v", err)
+	if _, err := callView(retiredCallable, "source.history"); err != nil {
+		t.Fatalf("retired_callable post-retirement source.history positive failed: %v", err)
 	}
 
 	// 3. Rootless restriction: both missing root authority (TurnRootCountKnown=false)
-	// and known zero roots fail closed for views requiring project roots.
+	// and known zero roots fail closed for retired source.history.
 	rootlessLive := liveCallable
 	rootlessLive.TurnRootCount = 0
-	assertDenied(t, "rootless_live", rootlessLive, "source.history")
+	assertDenied(t, "rootless_live", rootlessLive, "scan.summary")
 
 	missingRootRetired := retiredCallable
 	missingRootRetired.TurnRootCountKnown = false
 	missingRootRetired.TurnRootCount = 0
-	assertDenied(t, "missing_root_authority_retired", missingRootRetired, "retired.reader")
+	assertDenied(t, "missing_root_authority_retired", missingRootRetired, "source.history")
 
 	zeroRootRetired := retiredCallable
 	zeroRootRetired.TurnRootCount = 0
-	assertDenied(t, "zero_root_retired", zeroRootRetired, "retired.reader")
+	assertDenied(t, "zero_root_retired", zeroRootRetired, "source.history")
 
 	// 4. Workflow/resource gate restriction before help and dispatch + paired positive.
 	workflowBlocked = true
-	assertDenied(t, "workflow_resource_denied", retiredCallable, "retired.reader")
+	assertDenied(t, "workflow_resource_denied", retiredCallable, "source.history")
 	workflowBlocked = false
-	if _, err := callView(retiredCallable, "retired.reader"); err != nil {
+	if _, err := callView(retiredCallable, "source.history"); err != nil {
 		t.Fatalf("workflow_resource positive failed: %v", err)
 	}
 
 	// 5. Preserved denied-view and whole-tool gates.
-	deniedViewTurn := liveCallable
+	deniedViewTurn := retiredCallable
 	deniedViewTurn.RecallViewDenies = map[string]bool{"source.history": true}
 	assertDenied(t, "explicit_view_deny", deniedViewTurn, "source.history")
 
-	wholeDeniedTurn := liveCallable
+	wholeDeniedTurn := retiredCallable
 	wholeDeniedTurn.RecallExplicitlyDenied = true
 	_, err := callView(wholeDeniedTurn, "source.history")
 	var rej *toolrejection.ToolReject
 	if !errors.As(err, &rej) || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
 		t.Fatalf("whole_tool_deny expected RECALL_SCOPE_NOT_PERMITTED, got %v", err)
 	}
-	if sourceCalls != 1 || retiredCalls != 2 {
-		t.Fatalf("unexpected handler counts: sourceCalls=%d (want 1) retiredCalls=%d (want 2)", sourceCalls, retiredCalls)
+	if liveCalls != 1 || sourceCalls != 2 {
+		t.Fatalf("unexpected handler counts: liveCalls=%d (want 1) sourceCalls=%d (want 2)", liveCalls, sourceCalls)
 	}
 }

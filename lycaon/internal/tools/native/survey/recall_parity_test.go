@@ -38,7 +38,10 @@ func TestSourceHistoryRealDomainAllSixModesParity(t *testing.T) {
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, svc))
 
 	tctx := h.tctx
-	tctx.Turn.TurnOfferedToolNames = []string{"recall", "source_history"}
+	tctx.Turn.TurnOfferedToolNames = []string{"recall"}
+	tctx.Turn.RecallViewGrants = map[string]bool{"source.history": true}
+	tctx.Turn.TurnRootCount = 1
+	tctx.Turn.TurnRootCountKnown = true
 
 	modes := []struct {
 		name   string
@@ -101,6 +104,7 @@ func TestSourceHistoryRealDomainAllSixModesParity(t *testing.T) {
 	// Denied source.history stays denied via help, direct call, and continuation.
 	deniedCtx := tctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	helpOut, err := reg.Run(t.Context(), recall.ToolName, map[string]any{"record": map[string]any{"view": "help"}}, deniedCtx)
 	testutil.FailErr(t, "denied help", err)
 	if strings.Contains(helpOut, `"source.history"`) {

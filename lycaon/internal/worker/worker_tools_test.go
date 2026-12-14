@@ -974,7 +974,12 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: "coord", ProjectID: testdbseed.DefaultProjectID, ToolCallID: "rec-1"},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: []string{"recall", WorkerHistoryTool}},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: []string{"recall"},
+			RecallViewGrants:     map[string]bool{"worker.history": true},
+			TurnRootCount:        1,
+			TurnRootCountKnown:   true,
+		},
 	}
 
 	// 1. Page 1 exact parity between legacy worker_history and recall worker.history.
@@ -1054,5 +1059,6 @@ func TestWorkerHistoryRealDomainParityAndUnreadPreservation(t *testing.T) {
 	// dispatch, and replay of both previously issued continuation requests.
 	deniedCtx := tctx
 	deniedCtx.Turn.TurnOfferedToolNames = []string{"recall"}
+	deniedCtx.Turn.RecallViewGrants = nil
 	assertWorkerHistoryDenied(t, f.reg, deniedCtx, contArgsByDim)
 }
