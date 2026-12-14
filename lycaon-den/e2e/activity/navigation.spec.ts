@@ -139,4 +139,12 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
     })).toBe(true);
     await captureActivity(stage, info, "settings-" + width);
   }
+  await sizeActivity(stage, 320, 480);
+  await stage.getByTestId("standing-watch-editor-save").press("Enter");
+  const error = stage.getByTestId("standing-watch-editor-error");
+  await expect(error).toBeInViewport({ ratio: 1 });
+  await expect(name).toBeFocused();
+  await expect(name).toBeInViewport({ ratio: 1 });
+  await expect(name).toHaveAttribute("aria-describedby", await error.evaluate(el => el.id));
+  await captureActivity(stage, info, "validation-320");
 });
