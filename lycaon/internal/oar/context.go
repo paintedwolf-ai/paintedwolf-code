@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -19,7 +20,7 @@ type ContentObservation struct {
 	InvalidResponse bool
 	// ToolCallUnparsed records a native call the provider dropped as invalid JSON.
 	ToolCallUnparsed   bool
-	ToolCallDiagnostic string
+	ToolCallDiagnostic failure.ToolCallJSONDiagnostic
 }
 
 // EmptyResponseObservation describes the frozen request for a terminal response without usable output.
@@ -41,7 +42,7 @@ func (gc *GuardContext) SetContentObservation(observation ContentObservation) {
 	if observation.ToolCallUnparsed {
 		gc.Rejection.RejectObservation = "provider_tool_call_unparsed"
 		gc.Content.ToolCallDiagnostic = observation.ToolCallDiagnostic
-		gc.setObservationFact("reason", observation.ToolCallDiagnostic)
+		gc.setObservationFact("reason", string(observation.ToolCallDiagnostic))
 	}
 	if len(observation.TextAction.Tools) > 0 {
 		gc.Rejection.RejectObservation = "text_action_envelope"

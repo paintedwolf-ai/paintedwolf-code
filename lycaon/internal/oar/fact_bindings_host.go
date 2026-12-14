@@ -457,7 +457,7 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	if !gc.ReviewObservation.authenticated {
 		return fmt.Errorf("oar review binding: unauthenticated review observation")
 	}
-	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
+	srcPub, err := pub.forSource(gc.ReviewObservation.sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}

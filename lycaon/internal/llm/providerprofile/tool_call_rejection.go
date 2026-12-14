@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
@@ -49,8 +48,8 @@ type ToolCallRejectionPolicy struct {
 
 // ToolCallRejectionRule is one parser error grammar.
 type ToolCallRejectionRule struct {
-	Kind       ToolCallRejectionKind `yaml:"kind"`
-	Diagnostic string                `yaml:"diagnostic,omitempty"`
+	Kind       ToolCallRejectionKind          `yaml:"kind"`
+	Diagnostic failure.ToolCallJSONDiagnostic `yaml:"diagnostic,omitempty"`
 	// Grammar is a regular expression for the entire error message; it is
 	// anchored at both ends when compiled.
 	Grammar string `yaml:"grammar"`
@@ -76,7 +75,7 @@ func (p *ToolCallRejectionPolicy) Compile() error {
 		if !known {
 			return fmt.Errorf("rule %d has unsupported kind %q", i, rule.Kind)
 		}
-		if rule.Diagnostic != "" && (rule.Kind != ToolCallArgumentsUnparsed || !slices.Contains([]string{"unescaped_newline", "unexpected_end", "invalid_escape"}, rule.Diagnostic)) {
+		if rule.Diagnostic != failure.ToolCallJSONDiagnosticNone && (rule.Kind != ToolCallArgumentsUnparsed || !rule.Diagnostic.Valid()) {
 			return fmt.Errorf("rule %d has unsupported diagnostic %q for %s", i, rule.Diagnostic, rule.Kind)
 		}
 		if strings.TrimSpace(rule.Source) == "" {
@@ -99,7 +98,7 @@ func (p *ToolCallRejectionPolicy) Compile() error {
 type ToolCallRejection struct {
 	Kind       ToolCallRejectionKind
 	Tool       string
-	Diagnostic string
+	Diagnostic failure.ToolCallJSONDiagnostic
 }
 
 // Match returns the first rule whose grammar spans message. A captured name

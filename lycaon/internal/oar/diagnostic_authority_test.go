@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -100,7 +101,7 @@ what: assignment matched %s
 
 			pub, err := bindings.NewPublisher(EvaluationContext{Anchor: localAnchor})
 			testutil.FailErr(t, "NewPublisher", err)
-			credPub, err := pub.ForSource(CredentialSourceSymbol)
+			credPub, err := pub.forSource(CredentialSourceSymbol)
 			testutil.FailErr(t, "ForSource credential", err)
 
 			if localAnchor == AnchorCredentialAssignment {
@@ -184,7 +185,7 @@ func TestDiagnosticAndAuthoritativeFactIsolation(t *testing.T) {
 	pubPre, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolPreInvoke})
 	testutil.FailErr(t, "NewPublisher pre_invoke", err)
 	for _, sym := range []string{SessionSourceSymbol, InvocationSourceSymbol, CredentialSourceSymbol} {
-		sp, err := pubPre.ForSource(sym)
+		sp, err := pubPre.forSource(sym)
 		testutil.FailErr(t, "ForSource "+sym, err)
 		if err := PublishFact(sp, NewFactKey[string]("paintedwolf.native_command", oarcore.TypeString), "spoof"); err == nil {
 			t.Errorf("authoritative source %s must not write diagnostic fact paintedwolf.native_command", sym)
@@ -313,20 +314,26 @@ what: %s fired
 		}
 	}
 
-	for _, diag := range []string{"unescaped_newline", "unexpected_end", "invalid_escape", "unescaped_newline trailing", ""} {
+	for _, diag := range []failure.ToolCallJSONDiagnostic{
+		failure.ToolCallJSONDiagnosticUnescapedNewline,
+		failure.ToolCallJSONDiagnosticUnexpectedEnd,
+		failure.ToolCallJSONDiagnosticInvalidEscape,
+		failure.ToolCallJSONDiagnostic("unescaped_newline trailing"),
+		failure.ToolCallJSONDiagnosticNone,
+	} {
 		gcParser := NewGuardContext()
 		gcParser.Anchor = AnchorToolPreInvoke
 		gcParser.SetContentObservation(ContentObservation{ToolCallUnparsed: true, ToolCallDiagnostic: diag})
 		for _, tc := range []struct {
-			wantDiag string
+			wantDiag failure.ToolCallJSONDiagnostic
 			pipe     *GuardPipeline
 		}{
-			{"unescaped_newline", newlinePipe},
-			{"unexpected_end", endPipe},
-			{"invalid_escape", escapePipe},
+			{failure.ToolCallJSONDiagnosticUnescapedNewline, newlinePipe},
+			{failure.ToolCallJSONDiagnosticUnexpectedEnd, endPipe},
+			{failure.ToolCallJSONDiagnosticInvalidEscape, escapePipe},
 		} {
 			res, err := tc.pipe.EvaluateBlock(context.Background(), AnchorToolPreInvoke, gcParser)
-			testutil.FailErr(t, "evaluate typed parser "+diag+"/"+tc.wantDiag, err)
+			testutil.FailErr(t, "evaluate typed parser "+string(diag)+"/"+string(tc.wantDiag), err)
 			fired := res.Decision != nil
 			if want := (diag == tc.wantDiag); fired != want {
 				t.Fatalf("diagnostic %q -> rule %s fired=%v, want %v", diag, tc.wantDiag, fired, want)
@@ -334,23 +341,76 @@ what: %s fired
 		}
 	}
 
-	// 3. Malformed diagnostic boundary values are rejected without lossy coercion.
-	gcMalformed := NewGuardContext()
-	gcMalformed.Anchor = AnchorToolPreInvoke
-	gcMalformed.ObservationData = map[string]any{
-		"native_command": map[string]any{"not": "a string"},
-		"parse_paths":    []any{"ok.go", 42},
-		"source_line":    1.5,
+	// 3. Malformed values for selected declared diagnostic bindings report the mismatch
+	// instead of silently coercing or dropping, while unrelated opaque metadata stays opaque.
+	for _, tc := range []struct {
+		key string
+		val any
+	}{
+		{"native_command", map[string]any{"not": "a string"}},
+		{"parse_paths", []any{"ok.go", 42}},
+		{"source_line", 1.5},
+	} {
+		gcMalformed := NewGuardContext()
+		gcMalformed.Anchor = AnchorToolPreInvoke
+		gcMalformed.ObservationData = map[string]any{tc.key: tc.val}
+		if _, err := activationWithDeclaration(gcMalformed, decl); err == nil {
+			t.Errorf("malformed diagnostic %s (%T) must fail activation instead of silently coercing/continuing", tc.key, tc.val)
+		}
 	}
-	actMalformed, err := activationWithDeclaration(gcMalformed, decl)
-	testutil.FailErr(t, "activationWithDeclaration malformed diagnostic", err)
-	if v, ok := actMalformed["paintedwolf.native_command"]; ok && v != "" {
-		t.Fatalf("malformed non-string native_command coerced to %#v", v)
+	gcOpaque := NewGuardContext()
+	gcOpaque.Anchor = AnchorToolPreInvoke
+	gcOpaque.ObservationData = map[string]any{"unrelated_opaque_detail": map[string]any{"k": 1}}
+	if _, err := activationWithDeclaration(gcOpaque, decl); err != nil {
+		t.Fatalf("unrelated opaque diagnostic metadata should remain opaque without failing activation: %v", err)
 	}
-	if v, ok := actMalformed["paintedwolf.parse_paths"]; ok {
-		t.Fatalf("malformed mixed parse_paths lossily coerced to %#v", v)
+}
+
+func TestInstalledDeclarationStructuralBindingAndParsedRuleParity(t *testing.T) {
+	decl := InstalledEngineDeclaration()
+	env, err := decl.Environment()
+	testutil.FailErr(t, "Environment", err)
+	bindings, err := HostBindings(decl)
+	testutil.FailErr(t, "HostBindings", err)
+
+	// Every declared fact and function in the effective environment has a validated binding.
+	for name := range env.Facts {
+		if len(bindings.FactBindings(name)) == 0 {
+			t.Errorf("declared fact %s has no bound producer", name)
+		}
 	}
-	if v, ok := actMalformed["paintedwolf.source_line"]; ok {
-		t.Fatalf("malformed fractional source_line coerced to %#v", v)
+	for name := range env.Functions {
+		if len(bindings.FunctionBindings(name)) == 0 {
+			t.Errorf("declared function %s has no bound producer", name)
+		}
+	}
+
+	// Every parsed reference from every shipped stock rule resolves to a declared bound fact/function.
+	loader, err := NewLoader("")
+	testutil.FailErr(t, "NewLoader", err)
+	loader.SetDeclaration(decl)
+	policySet, err := loader.LoadEffectivePolicy()
+	testutil.FailErr(t, "LoadEffectivePolicy", err)
+	parsedRefs := 0
+	for _, rule := range policySet.All() {
+		for _, ref := range RuleFactsReferenced(rule) {
+			parsedRefs++
+			if _, isFact := env.Facts[ref]; isFact {
+				if len(bindings.FactBindings(ref)) == 0 {
+					t.Errorf("rule %s references unbound fact %s", rule.ID, ref)
+				}
+				continue
+			}
+			if _, isFn := env.Functions[ref]; isFn {
+				if len(bindings.FunctionBindings(ref)) == 0 {
+					t.Errorf("rule %s references unbound function %s", rule.ID, ref)
+				}
+				continue
+			}
+			t.Errorf("rule %s references undeclared symbol %s", rule.ID, ref)
+		}
+	}
+	if parsedRefs == 0 {
+		t.Fatal("expected non-zero parsed rule references from shipped policy")
 	}
 }

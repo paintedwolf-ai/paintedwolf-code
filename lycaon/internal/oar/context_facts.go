@@ -3,6 +3,7 @@ package oar
 import (
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -245,7 +246,7 @@ type ContentFacts struct {
 	JailbreakScore           float64
 	PIIEntities              []any
 	SecretMatches            []any
-	ToolCallDiagnostic       string
+	ToolCallDiagnostic       failure.ToolCallJSONDiagnostic
 }
 
 type RejectionFacts struct {

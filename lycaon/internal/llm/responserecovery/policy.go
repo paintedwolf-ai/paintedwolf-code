@@ -32,7 +32,7 @@ type Decision struct {
 	Code       string
 	ProviderID string
 	Model      string
-	Diagnostic string
+	Diagnostic failure.ToolCallJSONDiagnostic
 }
 
 // State shares the allowance across malformed response categories.

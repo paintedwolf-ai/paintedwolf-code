@@ -133,17 +133,23 @@ type EvaluationContext struct {
 
 // FactKey is a typed identifier for one declared scalar OAR fact.
 type FactKey[T any] struct {
-	Name string
-	Type oarcore.FactType
+	Name    string
+	Type    oarcore.FactType
+	Profile string
 }
 
 // NewFactKey constructs a typed scalar fact key, validating T against typ.
 func NewFactKey[T any](name string, typ oarcore.FactType) FactKey[T] {
+	return NewProfileFactKey[T](name, typ, "")
+}
+
+// NewProfileFactKey constructs a typed scalar fact key with its declared profile.
+func NewProfileFactKey[T any](name string, typ oarcore.FactType, profile string) FactKey[T] {
 	var zero T
 	if !matchesGoType(typ, zero) {
 		panic(fmt.Sprintf("oar: fact key %q Go type %T does not match declared OAR type %s", name, zero, typ))
 	}
-	return FactKey[T]{Name: name, Type: typ}
+	return FactKey[T]{Name: name, Type: typ, Profile: profile}
 }
 
 // FunctionKey is a typed identifier for one declared OAR observation function.
@@ -329,7 +335,7 @@ func (s *BindingSet) NewContextFreePublisher(sessionRole string, guard *GuardCon
 
 // ForSource returns a narrow publication capability bound to sourceSymbol.
 // Only facts whose selected binding declares sourceSymbol may be written through it.
-func (p *FactPublisher) ForSource(sourceSymbol string) (*SourcePublisher, error) {
+func (p *FactPublisher) forSource(sourceSymbol string) (*SourcePublisher, error) {
 	if p == nil || p.set == nil {
 		return nil, fmt.Errorf("oar binding publisher: uninitialized publisher")
 	}

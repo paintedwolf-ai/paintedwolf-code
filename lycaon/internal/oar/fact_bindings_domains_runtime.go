@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -126,11 +127,17 @@ func contentAndDetectorDomainBindings() []domainFactBinding {
 		bindScalar("paintedwolf.content_contains_untrusted", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) bool { return gc.Content.ContentContainsUntrusted }),
 		bindScalar("paintedwolf.json_unescaped_newline", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "unescaped_newline" }),
+			func(gc *GuardContext) bool {
+				return gc.Content.ToolCallDiagnostic == failure.ToolCallJSONDiagnosticUnescapedNewline
+			}),
 		bindScalar("paintedwolf.json_unexpected_end", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "unexpected_end" }),
+			func(gc *GuardContext) bool {
+				return gc.Content.ToolCallDiagnostic == failure.ToolCallJSONDiagnosticUnexpectedEnd
+			}),
 		bindScalar("paintedwolf.json_invalid_escape", oarcore.TypeBool, "", srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
-			func(gc *GuardContext) bool { return gc.Content.ToolCallDiagnostic == "invalid_escape" }),
+			func(gc *GuardContext) bool {
+				return gc.Content.ToolCallDiagnostic == failure.ToolCallJSONDiagnosticInvalidEscape
+			}),
 		bindScalar("prompt_injection_score", oarcore.TypeDouble, oarcopy.ProfileContentSafety, srcDet, allAnchorsApp, CaptureDetector, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) float64 { return gc.Content.PromptInjectionScore }),
 		bindScalar("jailbreak_score", oarcore.TypeDouble, oarcopy.ProfileContentSafety, srcDet, allAnchorsApp, CaptureDetector, AbsenceZeroDefault, AuthorityAuthoritative,

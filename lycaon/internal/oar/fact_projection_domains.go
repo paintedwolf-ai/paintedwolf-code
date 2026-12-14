@@ -35,7 +35,7 @@ func publishOneDomainBinding(pub *FactPublisher, gc *GuardContext, b domainFactB
 	sp, ok := sourcePubs[b.registration.Source.Symbol]
 	if !ok {
 		var err error
-		sp, err = pub.ForSource(b.registration.Source.Symbol)
+		sp, err = pub.forSource(b.registration.Source.Symbol)
 		if err != nil {
 			return fmt.Errorf("oar typed domain %s: %w", b.registration.Name, err)
 		}
@@ -71,7 +71,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 		}
 		if sp == nil {
 			var err error
-			sp, err = pub.ForSource(RecoveryToolsSourceSymbol)
+			sp, err = pub.forSource(RecoveryToolsSourceSymbol)
 			if err != nil {
 				return fmt.Errorf("oar recovery defaults: %w", err)
 			}
@@ -110,7 +110,7 @@ func publishRecoveryToolDefaultsAndLazy(pub *FactPublisher, gc *GuardContext, de
 	sort.Strings(names)
 	for _, name := range names {
 		obs := lazyObs[name]
-		obsPub, err := pub.ForSource(obs.sourceSymbol)
+		obsPub, err := pub.forSource(obs.sourceSymbol)
 		if err != nil {
 			return fmt.Errorf("oar lazy observation %s: %w", name, err)
 		}
@@ -139,7 +139,7 @@ func publishDiagnosticMetadata(pub *FactPublisher, gc *GuardContext, decl *Engin
 		}
 		val, ok := coerceDiagnosticBoundaryValue(reg.FactType, raw[name])
 		if !ok {
-			continue
+			return fmt.Errorf("oar diagnostic binding %s: value of type %T does not match declared type %s", name, raw[name], reg.FactType)
 		}
 		if diagPub == nil {
 			diagPub, err = pub.Diagnostic(DiagnosticProjectionSourceSymbol)
@@ -251,14 +251,15 @@ func publishDerivedMap(pub *FactPublisher, sourceSymbol string, m map[string]any
 	env := pub.set.Environment()
 	names := make([]string, 0, len(m))
 	for name := range m {
-		if _, declared := env.Facts[name]; declared {
-			names = append(names, name)
+		if _, declared := env.Facts[name]; !declared {
+			return fmt.Errorf("oar derived %s: undeclared fact %q", sourceSymbol, name)
 		}
+		names = append(names, name)
 	}
 	if len(names) == 0 {
 		return nil
 	}
-	sp, err := pub.ForSource(sourceSymbol)
+	sp, err := pub.forSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar derived %s: %w", sourceSymbol, err)
 	}

@@ -117,7 +117,7 @@ func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
 	// 2. Credential facts are applicable at AnchorCredentialAssignment and rejected elsewhere.
 	pubPre, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorToolPreInvoke})
 	testutil.FailErr(t, "NewPublisher pre_invoke", err)
-	credPubPre, err := pubPre.ForSource(CredentialSourceSymbol)
+	credPubPre, err := pubPre.forSource(CredentialSourceSymbol)
 	testutil.FailErr(t, "ForSource credential pre_invoke", err)
 	keyCredLen := NewFactKey[int64]("paintedwolf.credential_length", oarcore.TypeInt)
 	if err := PublishFact(credPubPre, keyCredLen, 16); err == nil {
@@ -126,7 +126,7 @@ func TestExplicitPresenceAndAnchorApplicabilitySemantics(t *testing.T) {
 
 	pubCred, err := bindings.NewPublisher(EvaluationContext{Anchor: AnchorCredentialAssignment})
 	testutil.FailErr(t, "NewPublisher credential.assignment", err)
-	credPub, err := pubCred.ForSource(CredentialSourceSymbol)
+	credPub, err := pubCred.forSource(CredentialSourceSymbol)
 	testutil.FailErr(t, "ForSource credential", err)
 	testutil.FailErr(t, "PublishFact credential_length at credential.assignment", PublishFact(credPub, keyCredLen, 16))
 	if pubCred.Project()["paintedwolf.credential_length"] != int64(16) {
@@ -587,12 +587,12 @@ func TestContextFreeProjectionRejectsScopedFactsAndUnknownRolesAcrossAnchorOrder
 
 	cfPub, err := customSet.NewContextFreePublisher("", nil)
 	testutil.FailErr(t, "NewContextFreePublisher custom", err)
-	scopedSP, err := cfPub.ForSource("acme.scoped.src")
+	scopedSP, err := cfPub.forSource("acme.scoped.src")
 	testutil.FailErr(t, "ForSource acme.scoped.src", err)
 	if err := PublishFact(scopedSP, keyScoped, "leaked"); err == nil {
 		t.Fatal("context-free publisher must reject anchor-scoped fact even when its anchor sorts first")
 	}
-	univSP, err := cfPub.ForSource("acme.univ.src")
+	univSP, err := cfPub.forSource("acme.univ.src")
 	testutil.FailErr(t, "ForSource acme.univ.src", err)
 	testutil.FailErr(t, "PublishFact universal in context-free", PublishFact(univSP, keyUniv, "ok"))
 	if cfPub.Project()["acme.universal"] != "ok" {

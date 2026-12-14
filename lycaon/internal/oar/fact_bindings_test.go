@@ -203,7 +203,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_a): %v", err)
 		}
-		srcA, err := pubA.ForSource("acme.eventA")
+		srcA, err := pubA.forSource("acme.eventA")
 		if err != nil {
 			t.Fatalf("ForSource(acme.eventA): %v", err)
 		}
@@ -214,7 +214,7 @@ func TestBindingAssemblyRejectsOverlapExtraAndTypeMismatches(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_other): %v", err)
 		}
-		srcWrong, err := pubWrong.ForSource("acme.eventA")
+		srcWrong, err := pubWrong.forSource("acme.eventA")
 		if err != nil {
 			t.Fatalf("ForSource(acme.eventA): %v", err)
 		}
@@ -293,14 +293,14 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.pre): %v", err)
 	}
-	if _, err := pubPre.ForSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
+	if _, err := pubPre.forSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
 		t.Fatalf("expected unregistered source rejection, got %v", err)
 	}
-	flagSrc, err := pubPre.ForSource("acme.flag_src")
+	flagSrc, err := pubPre.forSource("acme.flag_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.flag_src): %v", err)
 	}
-	noteSrcPre, err := pubPre.ForSource("acme.note_src")
+	noteSrcPre, err := pubPre.forSource("acme.note_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.note_src): %v", err)
 	}
@@ -335,7 +335,7 @@ func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *tes
 	if err := pubRej.recordWrite(noteKey.Name, "diag-low", AuthorityDiagnostic, "diag.metadata"); err != nil {
 		t.Fatalf("diagnostic recordWrite failed: %v", err)
 	}
-	noteSrcRej, err := pubRej.ForSource("acme.note_src")
+	noteSrcRej, err := pubRej.forSource("acme.note_src")
 	if err != nil {
 		t.Fatalf("ForSource(acme.note_src): %v", err)
 	}
@@ -875,7 +875,7 @@ func TestReviewPublicationExercisesDeclaredTypedKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
 	}
-	srcPub, err := pub.ForSource(ReviewDetailSourceSymbol)
+	srcPub, err := pub.forSource(ReviewDetailSourceSymbol)
 	if err != nil {
 		t.Fatalf("ForSource: %v", err)
 	}
