@@ -136,6 +136,7 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 	}
 	req := e.actionConfineRequest(ctx, *tc)
 	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots
+	tc.Files.StandingWriteRoots = e.standingWriteRoots(ctx, *tc)
 	if confine.PathWithinRoots(path, req.GrantedWriteRoots) {
 		return true
 	}

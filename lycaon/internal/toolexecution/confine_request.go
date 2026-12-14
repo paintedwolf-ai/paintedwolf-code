@@ -120,6 +120,26 @@ func (e *Boundary) overlayWriteRoots(ctx context.Context, tctx tools.ToolContext
 	return tools.UniqueRoots(roots)
 }
 
+// standingWriteRoots returns the write roots supplied by prior-call standing
+// grants (sessionOverlay and durable PathGrants) or reviewed parent overlays.
+// They remain in GrantedWriteRoots for sandbox authority, but never select a
+// folder for observation without an explicit current-action target.
+func (e *Boundary) standingWriteRoots(ctx context.Context, tctx tools.ToolContext) []string {
+	var roots []string
+	if planned, ok := ctx.Value(capabilityReviewRootsKey{}).([]string); ok {
+		roots = append(roots, planned...)
+	}
+	if e != nil && e.sessionOverlay != nil {
+		roots = append(roots, e.sessionOverlay(ctx, tctx.Identity.SessionID, tctx.Identity.ParentSessionID)...)
+	}
+	for _, grant := range tctx.Files.PathGrants {
+		if grant.Access.Permits(pathgrant.AccessWrite) && strings.TrimSpace(grant.Path) != "" {
+			roots = append(roots, grant.Path)
+		}
+	}
+	return tools.UniqueRoots(roots)
+}
+
 // PathGrantsSource returns active path grants for a chat session and project.
 type PathGrantsSource func(session, project string) []pathgrant.Path
 
