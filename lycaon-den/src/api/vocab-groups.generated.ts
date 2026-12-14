@@ -43,14 +43,14 @@ export function isActionResultOutcomeUnsuccessful(value: string | undefined): bo
   return isActionResultOutcome(value) && (ACTION_RESULT_OUTCOME_GROUPS[value] as readonly ActionResultOutcomeGroup[]).includes("unsuccessful");
 }
 
-export type ApiErrorCodeGroup = "attachment_refusal" | "document_too_large" | "document_update_refusal" | "file_changed" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "search_query_lint" | "source_analysis_degraded" | "source_history_conflict" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
+export type ApiErrorCodeGroup = "attachment_refusal" | "document_command_unsettled" | "document_too_large" | "document_update_refusal" | "feedback_closed" | "file_changed" | "home_prompt_refresh" | "home_replacement_refresh" | "mode_upgrade_refusal" | "notice_rail_suppressed" | "project_removal_unconfirmed" | "search_query_lint" | "source_analysis_degraded" | "source_history_conflict" | "source_interest_backoff" | "source_observation_missing" | "source_only_document" | "source_presentation_history_stale" | "source_presentation_stale" | "source_view_moved" | "source_view_reopen" | "source_view_retryable" | "source_write_conflict" | "stale_review" | "workflow_changed" | "workflow_exit_stale" | "worktree_missing";
 
 /** The groups each ApiErrorCode value belongs to. */
 export const API_ERROR_CODE_GROUPS = {
   approval_capacity_exceeded: [],
   source_view_not_found: ["notice_rail_suppressed", "source_view_moved", "source_view_reopen"],
   source_view_revision_changed: ["source_view_moved", "source_view_retryable"],
-  source_view_capacity: [],
+  source_view_capacity: ["source_interest_backoff"],
   source_view_frame_too_large: [],
   source_view_preparing: ["source_view_moved", "source_view_retryable"],
   trust_review_changed: [],
@@ -90,7 +90,7 @@ export const API_ERROR_CODE_GROUPS = {
   draft_root_immutable: [],
   project_busy: [],
   checkpoint_not_pending: [],
-  feedback_not_pending: [],
+  feedback_not_pending: ["feedback_closed"],
   feedback_response_required: [],
   briefing_disabled: [],
   briefing_target_unavailable: [],
@@ -106,7 +106,7 @@ export const API_ERROR_CODE_GROUPS = {
   choice_transition_not_armed: ["stale_review"],
   choice_transition_pending_input: ["stale_review"],
   decision_choice_invalid: [],
-  not_choice_phase: [],
+  not_choice_phase: ["feedback_closed"],
   git_checkout_failed: [],
   git_commit_failed: [],
   git_discard_failed: [],
@@ -126,15 +126,15 @@ export const API_ERROR_CODE_GROUPS = {
   worktree_not_found: ["worktree_missing"],
   worktree_unavailable: ["worktree_missing"],
   git_state_changed: [],
-  internal_error: [],
+  internal_error: ["document_command_unsettled", "project_removal_unconfirmed"],
   invalid_json: ["document_update_refusal", "mode_upgrade_refusal"],
   invalid_path: [],
   blueprint_content_conflict: ["stale_review"],
   idempotency_conflict: [],
   home_start_not_found: [],
-  home_start_conflict: [],
-  home_start_closed: [],
-  home_start_admitted: [],
+  home_start_conflict: ["home_replacement_refresh", "home_prompt_refresh"],
+  home_start_closed: ["home_prompt_refresh"],
+  home_start_admitted: ["home_replacement_refresh"],
   invalid_arguments: [],
   invalid_query: [],
   command_disabled: [],
@@ -159,7 +159,7 @@ export const API_ERROR_CODE_GROUPS = {
   invalid_workflow_replacement_target: [],
   message_not_found: [],
   command_program_not_found: [],
-  not_found: [],
+  not_found: ["source_observation_missing"],
   path_not_found: ["file_changed"],
   persist_not_confirmed: [],
   phase_gate_unmet: [],
@@ -288,7 +288,7 @@ export const API_ERROR_CODE_GROUPS = {
   project_enable_forbidden: [],
   overlay_unknown_field: [],
   unreadable_layer: [],
-  rate_limited: ["mode_upgrade_refusal", "notice_rail_suppressed"],
+  rate_limited: ["source_interest_backoff", "document_command_unsettled", "mode_upgrade_refusal", "notice_rail_suppressed"],
   queue_revision_conflict: [],
   queue_empty: [],
   queue_send_pending: [],
@@ -317,7 +317,7 @@ export const API_ERROR_CODE_GROUPS = {
   prompt_file_limit: [],
   prompt_failed: [],
   turn_closeout_tool_call: [],
-  host_fault: [],
+  host_fault: ["document_command_unsettled", "project_removal_unconfirmed"],
   worker_model_timeout: [],
   worker_execute_failed: [],
   worker_workspace_disk_full: [],
@@ -327,17 +327,17 @@ export const API_ERROR_CODE_GROUPS = {
   session_mode_locked: ["mode_upgrade_refusal"],
   session_mode_unavailable: [],
   session_ask_mode_workflow_requires_agent: [],
-  session_not_found: ["mode_upgrade_refusal"],
+  session_not_found: ["source_observation_missing", "mode_upgrade_refusal"],
   session_not_pinned: [],
   session_preparation_failed: [],
   session_preparing: [],
   session_stopping: [],
   session_workflow_not_found: [],
-  unauthorized: ["mode_upgrade_refusal"],
+  unauthorized: ["document_command_unsettled", "mode_upgrade_refusal"],
   forbidden: ["mode_upgrade_refusal"],
   worker_not_found: [],
   worker_not_cancelable: [],
-  decision_not_pending: [],
+  decision_not_pending: ["feedback_closed"],
   workflow_active: ["workflow_changed"],
   workflow_revision_conflict: ["stale_review", "workflow_changed", "workflow_exit_stale"],
   workflow_replacement_target_required: ["workflow_changed"],
@@ -384,7 +384,7 @@ export const API_ERROR_CODE_GROUPS = {
   ask_user_rejected: [],
   workflow_validation_failed: [],
   managed_secret_not_found: [],
-  source_history_not_found: ["file_changed", "source_presentation_history_stale"],
+  source_history_not_found: ["source_observation_missing", "file_changed", "source_presentation_history_stale"],
   source_presentation_not_found: ["source_presentation_stale"],
   source_pin_not_found: [],
   source_effect_not_found: [],
@@ -438,6 +438,14 @@ export function isApiErrorCodeAttachmentRefusal(value: string | undefined): bool
 }
 
 /**
+ * document_command_unsettled: The document command stays queued until replay
+ * confirms its outcome.
+ */
+export function isApiErrorCodeDocumentCommandUnsettled(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("document_command_unsettled");
+}
+
+/**
  * document_too_large: The document or request payload exceeded the editor size
  * limit.
  */
@@ -454,10 +462,34 @@ export function isApiErrorCodeDocumentUpdateRefusal(value: string | undefined): 
 }
 
 /**
+ * feedback_closed: A feedback submission can no longer be accepted for this
+ * choice.
+ */
+export function isApiErrorCodeFeedbackClosed(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("feedback_closed");
+}
+
+/**
  * file_changed: The file changed or disappeared since the caller read it.
  */
 export function isApiErrorCodeFileChanged(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("file_changed");
+}
+
+/**
+ * home_prompt_refresh: Read the current launch state before retrying a first
+ * prompt.
+ */
+export function isApiErrorCodeHomePromptRefresh(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("home_prompt_refresh");
+}
+
+/**
+ * home_replacement_refresh: Read the current launch state after a first prompt
+ * replacement races admission.
+ */
+export function isApiErrorCodeHomeReplacementRefresh(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("home_replacement_refresh");
 }
 
 /**
@@ -473,6 +505,14 @@ export function isApiErrorCodeModeUpgradeRefusal(value: string | undefined): boo
  */
 export function isApiErrorCodeNoticeRailSuppressed(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("notice_rail_suppressed");
+}
+
+/**
+ * project_removal_unconfirmed: The host may have removed the project despite
+ * the failed response.
+ */
+export function isApiErrorCodeProjectRemovalUnconfirmed(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("project_removal_unconfirmed");
 }
 
 /**
@@ -497,6 +537,22 @@ export function isApiErrorCodeSourceAnalysisDegraded(value: string | undefined):
  */
 export function isApiErrorCodeSourceHistoryConflict(value: string | undefined): boolean {
   return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_history_conflict");
+}
+
+/**
+ * source_interest_backoff: Back off and retry viewport interest when the
+ * source view is at capacity.
+ */
+export function isApiErrorCodeSourceInterestBackoff(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_interest_backoff");
+}
+
+/**
+ * source_observation_missing: The command observation, its session, or its
+ * source history no longer exists.
+ */
+export function isApiErrorCodeSourceObservationMissing(value: string | undefined): boolean {
+  return isApiErrorCode(value) && (API_ERROR_CODE_GROUPS[value] as readonly ApiErrorCodeGroup[]).includes("source_observation_missing");
 }
 
 /**
