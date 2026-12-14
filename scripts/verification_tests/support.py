@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,59 @@ SCRIPT = Path(__file__).resolve().parents[1].joinpath("test-execution.py")
 spec = importlib.util.spec_from_file_location("batch_admission", SCRIPT)
 execution = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(execution)
+
+
+def _decode_stream(data):
+    if data is None:
+        return ""
+    return data.decode("utf-8", errors="replace") if isinstance(data, bytes) else data
+
+
+def _has_open_pipes(process):
+    return any(stream is not None and not stream.closed for stream in (process.stdout, process.stderr))
+
+
+def _signal_process(process, sig, *, process_group=False):
+    try:
+        if process_group and os.name != "nt":
+            os.killpg(process.pid, sig)
+        else:
+            process.send_signal(sig)
+    except ProcessLookupError:
+        pass
+
+
+def reap_process(process, *, timeout=5, process_group=False):
+    """Terminate if still running and drain/reap without failing on already-drained pipes."""
+    if process.poll() is None:
+        _signal_process(process, signal.SIGTERM, process_group=process_group)
+    try:
+        process.communicate(timeout=timeout) if _has_open_pipes(process) else process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _signal_process(process, signal.SIGKILL, process_group=process_group)
+        process.communicate() if _has_open_pipes(process) else process.wait()
+
+
+def await_state(test_case, predicate, *, processes=(), describe=None, interval=0.01):
+    """Wait until `predicate()` holds, failing immediately if any watched process exits first."""
+    watched = tuple(processes)
+    while not predicate():
+        for process in watched:
+            if process.poll() is not None:
+                if predicate():
+                    return
+                out, err = process.communicate() if _has_open_pipes(process) else ("", "")
+                stdout = _decode_stream(out).strip()
+                stderr = _decode_stream(err).strip()
+                details = [f"child pid={process.pid} exited with status {process.returncode} before expected state"]
+                if describe is not None:
+                    details.append(f"state: {describe()}")
+                if stderr:
+                    details.append(f"stderr:\n{stderr}")
+                if stdout:
+                    details.append(f"stdout:\n{stdout}")
+                test_case.fail("\n".join(details))
+        time.sleep(interval)
 
 
 @unittest.skipIf(os.name == "nt", "batch leases require inherited POSIX file locks")
@@ -151,6 +205,7 @@ sys.exit(code)
         env_patcher.start()
         self.addCleanup(env_patcher.stop)
         self.processes = []
+        self.collected = set()
         self.addCleanup(self.cleanup_processes)
         self.queue.pause("fixture")
 
@@ -169,20 +224,19 @@ sys.exit(code)
 
     def await_condition(self, predicate, producer=None):
         """Wait for queue state; a producer that exits before it holds fails the wait with its output."""
-        while not predicate():
-            if producer is not None and producer.poll() is not None and not predicate():
-                out, err = producer.communicate()
-                self.fail(f"request exited {producer.returncode} before the expected state: "
-                          + json.dumps(self.queue.status()) + "\n" + out + err)
-            time.sleep(.02)
+        await_state(self, predicate, processes=(producer,) if producer is not None else (),
+                    describe=lambda: json.dumps(self.queue.status()), interval=.02)
 
     def queued(self, count):
-        """Wait for `count` queued requests; the newest request, while it still runs, is the one expected to queue."""
-        newest = self.processes[-1] if self.processes and self.processes[-1].poll() is None else None
+        """Wait for `count` queued requests; the newest uncollected request is the one expected to queue."""
+        newest = (self.processes[-1]
+                  if self.processes and self.processes[-1] not in self.collected and _has_open_pipes(self.processes[-1])
+                  else None)
         self.await_condition(lambda: len([e for e in self.queue.status()["runs"] if e.get("kind") == "request"]) == count,
                              newest)
 
     def collect(self, process, code=0):
+        self.collected.add(process)
         out, err = process.communicate()
         self.assertEqual(process.returncode, code, out + err)
         return out + err
@@ -204,12 +258,6 @@ sys.exit(code)
     def cleanup_processes(self):
         self.release.touch()
         for process in self.processes:
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
+            reap_process(process, timeout=15)
         while self.queue.status()["runs"]:
             time.sleep(.05)

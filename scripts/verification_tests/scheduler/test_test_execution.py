@@ -21,6 +21,7 @@ spec.loader.exec_module(execution)
 import verification_history as history  # importable once test-execution.py extends the path
 import verification_resources as resources
 from ci_policy import resources as package_resources
+from verification_tests import support
 if os.name != "nt":
     from verification_lifecycle import run_lease
 
@@ -351,24 +352,15 @@ class ExecutionLifecycleTests(unittest.TestCase):
                     "TMPDIR": str(self.host_temp), "PW_HOST_TMPDIR": str(self.host_temp)}
         self.env.pop("PW_TEST_EXECUTION_TICKET", None)
 
-    def start(self, name, body):
+    def start(self, name, body, env=None):
         process = subprocess.Popen([sys.executable, str(SCRIPT), "run", "--name", name,
-                                    "--", sys.executable, "-c", body], env=self.env,
+                                    "--", sys.executable, "-c", body], env=self.env if env is None else env,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        def cleanup():
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
-        self.addCleanup(cleanup)
+        self.addCleanup(support.reap_process, process)
         return process
 
-    def await_state(self, predicate):
-        while not predicate():
-            time.sleep(0.01)
+    def await_state(self, predicate, *, processes=()):
+        support.await_state(self, predicate, processes=processes, describe=lambda: json.dumps(self.queue.status()))
 
     @unittest.skipIf(os.name == "nt", "harness reservations use POSIX descriptor inheritance")
     def test_harness_child_retains_reservation_after_supervisor_crash(self):
@@ -395,7 +387,7 @@ while True: time.sleep(.1)
                                       env=env, pass_fds=(descriptor,), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         os.close(descriptor)
         try:
-            self.await_state(marker.exists)
+            self.await_state(marker.exists, processes=(supervisor,))
             child_pid = int(marker.read_text())
             supervisor.kill()
             supervisor.wait()
@@ -403,14 +395,12 @@ while True: time.sleep(.1)
                 with self.assertRaises(BlockingIOError):
                     execution.lock_file(probe, blocking=False)
         finally:
-            if supervisor.poll() is None:
-                supervisor.terminate()
             if child_pid is not None:
                 try:
                     os.kill(child_pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
-            supervisor.communicate()
+            support.reap_process(supervisor)
         def released():
             with lease.open("r+") as probe:
                 try:
@@ -496,26 +486,18 @@ while True: time.sleep(.1)
                                    start_new_session=True)
         def cleanup():
             finish.touch()
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGTERM)
-            process.communicate()
+            support.reap_process(process, process_group=True)
         self.addCleanup(cleanup)
         return process
 
     def test_harness_preparation_waits_then_releases_queue_before_interaction(self):
         self.queue.pause("fixture preparation pause")
         harness = self.harness_fixture()
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1 or harness.poll() is not None)
-        if harness.poll() is not None:
-            _, err = harness.communicate()
-            self.fail(f"harness exited before admission: {err}")
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1, processes=(harness,))
         self.assertFalse((self.root / "built").exists())
         self.assertFalse((self.root / "ready").exists())
         self.queue.resume()
-        self.await_state(lambda: (self.root / "ready").exists() or harness.poll() is not None)
-        if harness.poll() is not None:
-            _, err = harness.communicate()
-            self.fail(f"harness exited before interaction: {err}")
+        self.await_state((self.root / "ready").exists, processes=(harness,))
         self.assertEqual(self.queue.status()["runs"], [])
         following = self.start("following", "print('verified')")
         _, err = following.communicate()
@@ -537,7 +519,7 @@ while True: time.sleep(.1)
     def test_pause_survives_queue_recreation_and_resume_releases_work(self):
         self.queue.pause("fixture pause")
         process = self.start("paused", "print('ran')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1, processes=(process,))
         self.assertIsNone(process.poll())
         other = execution.Queue(self.queue.root, self.queue.history)
         self.assertEqual(other.status()["paused"]["reason"], "fixture pause")
@@ -553,7 +535,7 @@ while True: time.sleep(.1)
         for index in range(3):
             processes.append(self.start(str(index),
                 f"from pathlib import Path; p=Path({str(result)!r}); p.open('a').write('{index}\\n')"))
-            self.await_state(lambda: len(self.queue.status()["runs"]) == index + 1)
+            self.await_state(lambda: len(self.queue.status()["runs"]) == index + 1, processes=processes)
         self.queue.resume()
         for process in processes:
             _, err = process.communicate()
@@ -563,7 +545,7 @@ while True: time.sleep(.1)
     def test_cancelled_waiter_does_not_block_following_work(self):
         self.queue.pause("cancel fixture")
         process = self.start("cancel", "raise AssertionError('must not run')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1, processes=(process,))
         process.terminate()
         process.communicate()
         self.assertEqual(self.queue.status()["runs"], [])
@@ -578,15 +560,46 @@ while True: time.sleep(.1)
         release = self.root / "release"
         first = self.start("first", f"import time; from pathlib import Path; Path({str(ready)!r}).touch()\n"
                            f"while not Path({str(release)!r}).exists(): time.sleep(.01)")
-        self.await_state(ready.exists)
-        second = self.start("second", "print('second')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 2)
-        self.assertEqual([entry["state"] for entry in self.queue.status()["runs"]], ["running", "queued"])
-        release.touch()
-        first.communicate()
-        out, err = second.communicate()
-        self.assertEqual(second.returncode, 0, err)
-        self.assertEqual(out.strip(), "second")
+        second = None
+        try:
+            self.await_state(ready.exists, processes=(first,))
+            second = self.start("second", "print('second')")
+            self.await_state(lambda: len(self.queue.status()["runs"]) == 2, processes=(first, second))
+            self.assertEqual([entry["state"] for entry in self.queue.status()["runs"]], ["running", "queued"])
+            release.touch()
+            _, first_err = first.communicate()
+            self.assertEqual(first.returncode, 0, first_err)
+            out, err = second.communicate()
+            self.assertEqual(second.returncode, 0, err)
+            self.assertEqual(out.strip(), "second")
+        finally:
+            release.touch()
+            for process in (first, second):
+                if process is not None:
+                    support.reap_process(process)
+
+    def test_lifecycle_wait_surfaces_early_child_exit_and_recovers_remaining_children(self):
+        ready = self.root / "ready"
+        release = self.root / "release"
+        first = self.start("first", f"import time; from pathlib import Path; Path({str(ready)!r}).touch()\n"
+                           f"while not Path({str(release)!r}).exists(): time.sleep(.01)")
+        second = None
+        try:
+            self.await_state(ready.exists, processes=(first,))
+            second = self.start("second", "print('second')", env={**self.env, "PW_TEST_WORKERS": "0"})
+            with self.assertRaises(AssertionError) as raised:
+                self.await_state(lambda: len(self.queue.status()["runs"]) == 2, processes=(first, second))
+        finally:
+            release.touch()
+            for process in (first, second):
+                if process is not None:
+                    support.reap_process(process)
+        message = str(raised.exception)
+        self.assertIn("status 2", message)
+        self.assertIn("PW_TEST_WORKERS", message)
+        self.assertEqual(first.poll(), 0)
+        self.assertEqual(second.poll(), 2)
+        self.assertEqual(self.queue.status()["runs"], [])
 
     def test_nested_run_reuses_admission(self):
         command = [sys.executable, str(SCRIPT), "run", "--name", "nested", "--", sys.executable, "-c", "print('nested')"]
@@ -603,23 +616,29 @@ while True: time.sleep(.1)
         first = self.start("interrupted supervisor",
             f"import time; from pathlib import Path; Path({str(ready)!r}).touch()\n"
             f"while not Path({str(release)!r}).exists(): time.sleep(.01)")
-        self.addCleanup(release.touch)
-        self.await_state(ready.exists)
-        first.kill()
-        first.wait()
-        from verification_batch import status_details
-        status = status_details(self.queue)
-        orphan = next(entry for entry in status["runs"] if entry["name"] == "interrupted supervisor")
-        self.assertEqual(orphan["health"]["state"], "supervision_lost")
-        self.assertEqual(orphan["health"]["action"], "none")
-        second = self.start("following", "print('following')")
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 2)
-        self.assertIsNone(second.poll())
-        release.touch()
-        first.communicate()
-        out, err = second.communicate()
-        self.assertEqual(second.returncode, 0, err)
-        self.assertEqual(out.strip(), "following")
+        second = None
+        try:
+            self.await_state(ready.exists, processes=(first,))
+            first.kill()
+            first.wait()
+            from verification_batch import status_details
+            status = status_details(self.queue)
+            orphan = next(entry for entry in status["runs"] if entry["name"] == "interrupted supervisor")
+            self.assertEqual(orphan["health"]["state"], "supervision_lost")
+            self.assertEqual(orphan["health"]["action"], "none")
+            second = self.start("following", "print('following')")
+            self.await_state(lambda: len(self.queue.status()["runs"]) == 2, processes=(second,))
+            self.assertIsNone(second.poll())
+            release.touch()
+            support.reap_process(first)
+            out, err = second.communicate()
+            self.assertEqual(second.returncode, 0, err)
+            self.assertEqual(out.strip(), "following")
+        finally:
+            release.touch()
+            for process in (first, second):
+                if process is not None:
+                    support.reap_process(process)
 
     def test_unlocked_abandoned_lease_is_collected(self):
         (self.queue.root / "abandoned.lease").write_text("interrupted write")
@@ -657,7 +676,7 @@ while True: time.sleep(.1)
             "signal.signal(signal.SIGTERM, stop)\n"
             f"Path({str(ready)!r}).touch()\n"
             "while True: time.sleep(.01)")
-        self.await_state(ready.exists)
+        self.await_state(ready.exists, processes=(process,))
         process.terminate()
         process.communicate()
         self.assertEqual(process.returncode, 130)
