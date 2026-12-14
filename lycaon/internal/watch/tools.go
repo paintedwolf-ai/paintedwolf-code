@@ -108,20 +108,13 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 	if err != nil {
 		return "", mapToolReject(err)
 	}
+	if !deps.Store.Configured() {
+		return "", errors.New("watch store is not configured")
+	}
 	if standing != nil {
 		delivery = DeliveryCollect
-		if deps.Store != nil && deps.Store.Configured() {
-			if dismissedHandle, err := deps.Store.DismissedStandingDraftHandle(ctx, tctx.Identity.SessionID, conditions); err != nil {
-				return "", err
-			} else if dismissedHandle != "" {
-				return "", &toolrejection.ToolReject{
-					Code: "WATCH_DRAFT_DISMISSED",
-					Data: map[string]any{"handle": dismissedHandle},
-				}
-			}
-		}
 	}
-	receipt, err := deps.Store.Register(ctx, RegisterRequest{
+	request := RegisterRequest{
 		Owner:        ownerFromToolContext(tctx),
 		InvocationID: strings.TrimSpace(tctx.Identity.ToolCallID),
 		Conditions:   conditions,
@@ -130,7 +123,28 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 		Repeat:       repeat,
 		ExpiresAt:    expiresAt,
 		Standing:     standing,
-	})
+	}
+	if tctx.Source.WorkerBranchRoot != "" && hasStandingSourceCondition(conditions) {
+		request.Authority, err = request.Authority.WorkerBranch(tctx.Source.WorkerBranchRoot)
+		if err != nil {
+			return "", err
+		}
+	}
+	if err := bindAgentSources(&request); err != nil {
+		return "", mapToolReject(err)
+	}
+	conditions = request.Conditions
+	if standing != nil {
+		if dismissedHandle, err := deps.Store.DismissedStandingDraftHandle(ctx, tctx.Identity.SessionID, conditions); err != nil {
+			return "", err
+		} else if dismissedHandle != "" {
+			return "", &toolrejection.ToolReject{
+				Code: "WATCH_DRAFT_DISMISSED",
+				Data: map[string]any{"handle": dismissedHandle},
+			}
+		}
+	}
+	receipt, err := deps.Store.registerBound(ctx, request)
 	if err != nil {
 		return "", mapToolReject(err)
 	}
@@ -177,7 +191,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 		return "", mapToolReject(invalidField("delivery", "delivery is accepted only with operation=set_delivery"))
 	}
 	owner := ownerFromToolContext(tctx)
-	if deps.Store == nil || !deps.Store.Configured() {
+	if !deps.Store.Configured() {
 		return "", &toolrejection.ToolReject{Code: "WATCH_HANDLE_UNKNOWN", Data: map[string]any{"handle": handle}}
 	}
 	switch op {

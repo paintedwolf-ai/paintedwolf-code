@@ -19,9 +19,19 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	if !s.Configured() {
 		return RegisterReceipt{}, fmt.Errorf("watch store is not configured")
 	}
+	if err := bindAgentSources(&req); err != nil {
+		return RegisterReceipt{}, err
+	}
+	return s.registerBound(ctx, req)
+}
+
+func (s *Store) registerBound(ctx context.Context, req RegisterRequest) (RegisterReceipt, error) {
 	now := s.clock.Now()
 	normalized, err := normalizeRegisterRequest(req, now)
 	if err != nil {
+		return RegisterReceipt{}, err
+	}
+	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
 		return RegisterReceipt{}, err
 	}
 	if isTreeStopping(s, normalized.Owner.SessionID) {
@@ -65,13 +75,16 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := verifyAgentCapture(s, ctx, normalized); err != nil {
+		return RegisterReceipt{}, err
+	}
 	if stopped, err := isStoppedTx(ctx, tx, normalized.Owner.SessionID); err != nil {
 		return RegisterReceipt{}, err
 	} else if stopped {
 		return RegisterReceipt{}, ErrSessionStopped
 	}
 
-	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, now, initialMatches)
+	receipt, reg, replayed, err := registerWatchTx(ctx, tx, normalized, s.clock.Now(), initialMatches)
 	if err != nil {
 		return RegisterReceipt{}, err
 	}
@@ -99,6 +112,9 @@ func (s *Store) Register(ctx context.Context, req RegisterRequest) (RegisterRece
 	}
 	if !replayed && len(initialMatches) > 0 {
 		receipt = reconcileInitialProcessClaims(s, ctx, reg, receipt, initialMatches)
+		if receipt.PendingMatches > 0 && reg.Owner.Kind == OwnerSession && reg.Lifecycle.Delivery == DeliveryWake {
+			s.OfferAmbientWake(reg.Owner.SessionID)
+		}
 	}
 	if receipt.StandingDraft {
 		overlaps := s.Standing().Overlapping(ctx, normalized.Owner.ProjectID, normalized.Conditions)
@@ -134,7 +150,7 @@ func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registrati
 				slog.WarnContext(ctx, "mark initial watch match delivered", "watch_id", reg.WatchID, "err", err)
 			}
 			if _, err := s.db.ExecContext(ctx, `UPDATE watch_registrations
-				SET slot_released = CASE WHEN state = 'terminal' THEN 1 ELSE slot_released END
+				SET slot_released = CASE WHEN state = 'terminal' AND NOT EXISTS(SELECT 1 FROM watch_matches WHERE watch_id=watch_registrations.watch_id AND reservation_state IN ('pending','reserved')) THEN 1 ELSE slot_released END
 				WHERE watch_id = ?`, reg.WatchID); err != nil {
 				slog.WarnContext(ctx, "release terminal initial watch slot", "watch_id", reg.WatchID, "err", err)
 			}
@@ -150,6 +166,9 @@ func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterReque
 	req.Owner = req.Owner.Normalized()
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.DerivedCommandHandle = strings.TrimSpace(req.DerivedCommandHandle)
+	if req.Owner.Kind == OwnerPerson || req.Owner.OwnerPersonID != "" {
+		return RegisterRequest{}, invalidField("owner", "agent watches require a session or job")
+	}
 	if req.Owner.SessionID == "" || req.Owner.ProjectID == "" {
 		return RegisterRequest{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "owner", Message: "session and project are required"}
 	}

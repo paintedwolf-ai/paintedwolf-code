@@ -5165,7 +5165,7 @@ CREATE TABLE watch_registrations (
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0,1)),
     expires_at TEXT,
     state TEXT NOT NULL CHECK (state IN ('live','terminal','enabled','paused','disabled','completed')),
-    state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','owner_access_revoked')),
+    state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','source_unavailable','owner_access_revoked')),
     terminal_outcome TEXT CHECK (terminal_outcome IS NULL OR terminal_outcome IN ('completed','expired','canceled','source_lost','kept','dismissed')),
     slot_released INTEGER NOT NULL DEFAULT 0 CHECK (slot_released IN (0,1)),
     match_seq INTEGER NOT NULL DEFAULT 0 CHECK (match_seq >= 0),

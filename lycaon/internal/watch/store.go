@@ -45,6 +45,7 @@ type Store struct {
 	authorityChecker      AuthorityChecker
 	onLeaseWake           LeaseWakeFunc
 	wakeGate              AmbientWakeGate
+	wakes                 wakeWorkers
 	treeStopping          func(sessionID string) bool
 	onProcessKickTransfer func(sessionID, handle string)
 	onProcessObserve      func(sessionID, handle string)
@@ -60,6 +61,7 @@ func NewStore(database db.Handle, clock Clock) *Store {
 		db:          database,
 		clock:       clock,
 		heap:        NewDeadlineHeap(),
+		wakes:       newWakeWorkers(),
 		sampler:     newSampler(),
 		manifests:   newManifestStore(),
 		diagnostics: defaultDiagnostics{},
@@ -138,14 +140,21 @@ func lookupCoordinatorState(s *Store, ctx context.Context, sessionID string) (Wo
 	return snap, true, err
 }
 
-func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string) {
+func checkWatchAuthority(s *Store, ctx context.Context, reg Registration) (bool, string, error) {
 	s.mu.RLock()
 	fn := s.authorityChecker
 	s.mu.RUnlock()
-	if fn == nil {
-		return true, ""
+	if fn != nil {
+		return fn(ctx, reg)
 	}
-	return fn(ctx, reg)
+	if !hasStandingSourceCondition(reg.Conditions) {
+		return true, "", nil
+	}
+	current, err := ProjectAuthority(ctx, s.db, reg.Owner.ProjectID)
+	if err != nil || !current.Covers(reg.Authority, reg.Conditions, nil) {
+		return false, "SOURCE_UNAVAILABLE", err
+	}
+	return true, "", nil
 }
 
 func retireWatchRuntime(s *Store, watchID string) {
@@ -280,6 +289,9 @@ func lookupProcess(s *Store, ctx context.Context, sessionID, handle string) (Pro
 }
 
 func notifyLeaseWake(s *Store, ctx context.Context, lease awaitstore.Lease, winner awaitstore.Condition) {
+	if lease.WorkerJobID == "" {
+		defer s.OfferAmbientWake(lease.SessionID)
+	}
 	s.mu.RLock()
 	fn := s.onLeaseWake
 	s.mu.RUnlock()

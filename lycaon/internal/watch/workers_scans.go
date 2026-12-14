@@ -61,7 +61,7 @@ type WorkerWatchEvent struct {
 type CoordinatorStateLookup func(ctx context.Context, sessionID string) (WorkerWatchStateSnapshot, error)
 
 // AuthorityChecker rechecks whether a watch owner still holds the grants and scope required by reg.
-type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string)
+type AuthorityChecker func(ctx context.Context, reg Registration) (allowed bool, reason string, err error)
 
 func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(jobID) + "\x00" + strings.TrimSpace(req.Question) + "\x00" + strings.Join(req.Options, "\x1f")))
@@ -245,45 +245,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 	}
 	handle := nonEmptyHandle(workerHandle, jobID)
 	occ := DecisionOccurrenceID(jobID, req)
-	owner := SessionOwner(parentSessionID)
 	claimedAny := false
 
 	for _, reg := range regs {
-		matched := false
-		for _, cond := range reg.Conditions {
-			if (cond.Kind == "worker_decision_needed" || cond.Kind == "next_worker_done") &&
-				workerHandleSelected(cond.Handles, workerHandle, jobID) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			continue
-		}
-		dec, cErr := ClaimPresentation(ctx, s, owner, occ, ClaimWatchEvidence, false, "")
-		if cErr != nil {
-			return claimedAny, cErr
-		}
-		if dec.AlreadyAdmitted {
-			_, _ = recordAlreadyAdmittedMatch(s, ctx, reg.WatchID, MatchInput{
-				SourceKind:   "worker_decision_needed",
-				OccurrenceID: occ,
-				Outcome:      "needs_decision",
-				RetainedRef:  dec.ExistingReceiptID,
-				Evidence: map[string]any{
-					"kind":            "worker_decision_needed",
-					"worker":          handle,
-					"job_id":          jobID,
-					"question":        req.Question,
-					"decision_status": "open",
-				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"}, dec.ExistingReceiptID)
-			claimedAny = true
-			continue
-		}
-		if !dec.Granted {
-			continue
-		}
 		for _, cond := range reg.Conditions {
 			if cond.Kind != "worker_decision_needed" && cond.Kind != "next_worker_done" {
 				continue
@@ -291,7 +255,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			if !workerHandleSelected(cond.Handles, workerHandle, jobID) {
 				continue
 			}
-			_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
+			_, ok, rErr := recordObservation(ctx, s, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
 				Outcome:      "needs_decision",
@@ -304,7 +268,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"blocker_class":   string(req.BlockerClass),
 					"decision_status": "open",
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"})
+			}, map[string]string{decisionStatusCursorKey(handle): "open"}, &PresentationDecision{})
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -382,7 +346,6 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	if occ == "" && ev.JobID != "" {
 		occ = fmt.Sprintf("worker_%s:%s", ev.Kind, ev.JobID)
 	}
-	owner := SessionOwner(parentSessionID)
 	claimed := false
 
 	for _, reg := range regs {
@@ -395,7 +358,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if outcome == "" {
 						outcome = "satisfied"
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
+					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "next_worker_done",
 						OccurrenceID: occ,
 						Outcome:      outcome,
@@ -420,7 +383,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if failOcc == "" {
 						failOcc = "worker_failed:" + ev.JobID
 					}
-					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, failOcc, MatchInput{
+					if ok, err := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
 						Outcome:      "failed",
@@ -486,22 +449,8 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	return ok, err
 }
 
-func claimAndRecordSessionWatch(s *Store, ctx context.Context, owner Owner, watchID, occ string, input MatchInput) (bool, error) {
-	if occ != "" {
-		dec, err := ClaimPresentation(ctx, s, owner, occ, ClaimWatchEvidence, false, "")
-		if err != nil {
-			return false, err
-		}
-		if dec.AlreadyAdmitted {
-			input.RetainedRef = dec.ExistingReceiptID
-			ok, rErr := recordAlreadyAdmittedMatch(s, ctx, watchID, input, nil, dec.ExistingReceiptID)
-			return ok, rErr
-		}
-		if !dec.Granted {
-			return false, nil
-		}
-	}
-	_, ok, err := s.RecordMatch(ctx, watchID, input, nil)
+func claimAndRecordSessionWatch(s *Store, ctx context.Context, watchID string, input MatchInput) (bool, error) {
+	_, ok, err := recordObservation(ctx, s, watchID, input, nil, &PresentationDecision{})
 	return ok, err
 }
 
@@ -515,7 +464,6 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		return false, err
 	}
 	occ := "scan_done:" + strings.TrimSpace(scan.ScanID)
-	owner := SessionOwner(sessionID)
 	claimed := false
 	for _, reg := range regs {
 		hasScan := false
@@ -528,7 +476,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		if !hasScan {
 			continue
 		}
-		ok, rErr := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
+		ok, rErr := claimAndRecordSessionWatch(s, ctx, reg.WatchID, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
 			Outcome:      "satisfied",

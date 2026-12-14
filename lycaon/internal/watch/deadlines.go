@@ -49,8 +49,8 @@ func (s *Store) advanceDeadline(ctx context.Context, key DeadlineKey, now time.T
 		return settleDueLease(ctx, s, key.ID, now)
 	case KindTimerTick:
 		if sessionID, ok := strings.CutPrefix(key.ID, "wake-retry:"); ok && sessionID != "" {
-			_, err := s.TriggerAmbientWake(ctx, sessionID)
-			return err
+			s.OfferAmbientWake(sessionID)
+			return nil
 		}
 		if watchID, ok := strings.CutPrefix(key.ID, watchTimerPrefix); ok && watchID != "" {
 			return fireWatchTimer(ctx, s, watchID, now)

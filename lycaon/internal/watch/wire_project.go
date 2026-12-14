@@ -453,6 +453,7 @@ func KeepRequestToInput(projectID string, req wire.KeepWatchRequest) (StandingWa
 		conds[i] = ConditionFromWire(c)
 	}
 	in := StandingWatchInput{
+		Enable:     req.Enable,
 		ProjectID:  strings.TrimSpace(projectID),
 		Name:       req.Name,
 		Prompt:     req.Prompt,

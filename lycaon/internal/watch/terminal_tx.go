@@ -26,6 +26,9 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 		}
 	}
 
+	if err := releaseWatchReservationsTx(ctx, tx, reg); err != nil {
+		return CancelReceipt{}, nil, err
+	}
 	unclaimed, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
 	if err != nil {
 		return CancelReceipt{}, nil, err
@@ -45,6 +48,8 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 	var matchIDs []string
 	var bounded []RecordedMatch
 	usedBytes := 0
+	var omitted []string
+	var omittedCount int
 	for _, m := range unclaimed {
 		m.Handle = reg.Handle
 		matchIDs = append(matchIDs, m.MatchID)
@@ -52,6 +57,11 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 		if len(bounded) == 0 || usedBytes+entryBytes <= MaxBatchBytes {
 			bounded = append(bounded, m)
 			usedBytes += entryBytes
+		} else {
+			omittedCount++
+			if len(omitted) < MaxBufferedMatches {
+				omitted = append(omitted, m.MatchID)
+			}
 		}
 	}
 	for _, id := range matchIDs {
@@ -63,12 +73,13 @@ func cancelRegistrationTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registr
 	}
 
 	receipt := CancelReceipt{
-		ReceiptID:         receiptID,
-		WatchID:           reg.WatchID,
-		Handle:            reg.Handle,
-		State:             StateTerminal,
-		Outcome:           finalOutcome,
-		UnclaimedMatches:  bounded,
+		ReceiptID:        receiptID,
+		WatchID:          reg.WatchID,
+		Handle:           reg.Handle,
+		State:            StateTerminal,
+		Outcome:          finalOutcome,
+		UnclaimedMatches: bounded,
+		OmittedMatches:   omittedCount, OmittedMatchRefs: omitted,
 		Overflow:          reg.Lifecycle.Overflow,
 		PriorDeliveryRefs: priorRefs,
 	}
@@ -151,6 +162,14 @@ func expireWatch(ctx context.Context, s *Store, watchID string, now time.Time) e
 		}
 		return nil
 	}
+	return commitExpiry(ctx, s, tx, reg, now)
+}
+
+func expiredAgent(reg Registration, now time.Time) bool {
+	return reg.Owner.Kind != OwnerPerson && reg.Lifecycle.State == StateLive && !reg.Lifecycle.ExpiresAt.After(now)
+}
+
+func commitExpiry(ctx context.Context, s *Store, tx *sql.Tx, reg Registration, now time.Time) error {
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeExpired, now); err != nil {
 		return err
 	}
@@ -197,7 +216,7 @@ func (s *Store) RetireOwner(ctx context.Context, owner Owner) error {
 	var retiredIDs []string
 	var wokeAll []wokeLease
 	for _, reg := range regs {
-		if reg.Lifecycle.State != StateLive {
+		if reg.Lifecycle.State != StateLive && reg.Lifecycle.SlotReleased {
 			continue
 		}
 		_, woke, cErr := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now)
