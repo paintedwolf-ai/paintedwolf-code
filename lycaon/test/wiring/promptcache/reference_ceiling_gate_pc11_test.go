@@ -4355,7 +4355,7 @@ func TestPC11CutStandingPreservationAndPlannerCalibration(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "marshal auto body", err)
-	autoParsed, err := promptcachesim.ParseOpenAIRequest(autoBody, autoProfile, counter, promptcachesim.ParseOptions{})
+	autoParsed, err := promptcachesim.ParseOpenAIRequest(autoBody, nil, autoProfile, counter, promptcachesim.ParseOptions{})
 	testutil.FailErr(t, "parse auto body", err)
 	autoBounds := pc11ReferenceTierBounds{minStandingNeed: 7680, minHistoryNeed: 128}
 
