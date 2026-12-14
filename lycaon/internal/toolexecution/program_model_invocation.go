@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -41,7 +40,7 @@ type programFrameLifetime struct {
 }
 
 func captureProgramModel(ctx context.Context, parent toolcontract.OperationInvocation, tc tools.ToolContext, model ProgramModelInvocation, admission *toolcontract.ProgramMemory) (*programFrameLifetime, error) {
-	if ctx == nil || admission == nil || !toolreach.ProgramBacked(model.ToolName) || model.Arguments == nil {
+	if ctx == nil || admission == nil || !toolcontract.ProgramResultTool(model.ToolName) || model.Arguments == nil {
 		return nil, fmt.Errorf("program frame requires an actual program invocation and retained state admission")
 	}
 	if err := ctx.Err(); err != nil {

@@ -317,19 +317,30 @@ host_facts:
    observation: Agent-policy files, relative to the write root, that gained unmerged Git index stages during the command; empty when none.
  - name: paintedwolf.tool_is_state
    type: bool
+   tool_property: state
  - name: paintedwolf.tool_is_delegation
    type: bool
+   tool_property: delegation
  - name: paintedwolf.tool_is_python
    type: bool
+   tool_property: python
  - name: paintedwolf.tool_is_program
    type: bool
+   tool_property: program
  - name: paintedwolf.tool_is_task
    type: bool
+   tool_property: task
  - name: paintedwolf.tool_payload_chunkable
    type: bool
+   tool_property: payload_chunkable
    observation: True when this tool's arguments carry a free-form payload the model can split across calls; false when its arguments are always small.
+ - name: paintedwolf.tool_changes_files
+   type: bool
+   tool_property: changes_files
+   observation: True when this tool's compiled contract declares the file_change capability; false otherwise.
  - name: paintedwolf.tool_is_handoff
    type: bool
+   tool_property: handoff
  - name: paintedwolf.unobserved_cited_paths
    type: list<string>
  - name: paintedwolf.unobserved_cited_urls
@@ -953,28 +964,40 @@ host_facts:
    type: string
  - name: paintedwolf.review_reason
    type: string
+   review_detail: reason
  - name: paintedwolf.review_expected_call
    type: string
+   review_detail: expected_call
  - name: paintedwolf.review_unknown_groups
    type: list<string>
+   review_detail: unknown_groups
  - name: paintedwolf.review_scan_id_groups
    type: list<string>
+   review_detail: scan_id_groups
  - name: paintedwolf.review_empty_set_asides
    type: list<string>
+   review_detail: empty_set_asides
  - name: paintedwolf.review_missing_reviewers
    type: list<string>
+   review_detail: missing_reviewers
  - name: paintedwolf.review_uncited_reviewers
    type: list<string>
+   review_detail: uncited_reviewers
  - name: paintedwolf.review_ungrounded_sample
    type: list<string>
+   review_detail: ungrounded_sample
  - name: paintedwolf.review_observed_handles
    type: list<string>
+   review_detail: observed_handles
  - name: paintedwolf.review_attempt
    type: int
+   review_detail: attempt
  - name: paintedwolf.review_iteration_cap
    type: int
+   review_detail: iteration_cap
  - name: paintedwolf.review_terminal_value
    type: string
+   review_detail: terminal_value
  - name: paintedwolf.summary_source_limited
    type: bool
  - name: paintedwolf.summary_skipped_count

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -39,7 +40,7 @@ func TestParseLoopbackConnectShapes(t *testing.T) {
 		_, got := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{
 			"loopback_connect": raw,
 		}})
-		if got == nil || got.Code != "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID" {
+		if got == nil || got.Code != policycode.SandboxLoopbackConnectRequestInvalid {
 			t.Fatalf("%s: reject=%+v", name, got)
 		}
 	}
@@ -59,7 +60,7 @@ func TestLoopbackConnectRequestRequiresApprovalBroker(t *testing.T) {
 
 	result, err := executor.Capabilities.preflightLoopbackConnectCapability(context.Background(), "command", args, tc)
 	var reject *toolrejection.ToolReject
-	if result != nil || !errors.As(err, &reject) || reject.Code != "SANDBOX_APPROVAL_UNAVAILABLE" {
+	if result != nil || !errors.As(err, &reject) || reject.Code != policycode.SandboxApprovalUnavailable {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
@@ -87,7 +88,7 @@ func mapWatchReject(err error) error {
 	}
 	var unknown *watch.UnknownHandleError
 	if errors.As(err, &unknown) {
-		return &toolrejection.ToolReject{Code: "WATCH_HANDLE_UNKNOWN", Data: map[string]any{"handle": unknown.Handle}}
+		return &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": unknown.Handle}}
 	}
 	var invalid *watch.ValidationError
 	if errors.As(err, &invalid) {

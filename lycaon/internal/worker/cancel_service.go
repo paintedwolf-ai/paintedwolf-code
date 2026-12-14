@@ -9,16 +9,11 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	WorkerCancelNotFoundCode        = "WORKER_CANCEL_NOT_FOUND"
-	WorkerCancelTerminalCode        = "WORKER_CANCEL_TERMINAL"
-	WorkerCancelSessionMismatchCode = "WORKER_CANCEL_SESSION_MISMATCH"
 )
 
 // CancelMode selects whether a worker receives a closeout report opportunity.
@@ -56,7 +51,7 @@ func (s *CancelService) CancelJob(ctx context.Context, jobID, reason string) (ap
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
 	return s.cancelTask(ctx, task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate)
 }
@@ -70,10 +65,10 @@ func (s *CancelService) CancelForSession(ctx context.Context, sessionID, jobID, 
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelNotFoundCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelNotFound, map[string]any{"job_id": jobID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelSessionMismatchCode, map[string]any{"job_id": jobID})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelSessionMismatch, map[string]any{"job_id": jobID})
 	}
 	return s.cancelTask(ctx, task, sessionID, reason, CancelGraceful)
 }
@@ -140,7 +135,7 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	for _, task := range tasks {
 		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate); err != nil {
 			var reject *toolrejection.ToolReject
-			if errors.As(err, &reject) && reject.Code == WorkerCancelTerminalCode {
+			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
 				continue
 			}
 			cancelErr = errors.Join(cancelErr, fmt.Errorf("cancel worker %s: %w", task.ID, err))
@@ -169,7 +164,7 @@ func (s *CancelService) cancelTask(ctx context.Context, task *api.WorkerTask, se
 	}
 	jobID := strings.TrimSpace(task.ID)
 	if task.Status.IsTerminal() {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelTerminalCode, map[string]any{
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{
 			"job_id": jobID,
 			"status": string(task.Status),
 		})
@@ -219,7 +214,7 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	}
 	// A task a concurrent stop already canceled still gets this stop's transcript record.
 	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
-		return api.WorkerCancelResult{}, s.reject(ctx, WorkerCancelTerminalCode, map[string]any{"job_id": jobID, "status": string(task.Status)})
+		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
 	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
 	report := *result.ChangeReport
@@ -288,7 +283,7 @@ func (s *CancelService) reports() ChangeReportDeps {
 	return s.Reports
 }
 
-func (s *CancelService) reject(ctx context.Context, code string, data map[string]any) error {
+func (s *CancelService) reject(ctx context.Context, code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	var refs JobNamer
 	if s != nil {

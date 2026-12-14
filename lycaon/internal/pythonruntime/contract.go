@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 )
 
@@ -300,7 +301,7 @@ func settlePythonWorkspace(ctx context.Context, workspace WorkspaceAdapter, res 
 			if len(report.Conflicts) > 0 {
 				res.CleanCompletion = false
 				latch.Trigger(TerminalStop{
-					Code:   StopRevisionConflict,
+					Code:   policycode.CommandRevisionConflict,
 					Reason: fmt.Sprintf("workspace settlement detected %d revision conflict(s)", len(report.Conflicts)),
 				})
 				res.Stop = latch.Stop()

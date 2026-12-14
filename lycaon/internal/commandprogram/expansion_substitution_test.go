@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -149,7 +150,7 @@ func TestNulValuesAreRefusedAtTheirSpan(t *testing.T) {
 	word := parsedWords(t, `: ok"$NUL"`)[1]
 	_, err := expander.ExpandFields(t.Context(), scope, word)
 	var refused *ExpansionError
-	if !errors.As(err, &refused) || refused.Code != codeOperandInvalid || refused.Span != word.Span {
+	if !errors.As(err, &refused) || refused.Code.String() != policycode.CommandOperandInvalid.String() || refused.Span != word.Span {
 		t.Fatalf("err = %v, want NUL refusal at %+v", err, word.Span)
 	}
 	expander.substitutions = substitutionFunc(func(SubstitutionRequest) ([]byte, toolcontract.ProducerResult) {
@@ -157,7 +158,7 @@ func TestNulValuesAreRefusedAtTheirSpan(t *testing.T) {
 	})
 	word = parsedWords(t, `: ok$(nul)`)[1]
 	_, err = expander.ExpandFields(t.Context(), scope, word)
-	if !errors.As(err, &refused) || refused.Code != codeOperandInvalid || refused.Span != substitutionParts(word)[0].Span {
+	if !errors.As(err, &refused) || refused.Code.String() != policycode.CommandOperandInvalid.String() || refused.Span != substitutionParts(word)[0].Span {
 		t.Fatalf("err = %v, want NUL refusal at the substitution span", err)
 	}
 }

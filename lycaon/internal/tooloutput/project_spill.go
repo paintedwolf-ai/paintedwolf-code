@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
@@ -185,12 +186,7 @@ func sanitizeSpillName(raw string) string {
 
 // IsOverlayPromoteTool reports coordinator overlay assess/promote tools.
 func IsOverlayPromoteTool(tool string) bool {
-	switch strings.TrimSpace(tool) {
-	case "preview_overlay", "promote_overlay":
-		return true
-	default:
-		return false
-	}
+	return toolcontract.IsClass(tool, toolcontract.ClassOverlayPromote)
 }
 
 // OverlayToolResultMaxBytes returns the byte cap for overlay promote tool JSON.

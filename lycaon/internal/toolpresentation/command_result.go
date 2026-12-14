@@ -5,13 +5,14 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CommandResultProjectsStreams reports whether the provider replaces the result envelope with stream text.
 func CommandResultProjectsStreams(tool string) bool {
-	return tool == "command"
+	return tool == toolcontract.ToolCommand
 }
 
 // DecodeCommandResult decodes the outcome bound to a host program receipt.

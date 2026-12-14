@@ -50,10 +50,20 @@ func (p *GuardPipeline) maybeApplyMCPSchema(
 	if !rulesNeedMCPSchema(rules) {
 		return nil
 	}
+	gc.lazy.mu.Lock()
 	if gc.lazy.mcpSchemaComputed {
-		return gc.lazy.mcpSchemaError
+		cachedErr := gc.lazy.mcpSchemaError
+		gc.lazy.mu.Unlock()
+		return cachedErr
 	}
-	defer func() { gc.lazy.mcpSchemaComputed = true; gc.lazy.mcpSchemaError = err }()
+	gc.lazy.mu.Unlock()
+	defer func() {
+		gc.lazy.mu.Lock()
+		gc.lazy.mcpSchemaComputed = true
+		gc.lazy.mcpSchemaError = err
+		gc.lazy.version++
+		gc.lazy.mu.Unlock()
+	}()
 	apply := p.mcpSchemaApply
 	if apply == nil {
 		list := p.mcpBindingsForSession(ctx, gc.Session.SessionID)
@@ -95,14 +105,16 @@ func rulesNeedMCPSchema(rules []*Rule) bool {
 	return false
 }
 
-// mcpResult is the mcp_result fact: the value an occurrence published, else
-// the binding's projected fields.
+// mcpResult is the mcp_result fact: scenario fixtures may supply it directly,
+// while production reads the binding's typed MCPFields.
 func mcpResult(gc *GuardContext) map[string]any {
 	if gc == nil {
 		return nil
 	}
-	if published, ok := gc.Published["mcp_result"].(map[string]any); ok {
-		return published
+	if gc.FromScenario {
+		if published, ok := gc.Published["mcp_result"].(map[string]any); ok {
+			return published
+		}
 	}
 	return gc.MCP.MCPFields
 }

@@ -4,9 +4,14 @@ import fnmatch
 import pathlib
 import posixpath
 import shlex
+import yaml
 import ledger
 from ledger import instant
 from episode_evidence import read, member
+
+_NATIVE_TOOLS_YAML = pathlib.Path(__file__).resolve().parents[2] / 'lycaon' / 'config' / 'packs' / 'painted-wolf' / 'platform' / 'tools' / 'native-tools.yaml'
+with _NATIVE_TOOLS_YAML.open('r', encoding='utf-8') as _f:
+    PROGRAM_EXECUTION_TOOLS = frozenset((yaml.safe_load(_f) or {}).get('tool_classes', {}).get('program_execution', ()))
 
 RETRY_SUBJECTS = {'SANDBOX_TRY_LOOPBACK_CONNECT': 'loopback_connect'}
 
@@ -74,7 +79,7 @@ def matches(facts, record, session_id, lineage):
         return False
     proof=record.get('artifacts') or {}
     if (proof.get('session_id') not in lineage or proof.get('is_check') is not True or proof.get('exit_code')!=0
-        or proof.get('producer') not in {'verify','command'} or not proof.get('check_id')):
+        or proof.get('producer') not in PROGRAM_EXECUTION_TOOLS or not proof.get('check_id')):
         return False
     snapshot=facts['snapshots'].get(proof.get('source_revision'))
     if not snapshot or not snapshot['matches_delivered'] or snapshot['roots_key']!=proof.get('source_root_digest'):
@@ -166,7 +171,7 @@ def runs_program(result, program, arguments=()):
         return False
     if argv[1:2] == ['-B']:
         argv.pop(1)
-    return (argv[1:] == [program, *arguments] and result['tool'] in {'command', 'verify'} and result['invoked'] is True
+    return (argv[1:] == [program, *arguments] and result['tool'] in PROGRAM_EXECUTION_TOOLS and result['invoked'] is True
             and (result.get('args') or {}).get('cwd', '') in {'', '.'})
 
 

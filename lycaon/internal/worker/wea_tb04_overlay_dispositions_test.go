@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/overlayplan"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -496,7 +497,7 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	_, err = h.runTool(t, "promote_overlay", "call-land-dup", map[string]any{"overlay_id": handleLand})
 	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PromoteOverlay(ctx, h.parent, "tb04-w03-land", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
 	// 2. Rejected disposition via reject_overlay — primary untouched, child session survives.
 	_, childReject, handleReject := h.createWorkerAndRound(t, "w-reject", "implementer", "write", "tb04-w03-reject",
@@ -537,14 +538,14 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 	// 4. OVERLAY_PROMOTE_NO_PATHS (pending overlay with unmatched path filter) &
 	//    OVERLAY_PROMOTE_NOT_PENDING / RESULT_CHANGES_NOT_ADMITTED on zero-change write worker.
 	_, err = h.merge.PreviewForSession(ctx, h.parent, "tb04-w03-shelve", "summary", []string{"unmatched.go"})
-	tb04RequireRejectCode(t, err, OverlayPromoteNoPathsCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNoPaths.String())
 
 	_, _, handleNoChanges := h.createWorkerAndRound(t, "w-noop", "implementer", "write", "tb04-w03-noop",
 		[]string{"a.go"}, nil)
 	_, err = h.runTool(t, ShelveOverlayTool, "call-shelve-noop", map[string]any{"overlay_id": handleNoChanges, "reason": "empty"})
 	tb04RequireRejectCode(t, err, "RESULT_CHANGES_NOT_ADMITTED")
 	_, err = h.merge.PreviewForSession(ctx, h.parent, "tb04-w03-noop", "summary", nil)
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
 	// 5. RESULT_CHANGES_NOT_ADMITTED: read-only worker result cannot be promoted or shelved.
 	_, _, handleReadOnly := h.createWorkerAndRound(t, "w-read", "repo-researcher", "read", "tb04-w03-read", nil, nil)
@@ -563,7 +564,7 @@ func TestWEATB04_W03_DispositionsLandedRejectedShelvedAndRefusals(t *testing.T) 
 		t.Fatalf("instruct after shelve = %s", instructOut)
 	}
 	_, err = h.merge.RejectOverlay(ctx, h.parent, "tb04-w03-shelve", "cannot reject while working")
-	tb04RequireRejectCode(t, err, OverlayRejectWorkerWorkingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayRejectWorkerWorking.String())
 
 	// 7. RESULT_HANDLE_UNKNOWN: stale/unknown handle rejected across all overlay disposition tools.
 	for _, toolName := range []string{"promote_overlay", "reject_overlay", ShelveOverlayTool} {
@@ -800,7 +801,7 @@ func TestWEATB04_W09_MultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing
 
 		// Step 2: Second overlay conflicts — never silently overwrites first overlay's bytes.
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
-		tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
+		tb04RequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if got := tb04HashTree(t, f.primary); got != afterFirstHash {
 			t.Fatalf("conflicting second overlay altered primary tree: %s != %s", got, afterFirstHash)
 		}

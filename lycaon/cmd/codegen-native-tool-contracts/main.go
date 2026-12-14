@@ -50,61 +50,7 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
-	if err := cfg.ValidateToolContracts(); err != nil {
-		return err
-	}
-	// Grant scopes may name native or approval-catalog tools.
-	known := func(tool string) bool {
-		if cfg.HasTool(tool) {
-			return true
-		}
-		_, ok := cfg.Reversibility(tool)
-		return ok
-	}
-	if err := cfg.ValidateGrantTargetScopes(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSpawnsProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSurveyNeutral(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateBoundedInProcess(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateChunkablePayload(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateDetachAfterBudget(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSessionScope(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSocketArg(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceSurface(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateSecretReferenceArgs(known); err != nil {
-		return err
-	}
-	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
-		return err
-	}
-	// Path mutations include host-produced tools without model schemas.
-	knownOrHostProduced := func(tool string) bool {
-		return known(tool) || cfg.HasHostProducedTool(tool)
-	}
-	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMutatesContent(knownOrHostProduced); err != nil {
-		return err
-	}
-	if err := cfg.ValidateMultiRoot(known); err != nil {
+	if err := validateNativeManifest(cfg, retirements); err != nil {
 		return err
 	}
 
@@ -123,6 +69,11 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err != nil {
 		return err
 	}
+	inspection, err := renderScanInspectionTools(cfg, schemas)
+	if err != nil {
+		return err
+	}
+	contractBody = append(contractBody, inspection...)
 	httpTool, httpArguments, err := httpArgumentTable(cfg.ToolContractRows(), schemas)
 	if err != nil {
 		return err
@@ -174,6 +125,59 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 		}
 	}
 	return nil
+}
+
+// validateNativeManifest checks every declared native tool contract table.
+func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]toolRetirement) error {
+	if err := cfg.ValidateToolContracts(); err != nil {
+		return err
+	}
+	// Grant scopes may name native or approval-catalog tools.
+	known := func(tool string) bool {
+		if cfg.HasTool(tool) {
+			return true
+		}
+		_, ok := cfg.Reversibility(tool)
+		return ok
+	}
+	for _, check := range []func(func(string) bool) error{
+		cfg.ValidateGrantTargetScopes,
+		cfg.ValidateSpawnsProcess,
+		cfg.ValidateSurveyNeutral,
+		cfg.ValidateToolClasses,
+		cfg.ValidateBoundedInProcess,
+		cfg.ValidateChunkablePayload,
+		cfg.ValidateDetachAfterBudget,
+		cfg.ValidateSessionScope,
+		cfg.ValidateSocketArg,
+		cfg.ValidateSecretReferenceSurface,
+		cfg.ValidateSecretReferenceArgs,
+		cfg.ValidateGrantIdentityNeutralArgs,
+		cfg.ValidatePaginatedArguments,
+		cfg.ValidateKeystrokeArg,
+		cfg.ValidateDisplayOnlyArgs,
+		cfg.ValidateProgramResultVersion,
+		cfg.ValidateMultiRoot,
+	} {
+		if err := check(known); err != nil {
+			return err
+		}
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
+	}
+	// Path mutations include host-produced tools without model schemas.
+	knownOrHostProduced := func(tool string) bool {
+		return known(tool) || cfg.HasHostProducedTool(tool)
+	}
+	if err := cfg.ValidateMutatesPath(knownOrHostProduced); err != nil {
+		return err
+	}
+	return cfg.ValidateMutatesContent(knownOrHostProduced)
 }
 
 // gofmtSource canonicalizes generated Go before drift checks.
@@ -273,18 +277,35 @@ func renderContractRow(b *bytes.Buffer, row nativemanifest.ToolContractRow) erro
 		b.WriteString(", SecretReferenceSurface: ")
 		b.WriteString(secretSurfaceConstant(row.SecretReferenceSurface))
 	}
-	if len(row.SecretReferenceArgs) > 0 {
-		b.WriteString(", SecretReferenceArgs: []string{")
-		for i, arg := range row.SecretReferenceArgs {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(strconv.Quote(arg))
-		}
-		b.WriteString("}")
+	writeStringListField(b, "SecretReferenceArgs", row.SecretReferenceArgs)
+	writeStringListField(b, "PaginatedArguments", row.PaginatedArguments)
+	if row.KeystrokeArg != "" {
+		b.WriteString(", KeystrokeArg: ")
+		b.WriteString(strconv.Quote(row.KeystrokeArg))
+	}
+	writeStringListField(b, "DisplayOnlyArgs", row.DisplayOnlyArgs)
+	if row.ProgramResultVersion > 0 {
+		b.WriteString(", ProgramResultVersion: ")
+		b.WriteString(strconv.Itoa(row.ProgramResultVersion))
 	}
 	b.WriteString("},\n")
 	return nil
+}
+
+func writeStringListField(b *bytes.Buffer, field string, values []string) {
+	if len(values) == 0 {
+		return
+	}
+	b.WriteString(", ")
+	b.WriteString(field)
+	b.WriteString(": []string{")
+	for i, value := range values {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Quote(value))
+	}
+	b.WriteString("}")
 }
 
 func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolRetirement) ([]byte, error) {
@@ -299,6 +320,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		}
 	}
 	b.WriteString("}\n\n")
+	renderToolNames(&b, rows)
+	renderCatalogNames(&b, cfg, rows)
+	renderToolClasses(&b, cfg, rows)
 	b.WriteString("var compiledFamilies = map[string][]string{\n")
 	for _, id := range cfg.FamilyIDs() {
 		b.WriteString("\t")

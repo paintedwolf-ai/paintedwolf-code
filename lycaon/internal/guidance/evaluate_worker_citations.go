@@ -7,16 +7,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
-)
-
-// Worker citation grounding codes (guard:worker_summary).
-const (
-	WorkerEvidenceHandleUnknownCode = "WORKER_EVIDENCE_HANDLE_UNKNOWN"
-	WorkerExcerptHandleMismatchCode = "WORKER_EXCERPT_HANDLE_MISMATCH"
-	WorkerURLNotObservedCode        = "WORKER_URL_NOT_OBSERVED"
-	SurfaceClaimUngroundedCode      = "SURFACE_CLAIM_UNGROUNDED"
-	PageMeasureUngroundedCode       = "PAGE_MEASURE_UNGROUNDED"
 )
 
 // WorkerFindingInput is one typed finding citation from a completion report.
@@ -56,7 +48,7 @@ func EvaluateWorkerCitations(
 	resolved, unverifiable, survey, surfaceUngrounded, pageMeasure := resolveWorkerFindingCitations(roots, findings, ev)
 	if len(surfaceUngrounded) > 0 {
 		return WorkerCitationEval{
-			Code:                 SurfaceClaimUngroundedCode,
+			Code:                 policycode.SurfaceClaimUngrounded.String(),
 			Offenders:            surfaceUngrounded,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -66,7 +58,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(pageMeasure) > 0 {
 		return WorkerCitationEval{
-			Code:                 PageMeasureUngroundedCode,
+			Code:                 policycode.PageMeasureUngrounded.String(),
 			Offenders:            pageMeasure,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -76,7 +68,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(unverifiable) > 0 {
 		return WorkerCitationEval{
-			Code:                 WorkerEvidenceHandleUnknownCode,
+			Code:                 policycode.WorkerEvidenceHandleUnknown.String(),
 			Offenders:            unverifiable,
 			UnobservedURLs:       unobservedURLs,
 			Resolutions:          resolved,
@@ -86,7 +78,7 @@ func EvaluateWorkerCitations(
 	}
 	if len(unobservedURLs) > 0 {
 		return WorkerCitationEval{
-			Code:           WorkerURLNotObservedCode,
+			Code:           policycode.WorkerUrlNotObserved.String(),
 			Offenders:      unobservedURLs,
 			UnobservedURLs: unobservedURLs,
 			Resolutions:    resolved,
@@ -138,7 +130,7 @@ func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code st
 		}
 	}
 	sort.Strings(offenders)
-	return SurfaceClaimUngroundedCode, offenders
+	return policycode.SurfaceClaimUngrounded.String(), offenders
 }
 
 // PrependHandleTag prefixes captured tool output with its evidence handle tag.

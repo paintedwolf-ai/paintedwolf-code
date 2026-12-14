@@ -4,6 +4,7 @@ import (
 	"maps"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
@@ -32,7 +33,7 @@ func TestAskWorkflowToolErrorIncludesKnownPhaseFacts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reject := toolrejection.AsToolReject(askWorkflowToolError(tc.err, "advance"))
-			if reject == nil || reject.Code != "SESSION_ASK_MODE_WORKFLOW_REQUIRES_AGENT" || !maps.Equal(reject.Data, tc.want) {
+			if reject == nil || reject.Code != policycode.SessionAskModeWorkflowRequiresAgent || !maps.Equal(reject.Data, tc.want) {
 				t.Fatalf("Ask workflow refusal = %+v, want data %v", reject, tc.want)
 			}
 		})

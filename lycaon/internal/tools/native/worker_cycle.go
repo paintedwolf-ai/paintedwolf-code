@@ -1,7 +1,7 @@
 package native
 
 import (
-	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -10,5 +10,5 @@ func WorkerToolEndsCycle(toolName string, result *api.ToolResult) bool {
 	if result == nil || result.Outcome != api.ToolResultOutcomeCompleted {
 		return false
 	}
-	return toolName == workertools.CompleteLegTool || toolName == workertools.RequestDecisionTool
+	return toolcontract.IsClass(toolName, toolcontract.ClassEndsWorkerCycle)
 }

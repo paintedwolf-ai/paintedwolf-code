@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -119,8 +120,8 @@ func TestWithholdBlocksTheSend(t *testing.T) {
 		},
 	}, server.URL)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != toolrejection.OutboundSecretDeniedCode {
-		t.Fatalf("err = %v, want %s", err, toolrejection.OutboundSecretDeniedCode)
+	if reject == nil || reject.Code != policycode.OutboundSecretDenied {
+		t.Fatalf("err = %v, want %s", err, policycode.OutboundSecretDenied)
 	}
 	if seen != "" {
 		t.Fatalf("withheld request still dialed with %q", seen)

@@ -52,6 +52,9 @@ func Load(path string) (*Config, error) {
 	return parse(data)
 }
 
+// DefaultUnmappedHintCode is the default hint code assigned to unmapped scan findings.
+const DefaultUnmappedHintCode = "SCAN_FINDING_UNMAPPED"
+
 func parse(data []byte) (*Config, error) {
 	var cfg Config
 	if err := config.DecodeYAML(data, &cfg); err != nil {
@@ -64,7 +67,7 @@ func parse(data []byte) (*Config, error) {
 		cfg.RuleHints = map[string]string{}
 	}
 	if cfg.DefaultHint == "" {
-		cfg.DefaultHint = "SCAN_FINDING_UNMAPPED"
+		cfg.DefaultHint = DefaultUnmappedHintCode
 	}
 	return &cfg, nil
 }

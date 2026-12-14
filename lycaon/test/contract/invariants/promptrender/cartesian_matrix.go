@@ -12,7 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/agentdef"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -405,8 +405,8 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 	const stockLocalNetwork = "stock native process runners project local_listen and loopback_connect together"
 	tracker.ExpectZeroTemplateBranch("shared/partials/capability-request-grammar@L1:C492:if", hoststate.ExpectedZeroFalse, stockLocalNetwork)
 	for _, id := range []string{
-		"agents/prompts/implementer@L5:C124:if", "agents/prompts/implementer@L5:C230:if",
-		"agents/prompts/implementer@L5:C321:if", "agents/prompts/implementer@L5:C430:if",
+		"agents/prompts/implementer@L5:C124:if", "agents/prompts/implementer@L5:C194:if",
+		"agents/prompts/implementer@L5:C267:if", "agents/prompts/implementer@L5:C340:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C193:if",
 		"skills/build-and-test-mobile-apps/references/build_and_test_android.md@L3:C307:if",
 		"skills/inspect-a-database/references/inspect_a_redis_instance.md@L7:C272:if",
@@ -459,7 +459,7 @@ func registerExpectedZeroBranches(tracker *hoststate.CoverageTracker) {
 		"text_action_loadable_tools contains only targets with Status == Loadable; "+loaderReach)
 	tracker.ExpectZeroRuleBranch("TOOL_COMMAND_OPERATION", "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"step.when paintedwolf.command_operation_reachable requires ObserveCommandOperationReach() to verify command is Callable/Loadable with >=1 admitted program form, which structurally implies Sequence(command) == true")
-	tracker.ExpectZeroRuleBranch(isolation.CodeTerminalOperationRefused, "steps[0].reach", hoststate.ExpectedZeroFalse,
+	tracker.ExpectZeroRuleBranch(policycode.SandboxTerminalOperationRefused.String(), "steps[0].reach", hoststate.ExpectedZeroFalse,
 		"command_external_reachable requires ProgramMode(external, dispatch), which requires command to be Callable or Loadable; the bare command step has no arguments that Sequence can reject")
 }
 

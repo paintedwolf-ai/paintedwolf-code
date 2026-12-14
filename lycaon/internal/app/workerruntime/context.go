@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workercontext"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -175,9 +176,13 @@ func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine, hasWatches 
 	}
 	var names []string
 	for _, meta := range metas {
-		if strings.TrimSpace(meta.Name) != "" && (meta.Name != "watch_control" || hasWatches) {
-			names = append(names, meta.Name)
+		if strings.TrimSpace(meta.Name) == "" {
+			continue
 		}
+		if family, ok := toolcontract.FamilyOf(meta.Name); ok && family == toolcontract.FamilyWatch && !hasWatches {
+			continue
+		}
+		names = append(names, meta.Name)
 	}
 	return names
 }

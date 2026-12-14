@@ -162,6 +162,7 @@ var factDecls = []factDecl{
 	{"tool_is_program", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_is_task", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_payload_chunkable", oarcore.TypeBool, FactTierHost, ""},
+	{"tool_changes_files", oarcore.TypeBool, FactTierHost, ""},
 	{"tool_is_handoff", oarcore.TypeBool, FactTierHost, ""},
 	{"unobserved_cited_paths", oarcore.TypeListString, FactTierHost, ""},
 	{"unobserved_cited_urls", oarcore.TypeListString, FactTierHost, ""},

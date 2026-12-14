@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -25,11 +26,11 @@ type ProgramSurface struct {
 	table     *frozenProgramTable
 }
 
-func (s ProgramSurface) effectNotAllowedCode() string {
+func (s ProgramSurface) effectNotAllowedCode() policycode.Code {
 	if s.profile == toolcontract.CoordinatorProfileID && surface.ExecutionModeFamily(s.surfaceID) == surface.ExecutionModeFamilyOrchestrate {
-		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		return policycode.CoordinatorOrchestrateWriteDenied
 	}
-	return "COMMAND_EFFECT_NOT_ALLOWED"
+	return policycode.CommandEffectNotAllowed
 }
 
 // Effects returns the command effects admitted on this program surface.
@@ -82,7 +83,7 @@ func (s ProgramSurface) ValidateOperation(bound toolcontract.BoundOperation) err
 	}
 	facts := definition.ReadOnlyFacts()
 	if s.selection.identityDenied[facts.Identity] || bound.Publication() == toolcontract.NoPublication && s.selection.denied[facts.Identity][bound.Command()] {
-		return s.boundEffectReject("COMMAND_OPERATION_NOT_ALLOWED", facts, invocation, bound)
+		return s.boundEffectReject(policycode.CommandOperationNotAllowed, facts, invocation, bound)
 	}
 	if !s.allowed.Allows(bound.Effects()) {
 		return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
@@ -252,7 +253,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	}
 	facts := definition.ReadOnlyFacts()
 	if s.selection.denied[facts.Identity][command] {
-		rejected := s.profileReject("COMMAND_OPERATION_NOT_ALLOWED", facts, invocation)
+		rejected := s.profileReject(policycode.CommandOperationNotAllowed, facts, invocation)
 		if command != "" {
 			rejected.Data["command"] = command
 			rejected.Data["native_command"] = command
@@ -261,7 +262,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	}
 	bound, err := toolcontract.BindOperation(definition, invocation, command, mode, child)
 	if err != nil {
-		rejected := s.profileReject("COMMAND_NATIVE_FORM_UNSUPPORTED", facts, invocation)
+		rejected := s.profileReject(policycode.CommandNativeFormUnsupported, facts, invocation)
 		rejected.FailureClass = api.FailureClassHostRejection
 		return rejected
 	}
@@ -271,7 +272,7 @@ func (s ProgramSurface) ValidateBound(definition toolcontract.OperationDefinitio
 	return s.boundEffectReject(s.effectNotAllowedCode(), facts, invocation, bound)
 }
 
-func (s ProgramSurface) boundEffectReject(code string, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {
+func (s ProgramSurface) boundEffectReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation, bound toolcontract.BoundOperation) *toolrejection.ToolReject {
 	filtered := facts
 	if bound.Publication() == toolcontract.RedirectPublication {
 		filtered.Commands = nil
@@ -305,7 +306,7 @@ func (s ProgramSurface) boundEffectReject(code string, facts toolcontract.Operat
 	return rejected
 }
 
-func (s ProgramSurface) profileReject(code string, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
+func (s ProgramSurface) profileReject(code policycode.Code, facts toolcontract.OperationFacts, invocation toolcontract.OperationInvocation) *toolrejection.ToolReject {
 	var forms []string
 	for _, command := range facts.Commands {
 		if s.selection.denied[facts.Identity][command.Name] {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
@@ -39,7 +40,7 @@ func ParkedCompletionEndsCycle(completion *api.ToolCompletion) bool {
 
 // AskUserEndsCycle reports a pending successful ask.
 func AskUserEndsCycle(toolName, toolContent string, succeeded bool) bool {
-	if !succeeded || strings.TrimSpace(strings.ToLower(toolName)) != "ask_user" {
+	if !succeeded || strings.TrimSpace(strings.ToLower(toolName)) != toolcontract.ToolAskUser {
 		return false
 	}
 	return toolResultStatus(toolContent) == "pending"

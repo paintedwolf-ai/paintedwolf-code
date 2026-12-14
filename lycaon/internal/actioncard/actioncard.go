@@ -8,6 +8,8 @@ import (
 	"cmp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/ingestion"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -49,16 +51,13 @@ func register(p presenter, tools ...string) {
 	}
 }
 
-// mcpToolPrefix starts every MCP provider tool's qualified name.
-const mcpToolPrefix = "mcp_"
-
 // labelFor is the card's name. Worker tools have none until the presentation
 // catalog assigns one.
 func labelFor(tool string) string {
 	if label := toolpresentation.Label(tool); label != "" {
 		return label
 	}
-	if strings.HasPrefix(tool, mcpToolPrefix) {
+	if ingestion.IsMCPToolName(tool) {
 		return "Use MCP tool"
 	}
 	return ""
@@ -72,7 +71,7 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 	if label == "" || isCommandTool(call.Name) {
 		return nil
 	}
-	if call.Name == "python" {
+	if toolcontract.IsClass(call.Name, toolcontract.ClassPythonExecution) {
 		label = PythonTitle(call.Args, len(argMarks) > 0)
 	}
 	rowTarget, ran, noun := "", "", nounFor(call.Name)
@@ -98,13 +97,13 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 	result := in.Result
 	commandMarks := in.Marks
 	label := cmp.Or(in.Label, labelFor(result.Tool))
-	if label == "" && in.CallOrigin == api.MessageOriginHost && result.Tool == "task" {
+	if label == "" && in.CallOrigin == api.MessageOriginHost && toolcontract.IsClass(result.Tool, toolcontract.ClassTaskDispatch) {
 		label = "Worker finished"
 	}
 	if label == "" || (result.CommandProgram != nil && len(result.CommandProgram.Activities) > 0) {
 		return nil
 	}
-	if result.Tool == "python" {
+	if toolcontract.IsClass(result.Tool, toolcontract.ClassPythonExecution) {
 		label = PythonTitle(result.ToolArgs, len(commandMarks) > 0)
 	}
 	var parts Parts

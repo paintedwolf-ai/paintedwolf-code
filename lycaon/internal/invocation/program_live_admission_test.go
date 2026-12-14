@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -15,7 +16,7 @@ func TestPreparedChildPublishesOnlyAfterAdmissionOrApprovalWait(t *testing.T) {
 	prepared := f.child(t)
 	for _, stage := range []string{"prepared", "refused"} {
 		if stage == "refused" {
-			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPERAND_INVALID", EffectCertainty: toolcontract.NoEffect}
+			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.NoEffect}
 			testutil.FailErr(t, "settle refusal", f.recorder.SettleChild(ctx, prepared.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, DetailReference: "output:refused"}))
 		}
 		summary, err := f.recorder.LiveActivitySummary(ctx, f.session, f.program)

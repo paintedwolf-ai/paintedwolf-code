@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -84,7 +85,7 @@ func (r *removals) RemoveRecoverable(_ context.Context, _ tools.ToolContext, tar
 	}
 	if err := os.Remove(target.Resolved.Abs); err != nil {
 		if entries, _ := os.ReadDir(target.Resolved.Abs); len(entries) > 0 {
-			return &toolrejection.ToolReject{Code: "DELETE_NOT_EMPTY", Data: map[string]any{"path": target.Resolved.DisplayPath}}
+			return &toolrejection.ToolReject{Code: policycode.DeleteNotEmpty, Data: map[string]any{"path": target.Resolved.DisplayPath}}
 		}
 		return err
 	}
@@ -290,7 +291,7 @@ func (r run) expect(t *testing.T, label, stdout, stderr string, status int) {
 func (r run) refused(t *testing.T, label, code string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != code || r.result.PublicationEligible {
+	if reject == nil || reject.Code.String() != code || r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != code || r.result.PublicationEligible {
 		t.Fatalf("%s: want refusal %s, got result %+v err %v stdout %q", label, code, r.result, r.err, r.stdout)
 	}
 }

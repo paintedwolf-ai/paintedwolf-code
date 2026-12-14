@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const maxRecordedDetails = 16
@@ -162,7 +163,7 @@ func recoverySources(rows []messageview.ContinuationSource, limit int) []Compact
 					}
 					row := rows[i]
 					hasHandles := len(row.Handles) > 0
-					isRecall := row.Tool == "recall"
+					isRecall := row.Tool == toolcontract.ToolRecall
 					if seen[row.MessageID] || row.MessageID == "" || isRecall != allowRecall || hasHandles != wantHandles || !hasHandles && row.Tool == "" {
 						continue
 					}

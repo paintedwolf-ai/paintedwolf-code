@@ -22,8 +22,16 @@ var rejectTemplates = []invariants.Invariant{{
 	// supply; anything else renders empty.
 	Name:    "reject-template-vars-are-supplied",
 	Anchors: []invariants.Anchor{invariants.Func("internal/toolrejection", "CompleteFailureMetadata"), invariants.Func("internal/oarcopy", "FactsFromData")},
+	Exempt: []invariants.Exemption{
+		{Key: "TOOL_OUTPUT_SPILL_UNAVAILABLE:internal/coordinator/promptloop/git_output.go", Reason: "output delivery refuses with this code and adds the execution outcome"},
+		{Key: "SUBMIT_VERDICT_INVALID:internal/workflow/review/review_questions.go", Reason: "submit_verdict relays this repair with review facts and the expected call"},
+	},
 	Check: func(r *invariants.Run) {
-		emissions := map[string][]map[string]bool{}
+		type site struct {
+			rel  string
+			keys map[string]bool
+		}
+		emissions := map[string][]site{}
 		for _, f := range r.GoFiles(invariants.Production, "internal") {
 			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
 				lit, ok := n.(*ast.CompositeLit)
@@ -36,7 +44,7 @@ var rejectTemplates = []invariants.Invariant{{
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						switch invariants.TypeName(kv.Key) {
 						case "Code":
-							code, _ = invariants.StringLit(kv.Value)
+							code, _ = r.PolicyCodeID(f, kv.Value)
 						case "Data":
 							data = kv.Value
 						}
@@ -55,11 +63,12 @@ var rejectTemplates = []invariants.Invariant{{
 					return true // data held in a variable cannot be resolved statically
 				}
 				if code != "" {
-					emissions[code] = append(emissions[code], keys)
+					emissions[code] = append(emissions[code], site{rel: f.Rel, keys: keys})
 				}
 				return true
 			})
 		}
+		r.Expect(len(emissions), "ToolReject literals with a resolved code")
 		checked := 0
 		for _, rel := range r.Glob("lycaon/config/packs/*/*/policy/*.yaml") {
 			raw := r.Text(rel)
@@ -78,9 +87,12 @@ var rejectTemplates = []invariants.Invariant{{
 				continue
 			}
 			checked++
-			for _, keys := range sites {
+			for _, s := range sites {
+				if r.Exempt(code + ":" + s.rel) {
+					continue
+				}
 				data := map[string]any{}
-				for key := range keys {
+				for key := range s.keys {
 					data[key] = "observed"
 				}
 				facts := oarcopy.FactsFromData(toolrejection.CompleteFailureMetadata(&toolrejection.ToolReject{Data: data}, "invoked_tool", "native").Data)

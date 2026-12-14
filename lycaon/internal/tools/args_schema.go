@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/argdiag"
 )
 
@@ -51,13 +52,13 @@ func ValidateToolArgs(schema map[string]any, args map[string]any) error {
 // ValidateCallArguments checks transport integrity and argument shape before policy reads them.
 func ValidateCallArguments(qualifiedName string, args, schema map[string]any, tc ToolContext) *toolrejection.ToolReject {
 	if tc.Effects.ArgsTruncated {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_TRUNCATED", map[string]any{"tool": qualifiedName})
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsTruncated, map[string]any{"tool": qualifiedName})
 	}
 	if tc.Effects.ArgsMalformed {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_MALFORMED", map[string]any{"tool": qualifiedName})
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsMalformed, map[string]any{"tool": qualifiedName})
 	}
 	if _, err := json.Marshal(args); err != nil {
-		return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"tool": qualifiedName, "reason": "arguments cannot be encoded as JSON",
 		})
 	}
@@ -65,7 +66,7 @@ func ValidateCallArguments(qualifiedName string, args, schema map[string]any, tc
 		if err := ValidateToolArgs(schema, args); err != nil {
 			var invalid *jsonschema.ValidationError
 			if !errors.As(err, &invalid) {
-				return &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, Data: map[string]any{"tool": qualifiedName, "reason": err.Error()}}
+				return &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, Data: map[string]any{"tool": qualifiedName, "reason": err.Error()}}
 			}
 			diag := argdiag.Diagnose(schema, args, ValidateToolArgs)
 			data := map[string]any{
@@ -83,7 +84,7 @@ func ValidateCallArguments(qualifiedName string, args, schema map[string]any, tc
 			if len(unsupported) > 0 {
 				data["unsupported_property_paths"] = unsupported
 			}
-			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", data)
+			return toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, data)
 		}
 	}
 	return nil

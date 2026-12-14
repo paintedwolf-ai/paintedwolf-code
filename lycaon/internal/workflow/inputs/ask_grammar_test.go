@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -27,6 +29,12 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 		{"unknown purpose", UserInputRequest{Prompt: "q", Purpose: "vote"}, "ASK_USER_PURPOSE_INVALID"},
 		{"review options forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, Options: []string{"Approve", "Reject"}, ResponseType: workflowdef.FeedbackResponseSingleChoice}, "ASK_USER_REVIEW_OPTIONS"},
 		{"review multi_choice forbidden", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: workflowdef.FeedbackResponseMultiChoice}, "ASK_USER_REVIEW_OPTIONS"},
+		{"compare without artifacts", UserInputRequest{Prompt: "q", Purpose: "compare"}, "ASK_USER_COMPARE_ARITY"},
+		{"compare one artifact", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a"}}, "ASK_USER_COMPARE_ARITY"},
+		{"compare as text", UserInputRequest{Prompt: "q", Purpose: "compare", Artifacts: []string{"a", "b"}, ResponseType: workflowdef.FeedbackResponseText}, "ASK_USER_COMPARE_OPTIONS"},
+		{"secret with options", UserInputRequest{Prompt: "q", ResponseType: workflowdef.FeedbackResponseSecret, Options: []string{"a", "b"}, Secret: &workflowdef.SecretInputSpec{Name: "token"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
+		{"secret without name", UserInputRequest{Prompt: "q", ResponseType: workflowdef.FeedbackResponseSecret, Secret: &workflowdef.SecretInputSpec{Name: " "}}, "ASK_USER_SECRET_METADATA_REQUIRED"},
+		{"text review with options", UserInputRequest{Prompt: "q", Artifacts: []string{"a"}, ResponseType: workflowdef.FeedbackResponseText, Options: []string{"Approve", "Reject"}}, "ASK_USER_OPTIONS_FORBIDDEN"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -34,7 +42,7 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 				_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "q", Artifacts: []string{"a", "b", "c", "d", "e"}})
 				reject := &AskUserReject{}
 				ok := errors.As(err, &reject)
-				if !ok || reject.Code != "ASK_USER_COMPARE_ARITY" {
+				if !ok || reject.Code != policycode.AskUserCompareArity {
 					t.Fatalf("err = %v want ASK_USER_COMPARE_ARITY", err)
 				}
 				return
@@ -42,10 +50,27 @@ func TestAskUserNormalizeArgsValidation(t *testing.T) {
 			_, err := normalizeAskUserRequest(tc.req)
 			reject := &AskUserReject{}
 			ok := errors.As(err, &reject)
-			if !ok || string(reject.Code) != tc.code {
+			if !ok || reject.Code.String() != tc.code || err.Error() != tc.code {
 				t.Fatalf("err = %v want %s", err, tc.code)
 			}
 		})
+	}
+}
+
+func TestAskUserParseArgsRefusesMissingPromptAndMalformedSecret(t *testing.T) {
+	for _, tc := range []struct {
+		args map[string]any
+		want policycode.Code
+	}{
+		{map[string]any{}, policycode.AskUserPromptRequired},
+		{map[string]any{"prompt": " "}, policycode.AskUserPromptRequired},
+		{map[string]any{"prompt": "q", "secret": "token"}, policycode.AskUserSecretMetadataInvalid},
+	} {
+		_, err := parseAskUserArgs(tc.args)
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != tc.want {
+			t.Fatalf("parseAskUserArgs(%v) = %v want %s", tc.args, err, tc.want)
+		}
 	}
 }
 
@@ -137,7 +162,7 @@ func TestAskUserOptionsTooManyReportsCounts(t *testing.T) {
 		_, err := normalizeAskUserRequest(UserInputRequest{Prompt: "Pick", ResponseType: rt, Options: opts})
 		reject := &AskUserReject{}
 		ok := errors.As(err, &reject)
-		if !ok || reject.Code != "ASK_USER_OPTIONS_TOO_MANY" {
+		if !ok || reject.Code != policycode.AskUserOptionsTooMany {
 			t.Fatalf("rt %s: err = %v want ASK_USER_OPTIONS_TOO_MANY", rt, err)
 		}
 		if reject.Data["max_options"] != MaxAskUserOptions {
@@ -164,7 +189,7 @@ func TestAskUserPromptTooLongReportsRunes(t *testing.T) {
 	_, err := normalizeAskUserRequest(UserInputRequest{Prompt: strings.Repeat("🚀", MaxAskUserPromptRunes+1)})
 	reject := &AskUserReject{}
 	ok := errors.As(err, &reject)
-	if !ok || reject.Code != "ASK_USER_PROMPT_TOO_LONG" {
+	if !ok || reject.Code != policycode.AskUserPromptTooLong {
 		t.Fatalf("err = %v want ASK_USER_PROMPT_TOO_LONG", err)
 	}
 	if reject.Data["max_runes"] != MaxAskUserPromptRunes {

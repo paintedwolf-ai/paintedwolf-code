@@ -228,7 +228,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
 			for _, sc := range scans {
-				if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
+				if sc.Status.IsTerminal() {
 					var cats []string
 					for _, c := range sc.Categories {
 						if s := strings.TrimSpace(string(c)); s != "" {
