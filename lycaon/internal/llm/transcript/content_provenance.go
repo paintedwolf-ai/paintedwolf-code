@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 // ContentAudience selects what a notice says about text accompanying tool calls,
@@ -148,7 +149,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if HasAuthorityNotice(msg) {
 			hasNotice = true
 		}
-		if msg.ModelProjected {
+		if msg.RequestAssembly.ModelProjected {
 			out = append(out, msg)
 			continue
 		}
@@ -172,7 +173,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 		if len(parts) > 0 {
 			msg.Content = ProjectContentParts(msg.Role, parts)
 		}
-		msg.ModelProjected = true
+		msg.RequestAssembly.ModelProjected = true
 		out = append(out, msg)
 	}
 	if !hasNotice {
@@ -191,12 +192,13 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
 	notice := contentAuthorityNoticePart(audience)
 	return api.Message{
-		Role:         api.MessageRoleSystem,
-		Content:      notice.Content,
-		ContentParts: []api.MessageContentPart{notice},
-		Origin:       api.MessageOriginHost,
-		Authority:    api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		ModelProjected: true,
+		Role:            api.MessageRoleSystem,
+		Content:         notice.Content,
+		ContentParts:    []api.MessageContentPart{notice},
+		Origin:          api.MessageOriginHost,
+		Authority:       api.ContentAuthoritySystem,
+		TrustTier:       api.ContentTrustTierTrusted,
+		RequestAssembly: requestframe.State{ModelProjected: true},
 	}
 }
 
@@ -223,7 +225,7 @@ func mergeContentAuthorityNotice(audience ContentAudience, msg api.Message) api.
 	parts = append(parts, api.MessageTextParts(msg)...)
 	msg.ContentParts = parts
 	msg.Content = ProjectContentParts(msg.Role, parts)
-	msg.ModelProjected = true
+	msg.RequestAssembly.ModelProjected = true
 	return msg
 }
 

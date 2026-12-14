@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
 type SessionPosture string
@@ -503,8 +505,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
-	// ModelProjected prevents repeated data marking within one request.
-	ModelProjected bool `json:"-"`
+	// RequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
+	RequestAssembly requestframe.State `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
 	ModelReasoning *ModelReasoning `json:"-"`
 }
