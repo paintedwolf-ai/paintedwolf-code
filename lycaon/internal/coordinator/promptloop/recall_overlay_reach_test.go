@@ -851,7 +851,7 @@ func TestRealCatalogServiceDistinctProjectsSameProfileIDRecallIsolation(t *testi
 	})
 
 	runCall := func(sess *api.Session, profileID string, call api.ToolCall) (*recordingRecorder, *api.ToolResult, []tools.ToolMeta) {
-		return runRealCatalogRecallCallForTest(t, ctx, st, policy, catalogSvc, rt.Registry, sess, profileID, call)
+		return runRealCatalogRecallCallForTest(t, ctx, st, policy, &catalogSvc, rt.Registry, sess, profileID, call)
 	}
 
 	sourceArgs := map[string]any{"record": map[string]any{"view": "source.history"}}
@@ -908,7 +908,7 @@ func runRealCatalogRecallCallForTest(
 	ctx context.Context,
 	st *store.Repositories,
 	policy toolpolicy.Engine,
-	catalogSvc sessioncatalog.Service,
+	catalogSvc *sessioncatalog.Service,
 	reg *tools.DefaultRegistry,
 	sess *api.Session,
 	profileID string,
