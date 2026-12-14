@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -32,6 +33,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -461,13 +464,20 @@ func pc11CountProjectedToolSchemas(
 	names []string,
 	askMode bool,
 ) (wireTokens, fitTokens, oaiDelta int, err error) {
-	opts := toolschema.ProjectOptions{}
-	if askMode {
-		opts = toolschema.ProjectOptions{
-			CommandReadOnly:     true,
-			CommandHideProgress: true,
-			AskMode:             true,
-		}
+	hasWait := slices.Contains(names, "wait")
+	hasProgress := !askMode && slices.Contains(names, "update_progress")
+	buildEffects, err := toolcontract.NewCommandEffects(
+		toolcontract.CommandMutation,
+		toolcontract.CommandExternalExec,
+		toolcontract.CommandNetworkEgress,
+	)
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("construct build command effects: %w", err)
+	}
+	opts := toolschema.ProjectOptions{
+		CommandReadOnly:     askMode,
+		CommandHideProgress: !hasProgress,
+		AskMode:             askMode,
 	}
 	var unresolved []string
 	for _, name := range names {
@@ -481,10 +491,34 @@ func pc11CountProjectedToolSchemas(
 			// Ask sessions omit ask_user, yielding the exact 11 projected Ask tools.
 			continue
 		}
-		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, meta.ArgsSchema, opts)
+		desc := meta.Description
+		rawArgs := meta.ArgsSchema
+		if meta.Name == "command" {
+			// executor_tool_metadata.go:138-155: ProjectCommandMeta composes
+			// admitted command_effects fragments into Description and narrows
+			// read-only / park / progress parameters.
+			effects := buildEffects
+			externalHidden := false
+			if askMode {
+				effects = 0
+				externalHidden = true
+			}
+			projectedMeta := toolexecution.ProjectCommandMeta(tools.ToolMeta{
+				Name:               meta.Name,
+				Description:        meta.Description,
+				DescriptionEffects: meta.DescriptionEffects,
+				ArgsSchema:         meta.ArgsSchema,
+			}, effects, externalHidden)
+			desc = projectedMeta.Description
+			rawArgs = projectedMeta.ArgsSchema
+			if !hasWait {
+				rawArgs = toolschema.PruneCommandParkSchema(rawArgs)
+			}
+		}
+		projArgs := toolschema.ProjectToolArgsSchema(meta.Name, rawArgs, opts)
 		raw, mErr := json.Marshal(map[string]any{
 			"name":         meta.Name,
-			"description":  meta.Description,
+			"description":  desc,
 			"input_schema": projArgs,
 		})
 		if mErr != nil {
@@ -501,13 +535,13 @@ func pc11CountProjectedToolSchemas(
 		if aErr != nil {
 			return 0, 0, 0, fmt.Errorf("marshal projected args schema %q: %w", name, aErr)
 		}
-		fitTokens += tokenest.EstimateDefault(meta.Name) + tokenest.EstimateDefault(meta.Description) + 16 + tokenest.EstimateDefault(string(argsBytes))
+		fitTokens += tokenest.EstimateDefault(meta.Name) + tokenest.EstimateDefault(desc) + 16 + tokenest.EstimateDefault(string(argsBytes))
 
 		wrapped, wErr := json.Marshal(map[string]any{
 			"type": "function",
 			"function": map[string]any{
 				"name":        meta.Name,
-				"description": meta.Description,
+				"description": desc,
 				"parameters":  projArgs,
 			},
 		})
@@ -828,14 +862,17 @@ func pc11ProjectCommandResultBlocksForRead(callID, relPath, stdout string, readI
 			Tool:       "command",
 			Outcome:    api.ToolResultOutcomeCompleted,
 			Invocation: &api.InvocationReceipt{
-				ID:               invID,
-				Tool:             "command",
-				ToolCallID:       callID,
-				Invoked:          true,
-				Status:           api.InvocationStatusCompleted,
-				SourceRevision:   pc11SynthSourceRevision,
-				SourceRootDigest: pc11SynthSourceRootDigest,
-				SourceVerdict:    api.SourceVerdictPassed,
+				ID:            invID,
+				Tool:          "command",
+				ToolCallID:    callID,
+				Invoked:       true,
+				Status:        api.InvocationStatusCompleted,
+				SourceVerdict: api.SourceVerdictPassed,
+				// Non-verification command calls (program_failure.go:15,
+				// program_attend.go:488,501) stamp SourceRun with empty
+				// SourceRevision/SourceRootDigest, which batch_interrupted.go:101-103
+				// carries onto the settled receipt so tool_feedback_projection.go:92-94
+				// omits those empty fields while keeping source_verdict="passed".
 			},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              progID,
@@ -2645,7 +2682,7 @@ func pc11ActiveWorkingSetAlloc(effectiveLiveBudget, hardCeiling, targetTokens in
 	const (
 		activeTurnWorkingSetRows = 128
 		activeTurnRecentTokens   = 16384
-		defaultColdStartTokens   = 14000
+		defaultColdStartTokens   = 15000
 		coldStartMaxWindowPct    = 25
 	)
 	coldStart := defaultColdStartTokens
@@ -5845,5 +5882,48 @@ func TestPC11RecallIndexScriptedMatches(t *testing.T) {
 		"restart_mid_session", "H48RestartAnchor001", "phantom opener H48RestartAnchor001", restartRaw, userID, toolID, asstID, handles, 1800, counter,
 	); err == nil {
 		t.Fatalf("expected error when restart_mid_session opener grants phantom 4th entry (tok=%d vs %d)", tok, restartIdxTok)
+	}
+}
+
+func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
+	pc11InstallScopedAnchorRegistry(t)
+	catalog, err := toolschema.LoadBundled()
+	testutil.FailErr(t, "LoadBundled", err)
+	counter := promptcachesim.NewFixtureCounter("pc11-cmd-proj", func(s string) int {
+		return max(1, len(s)/4)
+	})
+
+	// 1. Ask vs Build command schema projection (toolexecution.ProjectCommandMeta
+	//    + PruneCommandParkSchema): Build includes mutation/external_exec/network
+	//    description_effects and progress_update, so Build > Ask strictly.
+	askWire, askFit, _, err := pc11CountProjectedToolSchemas(catalog, counter, []string{"command"}, true)
+	testutil.FailErr(t, "project ask command", err)
+	buildWire, buildFit, _, err := pc11CountProjectedToolSchemas(catalog, counter, []string{"command", "update_progress"}, false)
+	testutil.FailErr(t, "project build command", err)
+	// Compare command alone in build mode by subtracting update_progress.
+	progWire, progFit, _, err := pc11CountProjectedToolSchemas(catalog, counter, []string{"update_progress"}, false)
+	testutil.FailErr(t, "project update_progress", err)
+	buildCmdWire, buildCmdFit := buildWire-progWire, buildFit-progFit
+	if buildCmdWire <= askWire || buildCmdFit <= askFit {
+		t.Fatalf("expected build command projection (%d/%d) > ask (%d/%d)", buildCmdWire, buildCmdFit, askWire, askFit)
+	}
+
+	// 2. Conditional source metadata on receipts:
+	//    - Ordinary non-verification command read omits source_revision/source_root_digest
+	//      while retaining source_verdict="passed" (program_failure.go:15, batch_interrupted.go:101-103).
+	//    - Non-command generic tool (e.g. write_file) retains source_revision and source_root_digest
+	//      (batch_interrupted.go:97).
+	cmdBlocks, _, err := pc11ProjectCommandResultBlocksForRead("call_h48_002", "pkg/mod002.go", "package h48pkg\nfunc H48Anchor002() string { return \"v-002\" }\n", 2)
+	testutil.FailErr(t, "pc11ProjectCommandResultBlocksForRead", err)
+	if strings.Contains(cmdBlocks[0], `"source_revision"`) || strings.Contains(cmdBlocks[0], `"source_root_digest"`) {
+		t.Fatalf("ordinary command read should omit source_revision/source_root_digest: %s", cmdBlocks[0])
+	}
+	if !strings.Contains(cmdBlocks[0], `"source_verdict":"passed"`) {
+		t.Fatalf("ordinary command read should retain source_verdict=passed: %s", cmdBlocks[0])
+	}
+	genBlocks, err := pc11ProjectGenericToolBlocks("write_file", "call_h48_write", `{"path":"pkg/impl.go","status":"ok"}`)
+	testutil.FailErr(t, "pc11ProjectGenericToolBlocks", err)
+	if !strings.Contains(genBlocks[0], `"source_revision"`) || !strings.Contains(genBlocks[0], `"source_root_digest"`) {
+		t.Fatalf("non-command tool receipt should retain source_revision and source_root_digest: %s", genBlocks[0])
 	}
 }
