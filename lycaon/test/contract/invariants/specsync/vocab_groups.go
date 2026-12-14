@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/types"
-	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -30,17 +29,12 @@ type groupedVocabDecl struct {
 // groupedVocabulariesMatchGenerated derives every grouped wire vocabulary
 // independently from docs/openapi/vocab/*.yaml and verifies the complete
 // member x group relation against both generated Go (pkg/api) and generated
-// Den (vocab-groups.generated.ts) in both directions.
+// Den (vocab-groups.generated.ts) in both directions, along with production
+// consumers. It fails closed when declarations, generated outputs, or
+// production consumers are empty.
 func groupedVocabulariesMatchGenerated(r *invariants.Run) {
 	declared := loadGroupedVocabDecls(r)
-	denExists := fileExists(r.Path(denVocabGroupsPath))
-	if len(declared) == 0 && !denExists {
-		return
-	}
-	if len(declared) > 0 && !denExists {
-		r.Report("%s is missing while %d grouped wire vocabularies are declared", denVocabGroupsPath, len(declared))
-		return
-	}
+	r.Expect(len(declared), "grouped wire vocabularies in docs/openapi/vocab")
 
 	verifyGroupedVocabsGo(r, declared)
 	verifyGroupedVocabsDen(r, declared)
@@ -141,6 +135,40 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 			}
 		}
 	}
+
+	// Verify that production Go code actually consumes generated group predicates
+	// or group slice accessors (non-empty consumer selection).
+	wantGoFuncs := map[string]bool{}
+	for name, doc := range declared {
+		for g := range doc.Groups {
+			pg := toPascal(g)
+			wantGoFuncs[name+".Is"+pg] = true
+			wantGoFuncs[name+pg+"Values"] = true
+		}
+	}
+	goConsumers := 0
+	for _, p := range r.TypedPackages("internal", "cmd") {
+		for _, obj := range p.Info.Uses {
+			fn, ok := obj.(*types.Func)
+			if !ok || fn.Pkg() == nil || fn.Pkg().Path() != pkg.Types.Path() {
+				continue
+			}
+			sig, ok := fn.Type().(*types.Signature)
+			if !ok {
+				continue
+			}
+			key := fn.Name()
+			if recv := sig.Recv(); recv != nil {
+				if named, ok := recv.Type().(*types.Named); ok {
+					key = named.Obj().Name() + "." + fn.Name()
+				}
+			}
+			if wantGoFuncs[key] {
+				goConsumers++
+			}
+		}
+	}
+	r.Expect(goConsumers, "production Go callers of generated vocabulary group helpers")
 }
 
 func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabDecl) {
@@ -179,6 +207,8 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		}
 	}
 	walk(tree.RootNode())
+	r.Expect(len(denTables), "Den vocab-groups.generated.ts group tables")
+	r.Expect(len(denPreds), "Den vocab-groups.generated.ts exported predicates")
 
 	wantByConst := map[string]groupedVocabDecl{}
 	for name, doc := range declared {
@@ -375,9 +405,4 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func fileExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && !info.IsDir()
 }
