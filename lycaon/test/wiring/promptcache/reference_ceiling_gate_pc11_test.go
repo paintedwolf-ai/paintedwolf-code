@@ -108,6 +108,18 @@ type PC11ReferenceObserved struct {
 	EligibleHistoryDemandTotal  int                           `json:"eligible_history_demand_total"`
 }
 
+// PC11AuthorizedCutStep records one independently authorized history cut in the
+// scripted workload plan (coordinator occurrence, physical dispatch step,
+// trigger cause, dropped/replacement/retained row counts) for auditability.
+type PC11AuthorizedCutStep struct {
+	CoordOccurrence int    `json:"coord_occurrence"`
+	PhysicalStep    int    `json:"physical_step"`
+	Trigger         string `json:"trigger"`
+	DroppedRows     int    `json:"dropped_rows"`
+	ReplacementRows int    `json:"replacement_rows"`
+	RetainedRows    int    `json:"retained_rows"`
+}
+
 // PC11ReferenceAllowed summarizes the independently derived ceilings, floors,
 // and auditable cut schedule computed by EvaluateWorkloadCost for one cell.
 type PC11ReferenceAllowed struct {
@@ -120,6 +132,7 @@ type PC11ReferenceAllowed struct {
 	MaxForegroundInputTokens  int                           `json:"max_foreground_input_tokens"`
 	AuthorizedCutCount        int                           `json:"authorized_cut_count"`
 	FirstAuthorizedCutStep    int                           `json:"first_authorized_cut_step"`
+	AuthorizedCutSteps        []PC11AuthorizedCutStep       `json:"authorized_cut_steps,omitempty"`
 	DerivationInputs          PC11ReferenceDerivationInputs `json:"derivation_inputs"`
 }
 
@@ -182,6 +195,7 @@ type pc11ScriptedWorkloadPlan struct {
 	inputs                 PC11ReferenceDerivationInputs
 	authorizedCutCount     int
 	firstAuthorizedCutStep int
+	authorizedCutSteps     []PC11AuthorizedCutStep
 	steps                  []pc11ScriptedStepSpec
 }
 
@@ -2162,7 +2176,7 @@ func pc11SliceBackgroundPage(
 		if simRows-d.rows < minRetainedRows {
 			return drops, simRows, droppedNewTokens, droppedNewRows, true
 		}
-		if slicedRows > 0 && slicedRows+d.rows > pageLimit {
+		if slicedRows >= pageLimit {
 			return drops, simRows, droppedNewTokens, droppedNewRows, false
 		}
 		overTokens := simHist > targetRoom
@@ -2340,15 +2354,30 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 	wsStart := 0
 	cutCount := 0
 	firstCutStep := 0
+	var cutSteps []PC11AuthorizedCutStep
+	// Instruction pin budget matching promptassembly.MarkContextPins (compaction.go:63,
+	// assembly.go:87-117): all user instruction messages fitting within this budget
+	// stay ContextPinned across turns (including both Boot 1 opener and Boot 2 prompt).
+	instructionPinBudget := min(8192, max(256, hardCeiling/5))
 
 	for step := 1; step <= wSpec.coordCalls; step++ {
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepRows := pc11ScriptedStepInputRows(workload, step)
 		if workload == "restart_mid_session" && step == 151 {
-			// Boot 2 starts a new human submission: retire Boot 1's protected
-			// intent and close Boot 1's active working set.
-			for i := range histTurns {
-				histTurns[i].isProtectedIntent = false
+			// Boot 2 starts a new human submission, closing Boot 1's active working set.
+			// Per promptassembly.MarkContextPins (assembly.go:87-117), prior user
+			// instruction messages stay ContextPinned iff their combined cost with
+			// Boot 2's prompt fits within instructionPinBudget; otherwise retire them.
+			remainingPin := instructionPinBudget - src.occ.restartBoot2PromptTok
+			for i := len(histTurns) - 1; i >= 0; i-- {
+				if !histTurns[i].isProtectedIntent {
+					continue
+				}
+				if histTurns[i].capTokens <= remainingPin {
+					remainingPin -= histTurns[i].capTokens
+				} else {
+					histTurns[i].isProtectedIntent = false
+				}
 			}
 			wsStart = len(histTurns)
 		} else if len(histTurns) > 1 {
@@ -2392,10 +2421,17 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			// explained reset; uncompacted sessions (cutCount == 0) stay warm (I8).
 			authorizedCut = true
 			cutCount++
+			cutSteps = append(cutSteps, PC11AuthorizedCutStep{
+				CoordOccurrence: step,
+				PhysicalStep:    step + 1,
+				Trigger:         "cutoff_rebuilt",
+				RetainedRows:    curRows,
+			})
 			retCap = curHistCap
 			retMin = curHistMin
 		} else if fgFit {
 			targetRows := maxLiveRows - stepRows
+			beforeRows := curRows
 			var droppedCount int
 			histTurns, curHistDriver, curHistCap, curHistMin, curRows, droppedCount = pc11DropForegroundFitTurns(
 				histTurns, curHistDriver, curHistCap, curHistMin, curRows, fgTargetRoom, targetRows, compPolicy.pruneProtectTailMessages,
@@ -2407,6 +2443,13 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				if firstCutStep == 0 {
 					firstCutStep = step
 				}
+				cutSteps = append(cutSteps, PC11AuthorizedCutStep{
+					CoordOccurrence: step,
+					PhysicalStep:    step + 1,
+					Trigger:         "foreground_fit",
+					DroppedRows:     beforeRows - curRows,
+					RetainedRows:    curRows,
+				})
 				wsStart = max(0, wsStart-droppedCount)
 				retCap = curHistCap
 				retMin = curHistMin
@@ -2430,12 +2473,14 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
 				updated = append(updated, summaryTurn)
 				droppedSoFar := 0
+				droppedRows := 0
 				for _, turn := range histTurns {
 					if !turn.isProtectedIntent && droppedSoFar < dropCount {
 						curHistDriver -= turn.capTokens
 						curHistCap -= turn.capTokens
 						curHistMin -= turn.minTokens
 						curRows -= turn.rows
+						droppedRows += turn.rows
 						droppedSoFar++
 						continue
 					}
@@ -2449,6 +2494,18 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				curHistDriver += compPolicy.summaryMessageTokens
 				curHistCap += compPolicy.summaryMessageTokens
 				curRows += pc11CompactionReplacementRows
+				triggerName := "background_pct"
+				if rowTriggered {
+					triggerName = "background_rows"
+				}
+				cutSteps = append(cutSteps, PC11AuthorizedCutStep{
+					CoordOccurrence: step,
+					PhysicalStep:    step + 1,
+					Trigger:         triggerName,
+					DroppedRows:     droppedRows,
+					ReplacementRows: pc11CompactionReplacementRows,
+					RetainedRows:    curRows,
+				})
 				retCap = curHistCap
 				retMin = curHistMin
 			}
@@ -2526,6 +2583,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		inputs:                 inputs,
 		authorizedCutCount:     cutCount,
 		firstAuthorizedCutStep: firstCutStep,
+		authorizedCutSteps:     cutSteps,
 		steps:                  steps,
 	}, nil
 }
@@ -3169,6 +3227,7 @@ func populatePC11ReportFromOracle(
 		MaxForegroundInputTokens:  plan.inputs.MaxForegroundInputTokens,
 		AuthorizedCutCount:        plan.authorizedCutCount,
 		FirstAuthorizedCutStep:    plan.firstAuthorizedCutStep,
+		AuthorizedCutSteps:        plan.authorizedCutSteps,
 		DerivationInputs:          plan.inputs,
 	}
 }
@@ -4200,6 +4259,18 @@ func TestPC11DeclaredCompactionTriggerPolicy(t *testing.T) {
 	}
 	if drops, adopt := pc11EvaluateBackgroundAdoption(summaryPlusExchanges, 512+129*200, pc11CompactionReplacementRows+129*2, 50000, true, policy); !adopt || drops != 40 {
 		t.Fatalf("expected prior summary + whole exchanges boundary to drop 40 turns (80 rows), got drops=%d adopt=%v", drops, adopt)
+	}
+	// 6b. Whole-exchange extension across message_slice=80 (session_reduction.go:127-129):
+	//     2 (summary) + 1 (ckptReply) + 38*2 (76) = 79 < 80 -> admits 1 more whole 2-row
+	//     exchange to 81 rows (41 turns dropped) rather than splitting an assistant/tool pair.
+	oddBoundary := make([]pc11HistTurn, 0, 130)
+	oddBoundary = append(oddBoundary, pc11HistTurn{capTokens: 512, rows: pc11CompactionReplacementRows, isSummary: true})
+	oddBoundary = append(oddBoundary, pc11HistTurn{capTokens: 200, rows: 1}) // standalone checkpoint reply
+	for i := 0; i < 128; i++ {
+		oddBoundary = append(oddBoundary, pc11HistTurn{capTokens: 200, rows: 2})
+	}
+	if drops, adopt := pc11EvaluateBackgroundAdoption(oddBoundary, 512+129*200, 3+128*2, 50000, true, policy); !adopt || drops != 41 {
+		t.Fatalf("expected 79<80 odd boundary to extend across whole 2-row exchange (41 turns / 81 rows), got drops=%d adopt=%v", drops, adopt)
 	}
 	// 7. Initial page growth when first 80-row prefix is below absolute+25% savings:
 	//    40 two-row turns * 15 tok = 600 < 768 -> page doubles to 160 rows (80 turns = 1200;
