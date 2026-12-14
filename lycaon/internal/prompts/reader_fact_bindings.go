@@ -661,10 +661,9 @@ func (p *ReaderPublisher) memberInDomain(spec readerfactspec.Family, member stri
 func (s *ReaderBindingSet) memberInDomain(spec readerfactspec.Family, member string) bool {
 	switch spec.Over {
 	case "tools":
-		if spec.Prefix == "receipt_kind" {
-			return s.vocab.ReceiptTools[member]
-		}
 		return s.vocab.Tools[member]
+	case "receipt_tools":
+		return s.vocab.ReceiptTools[member]
 	case "evidence_kinds":
 		return s.vocab.EvidenceKinds[member]
 	case "skills":
