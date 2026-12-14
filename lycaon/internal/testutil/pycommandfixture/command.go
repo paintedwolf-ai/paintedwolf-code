@@ -25,7 +25,8 @@ func Bind(t testing.TB, commands *toolhost.CommandServices, sessionID string) *p
 	testutil.FailErr(t, "compose program services", commands.SetProgramServices(toolhost.ProgramServices{
 		Recorder: fixture.Recorder, Blobs: runtime.Blobs, Projector: runtime.Projector,
 		Progress: runtime.Progress, Sessions: runtime.Sessions, Provenance: runtime.Provenance,
-		SourceObserver: runtime.SourceObserver,
+		SourceObserver: runtime.SourceObserver, SourceRuns: runtime.SourceRuns,
+		ExternalHidden: runtime.ExternalHidden, Clock: runtime.Clock,
 	}))
 	commands.SetBackgroundRegistry(fixture.Background)
 	return fixture
