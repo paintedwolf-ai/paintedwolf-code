@@ -5,7 +5,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -16,13 +15,12 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
+	if err := run(flag.CommandLine, os.Args[1:]); err != nil {
 		fatal(err)
 	}
 }
 
-func run(args []string) error {
-	flags := flag.NewFlagSet("codegen-contribution-facts", flag.ContinueOnError)
+func run(flags *flag.FlagSet, args []string) error {
 	outTS := flags.String("out-ts", "", "output path for contribution-facts.generated.ts")
 	outReservedTS := flags.String("out-reserved-ts", "", "output path for reserved-chords.generated.ts")
 	outShellTS := flags.String("out-shell-ts", "", "output path for shell-vocabulary.generated.ts")
