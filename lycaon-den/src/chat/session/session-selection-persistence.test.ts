@@ -95,6 +95,18 @@ function seedCache(projectId: string, sessionId: string, title: string) {
   });
 }
 
+function makeMockClient(getSession: (id: string) => Promise<Session>) {
+  return withBootstrap({
+    getSession: vi.fn(getSession),
+    listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+    listCheckpoints: vi.fn().mockResolvedValue([]),
+    getActiveWorkflowRun: vi.fn().mockResolvedValue(null),
+    listSessionWorkflowRuns: vi.fn().mockResolvedValue({ runs: [] }),
+    listWorkflows: vi.fn().mockResolvedValue([]),
+    listBlueprints: vi.fn().mockResolvedValue([]),
+  });
+}
+
 function makeDeps(appStore: ReturnType<typeof createAppStore>, shell: ReturnType<typeof createShellStore>) {
   return {
     returnToHome: () => shell.clearToHome(),
@@ -150,10 +162,9 @@ describe("session selection persistence across switches and lifecycle", () => {
       releaseBootstrap = resolve;
     });
     let bootstrapCompleted = false;
-    const baseClient = withBootstrap({
-      getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, sid === "sess-a" ? "Session A" : "Session B")),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-    });
+    const baseClient = makeMockClient(async (sid: string) =>
+      makeSession(projectId, sid, sid === "sess-a" ? "Session A" : "Session B"),
+    );
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
@@ -219,10 +230,9 @@ describe("session selection persistence across switches and lifecycle", () => {
       releaseBootstrap = resolve;
     });
     let bootstrapCompleted = false;
-    const baseClient = withBootstrap({
-      getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-    });
+    const baseClient = makeMockClient(async (sid: string) =>
+      makeSession(projectId, sid, `Session ${sid}`),
+    );
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
@@ -342,10 +352,9 @@ describe("session selection persistence across switches and lifecycle", () => {
     });
     let bCompletedAfterC = false;
     let cCompleted = false;
-    const baseClient = withBootstrap({
-      getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-    });
+    const baseClient = makeMockClient(async (sid: string) =>
+      makeSession(projectId, sid, `Session ${sid}`),
+    );
     const gatedClient = {
       ...baseClient,
       getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
@@ -434,10 +443,9 @@ describe("session selection persistence across switches and lifecycle", () => {
     });
 
     const restoreSpy = vi.spyOn(appStore.actions, "restoreSessionChatSnapshot");
-    const foreignClient = withBootstrap({
-      getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-    });
+    const foreignClient = makeMockClient(async () =>
+      makeSession("proj-other", "sess-foreign", "Foreign"),
+    );
 
     await runResumeSession({
       generation,
@@ -456,7 +464,7 @@ describe("session selection persistence across switches and lifecycle", () => {
 
     // Foreign transcript was never installed even transiently.
     expect(restoreSpy).not.toHaveBeenCalled();
-    expect(appStore.state.currentSession).toBeNull();
+    expect(appStore.state.currentSession).toBeUndefined();
   });
 
   it("explicit Home and session retirement clear persisted selection and snapshot atomically", async () => {
@@ -495,17 +503,16 @@ describe("session selection persistence across switches and lifecycle", () => {
   it("refuses to display a session owned by a different project", async () => {
     const appStore = createAppStore();
     const recents = createRecentsStore();
-    const client = withBootstrap({
-      getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
-    });
+    const client = makeMockClient(async () =>
+      makeSession("proj-other", "sess-foreign", "Foreign"),
+    );
 
     await expect(
       resumeChatSession(appStore, client, "sess-foreign", emptyProjects, recents, {
         projectId: "proj-1",
       }),
     ).rejects.toThrow(/belongs to project proj-other, expected proj-1/);
-    expect(appStore.state.currentSession).toBeNull();
+    expect(appStore.state.currentSession).toBeUndefined();
   });
 
   it("evictConversation clears persisted session selection when permanent removal occurs", async () => {
@@ -629,14 +636,11 @@ describe("session selection persistence across switches and lifecycle", () => {
     let cCompleted = false;
     let cleanupCompletedAfterC = false;
 
-    const client = withBootstrap({
-      getSession: vi.fn(async (sid: string) => {
-        if (sid === "sess-a") {
-          throw new LycaonApiError("not found", 404, "session_not_found");
-        }
-        return makeSession(projectId, sid, `Session ${sid}`);
-      }),
-      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+    const client = makeMockClient(async (sid: string) => {
+      if (sid === "sess-a") {
+        throw new LycaonApiError("not found", 404, "session_not_found");
+      }
+      return makeSession(projectId, sid, `Session ${sid}`);
     });
 
     // Start resuming missing session A and wait until onSessionNotFound has actually entered.
