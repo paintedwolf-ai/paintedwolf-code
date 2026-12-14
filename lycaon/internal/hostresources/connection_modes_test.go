@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,9 +25,12 @@ func TestSavedAuthorityUsesDeclaredPlatformConnections(t *testing.T) {
 }
 
 func TestAllConnectionModesClassifyElevatedAccess(t *testing.T) {
-	modes := AllConnectionModes()
+	modes, err := enumvalues.Of[ConnectionMode]()
+	if err != nil {
+		t.Fatalf("enumvalues.Of[ConnectionMode]: %v", err)
+	}
 	if len(modes) == 0 {
-		t.Fatal("AllConnectionModes returned empty slice")
+		t.Fatal("enumvalues.Of[ConnectionMode] returned empty slice")
 	}
 	for _, mode := range modes {
 		effect, ok := mode.ElevatedAccessEffect()

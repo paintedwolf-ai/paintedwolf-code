@@ -78,9 +78,15 @@ func TestAgentPolicyNameRegexAgreesWithContains(t *testing.T) {
 }
 
 func TestAllAgentPolicySurfacesHaveCoverageLabels(t *testing.T) {
-	surfaces := protectedpath.AllAgentPolicySurfaces()
-	if len(surfaces) == 0 {
-		t.Fatal("AllAgentPolicySurfaces returned empty slice")
+	surfaces := []string{
+		protectedpath.SurfaceAgentsMD,
+		protectedpath.SurfaceSkills,
+		protectedpath.SurfaceProjectSettings,
+		protectedpath.SurfaceProjectMCP,
+		protectedpath.SurfaceScanConfig,
+		protectedpath.SurfacePromptOverrides,
+		protectedpath.SurfaceExtensionConfig,
+		protectedpath.SurfaceExtensionSuggestions,
 	}
 	for _, surface := range surfaces {
 		label, ok := protectedpath.SurfaceCoverageLabel(surface)

@@ -6,12 +6,27 @@ import (
 
 	"github.com/lycaon/lycaon/internal/approvals"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestApprovalGrantsWireProjectionEnforcesInternalBoundary(t *testing.T) {
+	wireCats, err := enumvalues.Of[wire.ApprovalGrantCategory]()
+	if err != nil {
+		t.Fatalf("enumvalues.Of[ApprovalGrantCategory]: %v", err)
+	}
+	allCats := make([]string, 0, len(wireCats)+4)
+	for _, c := range wireCats {
+		allCats = append(allCats, string(c))
+	}
+	allCats = append(allCats,
+		hitl.ApprovalGrantCategoryCommand,
+		hitl.ApprovalGrantCategorySocketCapability,
+		hitl.ApprovalGrantCategoryControlPlane,
+		hitl.ApprovalGrantCategoryTrustDestination,
+	)
 	now := time.Now().UTC()
-	for _, cat := range hitl.AllApprovalGrantCategories() {
+	for _, cat := range allCats {
 		spec, ok := hitl.ApprovalGrantCategorySpecFor(cat)
 		if !ok {
 			t.Fatalf("missing spec for category %q", cat)
