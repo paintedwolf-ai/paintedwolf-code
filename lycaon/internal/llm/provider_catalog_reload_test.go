@@ -571,6 +571,7 @@ model_prompt_cache:
 	reg, err := NewRegistry(t.Context(), cat, nil, nil)
 	testutil.FailErr(t, "new registry", err)
 	defer reg.Close(t.Context())
+	reg.SetOutboundSecretScreen(NewModelSecretScreen(nil, nil))
 
 	// Reload catalog to revB BEFORE rebuilding reg: ActiveCatalogRules is now revB,
 	// while reg's snapshot (route planning + routed provider) is still revA.
