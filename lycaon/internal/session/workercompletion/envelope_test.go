@@ -271,16 +271,22 @@ func TestFormatWorkerCompletionEnvelopeFormatsJSONAcrossMultipleLines(t *testing
 func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *testing.T) {
 	t.Parallel()
 
-	// Real XML-escaped legacy v1.0.2 envelope with only changed_paths in proof_json.
-	legacyXML := `<task agent_type="implementer" state="complete">
+	// (a) Absent changed: XML-escaped legacy v1.0.2 envelope projects changed_paths
+	// and preserves unrelated envelope and proof fields.
+	legacyXML := `<task worker="impl-1" agent_type="implementer" state="complete" merge_status="pending">
   <summary>legacy worker</summary>
   <proof_json>{
   &#34;changed_paths&#34;: [
     &#34;pkg/a.go&#34;,
     &#34;pkg/b.go&#34;
   ],
-  &#34;workspace_dirty&#34;: true
+  &#34;workspace_dirty&#34;: true,
+  &#34;mutation_tools&#34;: [&#34;edit&#34;],
+  &#34;survey_tools&#34;: [&#34;grep&#34;],
+  &#34;receipt_count&#34;: 12,
+  &#34;visual_artifact_ids&#34;: [&#34;vis-1&#34;]
 }</proof_json>
+  <report_json>{&#34;leg_status&#34;:&#34;complete&#34;,&#34;brief&#34;:&#34;done&#34;}</report_json>
 </task>`
 	env, ok := workercompletion.ParseWorkerCompletionEnvelope(legacyXML)
 	if !ok {
@@ -290,8 +296,16 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	if summary == nil || summary.Files != 2 || len(summary.Sample) != 2 {
 		t.Fatalf("legacy envelope summary = %+v, want files=2", summary)
 	}
+	if env.Worker != "impl-1" || env.AgentType != "implementer" || env.MergeStatus != "pending" ||
+		!env.Proof.WorkspaceDirty || env.Proof.ReceiptCount != 12 ||
+		len(env.Proof.MutationTools) != 1 || env.Proof.MutationTools[0] != "edit" ||
+		len(env.Proof.SurveyTools) != 1 || env.Proof.SurveyTools[0] != "grep" ||
+		len(env.Proof.VisualArtifactIDs) != 1 || env.Proof.VisualArtifactIDs[0] != "vis-1" ||
+		env.Report.LegStatus != "complete" {
+		t.Fatalf("unrelated fields not preserved: %+v", env)
+	}
 
-	// Explicit modern changed summary must take precedence over legacy changed_paths.
+	// Explicit non-empty modern changed summary takes precedence over legacy changed_paths.
 	mixedXML := `<task agent_type="implementer" state="complete">
   <summary>mixed worker</summary>
   <proof_json>{
@@ -309,5 +323,99 @@ func TestParseWorkerCompletionEnvelopeLegacyChangedPathsAndModernPrecedence(t *t
 	mixedSummary := mixedEnv.Proof.EffectiveChangedSummary()
 	if mixedSummary == nil || mixedSummary.Files != 1 || len(mixedSummary.Sample) != 1 || mixedSummary.Sample[0] != "modern/kept.go" {
 		t.Fatalf("mixed envelope summary = %+v, want explicit modern summary preserved", mixedSummary)
+	}
+
+	// (b) Explicit empty changed ({} or files:0) with stale changed_paths must NOT resurrect changes.
+	for _, tc := range []struct {
+		name        string
+		changedJSON string
+	}{
+		{name: "empty object", changedJSON: `{}`},
+		{name: "zero files", changedJSON: `{"files":0}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			xmlDoc := `<task agent_type="implementer" state="complete">
+  <summary>explicit empty</summary>
+  <proof_json>{"changed":` + tc.changedJSON + `,"changed_paths":["stale/resurrected.go"],"receipt_count":5,"workspace_dirty":false}</proof_json>
+</task>`
+			got, ok := workercompletion.ParseWorkerCompletionEnvelope(xmlDoc)
+			if !ok {
+				t.Fatal("expected explicit-empty envelope to parse")
+			}
+			if got.Proof.Changed != nil || got.Proof.EffectiveChangedSummary() != nil {
+				t.Fatalf("explicit empty changed resurrected stale paths: %+v", got.Proof)
+			}
+			if got.Proof.ReceiptCount != 5 {
+				t.Fatalf("receipt_count = %d, want 5", got.Proof.ReceiptCount)
+			}
+		})
+	}
+
+	// (c) Explicit changed: null aligns with typed migration contract (treated as absent).
+	nullChangedXML := `<task agent_type="implementer" state="complete">
+  <summary>null changed</summary>
+  <proof_json>{"changed":null,"changed_paths":["legacy/null-fallback.go"],"receipt_count":3}</proof_json>
+</task>`
+	nullEnv, ok := workercompletion.ParseWorkerCompletionEnvelope(nullChangedXML)
+	if !ok {
+		t.Fatal("expected changed:null envelope to parse")
+	}
+	nullSummary := nullEnv.Proof.EffectiveChangedSummary()
+	if nullSummary == nil || nullSummary.Files != 1 || len(nullSummary.Sample) != 1 || nullSummary.Sample[0] != "legacy/null-fallback.go" {
+		t.Fatalf("changed:null summary = %+v, want fallback to changed_paths", nullSummary)
+	}
+	if nullEnv.Proof.ReceiptCount != 3 {
+		t.Fatalf("changed:null receipt_count = %d, want 3", nullEnv.Proof.ReceiptCount)
+	}
+
+	// (d) Valid modern proof with malformed changed_paths preserves modern proof and receipt evidence.
+	for _, tc := range []struct {
+		name        string
+		proofJSON   string
+		wantFiles   int
+		wantReceipt int
+	}{
+		{
+			name:        "modern changed with numeric changed_paths",
+			proofJSON:   `{"changed":{"files":1,"sample":["modern/a.go"]},"changed_paths":123,"receipt_count":9,"mutation_tools":["write"]}`,
+			wantFiles:   1,
+			wantReceipt: 9,
+		},
+		{
+			name:        "modern changed with object changed_paths",
+			proofJSON:   `{"changed":{"files":1,"sample":["modern/b.go"]},"changed_paths":{"bad":true},"receipt_count":11,"survey_tools":["read"]}`,
+			wantFiles:   1,
+			wantReceipt: 11,
+		},
+		{
+			name:        "absent changed with malformed object changed_paths preserves receipts",
+			proofJSON:   `{"changed_paths":{"bad":true},"receipt_count":7,"workspace_dirty":true,"mutation_tools":["edit"]}`,
+			wantFiles:   0,
+			wantReceipt: 7,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			xmlDoc := `<task agent_type="implementer" state="complete">
+  <summary>malformed legacy</summary>
+  <proof_json>` + tc.proofJSON + `</proof_json>
+</task>`
+			got, ok := workercompletion.ParseWorkerCompletionEnvelope(xmlDoc)
+			if !ok {
+				t.Fatal("expected envelope with malformed changed_paths to parse")
+			}
+			if got.Proof.ReceiptCount != tc.wantReceipt {
+				t.Fatalf("receipt_count = %d, want %d", got.Proof.ReceiptCount, tc.wantReceipt)
+			}
+			gotSummary := got.Proof.EffectiveChangedSummary()
+			if tc.wantFiles == 0 {
+				if gotSummary != nil {
+					t.Fatalf("summary = %+v, want nil", gotSummary)
+				}
+			} else if gotSummary == nil || gotSummary.Files != tc.wantFiles {
+				t.Fatalf("summary = %+v, want files=%d", gotSummary, tc.wantFiles)
+			}
+		})
 	}
 }
