@@ -4,7 +4,7 @@ import type {
   SourceReaderEndpoint,
   SourceWalkEffect,
 } from "../../api/types.ts";
-import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
+import { SOURCE_CHANGE_OP, SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { countLabel } from "./review-model.ts";
 import {
   comparisonEndpoints,
@@ -34,7 +34,7 @@ type ReviewWalkFileProgress = {
 };
 
 function readable(side: SourceReaderEndpoint): boolean {
-  return side.availability === "available" || side.availability === "absent";
+  return side.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE || side.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT;
 }
 
 function areaLocation(start: number, end: number): string {

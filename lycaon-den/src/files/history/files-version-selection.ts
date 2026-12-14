@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import type { FileVersionView } from "./file-version.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
@@ -67,7 +68,10 @@ export function shownVersionComparison(
 
 /** Whether a version has an earlier side to compare against. */
 export function versionComparesBefore(version: FileVersionView): boolean {
-  return version.beforeAvailability === "available" || version.beforeAvailability === "absent";
+  return (
+    version.beforeAvailability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE ||
+    version.beforeAvailability === SOURCE_CONTENT_AVAILABILITY.ABSENT
+  );
 }
 
 /** Flips the shown comparison; a version with no earlier side stays on Current. */

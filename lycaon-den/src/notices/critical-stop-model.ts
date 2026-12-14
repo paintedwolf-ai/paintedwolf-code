@@ -46,29 +46,22 @@ export type CriticalStopSpec = {
   diagnostic?: string;
 };
 
+const CRITICAL_STOP_RECOVERY_LABEL: Readonly<Record<CriticalStopRecovery, string>> = {
+  quit_desktop: "Quit app",
+  reconnect: "Try again",
+  recheck: "Check again",
+  restore_snapshot: "Restore snapshot",
+  restore_backup: "Restore from backup…",
+  finish_restore: "Finish restore",
+  finish_fresh_start: "Finish starting fresh",
+  retry_upgrade: "Try again",
+  reset_credential_vault: "Reset vault…",
+};
+
 export function criticalStopRecoveryLabel(
   recovery: CriticalStopRecovery,
 ): string {
-  switch (recovery) {
-    case "quit_desktop":
-      return "Quit app";
-    case "reconnect":
-      return "Try again";
-    case "recheck":
-      return "Check again";
-    case "restore_snapshot":
-      return "Restore snapshot";
-    case "restore_backup":
-      return "Restore from backup…";
-    case "finish_restore":
-      return "Finish restore";
-    case "finish_fresh_start":
-      return "Finish starting fresh";
-    case "retry_upgrade":
-      return "Try again";
-    case "reset_credential_vault":
-      return "Reset vault…";
-  }
+  return CRITICAL_STOP_RECOVERY_LABEL[recovery];
 }
 
 /** Backend unreachable before host copy can load. */

@@ -453,7 +453,7 @@ export function workerWorkspaceStateCopy(state: WorkerWorkspaceState | undefined
       return "Cleared to save space";
     case WORKER_WORKSPACE_STATE.GONE:
       return "No longer available";
-    case "ready":
+    case WORKER_WORKSPACE_STATE.READY:
     case undefined:
       return "";
     default:
@@ -475,7 +475,7 @@ export function workerWorkspaceShortStateCopy(state: WorkerWorkspaceState | unde
       return "Cleared";
     case WORKER_WORKSPACE_STATE.GONE:
       return "Unavailable";
-    case "ready":
+    case WORKER_WORKSPACE_STATE.READY:
     case undefined:
       return "";
     default:

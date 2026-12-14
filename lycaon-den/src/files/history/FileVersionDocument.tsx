@@ -13,6 +13,7 @@ import { sourceReaderAccess, currentComparisonAccess } from "../../api/source-re
 import { fileVersionIsReadable, versionAfterSide, versionBeforeSide, type FileVersionView } from "./file-version.ts";
 import { currentDisplayPrefs } from "../editor/files-editor-display.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
+import { SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import { sourceContentNotice, type ContentNotice } from "../source/source-content-availability.ts";
 
 type FileVersionDocumentProps = {
@@ -79,7 +80,7 @@ function FileVersionContent(props: FileVersionDocumentProps) {
       return currentComparisonAccess(original, client, props.projectId, address, props.sessionId);
     }
     if (version.source.kind !== "text") return undefined;
-    return sourceReaderAccess(client, props.projectId, { kind: "text", path: version.path, before: props.comparison() === "current" ? props.currentContent() : version.beforeAvailability === "absent" ? null : version.source.before, after: version.availability === "absent" ? null : version.source.after }, props.sessionId);
+    return sourceReaderAccess(client, props.projectId, { kind: "text", path: version.path, before: props.comparison() === "current" ? props.currentContent() : version.beforeAvailability === SOURCE_CONTENT_AVAILABILITY.ABSENT ? null : version.source.before, after: version.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT ? null : version.source.after }, props.sessionId);
   });
   createEffect(access, (reader) => { if (!reader) props.onReady?.(true); });
   // The shown text always needs the after side; comparing with before needs both.

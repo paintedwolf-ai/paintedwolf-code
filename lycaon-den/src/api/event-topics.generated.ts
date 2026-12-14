@@ -58,6 +58,12 @@ export function isKnownEventTopic(topic: string): topic is EventTopic {
 /** How Den dispatches an EventTopic: to AppStoreActions or subscriber handlers only. */
 export type EventTopicDenDispatch = "store" | "subscriber";
 
+/** Declared EventTopicDenDispatch values. */
+export const EVENT_TOPIC_DEN_DISPATCH_MODE = {
+  STORE: "store",
+  SUBSCRIBER: "subscriber",
+} as const satisfies Record<string, EventTopicDenDispatch>;
+
 /** Each EventTopic's declared Den dispatch mode. */
 export const EVENT_TOPIC_DEN_DISPATCH: Readonly<Record<EventTopic, EventTopicDenDispatch>> = {
   "session": "store",

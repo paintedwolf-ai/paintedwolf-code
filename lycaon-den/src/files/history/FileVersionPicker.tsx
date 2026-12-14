@@ -74,7 +74,7 @@ function versionGlyphVariant(
       return "ai";
     case SOURCE_CHANGE_ORIGIN.USER:
       return "you";
-    case "external":
+    case SOURCE_CHANGE_ORIGIN.EXTERNAL:
     case undefined:
       return "muted";
     default:

@@ -6,6 +6,7 @@ import { treeLayoutRange } from "./files-tree-sticky.ts";
 import { saveFilesTreeIntent, saveWorkerTreeDisclosures } from "./files-tree-intent-state.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../../ui/paged-view/source-view-session.ts";
+import { SOURCE_VIEW_KIND } from "../../api/vocab.generated.ts";
 
 export class FilesTreeSession extends SourceViewSession<"tree"> {
   constructor(client: SourceViewsClient, project: string, workspace: string, session: string | undefined, intent: SourceTreeIntent, worktreeIds?: readonly string[]) {
@@ -89,7 +90,7 @@ export class FilesTreeSession extends SourceViewSession<"tree"> {
       const presentation = await this.acquirePresentation(state, false, signal);
       const location = await this.client.locateSourceView(this.projectId, state.id,
         { presentation_id: presentation.id, anchor: address }, signal);
-      if (location.kind !== "tree") throw new Error("The source location has the wrong kind.");
+      if (location.kind !== SOURCE_VIEW_KIND.TREE) throw new Error("The source location has the wrong kind.");
       if (!location.visible) return -1;
       await this.range(location.index, location.index + 1, signal ?? new AbortController().signal);
       return location.index;

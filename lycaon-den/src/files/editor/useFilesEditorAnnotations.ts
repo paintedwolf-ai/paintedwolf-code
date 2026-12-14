@@ -1,7 +1,7 @@
 import { closeCompletion } from "@codemirror/autocomplete";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { CodeScanEvent, SecurityFinding, SourceDefinitionCandidate } from "../../api/types.ts";
-import { SECRET_SCREEN_STATUS } from "../../api/vocab.generated.ts";
+import { SECRET_SCREEN_STATUS, SOURCE_CONTENT_AVAILABILITY } from "../../api/vocab.generated.ts";
 import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 import {
   type AttributionMark,
@@ -198,7 +198,7 @@ export function useFilesEditorAnnotations(
       if (!ver || !fileVersionIsReadable(ver)) return null;
       return secretScreenSummary(ver.secretScreen).gap;
     }
-    if (buffer.deleted?.previous.availability === "available") {
+    if (buffer.deleted?.previous.availability === SOURCE_CONTENT_AVAILABILITY.AVAILABLE) {
       return secretScreenSummary(buffer.deleted.previous.secret_screen).gap;
     }
     if (!buffer.documentId) return null;

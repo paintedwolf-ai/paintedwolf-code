@@ -34,7 +34,10 @@ import type { EventEnvelope, EventScope, EventTopic } from "./types.ts";
 import { isSidecarEstablished } from "../platform/connection/sidecar-status.ts";
 import { applyTurnOutcome } from "../chat/recovery/turn-outcome.ts";
 import { invalidateApprovalGrantsCache } from "../settings/security/approval-grants-cache.ts";
-import { EVENT_TOPIC_DEN_DISPATCH } from "./event-topics.generated.ts";
+import {
+  EVENT_TOPIC_DEN_DISPATCH,
+  EVENT_TOPIC_DEN_DISPATCH_MODE,
+} from "./event-topics.generated.ts";
 import { LycaonApiError } from "./http.ts";
 import { resetSessionSnapshotReads, sessionSnapshotReadFence } from "./session-snapshot-refresh.ts";
 import { invalidateWatchesForReconnect } from "../watches/watches-store.ts";
@@ -256,7 +259,7 @@ function dispatchTopic(
     (handler as EventHandler<unknown>)(envelope.data, envelope.scope);
   }
   if (!storeActions) return;
-  if (EVENT_TOPIC_DEN_DISPATCH[envelope.topic] === "subscriber") return;
+  if (EVENT_TOPIC_DEN_DISPATCH[envelope.topic] === EVENT_TOPIC_DEN_DISPATCH_MODE.SUBSCRIBER) return;
   switch (envelope.topic) {
     case EVENT_TOPIC.SESSION: {
       const { mode: _mode, started: _started, ...session } = envelope.data;

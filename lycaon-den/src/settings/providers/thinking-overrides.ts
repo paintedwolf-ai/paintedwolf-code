@@ -1,5 +1,6 @@
 import type { ModelPolicy, ModelRef, ProviderMeta, ThinkingCapabilities, ThinkingOverride } from "../../api/types.ts";
 import { modelRefKey } from "./models-editor-model.ts";
+import { THINKING_CAPABILITY_STATE, THINKING_MODE } from "../../api/vocab.generated.ts";
 
 export function thinkingOverrideFor(policy: ModelPolicy | undefined, ref: ModelRef): ThinkingOverride | undefined {
   return policy?.thinking_overrides?.find((item) => modelRefKey(item) === modelRefKey(ref));
@@ -35,9 +36,9 @@ type ThinkingControl =
 
 function thinkingControl(override: ThinkingOverride): ThinkingControl {
   switch (override.mode) {
-    case "application":
+    case THINKING_MODE.APPLICATION:
       return { kind: "application" };
-    case "fixed": {
+    case THINKING_MODE.FIXED: {
       const set: ThinkingControl[] = [];
       if (override.effort) set.push({ kind: "effort", effort: override.effort });
       if (override.enabled != null) set.push({ kind: "enabled", enabled: override.enabled });
@@ -85,7 +86,7 @@ export function thinkingValueLabel(override: ThinkingOverride | undefined): stri
 
 export function thinkingOptions(capabilities: ThinkingCapabilities, project: boolean) {
   const options: { value: string; label: string }[] = project ? [{ value: "application", label: "Use application behavior" }] : [];
-  if (capabilities.state !== "supported") return options;
+  if (capabilities.state !== THINKING_CAPABILITY_STATE.SUPPORTED) return options;
   for (const effort of capabilities.efforts ?? []) options.push({ value: `effort:${effort}`, label: effort.charAt(0).toUpperCase() + effort.slice(1) });
   if (capabilities.can_enable) options.push({ value: "on", label: "On" });
   if (capabilities.can_disable) options.push({ value: "off", label: "Off" });
@@ -94,7 +95,7 @@ export function thinkingOptions(capabilities: ThinkingCapabilities, project: boo
 }
 
 export function thinkingOverrideValid(override: ThinkingOverride | undefined, capabilities: ThinkingCapabilities): boolean {
-  if (!override || override.mode === "application") return true;
+  if (!override || override.mode === THINKING_MODE.APPLICATION) return true;
   if (!thinkingOptions(capabilities, false).some((option) => option.value === thinkingValue(override))) return false;
   if (override.budget_tokens != null) return Boolean(capabilities.budget && override.budget_tokens >= capabilities.budget.min && (!capabilities.budget.max || override.budget_tokens <= capabilities.budget.max));
   return true;

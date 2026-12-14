@@ -551,7 +551,7 @@ export function StepBar(props: Props) {
                   <span class="den-status-popover__hint den-step-tooltip__path" data-file-change={wholeFileOpChange(effect().op)}>
                     {effect().path}
                   </span>
-                  <Show when={effect().op === "rename" && effect().from_path}>
+                  <Show when={effect().op === SOURCE_CHANGE_OP.RENAME && effect().from_path}>
                     <span class="den-status-popover__hint den-step-tooltip__rename">
                       From {effect().from_path}
                     </span>

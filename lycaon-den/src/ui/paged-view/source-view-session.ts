@@ -5,7 +5,7 @@ import { ViewportInterest } from "./viewport-interest.ts";
 import type { SourceViewsClient, SourceViewAnchor, SourceViewRowsQuery } from "../../api/source-views-client.ts";
 import type { SourceView, SourceViewCreate, SourceViewEvent, SourcePresentation, SourceViewExtent, SourceViewFrame } from "../../api/types.ts";
 import { PagedViewController, type FrameLimits } from "./controller.ts";
-import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
+import { API_ERROR_CODE, SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "../../api/vocab.generated.ts";
 
 type Kind = SourceView["kind"];
 export type ViewOf<K extends Kind> = Extract<SourceView, { kind: K }>;
@@ -101,11 +101,11 @@ export class SourceViewSession<K extends Kind> {
     // A ready comparison already holds the revision its creation event echoes.
     const current = this.value;
     if (
-      event.kind === "comparison" &&
+      event.kind === SOURCE_VIEW_KIND.COMPARISON &&
       !event.invalidated &&
       !this.mutating &&
       !this.pendingAcceptance &&
-      current?.state === "ready" &&
+      current?.state === SOURCE_VIEW_STATE.READY &&
       current.id === event.view_id &&
       current.intent_revision === event.intent_revision &&
       current.projection_revision === event.projection_revision
@@ -113,7 +113,7 @@ export class SourceViewSession<K extends Kind> {
       return;
     }
     this.invalidated();
-    if (event.kind === "comparison" && !event.invalidated) {
+    if (event.kind === SOURCE_VIEW_KIND.COMPARISON && !event.invalidated) {
       this.pendingComparisonEvent = event;
     }
   };
@@ -269,8 +269,8 @@ export class SourceViewSession<K extends Kind> {
         const abort = () => { finish(); reject(new DOMException("Canceled", "AbortError")); };
         const check = () => {
           const current = this.value;
-          if (current?.state === "ready" && !this.mutating && !this.pendingAcceptance && !this.errorValue) { finish(); resolve(current); }
-          else if (current?.state === "failed" || this.errorValue) {
+          if (current?.state === SOURCE_VIEW_STATE.READY && !this.mutating && !this.pendingAcceptance && !this.errorValue) { finish(); resolve(current); }
+          else if (current?.state === SOURCE_VIEW_STATE.FAILED || this.errorValue) {
             finish(); reject(this.errorValue ? sourceViewError(this.errorValue) : new Error(current?.failure?.message ?? "Could not prepare source."));
           }
         };
@@ -345,7 +345,7 @@ export class SourceViewSession<K extends Kind> {
     for (;;) {
       signal?.throwIfAborted();
       this.lifetime.signal.throwIfAborted();
-      if (restartFailed && state.state === "failed") {
+      if (restartFailed && state.state === SOURCE_VIEW_STATE.FAILED) {
         if (++recoveries > 2) throw new Error(state.failure?.message ?? "Could not prepare source.");
         state = await this.replaceView(state);
         signal?.throwIfAborted();
@@ -358,7 +358,7 @@ export class SourceViewSession<K extends Kind> {
         const ended = this.endedByChat(error);
         if (ended) throw ended;
         if (code === "source_view_preparing") {
-          if (state.state === "failed") throw new Error(state.failure?.message ?? "Could not prepare source.");
+          if (state.state === SOURCE_VIEW_STATE.FAILED) throw new Error(state.failure?.message ?? "Could not prepare source.");
           this.commandPhase = "initializing";
           await this.interested(waitForRetry(this.lifetime.signal), signal);
           state = this.checkedState(await this.interested(this.client.getSourceView(this.projectId, state.id), signal));
@@ -375,7 +375,7 @@ export class SourceViewSession<K extends Kind> {
   retry(): Promise<ViewOf<K>> {
     return this.mutate(async state => {
       const current = this.checkedState(await this.client.getSourceView(this.projectId, state.id));
-      return current.state === "failed" ? this.replaceView(current) : current;
+      return current.state === SOURCE_VIEW_STATE.FAILED ? this.replaceView(current) : current;
     });
   }
 
@@ -613,13 +613,13 @@ export class SourceViewSession<K extends Kind> {
 
   protected install(state: SourceView): ViewOf<K> {
     const checked = this.checkedState(state);
-    const finishedPreparation = this.value?.state === "preparing" && checked.state === "ready";
+    const finishedPreparation = this.value?.state === SOURCE_VIEW_STATE.PREPARING && checked.state === SOURCE_VIEW_STATE.READY;
     this.summaryVersion++;
     this.value = checked;
     const pending = this.pendingComparisonEvent;
     const satisfiedEvent = pending &&
       checked.kind === "comparison" &&
-      checked.state === "ready" &&
+      checked.state === SOURCE_VIEW_STATE.READY &&
       checked.id === pending.view_id &&
       checked.intent_revision === pending.intent_revision &&
       checked.projection_revision === pending.projection_revision;
@@ -659,7 +659,7 @@ export class SourceViewSession<K extends Kind> {
   /** Host events carry every change; the idle read renews the lease. */
   private scheduleRefresh(): void {
     if (!this.active || this.closed || this.errorValue) return;
-    const delay = this.dirty ? 250 : this.value?.state === "preparing" ? PREPARING_REFRESH_MS : LEASE_RENEWAL_MS;
+    const delay = this.dirty ? 250 : this.value?.state === SOURCE_VIEW_STATE.PREPARING ? PREPARING_REFRESH_MS : LEASE_RENEWAL_MS;
     const due = Date.now() + delay;
     if (this.timer && this.refreshDue <= due) return;
     clearTimeout(this.timer);

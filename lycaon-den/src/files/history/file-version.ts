@@ -14,6 +14,7 @@ import type {
 import {
   SOURCE_CHANGE_OP,
   SOURCE_CHANGE_ORIGIN,
+  SOURCE_VERSION_STATE,
   SOURCE_WORKSPACE_KIND,
 } from "../../api/vocab.generated.ts";
 import type { DenEditorVersionComparison } from "../../../shared/app-state-types.ts";
@@ -123,7 +124,7 @@ export function fileVersionFromComparison(
     fileId: selection.fileId,
     rootId: selection.rootId,
     path: selection.path,
-    op: selection.op == null ? undefined : before.state === "absent" ? "create" : after.state === "absent" ? "delete" : selection.op,
+    op: selection.op == null ? undefined : before.state === SOURCE_VERSION_STATE.ABSENT ? "create" : after.state === SOURCE_VERSION_STATE.ABSENT ? "delete" : selection.op,
     cause: selection.cause,
     gitChange: selection.gitChange ?? null,
     ts: selection.ts,

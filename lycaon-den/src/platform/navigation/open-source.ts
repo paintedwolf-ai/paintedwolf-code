@@ -296,17 +296,20 @@ const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
   reason: "This location belongs to a worker workspace, outside the project tree.",
 };
 
+const SOURCE_ENTRY_KIND_UNKNOWN = "unknown" as const;
+const HOST_ENTRY_KIND_MISSING = "missing" as const;
+
 function resolveAddressedEntryKind(path: string, entryKind?: SourceEntryKind): SourceEntryKind {
   if (path === ".") return "folder";
   if (entryKind === undefined) return "file";
   switch (entryKind) {
-    case "file":
-    case "folder":
-    case "unknown":
+    case NAVIGATION_ENTRY_KIND.FILE:
+    case NAVIGATION_ENTRY_KIND.FOLDER:
+    case SOURCE_ENTRY_KIND_UNKNOWN:
       return entryKind;
     default:
       entryKind satisfies never;
-      return "unknown";
+      return SOURCE_ENTRY_KIND_UNKNOWN;
   }
 }
 
@@ -325,7 +328,7 @@ export async function openSourceLocation(
   let entryKind: SourceEntryKind = resolveAddressedEntryKind(req.path, args.entryKind);
   const worker = Boolean(req.jobId || req.workspaceKey);
   if (worker && args.action === "reveal") return WORKER_OUTSIDE_TREE;
-  if (entryKind === "unknown") {
+  if (entryKind === SOURCE_ENTRY_KIND_UNKNOWN) {
     let hostKind: HostEntryKind;
     try {
       hostKind = await sourceEntryKind({ ...req, ...(args.sessionId ? { sessionId: args.sessionId } : {}) }, options?.client);
@@ -334,7 +337,7 @@ export async function openSourceLocation(
       return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
     }
     if (!navigation.current()) return { status: "superseded" };
-    if (hostKind === "missing") return { status: "noop", reason: "missing" };
+    if (hostKind === HOST_ENTRY_KIND_MISSING) return { status: "noop", reason: "missing" };
     entryKind = hostKind;
   }
   if (worker && entryKind === NAVIGATION_ENTRY_KIND.FOLDER) return WORKER_OUTSIDE_TREE;

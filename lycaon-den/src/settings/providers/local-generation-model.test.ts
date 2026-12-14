@@ -43,4 +43,12 @@ describe("included model readiness", () => {
     expect(providerStatusLabel(includedProvider({ state: "insufficient_memory", recovery_action: "retry" }))).toBe("Not enough memory");
     expect(localGenerationView(includedProvider({ state: "unavailable", recovery_action: "reinstall" })).reinstall).toBe(true);
   });
+
+  it("renders an explicit unknown presentation for an unrecognized runtime state", () => {
+    expect(localGenerationView(includedProvider({ state: "future_state" as never }))).toMatchObject({
+      label: "Unknown",
+      ready: false,
+      busy: false,
+    });
+  });
 });

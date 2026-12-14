@@ -5,7 +5,7 @@ import type {
 } from "../../api/types.ts";
 import { pathScopeLabel } from "./approvals-copy.ts";
 import { SAVED_APPROVALS_COPY } from "./saved-approvals-copy.ts";
-import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE } from "../../api/vocab.generated.ts";
+import { APPROVAL_GRANT_CATEGORY, APPROVAL_GRANT_SCOPE, APPROVAL_TARGET_KIND } from "../../api/vocab.generated.ts";
 
 export type GrantCategoryFilter = "all" | ApprovalGrantCategory;
 
@@ -82,7 +82,7 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
   };
 
   if (grant.category === APPROVAL_GRANT_CATEGORY.PATH) {
-    const pathTarget = targets.find((t) => t.kind === "path") ?? primary;
+    const pathTarget = targets.find((t) => t.kind === APPROVAL_TARGET_KIND.PATH) ?? primary;
     const path = detailString(pathTarget?.details, "path") ?? grant.subject.title;
     const tree =
       detailBoolean(pathTarget?.details, "tree") ??
@@ -155,10 +155,10 @@ export function savedApprovalRowView(grant: ApprovalGrant): SavedApprovalRowView
 
   if (grant.category === APPROVAL_GRANT_CATEGORY.SECRET || grant.category === APPROVAL_GRANT_CATEGORY.SECRET_REDACT) {
     const names = targets
-      .filter((t) => t.kind === "secret")
+      .filter((t) => t.kind === APPROVAL_TARGET_KIND.SECRET)
       .map((t) => t.label);
     const recipients = targets
-      .filter((t) => t.kind === "secret_recipient")
+      .filter((t) => t.kind === APPROVAL_TARGET_KIND.SECRET_RECIPIENT)
       .map((t) => t.label);
     return {
       subject: names.join(", ") || grant.subject.title,
@@ -331,11 +331,13 @@ function grantMatchesQuery(
   return fields.some((f) => f?.toLowerCase().includes(q) ?? false);
 }
 
+const GRANT_CATEGORY_ALL = "all" as const;
+
 function grantMatchesCategory(
   grant: ApprovalGrant,
   filter: GrantCategoryFilter,
 ): boolean {
-  if (filter === "all") return true;
+  if (filter === GRANT_CATEGORY_ALL) return true;
   return grant.category === filter;
 }
 

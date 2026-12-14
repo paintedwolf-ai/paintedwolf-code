@@ -1,5 +1,6 @@
 import type { BriefingRecordItem, BriefingTextForm } from "../api/types.ts";
 import { briefingCopy } from "./briefing-copy.ts";
+import { BRIEFING_TEXT_FORM } from "../api/vocab.generated.ts";
 
 const copy = briefingCopy.evidence;
 
@@ -21,7 +22,7 @@ function block(stored: string, head?: readonly [string, string]): EvidenceInputP
 
 /** Whether the host declared an input as sentences; everything else is shown literally. */
 export function evidenceInputIsProse(item: Pick<BriefingRecordItem, "text_form">): boolean {
-  return item.text_form === "prose";
+  return item.text_form === BRIEFING_TEXT_FORM.PROSE;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -1,7 +1,12 @@
 import { filesBufferBase } from "../documents/files-buffer-state.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceFileVersion, SourceTip } from "../../api/types.ts";
-import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
+import {
+  SOURCE_CAPTURE_STATE,
+  SOURCE_CONTENT_AVAILABILITY,
+  SOURCE_TIP_STATE,
+  SOURCE_VERSION_STATE,
+} from "../../api/vocab.generated.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import type { FileHistoryCommit } from "./file-history-model.ts";
 import {
@@ -20,14 +25,14 @@ import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
   switch (version.availability) {
-    case "available":
-    case "absent":
-    case "binary":
+    case SOURCE_CONTENT_AVAILABILITY.AVAILABLE:
+    case SOURCE_CONTENT_AVAILABILITY.ABSENT:
+    case SOURCE_CONTENT_AVAILABILITY.BINARY:
       return true;
-    case "directory":
-    case "unavailable":
-    case "not_captured":
-    case "unresolved":
+    case SOURCE_CONTENT_AVAILABILITY.DIRECTORY:
+    case SOURCE_CONTENT_AVAILABILITY.UNAVAILABLE:
+    case SOURCE_CONTENT_AVAILABILITY.NOT_CAPTURED:
+    case SOURCE_CONTENT_AVAILABILITY.UNRESOLVED:
       return false;
   }
 }
@@ -68,12 +73,12 @@ export function versionRestoreDisabledReason(args: {
   if (!current || !args.buffer.fileId) {
     return "Reload the working file before restoring a version.";
   }
-  if (current.state === SOURCE_TIP_STATE.ABSENT && args.version.availability === "absent") {
+  if (current.state === SOURCE_TIP_STATE.ABSENT && args.version.availability === SOURCE_CONTENT_AVAILABILITY.ABSENT) {
     return "This version already matches the working file.";
   }
   if (
     current.state === SOURCE_TIP_STATE.CONTENT &&
-    args.version.availability !== "absent" &&
+    args.version.availability !== SOURCE_CONTENT_AVAILABILITY.ABSENT &&
     args.version.sha256 != null &&
     current.sha256 === args.version.sha256
   ) {
@@ -106,11 +111,11 @@ export function listedRestoreDisabledReason(args: {
     return null;
   }
   const version = args.row.version;
-  if (version.state !== "content" && version.state !== "absent") {
+  if (version.state !== SOURCE_VERSION_STATE.CONTENT && version.state !== SOURCE_VERSION_STATE.ABSENT) {
     return "Exact content for this version is unavailable.";
   }
   if (
-    version.state === SOURCE_TIP_STATE.CONTENT && version.capture_state !== "stored" &&
+    version.state === SOURCE_TIP_STATE.CONTENT && version.capture_state !== SOURCE_CAPTURE_STATE.STORED &&
     !version.git_change
   ) {
     return "Exact content for this version is unavailable.";

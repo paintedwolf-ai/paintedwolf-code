@@ -8,11 +8,7 @@ import type {
   SecurityFullPassMember,
   SecurityOverview,
 } from "../api/types.ts";
-import {
-  CODE_SCAN_STATUS,
-  FULL_PASS_MEMBER_PHASE,
-  SCAN_COVERAGE_STATUS,
-} from "../api/vocab.generated.ts";
+import { CODE_SCAN_STATUS, FULL_PASS_MEMBER_PHASE, SCAN_COVERAGE_STATUS } from "../api/vocab.generated.ts";
 
 export type CoverageChipState = ScanCoverageStatus | "incremental" | "unknown";
 
@@ -84,6 +80,8 @@ export function coverageChipState(overview: SecurityOverview | null | undefined)
   return overview?.coverage_status ?? overview?.last_full?.coverage_status ?? (overview?.last_full ? "unknown" : "incremental");
 }
 
+const COVERAGE_CHIP_UNKNOWN = "unknown" as const;
+
 export function coverageChipLabel(state: CoverageChipState): string {
   switch (state) {
     case SCAN_COVERAGE_STATUS.COMPLETE:
@@ -94,7 +92,7 @@ export function coverageChipLabel(state: CoverageChipState): string {
       return "Partial";
     case SCAN_COVERAGE_STATUS.UNAVAILABLE:
       return "Unavailable";
-    case "unknown":
+    case COVERAGE_CHIP_UNKNOWN:
       return "Unknown";
     default:
       return "Incremental";
@@ -168,7 +166,7 @@ export function fullPassMemberStatus(member: SecurityFullPassMember): string {
       return "Waiting";
     case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Not started";
-    case "started":
+    case FULL_PASS_MEMBER_PHASE.STARTED:
       return member.scan ? fullScanScanStatus(member.scan) : "Pending";
     default:
       member.phase satisfies never;
@@ -210,7 +208,7 @@ export function fullPassMemberReadout(
         : "Starts with the other scanners";
     case FULL_PASS_MEMBER_PHASE.NOT_STARTED:
       return "Left the pass before it started";
-    case "started":
+    case FULL_PASS_MEMBER_PHASE.STARTED:
       return member.scan ? fullScanProgressReadout(member.scan) : "";
     default:
       member.phase satisfies never;

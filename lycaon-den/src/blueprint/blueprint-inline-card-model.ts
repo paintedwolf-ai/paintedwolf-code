@@ -48,9 +48,9 @@ export function blueprintCardDecision(
       return { kind: "rejected", label: BLUEPRINT_CARD_COPY.rejected };
     case BLUEPRINT_TRANSCRIPT_STATUS.SUPERSEDED:
       return { kind: "rejected", label: BLUEPRINT_CARD_COPY.superseded };
-    case "proposed":
-    case "awaiting_approval":
-    case "revised":
+    case BLUEPRINT_TRANSCRIPT_STATUS.PROPOSED:
+    case BLUEPRINT_TRANSCRIPT_STATUS.AWAITING_APPROVAL:
+    case BLUEPRINT_TRANSCRIPT_STATUS.REVISED:
       return null;
     default:
       status satisfies never;

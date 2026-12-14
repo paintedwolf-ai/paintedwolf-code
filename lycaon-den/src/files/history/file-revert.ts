@@ -5,7 +5,7 @@ import type {
   SourceEncoding,
   SourceTip,
 } from "../../api/types.ts";
-import { SOURCE_TIP_STATE } from "../../api/vocab.generated.ts";
+import { SOURCE_TIP_STATE, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
 import {
   applyFileUndo,
   fileMutationError,
@@ -39,11 +39,11 @@ export function isTombstoneDiff(
   tip?: SourceTip | null,
 ): boolean {
   if (tip?.state === SOURCE_TIP_STATE.ABSENT) return true;
-  return endpoints.after.state === "absent";
+  return endpoints.after.state === SOURCE_VERSION_STATE.ABSENT;
 }
 
 export function isCreateDiff(endpoints: ComparisonEndpoints): boolean {
-  return endpoints.before.state === "absent";
+  return endpoints.before.state === SOURCE_VERSION_STATE.ABSENT;
 }
 
 type FileRevertTarget = {
@@ -87,7 +87,7 @@ export async function planFileRevert(
       error: "No changes to this file in this view.",
     };
   }
-  if (endpoints.before.state === "absent" && endpoints.after.state === "absent") {
+  if (endpoints.before.state === SOURCE_VERSION_STATE.ABSENT && endpoints.after.state === SOURCE_VERSION_STATE.ABSENT) {
     return { ok: false, conflict: false, error: "The working file already matches this baseline." };
   }
   if (
