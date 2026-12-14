@@ -1,10 +1,18 @@
-package reviewmint
+package reviewdetails
 
 import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/workflow/review/internal/reviewmint"
 )
+
+func TestMintRejectsZeroPermit(t *testing.T) {
+	if got, err := Mint(reviewmint.Permit{}, map[string]any{"paintedwolf.review_reason": "x"}); err == nil || !strings.Contains(err.Error(), "unauthenticated mint permit") {
+		t.Fatalf("Mint(zero permit) = (%v, %v), want unauthenticated mint permit error", got, err)
+	}
+}
 
 func TestMintDeepCopiesSlicesAndFixesProducer(t *testing.T) {
 	missing := []string{"reviewer-a", "reviewer-b"}
@@ -15,7 +23,7 @@ func TestMintDeepCopiesSlicesAndFixesProducer(t *testing.T) {
 		"paintedwolf.review_empty_set_asides":  []string{},
 		"paintedwolf.review_uncited_reviewers": []string(nil),
 	}
-	d, err := Mint(input)
+	d, err := Mint(reviewmint.IssuePermit(), input)
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -26,7 +34,6 @@ func TestMintDeepCopiesSlicesAndFixesProducer(t *testing.T) {
 		t.Fatalf("SourceSymbol = %q, want %q", got, ProducerSymbol)
 	}
 
-	// Mutating caller slice and map must not affect sealed carrier.
 	missing[0] = "tampered"
 	input["paintedwolf.review_reason"] = "tampered"
 
@@ -41,14 +48,12 @@ func TestMintDeepCopiesSlicesAndFixesProducer(t *testing.T) {
 	if !slices.Equal(gotMissingSlice, []string{"reviewer-a", "reviewer-b"}) {
 		t.Fatalf("Value(review_missing_reviewers) = %v, want original slice", gotMissingSlice)
 	}
-	// Mutating returned slice must not affect subsequent reads.
 	gotMissingSlice[1] = "mutated-after-read"
 	again, _ := d.Value("paintedwolf.review_missing_reviewers")
 	if !slices.Equal(again.([]string), []string{"reviewer-a", "reviewer-b"}) {
 		t.Fatalf("subsequent Value(review_missing_reviewers) = %v, want isolated copy", again)
 	}
 
-	// Preserve non-nil empty []string vs nil []string fidelity.
 	cloned := d.CloneValues()
 	emptySlice, ok := cloned["paintedwolf.review_empty_set_asides"].([]string)
 	if !ok || emptySlice == nil || len(emptySlice) != 0 {
@@ -99,7 +104,7 @@ func TestMintRejectsWrongDomainAndMismatchedTypes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, err := Mint(tc.values); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			if got, err := Mint(reviewmint.IssuePermit(), tc.values); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("Mint(%v) = (%v, %v), want error containing %q", tc.values, got, err, tc.wantErr)
 			}
 		})
@@ -129,7 +134,7 @@ func TestDetailsNilAndZeroReceivers(t *testing.T) {
 		t.Fatalf("zero-literal Details.SourceSymbol = %q, want empty", zeroD.SourceSymbol())
 	}
 
-	emptyD, err := Mint(nil)
+	emptyD, err := Mint(reviewmint.IssuePermit(), nil)
 	if err != nil {
 		t.Fatalf("Mint(nil): %v", err)
 	}
