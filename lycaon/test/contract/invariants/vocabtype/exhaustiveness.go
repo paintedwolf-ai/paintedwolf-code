@@ -90,7 +90,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 	if len(missing) == 0 {
 		return
 	}
-	if defaultClause != nil && stmtsAlwaysReject(prog, pkg, defaultClause.Body, map[*types.Func]bool{}) {
+	if defaultClause != nil && stmtsAlwaysReturnError(prog, pkg, defaultClause.Body) {
 		return
 	}
 	preview := formatMissingPreview(missing)
@@ -98,7 +98,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program
 		r.ReportAt(stmt.Pos(), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not reject on every reachable path", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not return a non-nil error on every reachable path", vt.Name, len(missing), preview)
 }
 
 func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, stmt *ast.IfStmt) {
@@ -229,9 +229,9 @@ func exprHasVocabType(pkg *invariants.TypedPackage, expr ast.Expr, vt *VocabType
 	return types.Identical(t, vt.Named)
 }
 
-func stmtsAlwaysReject(prog *invariants.Program, pkg *invariants.TypedPackage, stmts []ast.Stmt, seen map[*types.Func]bool) bool {
+func stmtsAlwaysReturnError(prog *invariants.Program, pkg *invariants.TypedPackage, stmts []ast.Stmt) bool {
 	for _, stmt := range stmts {
-		if stmtAlwaysRejects(prog, pkg, stmt, seen) {
+		if stmtAlwaysReturnsError(prog, pkg, stmt) {
 			return true
 		}
 		if stmtExitsWithoutRejecting(stmt) {
@@ -249,31 +249,28 @@ func stmtExitsWithoutRejecting(stmt ast.Stmt) bool {
 	return false
 }
 
-func stmtAlwaysRejects(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt, seen map[*types.Func]bool) bool {
+func stmtAlwaysReturnsError(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt) bool {
 	switch s := stmt.(type) {
 	case *ast.BlockStmt:
-		return stmtsAlwaysReject(prog, pkg, s.List, seen)
+		return stmtsAlwaysReturnError(prog, pkg, s.List)
 	case *ast.LabeledStmt:
-		return stmtAlwaysRejects(prog, pkg, s.Stmt, seen)
+		return stmtAlwaysReturnsError(prog, pkg, s.Stmt)
 	case *ast.ReturnStmt:
 		return returnsProvablyNonNilError(prog, pkg, s)
-	case *ast.ExprStmt:
-		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
-		return ok && callAlwaysPanics(prog, pkg, call, seen)
 	case *ast.IfStmt:
 		if s.Else == nil {
 			return false
 		}
-		return stmtsAlwaysReject(prog, pkg, s.Body.List, seen) && stmtAlwaysRejects(prog, pkg, s.Else, seen)
+		return stmtsAlwaysReturnError(prog, pkg, s.Body.List) && stmtAlwaysReturnsError(prog, pkg, s.Else)
 	case *ast.SwitchStmt:
-		return nestedSwitchAlwaysRejects(prog, pkg, s.Body, seen)
+		return nestedSwitchAlwaysReturnsError(prog, pkg, s.Body)
 	case *ast.TypeSwitchStmt:
-		return nestedSwitchAlwaysRejects(prog, pkg, s.Body, seen)
+		return nestedSwitchAlwaysReturnsError(prog, pkg, s.Body)
 	}
 	return false
 }
 
-func nestedSwitchAlwaysRejects(prog *invariants.Program, pkg *invariants.TypedPackage, body *ast.BlockStmt, seen map[*types.Func]bool) bool {
+func nestedSwitchAlwaysReturnsError(prog *invariants.Program, pkg *invariants.TypedPackage, body *ast.BlockStmt) bool {
 	if body == nil {
 		return false
 	}
@@ -286,50 +283,11 @@ func nestedSwitchAlwaysRejects(prog *invariants.Program, pkg *invariants.TypedPa
 		if clause.List == nil {
 			hasDefault = true
 		}
-		if !stmtsAlwaysReject(prog, pkg, clause.Body, seen) {
+		if !stmtsAlwaysReturnError(prog, pkg, clause.Body) {
 			return false
 		}
 	}
 	return hasDefault
-}
-
-func callAlwaysPanics(prog *invariants.Program, pkg *invariants.TypedPackage, call *ast.CallExpr, seen map[*types.Func]bool) bool {
-	fun := ast.Unparen(call.Fun)
-	if id, ok := fun.(*ast.Ident); ok {
-		if builtin, ok := pkg.Info.Uses[id].(*types.Builtin); ok && builtin.Name() == "panic" {
-			return true
-		}
-	}
-	fn := pkg.Callee(call)
-	if fn == nil || fn.Pkg() == nil || seen[fn] {
-		return false
-	}
-	targetPkg := prog.Packages[fn.Pkg().Path()]
-	if targetPkg == nil {
-		return false
-	}
-	decl := findFuncDecl(targetPkg, fn)
-	if decl == nil || decl.Body == nil {
-		return false
-	}
-	seen[fn] = true
-	defer delete(seen, fn)
-	return stmtsAlwaysReject(prog, targetPkg, decl.Body.List, seen)
-}
-
-func findFuncDecl(pkg *invariants.TypedPackage, target *types.Func) *ast.FuncDecl {
-	for _, file := range pkg.Syntax() {
-		for _, decl := range file.Decls {
-			fnDecl, ok := decl.(*ast.FuncDecl)
-			if !ok {
-				continue
-			}
-			if pkg.Info.Defs[fnDecl.Name] == target {
-				return fnDecl
-			}
-		}
-	}
-	return nil
 }
 
 var errorInterface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
