@@ -12,18 +12,18 @@ import (
 )
 
 func TestPythonSecretEnvironmentStoreOutage(t *testing.T) {
-	result, _ := runWithCreatedSecret(t, "service token", "SERVICE_TOKEN", secretcap.ScopeChat, func(_ secretcap.Metadata, target string, run *secretSinkRun) []wiring.CitableStep {
-		requirePythonSecretGuest(t, run)
-		// Only the private fixture's binding query is taken offline. The
-		// transcript and tool pipeline remain available to store the refusal.
-		_, err := run.h.DB.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
-		testutil.FailErr(t, "make the fixture binding query unavailable", err)
-		return []wiring.CitableStep{pythonCall(fmt.Sprintf(`import requests; requests.get(%q); print("guest-executed")`, target))}
-	})
-	text := strings.Join(result.toolText, "\n")
-	if !strings.Contains(text, "SECRET_STORE_UNAVAILABLE") || result.sentinelLeaks || len(result.seen) != 0 {
-		codes := regexp.MustCompile("[A-Z]+(?:_[A-Z]+)+").FindAllString(text, 4)
-		t.Fatalf("expected a store outage before guest launch: results=%d codes=%v leaks=%v deliveries=%d", len(result.toolText), codes, result.sentinelLeaks, len(result.seen))
+	run, sess := newSecretSinkRun(t)
+	requirePythonSecretGuest(t, run)
+	_, err := putPythonVariable(t, run, sess, "service token", "SERVICE_TOKEN", secretcap.ScopeChat)
+	testutil.FailErr(t, "seed credential", err)
+	target, seen := startSecretUseRecorder(t, run)
+	tc := run.h.CoordinatorToolContext(t, t.Context(), sess, run.dir)
+	_, err = run.h.DB.ExecContext(t.Context(), "ALTER TABLE managed_secrets RENAME COLUMN variable TO unavailable_fixture_variable")
+	testutil.FailErr(t, "make the fixture binding query unavailable", err)
+	text := guestCommand(t, run, tc, fmt.Sprintf("import requests; requests.get(%q); print('guest-executed')", target))
+	out := run.h.SettledCommandOutcome(t, run.session, text)
+	if out.Refusal == nil || out.Refusal.Code != "SECRET_STORE_UNAVAILABLE" || len(out.PythonRuntimes) != 0 || len(seen()) != 0 || strings.Contains(text, sinkSentinel) {
+		t.Fatalf("expected binding outage before guest launch: stop=%s stages=%d deliveries=%d", out.StopCode, len(out.PythonRuntimes), len(seen()))
 	}
 	for _, detail := range []string{"guest-executed", "no such column", "SQL logic error", "unavailable_fixture_variable", "managed_secrets.variable"} {
 		if strings.Contains(text, detail) {
