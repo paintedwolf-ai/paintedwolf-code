@@ -96,11 +96,13 @@ func TestReadtagsShellOutputRedirectionEnforcesDestinationAuthority(t *testing.T
 		"package src\n\ntype SearchSource struct{}\n\nfunc SearchHelper() {}\n",
 	), 0o644))
 	outsidePath := filepath.Join(t.TempDir(), "escape.tags")
-	out, err = env2.Call(t, t.Context(), `readtags --project-tags -p -ne - Search > `+outsidePath)
+	quotedOutside := "'" + strings.ReplaceAll(outsidePath, "'", `'"'"'`) + "'"
+	out, err = env2.Call(t, t.Context(), `readtags --project-tags -p -ne - Search > `+quotedOutside)
 	testutil.FailErr(t, "redirect outside root", err)
 	res = decodePipeOutcome(t, out)
-	if res.State != "rejected" || res.Refusal == nil {
-		t.Fatalf("redirect outside root: state=%q refusal=%+v, want rejected", res.State, res.Refusal)
+	if res.State != "rejected" || res.Refusal == nil || res.Refusal.Code != "SURVEY_PATH_ESCAPE" ||
+		res.Refusal.Details["command"] != "redirect >" || res.Refusal.Details["path"] != outsidePath {
+		t.Fatalf("redirect outside root: state=%q refusal=%+v, want rejected SURVEY_PATH_ESCAPE for redirect > %q", res.State, res.Refusal, outsidePath)
 	}
 	if _, statErr := os.Stat(outsidePath); !os.IsNotExist(statErr) {
 		t.Fatalf("outsidePath should not exist after refused redirect, stat err=%v", statErr)
