@@ -562,10 +562,14 @@ func pc11RenderScriptedCompactionReplacement(
 		}
 		record.RemovedRows += t.rows
 		if t.readIdx > 0 {
+			modNum := t.modIdx
+			if modNum <= 0 {
+				modNum = t.readIdx
+			}
 			src := messageview.ContinuationSource{
 				MessageID:   fmt.Sprintf("00000000-0000-4000-8000-%012d", hiOrd),
 				Ord:         hiOrd,
-				Command:     fmt.Sprintf("cat pkg/mod%03d.go", t.readIdx),
+				Command:     fmt.Sprintf("cat pkg/mod%03d.go", modNum),
 				Tool:        "command",
 				Handles:     []string{fmt.Sprintf("read#%d", t.readIdx), fmt.Sprintf("command#%d", t.readIdx)},
 				Disposition: "reference",
@@ -1518,6 +1522,88 @@ func pc11MeasureRecallTurns(
 	return idxTok, bodyTok, nil
 }
 
+// pc11ScriptedModReadParams returns the exact scripted (callID, relPath, modIdx,
+// readIdx) for a module-read coordinator step, keeping file/module index separate
+// from handle number and matching host_48cell_matrix_test.go:971,1524-1544:
+//   - implementation_long: steps 2..totalCoord-4 -> call_h48_%03d, modIdx=readIdx=step-1
+//   - review_short: steps 2..totalCoord-2 -> call_h48_%03d, modIdx=readIdx=step-1
+//   - restart_mid_session: Boot 1 steps 2..150 -> call_rb_%03d, modIdx=readIdx=step-1;
+//     step 151 is checkpoint+Boot2 prompt (skips mod150); Boot 2 steps 152..totalCoord-2
+//     -> call_rb_%03d, modIdx=step-1 (151..297), readIdx=step-2 (150..296).
+func pc11ScriptedModReadParams(workload string, step, totalCoord int) (callID, relPath string, modIdx, readIdx int, ok bool) {
+	switch workload {
+	case "implementation_long":
+		if step >= 2 && step <= totalCoord-4 {
+			idx := step - 1
+			return fmt.Sprintf("call_h48_%03d", idx), fmt.Sprintf("pkg/mod%03d.go", idx), idx, idx, true
+		}
+	case "review_short":
+		if step >= 2 && step <= totalCoord-2 {
+			idx := step - 1
+			return fmt.Sprintf("call_h48_%03d", idx), fmt.Sprintf("pkg/mod%03d.go", idx), idx, idx, true
+		}
+	case "restart_mid_session":
+		if step >= 2 && step <= 150 {
+			idx := step - 1
+			return fmt.Sprintf("call_rb_%03d", idx), fmt.Sprintf("pkg/mod%03d.go", idx), idx, idx, true
+		}
+		if step >= 152 && step <= totalCoord-2 {
+			modIdx = step - 1
+			readIdx = step - 2
+			return fmt.Sprintf("call_rb_%03d", modIdx), fmt.Sprintf("pkg/mod%03d.go", modIdx), modIdx, readIdx, true
+		}
+	}
+	return "", "", 0, 0, false
+}
+
+// pc11MeasureModReadStep measures one scripted module-read step with its exact
+// per-step callID, module file body, per-read handle number, and source coverage.
+func pc11MeasureModReadStep(
+	workload, windowMode, callID, relPath string,
+	modIdx, readIdx, chunkThreshold int,
+	counter promptcachesim.UnitCounter,
+) (turnMin, turnCap, turnBinding, turnFitBinding int, err error) {
+	filler := ""
+	if workload == "implementation_long" {
+		if windowMode == "1m_explicit" {
+			filler = strings.Repeat("// sustained explicit-1M implementation verification evidence line\n", 48)
+		} else {
+			filler = strings.Repeat("// implementation module verification evidence line\n", 14)
+		}
+	}
+	var modFile string
+	if workload == "restart_mid_session" {
+		hiddenLine := ""
+		if modIdx == 1 {
+			hiddenLine = fmt.Sprintf("const hiddenH48Restart = %q\n", fmt.Sprintf("HIDDEN_H48_RESTART_%s", strings.ToUpper(windowMode)))
+		}
+		modFile = fmt.Sprintf("package h48rb\n\n// source: %s\nfunc H48RestartAnchor%03d() string { return \"rb-%03d\" }\n%s", relPath, modIdx, modIdx, hiddenLine)
+	} else {
+		hiddenLine := ""
+		if modIdx == 1 {
+			hiddenLine = fmt.Sprintf("const hiddenH48 = %q\n", fmt.Sprintf("HIDDEN_H48_%s_%s", strings.ToUpper(workload), strings.ToUpper(windowMode)))
+		}
+		modFile = fmt.Sprintf("package h48pkg\n\n// source: %s\nfunc H48Anchor%03d() string { return \"v-%03d\" }\n%s%s", relPath, modIdx, modIdx, hiddenLine, filler)
+	}
+	modArgs := fmt.Sprintf(`{"command":"cat %s"}`, relPath)
+	modUse := "command:" + modArgs
+	blocks, rawJSON, err := pc11ProjectCommandResultBlocksForRead(callID, relPath, modFile, readIdx)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	turnMin, err = pc11CountPair(counter, modFile, modUse)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	rawCap, err := pc11CountAnthropicTurn(counter, modUse, blocks...)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	rawBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(modArgs) + tokenest.EstimateDefault(rawJSON)
+	rawFitBind := tokenest.EstimateDefault("command") + tokenest.EstimateDefault(modArgs) + tokenest.EstimateDefault(blocks[0])
+	return turnMin, min(chunkThreshold, rawCap), min(chunkThreshold, rawBind), min(chunkThreshold, rawFitBind), nil
+}
+
 func pc11MeasureModReadTurns(
 	workload, windowMode string,
 	chunkThreshold int,
@@ -2388,7 +2474,8 @@ type pc11HistTurn struct {
 	fitBindingTokens  int // publisher-projected EstimateMessagesTokens (request_fit.go:103)
 	oaiToolExtra      int // OpenAI tool_call JSON framing delta for this turn (0 if no tool calls)
 	startOrd          int // canonical transcript start ordinal (0 for synthetic summary rows)
-	readIdx           int // 1-based scripted mod read index (0 for non-read turns)
+	modIdx            int // 1-based scripted module file index (0 for non-read turns; differs from readIdx on restart Boot 2)
+	readIdx           int // 1-based scripted read/command handle index (0 for non-read turns)
 	rows              int
 	isSummary         bool
 	isProtectedIntent bool
@@ -2872,6 +2959,45 @@ func pc11DropForegroundFitTurnsWithReserve(
 	return kept, newDriver, newCap, newMin, newRows, chosen
 }
 
+// pc11ForegroundFitWithOmissionRefit runs the request_fit.go:457-514 fixed-point
+// refit loop: after dropping turns for fgBudget/fgReserve, it recomputes the
+// resulting disjoint omission notices and refits if their cost grew, converging
+// cleanly without reintroducing already-covered leading ordinals.
+func pc11ForegroundFitWithOmissionRefit(
+	canonical []pc11HistTurn,
+	heldFitStart, leadingChromeRows int,
+	visTurns []pc11HistTurn,
+	visFitDriver, visCap, visMin, visRows int,
+	fgBudget, fgReserve, trimNoticeTokens, priorOmissionBindTok, targetRows, minTailRows int,
+	counter promptcachesim.UnitCounter,
+) (kept []pc11HistTurn, newDriver, newCap, newMin, newRows, droppedCount, nextHeld, omBindTok, omWireTok int, err error) {
+	curOmBind := priorOmissionBindTok
+	kept, newDriver, newCap, newMin, newRows = visTurns, visFitDriver, visCap, visMin, visRows
+	nextHeld = heldFitStart
+	for pass := 0; pass < 4; pass++ {
+		passBudget := max(0, fgBudget-trimNoticeTokens-curOmBind)
+		var dCount int
+		k, d, c, m, r, dCount := pc11DropForegroundFitTurnsWithReserve(
+			visTurns, visFitDriver, visCap, visMin, visRows, passBudget, fgReserve, targetRows, minTailRows,
+		)
+		if dCount == 0 {
+			return visTurns, visFitDriver, visCap, visMin, visRows, 0, heldFitStart, curOmBind, 0, nil
+		}
+		candHeld := pc11AdvanceHeldFitStart(canonical, heldFitStart, dCount)
+		intervals := pc11DisjointOmissionIntervals(leadingChromeRows, canonical, candHeld)
+		nextOmBind, nextOmWire, omErr := pc11MeasureOmissionNotices(intervals, counter)
+		if omErr != nil {
+			return nil, 0, 0, 0, 0, 0, 0, 0, 0, omErr
+		}
+		kept, newDriver, newCap, newMin, newRows, droppedCount, nextHeld, omBindTok, omWireTok = k, d, c, m, r, dCount, candHeld, nextOmBind, nextOmWire
+		if nextOmBind == curOmBind {
+			break
+		}
+		curOmBind = nextOmBind
+	}
+	return kept, newDriver, newCap, newMin, newRows, droppedCount, nextHeld, omBindTok, omWireTok, nil
+}
+
 // pc11ScriptedStepInputRows returns the number of canonical transcript rows
 // arriving at the input boundary of coordinator call `step` (verified against
 // canonical transcript storage rather than provider message envelopes):
@@ -3013,6 +3139,19 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 		stepNewCap, stepNewMin := pc11ScriptedCoordinatorTurnTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepNewBinding := pc11ScriptedCoordinatorTurnBindingTokens(workload, step, wSpec.coordCalls, src.occ)
 		stepNewFitBinding := pc11ScriptedCoordinatorTurnFitBindingTokens(workload, step, wSpec.coordCalls, src.occ)
+		stepModIdx := 0
+		stepReadIdx := 0
+		if callID, relPath, modIdx, readIdx, isRead := pc11ScriptedModReadParams(workload, step, wSpec.coordCalls); isRead {
+			rMin, rCap, rBind, rFitBind, rErr := pc11MeasureModReadStep(
+				workload, winSpec.ID, callID, relPath, modIdx, readIdx, cfg.ChunkTokenThreshold, counter,
+			)
+			if rErr != nil {
+				return pc11ScriptedWorkloadPlan{}, rErr
+			}
+			stepNewMin, stepNewCap, stepNewBinding, stepNewFitBinding = rMin, rCap, rBind, rFitBind
+			stepModIdx = modIdx
+			stepReadIdx = readIdx
+		}
 		stepRows := pc11ScriptedStepInputRows(workload, step)
 		if workload == "restart_mid_session" && step == 151 {
 			// Boot 2 starts a new human submission, closing Boot 1's active working set
@@ -3093,7 +3232,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					estSlice = append(estSlice, histTurns[i])
 				}
 			}
-			_, repBindTok, repWireTok, repErr := pc11RenderScriptedCompactionReplacement(
+			_, repBindTok, _, repErr := pc11RenderScriptedCompactionReplacement(
 				manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, estSlice, counter,
 			)
 			if repErr != nil {
@@ -3125,6 +3264,7 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					updated = append(updated, turn)
 				}
 				var nextCont *messageview.Continuation
+				var repWireTok int
 				nextCont, repBindTok, repWireTok, repErr = pc11RenderScriptedCompactionReplacement(
 					manifest.Window.EffectiveLiveBudgetTokens, priorContinuation, droppedTurns, counter,
 				)
@@ -3186,23 +3326,22 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 			prevReportedPrompt, prevTranscriptEst, src.coordFitToolsOnly,
 		)
 		if fgFit {
-			// DeterministicFitWithReserve reserves the transient trim notice cost
-			// plus active omission notices before sizing the body drop.
-			fgBudget = max(0, fgBudget-trimNoticeTokens-omissionBindTok)
 			targetRows := maxLiveRows - stepRows
 			beforeRows := visRows
-			var droppedCount int
-			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount = pc11DropForegroundFitTurnsWithReserve(
-				visTurns, visFitDriver, visCap, visMin, visRows, fgBudget, fgReserve, targetRows, compPolicy.keepRecentMessages,
+			var droppedCount, nextHeld int
+			var fitErr error
+			visTurns, visFitDriver, visCap, visMin, visRows, droppedCount, nextHeld, omissionBindTok, omissionWireTok, fitErr = pc11ForegroundFitWithOmissionRefit(
+				histTurns, heldFitStart, workflowBoundaryChromeRows,
+				visTurns, visFitDriver, visCap, visMin, visRows,
+				fgBudget, fgReserve, trimNoticeTokens, omissionBindTok, targetRows, compPolicy.keepRecentMessages,
+				counter,
 			)
+			if fitErr != nil {
+				return pc11ScriptedWorkloadPlan{}, fitErr
+			}
 			// Require actual drop progress (never dropping protected intent or summary head).
 			if droppedCount > 0 {
-				heldFitStart = pc11AdvanceHeldFitStart(histTurns, heldFitStart, droppedCount)
-				omissionIntervals = pc11DisjointOmissionIntervals(workflowBoundaryChromeRows, histTurns, heldFitStart)
-				omissionBindTok, omissionWireTok, omErr = pc11MeasureOmissionNotices(omissionIntervals, counter)
-				if omErr != nil {
-					return pc11ScriptedWorkloadPlan{}, omErr
-				}
+				heldFitStart = nextHeld
 				visOAIToolExtra = 0
 				for _, vt := range visTurns {
 					visOAIToolExtra += vt.oaiToolExtra
@@ -3243,15 +3382,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				pc11HistTurn{capTokens: boot2Cap, minTokens: boot2Cap, bindingTokens: boot2Cap, fitBindingTokens: boot2Cap, oaiToolExtra: 0, startOrd: nextOrd + 1, rows: 1, isProtectedIntent: true},
 			)
 		} else {
-			readIdx := 0
-			if (workload == "implementation_long" && step >= 2 && step <= wSpec.coordCalls-4) ||
-				(workload == "restart_mid_session" && step >= 2 && step != 151 && step <= wSpec.coordCalls-2) ||
-				(workload == "review_short" && step >= 2 && step <= wSpec.coordCalls-2) {
-				readIdx = step - 1
-				if workload == "restart_mid_session" && step > 151 {
-					readIdx = step - 2
-				}
-			}
 			histTurns = append(histTurns, pc11HistTurn{
 				capTokens:         stepNewCap,
 				minTokens:         stepNewMin,
@@ -3259,7 +3389,8 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 				fitBindingTokens:  stepNewFitBinding,
 				oaiToolExtra:      stepOAIToolExtra,
 				startOrd:          nextOrd,
-				readIdx:           readIdx,
+				modIdx:            stepModIdx,
+				readIdx:           stepReadIdx,
 				rows:              stepRows,
 				isProtectedIntent: step == 1,
 			})
@@ -5368,6 +5499,56 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	testutil.FailErr(t, "read#100", readErr)
 	if !strings.Contains(raw9, "[read#9 pkg/mod009.go:1-2]") || !strings.Contains(raw100, "[read#100 pkg/mod100.go:1-2]") || len(raw100) <= len(raw9) {
 		t.Fatalf("per-read handle/coverage transition failed: len9=%d len100=%d", len(raw9), len(raw100))
+	}
+	//    (l) Per-step module/handle/callID parameters across digit transitions and
+	//        restart_mid_session skipping mod150 (host_48cell_matrix_test.go:1524-1544).
+	if cid, path, modIdx, readIdx, ok := pc11ScriptedModReadParams("restart_mid_session", 150, 300); !ok || cid != "call_rb_149" || path != "pkg/mod149.go" || modIdx != 149 || readIdx != 149 {
+		t.Fatalf("restart step 150 params = (%q,%q,%d,%d,%v), want (call_rb_149,pkg/mod149.go,149,149,true)", cid, path, modIdx, readIdx, ok)
+	}
+	if _, _, _, _, ok := pc11ScriptedModReadParams("restart_mid_session", 151, 300); ok {
+		t.Fatal("restart step 151 (checkpoint + Boot 2) must skip mod150")
+	}
+	if cid, path, modIdx, readIdx, ok := pc11ScriptedModReadParams("restart_mid_session", 152, 300); !ok || cid != "call_rb_151" || path != "pkg/mod151.go" || modIdx != 151 || readIdx != 150 {
+		t.Fatalf("restart step 152 params = (%q,%q,%d,%d,%v), want (call_rb_151,pkg/mod151.go,151,150,true)", cid, path, modIdx, readIdx, ok)
+	}
+	boot2Cont, _, _, boot2ContErr := pc11RenderScriptedCompactionReplacement(
+		24576, nil, []pc11HistTurn{{capTokens: 200, bindingTokens: 180, startOrd: 302, modIdx: 151, readIdx: 150, rows: 2}}, contCounter,
+	)
+	testutil.FailErr(t, "render boot2 continuation", boot2ContErr)
+	if len(boot2Cont.Sources) != 1 || boot2Cont.Sources[0].Command != "cat pkg/mod151.go" || len(boot2Cont.Sources[0].Handles) != 2 || boot2Cont.Sources[0].Handles[0] != "read#150" {
+		t.Fatalf("restart Boot 2 continuation must carry mod151 command with read#150 handle: %+v", boot2Cont.Sources)
+	}
+	//    (m) Binding first trim with split omission notices refit (request_fit.go:457-514):
+	//        when pass 1 drops 1 turn leaving exactly fgBudget, adding the newly formed
+	//        split notices ([1..2] and [4..5], ~140+ tokens) shrinks budget on pass 2 and
+	//        forces an additional turn to be dropped; with leadingChromeRows=0 (post-adoption),
+	//        [1..2] is never reintroduced.
+	refitTurns := []pc11HistTurn{
+		{capTokens: 20, fitBindingTokens: 20, startOrd: 3, rows: 1, isProtectedIntent: true},
+		{capTokens: 300, fitBindingTokens: 300, startOrd: 4, rows: 2},
+		{capTokens: 300, fitBindingTokens: 300, startOrd: 6, rows: 2},
+		{capTokens: 300, fitBindingTokens: 300, startOrd: 8, rows: 2},
+		{capTokens: 300, fitBindingTokens: 300, startOrd: 10, rows: 2},
+	}
+	// Without split notices, fgBudget=920 (trim=0, priorOm=0) drops 1 turn (1220 -> 920).
+	// With split notices ([1..2] + [4..5] >= 100 tok), pass 2 shrinks budget to <= 820,
+	// forcing a 2nd turn to be dropped (1220 -> 620).
+	_, _, _, _, _, refitDropped, refitHeld, refitOmBind, _, refitErr := pc11ForegroundFitWithOmissionRefit(
+		refitTurns, 0, 2,
+		refitTurns, 1220, 1220, 1220, 9,
+		920, 0, 0, 0, 256, 2,
+		contCounter,
+	)
+	testutil.FailErr(t, "foreground fit omission refit", refitErr)
+	if refitDropped < 2 || refitOmBind <= 0 {
+		t.Fatalf("split omission notice refit must force >=2 drops (got dropped=%d held=%d omBind=%d)", refitDropped, refitHeld, refitOmBind)
+	}
+	// Post-adoption (leadingChromeRows=0) must never reintroduce [1..2].
+	postAdoptIvs := pc11DisjointOmissionIntervals(0, refitTurns, refitHeld)
+	for _, iv := range postAdoptIvs {
+		if iv[0] <= 2 {
+			t.Fatalf("post-adoption omission intervals must not reintroduce leading [1..2]: %v", postAdoptIvs)
+		}
 	}
 	openerPlusWork := []pc11HistTurn{
 		{capTokens: 1056, rows: 1, isProtectedIntent: true},
