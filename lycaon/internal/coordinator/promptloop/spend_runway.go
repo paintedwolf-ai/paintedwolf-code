@@ -2,15 +2,20 @@ package promptloop
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts"
 
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
+	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -193,22 +198,73 @@ func (l *modelTurn) markCostReceiptUnknown(ctx context.Context, callID string) {
 	}
 }
 
+// classifyTerminalLLMCause derives the structured terminal cause and delivery
+// uncertainty from host errors and the logical call's delivery budget.
+func classifyTerminalLLMCause(err error, budget *providerretry.DeliveryBudget) (api.LLMCallTerminalCause, bool) {
+	uncertain := budget != nil && budget.HasUnansweredWrite()
+	if err == nil {
+		if uncertain {
+			return api.LLMCallTerminalCauseUncertainDelivery, true
+		}
+		return api.LLMCallTerminalCauseProviderError, false
+	}
+	if errors.Is(err, context.Canceled) {
+		return api.LLMCallTerminalCauseCanceled, uncertain
+	}
+	if silent, ok := failure.AsProviderSilent(err); ok {
+		if silent.Uncertain() {
+			uncertain = true
+		}
+		if errors.Is(silent.Cause, providerhttp.ErrResponseHeaderTimeout) {
+			return api.LLMCallTerminalCauseResponseHeaderTimeout, uncertain
+		}
+		if uncertain {
+			return api.LLMCallTerminalCauseUncertainDelivery, true
+		}
+		return api.LLMCallTerminalCauseProviderError, false
+	}
+	if _, ok := failure.AsProviderOverloaded(err); ok {
+		return api.LLMCallTerminalCauseCapacityExhausted, uncertain
+	}
+	if uncertain {
+		return api.LLMCallTerminalCauseUncertainDelivery, true
+	}
+	return api.LLMCallTerminalCauseProviderError, false
+}
+
 // publishLLMCallError reports a failed coordinator call, even after cancellation.
 func (l *modelTurn) publishLLMCallError(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, callID, providerID, model string,
+	startedAt time.Time,
+	budget *providerretry.DeliveryBudget,
+	causeErr error,
 	loop *api.CoordinatorLoopProgress,
 ) {
 	if l.Projection.Deps.Events == nil {
 		return
 	}
+	started := startedAt.UTC()
+	effectiveErr := causeErr
+	if !errors.Is(effectiveErr, context.Canceled) && errors.Is(ctx.Err(), context.Canceled) {
+		effectiveErr = context.Canceled
+	}
+	cause, uncertain := classifyTerminalLLMCause(effectiveErr, budget)
+	writes := 0
+	if budget != nil {
+		writes = budget.Writes()
+	}
 	l.Projection.Deps.Events.PublishLLM(context.WithoutCancel(ctx), sessionProjectKey(sess), sessionID, api.LLMCallEvent{
-		CallID:          callID,
-		Provider:        providerID,
-		Model:           model,
-		Status:          api.LLMCallStatusError,
-		CoordinatorLoop: loop,
+		CallID:            callID,
+		Provider:          providerID,
+		Model:             model,
+		Status:            api.LLMCallStatusError,
+		StartedAt:         &started,
+		Writes:            writes,
+		TerminalCause:     cause,
+		UncertainDelivery: uncertain,
+		CoordinatorLoop:   loop,
 	})
 }
 
@@ -217,6 +273,8 @@ func (l *modelTurn) publishLLMCallOK(
 	ctx context.Context,
 	sess *api.Session,
 	sessionID, callID, providerID, model string,
+	startedAt time.Time,
+	writes int,
 	usage modelcall.TokenUsage,
 	loop *api.CoordinatorLoopProgress,
 ) {
@@ -228,11 +286,15 @@ func (l *modelTurn) publishLLMCallOK(
 		contextWindow = cc.ModelContextWindow
 		compactionThreshold = cc.CompactionTriggerTokens()
 	}
+	started := startedAt.UTC()
 	l.Projection.Deps.Events.PublishLLM(ctx, sessionProjectKey(sess), sessionID, api.LLMCallEvent{
-		CallID:   callID,
-		Provider: providerID,
-		Model:    model,
-		Status:   api.LLMCallStatusOK,
+		CallID:        callID,
+		Provider:      providerID,
+		Model:         model,
+		Status:        api.LLMCallStatusOK,
+		StartedAt:     &started,
+		Writes:        writes,
+		TerminalCause: api.LLMCallTerminalCauseOK,
 		Tokens: api.LLMTokenCounts{
 			Prompt:              usage.PromptTokens,
 			Completion:          usage.CompletionTokens,

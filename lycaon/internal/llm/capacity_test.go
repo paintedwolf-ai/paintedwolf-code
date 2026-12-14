@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -120,6 +121,35 @@ func TestCapacityGateCooldown(t *testing.T) {
 	}
 	if len(seen) != 1 || seen[0].Reason != providerretry.RetryReasonCooldown || seen[0].Wait <= 0 || seen[0].MaxAttempts != 0 {
 		t.Fatalf("observed %+v want one positive cooldown wait with MaxAttempts=0", seen)
+	}
+	if seen[0].NextRetryAt.IsZero() || seen[0].Delivery.Writes != 0 {
+		t.Fatalf("cooldown must publish non-zero NextRetryAt and 0 writes before first send: %+v", seen[0])
+	}
+
+	// Verify reserved NextRetryAt includes spacing for a second peer on the same scope.
+	t0 := time.Date(2026, 12, 13, 6, 0, 0, 0, time.UTC)
+	spaced := NewCapacityGate(CapacityPolicy{
+		CooldownMs: 5000,
+		Retry:      providerretry.CapacityRetrySchedule{WindowMs: 300000, InitialBackoffMs: 2000, MaxBackoffMs: 60000},
+	})
+	spaced.now = func() time.Time { return t0 }
+	spaced.wait = func(context.Context, time.Duration) error { return nil }
+	spaced.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})
+	var peer1, peer2 []providerretry.RetryAttempt
+	if err := spaced.Await(providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { peer1 = append(peer1, a) }), "together", "gpt-oss"); err != nil {
+		t.Fatalf("peer1 Await: %v", err)
+	}
+	if err := spaced.Await(providerretry.WithRetryObserver(t.Context(), func(a providerretry.RetryAttempt) { peer2 = append(peer2, a) }), "together", "gpt-oss"); err != nil {
+		t.Fatalf("peer2 Await: %v", err)
+	}
+	if len(peer1) != 1 || len(peer2) != 1 {
+		t.Fatalf("peer1=%+v peer2=%+v, want 1 event each", peer1, peer2)
+	}
+	if !peer1[0].NextRetryAt.Equal(t0.Add(5 * time.Second)) {
+		t.Fatalf("peer1 NextRetryAt = %v, want %v", peer1[0].NextRetryAt, t0.Add(5*time.Second))
+	}
+	if !peer2[0].NextRetryAt.After(peer1[0].NextRetryAt) || peer2[0].Delivery.Writes != 0 {
+		t.Fatalf("peer2 NextRetryAt = %v (writes=%d), want strictly spaced after peer1 (%v) with 0 writes", peer2[0].NextRetryAt, peer2[0].Delivery.Writes, peer1[0].NextRetryAt)
 	}
 
 	g.NoteFailure("together", "gpt-oss", &failure.ProviderOverloadedError{Status: 503})

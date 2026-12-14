@@ -26,6 +26,48 @@ var ErrResponseHeaderTimeout = errors.New("provider response header timeout")
 
 type responseHeaderTimeoutKey struct{}
 
+type roundTripPhaseGate struct {
+	mu    sync.Mutex
+	done  bool
+	hooks httpclient.RoundTripWaitHooks
+}
+
+func (g *roundTripPhaseGate) notifyWrote() {
+	if g == nil || g.hooks.OnWroteRequest == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.done {
+		return
+	}
+	g.hooks.OnWroteRequest()
+}
+
+func (g *roundTripPhaseGate) notifyFinalHeaders() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.done {
+		return
+	}
+	g.done = true
+	if g.hooks.OnFinalHeaders != nil {
+		g.hooks.OnFinalHeaders()
+	}
+}
+
+func (g *roundTripPhaseGate) closeWithoutHeaders() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.done = true
+	g.mu.Unlock()
+}
+
 // WithResponseHeaderTimeout attaches a caller-resolved response-header wait
 // bound to ctx for streaming LLM transports. Existing positive overrides are
 // preserved.
@@ -132,27 +174,35 @@ func (t *Transport) startTimer(d time.Duration, fn func()) func() bool {
 }
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if !t.allowContextHeaderBound {
-		resp, err := t.Transport.RoundTrip(req)
+	var gate *roundTripPhaseGate
+	if hooks, ok := httpclient.RoundTripWaitHooksFromContext(req.Context()); ok {
+		gate = &roundTripPhaseGate{hooks: hooks}
+	}
+
+	if !t.allowContextHeaderBound || t.resolveHeaderTimeout(req.Context()) <= 0 {
+		rtReq := req
+		if gate != nil {
+			traced := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+				WroteRequest: func(info httptrace.WroteRequestInfo) {
+					if info.Err == nil {
+						gate.notifyWrote()
+					}
+				},
+			})
+			rtReq = req.WithContext(traced)
+		}
+		resp, err := t.Transport.RoundTrip(rtReq)
 		if err != nil {
+			gate.closeWithoutHeaders()
 			t.drainRetired()
 			return nil, err
 		}
+		gate.notifyFinalHeaders()
 		resp.Body = &providerBody{ReadCloser: resp.Body, pool: t}
 		return resp, nil
 	}
 
 	headerTimeout := t.resolveHeaderTimeout(req.Context())
-	if headerTimeout <= 0 {
-		resp, err := t.Transport.RoundTrip(req)
-		if err != nil {
-			t.drainRetired()
-			return nil, err
-		}
-		resp.Body = &providerBody{ReadCloser: resp.Body, pool: t}
-		return resp, nil
-	}
-
 	parentCtx := req.Context()
 	headerCtx, cancelHeader := context.WithCancelCause(parentCtx)
 
@@ -190,10 +240,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			stopTimer = t.startTimer(headerTimeout, func() {
 				if waitState.CompareAndSwap(headerWaitPending, headerWaitTimedOut) {
+					gate.closeWithoutHeaders()
 					cancelHeader(ErrResponseHeaderTimeout)
 				}
 			})
 			timerMu.Unlock()
+			gate.notifyWrote()
 		},
 	})
 
@@ -201,6 +253,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		// Transition out of pending if not already timed out, then stop timer.
 		waitState.CompareAndSwap(headerWaitPending, headerWaitHeadersArrived)
+		gate.closeWithoutHeaders()
 		stopHeaderTimer()
 		headerExpired := parentCtx.Err() == nil && (waitState.Load() == headerWaitTimedOut || errors.Is(context.Cause(headerCtx), ErrResponseHeaderTimeout))
 		cancelHeader(nil)
@@ -212,6 +265,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if !waitState.CompareAndSwap(headerWaitPending, headerWaitHeadersArrived) {
 		// Timeout already won the race while RoundTrip was returning late headers.
+		gate.closeWithoutHeaders()
 		stopHeaderTimer()
 		_ = resp.Body.Close()
 		cancelHeader(nil)
@@ -219,6 +273,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, ErrResponseHeaderTimeout
 	}
 	stopHeaderTimer()
+	gate.notifyFinalHeaders()
 	resp.Body = &providerBody{
 		ReadCloser: resp.Body,
 		pool:       t,

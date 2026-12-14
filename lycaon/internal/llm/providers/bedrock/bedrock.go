@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -173,6 +174,27 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			return nil, err
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
+		var wroteThisAttempt atomic.Bool
+		obsCtx = httpclient.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				providerretry.ObserveWait(ctx, providerretry.WaitEvent{
+					Phase:  providerretry.WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
 		started := time.Now()
 		out, err := client.Converse(obsCtx, input)
 		obs := readObs()

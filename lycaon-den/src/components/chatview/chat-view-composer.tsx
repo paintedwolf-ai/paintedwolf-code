@@ -54,7 +54,7 @@ type ComposerOptions = {
 
 export function createChatViewComposer(props: ChatViewProps, options: ComposerOptions) {
   const { viewport, chrome, workflow, blueprint, queue, surfaceActive, composerRefocus, composerRehydrate, clientOrThrow, connectedClient, chatNotices } = options;
-  const { activeRun, catalogRun, chatLive, stopping, thinkingLabel, pauseHint, launcherTiles, showSessionLauncher, sessionHoldsExternalContent } = options.activity;
+  const { activeRun, catalogRun, chatLive, stopping, thinkingLabel, effectiveTurnClock, pauseHint, launcherTiles, showSessionLauncher, sessionHoldsExternalContent } = options.activity;
   const [askRefocusPulse, setAskRefocusPulse] = createSignal(0);
   const mode = createChatViewMode(props.appStore, () => props.sessionId, surfaceActive, connectedClient, () => chatNotices().reportError);
   const armedNeedsAgent = () => mode.view().workflowNeedsAgent && workflow.armed()?.requiresAgent;
@@ -429,7 +429,7 @@ export function createChatViewComposer(props: ChatViewProps, options: ComposerOp
                 askAnswerReady={askAnswerReady()}
                 approvalRedirect={Boolean(approvalRedirectCheckpoint())}
                 activityLabel={stopping() ? "Stopping…" : composingLabel() ?? thinkingLabel()}
-                turnClock={props.appStore.state.turnClock}
+                turnClock={effectiveTurnClock()}
                 externalContent={sessionHoldsExternalContent()}
                 sendBlocked={sendBlocked()}
                 onSend={sendWithStreamFollow}

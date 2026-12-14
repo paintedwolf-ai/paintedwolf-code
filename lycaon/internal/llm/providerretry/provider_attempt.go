@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpclient"
@@ -50,6 +51,27 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 			return nil, a.exhaustedWithRetryAfter(lastCapFault, lastBody, budget.Attempts(), lastCapRetryAfter)
 		}
 		obsCtx, readObs := httpclient.Observe(ctx)
+		var wroteThisAttempt atomic.Bool
+		obsCtx = httpclient.WithRoundTripWaitHooks(
+			obsCtx,
+			func() {
+				wroteThisAttempt.Store(true)
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseAwaitingResponse,
+					Writes: budget.Writes() + 1,
+				})
+			},
+			func() {
+				writes := budget.Writes()
+				if wroteThisAttempt.Load() {
+					writes++
+				}
+				ObserveWait(ctx, WaitEvent{
+					Phase:  WaitPhaseCleared,
+					Writes: writes,
+				})
+			},
+		)
 		started := nowFn()
 		resp, err := a.Send(obsCtx)
 		obs := readObs()
@@ -145,6 +167,7 @@ func (a ProviderAttempt) AwaitFaultWithLease(ctx context.Context, budget *Delive
 		Status:      fault.Status,
 		Reason:      retryReasonForFault(fault),
 		Silence:     silenceOf(fault),
+		NextRetryAt: nowFn().Add(delay),
 	})
 	lease := DispatchLeaseFromContext(ctx)
 	if lease != nil {

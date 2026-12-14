@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/cost"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerhttp"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -355,4 +357,91 @@ func TestCollectPromptStreamReceiptAccountingOnUncertainVsAnsweredFailure(t *tes
 			t.Fatalf("voided=%v unknown=%v, want voided=[] unknown=[call-cancel-after-write]", ledger.voided, ledger.unknown)
 		}
 	})
+}
+
+func TestClassifyTerminalLLMCause(t *testing.T) {
+	unanswered := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+	unanswered.ObserveAttemptOutcome(true, false)
+
+	answered := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+	answered.ObserveAttemptOutcome(true, true)
+
+	if cause, unc := classifyTerminalLLMCause(context.Canceled, unanswered); cause != api.LLMCallTerminalCauseCanceled || !unc {
+		t.Fatalf("canceled+unanswered = (%q, %v), want (canceled, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(&failure.ProviderSilentError{
+		Writes: 1, UncertainDelivery: true, Cause: providerhttp.ErrResponseHeaderTimeout,
+	}, unanswered); cause != api.LLMCallTerminalCauseResponseHeaderTimeout || !unc {
+		t.Fatalf("header timeout = (%q, %v), want (response_header_timeout, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(&failure.ProviderOverloadedError{Status: 503}, answered); cause != api.LLMCallTerminalCauseCapacityExhausted || unc {
+		t.Fatalf("overloaded = (%q, %v), want (capacity_exhausted, false)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(errors.New("boom"), unanswered); cause != api.LLMCallTerminalCauseUncertainDelivery || !unc {
+		t.Fatalf("boom+unanswered = (%q, %v), want (uncertain_delivery, true)", cause, unc)
+	}
+	if cause, unc := classifyTerminalLLMCause(errors.New("boom"), answered); cause != api.LLMCallTerminalCauseProviderError || unc {
+		t.Fatalf("boom+answered = (%q, %v), want (provider_error, false)", cause, unc)
+	}
+}
+
+func TestPublishLLMCallErrorPrefersCanceledContext(t *testing.T) {
+	cases := []struct {
+		name          string
+		answered      bool
+		wantUncertain bool
+	}{
+		{name: "answered capacity stop", answered: true, wantUncertain: false},
+		{name: "unanswered post-write stop preserves uncertainty", answered: false, wantUncertain: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			projectID := eventFixtureProject(t)
+			hub := events.NewMemoryHub()
+			pub := &events.Publisher{Hub: hub}
+			loop := NewPromptLoop(PromptLoopDeps{
+				Projection: ProjectionDeps{Events: pub},
+			})
+			sub, unsub, err := hub.Subscribe(t.Context(), events.Subscription{Project: projectID, Viewer: testutil.HostOwner()})
+			testutil.FailErr(t, "hub.Subscribe failed", err)
+			defer unsub()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			budget := providerretry.RequestDeliveryBudget(providerretry.WithDeliveryBudget(t.Context()), nil)
+			budget.ObserveAttemptOutcome(true, tc.answered)
+
+			loop.Model.publishLLMCallError(
+				ctx,
+				&api.Session{ID: "sess-cancel", ProjectID: projectID},
+				"sess-cancel",
+				"call-cancel",
+				"openai-1",
+				"opaque-model-1",
+				time.Now().UTC(),
+				budget,
+				errors.New("interrupted during wait"),
+				nil,
+			)
+			hub.FlushDebounced()
+
+			select {
+			case ev := <-sub:
+				var got api.LLMCallEvent
+				if err := json.Unmarshal(ev.Data, &got); err != nil {
+					t.Fatalf("unmarshal: %v", err)
+				}
+				if got.TerminalCause != api.LLMCallTerminalCauseCanceled {
+					t.Fatalf("terminal_cause = %q, want %q", got.TerminalCause, api.LLMCallTerminalCauseCanceled)
+				}
+				if got.UncertainDelivery != tc.wantUncertain {
+					t.Fatalf("uncertain_delivery = %v, want %v", got.UncertainDelivery, tc.wantUncertain)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("timed out waiting for canceled llm_call event")
+			}
+		})
+	}
 }

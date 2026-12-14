@@ -204,6 +204,16 @@ func (b *DeliveryBudget) HasUnansweredWrite() bool {
 	return b.unansweredWrite
 }
 
+// Writes returns the number of completed request writes observed so far.
+func (b *DeliveryBudget) Writes() int {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.progress.Writes
+}
+
 func (b *DeliveryBudget) observeOutcomeAt(delivered, answered bool, now time.Time) DeliveryProgress {
 	b.mu.Lock()
 	defer b.mu.Unlock()
