@@ -11,7 +11,10 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -54,6 +57,33 @@ func (r *ci05ActivityRecorder) waitFor(t *testing.T, desc string, pred func(api.
 	}
 }
 
+func newCI05PromptLoop(
+	pub *events.Publisher,
+	modelDeps ModelDeps,
+	buildMessages func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error),
+	preparePolicy func(context.Context, *api.Session, []api.Message) (tools.AgentPolicyBinding, error),
+) *PromptLoop {
+	return NewPromptLoop(PromptLoopDeps{
+		Context: ContextDeps{
+			Tools:  toolstest.NewRegistry(),
+			Limits: func(context.Context, *api.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+			ResolveEffectiveMode: func(_ context.Context, id string) (store.RootAuthority, error) {
+				return store.RootAuthority{RootSessionID: id, Mode: api.SessionModeAgent, Started: true}, nil
+			},
+			BuildMessages: buildMessages,
+			ContextSurfaceDeps: ContextSurfaceDeps{
+				PrepareAgentPolicy: preparePolicy,
+			},
+		},
+		Model: modelDeps,
+		Projection: ProjectionDeps{
+			Events:         pub,
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+			UpdateMessage:  func(context.Context, string, string, api.Message) error { return nil },
+		},
+	})
+}
+
 func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T) {
 	clock := newPrepTestClock(time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC))
 	rec := newCI05ActivityRecorder()
@@ -73,47 +103,43 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 	}
 	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
 
-	turn := &modelTurn{
-		Deps: ModelDeps{
+	loop := newCI05PromptLoop(
+		pub,
+		ModelDeps{
 			LLMService: llmSvc,
 			PrepClock:  clock.PhaseClock(),
 			OnPrepStall: func(snap observability.PrepStallSnapshot) {
 				stallSnapCh <- snap
 			},
 		},
-		Context: &promptContext{
-			Deps: ContextDeps{
-				BuildMessages: func(ctx context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-					return history, nil
-				},
-				ContextSurfaceDeps: ContextSurfaceDeps{
-					PrepareAgentPolicy: func(ctx context.Context, _ *api.Session, _ []api.Message) (tools.AgentPolicyBinding, error) {
-						childCtx, span := observability.BeginBlockingPhase(ctx, "policy_binding", nil,
-							"owner_call_id", "owner-policy",
-							"owner_role", string(observability.CallRoleCoordinator),
-							"joined_job_id", "policy-job-1")
-						defer span.End(nil)
-						enteredPolicy <- childCtx
-						select {
-						case <-releasePolicy:
-							return nil, nil
-						case <-ctx.Done():
-							return nil, ctx.Err()
-						}
-					},
-				},
-			},
+		func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			return history, nil
 		},
-		Projection: &turnProjection{
-			Deps: ProjectionDeps{Events: pub},
+		func(ctx context.Context, _ *api.Session, _ []api.Message) (tools.AgentPolicyBinding, error) {
+			childCtx, span := observability.BeginBlockingPhase(ctx, "policy_binding", nil,
+				"owner_call_id", "owner-policy",
+				"owner_role", string(observability.CallRoleCoordinator),
+				"joined_job_id", "policy-job-1")
+			defer span.End(nil)
+			enteredPolicy <- childCtx
+			select {
+			case <-releasePolicy:
+				return nil, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		},
-	}
+	)
 
-	sess := &api.Session{ID: "sess-ci05", ProjectID: "proj-1"}
-	st := &promptLoopTurnState{turnID: "turn-ci05", attemptID: "attempt-ci05"}
+	sess := &api.Session{ID: "sess-ci05", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := turn.completeStream(t.Context(), sess, sess.ID, nil, "coordinator", 0, 4, false, st, nil)
+		_, err := loop.Run(t.Context(), PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-ci05", AttemptID: "attempt-ci05",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "hello"}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
 		done <- err
 	}()
 
@@ -171,7 +197,7 @@ func TestCI05PrepStallRecoverySamePhaseAndDelayedCallbackRejection(t *testing.T)
 
 	close(releaseDispatch)
 	if err := <-done; err != nil {
-		t.Fatalf("completeStream failed: %v", err)
+		t.Fatalf("PromptLoop.Run failed: %v", err)
 	}
 }
 
@@ -187,45 +213,44 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 	provider := &prepScreenedProvider{}
 	llmSvc := buildScreenedPromptLoopService(t, provider, nil)
 
-	turn := &modelTurn{
-		Deps: ModelDeps{
+	loop := newCI05PromptLoop(
+		pub,
+		ModelDeps{
 			LLMService: llmSvc,
 			PrepClock:  clock.PhaseClock(),
 			OnPrepStall: func(snap observability.PrepStallSnapshot) {
 				stallSnapCh <- snap
 			},
 		},
-		Context: &promptContext{
-			Deps: ContextDeps{
-				BuildMessages: func(ctx context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-					childCtx, span := observability.BeginBlockingPhase(ctx, "credential_wait", nil,
-						"joined_job_id", "credential:proj-1:r1:1:1")
-					defer span.End(nil)
-					// Verify WithoutPrepProgressMonitor detaches both stall and state observers.
-					detached := observability.WithoutPrepProgressMonitor(childCtx)
-					if observability.HasPrepStallObserver(detached) || observability.PrepProgressMonitorFromContext(detached) != nil {
-						t.Error("WithoutPrepProgressMonitor did not detach monitor/observers")
-					}
-					enteredCred <- childCtx
-					select {
-					case <-releaseCred:
-						return history, nil
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
-				},
-			},
+		func(ctx context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			childCtx, span := observability.BeginBlockingPhase(ctx, "credential_wait", nil,
+				"joined_job_id", "credential:proj-1:r1:1:1")
+			defer span.End(nil)
+			// Verify WithoutPrepProgressMonitor detaches both stall and state observers.
+			detached := observability.WithoutPrepProgressMonitor(childCtx)
+			if observability.HasPrepStallObserver(detached) || observability.PrepProgressMonitorFromContext(detached) != nil {
+				t.Error("WithoutPrepProgressMonitor did not detach monitor/observers")
+			}
+			enteredCred <- childCtx
+			select {
+			case <-releaseCred:
+				return history, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 		},
-		Projection: &turnProjection{
-			Deps: ProjectionDeps{Events: pub},
-		},
-	}
+		nil,
+	)
 
-	sess := &api.Session{ID: "sess-ci05-cum", ProjectID: "proj-1"}
-	st := &promptLoopTurnState{turnID: "turn-cum", attemptID: "attempt-cum"}
+	sess := &api.Session{ID: "sess-ci05-cum", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := turn.completeStream(t.Context(), sess, sess.ID, nil, "coordinator", 0, 4, false, st, nil)
+		_, err := loop.Run(t.Context(), PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-cum", AttemptID: "attempt-cum",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "hello"}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
 		done <- err
 	}()
 
@@ -269,7 +294,7 @@ func TestCI05CumulativeWorkRecoveryClearsCredentialStallWithoutLateRestall(t *te
 
 	close(releaseCred)
 	if err := <-done; err != nil {
-		t.Fatalf("completeStream failed: %v", err)
+		t.Fatalf("PromptLoop.Run failed: %v", err)
 	}
 	if active := pub.SessionActivities(sess.ID); len(active) != 0 {
 		t.Fatalf("preparing lease leaked after completion: %+v", active)
@@ -340,32 +365,31 @@ func TestCI05PrepNoProgressCancelClosesLeaseWithoutDispatch(t *testing.T) {
 	pub := &events.Publisher{ActivityObserver: rec}
 
 	entered := make(chan struct{})
-	turn := &modelTurn{
-		Deps: ModelDeps{
+	loop := newCI05PromptLoop(
+		pub,
+		ModelDeps{
 			LLM:       &ci05NoCallClient{t: t},
 			PrepClock: clock.PhaseClock(),
 		},
-		Context: &promptContext{
-			Deps: ContextDeps{
-				BuildMessages: func(ctx context.Context, _ *api.Session, _ []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
-					_, span := observability.BeginBlockingPhase(ctx, "history_read", nil)
-					defer span.End(nil)
-					close(entered)
-					<-ctx.Done()
-					return nil, ctx.Err()
-				},
-			},
+		func(ctx context.Context, _ *api.Session, _ []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+			_, span := observability.BeginBlockingPhase(ctx, "history_read", nil)
+			defer span.End(nil)
+			close(entered)
+			<-ctx.Done()
+			return nil, ctx.Err()
 		},
-		Projection: &turnProjection{
-			Deps: ProjectionDeps{Events: pub},
-		},
-	}
+		nil,
+	)
 
-	sess := &api.Session{ID: "sess-ci05-cancel", ProjectID: "proj-1"}
-	st := &promptLoopTurnState{turnID: "turn-cancel", attemptID: "attempt-cancel"}
+	sess := &api.Session{ID: "sess-ci05-cancel", ProjectID: "proj-1", Posture: api.SessionPostureBuild}
 	errCh := make(chan error, 1)
 	go func() {
-		_, _, err := turn.completeStream(t.Context(), sess, sess.ID, nil, "coordinator", 0, 4, false, st, nil)
+		_, err := loop.Run(t.Context(), PromptRunInput{
+			SessionID: sess.ID, Session: sess, TurnID: "turn-cancel", AttemptID: "attempt-cancel",
+			History:   []api.Message{{ID: "u1", Role: api.MessageRoleUser, Content: "hello"}},
+			ProfileID: "explore_readonly",
+			ToolCtx:   tools.ToolContext{Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: sess.ID}},
+		})
 		errCh <- err
 	}()
 

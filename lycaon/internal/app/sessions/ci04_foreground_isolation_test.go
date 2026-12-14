@@ -1072,7 +1072,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 	// Actual completed work units on the joined job every 20s across 120s (>90s)
 	// must keep the foreground attempt alive without false cancellation!
 	for step := 0; step < 6; step++ {
-		total := rootEntry.jobCompletedUnits.Add(1)
+		total := int64(rootEntry.trace.jobWorkUnits.Add(1))
 		rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, total)
 		fakeClock.awaitPendingTimer(t, observability.PrepStallThreshold, 1)
 		fakeClock.advance(20 * time.Second)
@@ -1088,7 +1088,7 @@ func TestCI04JoinedCredentialProgressBeyond90sAndBackgroundOwner(t *testing.T) {
 
 	// Duplicate cumulative progress (same count) must NOT reset the deadline:
 	// advancing 10s more (30s since last real unit) must surface a fresh stall!
-	dupCount := rootEntry.jobCompletedUnits.Load()
+	dupCount := int64(rootEntry.trace.jobWorkUnits.Load())
 	rootEntry.notifyWorkUnit(waitEv.owner.jobSeq, dupCount)
 	fakeClock.advance(10 * time.Second)
 	var secondSnap observability.PrepStallSnapshot
