@@ -108,8 +108,8 @@ func UnreachableNames(c *Catalog, corpus string, reachable map[string]bool) []st
 		}
 		add(name)
 	}
-	if !reachable[toolcontract.ReachCommandMutation] {
-		for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+	for _, name := range toolcontract.MutatingMixedModeInvocationsIn(corpus) {
+		if !reachable[toolcontract.ReachCommandMutation] || !toolcontract.CommandLanguageReachable(name, reachable) {
 			add(name)
 		}
 	}
