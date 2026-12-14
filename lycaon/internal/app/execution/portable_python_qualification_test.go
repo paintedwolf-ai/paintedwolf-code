@@ -35,7 +35,9 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -278,7 +280,7 @@ func pollParkedCommandOutputViaRecall(
 ) string {
 	t.Helper()
 	var combined strings.Builder
-	var cursor any = 0
+	var cursor any = "0"
 	deadline := time.Now().Add(180 * time.Second)
 	for time.Now().Before(deadline) {
 		reqArgs := map[string]any{
@@ -301,33 +303,107 @@ func pollParkedCommandOutputViaRecall(
 		})
 		testutil.FailErr(t, "poll parked command via recall job.output", pollErr)
 		var env recall.Result
-		testutil.FailErr(t, "decode recall job.output envelope", json.Unmarshal([]byte(polled), &env))
+		dec := json.NewDecoder(strings.NewReader(polled))
+		dec.UseNumber()
+		testutil.FailErr(t, "decode recall job.output envelope", dec.Decode(&env))
 		if env.Record == nil || env.Record.View != "job.output" || env.Record.Status != "ok" {
 			t.Fatalf("unexpected recall job.output envelope: %+v", env.Record)
 		}
 		dataBytes, err := json.Marshal(env.Record.Data)
 		testutil.FailErr(t, "marshal recall job.output data", err)
 		var page struct {
-			Running    bool `json:"running"`
-			NextCursor any  `json:"next_cursor"`
+			Running    bool        `json:"running"`
+			Truncated  bool        `json:"truncated"`
+			NextCursor json.Number `json:"next_cursor"`
 			Chunks     []struct {
 				Text string `json:"text"`
 			} `json:"chunks"`
 		}
-		testutil.FailErr(t, "decode recall job.output data", json.Unmarshal(dataBytes, &page))
+		dataDec := json.NewDecoder(strings.NewReader(string(dataBytes)))
+		dataDec.UseNumber()
+		testutil.FailErr(t, "decode recall job.output data", dataDec.Decode(&page))
 		for _, ch := range page.Chunks {
 			combined.WriteString(ch.Text)
 		}
-		if page.NextCursor != nil {
-			cursor = page.NextCursor
+		nextCursor := ""
+		if env.Record.NextRequest != nil {
+			switch rawCur := env.Record.NextRequest.Record.Params["cursor"].(type) {
+			case string:
+				nextCursor = strings.TrimSpace(rawCur)
+			case json.Number:
+				nextCursor = strings.TrimSpace(rawCur.String())
+			}
 		}
-		if !page.Running {
+		if nextCursor == "" && page.NextCursor.String() != "" {
+			nextCursor = page.NextCursor.String()
+		}
+		if nextCursor != "" {
+			cursor = nextCursor
+		}
+		if !page.Running && !page.Truncated && env.Record.NextRequest == nil {
 			return combined.String()
+		}
+		if !page.Running && (page.Truncated || env.Record.NextRequest != nil) {
+			continue
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatalf("timed out polling parked handle %s via recall job.output (collected=%q)", handle, combined.String())
 	return ""
+}
+
+func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix background command fixture")
+	}
+	ctx := t.Context()
+	rt, _ := buildInstalledExecutionRuntime(t)
+	fixture := bindInstalledCommandFixture(t, rt)
+	wsDir := fixture.Dir
+	scratchDir := fixture.ScratchDir
+
+	startOut, err := fixture.Invoke(t, ctx, "command", map[string]any{"command": "echo PARKED_RECALL_UNCONDITIONAL_OK &"}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		offered := []string{"command", "recall"}
+		tc.Identity.Agent = "implement"
+		tc.Turn.TurnOfferedToolNames = offered
+		tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
+		tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
+		tc.Turn.TurnRootCount = 1
+		tc.Turn.TurnRootCountKnown = true
+		tc.Host.SessionScratchDir = scratchDir
+		callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
+		return rt.Host.Registry.Run(callCtx, "command", args, tc)
+	})
+	testutil.FailErr(t, "launch parked background command", err)
+	var bgStarted struct {
+		Handle string `json:"handle"`
+	}
+	testutil.FailErr(t, "decode parked background command result", json.Unmarshal([]byte(startOut), &bgStarted))
+	if bgStarted.Handle == "" {
+		t.Fatalf("expected background handle from parked command in %s, got %q", wsDir, startOut)
+	}
+
+	// Negative control: without job.output grant, registered recall refuses.
+	_, denyErr := fixture.Invoke(t, ctx, "recall", map[string]any{
+		"record": map[string]any{"view": "job.output", "params": map[string]any{"handle": bgStarted.Handle, "cursor": "0"}},
+	}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		offered := []string{"command", "recall"}
+		tc.Identity.Agent = "implement"
+		tc.Turn.TurnOfferedToolNames = offered
+		tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
+		tc.Turn.TurnRootCount = 1
+		tc.Turn.TurnRootCountKnown = true
+		callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
+		return rt.Host.Registry.Run(callCtx, "recall", args, tc)
+	})
+	if rej := toolrejection.AsToolReject(denyErr); rej == nil {
+		t.Fatalf("expected structured refusal without job.output grant, got %v", denyErr)
+	}
+
+	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, bgStarted.Handle)
+	if !strings.Contains(got, "PARKED_RECALL_UNCONDITIONAL_OK") {
+		t.Fatalf("expected parked recall(job.output) output to contain marker, got %q", got)
+	}
 }
 
 func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtest.Fixture {
@@ -344,6 +420,12 @@ func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtes
 		SourceObserver: orig.SourceObserver,
 	}))
 	rt.Host.Commands.SetBackgroundRegistry(fixture.Background)
+	recallSvc := recall.NewService(fixture.Database, "")
+	recallSvc.SetRecordAuthorizer(native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry()))
+	testutil.FailErr(t, "bind recall job.output view", native.BindRecallDomainViews(recallSvc, native.DomainViewBindings{
+		JobOutput: (&command.CommandOutputTool{Registry: fixture.Background}).Run,
+	}))
+	testutil.FailErr(t, "register recall tool", native.RegisterRecallTool(rt.Host.Registry, recallSvc))
 	return fixture
 }
 
