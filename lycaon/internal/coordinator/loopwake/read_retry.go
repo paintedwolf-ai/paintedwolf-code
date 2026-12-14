@@ -216,21 +216,6 @@ func (l *Nudges) hasReadRetryPending(sessionID string) bool {
 	return has
 }
 
-func (l *Nudges) readRetryArmed(sessionID string) bool {
-	if l == nil {
-		return false
-	}
-	val, ok := l.pendingQueues.Load(strings.TrimSpace(sessionID))
-	if !ok {
-		return false
-	}
-	st := &val.(*sessionNudgeQueue).retry
-	st.mu.Lock()
-	armed := st.armed
-	st.mu.Unlock()
-	return armed
-}
-
 func (l *Nudges) resetReadRetryAttempts(sessionID string) {
 	if l == nil {
 		return
