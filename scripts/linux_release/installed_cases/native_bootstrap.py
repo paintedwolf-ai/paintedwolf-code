@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..campaign.environment import package_inventory, package_inventory_arguments
 from ..campaign.runtime import bind
+from ..installed_evidence import ReleaseSnapshot
 from .native_workflows import PACKAGE, native_lock, prepare_install, query
 from .native_package.native import command, current_package, operations
 from .native_package.payload import inspect
@@ -107,8 +108,8 @@ def bootstrap(final, source, artifact_id, packages: Path, install: Path, output:
                 if len(json.dumps(inventory).encode()) > 1 << 20:
                     raise ValueError('bootstrap inventory exceeds its independent observation bound')
                 report['inventory'] = inventory
-                report['snapshot'] = {'kind': 'package-inventory', 'value': hashlib.sha256(
-                    json.dumps(inventory, sort_keys=True).encode()).hexdigest(), 'channel': None}
+                report['snapshot'] = ReleaseSnapshot(kind='package-inventory', value=hashlib.sha256(
+                    json.dumps(inventory, sort_keys=True).encode()).hexdigest(), channel=None)
             except (OSError, ValueError) as error:
                 observations['inventory_error_type'] = type(error).__name__
             finally:
@@ -209,8 +210,8 @@ def verify(root: Path, execution: dict, artifact: dict) -> dict:
             or type(inventory['exit_code']) is not int or inventory['exit_code'] != 0
             or not isinstance(inventory['stdout'], str) or not inventory['stdout'] or inventory['stderr'] != ''):
         raise ValueError('bootstrap inventory is not the complete independent native package observation')
-    expected_snapshot = {'kind': 'package-inventory', 'value': hashlib.sha256(
-        json.dumps(inventory, sort_keys=True).encode()).hexdigest(), 'channel': None}
+    expected_snapshot = ReleaseSnapshot(kind='package-inventory', value=hashlib.sha256(
+        json.dumps(inventory, sort_keys=True).encode()).hexdigest(), channel=None)
     if report['snapshot'] != expected_snapshot:
         raise ValueError('bootstrap snapshot differs from its independently retained postinstall inventory')
     return report

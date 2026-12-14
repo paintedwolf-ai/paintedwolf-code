@@ -3,6 +3,25 @@
 from typing import TypedDict
 
 
+class DiagnosticPackage(TypedDict):
+    file: str
+    source_path: str
+    sha256: str
+    bytes: int
+
+
+class PartialDiagnostics(TypedDict):
+    format_version: int
+    scope: str
+    source_commit: str
+    source_tree: str
+    controller_commit: str
+    complete_candidate: bool
+    installed_qualified: bool
+    publication_authority: bool
+    packages: list[DiagnosticPackage]
+
+
 class CandidatePackage(TypedDict):
     family: str
     file: str
