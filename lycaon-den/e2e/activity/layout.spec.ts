@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import type { AgentWatch, StandingWatch } from "../../src/api/types.ts";
 import { activateProject, apiCreateProjectWithRoot, e2eTempDir, e2eUniqueLabel, gotoShell, webE2e } from "../helpers.ts";
-import { captureActivity, sizeActivity } from "./geometry.ts";
+import { captureActivity, capturePane, sizeActivity } from "./geometry.ts";
 
 webE2e("Populated Activity and proposal review keep their inset and controls at narrow widths", async ({ page, request }, info) => {
   await page.setViewportSize({ width: 1800, height: 1000 });
@@ -32,7 +32,7 @@ webE2e("Populated Activity and proposal review keep their inset and controls at 
   const blueprints = page.getByTestId("project-blueprints-view").locator(".den-browse-stage");
   await expect(blueprints.getByTestId("project-blueprints-empty")).toBeVisible();
   await sizeActivity(blueprints, 584, 744);
-  await blueprints.screenshot({ path: info.outputPath("activity-blueprints.png"), animations: "disabled" });
+  await capturePane(blueprints, info, "blueprints");
   const header = await blueprints.locator(".den-browse-chrome").evaluate(el => el.getBoundingClientRect().height);
   await page.getByTestId("project-running-entry").click();
   const stage = page.getByTestId("project-running-view");

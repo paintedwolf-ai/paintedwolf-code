@@ -1,4 +1,4 @@
-import { captureActivity, sizeActivity } from "./geometry.ts";
+import { activityGeometry, captureActivity, sizeActivity } from "./geometry.ts";
 import { expect } from "@playwright/test";
 import { activateProject, apiCreateProjectWithRoot, e2eTempDir, e2eUniqueLabel, gotoShell, webE2e } from "../helpers.ts";
 
@@ -137,7 +137,15 @@ webE2e("Activity keeps the default editor on one page and wraps settings within 
       const footer = pane.querySelector(".den-stage-activity-footer")!.getBoundingClientRect();
       return control.top >= editor.top && control.bottom <= footer.top && footer.bottom <= pane.getBoundingClientRect().bottom + 1;
     })).toBe(true);
-    await captureActivity(stage, info, "settings-" + width);
+    await viewport.evaluate(element => { element.scrollTop = 0; });
+    const before = await activityGeometry(stage);
+    await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    const after = await activityGeometry(stage);
+    expect(after.viewport!.scrollTop).toBeGreaterThan(before.viewport!.scrollTop);
+    expect(after.chrome).toEqual(before.chrome);
+    expect(after.footer).toEqual(before.footer);
+    expect(after.lastField!.y + after.lastField!.height).toBeLessThanOrEqual(after.footer!.y);
+    await captureActivity(stage, info, "settings-" + width, before);
   }
   await sizeActivity(stage, 320, 480);
   await stage.getByTestId("standing-watch-editor-save").press("Enter");
