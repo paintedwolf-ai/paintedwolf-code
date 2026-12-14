@@ -191,44 +191,23 @@ func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing
 	}
 }
 
-func TestProjectedScanRecallViewAuthority(t *testing.T) {
-	scopes := sandbox.PathScopeRegistry{}
-	parseProfile := func(raw string) sandbox.ToolProfile {
-		t.Helper()
-		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
-		testutil.FailErr(t, "parse profile", err)
-		return p
-	}
-	factsFor := func(p sandbox.ToolProfile, offered, deferred []string, rootCount int, proj map[string]map[string]any) map[string]any {
-		t.Helper()
-		reader, err := prompts.NewReader(prompts.HostFacts{
-			Profiles:  []sandbox.ToolProfile{p},
-			RootCount: rootCount,
-			HasGit:    rootCount > 0,
-		}, prompts.TurnProjection{
-			ProfileID:        p.ID,
-			Plan:             toolsurface.Compile(offered, deferred),
-			Offered:          offered,
-			ProjectedSchemas: proj,
-		})
-		testutil.FailErr(t, "NewReader", err)
-		return reader.Facts()
-	}
+type projectedScanRecallViewCase struct {
+	name               string
+	yaml               string
+	offered            []string
+	deferred           []string
+	roots              int
+	proj               map[string]map[string]any
+	wantList           bool
+	wantSummary        bool
+	wantFindings       bool
+	wantCompare        bool
+	wantDrill          bool
+	wantCanReqFindings bool
+}
 
-	cases := []struct {
-		name               string
-		yaml               string
-		offered            []string
-		deferred           []string
-		roots              int
-		proj               map[string]map[string]any
-		wantList           bool
-		wantSummary        bool
-		wantFindings       bool
-		wantCompare        bool
-		wantDrill          bool
-		wantCanReqFindings bool
-	}{
+func projectedScanRecallViewCases() []projectedScanRecallViewCase {
+	return []projectedScanRecallViewCase{
 		{
 			name:      "scan_list_only",
 			yaml:      "id: p\ntools:\n  recall: sticky\nrecall_views: [scan.list]\n",
@@ -332,8 +311,33 @@ func TestProjectedScanRecallViewAuthority(t *testing.T) {
 			wantDrill:    true,
 		},
 	}
+}
 
-	for _, tc := range cases {
+func TestProjectedScanRecallViewAuthority(t *testing.T) {
+	scopes := sandbox.PathScopeRegistry{}
+	parseProfile := func(raw string) sandbox.ToolProfile {
+		t.Helper()
+		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
+		testutil.FailErr(t, "parse profile", err)
+		return p
+	}
+	factsFor := func(p sandbox.ToolProfile, offered, deferred []string, rootCount int, proj map[string]map[string]any) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: rootCount,
+			HasGit:    rootCount > 0,
+		}, prompts.TurnProjection{
+			ProfileID:        p.ID,
+			Plan:             toolsurface.Compile(offered, deferred),
+			Offered:          offered,
+			ProjectedSchemas: proj,
+		})
+		testutil.FailErr(t, "NewReader", err)
+		return reader.Facts()
+	}
+
+	for _, tc := range projectedScanRecallViewCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			p := parseProfile(tc.yaml)
 			f := factsFor(p, tc.offered, tc.deferred, tc.roots, tc.proj)

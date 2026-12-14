@@ -474,22 +474,40 @@ func TestMetadataProjectRecallMetaRegisteredViewAuthority(t *testing.T) {
 
 	t.Run("deferred_live_op_omitted_while_generic_recall_preserved", func(t *testing.T) {
 		prof, err := sandbox.ParseToolProfile([]byte(
-			"id: worker_deferred\ndescription: generic recall with deferred worker_history\ntools:\n  recall: sticky\n  worker_history: true\nrecall_views: [scan.summary]\n",
+			"id: worker_deferred\ndescription: generic recall with deferred command_output\ntools:\n  recall: sticky\n  command_output: true\nrecall_views: [scan.summary]\n",
 		), sandbox.PathScopeRegistry{})
 		testutil.FailErr(t, "ParseToolProfile", err)
 		exec := newProductionRecallExecutor(t, []sandbox.ToolProfile{prof}, nil, nil)
+		customReg := recall.NewStockRecordRegistry()
+		testutil.FailErr(t, "register live op view", customReg.Register(recall.ViewSpec{
+			Name:         "job.output",
+			Operation:    "command_output",
+			Description:  "Live command output view.",
+			ParamsSchema: map[string]any{"type": "object", "additionalProperties": false},
+			Handler: func(context.Context, recall.Caller, map[string]any) (*recall.RecordResult, error) {
+				return &recall.RecordResult{View: "job.output", Status: "ok"}, nil
+			},
+		}))
+		exec.Metadata.SetRecallRecordRegistry(customReg)
 		listed, err := exec.Metadata.List(ctx, platform.ToolFilter{ProfileID: prof.ID})
 		testutil.FailErr(t, "List", err)
-		if len(listed) != 1 || listed[0].Name != recall.ToolName {
+		var recallMeta *tools.ToolMeta
+		for i := range listed {
+			if listed[i].Name == recall.ToolName {
+				recallMeta = &listed[i]
+				break
+			}
+		}
+		if recallMeta == nil {
 			t.Fatalf("expected generic recall offered, got %+v", listed)
 		}
-		if slices.Contains(listed[0].RecallViews, "worker.history") {
-			t.Fatalf("deferred worker.history must not be stamped into RecallViews: %v", listed[0].RecallViews)
+		if slices.Contains(recallMeta.RecallViews, "job.output") {
+			t.Fatalf("deferred job.output must not be stamped into RecallViews: %v", recallMeta.RecallViews)
 		}
-		if !slices.Contains(listed[0].RecallViews, "scan.summary") {
-			t.Fatalf("expected scan.summary in RecallViews, got %v", listed[0].RecallViews)
+		if !slices.Contains(recallMeta.RecallViews, "scan.summary") {
+			t.Fatalf("expected scan.summary in RecallViews, got %v", recallMeta.RecallViews)
 		}
-		props, _ := listed[0].ArgsSchema["properties"].(map[string]any)
+		props, _ := recallMeta.ArgsSchema["properties"].(map[string]any)
 		if _, hasQuery := props["query"]; !hasQuery {
 			t.Fatalf("expected generic recall query property preserved, got %+v", props)
 		}

@@ -147,9 +147,6 @@ func parseToolProfileWithLiveCheck(data []byte, scopes PathScopeRegistry, liveCh
 	if err != nil {
 		return ToolProfile{}, err
 	}
-	if err := validateRecallViews(raw.ID, raw.RecallViews); err != nil {
-		return ToolProfile{}, err
-	}
 	tools, sticky, deferred, denies, viewGrants, viewDenies, recordOnly := applyLegacyRecallCompatibility(raw.Tools, raw.DenyTools, raw.RecallViews, raw.DenyRecallViews, liveCheck)
 	if deferred["request_tools"] {
 		return ToolProfile{}, fmt.Errorf("profile %q: request_tools is the deferral recovery path and cannot itself defer — mark it sticky or omit it", raw.ID)
@@ -233,22 +230,6 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 			return fmt.Errorf("profile %q repeats watch condition %q", profileID, condition)
 		}
 		seen[condition] = struct{}{}
-	}
-	return nil
-}
-
-func validateRecallViews(profileID string, views []string) error {
-	known := KnownRecallViewOperations()
-	seen := make(map[string]struct{}, len(views))
-	for _, view := range views {
-		view = strings.TrimSpace(view)
-		if _, ok := known[view]; !ok {
-			return fmt.Errorf("profile %q has unknown recall view %q", profileID, view)
-		}
-		if _, duplicate := seen[view]; duplicate {
-			return fmt.Errorf("profile %q repeats recall view %q", profileID, view)
-		}
-		seen[view] = struct{}{}
 	}
 	return nil
 }
