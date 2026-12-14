@@ -318,7 +318,7 @@ func renderEditorActionsForReps(
 		ref := strings.TrimPrefix(action.Execution.PromptRef, "guidance/")
 		matched := false
 		for _, rep := range wReps {
-			if rep.ws.PackOverlayID != "stock" || rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
+			if rep.ws.Overlay.ID != "stock" || rep.ws.ToolProfile != preset.ToolProfile || rep.ws.Posture != api.SessionPostureBuild || rep.ws.ParentSessionMode != api.SessionModeAgent {
 				continue
 			}
 			if rep.auth.Reader.Held()["command_mutation"] != preset.Writes {
