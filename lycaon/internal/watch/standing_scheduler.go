@@ -280,16 +280,16 @@ func captureStandingGateBaseline(ctx context.Context, s *Store, projectID string
 		}
 		return persistedGateBaseline{Kind: "git_ref", GitState: formatGitRefState(oid, exists)}, nil
 	case "file_change":
-		snap, exceeded, reason, err := scanBoundedManifest(grant.Path, gate.Path, gate.Glob)
+		ord, err := currentProjectLedgerOrdinal(s, ctx, projectID)
+		if err != nil {
+			return persistedGateBaseline{}, err
+		}
+		snap, exceeded, reason, err := scanBoundedManifest(ctx, grant.Path, gate.Path, gate.Glob)
 		if err != nil {
 			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: err.Error()}
 		}
 		if exceeded {
 			return persistedGateBaseline{}, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "gate.path", Message: "gate scope exceeded manifest budget: " + reason}
-		}
-		ord, err := currentProjectLedgerOrdinal(s, ctx, projectID)
-		if err != nil {
-			return persistedGateBaseline{}, err
 		}
 		return persistedGateBaseline{Kind: "file_change", Manifest: snap, LedgerOrd: ord}, nil
 	default:
@@ -342,61 +342,18 @@ func evaluateStandingGate(ctx context.Context, e *StandingEngine, sw StandingWat
 		return false, string(curRaw), nil
 	}
 	owner := Owner{Kind: OwnerPerson, ProjectID: sw.ProjectID, OwnerPersonID: sw.OwnerPersonID}
-	effects, _, eErr := queryNewLedgerEffects(e.store, ctx, sw.WatchID, owner, grant, prev.LedgerOrd)
-	if eErr != nil {
-		return false, "", eErr
+	effects, err := queryNewLedgerEffects(e.store, ctx, sw.WatchID, owner, grant, *sw.Gate, prev.LedgerOrd, cur.LedgerOrd)
+	if err != nil {
+		return false, "", err
 	}
-	covered := map[string]bool{}
-	for _, eff := range effects {
-		if !selectorMatchesRelPath(eff.Path, sw.Gate.Path, sw.Gate.Glob) &&
-			(eff.FromPath == "" || !selectorMatchesRelPath(eff.FromPath, sw.Gate.Path, sw.Gate.Glob)) {
-			continue
-		}
-		covered[eff.Path] = true
-		if eff.FromPath != "" {
-			covered[eff.FromPath] = true
-		}
-		if !eff.IsOwn {
+	if prev.Manifest == nil {
+		prev.Manifest = map[string]string{}
+	}
+	for _, effect := range effects {
+		if !effect.IsOwn {
 			return true, string(curRaw), nil
 		}
+		applyLedgerEffect(prev.Manifest, effect)
 	}
-	diffs := diffManifests(prev.Manifest, cur.Manifest)
-	for _, d := range diffs {
-		if covered[d.path] || (d.fromPath != "" && covered[d.fromPath]) {
-			continue
-		}
-		if _, _, isOwn := lookupLatestPathEffect(e.store, ctx, sw.WatchID, owner, grant, d.path, d.afterDigest); !isOwn {
-			return true, string(curRaw), nil
-		}
-	}
-	return false, string(curRaw), nil
-}
-
-func isStandingWatchRunSession(ctx context.Context, s *Store, watchID, sessionID, jobID string) bool {
-	watchID, sessionID, jobID = strings.TrimSpace(watchID), strings.TrimSpace(sessionID), strings.TrimSpace(jobID)
-	if watchID == "" || (sessionID == "" && jobID == "") {
-		return false
-	}
-	var matched int
-	if sessionID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (
-			SELECT session_id FROM standing_watch_chat_provenance WHERE watch_id = ? AND session_id = ?
-			UNION ALL
-			SELECT st.id FROM sessions st JOIN standing_watch_chat_provenance p ON p.session_id = st.parent_session_id WHERE p.watch_id = ? AND st.id = ?
-			UNION ALL
-			SELECT r.session_id FROM watch_runs r WHERE r.watch_id = ? AND r.session_id = ? AND r.status IN ('running', 'waiting_for_owner')
-		)`, watchID, sessionID, watchID, sessionID, watchID, sessionID).Scan(&matched)
-		if err == nil && matched > 0 {
-			return true
-		}
-	}
-	if jobID != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs wj
-			JOIN standing_watch_chat_provenance p ON p.session_id = wj.parent_session_id
-			WHERE p.watch_id = ? AND wj.id = ?`, watchID, jobID).Scan(&matched)
-		if err == nil && matched > 0 {
-			return true
-		}
-	}
-	return false
+	return len(diffManifests(prev.Manifest, cur.Manifest)) > 0, string(curRaw), nil
 }

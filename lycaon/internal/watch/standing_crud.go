@@ -189,6 +189,9 @@ func (e *StandingEngine) Create(ctx context.Context, actorPersonID string, in St
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", watchID, "", 1); err != nil {
 		return StandingWatch{}, err
 	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, db.UniqueConflict(err)
 	}
@@ -308,6 +311,9 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
 	if err := commitStandingTx(e, tx); err != nil {
@@ -737,6 +743,9 @@ func commitStandingUpdate(
 		}
 	}
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", current.ProjectID, "", current.WatchID, "", nextRev); err != nil {
+		return err
+	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
 		return err
 	}
 	return db.UniqueConflict(commitStandingTx(e, tx))
