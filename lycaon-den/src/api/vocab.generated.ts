@@ -177,6 +177,7 @@ import type {
   PromptCacheTier,
   PromptReferenceKind,
   ProviderEndpointStyle,
+  ProviderPickerGroup,
   QueueMutateOp,
   RedactionKind,
   RedactionSource,
@@ -2116,6 +2117,12 @@ export const PROVIDER_ENDPOINT_STYLE = {
   REGION: "region",
   DERIVED: "derived",
 } as const satisfies Record<string, ProviderEndpointStyle>;
+
+export const PROVIDER_PICKER_GROUP = {
+  LOCAL: "local",
+  CLOUD: "cloud",
+  CUSTOM: "custom",
+} as const satisfies Record<string, ProviderPickerGroup>;
 
 export const QUEUE_MUTATE_OP = {
   REORDER: "reorder",
