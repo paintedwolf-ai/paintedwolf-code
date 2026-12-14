@@ -203,7 +203,7 @@ func TestRealGrantDecisionsAcrossCategoriesAndScopes(t *testing.T) {
 		Scope:     hitl.ApprovalGrantScopeDevice,
 		ProjectID: "proj-1",
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryHost, Pattern: "api.example.com"},
-		Witness:   hitl.BoundaryWitness(false),
+		Witness:   hitl.BoundaryWitness(hitl.Contained{}),
 		GrantedAt: now,
 	}
 	if applied, err := gateImpl.ApplyGrant(hostDeviceGrant); err != nil || !applied {
