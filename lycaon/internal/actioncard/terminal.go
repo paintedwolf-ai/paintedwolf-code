@@ -22,15 +22,11 @@ func terminalResult(in ResultInput) Parts {
 	}
 	step := toolpresentation.SessionStep(result.Tool)
 	parts.Facts = append(parts.Facts, api.ActionFact{Kind: api.ActionFactSteps, Count: 1, Unit: "actions", Sequence: []string{step}})
-	switch {
-	case resultStatus(result) == statusError:
+	parts.RequireStatedResult = true
+	if resultStatus(result)==statusError {
 		parts.Row = []api.ActionFactKind{api.ActionFactResult}
-	case step == "close":
-		parts.Facts = append(parts.Facts, resultFact(api.ActionResultOutcomeCompleted))
-		parts.Row = []api.ActionFactKind{api.ActionFactResult, api.ActionFactSteps}
-	default:
-		parts.Facts = append(parts.Facts, processFact("running"))
-		parts.Row = []api.ActionFactKind{api.ActionFactSteps}
+	} else {
+		parts.Row = []api.ActionFactKind{api.ActionFactResult,api.ActionFactSteps}
 	}
 	if handle := terminalHandle(result); handle != "" {
 		parts.Opener = &api.ActionOpener{Kind: "terminal", ProcessHandle: handle}

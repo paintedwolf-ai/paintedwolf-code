@@ -38,6 +38,8 @@ type Parts struct {
 	Opener    *api.ActionOpener
 	FoldKey   string
 	OmitTook  bool
+	// A successful observation of a session does not complete that session.
+	RequireStatedResult bool
 }
 
 // presenter adds one family's facts, preview, opener and fold to the facts
@@ -115,7 +117,15 @@ func ForResult(in ResultInput) *api.ActionDescriptor {
 		label = parts.Label
 	}
 	facts := append(append(parts.Facts, result.CardFacts...), typedFacts(result)...)
-	facts = append(facts, statusFacts(result, facts)...)
+	if parts.RequireStatedResult {
+		status:=resultStatus(result)
+		settled:=status==statusDone && (result.Outcome=="" || result.Outcome==api.ToolResultOutcomeCompleted) &&
+			(result.Invocation==nil || result.Invocation.Status==api.InvocationStatusCompleted)
+		if !settled {
+			facts = slices.DeleteFunc(facts,func(f api.ActionFact)bool{return f.Kind==api.ActionFactResult && (status==statusError || f.Outcome==api.ActionResultOutcomeCompleted)})
+		}
+	}
+	facts = append(facts, statusFacts(result, facts, parts.RequireStatedResult)...)
 	if !parts.OmitTook {
 		if took, ok := invocationTook(result.Invocation); ok {
 			facts = append(facts, took)

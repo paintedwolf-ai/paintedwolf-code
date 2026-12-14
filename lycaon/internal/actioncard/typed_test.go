@@ -146,8 +146,8 @@ func TestStatedFactsJoinTheCardAndFamilyFactsWin(t *testing.T) {
 		t.Fatalf("loaded tools card %+v", d)
 	}
 	session := api.ToolResult{Tool: "terminal_close", ToolArgs: map[string]any{"id": "t"}, CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "failed"}}}
-	if got, _ := fact(ForResult(ResultInput{Result: session}).Facts, api.ActionFactResult); got.Outcome != "completed" {
-		t.Fatalf("a stated fact replaced the family's: %+v", got)
+	if got, _ := fact(ForResult(ResultInput{Result: session}).Facts, api.ActionFactResult); got.Outcome != api.ActionResultOutcomeFailed {
+		t.Fatalf("stated failure was lost: %+v", got)
 	}
 }
 

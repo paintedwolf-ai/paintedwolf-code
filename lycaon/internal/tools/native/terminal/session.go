@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Tool names for the terminal session family.
@@ -101,4 +102,15 @@ func mapTerminalLifecycleReject(err error, id string) error {
 		data["id"] = id
 	}
 	return &toolrejection.ToolReject{Code: code, Data: data}
+}
+
+// Observing a process exit says nothing about whether its command succeeded.
+func stateProcess(out *tools.ToolInvocationOut, running bool) {
+	state:="finished"
+	if running {state="running"}
+	out.StateCardFact(api.ActionFact{Kind:api.ActionFactProcess,State:state})
+}
+
+func stateClosed(out *tools.ToolInvocationOut) {
+	out.StateCardFact(api.ActionFact{Kind:api.ActionFactResult,Outcome:api.ActionResultOutcomeCompleted})
 }
