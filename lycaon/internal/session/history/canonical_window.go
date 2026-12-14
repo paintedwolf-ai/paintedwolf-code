@@ -160,7 +160,7 @@ func (m *Service) restoreCanonicalTail(ctx context.Context, sess *api.Session, v
 	return tail, true, nil
 }
 
-func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig) ([]api.Message, bool) {
+func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
 		return nil, false
 	}
@@ -188,14 +188,20 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	// The restored tail holds its start across appends like any other cutoff.
 	alloc := workingSetAllocation{rows: len(tail) + 1, tokens: budget, bytes: math.MaxInt / 2}
 	exchangeBounds := indexDraftExchanges(tail)
-	m.cutoffs.update(sess.ID, m.cutoffKey(ctx, sess, cfg, view), tail, func(st *cutoffState) {
-		at, advanced := selectCutoff(tail, alloc, st.tail.ord)
+	key := m.cutoffKey(ctx, sess, cfg, view)
+	if preview {
+		at, _ := selectCutoff(tail, alloc, m.cutoffs.peekTail(key, sess.ID, tail))
 		tail = tail[at:]
-		if advanced {
-			st.note(cutoffTailAdvanced)
-		}
-		st.tail = exchangeBounds.mark(tail[0])
-	})
+	} else {
+		m.cutoffs.update(sess.ID, key, tail, func(st *cutoffState) {
+			at, advanced := selectCutoff(tail, alloc, st.tail.ord)
+			tail = tail[at:]
+			if advanced {
+				st.note(cutoffTailAdvanced)
+			}
+			st.tail = exchangeBounds.mark(tail[0])
+		})
+	}
 	tailStart := exchangeBounds.minOrd(tail[0])
 	if len(tail) == 0 || tailStart <= 1 || tailStart > view.Continuation.ThroughOrd {
 		return nil, false

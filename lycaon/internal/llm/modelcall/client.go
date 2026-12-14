@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,6 +37,9 @@ type RequestDebug struct {
 	// ReaderFingerprint identifies the prompt Reader this request projects;
 	// empty when its host facts were unavailable.
 	ReaderFingerprint string
+	// LoadedTools lists the request-local loaded tools projected onto this
+	// request after any budget bounding, sorted by name.
+	LoadedTools []string
 	// HistoryCut records where fitted history starts for prefix-reuse attribution.
 	HistoryCut HistoryCutFacts
 }
@@ -96,6 +100,7 @@ type CompletionRequest struct {
 	AttemptBudget         *CompletionBudget                     `json:"-" yaml:"-"`
 	ThinkingOverride      *ThinkingOverride                     `json:"-" yaml:"-"`
 	ThinkingOverrideStyle modelinfo.ThinkStyle                  `json:"-" yaml:"-"`
+	CatalogRules          *providerprofile.CatalogRules         `json:"-" yaml:"-"`
 	ControlCapture        *RequestControlCapture                `json:"-" yaml:"-"`
 	// Urgency orders this request against others for shared local compute.
 	Urgency       RequestUrgency `json:"-" yaml:"-"`
@@ -115,6 +120,16 @@ type CompletionRequest struct {
 	MaxTokens int
 	// ResponseFormat requests structured output.
 	ResponseFormat *ResponseFormat
+}
+
+// EffectiveCatalogRules returns the pinned catalog-rules generation stamped by
+// route resolution, or pins the currently active generation for unbound
+// standalone provider calls.
+func (r CompletionRequest) EffectiveCatalogRules() *providerprofile.CatalogRules {
+	if r.CatalogRules != nil {
+		return r.CatalogRules
+	}
+	return providerprofile.ActiveCatalogRules()
 }
 
 // ToolUse says whether the model may call a request's tools.

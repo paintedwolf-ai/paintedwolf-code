@@ -41,7 +41,7 @@ func ProgramSyntaxObservation(tool string, err error) *toolrejection.ToolReject 
 		facts["reason"] = diagnostic.Expected
 		facts["diagnostic_top_level"] = !diagnostic.Sourced
 		if !diagnostic.Sourced {
-			facts["command_execution"] = "not_started"
+			facts["command_execution"] = string(toolcontract.CommandExecutionNotStarted)
 		}
 		if diagnostic.Limit != "" {
 			facts["limit_id"], facts["resource_unit"] = diagnostic.Limit, diagnostic.Unit

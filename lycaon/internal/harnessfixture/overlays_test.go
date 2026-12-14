@@ -56,7 +56,7 @@ func TestPreparedOverlaysUseRealQueueAndConflict(t *testing.T) {
 		if index == 1 {
 			wantStatus = "partial"
 		}
-		if task.Result == nil || task.Result.Status != wantStatus || task.Result.CompletionReport == nil || task.Result.CompletionReport.LegStatus != wantStatus || prepared.ResultStatus != wantStatus {
+		if task.Result == nil || task.Result.Status != wantStatus || task.Result.CompletionReport == nil || string(task.Result.CompletionReport.LegStatus) != wantStatus || prepared.ResultStatus != wantStatus {
 			t.Fatalf("worker return did not preserve %s: %+v", wantStatus, task.Result)
 		}
 		child, err := sessions.Sessions.Get(t.Context(), task.ChildSessionID)

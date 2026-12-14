@@ -77,7 +77,8 @@ type streamLiteResult struct {
 
 func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provider, model, systemPrompt, userPrompt string, maxTokens int, onDelta func(delta string)) streamLiteResult {
 	observe := r.observingLiteSlot(ctx, p)
-	today, todayErr := guidance.RenderTodayLine(ctx, time.Now(), ResolveModelCutoff(model))
+	rules := r.catalogRules()
+	today, todayErr := guidance.RenderTodayLine(ctx, time.Now(), rules.ResolveModelCutoffFor(p.Profile().ModelIDNamespace, model))
 	if todayErr != nil {
 		return streamLiteResult{setupErr: todayErr}
 	}
@@ -87,9 +88,10 @@ func (r *RegistrySummarizer) streamLite(ctx context.Context, p modelcall.Provide
 			{Role: api.MessageRoleSystem, Content: today + "\n\n" + systemPrompt, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted},
 			{Role: api.MessageRoleUser, Content: userPrompt, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted},
 		}),
-		Debug:     modelcall.RequestDebug{Purpose: r.Purpose},
-		Think:     modelcall.ThinkOff,
-		MaxTokens: r.answerTokens(ctx, p, model, maxTokens),
+		Debug:        modelcall.RequestDebug{Purpose: r.Purpose},
+		CatalogRules: rules,
+		Think:        modelcall.ThinkOff,
+		MaxTokens:    r.answerTokensWith(ctx, rules, p, model, maxTokens),
 	}
 	req = r.utilityRequest(ctx, req)
 	adm := r.newUtilityAdmission(p, r.utilityClass())
