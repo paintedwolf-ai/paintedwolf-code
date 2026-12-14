@@ -309,6 +309,10 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 
 var reachPointerPattern = regexp.MustCompile(`@output/reach/[A-Za-z0-9._-]+\.txt`)
 
+type noopTurnSurface struct{}
+
+func (noopTurnSurface) PromptTurnSurfaceID(string) string { return "" }
+
 func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	// Warm Go grammar once so steady-state 25 ms foreground budget is exercised.
 	_ = repomap.TagsFromBytes(t.Context(), "warm.go", []byte("package warm\nfunc w() {}\n"))
@@ -388,6 +392,7 @@ func TestEndToEndCommandDeliveryToOARNoteAndAuthorizedReachRead(t *testing.T) {
 	pfSvc := policyfacts.New(nil)
 	pfSvc.SetPipeline(pipeline)
 	pfSvc.SetSources(nil, nil, nil, fb, nil)
+	pfSvc.SetSurface(noopTurnSurface{})
 	pfSvc.SetSourceNav(navSvc)
 
 	// 1. Run a REAL command reading pkg/target.go so SourceNav facts come from production command delivery.
