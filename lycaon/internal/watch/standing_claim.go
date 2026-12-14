@@ -119,7 +119,7 @@ func (e *StandingEngine) AdmitRunTx(ctx context.Context, tx *sql.Tx, runID, sess
 	if err := json.Unmarshal([]byte(snapshot), &sw); err != nil {
 		return err
 	}
-	if _, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, runWatch); err != nil {
+	if err := e.verifyRunTargetTx(ctx, tx, sw); err != nil {
 		return err
 	}
 	stopped, err := isStoppedTx(ctx, tx, sessionID)
@@ -245,4 +245,36 @@ func (e *StandingEngine) RunAdmission(runID, sessionID string, admitted func()) 
 
 func (e *StandingEngine) TargetUnavailable(ctx context.Context, sw StandingWatch) error {
 	return suspendStanding(ctx, e, sw, "target_unavailable")
+}
+
+// Both chat linkage and submission admission must still own a usable target.
+func (e *StandingEngine) verifyRunTargetTx(ctx context.Context, tx *sql.Tx, sw StandingWatch) error {
+	current, err := e.reviewedWatch(ctx, tx, sw.OwnerPersonID, sw.ProjectID, sw.WatchID, sw.Revision, runWatch)
+	if err != nil {
+		return err
+	}
+	return verifyNewChatRoot(ctx, tx, current.ProjectID, current.Target)
+}
+
+// The root can disappear between eligibility and the host opening a chat.
+// Recheck only an unadmitted reservation after the host transaction rolled back.
+func (e *StandingEngine) suspendFailedReservationTx(ctx context.Context, tx *sql.Tx, runID string) (bool, error) {
+	var projectID, watchID string
+	err := tx.QueryRowContext(ctx, `SELECT r.project_id,r.watch_id FROM watch_runs r JOIN watch_registrations w ON w.watch_id=r.watch_id AND w.revision=r.config_generation
+ WHERE r.run_id=? AND r.status='queued' AND r.reserved_at IS NOT NULL AND r.started_at IS NULL`, runID).Scan(&projectID, &watchID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	sw, err := getStandingWatch(ctx, tx, projectID, watchID, e.store.clock.Now())
+	if err != nil {
+		return false, err
+	}
+	reason, err := standingAccessLoss(ctx, e, tx, sw)
+	if reason == "" || err != nil {
+		return false, err
+	}
+	return true, suspendStandingTx(ctx, e, tx, sw, reason)
 }
