@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,23 +62,15 @@ type continuedTransportClient struct {
 }
 
 func (c *continuedTransportClient) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	hasWait, hasCmdOut := false, false
+	hasWait := false
 	for _, td := range req.Tools {
-		switch td.Name {
-		case "wait":
+		if td.Name == "wait" {
 			hasWait = true
-		case "command_output":
-			hasCmdOut = true
 		}
 	}
 	if !hasWait {
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
 			ID: "load-wait", Name: "request_tools", Args: map[string]any{"need": "wait"},
-		}}}, nil
-	}
-	if !hasCmdOut {
-		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "load-cmd-out", Name: "request_tools", Args: map[string]any{"need": "command_output"},
 		}}}, nil
 	}
 	switch c.step.Add(1) {
@@ -132,8 +125,13 @@ func (c *continuedTransportClient) Complete(ctx context.Context, req modelcall.C
 	case 6:
 		hdl, _ := c.observedHandle.Load().(string)
 		return &modelcall.Completion{ToolCalls: []wire.ToolCall{{
-			ID: "cmd-out-after", Name: "command_output",
-			Args: map[string]any{"handle": hdl, "cursor": 0},
+			ID: "cmd-out-after", Name: "recall",
+			Args: map[string]any{
+				"record": map[string]any{
+					"view":   "job.output",
+					"params": map[string]any{"handle": hdl, "cursor": 0},
+				},
+			},
 		}}}, nil
 	default:
 		return &modelcall.Completion{Content: "Post-exit checks finished."}, nil
@@ -428,7 +426,16 @@ func TestGitSSHTransportDeliveryParityAndReceiptReopen(t *testing.T) {
 		}
 
 		cmdOutRaw := rawToolResult(t, h, cont.session, "cmd-out-after")
-		assertRenderedTransportDenied(t, "command_output", cmdOutRaw, wantDest)
+		_, cmdOutJSON, _, ok := hostmarker.SplitToolJSONBody(cmdOutRaw)
+		if !ok {
+			cmdOutJSON = cmdOutRaw
+		}
+		var cmdOutEnv recall.Result
+		testutil.FailErr(t, "decode recall(job.output) envelope", json.Unmarshal([]byte(cmdOutJSON), &cmdOutEnv))
+		if cmdOutEnv.Record == nil || cmdOutEnv.Record.View != "job.output" || cmdOutEnv.Record.Status != "ok" {
+			t.Fatalf("unexpected recall(job.output) envelope: %+v", cmdOutEnv.Record)
+		}
+		assertRenderedTransportDenied(t, "recall(job.output)", cmdOutRaw, wantDest)
 
 		// Assert exactly one terminal wake delivery for the continued handle.
 		msgs, err := h.Store.Transcript.GetMessages(t.Context(), cont.session)

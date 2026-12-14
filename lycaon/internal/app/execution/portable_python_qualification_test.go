@@ -28,13 +28,16 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 // countingListener wraps a net.Listener and counts raw TCP accepts so denied
@@ -219,33 +222,32 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	testutil.FailErr(t, "run managed pytest via command tool", err)
 	// On hardened macOS (wazero interpreter), pytest import can exceed the
 	// synchronous command parking threshold (~30s) and return state="running"
-	// with a handle; poll command_output until completion.
+	// with a handle; poll recall(job.output) until completion.
 	var parked struct {
 		State  string `json:"state"`
 		Handle string `json:"handle"`
 	}
 	if json.Unmarshal([]byte(outPytest), &parked) == nil && parked.State == "running" && parked.Handle != "" {
-		deadline := time.Now().Add(180 * time.Second)
-		for time.Now().Before(deadline) {
-			time.Sleep(1 * time.Second)
-			polled, pollErr := fixture.Invoke(t, ctx, "command_output", map[string]any{"handle": parked.Handle}, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
-				tc.Identity.Agent = "implement"
-				tc.Turn.TurnOfferedToolNames = []string{"command", "command_output"}
-				tc.Host.SessionScratchDir = scratchDir
-				return rt.Host.Registry.Run(callCtx, "command_output", args, tc)
-			})
-			testutil.FailErr(t, "poll parked managed pytest via command_output", pollErr)
-			outPytest = polled
-			var nextState struct {
-				Running bool `json:"running"`
-			}
-			if json.Unmarshal([]byte(polled), &nextState) != nil || !nextState.Running {
-				break
-			}
-		}
+		outPytest = pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, parked.Handle)
 	}
 	if !strings.Contains(outPytest, "1 passed") {
 		t.Fatalf("expected managed pytest via command tool to pass, got: %q", outPytest)
+	}
+
+	// Explicitly exercise the parked command polling path via registered recall
+	// job.output on every host (independent of whether pytest parked above).
+	parkedStartOut, err := runCmd("implement", "", []string{"command"}, `echo PARKED_RECALL_OK &`)
+	testutil.FailErr(t, "launch parked background command", err)
+	var bgStarted struct {
+		Handle string `json:"handle"`
+	}
+	testutil.FailErr(t, "decode parked background command result", json.Unmarshal([]byte(parkedStartOut), &bgStarted))
+	if bgStarted.Handle == "" {
+		t.Fatalf("expected background handle from parked command, got %q", parkedStartOut)
+	}
+	parkedPolled := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, bgStarted.Handle)
+	if !strings.Contains(parkedPolled, "PARKED_RECALL_OK") {
+		t.Fatalf("expected parked recall(job.output) to return PARKED_RECALL_OK, got %q", parkedPolled)
 	}
 
 	out, err := runCmd("implement", "", []string{"python", "command"}, `echo prior_ok > prior.txt && python3 -c "print(1)"`)
@@ -265,6 +267,67 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	if !strings.Contains(outVenv, "PROJECT_VENV_PYTHON_OK") {
 		t.Fatalf("expected explicit project runner output, got: %q", outVenv)
 	}
+}
+
+func pollParkedCommandOutputViaRecall(
+	t *testing.T,
+	ctx context.Context,
+	fixture *programtest.Fixture,
+	rt execution.Runtime,
+	scratchDir, handle string,
+) string {
+	t.Helper()
+	var combined strings.Builder
+	var cursor any = 0
+	deadline := time.Now().Add(180 * time.Second)
+	for time.Now().Before(deadline) {
+		reqArgs := map[string]any{
+			"record": map[string]any{
+				"view":   "job.output",
+				"params": map[string]any{"handle": handle, "cursor": cursor},
+			},
+		}
+		polled, pollErr := fixture.Invoke(t, ctx, "recall", reqArgs, func(callCtx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+			offered := []string{"command", "recall"}
+			tc.Identity.Agent = "implement"
+			tc.Turn.TurnOfferedToolNames = offered
+			tc.Turn.TurnToolPlan = toolsurface.Compile(offered, nil)
+			tc.Turn.RecallViewGrants = map[string]bool{"job.output": true}
+			tc.Turn.TurnRootCount = 1
+			tc.Turn.TurnRootCountKnown = true
+			tc.Host.SessionScratchDir = scratchDir
+			callCtx = toolreach.WithRequest(callCtx, tools.TurnReach(tc))
+			return rt.Host.Registry.Run(callCtx, "recall", args, tc)
+		})
+		testutil.FailErr(t, "poll parked command via recall job.output", pollErr)
+		var env recall.Result
+		testutil.FailErr(t, "decode recall job.output envelope", json.Unmarshal([]byte(polled), &env))
+		if env.Record == nil || env.Record.View != "job.output" || env.Record.Status != "ok" {
+			t.Fatalf("unexpected recall job.output envelope: %+v", env.Record)
+		}
+		dataBytes, err := json.Marshal(env.Record.Data)
+		testutil.FailErr(t, "marshal recall job.output data", err)
+		var page struct {
+			Running    bool `json:"running"`
+			NextCursor any  `json:"next_cursor"`
+			Chunks     []struct {
+				Text string `json:"text"`
+			} `json:"chunks"`
+		}
+		testutil.FailErr(t, "decode recall job.output data", json.Unmarshal(dataBytes, &page))
+		for _, ch := range page.Chunks {
+			combined.WriteString(ch.Text)
+		}
+		if page.NextCursor != nil {
+			cursor = page.NextCursor
+		}
+		if !page.Running {
+			return combined.String()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("timed out polling parked handle %s via recall job.output (collected=%q)", handle, combined.String())
+	return ""
 }
 
 func bindInstalledCommandFixture(t *testing.T, rt execution.Runtime) *programtest.Fixture {
