@@ -142,6 +142,11 @@ import type {
   LogFormat,
   LoopbackHolderKind,
   ManagedFilesState,
+  ManagedSecretDelivery,
+  ManagedSecretFormat,
+  ManagedSecretOrigin,
+  ManagedSecretScope,
+  ManagedSecretUseOutcome,
   McpCheckRowStatus,
   McpCredentialWire,
   McpProviderClass,
@@ -1848,6 +1853,44 @@ export const MANAGED_FILES_STATE = {
   REMOVED: "removed",
   RETAINED: "retained",
 } as const satisfies Record<string, ManagedFilesState>;
+
+export const MANAGED_SECRET_DELIVERY = {
+  PENDING: "pending",
+  NOT_DISPATCHED: "not_dispatched",
+  WITHHELD: "withheld",
+  HANDED_OFF: "handed_off",
+  REDACTED: "redacted",
+} as const satisfies Record<string, ManagedSecretDelivery>;
+
+export const MANAGED_SECRET_FORMAT = {
+  BASE64URL: "base64url",
+  HEX: "hex",
+  ALPHANUMERIC: "alphanumeric",
+} as const satisfies Record<string, ManagedSecretFormat>;
+
+export const MANAGED_SECRET_ORIGIN = {
+  GENERATED: "generated",
+  ASK_USER_RESPONSE: "ask_user_response",
+  DETECTED: "detected",
+  FILE_MARKED: "file_marked",
+  COMPOSER_MARKED: "composer_marked",
+  SETTINGS_ENTERED: "settings_entered",
+  COOKIE_JAR: "cookie_jar",
+  TOKEN_JAR: "token_jar",
+} as const satisfies Record<string, ManagedSecretOrigin>;
+
+export const MANAGED_SECRET_SCOPE = {
+  CHAT: "chat",
+  PROJECT: "project",
+} as const satisfies Record<string, ManagedSecretScope>;
+
+export const MANAGED_SECRET_USE_OUTCOME = {
+  RESOLVED: "resolved",
+  REVOKED: "revoked",
+  AGENT_USE_EXPIRED: "agent_use_expired",
+  UNAVAILABLE: "unavailable",
+  OUT_OF_SCOPE: "out_of_scope",
+} as const satisfies Record<string, ManagedSecretUseOutcome>;
 
 export const MCP_CHECK_ROW_STATUS = {
   HEALTHY: "healthy",

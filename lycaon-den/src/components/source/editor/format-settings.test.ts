@@ -42,7 +42,7 @@ describe("declared line width", () => {
       for (const tool of priority) {
         used.add(tool);
         const remaining = sources.filter((entry) => !priority.slice(0, priority.indexOf(tool)).includes(entry.tool));
-        expect(declaredLineWidth(remaining.toReversed(), priority), path).toBe(width(tool));
+        expect(declaredLineWidth(remaining.reverse(), priority), path).toBe(width(tool));
         const closer = sources.map((entry) => entry.tool === tool ? source(tool, "sub/config", 132) : entry);
         expect(declaredLineWidth(closer, priority), path).toBe(132);
       }
@@ -57,7 +57,7 @@ describe("declared line width", () => {
       source(FORMAT_TOOL.PHPCS, "phpcs.xml", 100),
       source(FORMAT_TOOL.CHECKSTYLE, "checkstyle.xml", 110),
     ];
-    for (const order of [sources, sources.toReversed()]) {
+    for (const order of [sources, sources.slice().reverse()]) {
       expect(declaredLineWidth(order, formattersForPath("main.php"))).toBe(100);
       expect(declaredLineWidth(order, formattersForPath("Main.java"))).toBe(110);
       expect(declaredLineWidth(order, formattersForPath("main.ts"))).toBe(80);
