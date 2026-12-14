@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from release_distribution_contract import confirmation
-from release_distribution_contract.platforms import load_platforms, package_urls
+from release_distribution_contract.platforms import detached_signatures, load_platforms, package_urls
 from update_keys import load_registry, release_binding
 from updater_signature import rehearsal_signature
 
@@ -17,10 +17,10 @@ from updater_signature import rehearsal_signature
 ROOT = Path(__file__).resolve().parents[3]
 VERSION = "1.0.0-rc.1"
 ROWS = [
-    {"updater_key": "darwin-aarch64", "publication": "public", "package_extensions": ["dmg"], "updater_extension": "app.tar.gz"},
-    {"updater_key": "linux-x86_64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
-    {"updater_key": "linux-aarch64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
-    {"updater_key": "windows-x86_64", "publication": "candidate", "package_extensions": ["exe"], "updater_extension": "exe"},
+    {"updater_key": "darwin-aarch64", "runner": "macos-15", "artifact_arch": "aarch64", "goos": "darwin", "goarch": "arm64", "publication": "public", "package_extensions": ["dmg"], "updater_extension": "app.tar.gz"},
+    {"updater_key": "linux-x86_64", "runner": "ubuntu-24.04", "artifact_arch": "x86_64", "goos": "linux", "goarch": "amd64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
+    {"updater_key": "linux-aarch64", "runner": "ubuntu-24.04-arm", "artifact_arch": "aarch64", "goos": "linux", "goarch": "arm64", "publication": "public", "package_extensions": ["deb", "rpm"], "updater_extension": None},
+    {"updater_key": "windows-x86_64", "runner": "windows-2025", "artifact_arch": "x86_64", "goos": "windows", "goarch": "amd64", "publication": "candidate", "package_extensions": ["exe"], "updater_extension": "exe"},
 ]
 
 
@@ -91,6 +91,7 @@ class PublicPlatformTests(unittest.TestCase):
         for row in ROWS:
             stem = f"painted-wolf-code_v{VERSION}_{row['updater_key']}"
             names = [f"{stem}.{ext}{suffix}" for ext in row["package_extensions"] for suffix in ("", ".sha256")]
+            names += [f"{stem}.{ext}.sig" for ext in detached_signatures(row)]
             if row["updater_extension"] is not None:
                 names += [f"{stem}.{row['updater_extension']}", f"{stem}.{row['updater_extension']}.sig"]
             for name in names:

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
+import json
+from pathlib import Path
 import re
 
 
@@ -12,6 +15,35 @@ SEMVER = re.compile(
     r"(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
+
+
+@cache
+def release_channels() -> dict:
+    """Channel names, eligible versions, secondary feeds and package names come from the release catalog."""
+    catalog = Path(__file__).resolve().parents[1] / "packaging/linux/support-matrix.json"
+    channels = json.loads(catalog.read_bytes())["channels"]
+    kinds = []
+    for name, row in channels.items():
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or type(row.get("prerelease")) is not bool:
+            raise ValueError("invalid release channel")
+        secondary = row["also_publishes"]
+        if (not isinstance(secondary, list) or len(secondary) != len(set(secondary))
+                or name in secondary or set(secondary) - channels.keys()):
+            raise ValueError("release channel names an invalid secondary feed")
+        if (not re.fullmatch(r"[a-z0-9@-]+[.]rb", row["cask"])
+                or not re.fullmatch(r"(?:-[a-z0-9-]+)?", row["repository_suffix"])
+                or not re.fullmatch(r"/download/(?:[a-z0-9-]+/)?", row["download_page"])):
+            raise ValueError("invalid release channel package name")
+        kinds.append(row["prerelease"])
+    if sorted(kinds) != [False, True]:
+        raise ValueError("each SemVer prerelease state needs exactly one primary channel")
+    return channels
+
+
+def publication_channels(channel):
+    if channel not in release_channels():
+        raise ValueError(f"unknown release channel {channel!r}")
+    return [channel, *release_channels()[channel]["also_publishes"]]
 
 
 @dataclass(frozen=True)
@@ -27,7 +59,7 @@ class Version:
 
     @property
     def channel(self) -> str:
-        return "preview" if self.prerelease else "stable"
+        return next(name for name, row in release_channels().items() if row["prerelease"] == bool(self.prerelease))
 
 
 def parse(raw: str) -> Version:
