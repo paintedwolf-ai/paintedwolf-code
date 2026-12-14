@@ -959,20 +959,20 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 }
 
 func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(t *testing.T) {
-	svc := NewService(ServiceConfig{})
+	svc := sourcenav.NewService(nil, nil, nil)
 
 	// pkgA has two overlapping reads (1..20 and 10..25 => 25 distinct lines, NOT 36).
 	// pkgB has one read (1..30 => 30 distinct lines) with CountsTruncated=true.
 	// True distinct-line aggregation MUST pick pkgB and format truncated counts with "+".
-	cand, ok := svc.Prepare(t.Context(), EvaluateInput{
+	cand, ok := svc.Prepare(t.Context(), sourcenav.EvaluateInput{
 		SessionID: "s-agg",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
-		Observation: Observation{
+		Observation: sourcenav.Observation{
 			InvocationID: "inv-agg",
 			TurnID:       "t1",
 			CallerID:     "coordinator",
-			AreaReads: []AreaRead{
+			AreaReads: []sourcenav.AreaRead{
 				{
 					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
 					FirstLine: 1, LastLine: 20, ObservedLines: 20, DirectFiles: 3, DirectDirs: 1,

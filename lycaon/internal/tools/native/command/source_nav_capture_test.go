@@ -241,25 +241,22 @@ func TestProducerToRenderedNoteAndReadableReachOutputWithExternalCallers(t *test
 		t.Fatalf("non-callable control produced DeclaredCallables: %v", docAR.DeclaredCallables)
 	}
 
-	captures := navcapture.NewCaptureIndex(navcapture.Config{MaxEntries: 64})
+	captures := navcapture.NewCaptureIndex(nil, nil, 64, 0)
 	manifest := navcapture.CaptureManifest{
 		ScopeID:    "proj1",
 		RootID:     "r1",
 		ViewID:     "primary",
-		Generation: 1,
+		Revision:   1,
+		Enumerated: true,
 		Files: []navcapture.PinnedFile{
-			{RootID: "r1", RelPath: "caller/use.go", Language: "go", OverlayBytes: callerSrc},
-			{RootID: "r1", RelPath: "pkg/a.go", Language: "go", OverlayBytes: aSrc},
-			{RootID: "r1", RelPath: "pkg/b.go", Language: "go", OverlayBytes: bSrc},
+			{RootID: "r1", Path: "caller/use.go", OverlayBytes: callerSrc},
+			{RootID: "r1", Path: "pkg/a.go", OverlayBytes: aSrc},
+			{RootID: "r1", Path: "pkg/b.go", OverlayBytes: bSrc},
 		},
 	}
 	outDir := t.TempDir()
 	pub := &testDiskReachPublisher{dir: outDir}
-	svc := sourcenav.NewService(sourcenav.ServiceConfig{
-		Captures:  captures,
-		Manifests: testAreaManifestProvider{manifest: manifest},
-		Publisher: pub,
-	})
+	svc := sourcenav.NewService(captures, testAreaManifestProvider{manifest: manifest}, pub)
 
 	cand, ok := svc.Prepare(ctx, sourcenav.EvaluateInput{
 		SessionID:        "sess-1",
@@ -424,7 +421,7 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 	obs, err := evidence.ConfirmDeliveredSource("pkg/target.go", pin, src, delivered, mapping, "resp-1", "del-1")
 	testutil.FailErr(t, "confirm delivered source", err)
 
-	out := &tools.EffectSummary{}
+	out := &tools.ToolInvocationOut{}
 	run := &programRun{
 		tc: tools.ToolContext{
 			Source: tools.InvocationSource{
