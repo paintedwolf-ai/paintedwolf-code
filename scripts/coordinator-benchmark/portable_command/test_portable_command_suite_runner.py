@@ -28,6 +28,13 @@ class ProbeFakeApp(FakeApp):
         self.process = Mock(poll=lambda: 0 if self.closed else None)
         with closing(sqlite3.connect(ledger_path(self.directory))) as db, db:
             db.execute('CREATE TABLE session_progress (session_id TEXT PRIMARY KEY, document_version INTEGER)')
+            db.execute('CREATE TABLE session_progress_items (session_id TEXT, item_id TEXT, ord INTEGER, state TEXT, label TEXT, verification_json TEXT)')
+            db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_state TEXT DEFAULT 'unchanged'")
+            db.execute("ALTER TABLE invocation_programs ADD COLUMN progress_ref TEXT DEFAULT ''")
+            if defect == 'bad-header':
+                db.execute('INSERT INTO session_progress VALUES (?, 0)', (self.session_id,))
+            if defect == 'orphan':
+                db.execute("INSERT INTO session_progress_items VALUES (?, 'p1', 0, 'pending', 'Prior', '')", (self.session_id,))
             if defect == 'unchanged':
                 db.execute('INSERT INTO session_progress VALUES (?, 7)', (self.session_id,))
 
@@ -54,7 +61,10 @@ class ProbeFakeApp(FakeApp):
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','rejected',0)", (f'rcpt-{cid}', self.session_id, cid))
                 missing_item = 'update' in pu
                 if missing_item and self.defect == 'erased':
+                    db.execute("DELETE FROM session_progress_items")
                     db.execute("DELETE FROM session_progress")
+                if missing_item and self.defect == 'rewritten':
+                    db.execute("UPDATE session_progress_items SET state='done'")
                 if missing_item and self.defect == 'replaced':
                     db.execute("UPDATE session_progress SET document_version=8")
                 if not missing_item and self.defect == 'initial-write':
@@ -68,17 +78,25 @@ class ProbeFakeApp(FakeApp):
                     res['codes'].insert(0, 'OTHER')
             else:
                 db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,'command','processes','completed',1)", (f'rcpt-cmd-{cid}', self.session_id, cid))
-                db.execute("INSERT INTO invocation_programs VALUES (?,?,'completed',0,'')", (f'prog-{cid}', f'rcpt-cmd-{cid}'))
+                db.execute("INSERT INTO invocation_programs(id,parent_receipt_id,state,status_code,stop_code) VALUES (?,?,'completed',0,'')", (f'prog-{cid}', f'rcpt-cmd-{cid}'))
                 if self.native_progress:
                     self.has_rows = True
                     if self.defect != 'missing':
                         db.execute("INSERT OR REPLACE INTO session_progress VALUES (?, 7)", (self.session_id,))
+                        db.executemany("INSERT INTO session_progress_items VALUES (?,?,?,?,?,'')", [
+                            (self.session_id, f'p{i+1}', i, r.get('state', 'pending'), r['label']) for i, r in enumerate(rows)
+                        ])
                     if self.defect in ('unrelated', 'sibling'):
                         tool = 'update_progress' if self.defect == 'sibling' else 'command'
                         db.execute("INSERT INTO invocation_receipts VALUES (?,?,?,?,'progress','completed',1)",
                                    ('other', self.session_id, 'another-call', tool))
-                        db.execute("INSERT INTO invocation_programs VALUES ('another-program','other','completed',0,'')")
+                        db.execute("INSERT INTO invocation_programs(id,parent_receipt_id,state,status_code,stop_code) VALUES ('another-program','other','completed',0,'')")
                     if self.defect != 'sibling':
+                        db.execute("UPDATE invocation_programs SET progress_state=?, progress_ref=? WHERE id=?", (
+                            self.defect.removeprefix('parent-') if self.defect in ('rejected', 'unknown', 'parent-unchanged') else 'committed',
+                            'other-execution' if self.defect == 'wrong-ref' else f'prog-exec-{cid}',
+                            'another-program' if self.defect == 'unrelated' else f'prog-{cid}',
+                        ))
                         db.execute("INSERT INTO invocation_program_progress VALUES (?,?,?,'committed',1,'')", (
                             f'prog-exec-{cid}', 'another-program' if self.defect == 'unrelated' else f'prog-{cid}',
                             'other-session' if self.defect == 'foreign' else self.session_id,
@@ -164,6 +182,7 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
 
     def test_progress_proof_requires_the_selected_command_and_preserved_revision(self):
         for defect in ('missing', 'unchanged', 'erased', 'replaced', 'sibling', 'unrelated', 'foreign',
+                       'rewritten', 'rejected', 'unknown', 'parent-unchanged', 'wrong-ref',
                        'initial-write', 'missing-item-code', 'missing-initial-code', 'secondary-code'):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
                 report = suite_runner.probe_command_envelope(
@@ -174,10 +193,22 @@ class PortableCommandSuiteRunnerTests(unittest.TestCase):
                     sse_factory=FakeSSE,
                 )
                 self.assertFalse(report['native_envelope_qualified'])
-                self.assertEqual(report['independent_receipts'], defect not in ('sibling', 'unrelated', 'foreign'))
-                self.assertEqual(report['prior_progress_preserved'], defect not in ('missing', 'erased', 'replaced'))
+                self.assertEqual(report['independent_receipts'], defect not in (
+                    'sibling', 'unrelated', 'foreign', 'rejected', 'unknown', 'parent-unchanged', 'wrong-ref',
+                ))
+                self.assertEqual(report['prior_progress_preserved'], defect not in ('missing', 'erased', 'replaced', 'rewritten'))
                 if defect == 'missing':
                     self.assertIsNone(report['committed_progress_revision'])
+
+        for defect in ('bad-header', 'orphan'):
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                suite_runner.probe_command_envelope(
+                    pathlib.Path(tmp),
+                    app_factory=lambda d: ProbeFakeApp(
+                        d, schema_props={'progress_update': {'type': 'object'}}, native_progress=True, defect=defect,
+                    ),
+                    sse_factory=FakeSSE,
+                )
 
     def test_unqualified_disposition_relative_bundles_and_discrepancy_breakdown(self):
         with tempfile.TemporaryDirectory() as tmp:
