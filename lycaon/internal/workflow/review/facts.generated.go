@@ -62,5 +62,5 @@ func projectReviewDetails(details map[string]any) (*reviewdetails.Details, error
 	if err := publishReviewDetail(values, details, "terminal_value", factReviewTerminalValue); err != nil {
 		return nil, err
 	}
-	return reviewmint.Mint(values)
+	return reviewdetails.Mint(reviewmint.IssuePermit(), values)
 }
