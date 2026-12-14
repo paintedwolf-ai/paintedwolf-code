@@ -2,9 +2,11 @@ package prompts_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -356,5 +358,78 @@ func TestProjectedScanRecallViewAuthority(t *testing.T) {
 					f["profile_can_request_recall_scan_findings"], tc.wantCanReqFindings)
 			}
 		})
+	}
+}
+
+func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
+	cat, err := surfacecatalog.Load()
+	testutil.FailErr(t, "load surfacecatalog", err)
+
+	matched := 0
+	for id, surf := range cat.Surfaces {
+		if surf.ModeRef != "implement-routing" {
+			continue
+		}
+		matched++
+		for _, name := range slices.Concat(surf.Floor, surf.Loadable) {
+			if name != "command" && prompts.IsProjectFileTool(name) {
+				t.Fatalf("surface %q (mode_ref=implement-routing) exposes non-command project file tool %q; coordinator-mode-implement-routing.md requires command guard", id, name)
+			}
+		}
+	}
+	if matched == 0 {
+		t.Fatal("expected at least one surface with mode_ref=implement-routing")
+	}
+
+	// Verify command-absent controls on implement_routing (profile denial and runtime omission)
+	// set has_file_tools=false so the command guidance block is never rendered.
+	profiles, err := sandbox.LoadToolProfiles()
+	testutil.FailErr(t, "LoadToolProfiles", err)
+	denied := make([]sandbox.ToolProfile, len(profiles))
+	copy(denied, profiles)
+	for i := range denied {
+		if denied[i].ID == prompts.CoordinatorProfileID {
+			denied[i].DenyTools = append(slices.Clone(denied[i].DenyTools), "command")
+		}
+	}
+	surf := cat.Surfaces["implement_routing"]
+	plan := toolsurface.Compile(surf.Floor, surf.Loadable)
+
+	profileDeniedReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  denied,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_routing",
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
+	testutil.FailErr(t, "NewReader profile-denied command", err)
+	if profileDeniedReader.Facts()["has_file_tools"] != false || profileDeniedReader.Facts()["profile_has_command"] != false {
+		t.Fatalf("command-denied profile on implement_routing: has_file_tools=%v profile_has_command=%v, want false/false",
+			profileDeniedReader.Facts()["has_file_tools"], profileDeniedReader.Facts()["profile_has_command"])
+	}
+
+	withoutCommand := make([]string, 0, len(surf.Floor))
+	for _, name := range surf.Floor {
+		if name != "command" {
+			withoutCommand = append(withoutCommand, name)
+		}
+	}
+	runtimeDeniedReader, err := prompts.NewReader(prompts.HostFacts{
+		Profiles:  profiles,
+		RootCount: 1,
+		HasGit:    true,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: "implement_routing",
+		Plan:      toolsurface.Compile(withoutCommand, nil),
+		Offered:   withoutCommand,
+	})
+	testutil.FailErr(t, "NewReader runtime-denied command", err)
+	if runtimeDeniedReader.Facts()["has_file_tools"] != false || runtimeDeniedReader.Facts()["profile_has_command"] != false {
+		t.Fatalf("runtime-denied command on implement_routing: has_file_tools=%v profile_has_command=%v, want false/false",
+			runtimeDeniedReader.Facts()["has_file_tools"], runtimeDeniedReader.Facts()["profile_has_command"])
 	}
 }
