@@ -834,6 +834,14 @@
         "large"
       ]
     },
+    "CompletionReportDefectCode": {
+      "values": [
+        "REPORT_CLAIM_UNREPORTED",
+        "REPORT_DOCUMENT_INVALID",
+        "REPORT_FENCE_UNREADABLE",
+        "REPORT_INVENTORY_UNACCOUNTED"
+      ]
+    },
     "CompletionReportFindingDisposition": {
       "values": [
         "act",
@@ -864,6 +872,29 @@
         "local_listen",
         "loopback_connect",
         "direct_ip"
+      ]
+    },
+    "ContentAuthority": {
+      "values": [
+        "system",
+        "developer",
+        "user",
+        "none",
+        "unknown"
+      ],
+      "groups": {
+        "instruction": [
+          "system",
+          "developer",
+          "user"
+        ]
+      }
+    },
+    "ContentTrustTier": {
+      "values": [
+        "trusted",
+        "untrusted",
+        "unknown"
       ]
     },
     "ContinuationAction": {
@@ -1008,6 +1039,18 @@
         "agent",
         "host",
         "filesystem"
+      ]
+    },
+    "EffectLocation": {
+      "values": [
+        "local_machine",
+        "external_system"
+      ]
+    },
+    "EffectRecovery": {
+      "values": [
+        "unknown",
+        "unrecoverable"
       ]
     },
     "ElevatedAccessEffect": {
