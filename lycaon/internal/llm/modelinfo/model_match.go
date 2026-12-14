@@ -139,78 +139,6 @@ func ActiveModelIDNamespaces() []providerkind.ModelIDNamespace {
 	return activeCatalog.Load().ActiveNamespaces()
 }
 
-var bedrockGeoPrefixes = []string{
-	"us-gov.", "apac.", "global.", "us.", "eu.", "ap.", "jp.", "au.", "ca.", "sa.", "me.", "af.",
-}
-
-var bedrockVendorPrefixes = []string{
-	"anthropic.", "amazon.", "meta.", "mistral.", "deepseek.", "openai.", "qwen.",
-	"cohere.", "ai21.", "stability.", "writer.", "luma.", "twelvelabs.", "google.",
-	"moonshot.", "zai.", "minimax.", "nvidia.",
-}
-
-// StripModelIDNamespace returns the normalized model ID forms produced by
-// stripping ns from modelID, in order from most-specific to bare ID.
-func StripModelIDNamespace(ns providerkind.ModelIDNamespace, modelID string) []string {
-	id := strings.ToLower(strings.TrimSpace(modelID))
-	if id == "" {
-		return nil
-	}
-	switch ns {
-	case providerkind.ModelIDNamespaceFireworksAccount:
-		rest, ok := strings.CutPrefix(id, "accounts/")
-		if !ok {
-			return nil
-		}
-		for _, segment := range []string{"/models/", "/routers/"} {
-			account, model, found := strings.Cut(rest, segment)
-			if found && account != "" && !strings.Contains(account, "/") && model != "" {
-				return []string{model}
-			}
-		}
-		return nil
-	case providerkind.ModelIDNamespaceCloudflareScoped:
-		var rest string
-		var ok bool
-		if rest, ok = strings.CutPrefix(id, "@cf/"); !ok {
-			rest, ok = strings.CutPrefix(id, "@hf/")
-		}
-		if !ok {
-			return nil
-		}
-		vendor, model, ok := strings.Cut(rest, "/")
-		if !ok || vendor == "" || model == "" {
-			return nil
-		}
-		return []string{model}
-	case providerkind.ModelIDNamespaceVendorSlash:
-		vendor, model, ok := strings.Cut(id, "/")
-		if !ok || vendor == "" || model == "" || strings.HasPrefix(vendor, "@") || strings.Contains(model, "/") {
-			return nil
-		}
-		return []string{model}
-	case providerkind.ModelIDNamespaceBedrockProfile:
-		var out []string
-		cur := id
-		for _, geo := range bedrockGeoPrefixes {
-			if after, ok := strings.CutPrefix(cur, geo); ok && after != "" {
-				out = append(out, after)
-				cur = after
-				break
-			}
-		}
-		for _, vendor := range bedrockVendorPrefixes {
-			if after, ok := strings.CutPrefix(cur, vendor); ok && after != "" {
-				out = append(out, after)
-				break
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 // NamespaceLookupCandidatesFor returns the normalized lookup forms for modelID
 // under one known provider namespace: the raw normalized ID followed by any
 // forms stripped by ns. providerkind.ModelIDNamespaceNone returns only the raw normalized ID
@@ -221,7 +149,7 @@ func NamespaceLookupCandidatesFor(ns providerkind.ModelIDNamespace, modelID stri
 		return nil
 	}
 	candidates := []string{id}
-	for _, stripped := range StripModelIDNamespace(ns, id) {
+	for _, stripped := range ns.StripModelID(id) {
 		if !slices.Contains(candidates, stripped) {
 			candidates = append(candidates, stripped)
 		}
@@ -243,7 +171,7 @@ func namespaceLookupCandidatesWith(namespaces []providerkind.ModelIDNamespace, m
 	}
 	candidates := []string{id}
 	for _, ns := range namespaces {
-		for _, stripped := range StripModelIDNamespace(ns, id) {
+		for _, stripped := range ns.StripModelID(id) {
 			if !slices.Contains(candidates, stripped) {
 				candidates = append(candidates, stripped)
 			}
