@@ -138,6 +138,10 @@ type StandingWatchPatch struct {
 
 // WatchRun records one scheduled, change-triggered, or manual standing-watch run.
 type WatchRun struct {
+	Sequence        int64
+	WatchState      string
+	WatchName       string
+	ReservedAt      *time.Time
 	RunID           string          `json:"run_id"`
 	WatchID         string          `json:"watch_id"`
 	ProjectID       string          `json:"project_id"`
@@ -178,7 +182,7 @@ type SessionTargetCheck func(ctx context.Context, projectID, sessionID string) (
 type ProjectDefaultsFunc func(ctx context.Context, roots []string) (workflowID, modelID, timeZone string)
 type StandingRunDispatcher func(ctx context.Context, sw StandingWatch, run WatchRun, promptText string) (StandingRunDispatchOutcome, error)
 type StandingNoticeEmitter func(ctx context.Context, projectID, watchID, watchName, code, reason string, clear bool)
-type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int) error
+type WatchEventPublisher func(ctx context.Context, tx *sql.Tx, topic, projectID, sessionID, watchID, runID string, revision int, sequence int64) error
 
 // StandingCallbacks bundles host integration hooks for standing watches.
 type StandingCallbacks struct {

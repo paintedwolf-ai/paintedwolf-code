@@ -182,6 +182,8 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	probe := watchIngressProbe{store: ws, owner: owner, matched: map[string]bool{}}
 	t.Run("process", func(t *testing.T) {
 		assertBuiltWatchProcessProducer(t, built, probe)
+		assertBuiltSilentOutput(t, built, probe)
+		assertBuiltExitDuringRegistration(t, built, probe)
 	})
 	t.Run("workspace", func(t *testing.T) {
 		assertBuiltWatchWorkspaceProducers(t, probe, root)

@@ -307,6 +307,9 @@ func (e *StandingEngine) KeepAgentWatch(ctx context.Context, actorPersonID, sess
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", prepared.ProjectID, "", standingID, "", standingRev); err != nil {
 		return StandingWatch{}, CancelReceipt{}, err
 	}
+	if err := reserveSampledAlternatives(ctx, tx, prepared.Conditions); err != nil {
+		return StandingWatch{}, CancelReceipt{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, CancelReceipt{}, db.UniqueConflict(err)
 	}

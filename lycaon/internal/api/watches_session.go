@@ -31,7 +31,11 @@ func (h *Watches) handleListWatches(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]wire.AgentWatch, len(regs))
 	for i, reg := range regs {
-		items[i] = watch.AgentWatchToWire(ctx, h.watches, reg)
+		items[i], err = watch.AgentWatchToWire(ctx, h.watches, reg)
+		if err != nil {
+			h.responses.InternalError(w, r, err)
+			return
+		}
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.AgentWatchListResponse{Watches: items})
 }
@@ -55,7 +59,12 @@ func (h *Watches) handleGetWatch(w http.ResponseWriter, r *http.Request) {
 		h.failWatchLookupError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, watch.AgentWatchToWire(ctx, h.watches, reg))
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, aw)
 }
 
 func (h *Watches) handleUpdateWatchDelivery(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +96,12 @@ func (h *Watches) handleUpdateWatchDelivery(w http.ResponseWriter, r *http.Reque
 		h.failMutationWatchError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, watch.AgentWatchToWire(ctx, h.watches, reg))
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, aw)
 }
 
 func (h *Watches) handleCancelWatch(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +128,11 @@ func (h *Watches) handleCancelWatch(w http.ResponseWriter, r *http.Request) {
 		h.failActionWatchError(w, r, err)
 		return
 	}
-	aw := watch.AgentWatchToWire(ctx, h.watches, reg)
+	aw, readErr := watch.AgentWatchToWire(ctx, h.watches, reg)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	var wireRec wire.AgentWatchReceipt
 	if aw.FinalReceipt != nil {
 		wireRec = *aw.FinalReceipt
@@ -164,8 +182,16 @@ func (h *Watches) handleKeepWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	personactions.Note(ctx, "watch_id", sw.WatchID)
-	reg, _ := watch.GetSessionAgentWatch(ctx, h.watches, sess.ID, handle)
-	_, latestMatch, recAt, _ := watch.LoadFinalReceipt(ctx, h.watches.Database(), reg.WatchID)
+	reg, readErr := watch.GetSessionAgentWatch(ctx, h.watches, sess.ID, handle)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
+	_, latestMatch, recAt, readErr := watch.LoadFinalReceipt(ctx, h.watches.Database(), reg.WatchID)
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	wireRec := watch.ReceiptToWire(reg, &rec, latestMatch, recAt)
 	if wireRec == nil {
 		wireRec = &wire.AgentWatchReceipt{
@@ -175,7 +201,11 @@ func (h *Watches) handleKeepWatch(w http.ResponseWriter, r *http.Request) {
 			StandingWatchID: sw.WatchID,
 		}
 	}
-	runsByWatch, _ := watch.ListWatchRunsWindow(ctx, h.watches, sess.ProjectID, h.watches.Clock().Now())
+	runsByWatch, readErr := watch.ListWatchRunsWindow(ctx, h.watches, sess.ProjectID, h.watches.Clock().Now())
+	if readErr != nil {
+		h.responses.InternalError(w, r, readErr)
+		return
+	}
 	httpio.WriteJSON(w, http.StatusOK, wire.KeepWatchResponse{
 		StandingWatch: watch.StandingWatchToWire(sw, runsByWatch[sw.WatchID]),
 		Receipt:       *wireRec,

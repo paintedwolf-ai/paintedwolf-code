@@ -218,14 +218,18 @@ type Lifecycle struct {
 	Revision       int
 }
 
-// CapacityError reports an owner at the explicit watch limit.
+// CapacityError reports an exhausted owner or sampler reservation.
 type CapacityError struct {
+	SamplerLimit       int
 	LiveCount          int
 	SlotCount          int
 	ReclaimableHandles []string
 }
 
 func (e *CapacityError) Error() string {
+	if e.SamplerLimit > 0 {
+		return fmt.Sprintf("At most %d probes can run. Pause or cancel another sampled watch, or remove a sampled condition.", e.SamplerLimit)
+	}
 	return fmt.Sprintf("watch capacity reached (live=%d, slots=%d)", e.LiveCount, e.SlotCount)
 }
 

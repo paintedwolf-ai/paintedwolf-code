@@ -59,6 +59,9 @@ func commitStandingChange(ctx context.Context, e *StandingEngine, sw StandingWat
 	if reg.Lifecycle.State != StateEnabled || reg.Lifecycle.Revision != sw.Revision {
 		return false, &RevisionConflictError{WatchID: sw.WatchID, CurrentRevision: reg.Lifecycle.Revision}
 	}
+	if !acceptsObservation(reg, cursors) {
+		return false, nil
+	}
 	var started string
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(last_started_at,'') FROM standing_watch_settings WHERE watch_id=?`, sw.WatchID).Scan(&started); err != nil {
 		return false, err

@@ -5228,7 +5228,14 @@ CREATE TABLE standing_watch_settings (
 
 CREATE INDEX idx_standing_watch_settings_project_fk ON standing_watch_settings(project_id);
 
+CREATE TABLE watch_project_sequences (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    sequence INTEGER NOT NULL CHECK (sequence > 0)
+) STRICT;
+
 CREATE TABLE watch_runs (
+    sequence INTEGER NOT NULL DEFAULT 0 CHECK (sequence >= 0),
+    watch_name TEXT NOT NULL DEFAULT '',
     run_id TEXT PRIMARY KEY,
     watch_id TEXT NOT NULL,
     billing_start_ns INTEGER,
@@ -5261,7 +5268,8 @@ CREATE UNIQUE INDEX idx_watch_runs_active_watch ON watch_runs(watch_id)
     WHERE reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner');
 CREATE UNIQUE INDEX idx_watch_runs_active_session ON watch_runs(session_id)
     WHERE session_id IS NOT NULL AND (reserved_at IS NOT NULL OR status IN ('running','waiting_for_owner'));
-CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, created_at DESC);
+CREATE INDEX idx_watch_runs_watch_fk ON watch_runs(watch_id, rtrim(scheduled_for,'Z') || '!' || rtrim(created_at,'Z') || '!' || run_id DESC);
+CREATE INDEX idx_watch_runs_project_ended ON watch_runs(project_id, rtrim(ended_at,'Z')) WHERE ended_at IS NOT NULL;
 CREATE INDEX idx_watch_runs_project_status ON watch_runs(project_id, status, scheduled_for);
 CREATE INDEX idx_watch_runs_session_fk ON watch_runs(session_id) WHERE session_id IS NOT NULL;
 
@@ -5321,6 +5329,14 @@ CREATE TRIGGER watch_charge_void AFTER DELETE ON llm_calls WHEN OLD.status = 'st
 BEGIN
     DELETE FROM watch_run_charges WHERE call_id = OLD.id;
 END;
+
+CREATE TABLE watch_run_invocations (
+    session_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    run_id TEXT NOT NULL REFERENCES watch_runs(run_id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tool_call_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX idx_watch_run_invocations_run_fk ON watch_run_invocations(run_id);
 
 CREATE TABLE standing_watch_chat_provenance (
     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

@@ -28,7 +28,7 @@ import (
 type standingHarness struct {
 	store     *watch.Store
 	engine    *watch.StandingEngine
-	db        db.Handle
+	db        db.ReadHandle
 	clock     *testutil.FakeClock
 	toolsReg  *tools.DefaultRegistry
 	rootDir   string
@@ -694,17 +694,18 @@ func TestSW08WalkthroughKeepGateCatchupDeleteAndOwnRunExclusion(t *testing.T) {
 		t.Fatalf("expected user edit to start fileSW run 1, got %+v", fRuns1)
 	}
 	runChatID := fRuns1[0].SessionID
+	bindSourceCalls(t, h, fRuns1[0])
 
 	// Run 1 writes via write-door and formatter, then completes; advancing past min_gap does not retrigger.
 	testutil.FailErr(t, "run write-door v3", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v3\n"), 0o644))
 	testutil.FailErr(t, "ledger own agent edit", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChatID, ToolCallID: "write", Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
 	}))
 	testutil.FailErr(t, "run formatter v4", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-formatted\n"), 0o644))
 	testutil.FailErr(t, "ledger own formatter drift", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChatID, ToolCallID: "format", Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-formatted\n"),
 	}))
 	testutil.FailErr(t, "settle fileSW run 1", h.engine.SettleRun(ctx, runChatID, watch.RunCompleted))
 	h.clock.Advance(20 * time.Minute)

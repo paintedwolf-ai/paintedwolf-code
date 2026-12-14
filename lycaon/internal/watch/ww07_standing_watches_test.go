@@ -42,7 +42,7 @@ type ww07StandingHarness struct {
 	t         *testing.T
 	store     *Store
 	engine    *StandingEngine
-	db        db.Handle
+	db        db.ReadHandle
 	clock     *ww02ManualClock
 	toolsReg  *tools.DefaultRegistry
 	rootDir   string
@@ -1258,17 +1258,14 @@ func TestWW07C27OwnWritesUnattendedRuns(t *testing.T) {
 	}
 	testutil.FailErr(t, "owner approves and resumes run", h.engine.MarkResumed(ctx, runChat1))
 
-	// 3. Run 1 writes watched.txt directly (agent write-door) AND via formatter (command window), then completes.
+	// 3. Run 1 writes watched.txt directly and via a formatter, then completes.
+	BindSourceInvocations(t, h.db, h.projectID, h.ownerID, runs1[0])
 	testutil.FailErr(t, "direct agent write v3", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v3\n"), 0o644))
 	testutil.FailErr(t, "ledger own direct write", ledger.Record(ctx, sourceledger.RecordInput{
 		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChat1, Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
+		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginAgent, SessionID: runChat1, ToolCallID: "write", ToolName: "write", Turn: 1, Cause: "agent_edit", CaptureQuality: "exact", Before: []byte("v2\n"), After: []byte("v3\n"),
 	}))
-	testutil.FailErr(t, "formatter write v4", os.WriteFile(filepath.Join(h.rootDir, "watched.txt"), []byte("v4-fmt\n"), 0o644))
-	testutil.FailErr(t, "ledger own formatter write", ledger.Record(ctx, sourceledger.RecordInput{
-		ProjectID: h.projectID, RecordLocation: sourceledger.RecordLocation{RootID: h.rootID, Path: "watched.txt"},
-		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginExternal, SessionID: runChat1, Cause: sourceledger.CauseCommandWindow, CaptureQuality: "observed", Before: []byte("v3\n"), After: []byte("v4-fmt\n"),
-	}))
+	FormatWatchedFile(t, h.db, ledger, h.projectID, h.rootID, h.rootDir, runChat1, "v4-fmt\n")
 	testutil.FailErr(t, "settle run 1", h.engine.SettleRun(ctx, runChat1, RunCompleted))
 
 	h.clock.Advance(20 * time.Minute)

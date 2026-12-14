@@ -30258,6 +30258,8 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - watch_state
         - run_id
         - watch_id
         - watch_name
@@ -30270,6 +30272,23 @@ components:
         - created_at
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        watch_state:
+          type: string
+          enum:
+            - enabled
+            - paused
+            - disabled
+            - completed
+            - deleted
+        reserved_at:
+          x-go-pointer: true
+          type: string
+          format: date-time
         run_id:
           type: string
           format: uuid
@@ -30496,12 +30515,24 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
+        - runs
         - watches
         - daily_spend_cap_nano_usd
         - has_unpriced_standing_watch
         - enabled_standing_total
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
+        runs:
+          description: Outstanding standing runs and all runs ended in the last 24 hours, including completed or deleted watches.
+          type: array
+          items:
+            $ref: '#/components/schemas/WatchRun'
         watches:
           type: array
           items:
@@ -30801,6 +30832,7 @@ components:
       x-go-generate: true
       type: object
       required:
+        - sequence
         - action
         - watch_id
         - owner_kind
@@ -30808,6 +30840,11 @@ components:
         - revision
       additionalProperties: false
       properties:
+        sequence:
+          description: Monotone project watch event position, independent of the editable watch revision.
+          type: integer
+          format: int64
+          minimum: 0
         action:
           type: string
           enum:
@@ -31240,6 +31277,7 @@ components:
         - watch_not_person_owned
         - watch_keep_unavailable
         - watch_condition_invalid
+        - watch_capacity_reached
       x-error-recovery:
         provider_catalog_unavailable: provider_setup
         provider_not_found: provider_setup
