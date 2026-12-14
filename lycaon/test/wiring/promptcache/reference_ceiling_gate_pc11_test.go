@@ -2424,11 +2424,12 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 					firstCutStep = step
 				}
 				// Drop the first dropCount unprotected turns while preserving every
-				// isProtectedIntent turn in retained (session_reduction.go:22-23,63).
+				// isProtectedIntent turn in retained, placing the 2-row compaction
+				// replacement ahead of page.retained (session_reduction.go:22-23,63).
 				summaryTurn := pc11HistTurn{capTokens: compPolicy.summaryMessageTokens, minTokens: 0, rows: pc11CompactionReplacementRows, isSummary: true}
 				updated := make([]pc11HistTurn, 0, len(histTurns)-dropCount+1)
+				updated = append(updated, summaryTurn)
 				droppedSoFar := 0
-				insertedSummary := false
 				for _, turn := range histTurns {
 					if !turn.isProtectedIntent && droppedSoFar < dropCount {
 						curHistDriver -= turn.capTokens
@@ -2436,10 +2437,6 @@ func buildPC11ScriptedWorkloadPlanFromManifest(
 						curHistMin -= turn.minTokens
 						curRows -= turn.rows
 						droppedSoFar++
-						if !insertedSummary {
-							updated = append(updated, summaryTurn)
-							insertedSummary = true
-						}
 						continue
 					}
 					updated = append(updated, turn)
@@ -4363,7 +4360,8 @@ func TestPC11WorkingSetAndForegroundFitPolicy(t *testing.T) {
 	//        - Foreground fit with ONLY protected turns drops 0 (no rewrite authorized).
 	//        - Foreground fit with protected opener + non-protected turns preserves opener.
 	//        - Interior protected intent (Boot 2 user prompt after unprotected checkpoint)
-	//          stops compaction page slicing so it is never consumed in a later page.
+	//          is skipped and preserved in retained while subsequent unprotected exchanges
+	//          remain reducible (matching session_reduction.go:22-23).
 	onlyProtected := []pc11HistTurn{
 		{capTokens: 2000, rows: 1, isProtectedIntent: true},
 		{capTokens: 2000, rows: 1, isProtectedIntent: true},
