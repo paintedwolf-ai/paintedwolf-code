@@ -1,6 +1,7 @@
 package hostfacts
 
 import (
+	"fmt"
 	"maps"
 	"path/filepath"
 	"sort"
@@ -100,6 +101,9 @@ var readerScalarBehavioralFamily = map[string]string{
 	"runner_capability_request_tools":  "catalog_and_runner",
 	"runner_direct_ip_tools":           "catalog_and_runner",
 	"runner_host_resources_tools":      "catalog_and_runner",
+	"program_local_listen":             "catalog_and_runner",
+	"program_loopback_connect":         "catalog_and_runner",
+	"profile_produces_visual":          "catalog_and_runner",
 	"runner_local_listen_tools":        "catalog_and_runner",
 	"runner_loopback_connect_tools":    "catalog_and_runner",
 	"runner_secret_use_tools":          "catalog_and_runner",
@@ -556,4 +560,52 @@ func cloneCatalogWithExtensionSkill(base *extpacks.EffectiveCatalog, packID, ski
 		Content:      []byte("---\nname: " + skillName + "\ndescription: Extension skill for isolation check\n---\nBody\n"),
 	}
 	return &cloned
+}
+
+// The two network capabilities share a tool but can be projected independently.
+// A visual producer can be offered alongside either capability or neither.
+func TestReaderProjectedProgramCapabilitiesAndVisualProducer(t *testing.T) {
+	t.Parallel()
+	eff, err := extpacks.CatalogForConsumers()
+	contractcheck.FailErr(t, "load effective catalog", err)
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	contractcheck.FailErr(t, "load tool profiles", err)
+	exp := readerSourceExpectation{rootCount: 1, sessionMode: string(api.SessionModeAgent)}
+	host, err := readerfacts.Derive(buildControlledObservation(t, eff, profiles, exp, "projection", "repo"))
+	contractcheck.FailErr(t, "derive host facts", err)
+
+	for _, listen := range []bool{false, true} {
+		for _, connect := range []bool{false, true} {
+			for _, visual := range []bool{false, true} {
+				label := fmt.Sprintf("listen=%t/connect=%t/visual=%t", listen, connect, visual)
+				fields := make(map[string]any)
+				if listen {
+					fields["local_listen"] = map[string]any{"type": "object"}
+				}
+				if connect {
+					fields["loopback_connect"] = map[string]any{"type": "object"}
+				}
+				offered := []string{"verify"}
+				if visual {
+					offered = append(offered, "render_view")
+				}
+				reader, err := prompts.NewReader(host, prompts.TurnProjection{
+					ProfileID: "implement",
+					Declared:  true,
+					Offered:   offered,
+					ProjectedSchemas: map[string]map[string]any{
+						"verify": {"type": "object", "properties": map[string]any{
+							"capability_request": map[string]any{"type": "object", "properties": fields},
+						}},
+					},
+				})
+				contractcheck.FailErr(t, label, err)
+				vars, err := prompts.Vars(reader, nil)
+				contractcheck.FailErr(t, label, err)
+				assertScalar(t, label, vars, prompts.ReaderFactProgramLocalListen, listen)
+				assertScalar(t, label, vars, prompts.ReaderFactProgramLoopbackConnect, connect)
+				assertScalar(t, label, vars, prompts.ReaderFactProfileProducesVisual, visual)
+			}
+		}
+	}
 }
