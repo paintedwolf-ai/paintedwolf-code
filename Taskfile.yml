@@ -1596,6 +1596,7 @@ tasks:
     dir: '{{.GO_DIR}}'
     sources:
       - cmd/codegen-contribution-facts/**/*
+      - cmd/internal/denvocab/**/*
       - internal/contribution/vocabulary.go
       - internal/contribution/shell_vocabulary.go
     generates:
@@ -1768,6 +1769,7 @@ tasks:
       - '{{.SCRIPTS_DIR}}/repo-snapshot-lock.sh'
       - '{{.SCRIPTS_DIR}}/snapshot-publish.sh'
       - lycaon/cmd/codegen-operations/**/*
+      - lycaon/cmd/internal/denvocab/**/*
     generates:
       - lycaon-den/src/api/types.ts
       - lycaon-den/src/api/operations.generated.ts

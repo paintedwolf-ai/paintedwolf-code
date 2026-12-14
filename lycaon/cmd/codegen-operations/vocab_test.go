@@ -98,24 +98,6 @@ func TestRenderDenVocabRejectsInvalidEnums(t *testing.T) {
 	}
 }
 
-func TestToScreamingSnake(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"SessionStatus":           "SESSION_STATUS",
-		"CLIOpenAction":           "CLI_OPEN_ACTION",
-		"LLMCallStatus":           "LLM_CALL_STATUS",
-		"utf-8":                   "UTF_8",
-		"watch.updated":           "WATCH_UPDATED",
-		"REPORT_FENCE_UNREADABLE": "REPORT_FENCE_UNREADABLE",
-		"2fa":                     "_2FA",
-	}
-	for in, want := range cases {
-		if got := toScreamingSnake(in); got != want {
-			t.Fatalf("toScreamingSnake(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestDenVocabCoversAllRepositoryDeclarations(t *testing.T) {
 	t.Parallel()
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))

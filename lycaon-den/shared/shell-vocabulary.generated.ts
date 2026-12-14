@@ -17,6 +17,14 @@ export const SHELL_VIEWS: readonly ShellView[] = [
   "welcome",
 ];
 
+export const SHELL_VIEW = {
+  CHAT: "chat",
+  FILES: "files",
+  CONTEXT: "context",
+  SETTINGS: "settings",
+  WELCOME: "welcome",
+} as const satisfies Record<string, ShellView>;
+
 /** Claimable focus regions, in cycling order. */
 export type FocusRegionId =
   | "sidebar"
@@ -41,6 +49,18 @@ export const FOCUS_REGION_IDS: readonly FocusRegionId[] = [
   "settings",
 ];
 
+export const FOCUS_REGION_ID = {
+  SIDEBAR: "sidebar",
+  CHAT: "chat",
+  CONTEXT: "context",
+  COMPOSER: "composer",
+  FILES_TREE: "filesTree",
+  FILES_TABS: "filesTabs",
+  FILES: "files",
+  FIND: "find",
+  SETTINGS: "settings",
+} as const satisfies Record<string, FocusRegionId>;
+
 /** Workspace kinds a window can show. */
 export type WorkspaceKind =
   | "main"
@@ -55,6 +75,13 @@ export const WORKSPACE_KINDS: readonly WorkspaceKind[] = [
   "context",
 ];
 
+export const WORKSPACE_KIND = {
+  MAIN: "main",
+  SESSION: "session",
+  FILE: "file",
+  CONTEXT: "context",
+} as const satisfies Record<string, WorkspaceKind>;
+
 /** Off, Wrap or Pretty; Pretty wraps text it cannot lay out. */
 export type EditorLineLayout =
   | "off"
@@ -66,6 +93,12 @@ export const EDITOR_LINE_LAYOUTS: readonly EditorLineLayout[] = [
   "wrap",
   "pretty",
 ];
+
+export const EDITOR_LINE_LAYOUT = {
+  OFF: "off",
+  WRAP: "wrap",
+  PRETTY: "pretty",
+} as const satisfies Record<string, EditorLineLayout>;
 
 /** Context surfaces, in default Context order. */
 export type ContextNavItemId =
@@ -88,6 +121,17 @@ export const CONTEXT_NAV_CATALOG: readonly ContextNavItemId[] = [
   "extensions",
   "running",
 ];
+
+export const CONTEXT_NAV_ITEM_ID = {
+  FILES: "files",
+  SEARCH: "search",
+  SECURITY: "security",
+  COST: "cost",
+  ARTIFACTS: "artifacts",
+  BLUEPRINTS: "blueprints",
+  EXTENSIONS: "extensions",
+  RUNNING: "running",
+} as const satisfies Record<string, ContextNavItemId>;
 
 /** Settings sections. */
 export type SettingsSection =
@@ -117,6 +161,20 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "debug",
 ];
 
+export const SETTINGS_SECTION = {
+  GENERAL: "general",
+  PROVIDERS: "providers",
+  APPROVALS: "approvals",
+  EDIT_REVIEW: "edit-review",
+  TESTS: "tests",
+  MCP: "mcp",
+  SCANNERS: "scanners",
+  WEB_RESEARCH: "web-research",
+  EXTENSIONS: "extensions",
+  COST: "cost",
+  DEBUG: "debug",
+} as const satisfies Record<string, SettingsSection>;
+
 /** Navigate destinations that take no operand. */
 export type NavigateDestination =
   | "home"
@@ -134,3 +192,12 @@ export const NAVIGATE_DESTINATIONS: readonly NavigateDestination[] = [
   "sidebar",
   "all_chats",
 ];
+
+export const NAVIGATE_DESTINATION = {
+  HOME: "home",
+  CHAT: "chat",
+  FILES: "files",
+  COMPOSER: "composer",
+  SIDEBAR: "sidebar",
+  ALL_CHATS: "all_chats",
+} as const satisfies Record<string, NavigateDestination>;

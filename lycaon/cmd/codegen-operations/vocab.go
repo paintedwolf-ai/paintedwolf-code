@@ -4,40 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
-	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/cmd/internal/denvocab"
 )
 
 type denVocabSchema struct {
 	SchemaName string
 	ConstName  string
-	Members    []denVocabMember
-}
-
-type denVocabMember struct {
-	Key   string
-	Value string
-}
-
-var (
-	acronymBoundaryPattern = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
-	camelBoundaryPattern   = regexp.MustCompile(`([a-z0-9])([A-Z])`)
-	nonAlnumPattern        = regexp.MustCompile(`[^A-Za-z0-9]+`)
-)
-
-func toScreamingSnake(input string) string {
-	s := acronymBoundaryPattern.ReplaceAllString(input, "${1}_${2}")
-	s = camelBoundaryPattern.ReplaceAllString(s, "${1}_${2}")
-	s = nonAlnumPattern.ReplaceAllString(s, "_")
-	s = strings.Trim(s, "_")
-	s = strings.ToUpper(s)
-	if len(s) > 0 && s[0] >= '0' && s[0] <= '9' {
-		s = "_" + s
-	}
-	return s
+	Members    []denvocab.Member
 }
 
 func loadDenVocabSchemas(raw []byte) ([]denVocabSchema, error) {
@@ -67,10 +44,7 @@ func loadDenVocabSchemas(raw []byte) ([]denVocabSchema, error) {
 			continue
 		}
 		values := stringList(enumNode)
-		if len(values) == 0 {
-			return nil, fmt.Errorf("schema %s has empty enum", name)
-		}
-		constName := toScreamingSnake(name)
+		constName := denvocab.Key(name)
 		if constName == "" {
 			return nil, fmt.Errorf("schema %s produces empty constant name", name)
 		}
@@ -79,26 +53,9 @@ func loadDenVocabSchemas(raw []byte) ([]denVocabSchema, error) {
 		}
 		seenConst[constName] = name
 
-		members := make([]denVocabMember, 0, len(values))
-		seenKeys := make(map[string]string, len(values))
-		seenValues := make(map[string]struct{}, len(values))
-		for _, val := range values {
-			if val == "" {
-				return nil, fmt.Errorf("schema %s contains empty enum value", name)
-			}
-			if _, dup := seenValues[val]; dup {
-				return nil, fmt.Errorf("schema %s contains duplicate enum value %q", name, val)
-			}
-			seenValues[val] = struct{}{}
-			key := toScreamingSnake(val)
-			if key == "" {
-				return nil, fmt.Errorf("schema %s enum value %q produces empty key", name, val)
-			}
-			if prevVal, dupKey := seenKeys[key]; dupKey {
-				return nil, fmt.Errorf("schema %s key collision %s between %q and %q", name, key, prevVal, val)
-			}
-			seenKeys[key] = val
-			members = append(members, denVocabMember{Key: key, Value: val})
+		members, err := denvocab.Members(name, values)
+		if err != nil {
+			return nil, err
 		}
 
 		out = append(out, denVocabSchema{
