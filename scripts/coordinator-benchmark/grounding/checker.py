@@ -60,6 +60,9 @@ class Defect:
     citation_id: str = ""
     handle: str = ""
 
+    def minting_record(self) -> dict[str, str]:
+        return {"kind": self.kind, "handle": self.handle, "detail": self.detail}
+
     @property
     def priority(self) -> int:
         return DEFECT_PRIORITY.get(self.kind, 99)

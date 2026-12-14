@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from typing import Any, Mapping
-from harness_requests import tool_call, worker_task
+from harness_requests import GroundedFinding, tool_call, worker_task
 from grounding.checker import VALID_MID_TURN_NOTE_CODES
 from grounding.delivery_log import DeliveryLog
 from grounding.friction_probe import probe_store_db
@@ -477,7 +477,7 @@ def _handle_s07_02(ctx: RunnerContext, spec: GB05SlotSpec, w: str) -> SlotOutcom
         child_req2["id"],
         tool_calls=complete_leg_calls(
             "Surveyed service.go.",
-            [{"path": "service.go", "line": 3, "evidence": "read#1", "note": "Run returns true."}],
+            [GroundedFinding(path="service.go", line=3, evidence="read#1", note="Run returns true.")],
         ),
     )
 

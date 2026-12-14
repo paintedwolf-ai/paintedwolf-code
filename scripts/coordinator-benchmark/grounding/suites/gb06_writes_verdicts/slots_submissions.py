@@ -26,7 +26,7 @@ from .sidecar_support import (
     _wait_tool_result,
 )
 from .slots_workers import _dispatch_worker_and_get_child
-from harness_requests import tool_call, workflow_request
+from harness_requests import GroundedFinding, tool_call, workflow_request
 
 
 def _run_finding_slot(
@@ -134,7 +134,7 @@ def _run_finding_slot(
             child_req4["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Visual artifact finding recorded.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
             ),
         )
     else:
@@ -167,7 +167,7 @@ def _run_finding_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Finding step completed.",
-                [{"path": "core.go", "line": 3, "evidence": "read#1", "note": "Check() observed."}],
+                [GroundedFinding(path="core.go", line=3, evidence="read#1", note="Check() observed.")],
             ),
         )
 

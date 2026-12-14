@@ -168,7 +168,7 @@ def _inspect_artifact(art: SidecarRunArtifact, *, initial_turns: int) -> dict[st
         "minted_handles": [r.handle for r in norm_records],
         "delivered_handles": [r.handle for r in art.delivery_log.records],
         "minting_parity_defects": [
-            {"kind": d.kind, "handle": d.handle, "detail": d.detail} for d in mint_defects
+            d.minting_record() for d in mint_defects
         ],
     }
 

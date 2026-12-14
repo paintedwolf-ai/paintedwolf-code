@@ -8,7 +8,7 @@ delivery log.
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 import hashlib
 import json
 from typing import Any, Mapping, Sequence
@@ -387,13 +387,8 @@ class FrictionCounters:
     breaker_advisories: int = 0
 
     def __post_init__(self) -> None:
-        for name in (
-            "repair_attempts",
-            "friction_units",
-            "host_assembled_closeouts",
-            "withheld_notes",
-            "breaker_advisories",
-        ):
+        for counter in fields(self):
+            name = counter.name
             val = getattr(self, name)
             if type(val) is not int or val < 0:
                 raise ValueError(
@@ -402,22 +397,12 @@ class FrictionCounters:
 
     def delta(self, before: FrictionCounters) -> FrictionCounters:
         """Compute non-negative counter delta (self - before)."""
-        return FrictionCounters(
-            repair_attempts=self.repair_attempts - before.repair_attempts,
-            friction_units=self.friction_units - before.friction_units,
-            host_assembled_closeouts=self.host_assembled_closeouts - before.host_assembled_closeouts,
-            withheld_notes=self.withheld_notes - before.withheld_notes,
-            breaker_advisories=self.breaker_advisories - before.breaker_advisories,
-        )
+        return FrictionCounters(**{
+            f.name: getattr(self, f.name) - getattr(before, f.name) for f in fields(self)
+        })
 
     def to_dict(self) -> dict[str, int]:
-        return {
-            "repair_attempts": self.repair_attempts,
-            "friction_units": self.friction_units,
-            "host_assembled_closeouts": self.host_assembled_closeouts,
-            "withheld_notes": self.withheld_notes,
-            "breaker_advisories": self.breaker_advisories,
-        }
+        return asdict(self)
 
 
 @dataclass(frozen=True)

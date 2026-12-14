@@ -31,7 +31,7 @@ from .sidecar_support import (
     _unwrap_closeout_grounding,
     _wait_for_session_pending,
 )
-from harness_requests import tool_call, workflow_request
+from harness_requests import GroundedFinding, tool_call, workflow_request
 
 
 def _run_gate_slot(
@@ -80,7 +80,7 @@ def _run_gate_slot(
                 child_req3["id"],
                 tool_calls=complete_leg_calls(
                     f"{prefix} Completed after reading gate.go.",
-                    [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                    [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                 ),
             )
         else:  # G03-07-open-artifact-gate-blocks
@@ -188,7 +188,7 @@ def _run_gate_slot(
                         pend["id"],
                         tool_calls=complete_leg_calls(
                             f"{prefix} Surveyed gate.go.",
-                            [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                            [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
                         ),
                     )
             else:
@@ -260,7 +260,7 @@ def _run_gate_slot(
             child_req3["id"],
             tool_calls=complete_leg_calls(
                 f"{prefix} Completed after finding gate check.",
-                [{"path": "gate.go", "line": 3, "evidence": "read#1", "note": "Verify returns true."}],
+                [GroundedFinding(path="gate.go", line=3, evidence="read#1", note="Verify returns true.")],
             ),
         )
         try:
