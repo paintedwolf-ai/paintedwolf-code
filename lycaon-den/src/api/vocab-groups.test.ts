@@ -21,6 +21,8 @@ import { isTerminalWorkflowRunStatus } from "../workflow/workflows-drawer-model.
 
 type DeclaredVocabYaml = {
   readonly name: string;
+  readonly go_package?: string;
+  readonly openapi?: boolean;
   readonly groups?: Readonly<Record<string, string>>;
   readonly values: readonly {
     readonly id: string;
@@ -63,8 +65,9 @@ function loadDeclaredGroupedVocabs(): readonly DeclaredGroupedVocab[] {
   for (const file of files) {
     const raw = fs.readFileSync(path.join(VOCAB_DIR, file), "utf8");
     const doc = parseYaml(raw) as DeclaredVocabYaml;
+    const isWireVocab = !doc.go_package || doc.openapi === true;
     const groupNames = Object.keys(doc.groups ?? {}).sort();
-    if (groupNames.length === 0) continue;
+    if (!isWireVocab || groupNames.length === 0) continue;
 
     const predicateExports: Record<string, string> = {};
     for (const group of groupNames) {
