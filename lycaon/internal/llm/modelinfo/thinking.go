@@ -208,7 +208,7 @@ func SetThinkingRules(rules []ThinkingRule) {
 	catalogWriteMu.Lock()
 	next := copyCatalogSnapshot(activeCatalog.Load())
 	next.thinking = own
-	activeCatalog.Store(next)
+	storeActiveCatalogLocked(next)
 	catalogWriteMu.Unlock()
 }
 

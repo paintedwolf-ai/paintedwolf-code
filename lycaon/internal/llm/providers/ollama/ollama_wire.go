@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -80,10 +81,11 @@ type MessageProjection struct {
 	ProviderID       string
 	Model            string
 	ModelIDNamespace providerkind.ModelIDNamespace
+	Rules            *providerprofile.CatalogRules
 }
 
 func ProjectMessages(msgs []api.Message, projection MessageProjection) []ollamaChatMessage {
-	msgs = providerwire.ProjectReasoning(msgs, projection.ProviderID, projection.Model, projection.ModelIDNamespace, providerwire.ReasoningReplayCurrentToolLoop)
+	msgs = providerwire.ProjectReasoningWith(projection.Rules, msgs, projection.ProviderID, projection.Model, projection.ModelIDNamespace, providerwire.ReasoningReplayCurrentToolLoop)
 	msgs = providerwire.SystemPreamble(msgs)
 	out := make([]ollamaChatMessage, 0, len(msgs))
 	// Model templates render images on user turns, so a run of tool results

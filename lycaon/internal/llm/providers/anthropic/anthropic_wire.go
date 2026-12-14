@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -173,7 +174,11 @@ func NormalizeUsage(u *Usage) modelcall.TokenUsage {
 // whatever the role; tool results pair with preceding tool-use ids.
 // Vision-enabled requests convert user artifacts into image blocks.
 func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
-	msgs = providerwire.ProjectReasoning(msgs, providerID, model, providerkind.ModelIDNamespaceNone, providerwire.ReasoningReplayHistory)
+	return projectMessagesWith(providerprofile.ActiveCatalogRules(), msgs, breakpoints, vision, sessionID, providerID, model)
+}
+
+func projectMessagesWith(rules *providerprofile.CatalogRules, msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
+	msgs = providerwire.ProjectReasoningWith(rules, msgs, providerID, model, providerkind.ModelIDNamespaceNone, providerwire.ReasoningReplayHistory)
 	pendingToolUseIDs := make(providerwire.ToolCallPairs)
 	marked := providerwire.PromptCacheBreakpointSet(breakpoints)
 	preambleEnd := providerwire.SystemPreambleEnd(msgs)

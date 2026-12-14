@@ -1,16 +1,22 @@
 package llm
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestProviderCatalogReloadStagesValidationAndReplacesCleanly(t *testing.T) {
@@ -43,7 +49,7 @@ provider_capacity:
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				modelinfo.PublishCatalogSnapshot(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, providerprofile.ClonePromptCacheRules(cfg.ModelPromptCache))
+				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 			}
 		}
 	})
@@ -152,14 +158,14 @@ func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
 	prevSnap := modelinfo.ActiveCatalogSnapshot()
 	t.Cleanup(func() {
 		if prevSnap != nil {
-			modelinfo.PublishCatalogSnapshot(prevSnap.ActiveNamespaces(), modelinfo.ActiveThinkingRules(), modelinfo.ActiveCutoffRules(), prevSnap.PromptCacheRules())
+			modelinfo.StoreCatalogSnapshot(prevSnap)
 		}
 	})
 
 	modelinfo.PublishCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{providerkind.ModelIDNamespaceVendorSlash},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
-		nil, nil,
+		nil,
 	)
 	if _, ok := modelinfo.MatchThinkingRule("anthropic/ns-probe"); !ok {
 		t.Fatal("expected vendor_slash namespace to strip before empty replacement")
@@ -169,7 +175,7 @@ func TestModelInfoEmptyNamespaceDeclarationClearsStaleNamespaces(t *testing.T) {
 	modelinfo.PublishCatalogSnapshot(
 		[]providerkind.ModelIDNamespace{},
 		[]modelinfo.ThinkingRule{{Models: []string{"ns-probe"}, Style: "effort_levels"}},
-		nil, nil,
+		nil,
 	)
 	if got := modelinfo.ActiveModelIDNamespaces(); len(got) != 0 {
 		t.Fatalf("empty namespace declaration returned %v, want empty", got)
@@ -195,7 +201,8 @@ const (
     base_url: https://api.openai.com/v1
 model_thinking:
   - models: [race-probe]
-    style: effort_levels
+    style: none
+    continuation_policy: strip_reasoning
 model_cutoff:
   - models: [race-probe]
     cutoff: "2026-01"
@@ -217,14 +224,16 @@ provider_capacity:
     base_url: https://api.openai.com/v1
 model_thinking:
   - models: [race-probe]
-    style: adaptive
+    style: thinking_type
+    continuation_policy: retain_blocks
 model_cutoff:
   - models: [race-probe]
     cutoff: "2026-02"
 model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
-    mode: local_kv
+    mode: automatic_prefix
+    retention: 24h
 provider_capacity:
   hold:
     max_holds: 3
@@ -245,14 +254,16 @@ provider_capacity:
     base_url: https://api.openai.com/v1
 model_thinking:
   - models: [race-probe]
-    style: budget_tokens
+    style: none
+    continuation_policy: strip_reasoning
 model_cutoff:
   - models: [race-probe]
     cutoff: "2026-09"
 model_prompt_cache:
   - profiles: [openai]
     models: [race-probe]
-    mode: none
+    mode: automatic_prefix
+    retention: 1h
 provider_capacity:
   hold:
     max_holds: -1
@@ -267,41 +278,97 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 	t.Cleanup(func() {
 		if kinds, kErr := providerkind.Load(); kErr == nil {
 			if cfg, cErr := LoadProviderConfig(); cErr == nil {
-				modelinfo.PublishCatalogSnapshot(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, providerprofile.ClonePromptCacheRules(cfg.ModelPromptCache))
+				providerprofile.PublishCatalogRules(kinds.ModelIDNamespaces(), cfg.ModelThinking, cfg.ModelCutoff, cfg.ModelPromptCache)
 			}
 		}
 	})
 
-	type observedTuple struct {
-		hasThink   bool
-		thinkStyle string
-		cutoff     string
-		cacheMode  providerprofile.PromptCacheStyle
-		holdMax    int
-		hasNS      bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-race","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	defer srv.Close()
+
+	entry, ok := cat.Get("openai-1")
+	if !ok {
+		t.Fatal("missing openai-1 entry after initial load")
 	}
-	defaultHoldMax := DefaultCapacityPolicy().HoldMax
+	prof := providerprofile.OpenAI()
+	prof.ReasoningWire = providerprofile.ReasoningWireReasoningContent
+	provider := openaicompat.New("openai-1", srv.URL, "test-key", nil).
+		WithProfile(prof).
+		WithPromptCache(entry.PromptCache)
+
+	type wireRequest struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+		Thinking        *struct {
+			Type string `json:"type"`
+		} `json:"thinking"`
+		PromptCacheKey       string `json:"prompt_cache_key"`
+		PromptCacheRetention string `json:"prompt_cache_retention"`
+		Messages             []struct {
+			Role             string `json:"role"`
+			ReasoningContent string `json:"reasoning_content"`
+		} `json:"messages"`
+	}
+	type observedTuple struct {
+		reasoningEffort      string
+		thinkingType         string
+		promptCacheKey       string
+		promptCacheRetention string
+		replayedReasoning    bool
+	}
 	validTuples := map[observedTuple]string{
-		{hasThink: true, thinkStyle: "effort_levels", cutoff: "2026-01", cacheMode: providerprofile.PromptCacheNone, holdMax: 2, hasNS: true}:      "revA",
-		{hasThink: true, thinkStyle: "adaptive", cutoff: "2026-02", cacheMode: providerprofile.PromptCacheLocalKV, holdMax: 3, hasNS: true}:        "revB",
-		{hasThink: false, thinkStyle: "", cutoff: "", cacheMode: providerprofile.PromptCacheAutomaticPrefix, holdMax: defaultHoldMax, hasNS: true}: "revC",
+		{reasoningEffort: "", thinkingType: "", promptCacheKey: "", promptCacheRetention: "", replayedReasoning: false}:               "revA",
+		{reasoningEffort: "", thinkingType: "enabled", promptCacheKey: "sess-race", promptCacheRetention: "24h", replayedReasoning: true}: "revB",
+		{reasoningEffort: "medium", thinkingType: "", promptCacheKey: "sess-race", promptCacheRetention: "", replayedReasoning: true}:     "revC",
 	}
 	readTuple := func() observedTuple {
-		rev := cat.Revision()
-		if rev == nil {
-			t.Error("Revision() returned nil after load")
+		capture := &modelcall.RequestControlCapture{}
+		req := modelcall.CompletionRequest{
+			Model: "race-probe",
+			Think: modelcall.ThinkMedium,
+			Debug: modelcall.RequestDebug{SessionID: "sess-race"},
+			Messages: []api.Message{
+				{Role: api.MessageRoleUser, Content: "first", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{
+					Role:    api.MessageRoleAssistant,
+					Content: "working",
+					ModelReasoning: &api.ModelReasoning{
+						ProviderID: "openai-1",
+						Model:      "race-probe",
+						Text:       "prior thought",
+					},
+				},
+				{Role: api.MessageRoleUser, Content: "continue"},
+			},
+			ControlCapture: capture,
+		}
+		if _, err := provider.Complete(t.Context(), req); err != nil {
+			t.Errorf("provider.Complete failed: %v", err)
 			return observedTuple{}
 		}
-		think, ok := rev.MatchThinkingRule("anthropic/race-probe")
-		cutoff := rev.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "race-probe")
-		cache := rev.PromptCacheForModel(providerprofile.PromptCachePolicy{Profile: "openai", Mode: providerprofile.PromptCacheAutomaticPrefix}, "race-probe")
+		var wire wireRequest
+		if err := json.Unmarshal(capture.Body(), &wire); err != nil {
+			t.Errorf("unmarshal wire body: %v", err)
+			return observedTuple{}
+		}
+		var thinkType string
+		if wire.Thinking != nil {
+			thinkType = wire.Thinking.Type
+		}
+		replayed := false
+		for _, m := range wire.Messages {
+			if m.Role == "assistant" && m.ReasoningContent == "prior thought" {
+				replayed = true
+			}
+		}
 		return observedTuple{
-			hasThink:   ok,
-			thinkStyle: think.Style,
-			cutoff:     cutoff,
-			cacheMode:  cache.Mode,
-			holdMax:    rev.Capacity.HoldMax,
-			hasNS:      slices.Contains(rev.Namespaces(), providerkind.ModelIDNamespaceVendorSlash),
+			reasoningEffort:      wire.ReasoningEffort,
+			thinkingType:         thinkType,
+			promptCacheKey:       wire.PromptCacheKey,
+			promptCacheRetention: wire.PromptCacheRetention,
+			replayedReasoning:    replayed,
 		}
 	}
 

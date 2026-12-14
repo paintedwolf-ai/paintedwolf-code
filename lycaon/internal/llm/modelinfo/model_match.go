@@ -21,16 +21,14 @@ func DeclaredModelIDNamespaces() []providerkind.ModelIDNamespace {
 	}
 }
 
-// CatalogSnapshot is one validated, immutable generation of all catalog-derived
-// model lookup tables (namespaces, thinking rules, cutoff rules, and prompt-cache
-// rules) published atomically together so correlated reads never observe mixed
-// generations.
+// CatalogSnapshot is one validated, immutable generation of model lookup tables
+// (namespaces, thinking rules, and cutoff rules) published atomically together
+// so correlated reads never observe mixed generations.
 type CatalogSnapshot struct {
 	namespacesExplicit bool
 	namespaces         []providerkind.ModelIDNamespace
 	thinking           []ThinkingRule
 	cutoffs            []CutoffRule
-	promptCache        any
 }
 
 // ActiveNamespaces returns a defensive copy of this snapshot's active namespaces.
@@ -39,14 +37,6 @@ func (s *CatalogSnapshot) ActiveNamespaces() []providerkind.ModelIDNamespace {
 		return slices.Clone(s.namespaces)
 	}
 	return DeclaredModelIDNamespaces()
-}
-
-// PromptCacheRules returns the immutable prompt-cache rule slice pinned to this snapshot.
-func (s *CatalogSnapshot) PromptCacheRules() any {
-	if s == nil {
-		return nil
-	}
-	return s.promptCache
 }
 
 // MatchThinkingRule resolves model against this snapshot's thinking rules using
@@ -81,9 +71,21 @@ func (s *CatalogSnapshot) ResolveContinuationPolicyFor(ns providerkind.ModelIDNa
 }
 
 var (
-	catalogWriteMu sync.Mutex
-	activeCatalog  atomic.Pointer[CatalogSnapshot]
+	catalogWriteMu       sync.Mutex
+	activeCatalog        atomic.Pointer[CatalogSnapshot]
+	directOverrideGen    atomic.Uint64
 )
+
+func storeActiveCatalogLocked(snap *CatalogSnapshot) {
+	activeCatalog.Store(snap)
+	directOverrideGen.Add(1)
+}
+
+// DirectOverrideGeneration returns the monotonic counter bumped only by
+// single-table test setters (SetThinkingRules, SetCutoffRules, SetModelIDNamespaces).
+func DirectOverrideGeneration() uint64 {
+	return directOverrideGen.Load()
+}
 
 func copyCatalogSnapshot(prev *CatalogSnapshot) *CatalogSnapshot {
 	if prev == nil {
@@ -121,42 +123,45 @@ func cloneThinkingRules(rules []ThinkingRule) []ThinkingRule {
 	return own
 }
 
-// PublishCatalogSnapshot atomically replaces all catalog-derived lookup tables
-// (namespaces, thinking, cutoffs, and prompt-cache rules) in one generation
-// swap and returns the published immutable snapshot.
-func PublishCatalogSnapshot(
+// NewCatalogSnapshot constructs an immutable generation of model lookup tables.
+func NewCatalogSnapshot(
 	namespaces []providerkind.ModelIDNamespace,
 	thinking []ThinkingRule,
 	cutoffs []CutoffRule,
-	promptCache any,
 ) *CatalogSnapshot {
 	explicit, unique := cloneNamespaces(namespaces)
-	snap := &CatalogSnapshot{
+	return &CatalogSnapshot{
 		namespacesExplicit: explicit,
 		namespaces:         unique,
 		thinking:           cloneThinkingRules(thinking),
 		cutoffs:            cloneCutoffRules(cutoffs),
-		promptCache:        promptCache,
 	}
+}
+
+// StoreCatalogSnapshot atomically installs a pre-built immutable snapshot for
+// model-only fallback readers without bumping DirectOverrideGeneration.
+func StoreCatalogSnapshot(snap *CatalogSnapshot) {
 	catalogWriteMu.Lock()
 	activeCatalog.Store(snap)
 	catalogWriteMu.Unlock()
+}
+
+// PublishCatalogSnapshot atomically replaces namespaces, thinking, and cutoff
+// rules in one generation swap and returns the published immutable snapshot.
+func PublishCatalogSnapshot(
+	namespaces []providerkind.ModelIDNamespace,
+	thinking []ThinkingRule,
+	cutoffs []CutoffRule,
+) *CatalogSnapshot {
+	snap := NewCatalogSnapshot(namespaces, thinking, cutoffs)
+	StoreCatalogSnapshot(snap)
 	return snap
 }
 
 // ActiveCatalogSnapshot returns the current immutable catalog snapshot for
-// pinned correlated lookups.
+// model-only fallback lookups.
 func ActiveCatalogSnapshot() *CatalogSnapshot {
 	return activeCatalog.Load()
-}
-
-// SetPromptCacheRules updates only the prompt-cache rules on the active catalog snapshot.
-func SetPromptCacheRules(rules any) {
-	catalogWriteMu.Lock()
-	next := copyCatalogSnapshot(activeCatalog.Load())
-	next.promptCache = rules
-	activeCatalog.Store(next)
-	catalogWriteMu.Unlock()
 }
 
 // SetModelIDNamespaces installs the unique non-empty namespace forms declared
@@ -168,7 +173,7 @@ func SetModelIDNamespaces(namespaces []providerkind.ModelIDNamespace) {
 	next := copyCatalogSnapshot(activeCatalog.Load())
 	next.namespacesExplicit = explicit
 	next.namespaces = unique
-	activeCatalog.Store(next)
+	storeActiveCatalogLocked(next)
 	catalogWriteMu.Unlock()
 }
 

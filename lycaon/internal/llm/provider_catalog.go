@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -126,26 +127,35 @@ type ProviderKindTemplate struct {
 	APIKeyOptional      bool
 }
 
-// ProviderCatalog holds ship kind templates and local live instances.
-type ProviderCatalog struct {
-	mu          sync.RWMutex
-	mutationMu  sync.Mutex
-	localPath   string
+type catalogState struct {
 	templates   *catalogruntime.Catalog[ProviderEntry]
 	entries     *catalogruntime.Catalog[CatalogEntry]
 	capacity    CapacityPolicy
 	diagnostics []ProviderCatalogDiagnostic
-	revision    atomic.Pointer[CatalogRevision]
+	rules       *providerprofile.CatalogRules
+}
+
+// ProviderCatalog holds ship kind templates and local live instances.
+type ProviderCatalog struct {
+	mutationMu sync.Mutex
+	localPath  string
+	state      atomic.Pointer[catalogState]
+}
+
+func (c *ProviderCatalog) currentState() *catalogState {
+	if c == nil {
+		return nil
+	}
+	return c.state.Load()
 }
 
 // Diagnostics returns typed settings diagnostics recorded on the last Reload.
 func (c *ProviderCatalog) Diagnostics() []ProviderCatalogDiagnostic {
-	if c == nil {
+	s := c.currentState()
+	if s == nil {
 		return nil
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return append([]ProviderCatalogDiagnostic(nil), c.diagnostics...)
+	return append([]ProviderCatalogDiagnostic(nil), s.diagnostics...)
 }
 
 // NewProviderCatalogAt loads a catalog from an explicit local path.
@@ -308,18 +318,15 @@ func (c *ProviderCatalog) Reload() error {
 	}
 
 	namespaces := kinds.ModelIDNamespaces()
-	clonedCache := providerprofile.ClonePromptCacheRules(promptCacheRules)
-
-	c.mu.Lock()
-	snap := modelinfo.PublishCatalogSnapshot(namespaces, thinkingRules, cutoffRules, clonedCache)
-	rev := newCatalogRevision(snap, capacity)
-	c.revision.Store(rev)
-	activeCatalogRevision.Store(rev)
-	c.templates = templates
-	c.entries = entries
-	c.capacity = capacity
-	c.diagnostics = diagnostics
-	c.mu.Unlock()
+	capacity.HoldWaitMs = slices.Clone(capacity.HoldWaitMs)
+	rules := providerprofile.PublishCatalogRules(namespaces, thinkingRules, cutoffRules, promptCacheRules)
+	c.state.Store(&catalogState{
+		templates:   templates,
+		entries:     entries,
+		capacity:    capacity,
+		diagnostics: diagnostics,
+		rules:       rules,
+	})
 	return nil
 }
 
@@ -435,23 +442,22 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 
 // ResolveEntry projects an instance as Reload would, without storing it.
 func (c *ProviderCatalog) ResolveEntry(p ProviderEntry) (CatalogEntry, error) {
-	c.mu.RLock()
 	shipByKind := map[string]ProviderEntry{}
-	if c.templates != nil {
-		shipByKind = preferredProviderTemplates(c.templates)
+	if s := c.currentState(); s != nil && s.templates != nil {
+		shipByKind = preferredProviderTemplates(s.templates)
 	}
-	c.mu.RUnlock()
 	return resolveLocalEntry(p, shipByKind)
 }
 
 // CapacityPolicy is the schedule Reload resolved.
 func (c *ProviderCatalog) CapacityPolicy() CapacityPolicy {
-	if c == nil {
+	s := c.currentState()
+	if s == nil {
 		return DefaultCapacityPolicy()
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.capacity
+	out := s.capacity
+	out.HoldWaitMs = slices.Clone(out.HoldWaitMs)
+	return out
 }
 
 func assembleProviderTemplates(providers []ProviderEntry) (*catalogruntime.Catalog[ProviderEntry], error) {
@@ -542,17 +548,25 @@ func catalogFromEntry(p ProviderEntry) CatalogEntry {
 
 // Get returns one live instance.
 func (c *ProviderCatalog) Get(id string) (CatalogEntry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	item, ok := c.entries.Get(id)
+	s := c.currentState()
+	if s == nil || s.entries == nil {
+		return CatalogEntry{}, false
+	}
+	item, ok := s.entries.Get(id)
 	return cloneCatalogEntry(item.Spec), ok
 }
 
 // List returns live instances sorted by id.
 func (c *ProviderCatalog) List() []CatalogEntry {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	items := c.entries.Items()
+	s := c.currentState()
+	if s == nil || s.entries == nil {
+		return nil
+	}
+	return listCatalogEntries(s.entries)
+}
+
+func listCatalogEntries(entries *catalogruntime.Catalog[CatalogEntry]) []CatalogEntry {
+	items := entries.Items()
 	out := make([]CatalogEntry, 0, len(items))
 	for _, item := range items {
 		out = append(out, cloneCatalogEntry(item.Spec))
@@ -563,21 +577,25 @@ func (c *ProviderCatalog) List() []CatalogEntry {
 
 // ShipEntryForKind returns the preferred ship kind template (id==kind wins).
 func (c *ProviderCatalog) ShipEntryForKind(kind string) (ProviderEntry, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	s := c.currentState()
+	if s == nil || s.templates == nil {
+		return ProviderEntry{}, false
+	}
 	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		return ProviderEntry{}, false
 	}
-	provider, found := preferredProviderTemplates(c.templates)[kind]
+	provider, found := preferredProviderTemplates(s.templates)[kind]
 	return cloneProviderEntry(provider), found
 }
 
 // KindTemplates returns one preferred template per kind.
 func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	byKind := preferredProviderTemplates(c.templates)
+	s := c.currentState()
+	if s == nil || s.templates == nil {
+		return nil
+	}
+	byKind := preferredProviderTemplates(s.templates)
 	out := make([]ProviderKindTemplate, 0, len(byKind))
 	for kind, p := range byKind {
 		if !PlatformsSupportedHere(p.Platforms) {

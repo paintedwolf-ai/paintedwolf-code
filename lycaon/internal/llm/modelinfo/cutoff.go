@@ -67,7 +67,7 @@ func SetCutoffRules(rules []CutoffRule) {
 	catalogWriteMu.Lock()
 	next := copyCatalogSnapshot(activeCatalog.Load())
 	next.cutoffs = own
-	activeCatalog.Store(next)
+	storeActiveCatalogLocked(next)
 	catalogWriteMu.Unlock()
 }
 

@@ -16,7 +16,8 @@ const IncludedProviderLabel = "Painted Wolf Code (local model)"
 var ErrCannotRemoveIncludedProvider = errors.New("included provider cannot be removed")
 
 func IsIncludedProvider(id string) bool {
-	return strings.TrimSpace(id) == IncludedProviderID
+	kind, ok := providerkind.Lookup(strings.TrimSpace(id))
+	return ok && kind.BundledRuntime()
 }
 
 // IncludedProviderEntry describes the bundled transport; discovery supplies capacity.
