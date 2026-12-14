@@ -311,3 +311,26 @@ func TestTSGroupsExportEveryGroup(t *testing.T) {
 		t.Fatal("storage vocabulary accepted ts_groups")
 	}
 }
+
+// A real incorrect member inside a generated SQL CHECK (... IN (...)) region
+// is detected as drift against the declared vocabulary.
+func TestSQLGeneratedCheckRegionCatchesIncorrectMember(t *testing.T) {
+	e := groupedFixture()
+	enums := map[string]EnumDef{e.Name: e}
+	clean := "CREATE TABLE merges (\n    state TEXT NOT NULL CHECK (state IN (\n        -- codegen:MergeState.in_flight:start\n        'pending', 'it''s'\n        -- codegen:MergeState.in_flight:end\n    ))\n) STRICT;\n"
+	rendered, regions, err := renderSQLRegions(enums, nil, []byte(clean))
+	testutil.FailErr(t, "render clean generated CHECK region", err)
+	if regions != 1 || string(rendered) != clean {
+		t.Fatalf("expected clean generated CHECK region (regions=%d) to match without drift:\n%s", regions, rendered)
+	}
+
+	corrupted := strings.Replace(clean, "'it''s'", "'bogus_state'", 1)
+	fixed, regions, err := renderSQLRegions(enums, nil, []byte(corrupted))
+	testutil.FailErr(t, "render corrupted generated CHECK region", err)
+	if regions != 1 || string(fixed) == corrupted {
+		t.Fatalf("renderSQLRegions did not detect incorrect member inside generated CHECK region:\n%s", fixed)
+	}
+	if string(fixed) != clean {
+		t.Fatalf("rendered output did not restore declared members:\n%s", fixed)
+	}
+}

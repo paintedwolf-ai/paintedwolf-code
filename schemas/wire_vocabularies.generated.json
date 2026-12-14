@@ -851,7 +851,14 @@
         "not_observed",
         "ignored",
         "unverified"
-      ]
+      ],
+      "groups": {
+        "recorded": [
+          "open",
+          "reopened",
+          "fixed"
+        ]
+      }
     },
     "FindingLevel": {
       "values": [
