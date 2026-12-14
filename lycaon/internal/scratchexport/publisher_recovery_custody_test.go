@@ -743,10 +743,17 @@ func TestRemoveStagedFileFailsClosedWithoutFingerprint(t *testing.T) {
 func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("same-byte replacement with different inode BEFORE identity binding is preserved as ambiguous evidence", func(t *testing.T) {
+	t.Run("same-byte replacement with different inode BEFORE identity binding holds quota before/after restart until removed", func(t *testing.T) {
 		scratchRoot := t.TempDir()
 		hostMetaRoot := t.TempDir()
-		quota := NewSessionQuota(1024)
+		const payload = "staged-before-id"
+		payloadLen := int64(len(payload))
+		unrelated := filepath.Join(scratchRoot, "unrelated.txt")
+		testutil.FailErr(t, "write unrelated", os.WriteFile(unrelated, []byte("keep"), 0o600))
+
+		// Tight quota: exactly enough for payloadLen so a second invocation cannot
+		// consume those bytes while the ambiguous staged file remains on disk.
+		quota := NewSessionQuota(payloadLen)
 		pub := &Publisher{
 			Quota: quota,
 			faultHook: func(stage string) error {
@@ -756,7 +763,6 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 				return nil
 			},
 		}
-		const payload = "staged-before-id"
 		_, err := pub.Publish(ctx, PublishRequest{
 			SessionID:    "sess-preid",
 			InvocationID: "inv-preid-1",
@@ -770,8 +776,22 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected simulated crash error")
 		}
-		if quota.Used("sess-preid") != 0 || quota.Reserved("sess-preid") != 0 {
-			t.Fatalf("quota leaked on pre-id crash: used=%d reserved=%d", quota.Used("sess-preid"), quota.Reserved("sess-preid"))
+		// 1. Before restart: hold stays active so another invocation cannot consume those bytes.
+		if quota.Reserved("sess-preid") != payloadLen {
+			t.Fatalf("expected conservative hold %d before restart, got %d", payloadLen, quota.Reserved("sess-preid"))
+		}
+		pub.faultHook = nil
+		if _, err := pub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-preid",
+			InvocationID: "inv-preid-competitor-before",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "other.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("x"), limit, false, nil)
+			},
+		}); !errors.Is(err, ErrQuotaExceeded) {
+			t.Fatalf("competitor before restart err = %v, want ErrQuotaExceeded", err)
 		}
 
 		// Replace with identical bytes on a distinct inode (write temp + rename).
@@ -786,12 +806,38 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 		testutil.FailErr(t, "write same-byte distinct inode", os.WriteFile(otherAbs, []byte(payload), 0o600))
 		testutil.FailErr(t, "rename over staged", os.Rename(otherAbs, stagedAbs))
 
-		pub.faultHook = nil
-		rep, err := pub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
+		// 2. After restart (fresh SessionQuota): Recover restores conservative hold
+		// without deleting the ambiguous file, blocking another invocation.
+		freshQuota := NewSessionQuota(payloadLen)
+		restartedPub := &Publisher{Quota: freshQuota}
+		rep, err := restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
 		testutil.FailErr(t, "Recover after_stage_replace", err)
 		if len(rep.RejectedOrphans) != 1 || len(rep.RemovedAbandonedTemps) != 0 {
 			t.Fatalf("expected ambiguous pre-id file preserved without deletion, got %+v", rep)
 		}
+		if freshQuota.Reserved("sess-preid") != payloadLen || freshQuota.Used("sess-preid") != 0 {
+			t.Fatalf("after restart recovery: reserved=%d used=%d, want %d and 0", freshQuota.Reserved("sess-preid"), freshQuota.Used("sess-preid"), payloadLen)
+		}
+		if _, err := restartedPub.Publish(ctx, PublishRequest{
+			SessionID:    "sess-preid",
+			InvocationID: "inv-preid-competitor-after",
+			ScratchRoot:  scratchRoot,
+			HostMetaRoot: hostMetaRoot,
+			Destination:  "other.txt",
+			Frame: func(limit int64) (FramedPayload, error) {
+				return FrameText([]byte("x"), limit, false, nil)
+			},
+		}); !errors.Is(err, ErrQuotaExceeded) {
+			t.Fatalf("competitor after restart err = %v, want ErrQuotaExceeded", err)
+		}
+
+		// 3. Repeated recovery must never double-charge.
+		_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
+		testutil.FailErr(t, "Second Recover after_stage_replace", err)
+		if freshQuota.Reserved("sess-preid") != payloadLen || freshQuota.Used("sess-preid") != 0 {
+			t.Fatalf("repeated recovery double-charged: reserved=%d used=%d", freshQuota.Reserved("sess-preid"), freshQuota.Used("sess-preid"))
+		}
+
 		got, err := os.ReadFile(stagedAbs)
 		testutil.FailErr(t, "read preserved same-byte replacement", err)
 		if string(got) != payload {
@@ -801,6 +847,23 @@ func TestPublisherCrashBetweenStagingReplaceAndIdentityBinding(t *testing.T) {
 		testutil.FailErr(t, "readdir intents", err)
 		if len(intentEntries) != 1 {
 			t.Fatalf("expected ambiguous recovery evidence preserved, got %d intents", len(intentEntries))
+		}
+
+		// 4. Removing the ambiguous entry and recovering clears the hold while
+		// preserving unrelated files.
+		testutil.FailErr(t, "remove ambiguous entry", os.Remove(stagedAbs))
+		_, err = restartedPub.Recover(ctx, hostMetaRoot, scratchRoot, "sess-preid")
+		testutil.FailErr(t, "Recover after ambiguous entry removed", err)
+		if freshQuota.Reserved("sess-preid") != 0 || freshQuota.Used("sess-preid") != 0 {
+			t.Fatalf("hold not cleared after ambiguous entry removed: reserved=%d used=%d", freshQuota.Reserved("sess-preid"), freshQuota.Used("sess-preid"))
+		}
+		if avail, _ := freshQuota.Available(ctx, "sess-preid"); avail != payloadLen {
+			t.Fatalf("available quota after clearing hold = %d, want %d", avail, payloadLen)
+		}
+		keepBytes, err := os.ReadFile(unrelated)
+		testutil.FailErr(t, "read unrelated file", err)
+		if string(keepBytes) != "keep" {
+			t.Fatalf("unrelated file altered: %q", string(keepBytes))
 		}
 	})
 

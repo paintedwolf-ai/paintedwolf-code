@@ -40,6 +40,13 @@ type Quota interface {
 	// Reserve holds bytes for an in-flight occurrence. Callers must either call
 	// Settle on publication or release() on pre-rename failure/cancel.
 	Reserve(ctx context.Context, sessionID, occurrenceID string, bytes int64) (release func(), err error)
+	// Hold idempotently records a conservative quota hold for an unresolved
+	// on-disk entry (e.g. an ambiguous staged file across restart) so another
+	// invocation cannot consume those bytes until reconciliation clears it.
+	Hold(ctx context.Context, sessionID, occurrenceID string, bytes int64) error
+	// ReleaseHold clears a previously recorded hold for occurrenceID once the
+	// unresolved on-disk entry is gone.
+	ReleaseHold(sessionID, occurrenceID string)
 	// Settle charges finalBytes for occurrenceID exactly once, converting any
 	// active reservation into committed usage. Repeated calls for the same
 	// (sessionID, occurrenceID) are idempotent no-ops.
@@ -164,6 +171,39 @@ func (q *SessionQuota) Reserve(ctx context.Context, sessionID, occurrenceID stri
 		delete(q.reserved[sessionID], occurrenceID)
 	}
 	return release, nil
+}
+
+// Hold implements Quota with idempotent per-occurrence conservative holds.
+func (q *SessionQuota) Hold(ctx context.Context, sessionID, occurrenceID string, bytes int64) error {
+	if q == nil {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if bytes < 0 {
+		bytes = 0
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if _, done := q.settled[sessionID][occurrenceID]; done {
+		return nil
+	}
+	if q.reserved[sessionID] == nil {
+		q.reserved[sessionID] = make(map[string]int64)
+	}
+	q.reserved[sessionID][occurrenceID] = bytes
+	return nil
+}
+
+// ReleaseHold implements Quota.
+func (q *SessionQuota) ReleaseHold(sessionID, occurrenceID string) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	delete(q.reserved[sessionID], occurrenceID)
+	q.mu.Unlock()
 }
 
 // Settle implements Quota with idempotent per-occurrence deduplication.

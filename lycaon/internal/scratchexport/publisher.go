@@ -323,7 +323,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failWithIntent(ctx, req, intentRel, intent, err)
 	}
 	if err := p.injectFault("after_stage_replace"); err != nil {
-		// Crash simulation between staging Replace and verified identity binding.
+		// Crash simulation between staging Replace and verified identity binding:
+		// keep the conservative quota hold active because staged bytes are on disk.
+		settledQuota = true
 		return Receipt{}, err
 	}
 	stagedIdentity, stagedStat, err := verifyStagedRegularFile(req.ScratchRoot, stagedRel, stagedResult.Bytes)
@@ -338,7 +340,9 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failWithIntent(ctx, req, intentRel, intent, err)
 	}
 	if err := p.injectFault("after_stage"); err != nil {
-		// Crash simulation: leave intentStaging + exact StagedIdentity for recovery.
+		// Crash simulation: leave intentStaging + exact StagedIdentity and keep
+		// the conservative quota hold active while staged bytes remain on disk.
+		settledQuota = true
 		return Receipt{}, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -353,7 +357,8 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 		return p.failWithIntent(ctx, req, intentRel, intent, err)
 	}
 	if err := p.injectFault("after_ready_intent"); err != nil {
-		// Crash simulation: leave intentReady before rename for recovery.
+		// Crash simulation: leave intentReady before rename and keep quota hold.
+		settledQuota = true
 		return Receipt{}, err
 	}
 
@@ -369,7 +374,8 @@ func (p *Publisher) Publish(ctx context.Context, req PublishRequest) (Receipt, e
 	}
 	if err := p.injectFault("after_rename"); err != nil {
 		// Crash simulation: dest is now visible; intentReady enforces custody
-		// at first visibility and recovery settles provenance, quota, and outcome.
+		// at first visibility and keeps quota hold until recovery settles it.
+		settledQuota = true
 		return Receipt{}, err
 	}
 

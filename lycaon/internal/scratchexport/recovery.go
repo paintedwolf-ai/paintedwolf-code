@@ -217,13 +217,19 @@ func (p *Publisher) recoverStagingIntent(
 ) (*PublicationIntent, error) {
 	cleaned, err := p.cleanupGuardedTemp(scratchRoot, intent)
 	if err != nil {
-		// Identity mismatch (substituted file) or missing identity with live file:
-		// never delete an unrelated replacement and never discard recovery evidence.
+		// Identity mismatch (substituted file) or pre-binding ambiguous entry:
+		// never delete an unrelated replacement, never discard recovery evidence,
+		// and maintain a conservative quota hold for the unresolved on-disk bytes
+		// so another invocation cannot consume them before or after restart.
+		p.holdAmbiguousStagedBytes(ctx, scratchRoot, intent)
 		report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
 		return &intent, nil
 	}
 	if cleaned {
 		report.RemovedAbandonedTemps = append(report.RemovedAbandonedTemps, intent.StagedRel)
+	}
+	if p.Quota != nil {
+		p.Quota.ReleaseHold(intent.SessionID, intent.InvocationID)
 	}
 
 	intent.State = intentFailed
@@ -253,7 +259,9 @@ func (p *Publisher) recoverReadyIntent(
 	if stagedExists {
 		if !stagedMatches {
 			// Original-file substitution or tampered staged file: never delete
-			// an unrelated replacement and never discard recovery evidence.
+			// an unrelated replacement, preserve recovery evidence, and maintain
+			// a conservative quota hold for the unresolved on-disk bytes.
+			p.holdAmbiguousStagedBytes(ctx, scratchRoot, intent)
 			report.RejectedOrphans = append(report.RejectedOrphans, intent.StagedRel)
 			return &intent, nil
 		}
@@ -370,6 +378,20 @@ func (p *Publisher) cleanupGuardedTemp(scratchRoot string, intent PublicationInt
 		return false, err
 	}
 	return true, nil
+}
+
+func (p *Publisher) holdAmbiguousStagedBytes(ctx context.Context, scratchRoot string, intent PublicationIntent) {
+	if p == nil || p.Quota == nil {
+		return
+	}
+	held := intent.Bytes
+	if root, err := fseffect.OpenReadRoot(scratchRoot); err == nil {
+		if st, statErr := root.Stat(intent.StagedRel, false, nil); statErr == nil && st.Size > held {
+			held = st.Size
+		}
+		_ = root.Close()
+	}
+	_ = p.Quota.Hold(ctx, intent.SessionID, intent.InvocationID, held)
 }
 
 func loadIntent(hostMetaRoot, intentRel string) (PublicationIntent, error) {
