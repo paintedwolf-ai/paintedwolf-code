@@ -366,7 +366,9 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 	testutil.FailErr(t, "load surfacecatalog", err)
 
 	matched := 0
-	for id, surf := range cat.Surfaces {
+	for _, id := range cat.SurfaceIDs() {
+		surf, err := cat.Surface(id)
+		testutil.FailErr(t, "surface "+id, err)
 		if surf.ModeRef != "implement-routing" {
 			continue
 		}
@@ -392,7 +394,8 @@ func TestImplementRoutingHasFileToolsImpliesCommand(t *testing.T) {
 			denied[i].DenyTools = append(slices.Clone(denied[i].DenyTools), "command")
 		}
 	}
-	surf := cat.Surfaces["implement_routing"]
+	surf, err := cat.Surface("implement_routing")
+	testutil.FailErr(t, "surface implement_routing", err)
 	plan := toolsurface.Compile(surf.Floor, surf.Loadable)
 
 	profileDeniedReader, err := prompts.NewReader(prompts.HostFacts{
