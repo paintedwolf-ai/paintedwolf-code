@@ -120,7 +120,7 @@ func scanBatches(
 	// Overlap one completed batch's pre-publish recheck and SQLite commit with
 	// the next batch's parallel file scan, preserving strict batch order,
 	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
-	usePipeline := !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	usePipeline := existingEmpty && !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
 	var (
 		pubCh     chan []fileUpdate
 		pubDone   chan error
