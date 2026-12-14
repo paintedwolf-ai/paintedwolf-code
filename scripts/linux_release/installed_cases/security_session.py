@@ -40,7 +40,7 @@ def _bus_session_object(session_id: str) -> str | None:
     return data[0]
 
 
-def graphical_session(session_obj, remote, active, session_type):
+def graphical_session_record(session_obj, remote, active, session_type):
     return {
         'pid': os.getpid(),
         'session_object': session_obj,
@@ -76,7 +76,7 @@ def _resolve_graphical_session() -> dict:
             session_type = _bus_property('org.freedesktop.login1', session_obj, 'org.freedesktop.login1.Session', 'Type')
             if type(remote) is not bool or type(active) is not bool or not isinstance(session_type, str):
                 raise original
-            return graphical_session(session_obj, remote, active, session_type)
+            return graphical_session_record(session_obj, remote, active, session_type)
         except (OSError, ValueError, CaseUnavailable):
             raise original from None
 

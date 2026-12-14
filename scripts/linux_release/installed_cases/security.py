@@ -33,7 +33,7 @@ from .products import require_owned_guest
 from .records import CaseUnavailable, CaseFailed, retain
 from .desktop_confinement_gui import filesystem_egress_protected_gui, helper_boundary_protected_gui
 from .security_session import (
-    graphical_session,
+    graphical_session_record,
     initial_lock_state,
     lock_during_presence,
     provider_loss_and_reconnect,
@@ -113,7 +113,7 @@ def _resolve_execution_session() -> dict:
             session_type = _bus_property(session_obj, 'org.freedesktop.login1.Session', 'Type', 's')
             if type(remote) is not bool or type(active) is not bool or not isinstance(session_type, str):
                 raise original
-            return graphical_session(session_obj, remote, active, session_type)
+            return graphical_session_record(session_obj, remote, active, session_type)
         except (OSError, ValueError, CaseUnavailable):
             raise original from None
 
