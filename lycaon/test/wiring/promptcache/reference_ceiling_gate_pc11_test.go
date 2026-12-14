@@ -2554,9 +2554,9 @@ func pc11CompileSurfaceToolPlan(surfaceID string) (prompts.Reader, error) {
 // pc11ProjectAmbientHostResources projects the bundled host-resources catalog
 // through hostresources.ProjectAmbient using deterministic Linux capture
 // provenance (matching BoardHostSlice's linux/amd64 capture-host provisioning;
-// zero probing of the evaluating machine's PATH or OS). On read-only Ask
-// surfaces (mutationCapable=false) ProjectAmbient omits write-only ambient
-// toolchains regardless of inventory (ambient.go:149-164).
+// zero probing of the evaluating machine's PATH or OS). For the fixture's
+// PromptOmit + AccessAllow states, read-only Ask surfaces (mutationCapable=false)
+// omit write-only ambient toolchains (ambient.go:149-164).
 func pc11ProjectAmbientHostResources(reader prompts.Reader, mutationCapable bool) (prompts.AgentPromptSurface, error) {
 	return pc11ProjectAmbientHostResourcesForInventory(reader, mutationCapable, pc11LinuxCaptureHostResourceInventory)
 }
@@ -2742,10 +2742,10 @@ func pc11RenderCoordinatorStandingPrompt(
 		}
 	}
 	// Apply host content-authority provenance directly through production
-	// transcript.ApplyContentProvenance(AudiencePrivate, ...) so separator and
-	// audience match ProjectContentParts verbatim (content_provenance.go:182,221).
+	// transcript.ProjectFor(AudiencePrivate, ...) so separator and audience
+	// match ProjectContentParts verbatim (content_provenance.go:143,182,221).
 	standingBody := strings.Join(parts, "\n\n")
-	projectedSys := transcript.ApplyContentProvenance(transcript.AudiencePrivate, []api.Message{{
+	projectedSys := transcript.ProjectFor(transcript.AudiencePrivate, []api.Message{{
 		Role:      api.MessageRoleSystem,
 		Content:   standingBody,
 		Origin:    api.MessageOriginHost,
@@ -7877,8 +7877,15 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	if _, hasAskUser := askProjected["ask_user"]; hasAskUser {
 		t.Fatalf("Ask-projected schemas without active workflow must omit ask_user")
 	}
-	if len(askMetas) != 11 {
-		t.Fatalf("Ask-projected observe_investigate tool count = %d, want 11", len(askMetas))
+	gotAskNames := make([]string, 0, len(askMetas))
+	for _, m := range askMetas {
+		gotAskNames = append(gotAskNames, m.Name)
+	}
+	wantAskNames := slices.Clone(askPlan.ImmediateNames())
+	sort.Strings(gotAskNames)
+	sort.Strings(wantAskNames)
+	if !slices.Equal(gotAskNames, wantAskNames) {
+		t.Fatalf("Ask-projected observe_investigate tool names = %v, want compiled plan %v", gotAskNames, wantAskNames)
 	}
 	cmdSchema, hasCmd := askProjected["command"]
 	if !hasCmd {
@@ -8060,7 +8067,7 @@ func TestPC11CommandProjectionAndReceiptEligibility(t *testing.T) {
 	// Ambient host-resources + inventory-sensitivity + PATH-invariance control
 	// (machine.go:117-123, ambient.go:149-164): Build (mutationCapable=true)
 	// projects ambient host resources and changes when inventory changes, while
-	// Ask (mutationCapable=false) omits them regardless of inventory.
+	// Ask (mutationCapable=false) omits them for PromptOmit+AccessAllow states.
 	buildHostRes, err := pc11ProjectAmbientHostResources(buildRdr, true)
 	testutil.FailErr(t, "pc11ProjectAmbientHostResources build", err)
 	buildHostResSmall, err := pc11ProjectAmbientHostResourcesForInventory(buildRdr, true, []string{"go"})
