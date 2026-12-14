@@ -10,6 +10,11 @@ import type {
   AgentWorkerDraftState,
   SourceChange,
 } from "../../api/types.ts";
+import {
+  AGENT_ACTIVITY_KIND,
+  AGENT_INTENT_STATE,
+  SOURCE_CHANGE_ORIGIN,
+} from "../../api/vocab.generated.ts";
 import { Linger, type Lingered } from "../../ui/linger.ts";
 import { AGENT_LINGER_MS } from "../components/agent-presence.ts";
 import {
@@ -77,11 +82,11 @@ export function projectLiveRows(
   };
   for (const presence of sessions.values()) {
     for (const intent of presence.intents) {
-      add(presence, intent.root_id, intent.path, intent.state === "awaiting_approval" ? "waiting" : "editing",
+      add(presence, intent.root_id, intent.path, intent.state === AGENT_INTENT_STATE.AWAITING_APPROVAL ? "waiting" : "editing",
         { toolCallId: intent.tool_call_id, jobId: intent.worker_id });
     }
     for (const activity of presence.activities) {
-      if (activity.kind !== "editing") continue;
+      if (activity.kind !== AGENT_ACTIVITY_KIND.EDITING) continue;
       add(presence, activity.root_id, activity.path, "editing",
         { toolCallId: activity.tool_call_id, jobId: activity.worker_id });
     }
@@ -98,7 +103,7 @@ function landingOf(row: ReviewLiveRow, change: SourceChange): boolean {
   const jobId = change.worker_id?.trim();
   if (toolCallId && row.toolCallIds.includes(toolCallId)) return true;
   if (jobId && row.jobIds.includes(jobId)) return true;
-  return change.origin === "agent" && change.session_id?.trim() === row.chatId;
+  return change.origin === SOURCE_CHANGE_ORIGIN.AGENT && change.session_id?.trim() === row.chatId;
 }
 
 type Landing = {

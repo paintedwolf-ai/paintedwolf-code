@@ -36,8 +36,12 @@ import {
 import { formatBackgroundTerminationReason } from "../../project/background-termination-reason.ts";
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { skillReadResource, skillResourceTitle } from "../skill/skill-read.ts";
-import { TOOL_CARD_KINDS } from "./tool-presentation.generated.ts";
-import { presentedToolName } from "./presented-tool-name.ts";
+import {
+  STATUS_FROM_ACTION_TOOLS,
+  TOOL_CARD_KINDS,
+  type ToolCardKind,
+} from "./tool-presentation.generated.ts";
+import { catalogOwn, presentedToolName } from "./presented-tool-name.ts";
 import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
@@ -53,12 +57,7 @@ export function toolPartStableId(
 }
 
 /** Host-native tool card view. */
-export type ToolPartKind =
-  | "read"
-  | "write"
-  | "command"
-  | "skill"
-  | "generic";
+export type ToolPartKind = ToolCardKind;
 
 export type ToolPartStatus = "running" | "completed" | "error";
 
@@ -136,18 +135,11 @@ export interface ToolPartView {
   foldMembers?: ToolPartView[];
 }
 
-const TOOL_PART_KINDS = new Set<string>([
-  "read",
-  "write",
-  "command",
-  "skill",
-  "generic",
-]);
+const STATUS_FROM_ACTION_TOOL_SET = new Set<string>(STATUS_FROM_ACTION_TOOLS);
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  const kind = TOOL_CARD_KINDS[presentedToolName(toolName)];
-  return kind && TOOL_PART_KINDS.has(kind) ? (kind as ToolPartKind) : "generic";
+  return catalogOwn(TOOL_CARD_KINDS, presentedToolName(toolName)) ?? "generic";
 }
 
 function toolOutputText(msg?: Message): string | null {
@@ -288,7 +280,7 @@ export function toolPartFromCall(
   const output = toolOutputText(resultMsg);
   const resultAction = resultMsg?.tool_result?.action;
   const status =
-    call.name === "python" && resultAction
+    STATUS_FROM_ACTION_TOOL_SET.has(presentedToolName(call.name)) && resultAction
       ? descriptorPartStatus(resultAction)
       : statusFromToolResult(resultMsg, output);
   const jobId = resultMsg?.tool_result?.dispatch?.worker_id?.trim();

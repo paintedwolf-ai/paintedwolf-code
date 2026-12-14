@@ -1,5 +1,5 @@
 import { buildToolResultIndex, type ToolResultIndex } from "./thinking-tool-result-index.ts";
-import { isCoordinatorInternalTool } from "../tool/tool-transcript-visibility.ts";
+import { isCoordinatorInternalTool, isFormProgramTool } from "../tool/tool-transcript-visibility.ts";
 import type {
   ActivityEvent,
   CoordinatorBatchPhase,
@@ -13,8 +13,12 @@ import type {
 } from "../../api/types.ts";
 import { providerLabelForId } from "../../settings/providers/models-editor-model.ts";
 import type { LlmTurnActivity } from "../../store/app-state-model.ts";
+import { catalogOwn, presentedToolName } from "../tool/presented-tool-name.ts";
 import { resolveChickletTitle } from "../tool/tool-chicklet-titles.ts";
-import { TOOL_CHICKLET_RUNNING_LABELS } from "../tool/tool-presentation.generated.ts";
+import {
+  TOOL_ACTIVITY_PRESENTATION,
+  TOOL_CHICKLET_RUNNING_LABELS,
+} from "../tool/tool-presentation.generated.ts";
 import {
   classifyToolKind,
   isLoopbackTarget,
@@ -31,6 +35,7 @@ import {
   formatDecidingActivity,
   formatIndexingCredentialsActivity,
   isWaitResultSettled,
+  isWaitTool,
   terminalWaitDeliveryLabel,
 } from "./wait-target-activity.ts";
 import {
@@ -205,11 +210,11 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
   if (part.args?.background === true && part.kind === "command") {
     return THINKING_BACKGROUND_COMMAND_LABEL;
   }
-  const tool = part.tool.toLowerCase();
-  if (tool === "http_request" && isLoopbackTarget(part.args)) {
+  const tool = presentedToolName(part.tool);
+  if (catalogOwn(TOOL_ACTIVITY_PRESENTATION, tool)?.role === "endpoint" && isLoopbackTarget(part.args)) {
     return "Testing endpoint";
   }
-  const mapped = TOOL_CHICKLET_RUNNING_LABELS[tool];
+  const mapped = catalogOwn(TOOL_CHICKLET_RUNNING_LABELS, tool);
   if (mapped) return packRunningVerb(mapped);
   const verbs = KIND_RUNNING_VERBS[part.kind];
   if (!verbs) return THINKING_GENERIC_TOOL_LABEL;
@@ -217,7 +222,7 @@ function toolRunningVerb(part: ToolPartView, hasObject: boolean): string {
 }
 
 function thinkingToolRunningLabel(part: ToolPartView): string {
-  if (part.tool.toLowerCase() === "wait") return WAIT_CONDITION_LABELS.timer;
+  if (isWaitTool(part.tool)) return WAIT_CONDITION_LABELS.timer;
   const object = part.title || resolveChickletTitle(part.tool, part.args);
   const verb = toolRunningVerb(part, !!object);
   if (!object) return verb;
@@ -321,7 +326,7 @@ function runningToolCandidate(
 ): ActivityLabelCandidate | undefined {
   const part = findLatestRunningToolInTurn(messages, activities, sharedResults, sessionId);
   if (!part) return undefined;
-  const isWait = part.tool.toLowerCase() === "wait";
+  const isWait = isWaitTool(part.tool);
   return {
     label: thinkingToolRunningLabel(part),
     weight: isWait ? ACTIVITY_LABEL_WEIGHTS.pendingWait : ACTIVITY_LABEL_WEIGHTS.runningTool,
@@ -386,7 +391,8 @@ function singleHostActivityCandidate(
   }
   if (activity.kind === "awaiting_wake") {
     // Only the host arms program_done; it is not a wait-tool condition.
-    const command = activity.tool_name === "command" && activity.wait_triggers?.includes("program_done");
+    const toolName = activity.tool_name ?? "";
+    const command = isFormProgramTool(toolName) && activity.wait_triggers?.includes("program_done");
     const deliveryLabel = terminalWaitDeliveryLabel(activity);
     if (deliveryLabel) {
       return { label: deliveryLabel, weight: ACTIVITY_LABEL_WEIGHTS.pendingWait, source: "host_activity" };
@@ -396,7 +402,7 @@ function singleHostActivityCandidate(
     const named = command ? WAIT_CONDITION_LABELS.process_done : waitConditionsLabel(activity.wait_triggers ?? []);
     return {
       label: reason ? `Waiting · ${reason}` : named ?? WAIT_CONDITION_LABELS.timer,
-      weight: named && activity.tool_name === "wait"
+      weight: named && isWaitTool(toolName)
         ? ACTIVITY_LABEL_WEIGHTS.boundWait
         : named ? ACTIVITY_LABEL_WEIGHTS.awaitingWake : ACTIVITY_LABEL_WEIGHTS.awaitingWakeUnnamed,
       source: "host_activity",
@@ -415,7 +421,7 @@ function singleHostActivityCandidate(
     }
     const part = toolPartForActivity(activity, messages, getResults);
     const fallback = activity.tool_name?.trim();
-    const isWait = (part?.tool ?? fallback ?? "").toLowerCase() === "wait";
+    const isWait = isWaitTool(part?.tool ?? fallback ?? "");
     if (isWait && part && isWaitResultSettled(part)) return undefined;
     return {
       label: part
@@ -446,7 +452,7 @@ function hostActivityCandidates(
   const seenKinds = new Set<string>();
   const out: ActivityLabelCandidate[] = [];
   for (const item of active) {
-    const key = item.kind === "running_tool" && item.tool_name?.trim().toLowerCase() === "wait" ? "running_wait" : item.kind;
+    const key = item.kind === "running_tool" && isWaitTool(item.tool_name ?? "") ? "running_wait" : item.kind;
     if (seenKinds.has(key)) continue;
     const candidate = singleHostActivityCandidate(item, messages, getResults);
     if (candidate) {

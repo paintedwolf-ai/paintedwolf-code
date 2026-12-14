@@ -2,6 +2,7 @@ import type {
   ExtensionSuggestion,
   ExtensionSuggestionsResponse,
 } from "../../api/types.ts";
+import { EXTENSION_SUGGESTION_STATUS } from "../../api/vocab.generated.ts";
 
 const SUGGESTION_STATUS_INSTALLABLE = {
   available: true,
@@ -25,7 +26,7 @@ export function hasInstallableExtensionSuggestions(
 }
 
 export function extensionSuggestionDetail(suggestion: ExtensionSuggestion): string {
-  if (suggestion.status === "version_mismatch" && suggestion.contributes) {
+  if (suggestion.status === EXTENSION_SUGGESTION_STATUS.VERSION_MISMATCH && suggestion.contributes) {
     return suggestion.contributes;
   }
   const target = suggestion.ref || suggestion.version;

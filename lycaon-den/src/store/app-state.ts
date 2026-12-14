@@ -39,6 +39,7 @@ import { createSessionActivityActions, mutateSessionActivity } from "./session-a
 import { createSessionCoordinationActions } from "./session-coordination-actions.ts";
 import { createGitCacheActions } from "./git-cache-actions.ts";
 import { type AppState, type AppStoreActions, type AppStore, type CodeScanSubscription } from "./app-state-model.ts";
+import { MESSAGE_ROLE, SESSION_STATUS, WORKER_STATUS } from "../api/vocab.generated.ts";
 
 export const INITIAL_APP_STATE: Readonly<AppState> = {
   messages: [],
@@ -89,7 +90,7 @@ function noteLiveTranscriptMessage(
 ): void {
   const sessionId = draft.transcriptSessionId?.trim();
   if (!sessionId) return;
-  const parentId = message.role === "tool" ? message.tool_result?.assistant_message_id?.trim() : undefined;
+  const parentId = message.role === MESSAGE_ROLE.TOOL ? message.tool_result?.assistant_message_id?.trim() : undefined;
   const parent = parentId ? draft.messages.find(row => row.id === parentId) : undefined;
   const entries = transcriptEntryKeysFromMessages(parent ? [parent, message] : [message], draft.turnLoads, sessionId);
   markTranscriptLiveEntries(sessionId, entries);
@@ -213,7 +214,7 @@ export function createAppStore(
           entry.activities = bootstrap.activities?.length
             ? Object.fromEntries(bootstrap.activities.map((activity) => [activity.activity_id, activity]))
             : undefined;
-          if (session.status !== "busy") entry.llmTurn = undefined;
+          if (session.status !== SESSION_STATUS.BUSY) entry.llmTurn = undefined;
         });
         const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(
@@ -739,7 +740,7 @@ export function createAppStore(
     updateWorker(event) {
       const taskId = event.worker_id?.trim();
       if (!taskId) return;
-      if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
+      if (event.status === WORKER_STATUS.COMPLETE || event.status === WORKER_STATUS.FAILED || event.status === WORKER_STATUS.CANCELED) {
         notifyWorkerRoundCompleted(taskId);
       }
       let boundChildSessionId: string | undefined;
@@ -779,10 +780,10 @@ export function createAppStore(
             review_of: event.review_of?.trim() || row.review_of,
             parked_reason:
               event.parked_reason?.trim() ||
-              (event.status === "waiting" ? row.parked_reason : undefined),
+              (event.status === WORKER_STATUS.WAITING ? row.parked_reason : undefined),
             parked_until_at:
               event.parked_until_at?.trim() ||
-              (event.status === "waiting" ? row.parked_until_at : undefined),
+              (event.status === WORKER_STATUS.WAITING ? row.parked_until_at : undefined),
             agent_type: event.agent_type?.trim() || row.agent_type,
             child_session_id: nextChild || undefined,
             parent_session_id:
@@ -797,7 +798,7 @@ export function createAppStore(
             context_usage: event.context_usage ?? row.context_usage,
             workspace_preparation:
               event.workspace_preparation ??
-              (event.status === "running"
+              (event.status === WORKER_STATUS.RUNNING
                 ? row.workspace_preparation
                 : undefined),
           };

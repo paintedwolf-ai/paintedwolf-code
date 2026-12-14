@@ -1,4 +1,5 @@
 import type { HistoryRetentionPolicy, HistoryRetentionRule, HistoryStorageLane, HistoryStorageLaneId } from "../../api/types.ts";
+import { HISTORY_STORAGE_LANE_ID } from "../../api/vocab.generated.ts";
 
 export const HISTORY_CLASSES = [
   { id: "recordings", label: "Recordings", loss: "Replay of removed recordings" },
@@ -62,7 +63,7 @@ export function historyLaneLabel(id: HistoryStorageLaneId): string {
 }
 
 export function historyLaneUsage(lane: HistoryStorageLane): string {
-  if (lane.id === "upgrade-recovery") {
+  if (lane.id === HISTORY_STORAGE_LANE_ID.UPGRADE_RECOVERY) {
     return `${historyBytes(lane.logical_bytes)} retained snapshot content · may share disk space with live files and other snapshots`;
   }
   const logical = lane.logical_bytes > 0 ? ` · ${historyBytes(lane.logical_bytes)} uncompressed` : "";

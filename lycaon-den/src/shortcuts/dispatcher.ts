@@ -26,6 +26,7 @@ import { shortcutPlatform } from "./platform.ts";
 import type { TauriPlatform } from "../platform/runtime.ts";
 import { createClaimable } from "../platform/interaction/claimable.ts";
 import { isImeComposition } from "../platform/interaction/ime-composition.ts";
+import { CONTRIBUTION_EXECUTOR } from "../api/vocab.generated.ts";
 
 /** Signals that a handler left its key unconsumed. */
 export const COMMAND_DECLINED = "command-declined" as const;
@@ -401,7 +402,7 @@ function bindingAcceptsTarget(
 function runBinding(binding: ScopedBinding): boolean {
   const handler = handlerFor(binding.commandId);
   if (handler) return handler() !== COMMAND_DECLINED;
-  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== "den") {
+  if (hostInvoker && contributionCommand(binding.commandId)?.executor !== CONTRIBUTION_EXECUTOR.DEN) {
     hostInvoker(binding.commandId);
     return true;
   }

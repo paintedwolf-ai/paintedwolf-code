@@ -1,6 +1,11 @@
 import { For, Show } from "solid-js";
 import type { SourceWalkEffect } from "../../api/types.ts";
 import { isSourceContentAvailabilityRestorable } from "../../api/vocab-groups.generated.ts";
+import {
+  SOURCE_CHANGE_OP,
+  SOURCE_HEAD_MATCH,
+  SOURCE_TIP_STATE,
+} from "../../api/vocab.generated.ts";
 import { relativeTimeLabel } from "../../time/time-copy.ts";
 import { ThemeIcon } from "../../components/primitives/ThemeIcon.tsx";
 import { DenButton } from "../../components/primitives/DenButton.tsx";
@@ -61,21 +66,21 @@ function stepActor(step: SourceWalkEffect): string {
 }
 
 function stepOperation(step: SourceWalkEffect): string {
-  if (step.op === "delete") return "Deleted";
-  if (step.op === "create") return "Created";
+  if (step.op === SOURCE_CHANGE_OP.DELETE) return "Deleted";
+  if (step.op === SOURCE_CHANGE_OP.CREATE) return "Created";
   return "Modified";
 }
 
 function deterministicDetail(row: ReviewListRow): string {
   const operation =
-    row.op === "write" ? "Modified" : row.op === "delete" ? "Deleted" : "Created";
+    row.op === SOURCE_CHANGE_OP.WRITE ? "Modified" : row.op === SOURCE_CHANGE_OP.DELETE ? "Deleted" : "Created";
   const stats = [
     row.added ? `+${row.added}` : "",
     row.removed ? `−${row.removed}` : "",
   ].filter(Boolean);
   const revisions = row.steps.length > 1 ? `${row.steps.length} revisions` : "";
   // Changed rows show a HEAD badge only when their bytes match.
-  const committed = row.headMatch === "same" ? "matches HEAD" : "";
+  const committed = row.headMatch === SOURCE_HEAD_MATCH.SAME ? "matches HEAD" : "";
   const git = row.commit?.status;
   const status = git === "??" ? "Untracked"
     : git && (git.includes("U") || git === "AA" || git === "DD") ? "Merge conflict"
@@ -133,11 +138,11 @@ export function ReviewFileRow(props: Props) {
           <span class="den-review-row__identity">
             <span
               class="den-review-row__base"
-              data-file-change={props.row.tip.state === "absent" ? "deleted" : wholeFileOpChange(props.row.op)}
+              data-file-change={props.row.tip.state === SOURCE_TIP_STATE.ABSENT ? "deleted" : wholeFileOpChange(props.row.op)}
             >
               {props.row.basename}
             </span>
-            <Show when={props.row.tip.state === "absent"}>
+            <Show when={props.row.tip.state === SOURCE_TIP_STATE.ABSENT}>
               <span class="den-review-row__dir">Deleted</span>
             </Show>
             <Show when={props.outside ? outsideHostDirectory(props.row.path) : props.row.dirname}>
@@ -196,10 +201,10 @@ export function ReviewFileRow(props: Props) {
           </button>
         </Show>
 
-        <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== "same" && isSourceContentAvailabilityRestorable(props.row.commit.availability)))}>
+        <Show when={props.onRevert && !props.row.liveVerb && (!props.row.commit || (props.row.headMatch !== SOURCE_HEAD_MATCH.SAME && isSourceContentAvailabilityRestorable(props.row.commit.availability)))}>
           <button
             type="button"
-            class={["den-review-revert den-icon-target", { "den-review-revert--ready": props.row.op === "delete" }]}
+            class={["den-review-revert den-icon-target", { "den-review-revert--ready": props.row.op === SOURCE_CHANGE_OP.DELETE }]}
             data-testid="changes-row-revert"
             aria-label={props.row.commit ? `Restore working file ${props.row.basename} to last commit` : `Restore ${props.row.basename} to comparison baseline`}
             data-tip={props.row.commit ? "Restore working file to last commit; staged changes stay in the index" : "Discard changes since the comparison baseline"}

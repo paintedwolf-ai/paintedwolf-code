@@ -3,18 +3,19 @@ import type {
   SourceGitChange,
   SourceGitHistoryState,
 } from "../../api/types.ts";
+import { SOURCE_GIT_HISTORY_STATE, SOURCE_TIP_STATE, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
 import type { FileVersionHistory } from "./file-version.ts";
 
 /** True when commit history produced a definitive result. */
 export function gitLaneSettled(state: SourceGitHistoryState): boolean {
   switch (state) {
-    case "available":
-    case "not_tracked":
-    case "no_repository":
+    case SOURCE_GIT_HISTORY_STATE.AVAILABLE:
+    case SOURCE_GIT_HISTORY_STATE.NOT_TRACKED:
+    case SOURCE_GIT_HISTORY_STATE.NO_REPOSITORY:
       return true;
-    case "not_requested":
-    case "timed_out":
-    case "failed":
+    case SOURCE_GIT_HISTORY_STATE.NOT_REQUESTED:
+    case SOURCE_GIT_HISTORY_STATE.TIMED_OUT:
+    case SOURCE_GIT_HISTORY_STATE.FAILED:
       return false;
   }
 }
@@ -22,14 +23,14 @@ export function gitLaneSettled(state: SourceGitHistoryState): boolean {
 /** Copy for a Git lane that could not answer; null once it answered or was not asked. */
 export function gitLaneNotice(state: SourceGitHistoryState): string | null {
   switch (state) {
-    case "timed_out":
+    case SOURCE_GIT_HISTORY_STATE.TIMED_OUT:
       return "Git history took too long to read in this repository. Earlier commits may exist.";
-    case "failed":
+    case SOURCE_GIT_HISTORY_STATE.FAILED:
       return "Couldn’t read Git history for this file. Earlier commits may exist.";
-    case "available":
-    case "not_tracked":
-    case "no_repository":
-    case "not_requested":
+    case SOURCE_GIT_HISTORY_STATE.AVAILABLE:
+    case SOURCE_GIT_HISTORY_STATE.NOT_TRACKED:
+    case SOURCE_GIT_HISTORY_STATE.NO_REPOSITORY:
+    case SOURCE_GIT_HISTORY_STATE.NOT_REQUESTED:
       return null;
     default:
       state satisfies never;
@@ -119,8 +120,8 @@ export function buildFileHistoryRows(
   for (const version of history.versions) {
     // Current includes an unchanged tracking baseline.
     const isBaseline = !version.op && !version.origin;
-    const restatesCurrent = history.current?.state === "content" &&
-      version.state === "content" &&
+    const restatesCurrent = history.current?.state === SOURCE_TIP_STATE.CONTENT &&
+      version.state === SOURCE_VERSION_STATE.CONTENT &&
       !!version.content_sha256 &&
       version.content_sha256 === history.current.sha256;
     if (isBaseline && restatesCurrent && !baselineFolded) {

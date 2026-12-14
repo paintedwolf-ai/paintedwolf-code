@@ -11,6 +11,7 @@ import type {
 import { isFindingLedgerStateAbsent } from "../api/vocab-groups.generated.ts";
 import { FINDING_LEDGER_STATE_LABELS } from "./finding-ledger-state.generated.ts";
 import { relativeTimeLabel } from "../time/time-copy.ts";
+import { FINDING_LEDGER_STATE, SCAN_COVERAGE_STATUS } from "../api/vocab.generated.ts";
 
 /** Ledger presentation, built only from host-stamped facts. */
 
@@ -43,19 +44,19 @@ export function absenceSentence(
   absence: FindingAbsence | undefined,
 ): string {
   if (!ledgerStateIsAbsent(state)) return "";
-  if (state === "fixed") {
+  if (state === FINDING_LEDGER_STATE.FIXED) {
     return "A scanner re-read this and no longer reports it. That is evidence of a change, not proof the code is correct.";
   }
-  if (state === "unverified") {
+  if (state === FINDING_LEDGER_STATE.UNVERIFIED) {
     return absence?.execution_moved
       ? "The scanner's rules or engine changed after this stopped being reported, so the pass behind its absence no longer applies. The next full pass settles it."
       : "Nothing established what happened here. The next full pass settles it.";
   }
   const coverage = absence?.coverage_status;
-  if (coverage === "bounded") {
+  if (coverage === SCAN_COVERAGE_STATUS.BOUNDED) {
     return "The pass that stopped reporting this was bounded — a source budget cut a directory before it was read. Its absence establishes nothing.";
   }
-  if (coverage === "partial") {
+  if (coverage === SCAN_COVERAGE_STATUS.PARTIAL) {
     return "The pass that stopped reporting this could not analyze everything, so its absence establishes nothing.";
   }
   return "The pass that stopped reporting this did not cover the whole tree, so its absence establishes nothing.";
@@ -107,7 +108,7 @@ export function ledgerEmptyLine(
   if (!full?.completed_at) {
     return `${recorded} No full scan has run, so only changed files have been scanned.`;
   }
-  if (full.coverage_status !== "complete") {
+  if (full.coverage_status !== SCAN_COVERAGE_STATUS.COMPLETE) {
     return `${recorded} The last full scan did not cover the whole project.`;
   }
   return recorded;

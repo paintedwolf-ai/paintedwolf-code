@@ -57,7 +57,7 @@ export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}
   const schedule = (result: Pick<SearchResponse, "issues">, rerun: () => void) => {
     clear();
     if (!searchCanAdvance(result)) { reset(); return; }
-    const pendingSymbols = result.issues?.some((issue) => issue.reason === "symbol_pending") ?? false;
+    const pendingSymbols = result.issues?.some((issue) => issue.reason === SEARCH_ISSUE_REASON.SYMBOL_PENDING) ?? false;
     if (pendingSymbols) {
       if (symbolAttempts >= 20) return;
       symbolAttempts++;

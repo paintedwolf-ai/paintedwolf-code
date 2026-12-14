@@ -16,6 +16,7 @@ import type {
   SourceStorage,
   SourceWalkEffect,
 } from "../../api/types.ts";
+import { SESSION_STATUS } from "../../api/vocab.generated.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { KeyedIndex } from "../../components/keyed-index.tsx";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
@@ -169,7 +170,7 @@ export function ReviewLens(props: Props) {
   /** The answer's chat is running a turn, so its list is still filling. */
   const turnRunning = createMemo(() => {
     const session = props.appStore.state.currentSession;
-    return session?.status === "busy" && session.id === record().subject?.sessionId;
+    return session?.status === SESSION_STATUS.BUSY && session.id === record().subject?.sessionId;
   });
 
   const copyOpts = () => ({

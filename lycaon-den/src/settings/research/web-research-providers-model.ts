@@ -10,6 +10,7 @@ import {
   type WebResearchProviderKind,
 } from "../web-research-catalog.generated.ts";
 import { WEB_RESEARCH_SETTINGS_COPY } from "./web-research-settings-copy.ts";
+import { WEB_RESEARCH_PROVIDER_KIND } from "../../api/vocab.generated.ts";
 
 /** The built-in direct pipeline's id in the enabled set. It has no catalog row. */
 export const DIRECT_PROVIDER_ID = "direct";
@@ -37,7 +38,7 @@ const KIND_LABELS: Record<WebResearchProviderKind, string> = {
 export function catalogEntryIsDirectBundled(
   entry: Pick<WebResearchCatalogEntry, "kind" | "default_enabled">,
 ): boolean {
-  return entry.kind === "keyless" && entry.default_enabled === true;
+  return entry.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS && entry.default_enabled === true;
 }
 
 export function providerIdIsDirectBundled(id: string): boolean {
@@ -54,9 +55,9 @@ export function providerStatusLabel(meta: WebResearchProviderMeta): string {
   if (meta.configured) {
     return WEB_RESEARCH_SETTINGS_COPY.statusReady;
   }
-  if (meta.kind === "keyed" || meta.kind === "keyed_extra") {
+  if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED || meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED_EXTRA) {
     if (!meta.credential_present) return WEB_RESEARCH_SETTINGS_COPY.statusNeedsKey;
-    if (meta.kind === "keyed_extra") {
+    if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYED_EXTRA) {
       const entry = catalogEntry(meta.id as WebResearchProviderId);
       const missingExtra = entry.extra_fields?.some(
         (field) => !meta.config?.[field.name]?.trim(),
@@ -65,14 +66,14 @@ export function providerStatusLabel(meta: WebResearchProviderMeta): string {
     }
     return WEB_RESEARCH_SETTINGS_COPY.statusNeedsConfig;
   }
-  if (meta.kind === "keyless_endpoint") {
+  if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS_ENDPOINT) {
     if (!meta.config?.endpoint?.trim()) {
       const entry = catalogEntry(meta.id as WebResearchProviderId);
       if (entry.default_endpoint?.trim()) return WEB_RESEARCH_SETTINGS_COPY.statusReady;
       return WEB_RESEARCH_SETTINGS_COPY.statusNeedsEndpoint;
     }
   }
-  if (meta.kind === "keyless") {
+  if (meta.kind === WEB_RESEARCH_PROVIDER_KIND.KEYLESS) {
     return WEB_RESEARCH_SETTINGS_COPY.statusReady;
   }
   return WEB_RESEARCH_SETTINGS_COPY.statusNeedsConfig;

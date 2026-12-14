@@ -18,6 +18,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeDocumentTooLarge, isApiErrorCodeDocumentUpdateRefusal } from "../../api/vocab-groups.generated.ts";
 import { BackendTransportError, isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import type { EditorDocument, EditorDocumentEvent, EditorReplicaFrame, EditorPresenceRange, RetainedReplica } from "../../api/types.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import {
   decodeUpdate, documentOutbox, encodeUpdate, recoveryBytes,
@@ -42,7 +43,7 @@ function refusalMessage(error: LycaonApiError, count: number): string {
   if (isApiErrorCodeDocumentTooLarge(error.code)) {
     return `The host refused your last ${edits}: the file would exceed the 4 MiB editor limit. Undo restores the refused text.`;
   }
-  if (error.code === "editor_document_not_found") {
+  if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
     return `The host no longer has this document, so your last ${edits} could not be delivered. Undo restores the text.`;
   }
   return `The host refused your last ${edits} (${error.message}). Undo restores the refused text.`;
@@ -275,7 +276,7 @@ export class DocumentReplica {
         { client_id: this.clientId, incarnation: this.incarnation, ...this.selection });
       try { await publish(); }
       catch (error) {
-        if (!(error instanceof LycaonApiError) || error.code !== "editor_replica_identity") continue;
+        if (!(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) continue;
         try {
           await this.synchronize();
           if (!this.closure && !this.stopped) await publish();
@@ -698,11 +699,11 @@ export class DocumentReplica {
         });
       } catch (error) {
         if (error instanceof LycaonApiError) {
-          if (error.code === "editor_replica_epoch" || error.code === "editor_replica_identity") await this.synchronize();
+          if (error.code === API_ERROR_CODE.EDITOR_REPLICA_EPOCH || error.code === API_ERROR_CODE.EDITOR_REPLICA_IDENTITY) await this.synchronize();
           else if (error instanceof LycaonApiError && isApiErrorCodeDocumentUpdateRefusal(error.code)) {
             // Every later record depends on this one through its clocks.
             this.retireUnacknowledged(refusalMessage(error, remaining.length + 1));
-            if (error.code === "editor_document_not_found") throw error;
+            if (error.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) throw error;
             return;
           }
         }

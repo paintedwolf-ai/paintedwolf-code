@@ -8,6 +8,7 @@ import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { isApiErrorCodeSourceOnlyDocument } from "../../api/vocab-groups.generated.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
+import { API_ERROR_CODE, SOURCE_ENCODING } from "../../api/vocab.generated.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
 import { isWorkerFileBuffer, isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
@@ -16,7 +17,7 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 export function explicitSourceEncoding(
   encoding: SourceEncoding | null | undefined,
 ) {
-  return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
+  return encoding === SOURCE_ENCODING.UTF_16LE || encoding === SOURCE_ENCODING.UTF_16BE ? encoding : undefined;
 }
 
 type ByteOrder = NonNullable<ReturnType<typeof explicitSourceEncoding>>;
@@ -37,7 +38,7 @@ async function readWithEncoding(
     const { source } = opened;
     if (!remembered || !source.binary || source.over_limit || isLockedImageMime(source.mime)) return opened;
   } catch (error) {
-    if (!remembered || !(error instanceof LycaonApiError) || error.code !== "unsupported_encoding") throw error;
+    if (!remembered || !(error instanceof LycaonApiError) || error.code !== API_ERROR_CODE.UNSUPPORTED_ENCODING) throw error;
   }
   return read(remembered);
 }
@@ -152,7 +153,7 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
           : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
             openSourceDocument(client, projectId, openReq(true), sessionId, ids));
       } catch (inner) {
-        if (buffer.documentId && inner instanceof LycaonApiError && inner.code === "editor_document_not_found") {
+        if (buffer.documentId && inner instanceof LycaonApiError && inner.code === API_ERROR_CODE.EDITOR_DOCUMENT_NOT_FOUND) {
           opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
             openSourceDocument(client, projectId, openReq(false), sessionId, ids));
         } else {

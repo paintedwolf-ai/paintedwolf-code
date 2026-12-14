@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "s
 import type { BriefingEvent, BriefingRequest, BriefingSnapshot } from "../api/types.ts";
 import type { BriefingsClient } from "../api/http-capabilities/briefings.ts";
 import { clearSummaryFades } from "./summary-fade.ts";
+import { BRIEFING_ATTEMPT_STATUS } from "../api/vocab.generated.ts";
 
 export type BriefingProfileId = BriefingRequest["profile_id"];
 
@@ -188,7 +189,7 @@ function apply(entry: Entry, snapshot: BriefingSnapshot, fromReconcile: boolean)
     store.clock.clearTimeout(entry.reconcile);
     entry.reconcile = undefined;
   }
-  const pending = snapshot.status === "pending";
+  const pending = snapshot.status === BRIEFING_ATTEMPT_STATUS.PENDING;
   entry.setView({ snapshot, stalled: pending && fromReconcile });
   if (pending && !fromReconcile && !entry.reconciled && snapshot.reconcile_after_at) {
     const wait = Math.max(0, Date.parse(snapshot.reconcile_after_at) - store.clock.now());
@@ -240,7 +241,7 @@ export function requestBriefing(projectId: string, target: BriefingTarget, opts:
 }
 
 function needsAsking(view: BriefingView): boolean {
-  return !view.snapshot || view.stalled || view.snapshot.status === "failed";
+  return !view.snapshot || view.stalled || view.snapshot.status === BRIEFING_ATTEMPT_STATUS.FAILED;
 }
 
 /** Asks again at once for a target whose summary did not arrive. */

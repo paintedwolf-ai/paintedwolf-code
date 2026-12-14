@@ -9,6 +9,7 @@ import type {
   SourceHistoryMutationResponse,
   SourceHistoryState,
 } from "../../api/types.ts";
+import { SOURCE_CHANGE_OP } from "../../api/vocab.generated.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { closeFilesBuffersUnderPath } from "../documents/project-files-buffer-lifecycle.ts";
 import type { DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
@@ -54,14 +55,14 @@ async function applyHistoryResponse(
   response: SourceHistoryMutationResponse,
   hooks: Pick<HistoryHooks, "confirmChange">,
 ): Promise<void> {
-  if (response.op === "rename" && response.from_path) {
+  if (response.op === SOURCE_CHANGE_OP.RENAME && response.from_path) {
     retargetOpenFilesUnderPath(
       projectId,
       response.root_id,
       response.from_path,
       response.path,
     );
-  } else if (response.op === "delete") {
+  } else if (response.op === SOURCE_CHANGE_OP.DELETE) {
     closeFilesBuffersUnderPath(projectId, response.root_id, response.path);
   }
   hooks.confirmChange({

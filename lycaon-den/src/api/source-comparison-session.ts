@@ -7,6 +7,7 @@ import type {
 import { isApiErrorCodeSourceViewReopen } from "./vocab-groups.generated.ts";
 import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { SourceViewSession } from "../ui/paged-view/source-view-session.ts";
+import { SOURCE_VIEW_KIND, SOURCE_VIEW_STATE } from "./vocab.generated.ts";
 
 export type ComparisonMode = SourceComparisonIntent["mode"];
 export type ComparisonSide = "before" | "after";
@@ -51,7 +52,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
 
   protected override validateState(state: SourceComparisonView): void {
     const summary = state.comparison?.summary;
-    if (state.state !== "ready" || !summary) return;
+    if (state.state !== SOURCE_VIEW_STATE.READY || !summary) return;
     if (this.expected && !sameComparisonEndpoints(this.expected, summary)) throw new Error("The comparison changed. Reopen it to continue.");
     this.expected = summary;
   }
@@ -78,7 +79,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
   async locate(query: SourceViewLocationTarget, signal?: AbortSignal): Promise<SourceComparisonLocation> {
     await this.ready(signal);
     const location = await this.readWithRecovery(async current => { const presentation = await this.acquirePresentation(current, false, signal); return this.client.locateSourceView(this.projectId, current.id, { ...query, presentation_id: presentation.id }, signal); }, signal);
-    if (location.kind !== "comparison" || location.view_id !== this.state()?.id) throw new Error("The source location has the wrong identity.");
+    if (location.kind !== SOURCE_VIEW_KIND.COMPARISON || location.view_id !== this.state()?.id) throw new Error("The source location has the wrong identity.");
     if (location.projection_revision !== this.state()?.projection_revision) await this.refresh();
     return location;
   }
@@ -100,7 +101,7 @@ export class SourceComparisonSession extends SourceViewSession<"comparison"> {
     await this.ready(signal);
     const page = await this.readWithRecovery(async state => { const presentation = await this.acquirePresentation(state, false, signal); return this.client.searchSourceView(this.projectId, state.id,
       { presentation_id: presentation.id, q: query, cursor, case_sensitive: caseSensitive, limit: 200 }, signal); }, signal);
-    if (page.kind !== "comparison" || page.view_id !== this.state()?.id) throw new Error("The source search has the wrong identity.");
+    if (page.kind !== SOURCE_VIEW_KIND.COMPARISON || page.view_id !== this.state()?.id) throw new Error("The source search has the wrong identity.");
     return page;
   }
 

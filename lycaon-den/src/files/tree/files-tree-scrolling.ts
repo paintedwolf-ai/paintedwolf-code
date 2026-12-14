@@ -26,6 +26,7 @@ import { setFilesTreeScrollTop } from "./files-tree-view-state.ts";
 import { subscribeScrollActivity } from "../../platform/scrolling/scroll-activity.ts";
 import type { Setter } from "solid-js";
 import type { DirState } from "./files-tree-context.ts";
+import { SOURCE_VIEW_STATE } from "../../api/vocab.generated.ts";
 
 export type FilesTreeScrollRestoration = { activeReveal: string | null; pendingScroll: number | undefined };
 
@@ -316,7 +317,7 @@ export function createFilesTreeScrolling(options: {
       if (host) untrack(() => updateThemedViewportScrollbar(host, revision));
     });
 
-    const expandedDirsStillLoading = () => deps.state()?.state !== "ready";
+    const expandedDirsStillLoading = () => deps.state()?.state !== SOURCE_VIEW_STATE.READY;
 
     const tryApplyPendingScrollRestore = () => {
       const top = options.restoration.pendingScroll;

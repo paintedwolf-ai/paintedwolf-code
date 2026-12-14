@@ -1,4 +1,9 @@
 import { localGenerationView, localModelDisplayName } from "./local-generation-model.ts";
+import {
+  LOCAL_MODEL_SELECTION_STATE,
+  LOCAL_RUNTIME_STATE,
+  THINKING_CAPABILITY_STATE,
+} from "../../api/vocab.generated.ts";
 import type {
   LocalRuntimeState,
   ModelPolicy,
@@ -397,7 +402,7 @@ function installedMLXAssignmentModel(provider: ProviderMeta): string | undefined
     !isIncludedProvider(provider) ||
     provider.discovery_status !== "ok" ||
     local?.memory_kind !== "system" ||
-    local.selection_state !== "selected"
+    local.selection_state !== LOCAL_MODEL_SELECTION_STATE.SELECTED
   ) {
     return undefined;
   }
@@ -426,7 +431,7 @@ export function modelAssignmentOptions(
     for (const model of models) {
       if (installed && model.id !== installed) continue;
       const name = localModelDisplayName(provider, model.id) ?? shortModelId(model.id);
-      const state = installed && provider.local_runtime?.state !== "ready" ? localGenerationView(provider).label : "";
+      const state = installed && provider.local_runtime?.state !== LOCAL_RUNTIME_STATE.READY ? localGenerationView(provider).label : "";
       out.push({
         provider_id: provider.id,
         model: model.id,
@@ -659,8 +664,8 @@ export function providerToolCallSupport(
   let allUnsupported = true;
   for (const model of provider.models) {
     const state = model.capabilities?.tools.state;
-    if (state === "supported") return "supported";
-    if (state !== "unsupported") allUnsupported = false;
+    if (state === THINKING_CAPABILITY_STATE.SUPPORTED) return THINKING_CAPABILITY_STATE.SUPPORTED;
+    if (state !== THINKING_CAPABILITY_STATE.UNSUPPORTED) allUnsupported = false;
   }
   return allUnsupported ? "unsupported" : "unknown";
 }

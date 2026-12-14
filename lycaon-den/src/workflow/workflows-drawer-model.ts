@@ -7,6 +7,7 @@ import type {
 import { isWorkflowRunStatusTerminal } from "../api/vocab-groups.generated.ts";
 import { catalogWorkflowRun } from "./workflow-run-stack.ts";
 import { workflowPhaseLabel } from "./workflow-phase-labels.ts";
+import { WORKFLOW_RUN_STATUS } from "../api/vocab.generated.ts";
 
 export const BUILD_POSTURE_LABEL = "Build";
 
@@ -112,15 +113,15 @@ export function workflowRunStepProgress(
 
 /** Running feedback prompt shown inline. */
 export function workflowRunStateHint(run: WorkflowRun): string | undefined {
-  if (run.status === "paused" && run.pause_reason === "review_blocked") {
+  if (run.status === WORKFLOW_RUN_STATUS.PAUSED && run.pause_reason === "review_blocked") {
     return "The review could not record its verdict. Download the incomplete report, then resume after addressing the blocker.";
   }
   const failureMessage = run.failure?.message?.trim();
-  if (run.status === "failed" && failureMessage) {
+  if (run.status === WORKFLOW_RUN_STATUS.FAILED && failureMessage) {
     return failureMessage;
   }
   const pendingPrompt = run.ui?.pending_feedback?.prompt?.trim();
-  if (run.status === "running" && pendingPrompt) {
+  if (run.status === WORKFLOW_RUN_STATUS.RUNNING && pendingPrompt) {
     return pendingPrompt;
   }
   return undefined;
@@ -161,10 +162,10 @@ export function deriveWorkflowPanelActions(run: WorkflowRun): WorkflowPanelActio
   }
 
   const controls: WorkflowPanelAction[] = [];
-  if (run.status === "running") {
+  if (run.status === WORKFLOW_RUN_STATUS.RUNNING) {
     controls.push({ id: "pause", label: "Pause", testId: "workflow-pause" });
     controls.push({ id: "advance", label: "Advance", testId: "workflow-advance" });
-  } else if (run.status === "paused") {
+  } else if (run.status === WORKFLOW_RUN_STATUS.PAUSED) {
     controls.push({ id: "resume", label: "Resume", testId: "workflow-resume" });
     controls.push({ id: "advance", label: "Advance", testId: "workflow-advance" });
   }

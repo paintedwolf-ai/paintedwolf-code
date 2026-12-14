@@ -27,6 +27,7 @@ import {
   sharedBufferReadGenerations,
 } from "./files-buffer-request-tracking.ts";
 import type { FilesScope } from "../components/files-scope.ts";
+import { API_ERROR_CODE } from "../../api/vocab.generated.ts";
 
 /** Transport failures reopen a file this many times before its read reports the failure. */
 const TRANSPORT_RETRY_LIMIT = 4;
@@ -177,7 +178,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         if (
           !sourceLoaded &&
           err instanceof LycaonApiError &&
-          err.code === "source_not_found" &&
+          err.code === API_ERROR_CODE.SOURCE_NOT_FOUND &&
           !isWorkerFileBuffer(buf)
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
@@ -216,7 +217,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           applyProjectSourceLoadFailure(projectId(), bufferKey, err);
           if (
             err instanceof LycaonApiError &&
-            err.code === "source_not_found"
+            err.code === API_ERROR_CODE.SOURCE_NOT_FOUND
           ) {
             const missing = projectFilesState(projectId()).byKey[bufferKey];
             if (missing?.fileId) loadVersionHistory(missing);

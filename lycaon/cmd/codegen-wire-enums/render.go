@@ -476,7 +476,20 @@ func renderEventTopicsTS(e EnumDef) ([]byte, error) {
 	b.WriteString("/** Type guard: topic is a known EventTopic wire value. */\n")
 	b.WriteString("export function isKnownEventTopic(topic: string): topic is EventTopic {\n")
 	b.WriteString("  return EVENT_TOPIC_SET.has(topic);\n")
-	b.WriteString("}\n")
+	b.WriteString("}\n\n")
+	b.WriteString("/** How Den dispatches an EventTopic: to AppStoreActions or subscriber handlers only. */\n")
+	b.WriteString("export type EventTopicDenDispatch = \"store\" | \"subscriber\";\n\n")
+	b.WriteString("/** Declared EventTopicDenDispatch values. */\n")
+	b.WriteString("export const EVENT_TOPIC_DEN_DISPATCH_MODE = {\n")
+	b.WriteString("  STORE: \"store\",\n")
+	b.WriteString("  SUBSCRIBER: \"subscriber\",\n")
+	b.WriteString("} as const satisfies Record<string, EventTopicDenDispatch>;\n\n")
+	b.WriteString("/** Each EventTopic's declared Den dispatch mode. */\n")
+	b.WriteString("export const EVENT_TOPIC_DEN_DISPATCH: Readonly<Record<EventTopic, EventTopicDenDispatch>> = {\n")
+	for _, v := range e.Values {
+		fmt.Fprintf(&b, "  %q: %q,\n", v.ID, v.DenDispatch)
+	}
+	b.WriteString("};\n")
 	return b.Bytes(), nil
 }
 

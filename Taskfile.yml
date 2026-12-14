@@ -1451,6 +1451,7 @@ tasks:
       - config/packs/painted-wolf/platform/tools/tool-presentation.yaml
       - config/packs/painted-wolf/platform/tools/schemas/*.yaml
       - config/packs/painted-wolf/platform/tools/operation-schemas/*.yaml
+      - ../schemas/agent-public-retirements.json
       - cmd/codegen-tool-presentation/**/*
     generates:
       - ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
@@ -1458,6 +1459,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
 
@@ -1467,6 +1469,7 @@ tasks:
     cmds:
       - >-
         go run ./cmd/codegen-tool-presentation --root .
+        --retirements ../schemas/agent-public-retirements.json
         --out-ts ../lycaon-den/src/chat/tool/tool-presentation.generated.ts
         --out-go ./internal/toolpresentation/visibility.generated.go
         --check
