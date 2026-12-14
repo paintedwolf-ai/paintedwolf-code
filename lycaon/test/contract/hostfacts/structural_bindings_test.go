@@ -590,10 +590,14 @@ func publishSampleTypedFact(sp *oar.SourcePublisher, name string, typ oarcore.Fa
 		return oar.PublishFact(sp, oar.NewFactKey[bool](name, oarcore.TypeBool), true)
 	case oarcore.TypeInt:
 		return oar.PublishFact(sp, oar.NewFactKey[int64](name, oarcore.TypeInt), int64(1))
+	case oarcore.TypeDouble:
+		return oar.PublishFact(sp, oar.NewFactKey[float64](name, oarcore.TypeDouble), 0.5)
 	case oarcore.TypeString:
 		return oar.PublishFact(sp, oar.NewFactKey[string](name, oarcore.TypeString), "sample")
 	case oarcore.TypeListString:
 		return oar.PublishFact(sp, oar.NewFactKey[[]string](name, oarcore.TypeListString), []string{"sample"})
+	case oarcore.TypeListMap:
+		return oar.PublishFact(sp, oar.NewFactKey[[]map[string]any](name, oarcore.TypeListMap), []map[string]any{{"k": "v"}})
 	case oarcore.TypeMap:
 		return oar.PublishFact(sp, oar.NewFactKey[map[string]any](name, oarcore.TypeMap), map[string]any{"k": "v"})
 	default:

@@ -350,9 +350,13 @@ func assertReaderValueType(t *testing.T, role string, vars map[string]any, name,
 		if _, isStr := raw.(string); !isStr {
 			t.Errorf("%s: scalar %q has Go type %T, want string", role, name, raw)
 		}
-	case "list[string]":
+	case "[]string", "list[string]":
 		if _, isSlice := raw.([]string); !isSlice {
 			t.Errorf("%s: scalar %q has Go type %T, want []string", role, name, raw)
+		}
+	case "[]map[string]any":
+		if _, isSlice := raw.([]map[string]any); !isSlice {
+			t.Errorf("%s: scalar %q has Go type %T, want []map[string]any", role, name, raw)
 		}
 	default:
 		t.Errorf("%s: scalar %q has unsupported declared type %q", role, name, declaredType)

@@ -135,7 +135,7 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 			gc1.ReviewObservation = oar.ReviewObservationFromReject(toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, run1Values))
 			res1, err := pipe1.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc1)
 			contractcheck.FailErr(t, "evaluate run1 for "+tc.fact, err)
-			if res1.Decision == nil || res1.Decision.Code.String() != rule1.ID {
+			if res1.Decision == nil || res1.Decision.Rule != rule1.Qualified() {
 				t.Fatalf("%s run1 expected rule %s to fire, got %+v", tc.fact, rule1.ID, res1.Decision)
 			}
 			gc2 := oar.NewGuardContext()
@@ -147,7 +147,7 @@ func TestOARReviewFactsIndependentSourcesAndSiblingSwapPrevention(t *testing.T) 
 			}
 			res2, err := pipe2.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gc2)
 			contractcheck.FailErr(t, "evaluate run2 for "+tc.fact, err)
-			if res2.Decision == nil || res2.Decision.Code.String() != rule2.ID {
+			if res2.Decision == nil || res2.Decision.Rule != rule2.Qualified() {
 				t.Fatalf("%s run2 expected rule %s to fire, got %+v", tc.fact, rule2.ID, res2.Decision)
 			}
 		})
@@ -298,7 +298,7 @@ func TestOARMixedAuthorityAssignmentAcrossEveryAnchor(t *testing.T) {
 
 			res, err := pipe.EvaluateBlock(t.Context(), anchor, gc)
 			contractcheck.FailErr(t, "EvaluateBlock "+anchor, err)
-			if res.Decision == nil || res.Decision.Code.String() != rule.ID {
+			if res.Decision == nil || res.Decision.Rule != rule.Qualified() {
 				t.Fatalf("anchor %s expected rule %s to fire for assignment=%q, got decision=%+v trace=%+v",
 					anchor, rule.ID, wantVal, res.Decision, res.Trace.Entries)
 			}
@@ -384,7 +384,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcReal.ObservationData = map[string]any{"claims_completion": false}
 		resReal, err := pipe.EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gcReal)
 		contractcheck.FailErr(t, "evaluate real grounding", err)
-		if resReal.Decision == nil || resReal.Decision.Code.String() != "GROUNDING_REAL_PRODUCER_RULE" {
+		if resReal.Decision == nil || resReal.Decision.Rule != rule.Qualified() {
 			t.Fatalf("authoritative grounding facts must fire rule, got %+v", resReal.Decision)
 		}
 	})
@@ -442,7 +442,7 @@ func TestOARRealProducerToEvaluatorConnections(t *testing.T) {
 		gcReal.ObservationData = map[string]any{"worker_spawn_blocked": false, "active_worker_count": int64(0)}
 		resReal, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gcReal)
 		contractcheck.FailErr(t, "evaluate real worker facts", err)
-		if resReal.Decision == nil || resReal.Decision.Code.String() != "WORKER_REAL_PRODUCER_RULE" {
+		if resReal.Decision == nil || resReal.Decision.Rule != rule.Qualified() {
 			t.Fatalf("authoritative worker facts must fire rule, got %+v", resReal.Decision)
 		}
 	})
@@ -632,7 +632,7 @@ func TestOAROccurrenceIsolationAuthorityAndExtensionRule(t *testing.T) {
 		)
 		resAuth, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolRejected, gcAuth)
 		contractcheck.FailErr(t, "evaluate authoritative context", err)
-		if resAuth.Decision == nil || resAuth.Decision.Code.String() != "AUTHORITY_PRECEDENCE_CHECK" {
+		if resAuth.Decision == nil || resAuth.Decision.Rule != rule.Qualified() {
 			t.Fatalf("authoritative ReviewDetails + engine anchor must fire rule, got %+v", resAuth.Decision)
 		}
 
@@ -714,7 +714,7 @@ func TestOAROccurrenceIsolationAuthorityAndExtensionRule(t *testing.T) {
 		gc.Session.Principal = "alice"
 		res, err := pipe.EvaluateBlock(t.Context(), oar.AnchorToolPreInvoke, gc)
 		contractcheck.FailErr(t, "evaluate extension rule", err)
-		if res.Decision == nil || res.Decision.Code.String() != "EXT_CUSTOM_SESSION_ROLE_RULE" {
+		if res.Decision == nil || res.Decision.Rule != extRule.Qualified() {
 			t.Fatalf("extension rule failed to evaluate against declared host facts: got %+v", res.Decision)
 		}
 	})
