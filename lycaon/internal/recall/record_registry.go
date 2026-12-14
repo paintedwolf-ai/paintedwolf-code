@@ -441,13 +441,13 @@ func mustMarshalSchema(schema map[string]any) []byte {
 
 // BuiltinViewSpecs returns the declared stock recall record view specifications.
 func BuiltinViewSpecs() []ViewSpec {
-	return stockViewSpecs()
+	return allStockViewSpecs()
 }
 
 // LookupBuiltinViewSpec returns the declared stock specification for view, if any.
 func LookupBuiltinViewSpec(view string) (ViewSpec, bool) {
 	view = strings.TrimSpace(view)
-	for _, spec := range stockViewSpecs() {
+	for _, spec := range allStockViewSpecs() {
 		if spec.Name == view {
 			return spec, true
 		}

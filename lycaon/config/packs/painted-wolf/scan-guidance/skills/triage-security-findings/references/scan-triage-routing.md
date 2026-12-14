@@ -9,8 +9,8 @@ Maintained sources of truth: the live scan tool schemas and structured rejection
 {% endif %}{% if profile_has_recall_scan_findings %}- Inspect findings with `recall` (`scan.findings`) — filter and paginate; retain the scan id with every conclusion.
 {% endif %}{% if profile_has_recall_scan_compare %}- Prove a fix changed scanner state with `recall` (`scan.compare`) — use the bound comparison pair; choose latest/baseline only when unbound.
 {% endif %}{% if profile_has_scan_pack %}- Run configured scanners with `scan_pack` — use supported categories; completion may be asynchronous.
-{% endif %}
-Keep workflow-bound scan ids throughout. On `SCAN_NOT_FOUND`, report a missing bound run{% if profile_has_recall_scan_list %}; use `recall` (`scan.list`) to resolve ids only for unbound work{% endif %}. On incomplete-scan rejection, wait for or report completion rather than querying around it. When the list is empty, distinguish no stored scan from a clean completed scan.
+{% endif %}{% if profile_has_recall_scan_list or profile_has_recall_scan_summary or profile_has_recall_scan_findings or profile_has_recall_scan_compare or profile_has_scan_pack %}
+{% endif %}Keep workflow-bound scan ids throughout. On `SCAN_NOT_FOUND`, report a missing bound run{% if profile_has_recall_scan_list %}; use `recall` (`scan.list`) to resolve ids only for unbound work{% endif %}. On incomplete-scan rejection, wait for or report completion rather than querying around it. When the list is empty, distinguish no stored scan from a clean completed scan.
 
 ## Adjudicate a finding
 
