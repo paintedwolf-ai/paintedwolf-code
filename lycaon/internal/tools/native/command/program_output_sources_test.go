@@ -651,22 +651,23 @@ func TestRecordSourceNavReadDeliveryPassesPolicyContext(t *testing.T) {
 		t.Fatalf("DeclaredCallables = %v, want [Alpha] (Beta is outside delivered range)", ar.DeclaredCallables)
 	}
 
-	// Verify shared CaptureDeadline stays bound per invocation (second delivery on same run reuses it;
-	// a separate invocation gets its own deadline).
-	firstDeadline := out.Facts.SourceNav.CaptureDeadline
-	if firstDeadline.IsZero() {
+	// Verify automatic nonzero per-invocation CaptureDeadline initialization,
+	// deterministic reuse without extension on a second delivery, and an
+	// independent nonzero budget on a separate invocation (without sleeping).
+	if out.Facts.SourceNav.CaptureDeadline.IsZero() {
 		t.Fatalf("expected non-zero per-invocation CaptureDeadline")
 	}
-	time.Sleep(2 * time.Millisecond)
+	pinnedDeadline := time.Now().Add(5 * time.Millisecond)
+	out.Facts.SourceNav.CaptureDeadline = pinnedDeadline
 	recordSourceNavReadDelivery(policyCtx, run, pin, src, obs)
-	if !out.Facts.SourceNav.CaptureDeadline.Equal(firstDeadline) {
-		t.Fatalf("second delivery extended CaptureDeadline: got %v, want %v", out.Facts.SourceNav.CaptureDeadline, firstDeadline)
+	if !out.Facts.SourceNav.CaptureDeadline.Equal(pinnedDeadline) {
+		t.Fatalf("second delivery extended CaptureDeadline: got %v, want %v", out.Facts.SourceNav.CaptureDeadline, pinnedDeadline)
 	}
 	otherOut := &tools.ToolInvocationOut{}
 	otherRun := &programRun{tc: run.tc}
 	otherRun.tc.Effects.Out = otherOut
 	recordSourceNavReadDelivery(policyCtx, otherRun, pin, src, obs)
-	if !otherOut.Facts.SourceNav.CaptureDeadline.After(firstDeadline) {
-		t.Fatalf("separate invocation did not receive its own deadline: first=%v other=%v", firstDeadline, otherOut.Facts.SourceNav.CaptureDeadline)
+	if otherOut.Facts.SourceNav.CaptureDeadline.IsZero() || !otherOut.Facts.SourceNav.CaptureDeadline.After(pinnedDeadline) {
+		t.Fatalf("separate invocation did not receive its own deadline: pinned=%v other=%v", pinnedDeadline, otherOut.Facts.SourceNav.CaptureDeadline)
 	}
 }
