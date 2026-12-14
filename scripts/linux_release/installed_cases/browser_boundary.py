@@ -7,13 +7,15 @@ import re
 import subprocess
 
 from ..campaign.runtime import file_identity
-from .app import process_identity
+from ..installed_evidence import PROCESS_FIELDS
+from .app import NAMESPACE_NAMES, process_identity
 from .process import RESOURCE_ROLES, probe_path
 
-NAMES = {'user', 'mnt', 'pid', 'net'}
+NAMES = frozenset(NAMESPACE_NAMES)
 CAPS = {'CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb'}
 OBSERVER = '''import json, os, pathlib, sys
 expected = json.loads(sys.argv[1])
+namespace_names = json.loads(sys.argv[2])
 engine = expected['engine']
 guardian = expected.get('guardian')
 def identity(pid):
@@ -68,7 +70,7 @@ for pid in sorted(owned - roots):
             chain.append(row)
             current = row['parent_pid']
         status = dict(line.split(':', 1) for line in pathlib.Path(f'/proc/{pid}/status').read_text().splitlines() if ':' in line)
-        namespaces = {name: os.stat(f'/proc/{pid}/ns/{name}').st_ino for name in ('user', 'mnt', 'pid', 'net')}
+        namespaces = {name: os.stat(f'/proc/{pid}/ns/{name}').st_ino for name in namespace_names}
         final = os.stat(f'/proc/{pid}/exe')
         if identity(pid) != rows[pid] or [final.st_dev, final.st_ino, final.st_size] not in allowed:
             raise SystemExit(76)
@@ -87,7 +89,7 @@ print(json.dumps({'engine': engine, 'browsers': observed}))
 
 
 def _valid_guardian_pid(guardian: dict) -> int:
-    if (not isinstance(guardian, dict) or set(guardian) != {'pid', 'parent_pid', 'start_time_ticks'}
+    if (not isinstance(guardian, dict) or set(guardian) != PROCESS_FIELDS
             or any(type(value) is not int or value <= 0 for value in guardian.values())
             or guardian['pid'] <= 1):
         raise ValueError('browser observer received a malformed guardian identity')
@@ -108,7 +110,7 @@ def validate(document: dict, engine: dict, namespaces: dict, uid: int, *, guardi
         if not isinstance(row, dict):
             raise ValueError('browser observer returned a malformed process')
         identity = row.get('identity', {})
-        if (not isinstance(identity, dict) or set(identity) != {'pid', 'parent_pid', 'start_time_ticks'}
+        if (not isinstance(identity, dict) or set(identity) != PROCESS_FIELDS
                 or any(type(value) is not int or value <= 0 for value in identity.values())
                 or identity['pid'] <= 1 or identity['pid'] in seen or identity['pid'] in root_pids):
             raise ValueError('browser observer returned a reused or malformed process identity')
@@ -178,7 +180,8 @@ def observe(
         selected['images'] = expected_images
     if guardian is not None:
         selected['guardian'] = guardian
-    result = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-c', OBSERVER, json.dumps(selected)],
+    result = subprocess.run(['/usr/bin/sudo', '-n', '/usr/bin/python3', '-c', OBSERVER,
+                             json.dumps(selected), json.dumps(NAMESPACE_NAMES)],
         capture_output=True, timeout=20, check=False, env={'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'})
     if (result.returncode or len(result.stdout) > 256 << 10 or process_identity(engine['pid']) != engine
             or (guardian_pid is not None and process_identity(guardian_pid) != guardian)):

@@ -12,6 +12,7 @@ from .desktop import fresh
 from ..campaign.artifact_bundle import Limits, retain_tree
 from ..campaign.execution import read
 from ..campaign.runtime import file_identity
+from ..installed_evidence import CASE_EXIT_CODES
 
 
 def require_partial(selected):
@@ -66,7 +67,7 @@ def retain(selected: dict, checkout: Path, facts: dict, output: Path) -> dict:
                 'application_qualified': False, 'qualification_authority': False, 'publication_authority': False}
     if (contract['controller_commit'] != selected['controller_commit'] or contract['output'] != str(leaf)
             or any(report.get(key) != value or type(report.get(key)) is not type(value) for key, value in expected.items())
-            or report.get('status') not in {'passed', 'failed', 'unverified'}):
+            or report.get('status') not in CASE_EXIT_CODES):
         raise ValueError('partial diagnostic differs from its frozen source, controller or authority')
     first = report.get('first_launch')
     if ((first is not None and (not isinstance(first, dict) or first.get('execution_nonce') != contract['execution_nonce']))

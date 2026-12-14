@@ -13,7 +13,9 @@ COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*\Z")
 STORE_PATH = re.compile(r"/nix/store/[a-z0-9]{32}-[^/\s]+\Z")
 SNAPSHOT = {"package-inventory": re.compile(r"[0-9a-f]{64}\Z"), "nixos-revision": re.compile(r"[0-9a-f]{40}\Z")}
-STATUSES = {"passed", "failed", "unverified", "skipped"}
+CASE_EXIT_CODES = {"passed": 0, "failed": 1, "unverified": 2}
+STATUSES = {*CASE_EXIT_CODES, "skipped"}
+PROCESS_FIELDS = frozenset({"pid", "parent_pid", "start_time_ticks"})
 
 
 def object_fields(value: object, required: set[str], optional: set[str] = frozenset()) -> dict:

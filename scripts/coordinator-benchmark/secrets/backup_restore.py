@@ -18,7 +18,7 @@ from checker import Grade
 from legacy_overlays import FILES, excludes_overlays, legacy_outputs
 from vault_recovery import populate, recovery_result
 
-EXCLUDED_PRIVATE_FILES = frozenset(PRIVATE_INPUTS) | frozenset({"api.token", "host-identity.pem", "mcp.yaml"})
+EXCLUDED_PRIVATE_FILES = frozenset(PRIVATE_INPUTS) | frozenset(FILES)
 CREDENTIAL_VAULT_FILES = frozenset(name for name in PRIVATE_INPUTS if "credential-vault" in name)
 
 

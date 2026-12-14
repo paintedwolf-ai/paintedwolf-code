@@ -18,6 +18,7 @@ from ..campaign.environment import graphical_session
 from ..campaign.runtime import SETUID_LAUNCHER, file_identity
 from scripts.harness.supervise import stop_stack
 
+NAMESPACE_NAMES = ('user', 'mnt', 'pid', 'net')
 LIMIT = 8 << 20
 LAUNCH_POLICY = Path("/etc/paintedwolf/launch.json")
 
