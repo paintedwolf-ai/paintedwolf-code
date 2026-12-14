@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 
 from ..payload import load as load_payload
+from ..payload_inventory import Executable, PackageManifest
 from ..support_matrix import architectures, machines
 from .. import installed_evidence as evidence
 from ..installed_cases.native_package.payload import (
@@ -112,7 +113,7 @@ def manifest(root: Path, architecture: str) -> dict:
     version = raw_manifest.get("format_version") if isinstance(raw_manifest, dict) else None
     if type(version) is not int or version != 2:
         raise ValueError("installed manifest differs from the selected native layout")
-    fields = {"format_version", "package", "version", "architecture", "install_root", "executables", "payload"}
+    fields = PackageManifest.__required_keys__
     record = evidence.object_fields(raw_manifest, fields)
     if (record["package"] != "painted-wolf-code"
             or record["install_root"] != str(root) or not isinstance(record["version"], str) or not record["version"]
@@ -123,7 +124,7 @@ def manifest(root: Path, architecture: str) -> dict:
     roles = {root / "bin" / role for role in ROLES}
     entry_points = {Path("/usr/bin") / role for role in ("painted-wolf-code", "pw", "pw-logs")}
     for raw in record["executables"]:
-        item = evidence.object_fields(raw, {"path", "sha256", "size"})
+        item = evidence.object_fields(raw, Executable.__required_keys__)
         image = Path(item["path"])
         allowed = (image.is_relative_to(root)
                    or root == Path("/opt/painted-wolf-code") and (image in entry_points or image == SETUID_LAUNCHER))
