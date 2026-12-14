@@ -332,15 +332,25 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		ordByID[msg.ID] = msg.Ord
 	}
 	var retainedTail []api.Message
+	checkpointCount := 0
+	summaryCount := 0
 	for _, msg := range failedView.Messages {
+		if msg.CompactionCheckpoint {
+			checkpointCount++
+			continue
+		}
 		if messageview.IsCompactionSummary(msg.ContentParts) {
+			summaryCount++
 			continue
 		}
 		ord, exists := ordByID[msg.ID]
 		if !exists || ord <= failedView.Continuation.ThroughOrd || ord > failedView.CoveredThroughOrd {
-			t.Fatalf("failed synthesis retained row %q canonical_ord=%d (exists=%v) outside (%d, %d]", msg.ID, ord, exists, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
+			t.Fatalf("failed synthesis retained row %q canonical_ord=%d (exists=%v checkpoint=%v) outside (%d, %d]", msg.ID, ord, exists, msg.CompactionCheckpoint, failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
 		}
 		retainedTail = append(retainedTail, msg)
+	}
+	if checkpointCount != 1 || summaryCount != 1 {
+		t.Fatalf("failed synthesis synthetic rows = checkpoints:%d summaries:%d, want 1 checkpoint and 1 summary", checkpointCount, summaryCount)
 	}
 	if len(retainedTail) == 0 {
 		t.Fatalf("failed synthesis view has no retained tail rows between through_ord=%d and covered_through_ord=%d", failedView.Continuation.ThroughOrd, failedView.CoveredThroughOrd)
@@ -378,7 +388,7 @@ func TestFailedSynthesisKeepsPublishedRecoveryAndCanonicalHistory(t *testing.T) 
 		t.Fatalf("immediate retry continuation message had empty content")
 	}
 	for i, msg := range retryReq.Messages {
-		if msg.ID == "" || messageview.IsCompactionSummary(msg.ContentParts) {
+		if msg.ID == "" || msg.CompactionCheckpoint || messageview.IsCompactionSummary(msg.ContentParts) {
 			continue
 		}
 		if ord, exists := ordByID[msg.ID]; exists && ord <= failedView.Continuation.ThroughOrd {
