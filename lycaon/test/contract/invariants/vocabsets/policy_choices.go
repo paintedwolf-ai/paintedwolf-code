@@ -9,9 +9,9 @@ import (
 func scannerChoices() []invariants.Exemption {
 	const gate = "lycaon/config/runtime/scanners/gates.yaml"
 	choices := []invariants.Exemption{
-		{Key: copyIdentity(gate, "/gates/proactive_categories", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
-		{Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
-		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
+		{Key: copyIdentity(gate, "/gates/proactive_categories", "sequence", "ScanCategory", []string{"secret", "security"}), Reason: "Proactive gate policy is configurable independently of an empty interactive request."},
+		{Key: copyIdentity(gate, "/gates/agent_budget/prioritize", "sequence", "ScanGuidanceSeverity", []string{"error", "warning"}), Reason: "The configured order determines which hints survive the budget, independently of the severity vocabulary."},
+		{Key: copyIdentity("lycaon/internal/conditions/scan_domain.go", "proactiveCategories", "slice", "ScanCategory", []string{"secret", "security"}), Reason: "The condition fallback applies only when the host has no proactive gate configuration."},
 	}
 	// Each shipped scanner advertises its own coverage. Moving a scanner or
 	// changing a category requires rechecking the corresponding catalog row.
@@ -26,7 +26,7 @@ func scannerChoices() []invariants.Exemption {
 	} {
 		for index, slot := range catalog.slots {
 			choices = append(choices, invariants.Exemption{
-				Key:    copyIdentity(catalog.file, fmt.Sprintf("/scanners/%d/categories", index), "ScanCategory", []string{slot, "security"}),
+				Key:    copyIdentity(catalog.file, fmt.Sprintf("/scanners/%d/categories", index), "sequence", "ScanCategory", []string{slot, "security"}),
 				Reason: "The primary slot and generic security tag are coverage claims for this scanner. The catalog validates its primary category.",
 			})
 		}
@@ -49,7 +49,7 @@ func formatterPriorities() []invariants.Exemption {
 		{"SOLIDITY_FORMATTERS", []string{"foundry", "prettier"}},
 		{"TOML_FORMATTERS", []string{"dprint", "taplo"}},
 	} {
-		choices = append(choices, invariants.Exemption{Key: copyIdentity(file, row.name, "FormatTool", row.members), Reason: "Language-specific line-width precedence selects among configured formatters. The language catalog independently verifies tie breaking and nearer overrides."})
+		choices = append(choices, invariants.Exemption{Key: copyIdentity(file, row.name, "array", "FormatTool", row.members), Reason: "Language-specific line-width precedence selects among configured formatters. The language catalog independently verifies tie breaking and nearer overrides."})
 	}
 	return choices
 }
@@ -61,7 +61,7 @@ func independentConfiguration() []invariants.Exemption {
 	const platform = root + "platform/"
 	var rows []invariants.Exemption
 	add := func(file, location, domain, reason string, members ...string) {
-		rows = append(rows, invariants.Exemption{Key: copyIdentity(file, location, domain, invariants.SortedMembers(members)), Reason: reason})
+		rows = append(rows, invariants.Exemption{Key: copyIdentity(file, location, "sequence", domain, invariants.SortedMembers(members)), Reason: reason})
 	}
 	add("lycaon/config/oar-portable-pack/read-outside-scope.yaml", "/selector/tools", "evidence-kinds", "The portable example limits attempts by tool name independently of host evidence types.", "read", "grep")
 	add(platform+"tools/native-tools.yaml", "/tool_classes/targeted_inspection", "evidence-kinds", "The targeted inspection class describes tools that can answer a focused request. Evidence kinds describe observations.", "read", "grep")

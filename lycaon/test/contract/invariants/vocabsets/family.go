@@ -49,11 +49,11 @@ var Family = invariants.Family{
 // whose members happen to coincide with a declared vocabulary. A stale row
 // fails the contract.
 var vocabCopyExemptions = []invariants.Exemption{
-	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
-	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
-	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
-	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
-	{Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "record", "TaskScopeMode", []string{"read", "write"}), Reason: "ToolPartKind activity verbs describe the presentation of a call, independent of a worker's scope."},
+	{Key: copyIdentity("lycaon-den/src/chat/session/thinking-activity-label.ts", "KIND_RUNNING_VERBS", "record", "evidence-kinds", []string{"read", "write"}), Reason: "ToolPartKind activity verbs do not classify evidence."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "DEFAULT_TAB", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "The two extension surfaces index tab choices, independent of event delivery."},
+	{Key: copyIdentity("lycaon-den/src/settings/extensions/extensions-tab.ts", "lastTabBySurface", "typed-record", "EventTopic", []string{"project", "settings"}), Reason: "Per-surface tab choices are local state indexed by ExtensionsSurface."},
+	{Key: copyIdentity("lycaon-den/src/platform/windows/window-chrome-layout.ts", "WINDOW_CHROME_SIDES", "array", "BrowserButton", []string{"left", "right"}), Reason: "Desktop control placement is independent of mouse input."},
 }
 
 // duplicateSetExemptions lists concrete, justified exemptions for identical
@@ -131,8 +131,15 @@ func duplicateIdentity(members []string, paths ...string) string {
 	return fmt.Sprintf("%q at %q", members, paths)
 }
 
-func copyIdentity(file, location, domain string, members []string) string {
-	return fmt.Sprintf("%q %q %q %q", file, location, domain, members)
+func copyIdentity(file, location, shape, domain string, members []string) string {
+	return fmt.Sprintf("%s %q %q", participant(file, location, shape), domain, members)
+}
+
+func reviewedCount(key string, count int) string {
+	if count == 1 {
+		return key
+	}
+	return fmt.Sprintf("%s x%d", key, count)
 }
 
 func allLiteralSets(r *invariants.Run) []LiteralSet {
@@ -193,28 +200,33 @@ func literalSetsDoNotCopyDeclaredVocabularies(r *invariants.Run) {
 	checkCatalogTables(r, sets)
 	r.Expect(len(sets), "extracted literal string sets")
 
-	// A reviewed role can cover only one occurrence of this binding.
-	used := map[string]bool{}
+	// Account for every occurrence, including branches that have identical
+	// lexical roles. A changed multiplicity retires the old review.
+	type match struct {
+		key string
+		site LiteralSet
+		vocab *invariants.Vocabulary
+	}
+	var found []match
+	counts := map[string]int{}
 	for _, s := range sets {
 		if s.NonSet != "" || completeProjection(vocabs, s) {
 			continue
 		}
-		matches := collectionDomains(vocabs, s)
-		if len(matches) == 0 {
-			continue
-		}
-		joined := strings.Join(s.Members, ",")
-		for _, v := range matches {
+		for _, v := range collectionDomains(vocabs, s) {
 			if v.IsAuthoritative(s.File) {
 				continue
 			}
-			key := copyIdentity(s.File, s.Location, v.Name, s.Members)
-			if !used[key] && r.Exempt(key) {
-				used[key] = true
-				continue
-			}
+			key := copyIdentity(s.File, s.Location, s.Shape, v.Name, s.Members)
+			counts[key]++
+			found = append(found, match{key, s, v})
+		}
+	}
+	for _, m := range found {
+		if !r.Exempt(reviewedCount(m.key, counts[m.key])) {
+			s, v := m.site, m.vocab
 			r.Report("%s:%d: %s %s literal set [%s] duplicates declared vocabulary %s (%s) at %q",
-				s.File, s.Line, s.Lang, s.Shape, joined, v.Name, v.Source, s.Location)
+				s.File, s.Line, s.Lang, s.Shape, strings.Join(s.Members, ","), v.Name, v.Source, s.Location)
 		}
 	}
 }
