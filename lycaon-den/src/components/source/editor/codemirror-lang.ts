@@ -204,7 +204,10 @@ const WORD_LANG_SPECS = {
   },
 } satisfies Record<string, WordLangSpec>;
 
-/** Formatters whose configuration sets a language's line width, in priority order. */
+/**
+ * The host reports all nearby configurations independently of language.
+ * The editor chooses among equally near sources in language-specific order.
+ */
 const WEB_FORMATTERS = [FORMAT_TOOL.PRETTIER, FORMAT_TOOL.BIOME, FORMAT_TOOL.DPRINT] as const satisfies readonly FormatTool[];
 const MARKUP_FORMATTERS = [FORMAT_TOOL.PRETTIER, FORMAT_TOOL.DPRINT] as const satisfies readonly FormatTool[];
 const PYTHON_FORMATTERS = [FORMAT_TOOL.RUFF, FORMAT_TOOL.BLACK] as const satisfies readonly FormatTool[];
