@@ -37,6 +37,58 @@ func TestCachedProviderListUsesCurrentLocalReadiness(t *testing.T) {
 	}
 }
 
+func TestProviderMetaProjectsBundledRuntimeIndependentlyOfLocalRuntime(t *testing.T) {
+	cat := mustCatalogCloneShipToLocal(t, "providers:\n  - id: nativegen\n    kind: nativegen\n"+MinimalShipHTTPRetryYAML+"  - id: openai\n    kind: openai\n    base_url: https://api.openai.com/v1\n"+MinimalShipHTTPRetryYAML)
+
+	// Catalog-only projection (local_runtime absent): bundled_runtime is still true for nativegen and false for openai.
+	nativeEntry, ok := cat.Get("nativegen")
+	if !ok {
+		t.Fatal("missing nativegen catalog entry")
+	}
+	openaiEntry, ok := cat.Get("openai")
+	if !ok {
+		t.Fatal("missing openai catalog entry")
+	}
+	withoutRuntime := &Registry{}
+	withoutRuntime.catalog = cat
+	if meta := withoutRuntime.catalogOnlyMeta(nativeEntry, nil); !meta.BundledRuntime || meta.LocalRuntime != nil {
+		t.Fatalf("catalogOnlyMeta nativegen = (bundled=%v, localRuntime=%v), want (true, nil)", meta.BundledRuntime, meta.LocalRuntime)
+	}
+	if meta := withoutRuntime.catalogOnlyMeta(openaiEntry, nil); meta.BundledRuntime || meta.LocalRuntime != nil {
+		t.Fatalf("catalogOnlyMeta openai = (bundled=%v, localRuntime=%v), want (false, nil)", meta.BundledRuntime, meta.LocalRuntime)
+	}
+
+	// List without localRuntime attached: bundled_runtime is true even when local_runtime is unavailable.
+	metasWithout := withoutRuntime.List(t.Context())
+	byIDWithout := make(map[string]api.ProviderMeta, len(metasWithout))
+	for _, m := range metasWithout {
+		byIDWithout[m.ID] = m
+	}
+	if !byIDWithout["nativegen"].BundledRuntime || byIDWithout["nativegen"].LocalRuntime == nil || byIDWithout["nativegen"].LocalRuntime.State != "unavailable" {
+		t.Fatalf("without runtime nativegen = (bundled=%v, localRuntime=%v), want (true, unavailable)", byIDWithout["nativegen"].BundledRuntime, byIDWithout["nativegen"].LocalRuntime)
+	}
+	if byIDWithout["openai"].BundledRuntime || byIDWithout["openai"].LocalRuntime != nil {
+		t.Fatalf("without runtime openai = (bundled=%v, localRuntime=%v), want (false, nil)", byIDWithout["openai"].BundledRuntime, byIDWithout["openai"].LocalRuntime)
+	}
+
+	// With localRuntime attached: bundled_runtime remains true for nativegen (idle) and false for openai (nil).
+	withRuntime := &Registry{}
+	withRuntime.catalog = cat
+	withRuntime.localRuntime = nativegen.NewRuntime(nativegen.RuntimeConfig{})
+	t.Cleanup(func() { _ = withRuntime.localRuntime.Close() })
+	metasWith := withRuntime.List(t.Context())
+	byIDWith := make(map[string]api.ProviderMeta, len(metasWith))
+	for _, m := range metasWith {
+		byIDWith[m.ID] = m
+	}
+	if !byIDWith["nativegen"].BundledRuntime || byIDWith["nativegen"].LocalRuntime == nil || byIDWith["nativegen"].LocalRuntime.State != "idle" {
+		t.Fatalf("with runtime nativegen = (bundled=%v, localRuntime=%v), want (true, idle)", byIDWith["nativegen"].BundledRuntime, byIDWith["nativegen"].LocalRuntime)
+	}
+	if byIDWith["openai"].BundledRuntime || byIDWith["openai"].LocalRuntime != nil {
+		t.Fatalf("with runtime openai = (bundled=%v, localRuntime=%v), want (false, nil)", byIDWith["openai"].BundledRuntime, byIDWith["openai"].LocalRuntime)
+	}
+}
+
 func TestLocalRepairRefusesOtherProvidersAndMissingRuntime(t *testing.T) {
 	r := &Registry{}
 	r.catalog = mustCatalogCloneShipToLocal(t, "providers:\n  - id: local\n    kind: nativegen\n"+MinimalShipHTTPRetryYAML+"  - id: external\n    kind: openai-compatible\n    base_url: http://localhost:1/v1\n"+MinimalShipHTTPRetryYAML)

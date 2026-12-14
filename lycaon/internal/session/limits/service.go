@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -43,6 +44,21 @@ func (m *Service) Defaults() settings.SessionLimits {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.defaults
+}
+
+// ProviderNamespace returns the declared model_id_namespace for providerID when
+// the configured window lookup knows the provider instance.
+func (m *Service) ProviderNamespace(providerID string) (providerkind.ModelIDNamespace, bool) {
+	if m == nil {
+		return providerkind.ModelIDNamespaceNone, false
+	}
+	m.mu.RLock()
+	lookup := m.windows
+	m.mu.RUnlock()
+	if nl, ok := lookup.(llm.ProviderNamespaceLookup); ok {
+		return nl.ProviderNamespace(providerID)
+	}
+	return providerkind.ModelIDNamespaceNone, false
 }
 func (m *Service) SetDefaults(defaults settings.SessionLimits) {
 	m.mu.Lock()
@@ -108,23 +124,37 @@ func (m *Service) Compaction(ctx context.Context, sess *api.Session) compaction.
 	if m.roots != nil {
 		paths = m.roots.SettingsRoots(ctx, sess)
 	}
-	cfg, _ := m.ResolveRoots(paths)
-	if sess == nil {
+	cfg, _, configured := m.resolveRoots(paths)
+	if sess == nil || sess.Model == "" {
 		return cfg
 	}
-	if sess.Model != "" {
-		m.mu.RLock()
-		lookup := m.windows
-		m.mu.RUnlock()
-		policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
-		if resolved, _, err := llm.ApplyLiveBudget(cfg, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
-			cfg = resolved
-		}
+	m.mu.RLock()
+	lookup := m.windows
+	m.mu.RUnlock()
+	// The session's window derives each limit configuration leaves unset, not
+	// the window of the project's coordinator model.
+	base := cfg
+	base.MaxWorkerSummaryChars = configured.MaxWorkerSummaryChars
+	policy := llm.ModelPolicy{Coordinator: llm.ModelRef{ProviderID: sess.ProviderID, Model: sess.Model}}
+	if resolved, _, err := llm.ApplyLiveBudget(base, policy, lookup, modelinfo.DefaultModelContextWindows()); err == nil {
+		return resolved
 	}
 	return cfg
 }
 
+// WorkerSummaryMaxChars bounds a worker brief by the live budget of the
+// coordinator that receives it. Worker prompts and report checks both read it.
+func (m *Service) WorkerSummaryMaxChars(ctx context.Context, parent *api.Session) int {
+	return m.Compaction(ctx, parent).MaxWorkerSummaryChars
+}
+
 func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields) {
+	cfg, derived, _ := m.resolveRoots(projectDirs)
+	return cfg, derived
+}
+
+// resolveRoots also returns the configuration the budget was derived from.
+func (m *Service) resolveRoots(projectDirs []string) (compaction.CompactionConfig, llm.SessionLimitFields, compaction.CompactionConfig) {
 	var policySource ModelPolicySource
 	var lookup llm.ContextLengthLookup
 	var fallbackConfig ConfigSource
@@ -140,21 +170,23 @@ func (m *Service) ResolveRoots(projectDirs []string) (compaction.CompactionConfi
 	if err != nil {
 		return fallbackBudget(fallbackConfig)
 	}
-	cfg, derived, err := llm.ApplyLiveBudget(compaction.DefaultCompactionConfig(), policy, lookup, modelinfo.DefaultModelContextWindows())
+	configured := compaction.DefaultCompactionConfig()
+	cfg, derived, err := llm.ApplyLiveBudget(configured, policy, lookup, modelinfo.DefaultModelContextWindows())
 	if err != nil {
 		return fallbackBudget(fallbackConfig)
 	}
-	return cfg, derived
+	return cfg, derived, configured
 }
 
-func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.SessionLimitFields) {
-	cfg := compaction.DefaultCompactionConfig()
+func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.SessionLimitFields, compaction.CompactionConfig) {
+	configured := compaction.DefaultCompactionConfig()
 	if source != nil {
-		cfg = source.Config()
+		configured = source.Config()
 	}
-	derived := llm.ScaleLimitsFromTrueWindow(modelinfo.DefaultFallbackTrueWindow)
+	cfg := configured
+	derived := llm.CappedSessionLimits(configured)
 	if cfg.MaxWorkerSummaryChars <= 0 {
 		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
 	}
-	return cfg, derived
+	return cfg, derived, configured
 }
