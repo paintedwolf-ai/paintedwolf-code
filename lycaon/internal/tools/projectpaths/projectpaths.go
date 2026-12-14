@@ -574,24 +574,32 @@ func sessionRel(tc tools.ToolContext, path string) (area, rel, dir string, ok bo
 		}
 		return
 	}
-	for _, entry := range []struct{ area, dir string }{{projectroot.VirtualOutputLabel, tc.Host.SessionOutputDir}, {projectroot.VirtualScratchLabel, tc.Host.SessionScratchDir}} {
-		if rel, ok = sessionRelOfAbs(strings.TrimSpace(entry.dir), path); ok {
-			return entry.area, rel, entry.dir, true
-		}
+	// Operand whitespace is filename data.
+	if !filepath.IsAbs(path) {
+		return "", "", "", false
 	}
-	return "", "", "", false
+	areas := projectroot.SessionAreas{
+		Scratch: canonicalSessionDir(tc.Host.SessionScratchDir),
+		Output:  canonicalSessionDir(tc.Host.SessionOutputDir),
+	}
+	display, matched := areas.DisplayAbs(fspath.CanonicalPath(path), "@")
+	if !matched {
+		return "", "", "", false
+	}
+	area, rel, ok = projectroot.SessionAddress(display)
+	if !ok {
+		return "", "", "", false
+	}
+	if area == projectroot.VirtualOutputLabel {
+		return area, rel, tc.Host.SessionOutputDir, true
+	}
+	return area, rel, tc.Host.SessionScratchDir, true
 }
 
-// sessionRelOfAbs returns an absolute path's place inside the scratch folder,
-// comparing canonical forms so an alias of the folder still resolves there.
-func sessionRelOfAbs(dir, raw string) (string, bool) {
-	// Operand whitespace is filename data.
-	if dir == "" || !filepath.IsAbs(raw) {
-		return "", false
+func canonicalSessionDir(dir string) string {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return ""
 	}
-	rel, err := filepath.Rel(fspath.CanonicalPath(dir), fspath.CanonicalPath(raw))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return filepath.ToSlash(rel), true
+	return fspath.CanonicalPath(trimmed)
 }

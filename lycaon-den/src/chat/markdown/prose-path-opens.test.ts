@@ -371,5 +371,31 @@ describe("linkifyProsePathsInText", () => {
     const html = linkifyProsePathsInText("The next task is to verify.", "p1", { navigation });
     expect(html).toBeUndefined();
   });
+
+  it("linkifies $scratch, ${scratch}, @scratch, $output, and bare session-area tokens in prose text", () => {
+    const navigation = buildProseNavigationIndex([
+      nav("@scratch/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file", "text"),
+      nav("$scratch/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file", "text"),
+      nav("${scratch}/dashboard.json", "Users/me/.config/paintedwolf-dev/scratch/u7/dashboard.json", "file", "text"),
+      nav("$output/cmd.stdout", "Users/me/.config/paintedwolf-dev/output/u7/cmd.stdout", "file", "text"),
+      nav("$scratch", "Users/me/.config/paintedwolf-dev/scratch/u7", "folder", "text"),
+      nav("@scratch", "Users/me/.config/paintedwolf-dev/scratch/u7", "folder", "text"),
+    ]);
+    const html = linkifyProsePathsInText(
+      "Inspect @scratch/dashboard.json, $scratch/dashboard.json, ${scratch}/dashboard.json, $output/cmd.stdout, $scratch, and @scratch.",
+      "p-nav",
+      { navigation },
+    );
+    expect(html).toBeDefined();
+    expect(html).toContain('data-den-navigation-reference="@scratch/dashboard.json"');
+    expect(html).toContain('data-den-navigation-reference="$scratch/dashboard.json"');
+    expect(html).toContain('data-den-navigation-reference="${scratch}/dashboard.json"');
+    expect(html).toContain('data-den-navigation-reference="$output/cmd.stdout"');
+    expect(html).toContain('data-den-navigation-reference="$scratch"');
+    expect(html).toContain('data-den-navigation-reference="@scratch"');
+    expect(html).toContain('data-tip="@scratch/dashboard.json"');
+    expect(html).toContain('data-tip="@output/cmd.stdout"');
+    expect(html).toContain('data-tip="@scratch"');
+  });
 });
 

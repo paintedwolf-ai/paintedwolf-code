@@ -60,6 +60,12 @@ func newTestManagerWithStore(t *testing.T, persistence *store.Repositories) *Hos
 	mgr.Coordinator.Guards.SetToolMetadata(testtool.RegistryInvoker{Registry: registry})
 	// Rewind checkpoints use a state root separate from the project.
 	mgr.SetDataDir(t.TempDir())
+	t.Cleanup(func() {
+		ctx := context.Background()
+		mgr.BeginEngineShutdown()
+		mgr.Coordinator.WaitForTurns(ctx)
+		testutil.FailErr(t, "drain test manager host", mgr.WaitForEngineShutdown(ctx))
+	})
 	return mgr
 }
 
