@@ -31,15 +31,6 @@ const (
 	DefaultForegroundBudget = 25 * time.Millisecond
 )
 
-// Observation aliases the pure guidance carrier so tool execution, settlement,
-// and sourcenav evaluation share one typed value without creating import cycles.
-type (
-	ReadWindow     = guidance.SourceNavReadWindow
-	CommittedWrite = guidance.SourceNavCommittedWrite
-	AreaRead       = guidance.SourceNavAreaRead
-	Observation    = guidance.SourceNavObservation
-)
-
 // Note is the single winning source navigation note selected for one tool result.
 type Note struct {
 	Policy           string
@@ -89,7 +80,7 @@ type EvaluateInput struct {
 	SessionOutputDir string
 	TurnID           string
 	CallerID         string
-	Observation      Observation
+	Observation      guidance.SourceNavObservation
 	DisabledPolicies map[string]bool
 	ForegroundBudget time.Duration
 }

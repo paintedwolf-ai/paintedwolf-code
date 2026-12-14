@@ -569,11 +569,11 @@ func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 	goSrc := "package demo\n\nfunc Outer() {\n\tx := 1\n\ty := 2\n\t_ = x + y\n}\n"
 	makeRead := func(invID, turnID string, first, last int) guidance.ToolResultFacts {
 		return guidance.ToolResultFacts{
-			SourceNav: sourcenav.Observation{
+			SourceNav: guidance.SourceNavObservation{
 				InvocationID: invID,
 				TurnID:       turnID,
 				CallerID:     sess.ID,
-				Reads: []sourcenav.ReadWindow{{
+				Reads: []guidance.SourceNavReadWindow{{
 					RootID:      "root-1",
 					ViewID:      "view-1",
 					Path:        "demo.go",
@@ -629,11 +629,11 @@ func TestSourceNavPoliciesFireThroughPostToolOAR(t *testing.T) {
 	// 4. Higher-priority OAR warning (DOOM_LOOP_REPEAT_WARN) suppresses SOURCE_AREA_CONTEXT
 	// without claiming the first-area slot, so the next ordinary call still emits it.
 	areaRaised := guidance.ToolResultFacts{
-		SourceNav: sourcenav.Observation{
+		SourceNav: guidance.SourceNavObservation{
 			InvocationID: "inv-area-1",
 			TurnID:       "turn-3",
 			CallerID:     sess.ID,
-			AreaReads: []sourcenav.AreaRead{{
+			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID:        "root-1",
 				ViewID:        "view-1",
 				Dir:           "internal/demo",

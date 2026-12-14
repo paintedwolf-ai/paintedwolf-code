@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	_ "github.com/lycaon/lycaon/internal/repomap/gtsqueries"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
@@ -77,9 +78,9 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "turn-1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "demo.go",
@@ -108,9 +109,9 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "turn-1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-2",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "demo.go",
@@ -129,9 +130,9 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "turn-2",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-3",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "demo.go",
@@ -151,9 +152,9 @@ func TestReadContextMissingNameAndMissingBoundary(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "turn-3",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-4",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "demo.go",
@@ -176,9 +177,9 @@ func TestSuppressedDeliveryReleasesReservationForNextEligibleCall(t *testing.T) 
 		SessionID: "s-rel",
 		TurnID:    "turn-1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-a",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "demo.go",
@@ -223,8 +224,8 @@ func TestReadContextMarkdownSectionExtent(t *testing.T) {
 		SessionID: "s-md",
 		TurnID:    "t1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Reads: []sourcenav.ReadWindow{{
+		Observation: guidance.SourceNavObservation{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID:      "r1",
 				ViewID:      "v1",
 				Path:        "docs/guide.md",
@@ -305,8 +306,8 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "t1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID:         "r1",
 				ViewID:         "view-1",
 				Path:           "pkg/compute.go",
@@ -325,8 +326,8 @@ func TestWriteCalls63FileFixtureAndCommentOnlySuppression(t *testing.T) {
 		SessionID: "s1",
 		TurnID:    "t2",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID:         "r1",
 				ViewID:         "view-1",
 				Path:           "pkg/compute.go",
@@ -384,8 +385,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev-external", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
 			},
@@ -399,8 +400,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t2",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev2", AfterRevision: "rev3", BeforeBytes: []byte(v2), AfterBytes: []byte(v3)},
 			},
@@ -414,8 +415,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t3",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/ work.go", BeforeRevision: "rev1", AfterRevision: "rev2", BeforeBytes: []byte(v1), AfterBytes: []byte(v2)},
 			},
 		},
@@ -428,8 +429,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t4",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: nil, BeforeAbsent: false, AfterBytes: []byte(v1)},
 			},
 		},
@@ -442,8 +443,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t5",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", BeforeRevision: "rev0", AfterRevision: "rev1", BeforeBytes: []byte{}, AfterBytes: []byte(v1)},
 			},
 		},
@@ -454,8 +455,8 @@ func TestWriteCallsRevisionContinuityWhitespaceAndMissingBytes(t *testing.T) {
 		SessionID: "s-rev",
 		TurnID:    "t6",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{
 				{RootID: "r1", ViewID: "view-1", Path: "pkg/work.go", AfterRevision: "rev1", BeforeAbsent: true, AfterBytes: []byte(v1)},
 			},
 		},
@@ -511,8 +512,8 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 		TurnID:           "t1",
 		CallerID:         "c1",
 		ForegroundBudget: 5 * time.Second, // caller tries to exceed 25 ms ceiling
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID: "r1", ViewID: "v1", Path: "pkg/work.go",
 				BeforeRevision: "r1", AfterRevision: "r2",
 				BeforeBytes: []byte(v1), AfterBytes: []byte(v2),
@@ -539,8 +540,8 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 		TurnID:           "t1",
 		CallerID:         "c1",
 		ForegroundBudget: 5 * time.Second,
-		Observation: sourcenav.Observation{
-			AreaReads: []sourcenav.AreaRead{{
+		Observation: guidance.SourceNavObservation{
+			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID: "r1", ViewID: "v1", Dir: "pkg",
 				ObservedLines: 10, DirectFiles: 2, Language: "go", DeclaredCallables: []string{"Work"},
 			}},
@@ -566,7 +567,7 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 	}
 	// On the same svc, an area read without external reach (or with fast manifest) must still claim "pkg".
 	noReachArea := areaIn
-	noReachArea.Observation.AreaReads = []sourcenav.AreaRead{{
+	noReachArea.Observation.AreaReads = []guidance.SourceNavAreaRead{{
 		RootID: "r1", ViewID: "v1", Dir: "pkg",
 		ObservedLines: 10, DirectFiles: 2,
 	}}
@@ -584,8 +585,8 @@ func TestForeground25msCapAndCancellationAcrossAllPolicies(t *testing.T) {
 		SessionID: "s-cancel",
 		TurnID:    "t1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Reads: []sourcenav.ReadWindow{{
+		Observation: guidance.SourceNavObservation{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID: "r1", ViewID: "v1", Path: "pkg/work.go", Revision: "r1",
 				FirstLine: 2, LastLine: 2, SourceBytes: []byte("package pkg\nfunc Work() {\n\t_ = 1\n}\n"),
 			}},
@@ -625,8 +626,8 @@ func TestParallelSettlementSerializesFirstAreaWithoutHoldingLockOnIO(t *testing.
 		SessionID: "s-par",
 		TurnID:    "turn-1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			AreaReads: []sourcenav.AreaRead{{
+		Observation: guidance.SourceNavObservation{
+			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID:            "r1",
 				ViewID:            "v1",
 				Dir:               "internal/pkg",
@@ -680,9 +681,9 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 		SessionID: "s-late",
 		TurnID:    "turn-A",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-A",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
 				FirstLine: 4, LastLine: 5, SourceBytes: []byte(goSrc),
 			}},
@@ -697,9 +698,9 @@ func TestLateSettlementDoesNotEvictActiveTurnOrRepopulateClearedSession(t *testi
 		SessionID: "s-late",
 		TurnID:    "turn-A",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-A-area",
-			AreaReads: []sourcenav.AreaRead{{
+			AreaReads: []guidance.SourceNavAreaRead{{
 				RootID: "r1", ViewID: "v1", Dir: "internal/keep",
 				ObservedLines: 10, DirectFiles: 3,
 			}},
@@ -794,9 +795,9 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 		SessionID: "s-dist",
 		TurnID:    "turn-1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-1",
-			Reads: []sourcenav.ReadWindow{{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
 				FirstLine: 3, LastLine: 4, SourceBytes: []byte(goSrc),
 			}},
@@ -804,7 +805,7 @@ func TestSettleDistinguishesSourceLineDeliveryFromNoteDelivery(t *testing.T) {
 	}
 	secondHalf := firstHalf
 	secondHalf.Observation.InvocationID = "inv-2"
-	secondHalf.Observation.Reads = []sourcenav.ReadWindow{{
+	secondHalf.Observation.Reads = []guidance.SourceNavReadWindow{{
 		RootID: "r1", ViewID: "v1", Path: "demo.go", Revision: "rev1",
 		FirstLine: 5, LastLine: 6, SourceBytes: []byte(goSrc),
 	}}
@@ -877,8 +878,8 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		SessionID: "s-bg",
 		TurnID:    "t1",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Writes: []sourcenav.CommittedWrite{{
+		Observation: guidance.SourceNavObservation{
+			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go",
 				BeforeRevision: "r1", AfterRevision: "r2",
 				BeforeBytes: []byte(before), AfterBytes: []byte(after),
@@ -909,8 +910,8 @@ func TestClearSessionDuringLookupPreventsStaleBackgroundPreparation(t *testing.T
 		SessionID: "s-bg",
 		TurnID:    "t-reopen",
 		CallerID:  "c1",
-		Observation: sourcenav.Observation{
-			Reads: []sourcenav.ReadWindow{{
+		Observation: guidance.SourceNavObservation{
+			Reads: []guidance.SourceNavReadWindow{{
 				RootID: "r1", ViewID: "primary", Path: "pkg/compute.go", Revision: "r2",
 				FirstLine: 2, LastLine: 2, SourceBytes: []byte(after),
 			}},
@@ -968,11 +969,11 @@ func TestAreaContextAggregationDeduplicatesOverlappingWindowsAndTruncatedCounts(
 		SessionID: "s-agg",
 		TurnID:    "t1",
 		CallerID:  "coordinator",
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-agg",
 			TurnID:       "t1",
 			CallerID:     "coordinator",
-			AreaReads: []sourcenav.AreaRead{
+			AreaReads: []guidance.SourceNavAreaRead{
 				{
 					RootID: "r1", ViewID: "primary", Dir: "pkgA", Path: "pkgA/a.go", Revision: "rev1",
 					FirstLine: 1, LastLine: 20, ObservedLines: 20, DirectFiles: 3, DirectDirs: 1,

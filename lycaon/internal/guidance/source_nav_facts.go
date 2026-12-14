@@ -85,12 +85,13 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 		return o
 	}
 	out := SourceNavObservation{
-		InvocationID: o.InvocationID,
-		TurnID:       o.TurnID,
-		CallerID:     o.CallerID,
-		Reads:        append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
-		Writes:       append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
-		AreaReads:    append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
+		InvocationID:    o.InvocationID,
+		TurnID:          o.TurnID,
+		CallerID:        o.CallerID,
+		Reads:           append(append([]SourceNavReadWindow(nil), o.Reads...), other.Reads...),
+		Writes:          append(append([]SourceNavCommittedWrite(nil), o.Writes...), other.Writes...),
+		AreaReads:       append(append([]SourceNavAreaRead(nil), o.AreaReads...), other.AreaReads...),
+		CaptureDeadline: o.CaptureDeadline,
 	}
 	if out.InvocationID == "" {
 		out.InvocationID = other.InvocationID
@@ -100,6 +101,9 @@ func (o SourceNavObservation) Merge(other SourceNavObservation) SourceNavObserva
 	}
 	if out.CallerID == "" {
 		out.CallerID = other.CallerID
+	}
+	if out.CaptureDeadline.IsZero() {
+		out.CaptureDeadline = other.CaptureDeadline
 	}
 	return out
 }

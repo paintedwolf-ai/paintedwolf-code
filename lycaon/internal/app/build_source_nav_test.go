@@ -183,9 +183,9 @@ func TestProductionManifestProviderColdToComplete63FileFixture(t *testing.T) {
 		ProjectID: sess.ProjectID,
 		TurnID:    "turn-1",
 		CallerID:  sess.ID,
-		Observation: sourcenav.Observation{
+		Observation: guidance.SourceNavObservation{
 			InvocationID: "inv-write-1",
-			Writes: []sourcenav.CommittedWrite{{
+			Writes: []guidance.SourceNavCommittedWrite{{
 				RootID:         "r1",
 				ViewID:         "primary",
 				Path:           "pkg/compute.go",

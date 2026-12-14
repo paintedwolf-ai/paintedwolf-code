@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
 
@@ -33,7 +34,7 @@ type areaCandidate struct {
 	seenCallables     map[string]struct{}
 }
 
-func (c *areaCandidate) addObservation(ar AreaRead) {
+func (c *areaCandidate) addObservation(ar guidance.SourceNavAreaRead) {
 	if ar.FirstLine > 0 && ar.LastLine >= ar.FirstLine && ar.Path != "" {
 		if c.fileSpans == nil {
 			c.fileSpans = make(map[areaFileKey]lineSet)

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 )
 
@@ -127,7 +128,7 @@ func evaluateReadContext(
 func evaluateReadWindow(
 	ctx context.Context,
 	in EvaluateInput,
-	w ReadWindow,
+	w guidance.SourceNavReadWindow,
 	priorDelivered map[turnReadKey]lineSet,
 	claimedReads map[turnUnitKey]struct{},
 ) (readCandidate, bool) {

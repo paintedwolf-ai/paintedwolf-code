@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/navcapture"
 )
@@ -24,7 +25,7 @@ type writeCandidate struct {
 }
 
 type collapsedWrite struct {
-	write         CommittedWrite
+	write         guidance.SourceNavCommittedWrite
 	discontinuous bool
 }
 
@@ -68,7 +69,7 @@ func evaluateWriteCalls(
 	return buildWriteCallsNote(parentCtx, evalCtx, in, best, len(collapsed) > 1, captures, manifests, publisher, startBg)
 }
 
-func collapseCommittedWrites(writes []CommittedWrite) []collapsedWrite {
+func collapseCommittedWrites(writes []guidance.SourceNavCommittedWrite) []collapsedWrite {
 	if len(writes) == 0 {
 		return nil
 	}
@@ -106,7 +107,7 @@ func collapseCommittedWrites(writes []CommittedWrite) []collapsedWrite {
 	return out
 }
 
-func analyzeCommittedWrite(ctx context.Context, w CommittedWrite) (writeCandidate, bool) {
+func analyzeCommittedWrite(ctx context.Context, w guidance.SourceNavCommittedWrite) (writeCandidate, bool) {
 	if w.AfterRevision == "" && !w.AfterAbsent {
 		return writeCandidate{}, false
 	}
@@ -392,6 +393,7 @@ func repomapCaptureAnalyzer(ctx context.Context, path string, src []byte) (navca
 		fc.Definitions = append(fc.Definitions, navcapture.CaptureDefinition{
 			Kind:      d.Kind,
 			Name:      d.Name,
+			NameLine:  d.NameLine,
 			FirstLine: d.FirstLine,
 			LastLine:  d.LastLine,
 			StartByte: d.StartByte,
