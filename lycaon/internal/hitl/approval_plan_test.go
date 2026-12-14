@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -289,7 +290,8 @@ func TestCompileSecretPlanAuthorsFileLocation(t *testing.T) {
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
 		ProposedAction: &action, Decision: decision,
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "model_request", SurfaceLabel: "model request", CanRedact: true,
+			DestinationKind: secretmatch.SurfaceModel.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceModel), SurfaceLabel: "model request", CanRedact: true,
 			DestinationLabel: "Fireworks",
 			RuleID:           "gitleaks:github-pat",
 			RuleTitle:        "GitHub Personal Access Token",
@@ -301,7 +303,7 @@ func TestCompileSecretPlanAuthorsFileLocation(t *testing.T) {
 	})
 	testutil.FailErr(t, "CompileCheckpointApprovalPlan", err)
 	loc := plan.Presentation.Location
-	if loc == nil || loc.Origin != ".env.local:7" || loc.Destination != "Fireworks" ||
+	if loc == nil || loc.Origin != ".env.local:7" || loc.Destination != "Fireworks" || loc.DestinationKind != api.ApprovalSecretDestinationModelProvider ||
 		loc.OriginKind != api.ApprovalSecretOriginFile || loc.RevealToolCallID != "call_read_1" {
 		t.Fatalf("location = %+v", loc)
 	}
@@ -330,7 +332,8 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
 		ProposedAction: &action, Decision: decision,
 		SecretScreen: &hitl.SecretScreen{
-			Surface: "command", SurfaceLabel: "command",
+			DestinationKind: secretmatch.SurfaceCommand.DestinationKind(),
+			Surface:         string(secretmatch.SurfaceCommand), SurfaceLabel: "command",
 			RedactionNote:    "Redaction is not offered here: no reviewed rewrite exists.",
 			DestinationLabel: "any host this command dials",
 			RuleID:           "gitleaks:github-pat",
@@ -344,6 +347,7 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	})
 	testutil.FailErr(t, "CompileCheckpointApprovalPlan", err)
 	if plan.Presentation.Location == nil ||
+		plan.Presentation.Location.DestinationKind != api.ApprovalSecretDestinationProcess ||
 		plan.Presentation.Location.Destination != "any host this command dials" {
 		t.Fatalf("location = %+v, want the command's receiver named", plan.Presentation.Location)
 	}
@@ -360,6 +364,28 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	}
 	if _, ok := plan.Option("send_unchanged"); !ok {
 		t.Fatal("send_unchanged missing")
+	}
+}
+
+func TestSecretApprovalRequiresKnownDestination(t *testing.T) {
+	for _, screen := range []*hitl.SecretScreen{modelScreen(), httpManagedScreen()} {
+		action := hitl.ProposedAction{Invocation: hitl.ActionInvocation{Tool: screen.Surface}}
+		_, decision := gate.Evaluate(gate.Facts{
+			Stage: gate.StagePreSend, Ran: gate.ProducerPayload,
+			Payload: &gate.SecretHit{
+				Surface: screen.Surface, RuleID: screen.RuleID, RuleTitle: screen.RuleTitle,
+				Occurrences: screen.Occurrences, SourceKind: screen.SourceKind,
+			},
+		}, gate.DefaultPosture)
+		req := hitl.CheckpointRequest{ProposedAction: &action, Decision: decision, SecretScreen: screen}
+		_, err := hitl.CompileCheckpointApprovalPlan(req)
+		testutil.FailErr(t, "compile with known destination", err)
+		for _, kind := range []secretmatch.DestinationKind{"", "unrecognized"} {
+			screen.DestinationKind = kind
+			if plan, err := hitl.CompileCheckpointApprovalPlan(req); err == nil || plan != nil {
+				t.Errorf("%s accepted destination %q", screen.Surface, kind)
+			}
+		}
 	}
 }
 
