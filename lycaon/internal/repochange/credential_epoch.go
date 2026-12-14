@@ -148,9 +148,3 @@ func finishCredentialPublication(root string, epoch Epoch, done chan struct{}) {
 	delete(credPublishing, publicationKey{root: root, generation: epoch.Value})
 	close(done)
 }
-
-// NotifyCredentialChangesDebounced merges credential-only changes for dir and
-// delivers them on the credential-only stream after the coalesce window.
-func NotifyCredentialChangesDebounced(ctx context.Context, dir string, changes []WorktreeChange, source Source) {
-	processWatchers().credDebounce.NotifyWorktreeChanges(ctx, dir, changes, source)
-}
