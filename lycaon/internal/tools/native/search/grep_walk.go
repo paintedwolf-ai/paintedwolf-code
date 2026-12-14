@@ -155,7 +155,7 @@ func (r *grepRun) searchOperand(field commandprogram.Field, implicit, multiple b
 				return err
 			}
 		}
-		handled, err := r.walkIndexedFileList(e)
+		handled, err := r.newIndexedRgTraversal().run(e)
 		if err != nil || handled {
 			return err
 		}
