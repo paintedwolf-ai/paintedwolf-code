@@ -26,7 +26,7 @@ import uuid
 from ..driver_http import HTTPTransport
 from ..driver_provenance import file_sha256
 from ..driver_sidecar import SidecarDriver
-from harness_requests import source_write_request, editor_open_request
+from harness_requests import editor_open_request, source_transfer_request, source_write_request
 
 
 class ProjectCleanupError(RuntimeError):
@@ -254,12 +254,9 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source/rename",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "from": src_path,
-                "to": dst_path,
-            },
+            source_transfer_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
+            ),
             method="POST",
         )
 
@@ -274,12 +271,9 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/source/copy",
-            {
-                "operation_id": operation_id or str(uuid.uuid4()),
-                "root_id": root_id,
-                "from": src_path,
-                "to": dst_path,
-            },
+            source_transfer_request(
+                operation_id=operation_id or str(uuid.uuid4()), root_id=root_id, source=src_path, destination=dst_path,
+            ),
             method="POST",
         )
 

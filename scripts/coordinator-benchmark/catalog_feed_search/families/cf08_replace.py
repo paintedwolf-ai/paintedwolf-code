@@ -32,7 +32,7 @@ from .cf08_corpus import (
     generate_r04_case,
     sha256_bytes,
 )
-from harness_requests import source_restore_request, source_write_request, editor_open_request
+from harness_requests import editor_open_request, project_removal_request, source_restore_request, source_write_request
 
 
 class CF08SidecarRunner:
@@ -62,12 +62,7 @@ class CF08SidecarRunner:
             if token:
                 self._transport.request(
                     f"/v1/projects/{project_id}/removals",
-                    {
-                        "operation_id": str(uuid.uuid4()),
-                        "assessment_token": token,
-                        "remove_extensions": [],
-                        "force": True,
-                    },
+                    project_removal_request(operation_id=str(uuid.uuid4()), assessment_token=token),
                     method="POST",
                 )
         except Exception:

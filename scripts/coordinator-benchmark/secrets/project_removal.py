@@ -10,7 +10,7 @@ from backup_restore import transfer
 from checker import Grade
 from vault_recovery import recovery_result
 from wea.runner import _open_session
-from harness_requests import editor_open_request, secret_create_request
+from harness_requests import editor_open_request, project_removal_request, secret_create_request
 
 
 def evidence_visible(app, project, root, path, expected):
@@ -56,8 +56,9 @@ def project_removal(args, scratch, tokens):
         review = _api(app, route + "/removal-assessment", (200,))
         operation = str(uuid4())
         removal = route + "/removals"
-        _api(app, removal, (202,), {"assessment_token": review["assessment_token"], "operation_id": operation,
-                                   "remove_extensions": [], "force": True})
+        _api(app, removal, (202,), project_removal_request(
+            assessment_token=review["assessment_token"], operation_id=operation,
+        ))
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             receipt = _api(app, removal + "/" + operation, (200,))

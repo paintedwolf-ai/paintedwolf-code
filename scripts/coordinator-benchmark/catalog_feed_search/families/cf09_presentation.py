@@ -162,6 +162,20 @@ class CoverageFixture:
                 pass
 
 
+def desktop_sidecar_environment(cfg_dir: Path, den_repo: Path, port: int, token: str) -> dict[str, str]:
+    return {
+        **os.environ,
+        "LYCAON_CONFIG_DIR": str(cfg_dir),
+        "LYCAON_CONFIG_ROOT": str(den_repo / "lycaon"),
+        "LYCAON_ADDR": f"127.0.0.1:{port}",
+        "LYCAON_API_TOKEN": token,
+        "LYCAON_DEV": "1",
+        "LYCAON_DEV_CORS": "1",
+        "LYCAON_LLM_MOCK": "1",
+        "NO_PROXY": "127.0.0.1,localhost",
+    }
+
+
 def prepare_desktop_run(
     config_path: Path, *, api_url: str, token: str, port: int, out_dir: Path,
     projects: dict[str, dict[str, str]], warming_roots: dict[str, str], slots: list[str] | None,

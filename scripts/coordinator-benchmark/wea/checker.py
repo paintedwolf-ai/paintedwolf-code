@@ -23,6 +23,12 @@ from typing import Any
 REQUIRED_INSTRUMENTATION_KEYS = ("provenance", "observer", "product_records")
 
 
+def record_family_verdict(by_family: dict[str, dict[str, int]], family: str, verdict: str) -> None:
+    counts = by_family.setdefault(family, {"total": 0, "pass": 0, "fail": 0, "unknown": 0})
+    counts["total"] += 1
+    counts[verdict] = counts.get(verdict, 0) + 1
+
+
 def record_failure(
     failures: list[dict[str, Any]], *, rule_id: str, message: str, details: dict[str, Any],
 ) -> None:
