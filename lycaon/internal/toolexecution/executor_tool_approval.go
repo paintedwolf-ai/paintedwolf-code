@@ -2,17 +2,14 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
-
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -118,7 +115,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	}
 	grantKey := strings.TrimSpace(in.CoalesceKey)
 	if grantKey == "" {
-		grantKey = actionKey
+		grantKey = actionKey.String()
 	}
 	chat := strings.TrimSpace(in.Action.ChatSession())
 	if chat == "" {
@@ -149,23 +146,8 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
 		}
 	}
-	if e.approvalCoalesce != nil {
-		// A card that settled between Begin and the join answered only the
-		// actions it held; the joiner drops the stale entry and reviews its own.
-		for attempt := 0; attempt < 2; attempt++ {
-			begin, existingID := e.approvalCoalesce.Begin(chat, grantKey)
-			switch begin {
-			case approvalstate.ToolApprovalCoalesceJoin:
-				final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)
-				if !errors.Is(err, hitl.ErrCheckpointNotPending) {
-					return final, err
-				}
-				e.approvalCoalesce.ClearPending(chat, grantKey)
-				continue
-			case approvalstate.ToolApprovalCoalesceMint:
-			}
-			break
-		}
+	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
+		return final, err
 	}
 
 	band, code := e.consequenceForToolApproval(in)
@@ -367,12 +349,6 @@ func (e *Approvals) recordToolDenied(
 		}
 	}
 	e.authzRecorder.AppendToolDenied(ctx, record)
-}
-
-func (e *Approvals) SetToolApprovalCoalesce(rt toolapproval.ToolApprovalCoalesce) {
-	if e != nil {
-		e.approvalCoalesce = rt
-	}
 }
 
 func (e *Approvals) SetGateRepeatLedger(rt toolapproval.GateRepeatLedger) {

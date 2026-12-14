@@ -27,39 +27,21 @@ func fileChangingWorkerTask(tool string, args map[string]any) bool {
 
 // denyCode is the code identifier a deny rule names.
 func denyCode(rule RuleEntry) string {
-	deny, _ := rule.Then["deny"].(map[string]any)
-	id, _ := deny["code"].(string)
-	return id
+	return rule.Then.Deny.Code
 }
 
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {
-	then := rule.Then
-	if then == nil {
-		return &RuleOutcome{Allowed: true}
+	deny := rule.Then.Deny
+	// A rule names its code in YAML; posture loading refuses one with no row.
+	code, _ := registered.Lookup(deny.Code)
+	return &RuleOutcome{
+		Allowed:           false,
+		Code:              code,
+		RejectCode:        code,
+		Message:           deny.Message,
+		PhaseRequired:     deny.PhaseRequired,
+		PhaseRequiredName: deny.PhaseRequiredName,
+		MinRequired:       deny.MinRequired,
+		MaxPlaybook:       deny.MaxPlaybook,
 	}
-	if deny, ok := then["deny"].(map[string]any); ok {
-		// A rule names its code in YAML; posture loading refuses one with no row.
-		code, _ := registered.Lookup(denyCode(rule))
-		msg, _ := deny["message"].(string)
-		out := &RuleOutcome{
-			Allowed:    false,
-			Code:       code,
-			Message:    msg,
-			RejectCode: code,
-		}
-		if v, _ := deny["phase_required"].(string); v != "" {
-			out.PhaseRequired = v
-		}
-		if v, _ := deny["phase_required_name"].(string); v != "" {
-			out.PhaseRequiredName = v
-		}
-		if v, _ := deny["min_required"].(string); v != "" {
-			out.MinRequired = v
-		}
-		if v, _ := deny["max_playbook"].(string); v != "" {
-			out.MaxPlaybook = v
-		}
-		return out
-	}
-	return &RuleOutcome{Allowed: true}
 }

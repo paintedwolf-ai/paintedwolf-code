@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -204,12 +205,12 @@ func socketChatGrantOffer(action hitl.ProposedAction, grants []confine.SocketGra
 	}
 }
 
-func SocketSetCoalesceKey(action hitl.ProposedAction, grants []confine.SocketGrant) string {
+func SocketSetCoalesceKey(action hitl.ProposedAction, grants []confine.SocketGrant) identitykey.Key {
 	key := hitl.GrantKey(action)
 	if key == "" {
 		return ""
 	}
-	return key.With(confine.SocketPathsDigest(grants)).String()
+	return key.With(confine.SocketPathsDigest(grants))
 }
 
 func SocketGrantPairKey(g confine.SocketGrant) string {
