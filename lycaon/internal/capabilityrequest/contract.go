@@ -37,7 +37,7 @@ func unsupportedCapability(contract toolcontract.Contract, request *CapabilityRe
 	for _, field := range request.requestedFields() {
 		capability, _ := toolcontract.CapabilityForRequestField(field)
 		if !contract.Supports(capability) {
-			return field
+			return string(capability)
 		}
 	}
 	if _, present := args["terminal_capture"]; present && !contract.Supports(toolcontract.CapabilityTerminalCapture) {

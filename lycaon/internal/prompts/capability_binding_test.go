@@ -33,9 +33,9 @@ func TestSkillMembershipFollowsDeclaredFamily(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildReaderFactVocabulary: %v", err)
 	}
-	bindings, err := NewReaderBindingSet(vocab)
+	bindings, err := HostReaderBindings(nil)
 	if err != nil {
-		t.Fatalf("NewReaderBindingSet: %v", err)
+		t.Fatalf("HostReaderBindings: %v", err)
 	}
 	for name, norm := range vocab.StockSkillKeys {
 		key := agentSkillMembershipPrefix + norm
