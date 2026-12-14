@@ -1312,7 +1312,7 @@ func pc11RenderAgentsMDIndex() (string, error) {
 // SeedProgress checklist in the given state (pending before update_progress,
 // done on subsequent turns; suppressed on the update_progress response turn
 // itself by progress_receipt.go:14-45).
-func pc11RenderProgressTurnState(state progress.ProgressState) (string, error) {
+func pc11RenderProgressTurnState(state string) (string, error) {
 	const (
 		synthSessionID = "00000000-0000-4000-8000-000000000040"
 		synthScopeID   = "00000000-0000-4000-8000-000000000041"
