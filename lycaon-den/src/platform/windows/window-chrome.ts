@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { reconcileOsColorScheme, osColorSchemeIsDark } from "../../theme.ts";
@@ -50,7 +51,7 @@ export function tagTauriPlatformClasses(): void {
   root.classList.add("den-tauri");
   const platform = tauriPlatform();
   if (platform) root.classList.add(`den-tauri-${platform}`);
-  if (platform === "macos" || platform === "linux") {
+  if (platform === TAURI_PLATFORM.MACOS || platform === TAURI_PLATFORM.LINUX) {
     root.classList.add("den-custom-chrome");
   }
 }
@@ -178,7 +179,7 @@ export async function setupWindowChrome(): Promise<void> {
   // A null theme follows system appearance. On Linux the window already
   // reports the Settings portal's color scheme, and setting a theme resets
   // GTK's dark preference, which flashes a light frame.
-  if (tauriPlatform() !== "linux") await win.setTheme(null);
+  if (tauriPlatform() !== TAURI_PLATFORM.LINUX) await win.setTheme(null);
 
   const initial = await win.theme();
   reconcileOsColorScheme(tauriThemeIsDark(initial));

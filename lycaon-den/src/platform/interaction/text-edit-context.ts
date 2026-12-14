@@ -2,6 +2,7 @@
  * Cut / Copy / Paste / Select all against editables and live selections.
  */
 
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { selectAll as cmSelectAll } from "@codemirror/commands";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -324,7 +325,7 @@ export async function copyEditable(snap: EditableSnapshot): Promise<void> {
 
 export async function pasteEditable(snap: EditableSnapshot): Promise<void> {
   if (snap.readOnly) return;
-  if (tauriPlatform() === "macos" || tauriPlatform() === "linux") {
+  if (tauriPlatform() === TAURI_PLATFORM.MACOS || tauriPlatform() === TAURI_PLATFORM.LINUX) {
     // Native paste reads the clipboard on the person's behalf and fires
     // a real paste event, so images and rich text reach the editor's handler.
     restoreEditableSelection(snap);

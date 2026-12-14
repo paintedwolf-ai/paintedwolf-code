@@ -154,6 +154,24 @@ export const COMMAND_SCOPE = {
   OVERLAY: "overlay",
 } as const satisfies Record<string, CommandScope>;
 
+/** Desktop platforms with system shortcut reservations. */
+export type TauriPlatform =
+  | "linux"
+  | "macos"
+  | "windows";
+
+export const TAURI_PLATFORMS: readonly TauriPlatform[] = [
+  "linux",
+  "macos",
+  "windows",
+];
+
+export const TAURI_PLATFORM = {
+  LINUX: "linux",
+  MACOS: "macos",
+  WINDOWS: "windows",
+} as const satisfies Record<string, TauriPlatform>;
+
 /** Chord modifiers, in canonical binding order. */
 export type ChordModifier =
   | "Mod"

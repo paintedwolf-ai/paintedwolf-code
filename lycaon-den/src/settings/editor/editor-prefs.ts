@@ -1,6 +1,6 @@
 import { createEditorPreference } from "./editor-preference.ts";
 import { DEN_FILES_TREE_LEVELS } from "../../../shared/app-state-types.ts";
-import { EDITOR_LINE_LAYOUT, type EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
+import { TAURI_PLATFORM, EDITOR_LINE_LAYOUT, type EditorLineLayout } from "../../../shared/shell-vocabulary.generated.ts";
 import type {
   DenEditorAgentActivityKinds,
   DenEditorIndentStyle,
@@ -99,7 +99,7 @@ export async function saveEditorTreeVisibleLevels(value: number): Promise<void> 
 }
 /** macOS text fields already follow Emacs keys; Linux and Windows keep Control for select all, copy, and paste. */
 export function defaultEditorKeymap(platform: TauriPlatform = shortcutPlatform()): DenEditorKeymap {
-  return platform === "macos" ? "emacs" : "standard";
+  return platform === TAURI_PLATFORM.MACOS ? "emacs" : "standard";
 }
 const EDITOR_KEYMAPS = {
   standard: true,

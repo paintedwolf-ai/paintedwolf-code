@@ -1,3 +1,4 @@
+import { TAURI_PLATFORM } from "../../../shared/shell-vocabulary.generated.ts";
 import { createSignal } from "solid-js";
 import { isTauriRuntime, tauriPlatform } from "../runtime.ts";
 import { listenHostEvent } from "./window-channel.ts";
@@ -107,7 +108,7 @@ export function windowChromeControls(side: WindowChromeSide): readonly WindowChr
 
 /** Linux draws its own window buttons; other targets keep native ones. */
 export function drawsWindowControls(): boolean {
-  return tauriPlatform() === "linux";
+  return tauriPlatform() === TAURI_PLATFORM.LINUX;
 }
 
 /** How a window edge's controls reach the screen: the OS overlays its own, or the shell draws them. */
@@ -116,8 +117,8 @@ export type WindowEdgeChrome = "native" | "drawn";
 /** The controls one window edge carries over the shell's own surface, if any. */
 export function windowEdgeChrome(side: WindowChromeSide): WindowEdgeChrome | null {
   const platform = tauriPlatform();
-  if (platform === "linux") return windowChromeControls(side).length > 0 ? "drawn" : null;
-  if (platform === "macos") return side === "left" ? "native" : null;
+  if (platform === TAURI_PLATFORM.LINUX) return windowChromeControls(side).length > 0 ? "drawn" : null;
+  if (platform === TAURI_PLATFORM.MACOS) return side === "left" ? "native" : null;
   return null;
 }
 

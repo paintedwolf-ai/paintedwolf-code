@@ -1,8 +1,10 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,13 +16,14 @@ import (
 
 func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 	vocabulary := contribution.Shell()
-	raw, err := renderShellVocabulary(vocabulary)
+	platforms := slices.Sorted(maps.Keys(contribution.OSInterceptedChords()))
+	raw, err := renderShellVocabulary(vocabulary, platforms)
 	testutil.FailErr(t, "render shell vocabulary", err)
 	body := string(raw)
 	for _, list := range [][]string{
 		vocabulary.Views, vocabulary.FocusRegions, vocabulary.WorkspaceKinds, vocabulary.LineLayouts,
 		vocabulary.ContextFeatures, vocabulary.SettingsSections, vocabulary.NavigateDestinations,
-		vocabulary.CommandScopes, vocabulary.ChordModifiers,
+		vocabulary.CommandScopes, vocabulary.ChordModifiers, platforms,
 	} {
 		var literal strings.Builder
 		for _, value := range list {
@@ -39,8 +42,9 @@ func TestShellVocabularyRendersEveryListInOrder(t *testing.T) {
 
 func TestShellVocabularyRefusesAmbiguousDeclarations(t *testing.T) {
 	vocabulary := contribution.Shell()
+	platforms := slices.Sorted(maps.Keys(contribution.OSInterceptedChords()))
 	vocabulary.FocusRegions = []string{"filesTree", "files-tree"}
-	if _, err := renderShellVocabulary(vocabulary); err == nil {
+	if _, err := renderShellVocabulary(vocabulary, platforms); err == nil {
 		t.Fatal("ambiguous focus region constants accepted")
 	}
 }
