@@ -221,6 +221,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						JobID:        j.id,
 						Status:       j.status,
 					})
+				case api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen, api.WorkerSummaryStatusNeedsDecision:
 				}
 			}
 		}

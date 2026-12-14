@@ -99,18 +99,9 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 		rev = 1
 	}
 	version := fmt.Sprintf("%s+paintedwolf.%d", upstreamVer, rev)
-	license := string(desc.License)
-	supplied := strings.TrimSpace(req.License)
-	if req.License != "" && supplied == "" {
-		return nil, errors.New("empty selector license")
-	}
-	if license == "" {
-		if supplied == "" {
-			return nil, errors.New("release descriptor omits license, supply --license for this tag and commit")
-		}
-		license = supplied
-	} else if supplied != "" && supplied != license {
-		return nil, errors.New("selector license conflicts with release descriptor")
+	license, err := resolveReleaseLicense(desc.License, req.License)
+	if err != nil {
+		return nil, err
 	}
 
 	// Determine default base location for resolving archive_name -> url/path.
@@ -217,6 +208,24 @@ func SelectEngineRelease(ctx context.Context, req SelectEngineReleaseRequest) (*
 	}
 
 	return manifest, nil
+}
+
+func resolveReleaseLicense(descLicense ReleaseLicense, rawSupplied string) (string, error) {
+	license := string(descLicense)
+	supplied := strings.TrimSpace(rawSupplied)
+	if rawSupplied != "" && supplied == "" {
+		return "", errors.New("empty selector license")
+	}
+	if license == "" {
+		if supplied == "" {
+			return "", errors.New("release descriptor omits license, supply --license for this tag and commit")
+		}
+		return supplied, nil
+	}
+	if supplied != "" && supplied != license {
+		return "", errors.New("selector license conflicts with release descriptor")
+	}
+	return license, nil
 }
 
 func writeSelectedEngineManifest(path string, manifest *BundledEngineManifest) error {
