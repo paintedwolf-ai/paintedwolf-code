@@ -259,14 +259,14 @@ func TestCredentialIndexReconcilesMissedGenerations(t *testing.T) {
 func TestCredentialIndexRevalidatesIncompleteWatchCoverage(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	root := &credentialRoot{validated: now}
-	incomplete := repochange.WatchCoverage{}
-	if root.coverageExpired(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
+	incomplete := repochange.CredentialWatchCoverage{Watching: true, Registered: true, StableIncomplete: true, Truncated: 1}
+	if root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval-time.Nanosecond)) {
 		t.Fatal("recent incomplete coverage expired")
 	}
-	if !root.coverageExpired(incomplete, now.Add(repochange.CoverageRevalidationInterval)) {
+	if !root.coverageInvalid(incomplete, now.Add(repochange.CoverageRevalidationInterval)) {
 		t.Fatal("incomplete coverage never expired")
 	}
-	if root.coverageExpired(repochange.WatchCoverage{Complete: true}, now.Add(2*repochange.CoverageRevalidationInterval)) {
+	if root.coverageInvalid(repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: true}, now.Add(2*repochange.CoverageRevalidationInterval)) {
 		t.Fatal("complete coverage needs periodic recapture")
 	}
 }
@@ -292,7 +292,9 @@ func TestCredentialIndexEpochOnlyEventsSkipWalks(t *testing.T) {
 	files := credentialFilesFixture(t)
 	root := attachCredentialRoot(t, files)
 	complete := false
-	files.index.coverage = func(string) repochange.WatchCoverage { return repochange.WatchCoverage{Complete: complete} }
+	files.index.coverage = func(string) repochange.CredentialWatchCoverage {
+		return repochange.CredentialWatchCoverage{Watching: true, Registered: true, Complete: complete, StableIncomplete: !complete}
+	}
 	testutil.FailErr(t, "admit root", awaitCredentials(t.Context(), files))
 	passes := func() int {
 		files.index.mu.Lock()

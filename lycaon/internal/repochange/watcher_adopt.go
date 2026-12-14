@@ -26,21 +26,34 @@ func (w *worktreeWatcher) isWatched(path string) bool {
 // already-present descendants through a root-confined handle, reading in
 // bounded chunks and charging every inspected entry (including excluded names)
 // against maxAdoptedChanges so wide directories never trigger unbounded I/O.
+type adoptedBoundaryDir struct{ abs, rel string }
+
 func (w *worktreeWatcher) adoptCreatedTree(absDir, relDir string) []WorktreeChange {
-	changes, _ := w.adoptCreatedTreeMeasured(absDir, relDir)
+	changes, _, _ := w.adoptCreatedTreeInternal(absDir, relDir)
 	return changes
 }
 
+func (w *worktreeWatcher) adoptCreatedTreeWithBoundaries(absDir, relDir string) ([]WorktreeChange, []adoptedBoundaryDir) {
+	changes, _, boundaries := w.adoptCreatedTreeInternal(absDir, relDir)
+	return changes, boundaries
+}
+
 func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]WorktreeChange, int) {
+	changes, inspected, _ := w.adoptCreatedTreeInternal(absDir, relDir)
+	return changes, inspected
+}
+
+func (w *worktreeWatcher) adoptCreatedTreeInternal(absDir, relDir string) ([]WorktreeChange, int, []adoptedBoundaryDir) {
 	rootHandle, err := os.OpenRoot(w.root)
 	if err != nil {
-		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0
+		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, 0, nil
 	}
 	defer func() { _ = rootHandle.Close() }()
 
 	type dirItem struct{ abs, rel string }
 	queue := []dirItem{{abs: absDir, rel: relDir}}
 	changes := []WorktreeChange{{Path: relDir, Kind: WorktreeChangeStructural}}
+	var boundaries []adoptedBoundaryDir
 	inspected := 0
 	needsResync := false
 
@@ -84,8 +97,12 @@ func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]Wor
 				changes = append(changes, WorktreeChange{Path: childRel, Kind: WorktreeChangeStructural})
 				// DirEntry.IsDir is false for symlinks to directories, keeping
 				// symlinked subtrees outside the watched geometry.
-				if entry.IsDir() && (w.scope == nil || w.scope.BoundaryDir(childRel) == "") {
-					queue = append(queue, dirItem{abs: childAbs, rel: childRel})
+				if entry.IsDir() {
+					if w.scope == nil || w.scope.BoundaryDir(childRel) == "" {
+						queue = append(queue, dirItem{abs: childAbs, rel: childRel})
+					} else if !isGitMetadataPath(childRel) && !w.scope.InControlPlane(childRel) {
+						boundaries = append(boundaries, adoptedBoundaryDir{abs: childAbs, rel: childRel})
+					}
 				}
 			}
 			if errors.Is(readErr, io.EOF) {
@@ -100,7 +117,7 @@ func (w *worktreeWatcher) adoptCreatedTreeMeasured(absDir, relDir string) ([]Wor
 	}
 
 	if needsResync {
-		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected
+		return []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, inspected, boundaries
 	}
-	return changes, inspected
+	return changes, inspected, boundaries
 }

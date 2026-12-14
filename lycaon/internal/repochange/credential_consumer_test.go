@@ -1,0 +1,395 @@
+package repochange
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/fsnotify/fsnotify"
+	"github.com/lycaon/lycaon/internal/descriptors"
+	"github.com/lycaon/lycaon/internal/sourcescope"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+type fakeNonrecursivePlatformWatcher struct {
+	mu      sync.Mutex
+	watched map[string]struct{}
+	failOn  map[string]error
+	events  chan fsnotify.Event
+	resync  chan struct{}
+	errs    chan error
+	closed  bool
+}
+
+func newFakeNonrecursivePlatformWatcher() *fakeNonrecursivePlatformWatcher {
+	return &fakeNonrecursivePlatformWatcher{
+		watched: map[string]struct{}{},
+		failOn:  map[string]error{},
+		events:  make(chan fsnotify.Event, 64),
+		resync:  make(chan struct{}, 8),
+		errs:    make(chan error, 8),
+	}
+}
+
+func (f *fakeNonrecursivePlatformWatcher) Add(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed {
+		return errors.New("closed")
+	}
+	if err := f.failOn[path]; err != nil {
+		return err
+	}
+	f.watched[path] = struct{}{}
+	return nil
+}
+
+func (f *fakeNonrecursivePlatformWatcher) Remove(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.watched, path)
+	return nil
+}
+
+func (f *fakeNonrecursivePlatformWatcher) Close() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.closed {
+		f.closed = true
+		close(f.events)
+		close(f.resync)
+		close(f.errs)
+	}
+	return nil
+}
+
+func (f *fakeNonrecursivePlatformWatcher) WatchList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.watched))
+	for p := range f.watched {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (f *fakeNonrecursivePlatformWatcher) HasWatch(path string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.watched[path]
+	return ok
+}
+
+func (f *fakeNonrecursivePlatformWatcher) EventChannel() <-chan fsnotify.Event { return f.events }
+func (f *fakeNonrecursivePlatformWatcher) ResyncChannel() <-chan struct{}      { return f.resync }
+func (f *fakeNonrecursivePlatformWatcher) ErrorChannel() <-chan error          { return f.errs }
+
+func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string) (*worktreeWatcher, *fakeNonrecursivePlatformWatcher) {
+	t.Helper()
+	cfg, err := sourcescope.DefaultConfig()
+	testutil.FailErr(t, "default scope config", err)
+	fw := newFakeNonrecursivePlatformWatcher()
+	rootInfo, err := os.Stat(root)
+	testutil.FailErr(t, "stat root", err)
+	if reg.credConsumers == nil {
+		reg.credConsumers = map[string]int{}
+	}
+	if reg.debounce == nil {
+		reg.debounce = newDebouncer(DefaultDebounce)
+	}
+	if reg.credDebounce == nil {
+		reg.credDebounce = newStreamDebouncer(DefaultDebounce, credentialDebounceStream)
+	}
+	reg.incarnationSeq++
+	w := &worktreeWatcher{
+		scope:        sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
+		root:         root,
+		watcher:      fw,
+		budget:       reg.budget,
+		maxDirs:      reg.maxDirs,
+		recursive:    false,
+		done:         make(chan struct{}),
+		watched:      map[string]int{},
+		watchOwners:  map[string]watchConsumers{},
+		rootInfo:     rootInfo,
+		incarnation:  reg.incarnationSeq,
+		debounce:     reg.debounce,
+		credDebounce: reg.credDebounce,
+		loopContext:  t.Context(),
+		syncCh:       make(chan chan SettleStatus),
+	}
+	if w.addDir(root, 1) != addRegistered {
+		w.setTruncated(1)
+	}
+	reg.mu.Lock()
+	reg.byDir[root] = w
+	reg.mu.Unlock()
+	t.Cleanup(func() { w.close() })
+	return w, fw
+}
+
+func TestCredentialConsumerSharedWatchSurvivesMarkerChangeAndReleasesOnUnregister(t *testing.T) {
+	root := t.TempDir()
+	nested := filepath.Join(root, "nested")
+	nestedSub := filepath.Join(nested, "sub")
+	testutil.FailErr(t, "mkdir nested/sub", os.MkdirAll(nestedSub, 0o755))
+
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	w, fw := newNonrecursiveTestWatcher(t, reg, root)
+
+	// Catalog seeds nested and nested/sub before .git marker exists.
+	reg.SeedExisting(t.Context(), root, []WatchDirectory{
+		{Path: root},
+		{Path: nested},
+		{Path: nestedSub},
+	})
+	if !reg.DirWatched(root, "nested") || !fw.HasWatch(nested) || !fw.HasWatch(nestedSub) {
+		t.Fatal("catalog did not watch nested directories before marker creation")
+	}
+
+	// Register credential consumer and seed the same directories.
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	reg.SeedCredential(t.Context(), root, []WatchDirectory{
+		{Path: root},
+		{Path: nested},
+		{Path: nestedSub},
+	})
+
+	// Create nested/.git marker while subscribed.
+	gitMarker := filepath.Join(nested, ".git")
+	testutil.FailErr(t, "write nested .git", os.WriteFile(gitMarker, []byte("gitdir: ../.git/worktrees/nested\n"), 0o600))
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: gitMarker, Op: fsnotify.Create})
+
+	// Catalog drops nested from DirWatched, but physical watches stay alive for credential consumer.
+	if reg.DirWatched(root, "nested") {
+		t.Fatal("catalog still reported nested checkout as catalog-watched")
+	}
+	if !fw.HasWatch(nested) || !fw.HasWatch(nestedSub) {
+		t.Fatal("marker creation dropped shared physical watches still owned by credential consumer")
+	}
+
+	// Write inside nested/sub/.env routes ONLY to credential observer, not catalog epoch.
+	var credMu sync.Mutex
+	var credPaths []string
+	stopCred := RegisterCredentialObserver(func(_ context.Context, ev Event) {
+		if canonicalDir(ev.ProjectDir) == canonicalDir(root) {
+			credMu.Lock()
+			credPaths = append(credPaths, ev.Paths...)
+			credMu.Unlock()
+		}
+	})
+	defer stopCred()
+
+	reg.debounce.FlushForTest(t.Context())
+	sharedBefore := CurrentEpoch(root)
+	credBefore := CurrentCredentialEpoch(root)
+
+	envFile := filepath.Join(nestedSub, ".env")
+	testutil.FailErr(t, "write nested env", os.WriteFile(envFile, []byte("TOKEN=synthetic-1111\n"), 0o600))
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: envFile, Op: fsnotify.Write})
+
+	// Credential epoch advances immediately at acceptance before debounce flush.
+	if CredentialEpochCurrent(root, credBefore) {
+		t.Fatal("credential epoch did not advance on event acceptance before debounce")
+	}
+	if !EpochCurrent(root, sharedBefore) {
+		t.Fatal("boundary credential write invalidated shared catalog epoch")
+	}
+
+	reg.credDebounce.FlushForTest(t.Context())
+	credMu.Lock()
+	gotPaths := append([]string(nil), credPaths...)
+	credMu.Unlock()
+	if !slices.Contains(gotPaths, "nested/sub/.env") {
+		t.Fatalf("credential observer did not receive boundary path: %v", gotPaths)
+	}
+
+	// Unregister credential consumer: physical watches owned ONLY by credentials release.
+	unreg()
+	if fw.HasWatch(nested) || fw.HasWatch(nestedSub) {
+		t.Fatal("credential-only physical watches leaked after last credential consumer unregistered")
+	}
+	if !fw.HasWatch(root) {
+		t.Fatal("root catalog watch was wrongly removed when credential consumer unregistered")
+	}
+}
+
+func TestCredentialConsumerNonrecursiveAdoptionAndRemoval(t *testing.T) {
+	root := t.TempDir()
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	w, fw := newNonrecursiveTestWatcher(t, reg, root)
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	defer unreg()
+
+	// Create curated boundary directory build/sub with an .env and a .git dir inside it.
+	buildSub := filepath.Join(root, "build", "sub")
+	buildGit := filepath.Join(root, "build", ".git")
+	testutil.FailErr(t, "mkdir build/sub", os.MkdirAll(buildSub, 0o755))
+	testutil.FailErr(t, "mkdir build/.git", os.MkdirAll(buildGit, 0o755))
+	testutil.FailErr(t, "write build/sub/.env", os.WriteFile(filepath.Join(buildSub, ".env"), []byte("TOKEN=adopted-1111\n"), 0o600))
+
+	// Create symlink inside build pointing outside root; must not be watched.
+	outside := t.TempDir()
+	testutil.FailErr(t, "symlink outside", os.Symlink(outside, filepath.Join(root, "build", "link")))
+
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(root, "build"), Op: fsnotify.Create})
+	if !fw.HasWatch(filepath.Join(root, "build")) || !fw.HasWatch(buildSub) {
+		t.Fatal("credential adoption did not watch newly created boundary subtree")
+	}
+	if fw.HasWatch(buildGit) || fw.HasWatch(filepath.Join(root, "build", "link")) || fw.HasWatch(outside) {
+		t.Fatal("credential adoption watched excluded .git or symlink path")
+	}
+	if reg.DirWatched(root, "build") {
+		t.Fatal("catalog DirWatched reported boundary dir as watched")
+	}
+
+	// Remove build/sub and confirm watch is forgotten.
+	testutil.FailErr(t, "remove build/sub", os.RemoveAll(buildSub))
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: buildSub, Op: fsnotify.Remove})
+	if fw.HasWatch(buildSub) {
+		t.Fatal("removed credential subtree remained watched")
+	}
+}
+
+func TestCredentialConsumerSharedCapExhaustionAcrossBatchesAndSecondRoot(t *testing.T) {
+	// Exercise shared descriptors.MaxWatchDirectories budget (4,096 on base)
+	// across batches and a second root.
+	root1 := t.TempDir()
+	root2 := t.TempDir()
+	reg := newBudgetedRegistry(descriptors.MaxWatchDirectories)
+	t.Cleanup(reg.CloseAll)
+	_, fw1 := newNonrecursiveTestWatcher(t, reg, root1)
+	_, _ = newNonrecursiveTestWatcher(t, reg, root2)
+	u1 := reg.RegisterCredentialRoot(t.Context(), root1)
+	defer u1()
+	u2 := reg.RegisterCredentialRoot(t.Context(), root2)
+	defer u2()
+
+	// Seed root1 with 4,090 directories in batches of 128; root1 + root2 already used 2.
+	var batch []WatchDirectory
+	for i := range 4090 {
+		dir := filepath.Join(root1, fmt.Sprintf("d%04d", i))
+		batch = append(batch, WatchDirectory{Path: dir})
+		if len(batch) == 128 {
+			reg.SeedCredential(t.Context(), root1, batch)
+			batch = nil
+		}
+	}
+	if len(batch) > 0 {
+		reg.SeedCredential(t.Context(), root1, batch)
+	}
+	if cov1 := reg.CredentialCoverage(root1); !cov1.Complete || cov1.Truncated != 0 {
+		t.Fatalf("root1 within shared 4096 cap should be complete: %+v", cov1)
+	}
+
+	// Root2 tries to seed 20 directories; only 4 slots remain in the 4,096 shared budget.
+	var r2Dirs []WatchDirectory
+	for i := range 20 {
+		r2Dirs = append(r2Dirs, WatchDirectory{Path: filepath.Join(root2, fmt.Sprintf("r2-%02d", i))})
+	}
+	reg.SeedCredential(t.Context(), root2, r2Dirs)
+	cov2 := reg.CredentialCoverage(root2)
+	if cov2.Complete || !cov2.StableIncomplete || cov2.Truncated == 0 {
+		t.Fatalf("root2 after exhausting shared %d cap = %+v, want StableIncomplete with Truncated > 0",
+			descriptors.MaxWatchDirectories, cov2)
+	}
+
+	// Early registration failure in batch 1 followed by later success in batch 2
+	// must NOT erase batch 1's shortfall.
+	failDir := filepath.Join(root1, "fail-early")
+	okDir := filepath.Join(root1, "ok-later")
+	fw1.failOn[failDir] = errors.New("permission denied")
+	reg.SeedCredential(t.Context(), root1, []WatchDirectory{{Path: failDir}})
+	// Free one slot so okDir can succeed, or reuse an already watched path on root1.
+	reg.SeedCredential(t.Context(), root1, []WatchDirectory{{Path: filepath.Join(root1, "d0000")}, {Path: okDir}})
+	cov1After := reg.CredentialCoverage(root1)
+	if cov1After.Complete || cov1After.Truncated == 0 {
+		t.Fatalf("later successful batch erased earlier registration failure: %+v", cov1After)
+	}
+}
+
+func TestCatalogPolicyUnwatchedDistinctAcrossPartialCredentialSeedsAndReplacement(t *testing.T) {
+	root := t.TempDir()
+	buildDir := filepath.Join(root, "build")
+	buildVendor := filepath.Join(buildDir, "vendor")
+	testutil.FailErr(t, "mkdir build/vendor", os.MkdirAll(buildVendor, 0o755))
+
+	reg := newBudgetedRegistry(512)
+	t.Cleanup(reg.CloseAll)
+	_, _ = newNonrecursiveTestWatcher(t, reg, root)
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	defer unreg()
+
+	// Build three 128-directory batches with the only boundary (build + build/vendor)
+	// in the first batch.
+	batch1 := make([]WatchDirectory, 0, 128)
+	batch1 = append(batch1, WatchDirectory{Path: buildDir}, WatchDirectory{Path: buildVendor})
+	for i := range 126 {
+		batch1 = append(batch1, WatchDirectory{Path: filepath.Join(root, fmt.Sprintf("b1-%03d", i))})
+	}
+	batch2 := make([]WatchDirectory, 0, 128)
+	for i := range 128 {
+		batch2 = append(batch2, WatchDirectory{Path: filepath.Join(root, fmt.Sprintf("b2-%03d", i))})
+	}
+	batch3 := make([]WatchDirectory, 0, 128)
+	for i := range 128 {
+		batch3 = append(batch3, WatchDirectory{Path: filepath.Join(root, fmt.Sprintf("b3-%03d", i))})
+	}
+
+	// Full catalog inventory first: unique first boundary root is "build" -> count == 1.
+	fullCatalog := append([]WatchDirectory{{Path: root}}, batch1...)
+	fullCatalog = append(fullCatalog, batch1[0]) // duplicate boundary entry
+	fullCatalog = append(fullCatalog, batch2...)
+	fullCatalog = append(fullCatalog, batch3...)
+	reg.SeedExisting(t.Context(), root, fullCatalog)
+	if got := reg.Coverage(root).PolicyUnwatched; got != 1 {
+		t.Fatalf("catalog PolicyUnwatched = %d, want 1 unique first boundary root", got)
+	}
+
+	// Partial credential batches (including repeating batch1 and finishing with ordinary entries)
+	// must neither overwrite nor increment catalog PolicyUnwatched.
+	reg.SeedCredential(t.Context(), root, batch1)
+	reg.SeedCredential(t.Context(), root, batch1)
+	reg.SeedCredential(t.Context(), root, batch2)
+	reg.SeedCredential(t.Context(), root, batch3)
+	if got := reg.Coverage(root).PolicyUnwatched; got != 1 {
+		t.Fatalf("partial credential seeds mutated catalog PolicyUnwatched to %d, want 1", got)
+	}
+
+	// Remove boundary and publish a new complete catalog inventory -> PolicyUnwatched becomes 0.
+	testutil.FailErr(t, "remove build", os.RemoveAll(buildDir))
+	afterRemoval := append([]WatchDirectory{{Path: root}}, batch2...)
+	afterRemoval = append(afterRemoval, batch3...)
+	reg.SeedExisting(t.Context(), root, afterRemoval)
+	if got := reg.Coverage(root).PolicyUnwatched; got != 0 {
+		t.Fatalf("catalog PolicyUnwatched after boundary removal = %d, want 0", got)
+	}
+}
+
+func TestCredentialConsumerExcludesGitAndPrivatePaths(t *testing.T) {
+	root := t.TempDir()
+	reg := newBudgetedRegistry(64)
+	t.Cleanup(reg.CloseAll)
+	w, _ := newNonrecursiveTestWatcher(t, reg, root)
+	unreg := reg.RegisterCredentialRoot(t.Context(), root)
+	defer unreg()
+
+	privateDir := filepath.Join(root, "build", "private-stage")
+	testutil.FailErr(t, "mkdir private", os.MkdirAll(privateDir, 0o755))
+	releasePrivate := HoldPrivateTree(privateDir)
+	defer releasePrivate()
+
+	credBefore := CurrentCredentialEpoch(root)
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(root, "nested", ".git", "HEAD"), Op: fsnotify.Write})
+	w.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(privateDir, ".env"), Op: fsnotify.Write})
+	if !CredentialEpochCurrent(root, credBefore) {
+		t.Fatal("excluded .git or private path advanced credential epoch")
+	}
+}

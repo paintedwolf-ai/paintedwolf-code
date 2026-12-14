@@ -240,7 +240,7 @@ func classifySelectedScope(full bool, paths []string, isPubWait bool) (scope str
 	return scopeDelta, count, maxDepth, false
 }
 
-func coverageEnum(cov repochange.WatchCoverage) string {
+func coverageEnum(cov repochange.CredentialWatchCoverage) string {
 	if cov.Complete {
 		return coverageComplete
 	}
@@ -379,7 +379,7 @@ func endWaitSpan(span *observability.PhaseSpan, withdrawn bool, err error) {
 	}
 }
 
-func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []string, pub <-chan struct{}, cov repochange.WatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
+func (root *credentialRoot) makeStep(epoch repochange.Epoch, full bool, paths []string, pub <-chan struct{}, cov repochange.CredentialWatchCoverage, cause, reason string, earliest, opening uint64, qSize int, oldestMS int64, discardedPreCut int) credentialStep {
 	root.stepSeq++
 	scope, count, maxDepth, rootInc := classifySelectedScope(full, paths, pub != nil)
 	return credentialStep{

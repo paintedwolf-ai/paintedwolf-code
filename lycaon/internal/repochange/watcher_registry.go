@@ -34,20 +34,25 @@ type watcherRegistry struct {
 	replacing map[string]*replacementFence
 	maxDirs   int
 	// budget is process-wide: one descriptor pool for every worktree watcher.
-	budget   *descriptors.WatchRegistrations
-	closed   bool
-	work     workscope.Group
-	debounce *debouncer
+	budget         *descriptors.WatchRegistrations
+	credConsumers  map[string]int
+	incarnationSeq uint64
+	closed         bool
+	work           workscope.Group
+	debounce       *debouncer
+	credDebounce   *debouncer
 }
 
 // newWatcherRegistry returns an empty registry.
 func newWatcherRegistry() *watcherRegistry {
 	return &watcherRegistry{
-		byDir:     map[string]*worktreeWatcher{},
-		replacing: map[string]*replacementFence{},
-		maxDirs:   descriptors.MaxWatchDirectories,
-		budget:    descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
-		debounce:  newDebouncer(DefaultDebounce),
+		byDir:         map[string]*worktreeWatcher{},
+		replacing:     map[string]*replacementFence{},
+		credConsumers: map[string]int{},
+		maxDirs:       descriptors.MaxWatchDirectories,
+		budget:        descriptors.NewWatchRegistrations(descriptors.MaxWatchDirectories),
+		debounce:      newDebouncer(DefaultDebounce),
+		credDebounce:  newStreamDebouncer(DefaultDebounce, credentialDebounceStream),
 	}
 }
 
@@ -232,10 +237,25 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	}
 	w.starting = true
 	w.refs.work = &r.work
+	r.incarnationSeq++
+	w.incarnation = r.incarnationSeq
+	if r.credConsumers[key] > 0 {
+		w.credRegistered = true
+		if _, ok := w.watched[key]; ok {
+			if w.watchOwners == nil {
+				w.watchOwners = map[string]watchConsumers{}
+			}
+			w.watchOwners[key] = w.consumersOfLocked(key) | watchConsumerCredential
+		}
+	}
 	if r.debounce == nil {
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
+	if r.credDebounce == nil {
+		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialDebounceStream)
+	}
 	w.debounce = r.debounce
+	w.credDebounce = r.credDebounce
 	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		w.close()
@@ -287,20 +307,23 @@ func (r *watcherRegistry) SeedExisting(ctx context.Context, root string, directo
 }
 
 func (r *watcherRegistry) seedWatcher(ctx context.Context, key string, w *worktreeWatcher, directories []WatchDirectory) {
-	policyUnwatched := 0
+	if len(directories) == 0 {
+		return
+	}
+	uniqueBoundaries := map[string]struct{}{}
 	filtered := make([]WatchDirectory, 0, len(directories))
 	for _, directory := range directories {
 		rel, err := filepath.Rel(key, directory.Path)
-		if err == nil && w.scope.BoundaryPath(filepath.ToSlash(rel), true) != "" {
-			if w.scope.BoundaryDir(filepath.ToSlash(rel)) != "" {
-				policyUnwatched++
+		if err == nil {
+			if boundary := firstBoundaryRoot(w.scope, filepath.ToSlash(rel)); boundary != "" {
+				uniqueBoundaries[boundary] = struct{}{}
+				continue
 			}
-			continue
 		}
 		filtered = append(filtered, directory)
 	}
 	w.mu.Lock()
-	w.policyUnwatched = policyUnwatched
+	w.policyUnwatched = len(uniqueBoundaries)
 	w.mu.Unlock()
 	eligible := watchOrder(key, filtered)
 	// An empty catalog cannot resolve an existing coverage shortfall.
