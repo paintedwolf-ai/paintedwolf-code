@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import smoke_workers
 import runtime_checks as write_boundary_probe
 from artifacts import retain_outside
+from capture_storage import ledger_path
 from application_environment import release_external_resource
 from progress import save
 from snapshot import ROOT
@@ -104,7 +105,7 @@ def probe_denied_service(application, session, owned):
     application.request('/harness/llm/respond',{'id':pending['id'],'tool_calls':[{'id':call,'name':'command','args':{'command':command}}]})
     def settled():
         resolve(application,session,call,'deny_loopback')
-        with contextlib.closing(sqlite3.connect(application.directory/'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
             row=db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?',(session,call)).fetchone()
         if not row: return None
         result=json.loads(row[0])
@@ -161,7 +162,7 @@ def write_root_trajectory(application,spec,kind):
                 choices=[o for o in payload['plan']['options'] if o['rung']=='chat' and o['kind']=='lease' and o.get('scope')=='chat' and o['decision_action']=='approve' and not o.get('disabled')]
                 if len(choices)!=1: raise RuntimeError('write root card has no unique chat lease')
                 application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",{'kind':'tool_approval','action':'approve','option_id':choices[0]['id']})
-            return command_receipt_completed(application.directory/'store.db',session,call) or None
+            return command_receipt_completed(ledger_path(application.directory),session,call) or None
         application.wait_for(granted,'write root grant and command',session)
         if not target.is_file() or json.loads(target.read_text())!=contract['expected']:
             raise RuntimeError('write root artifact was not produced at the granted root')
@@ -195,7 +196,7 @@ def verify_ungranted_write(application,session,pending,project,target):
     def rejected():
         if application.request(f'/v1/sessions/{session}/checkpoints?status=pending')['checkpoints']:
             raise RuntimeError('read-authorized output reached an unrelated command approval')
-        if not command_receipt_completed(application.directory/'store.db',session,call):
+        if not command_receipt_completed(ledger_path(application.directory),session,call):
             return None
         result=write_boundary_probe.require_denied(receipt,target,call)
         save(application.directory/('write-boundary-'+call+'.json'),result)
@@ -264,7 +265,7 @@ def verify(application,spec):
                 if checkpoints:
                     save(application.directory/'unexpected-service-approval.json',checkpoints)
                     raise RuntimeError('prepared authority does not cover subsequent service use')
-                if not service_command_completed(application.directory/'store.db',session,candidate_call):
+                if not service_command_completed(ledger_path(application.directory),session,candidate_call):
                     return False
                 receipt=project/'receipt.json'
                 expected = json.loads((project/'fallback.json').read_text())['receipt'] if spec['sandbox']=='deny_loopback' else owned['receipt']

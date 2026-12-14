@@ -4,6 +4,7 @@ import json
 import sqlite3
 import uuid
 import smoke_workers
+from capture_storage import ledger_path
 
 CASES = {'capability-background-service'}
 
@@ -30,7 +31,7 @@ def invoke(application, session, spec, tool, args, expected_outcome='completed')
             if len(options) != 1:
                 raise RuntimeError('capability control requires one declared chat lease')
             application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}", {'kind': 'tool_approval', 'action': 'approve', 'option_id': options[0]['id']})
-        with contextlib.closing(sqlite3.connect(application.directory/'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
             row = db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?', (session, call)).fetchone()
         if not row:
             return None
@@ -45,7 +46,7 @@ def timeout_resume(application, session):
     """Drain earlier host wakes, then require the timed-out lease's own receipt."""
     def delivered():
         request = smoke_workers.pending(application, session)
-        with contextlib.closing(sqlite3.connect(application.directory/'store.db')) as db:
+        with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
             leases = db.execute('SELECT id,status,resume_delivered_at FROM wait_leases WHERE session_id=?', (session,)).fetchall()
             if len(leases) != 1:
                 raise RuntimeError('service deadline requires exactly one wait lease')

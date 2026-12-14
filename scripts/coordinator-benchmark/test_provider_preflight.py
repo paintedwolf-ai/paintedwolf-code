@@ -8,7 +8,7 @@ from unittest.mock import patch, Mock
 from provider_preflight import validate_receipt, probe, Admission, STAGES
 from progress import Progress, save
 from snapshot import identity
-from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, verify_retained_config
+from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, config_directory, ledger_path, verify_retained_config
 
 UNLISTED = secrets.token_hex(8)
 
@@ -38,14 +38,14 @@ class ProviderPreflightTests(unittest.TestCase):
         for state in ['exited', 'worker_failed', 'execution_unknown']:
             with self.subTest(state=state), tempfile.TemporaryDirectory() as temporary:
                 root = pathlib.Path(temporary)
-                config = root / 'provider-preflight/candidate/attempt-0000/probe/application/config'
+                application = root / 'provider-preflight/candidate/attempt-0000/probe/application'
+                config = config_directory(application)
 
                 def execute(attempt, *unused):
                     config.mkdir(parents=True)
                     for name in (*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_PATHS):
                         (config / name).parent.mkdir(parents=True, exist_ok=True)
                         (config / name).write_text('copied value')
-                    (config.parent / 'store.db').write_text('retained evidence')
                     if state == 'exited':
                         save(attempt / 'probe/result.json', self.receipt)
                     return {'kind': state, 'returncode': 0 if state == 'exited' else -9}
@@ -55,8 +55,8 @@ class ProviderPreflightTests(unittest.TestCase):
                 kept = {entry.name for entry in config.iterdir()}
                 retained = {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS}
                 self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *retained} if state == 'execution_unknown' else retained)
-                verify_retained_config(config)
-                self.assertEqual((config.parent / 'store.db').read_text(), 'retained evidence')
+                verify_retained_config(application)
+                self.assertEqual(ledger_path(application).read_text(), 'copied value')
 
     def test_uncertain_or_missing_probe_result_never_replays_paid_calls(self):
         for kind, retained in [('execution_unknown', False), ('execution_unknown', True),
