@@ -15,6 +15,11 @@ import { EXTENSIONS_SETTINGS_COPY as C } from "../../../settings/extensions/exte
 import { formatSentenceCase } from "../../../format/format-sentence-case.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { Scrollport } from "../../primitives/Scrollport.tsx";
+import {
+  EXTENSION_BLOCKED_REASON,
+  EXTENSION_PACK_KIND,
+  EXTENSION_UNIT_STATUS,
+} from "../../../api/vocab.generated.ts";
 
 export function extTestId(prefix: string, id: string): string {
   return `${prefix}-${encodeURIComponent(id)}`;
@@ -137,14 +142,14 @@ export function ExtensionPackDetailCard(props: ExtensionPackDetailCardProps) {
               chip={chip}
               onOpenScanners={props.onOpenScanners}
               onReloadFromDisk={
-                props.pack.kind === "path" && props.pack.needs_reload
+                props.pack.kind === EXTENSION_PACK_KIND.PATH && props.pack.needs_reload
                   ? () => props.onReloadPack(props.pack)
                   : undefined
               }
             />
           )}
         </For>
-        <Show when={props.pack.kind === "git" && props.pack.removable}>
+        <Show when={props.pack.kind === EXTENSION_PACK_KIND.GIT && props.pack.removable}>
           <DenButton
             variant="secondary"
             compact
@@ -155,7 +160,7 @@ export function ExtensionPackDetailCard(props: ExtensionPackDetailCardProps) {
             {C.updatePack}
           </DenButton>
         </Show>
-        <Show when={props.pack.kind === "path" && props.pack.removable}>
+        <Show when={props.pack.kind === EXTENSION_PACK_KIND.PATH && props.pack.removable}>
           <DenButton
             variant="secondary"
             compact
@@ -319,13 +324,13 @@ export function ExtensionPackDetailCard(props: ExtensionPackDetailCardProps) {
           <p class="den-settings-hint">{C.packNeedsReloadHint}</p>
         </div>
       </Show>
-      <Show when={props.pack.blocked_reason === "invalid"}>
+      <Show when={props.pack.blocked_reason === EXTENSION_BLOCKED_REASON.INVALID}>
         <div class="den-ext-mcp-callout" data-testid="extensions-pack-invalid">
           <p class="den-ext-mcp-callout__title">{C.packInvalidTitle}</p>
           <p class="den-settings-hint">{C.packInvalidHint}</p>
         </div>
       </Show>
-      <Show when={props.pack.blocked_reason === "integrity"}>
+      <Show when={props.pack.blocked_reason === EXTENSION_BLOCKED_REASON.INTEGRITY}>
         <div class="den-ext-mcp-callout" data-testid="extensions-pack-integrity">
           <p class="den-ext-mcp-callout__title">{C.packIntegrityTitle}</p>
           <p class="den-settings-hint">{C.packIntegrityHint}</p>
@@ -388,7 +393,7 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
         />
         <Show
           when={
-            props.detail.status === "disabled" &&
+            props.detail.status === EXTENSION_UNIT_STATUS.DISABLED &&
             (!props.isProject || props.detail.project_disable_allowed)
           }
         >
@@ -404,7 +409,7 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
         </Show>
         <Show
           when={
-            props.detail.status !== "disabled" &&
+            props.detail.status !== EXTENSION_UNIT_STATUS.DISABLED &&
             (!props.isProject || props.detail.project_disable_allowed)
           }
         >
@@ -440,7 +445,7 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
             )}
           </For>
           <Show
-            when={props.detail.status === "owned" || props.detail.winner_pack_id}
+            when={props.detail.status === EXTENSION_UNIT_STATUS.OWNED || props.detail.winner_pack_id}
           >
             <DenButton
               variant="secondary"
@@ -465,8 +470,8 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
             {(prov, i) => {
               const winner =
                 props.detail.winner_pack_id === prov.pack_id &&
-                props.detail.status !== "conflict" &&
-                props.detail.status !== "disabled";
+                props.detail.status !== EXTENSION_UNIT_STATUS.CONFLICT &&
+                props.detail.status !== EXTENSION_UNIT_STATUS.DISABLED;
               return (
                 <li>
                   <span
@@ -481,19 +486,19 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
                       label:
                         props.packKinds[prov.pack_id] === "stock"
                           ? "Stock"
-                          : props.detail.status === "owned" && winner
+                          : props.detail.status === EXTENSION_UNIT_STATUS.OWNED && winner
                             ? "Selected"
                             : "Provided",
                       className:
                         props.packKinds[prov.pack_id] === "stock"
                           ? "stock"
-                          : props.detail.status === "owned" && winner
+                          : props.detail.status === EXTENSION_UNIT_STATUS.OWNED && winner
                             ? "selected"
                             : "add",
                     }}
                   />
                   <Show when={i() === props.detail.contributions.length - 1}>
-                    <Show when={props.detail.status === "disabled"}>
+                    <Show when={props.detail.status === EXTENSION_UNIT_STATUS.DISABLED}>
                       <div class="den-ext-resolution-final">
                         <strong>{C.effectiveDisabled}</strong>{" "}
                         {C.effectiveDisabledDetail}{" "}
@@ -502,7 +507,7 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
                         />
                       </div>
                     </Show>
-                    <Show when={props.detail.status === "conflict"}>
+                    <Show when={props.detail.status === EXTENSION_UNIT_STATUS.CONFLICT}>
                       <div class="den-ext-resolution-final">
                         <strong>{C.effectiveBlocked}</strong>{" "}
                         {C.effectiveConflictDetail}{" "}
@@ -542,17 +547,17 @@ export function ExtensionUnitDetailCard(props: ExtensionUnitDetailCardProps) {
             <Scrollport
               class="den-ext-body"
               classList={{
-                "den-ext-body-disabled": props.detail.status === "disabled",
-                "den-ext-body-conflict": props.detail.status === "conflict",
+                "den-ext-body-disabled": props.detail.status === EXTENSION_UNIT_STATUS.DISABLED,
+                "den-ext-body-conflict": props.detail.status === EXTENSION_UNIT_STATUS.CONFLICT,
               }}
               contentAs="pre"
               contentClass="den-ext-body__content"
               axis="both"
               data-testid="extensions-unit-effective-body"
             >
-              {props.detail.status === "conflict"
+              {props.detail.status === EXTENSION_UNIT_STATUS.CONFLICT
                 ? C.conflictEffective
-                : props.detail.status === "disabled"
+                : props.detail.status === EXTENSION_UNIT_STATUS.DISABLED
                   ? C.disabledEffective
                   : props.detail.content || "(empty)"}
             </Scrollport>

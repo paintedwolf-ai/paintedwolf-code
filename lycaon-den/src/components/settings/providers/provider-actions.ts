@@ -4,11 +4,12 @@ import { nextNumberedProviderLabel, providerKindIsCustom, uniqueProviderId } fro
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { providerEndpointError } from "../../../settings/providers/cloudflare-endpoint.ts";
-import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
+import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointEditable, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderKindTemplate } from "../../../api/types.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import type { NewProviderForm } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 type ProviderActionsOptions = {
   client: () => LycaonClient;
@@ -79,7 +80,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const baseUrl = form().baseUrl.trim();
     const tmpl = selectedTemplate();
     const style = endpointStyle(tmpl?.endpoint_style);
-    if (!form().kind || (style !== "derived" && !baseUrl)) return;
+    if (!form().kind || (style !== PROVIDER_ENDPOINT_STYLE.DERIVED && !(endpointEditable(style) && baseUrl))) return;
     if (providerEndpointError(form().kind, baseUrl)) return;
     const typedLabel = form().label.trim();
     const ids = existingIds();
@@ -102,7 +103,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     try {
       await client().createProvider({
         id,
-        ...(style === "derived" ? {} : { base_url: baseUrl }),
+        ...(style === PROVIDER_ENDPOINT_STYLE.DERIVED ? {} : { base_url: baseUrl }),
         kind: form().kind,
         label,
         requires_api_key: requireApiKey,

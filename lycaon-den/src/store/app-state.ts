@@ -737,10 +737,7 @@ export function createAppStore(
       });
     },
     updateWorker(event) {
-      const taskId = (
-        event.worker_id ??
-        (event as unknown as { task_id?: string }).task_id
-      )?.trim();
+      const taskId = event.worker_id?.trim();
       if (!taskId) return;
       if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
         notifyWorkerRoundCompleted(taskId);

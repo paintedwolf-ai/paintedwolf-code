@@ -34,6 +34,7 @@ import {
 import { cancelPromptSubmissions, reservePromptSubmission } from "../send/prompt-submission-order.ts";
 import { beginSessionModeAdmission } from "./session-mode-state.ts";
 import { pendingPromptKind } from "../send/pending-sends.ts";
+import { PROMPT_REFERENCE_KIND, SESSION_STATUS } from "../../api/vocab.generated.ts";
 
 /** Large snapshots yield a frame before hydration. */
 const LARGE_TRANSCRIPT_CHARS = 96_000;
@@ -195,8 +196,8 @@ export async function waitForSessionPromptable(
   const phase = (): "missing" | "preparing" | "error" | "ready" => {
     const session = appStore.state.currentSession;
     if (!session || session.id.trim() !== sid) return "missing";
-    if (session.status === "preparing") return "preparing";
-    if (session.status === "error") return "error";
+    if (session.status === SESSION_STATUS.PREPARING) return "preparing";
+    if (session.status === SESSION_STATUS.ERROR) return "error";
     return "ready";
   };
 
@@ -370,7 +371,7 @@ export async function sendChatPrompt(
   const referenceParts =
     references?.filter((r) => {
       if (!r.kind || !r.project_id?.trim()) return false;
-      if (r.kind === "path-file" || r.kind === "path-folder") {
+      if (r.kind === PROMPT_REFERENCE_KIND.PATH_FILE || r.kind === "path-folder") {
         return Boolean(r.root_id?.trim() && r.path?.trim());
       }
       if (r.kind === "external-file" || r.kind === "external-folder") return Boolean(r.path?.trim());

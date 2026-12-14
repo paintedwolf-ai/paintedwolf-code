@@ -15,7 +15,6 @@ import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-setting
 import {
   ambientAuthCopy,
   kindOffersCredentialChoice,
-  providerCredentialSource,
   templateForProvider,
 } from "../../../settings/providers/provider-credential-modes.ts";
 import { InlineRenameInput } from "../../inline-rename/InlineRenameInput.tsx";
@@ -27,14 +26,17 @@ import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { ProviderSecretTrust } from "./ProviderSecretTrust.tsx";
 import { CloudflareAccountField } from "./CloudflareAccountField.tsx";
 import {
+  ENDPOINT_STYLE_UNKNOWN,
   PROVIDER_LABEL_MAX,
   contextWindowStateCopy,
   endpointLabel,
+  editableEndpointStyle,
   endpointStyle,
   providerFeedStatusHints,
   toolCallStateCopy,
   type ProviderCardDraft,
 } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE, THINKING_CAPABILITY_STATE } from "../../../api/vocab.generated.ts";
 
 export type ProviderDetailCardProps = {
   provider: Accessor<ProviderMeta>;
@@ -160,11 +162,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         {(failure) => <>{props.renderDiscoveryFailure(provider().id, failure)}</>}
       </Show>
 
-      <Show when={providerToolCallSupport(provider()) !== "supported"}>
+      <Show when={providerToolCallSupport(provider()) !== THINKING_CAPABILITY_STATE.SUPPORTED}>
         <p
           class={["den-settings-hint", {
             "den-settings-warn":
-              providerToolCallSupport(provider()) === "unsupported",
+              providerToolCallSupport(provider()) === THINKING_CAPABILITY_STATE.UNSUPPORTED,
           }]}
           data-testid={`provider-tool-calls-${provider().id}`}
           data-tool-calls={providerToolCallSupport(provider())}
@@ -189,7 +191,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
       </Show>
 
-      <Show when={endpointStyle(provider().endpoint_style) !== "derived"}>
+      <Show when={endpointStyle(provider().endpoint_style) === ENDPOINT_STYLE_UNKNOWN}>
+        <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
+      </Show>
+      <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>
+        {(style) => <>
         <Show when={provider().kind === "cloudflare-workers-ai"}>
           <CloudflareAccountField
             baseUrl={props.card(provider().id).baseUrl}
@@ -197,7 +203,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             onInput={(baseUrl) => props.patchCard(provider().id, { baseUrl })}
           />
         </Show>
-        <DenField label={endpointLabel(endpointStyle(provider().endpoint_style))}>
+        <DenField label={endpointLabel(style)}>
           <DenInput
             type="text"
             autocomplete="off"
@@ -209,7 +215,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
                 : undefined
             }
             placeholder={
-              endpointStyle(provider().endpoint_style) === "region"
+              endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.REGION
                 ? "us-east-1"
                 : (provider().base_url ?? "https://…")
             }
@@ -236,8 +242,9 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             {MODELS_SETTINGS_COPY.saveEndpoint}
           </DenButton>
         </div>
+        </>}
       </Show>
-      <Show when={endpointStyle(provider().endpoint_style) === "derived"}>
+      <Show when={endpointStyle(provider().endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED}>
         <p class="den-settings-hint">
           {MODELS_SETTINGS_COPY.providerDerivedEndpointHint}
         </p>
@@ -312,11 +319,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             class="den-settings-hint"
             data-testid={`provider-ambient-hint-${provider().id}`}
             data-ambient-resolved={String(
-              providerCredentialSource(provider()) === "ambient"
+              provider().credential_source === "ambient"
             )}
           >
             {copy().detail}{" "}
-            {providerCredentialSource(provider()) === "ambient"
+            {provider().credential_source === "ambient"
               ? MODELS_SETTINGS_COPY.ambientCredentialsActive
               : MODELS_SETTINGS_COPY.ambientCredentialsMissing}
           </p>
@@ -331,16 +338,16 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
               <span
                 class={["den-settings-provider-status", {
                   "den-settings-warn":
-                    providerCredentialSource(provider()) === "none" &&
+                    provider().credential_source === "none" &&
                     provider().requires_api_key,
                 }]}
                 data-configured={String(
-                  providerCredentialSource(provider()) !== "none"
+                  provider().credential_source !== "none"
                 )}
-                data-source={providerCredentialSource(provider())}
+                data-source={provider().credential_source}
                 data-testid={`provider-key-status-${provider().id}`}
               >
-                {providerCredentialSource(provider()) === "stored"
+                {provider().credential_source === "stored"
                   ? MODELS_SETTINGS_COPY.apiKeyStoredStatus
                   : MODELS_SETTINGS_COPY.apiKeyMissingStatus}
               </span>

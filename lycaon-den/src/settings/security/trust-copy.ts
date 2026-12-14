@@ -3,6 +3,8 @@ import type { TrustSurfaceId, ExtensionDiagnostic } from "../../api/types.ts";
 export const TRUST_COPY = {
   chipLabel: (files: number) => files > 0 ? `Trust ${files}` : "Trust",
   reviewCount: (files: number) => `${files} ${files === 1 ? "file" : "files"} changed`,
+  unrecognizedChanges: (count: number) =>
+    `${count} ${count === 1 ? "change has" : "changes have"} a kind this version cannot show. Update Painted Wolf Code to review ${count === 1 ? "it" : "them"}.`,
   reviewStatus: (unread: number) => unread > 0 ? `${unread} unread ${unread === 1 ? "change" : "changes"}.` : "No unread changes.",
   chipLoading: "Checking trust…",
   chipUnavailable: "Trust unavailable",

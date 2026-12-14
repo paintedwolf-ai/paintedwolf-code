@@ -6,6 +6,7 @@ import type { ToolPartView } from "./tool-part-model.ts";
 import { liveCommandProgram } from "./command-activity-live.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { ByteCache, retainedValueBytes } from "../../utils/byte-cache.ts";
+import { COMMAND_PROGRAM_STATE } from "../../api/vocab.generated.ts";
 
 const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_ENTRIES = 32;
 const COMMAND_ACTIVITY_SUMMARY_CACHE_MAX_BYTES = 512 * 1024;
@@ -83,7 +84,7 @@ function fetchSharedSummary(
 }
 
 export function commandProgramActive(program: CommandProgramReceipt): boolean {
-  return program.state === "running" || program.state === "waiting";
+  return program.state === COMMAND_PROGRAM_STATE.RUNNING || program.state === COMMAND_PROGRAM_STATE.WAITING;
 }
 
 /** The newer of the persisted program and an observed one; ties go to the observation. */

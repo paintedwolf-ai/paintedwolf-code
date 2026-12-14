@@ -27,7 +27,7 @@ func TestDatabaseUsageFollowsConfiguredStoreAndItsSidecars(t *testing.T) {
 				info, statErr := os.Stat(storePath + suffix)
 				found := false
 				for _, lane := range status.Lanes {
-					if lane.ID != "store.db"+suffix {
+					if string(lane.ID) != "store.db"+suffix {
 						continue
 					}
 					found = true
@@ -56,7 +56,7 @@ func TestStorageUsageIncludesNativeEditorOutbox(t *testing.T) {
 	status, err := service.Status(t.Context())
 	testutil.FailErr(t, "read usage report", err)
 	for _, lane := range status.Lanes {
-		if lane.ID == editoroutbox.Directory() {
+		if string(lane.ID) == editoroutbox.Directory() {
 			if lane.StoredBytes != int64(len("retained editor bytes")) {
 				t.Fatalf("outbox size = %d", lane.StoredBytes)
 			}

@@ -2,10 +2,19 @@ import type { CommandActivity, CommandProgramReceipt } from "../../api/types.ts"
 import type { CommandReceiptScope } from "../transcript/content/chat-content-document.ts";
 import type { ActivitySpanEntry } from "../transcript/projection/transcript-item-model.ts";
 import { commandProgramActive, preferredCommandProgram } from "./command-activity-snapshots.ts";
+import { presentedToolName } from "./presented-tool-name.ts";
 import type { ToolPartView, ToolPartStatus } from "./tool-part-model.ts";
+import { OUTPUT_READ_TOOLS } from "./tool-presentation.generated.ts";
 import { FORM_PROGRAM_TOOLS } from "./tool-transcript-visibility.ts";
+import { COMMAND_ACTIVITY_STATE, COMMAND_PROGRAM_STATE } from "../../api/vocab.generated.ts";
 
 export { FORM_PROGRAM_TOOLS };
+
+const OUTPUT_READ_TOOL_SET = new Set<string>(OUTPUT_READ_TOOLS);
+
+export function isOutputReadTool(toolName: string): boolean {
+  return OUTPUT_READ_TOOL_SET.has(presentedToolName(toolName));
+}
 
 export type CommandActivityView = {
   fact: CommandActivity;
@@ -39,14 +48,14 @@ export function addReceiptScope(scopes: CommandReceiptScope[], scope: CommandRec
 }
 
 function status(fact: CommandActivity): ToolPartStatus {
-  if (fact.state === "running" || fact.state === "waiting") return "running";
-  if (fact.state === "failed" || fact.state === "refused" || fact.state === "interrupted") return "error";
+  if (fact.state === COMMAND_ACTIVITY_STATE.RUNNING || fact.state === COMMAND_ACTIVITY_STATE.WAITING) return "running";
+  if (fact.state === COMMAND_ACTIVITY_STATE.FAILED || fact.state === COMMAND_ACTIVITY_STATE.REFUSED || fact.state === COMMAND_ACTIVITY_STATE.INTERRUPTED) return "error";
   return "completed";
 }
 
 export function commandActivityStatus(activity: CommandActivityView): ToolPartStatus {
   if (activity.members.some(member => status(member) === "running")
-    || (activity.outputReads && activity.calls.some(call => call.tool === "command_output" && call.status === "running"))) return "running";
+    || (activity.outputReads && activity.calls.some(call => isOutputReadTool(call.tool) && call.status === "running"))) return "running";
   if (activity.outputReadFailed || activity.members.some(member => status(member) === "error")) return "error";
   return status(activity.fact);
 }
@@ -75,12 +84,12 @@ export function resolveCommandActivityProgram(
 }
 
 function programOutcome(part: ToolPartView, program: CommandProgramReceipt): CommandActivity {
-  const state = program.state === "rejected" ? "refused" : program.state;
+  const state = program.state === COMMAND_PROGRAM_STATE.REJECTED ? "refused" : program.state;
   const outcome = state === "completed" && program.status_code !== undefined
     ? `Exited ${program.status_code}`
     : { running: "Running", waiting: "Waiting", refused: "Refused", failed: "Failed", interrupted: "Interrupted", completed: "Completed" }[state];
   return {
-    id: `${program.id}:result`, group: "Running commands", label: "Run command",
+    id: `${program.id}:result`, group: "Running commands", headline_tier: 0, label: "Run command",
     subject: program.stop_code ?? part.title ?? "Recorded command", phase: "execute", state, outcome,
     status_code: program.status_code, execution_ids: [], spans: [],
   };

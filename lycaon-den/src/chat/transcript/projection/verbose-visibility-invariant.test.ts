@@ -123,7 +123,7 @@ const admittedActivity: CommandActivity = {
   id: "execution",
   label: "Read files",
   subject: "README.md",
-  group: "Reading files",
+  group: "Reading files", headline_tier: 1,
   state: "running",
   outcome: "Running",
   execution_ids: [],

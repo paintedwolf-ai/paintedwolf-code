@@ -29,6 +29,7 @@ import { FindingFilterChip } from "./FindingFilterChip.tsx";
 import { ScanLimitations } from "./ScanLimitations.tsx";
 import { ScanRunPicker } from "./ScanRunPicker.tsx";
 import type { FindingLedgerModel } from "./create-finding-ledger.ts";
+import { CODE_SCAN_STATUS } from "../../api/vocab.generated.ts";
 
 const OPEN_TAB_STATES: FindingLedgerState[] = ["open", "reopened"];
 const ALL_TAB_STATES: FindingLedgerState[] = [
@@ -263,7 +264,7 @@ export function SecurityFindingsChipsBar(props: SecurityFindingsChipsBarProps) {
           <Show when={props.selectedScan}>
             {(scan) => (
               <>
-                <Show when={scan().status === "complete" && props.scanResultsReady}>
+                <Show when={scan().status === CODE_SCAN_STATUS.COMPLETE && props.scanResultsReady}>
                   <span data-testid="scans-counts">{runMeta()}</span>
                 </Show>
                 <Show when={scan().scan_scope}>

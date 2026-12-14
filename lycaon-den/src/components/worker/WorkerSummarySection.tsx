@@ -4,6 +4,7 @@ import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../.
 import { useBriefing, type BriefingTarget } from "../../briefing/briefing-live.ts";
 import { fileSummariesEnabled, fileSummariesSettingKnown } from "../../settings/editor/file-summary-settings.ts";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
+import { BRIEFING_ATTEMPT_STATUS } from "../../api/vocab.generated.ts";
 
 const LABELS = ["Contribution", "Verification", "Remaining"] as const;
 
@@ -57,7 +58,7 @@ export function WorkerSummarySection(props: Props) {
         source: result.source,
       }));
     }
-    if (snapshot?.status === "pending" && !view().stalled) {
+    if (snapshot?.status === BRIEFING_ATTEMPT_STATUS.PENDING && !view().stalled) {
       return LABELS.map((label) => ({ id: label, label }));
     }
     return [];

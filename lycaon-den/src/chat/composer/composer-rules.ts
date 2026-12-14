@@ -2,6 +2,7 @@ import type { SidecarStatus } from "../../store/app-state-model.ts";
 import type { SessionStatus, WorkerTask, WorkflowRun } from "../../api/types.ts";
 import { isBackendReachable } from "../../platform/connection/sidecar-status.ts";
 import { isPendingSessionId } from "../session/session-scope.ts";
+import { SESSION_STATUS, WORKER_STATUS, WORKFLOW_RUN_STATUS } from "../../api/vocab.generated.ts";
 
 export type ComposerBlockReason =
   | "offline"
@@ -101,8 +102,8 @@ export function composerBlockReason(
   ) {
     return "no_session";
   }
-  if (sessionStatus === "preparing") return "session_preparing";
-  if (activeWorkflow?.status === "paused") return "workflow_paused";
+  if (sessionStatus === SESSION_STATUS.PREPARING) return "session_preparing";
+  if (activeWorkflow?.status === WORKFLOW_RUN_STATUS.PAUSED) return "workflow_paused";
   return null;
 }
 
@@ -115,9 +116,9 @@ export function softPauseWorkerHint(
   activeWorkflow: WorkflowRun | null | undefined,
   workers: readonly WorkerTask[],
 ): string | null {
-  if (activeWorkflow?.status !== "paused") return null;
+  if (activeWorkflow?.status !== WORKFLOW_RUN_STATUS.PAUSED) return null;
   const running = workers.filter(
-    (w) => w.status === "running" || w.status === "pending",
+    (w) => w.status === WORKER_STATUS.RUNNING || w.status === WORKER_STATUS.PENDING,
   );
   if (running.length === 0) return null;
   return `${running.length} worker${running.length === 1 ? "" : "s"} still running — wait or cancel from Workers.`;

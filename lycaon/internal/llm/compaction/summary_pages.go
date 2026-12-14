@@ -142,7 +142,7 @@ func continuationSegments(rows []ContextMessage, tokens int) ([]messageview.Cont
 		}
 		source := messageview.ContinuationSource{MessageID: row.ID, Ord: row.Ord,
 			Tool: tool, Handles: append([]string(nil), row.EvidenceHandles...),
-			Disposition: "reference", Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
+			Disposition: messageview.ContinuationSourceReference, Tokens: tokenest.EstimateDefault(content), Execution: row.Execution, Conclusion: row.CompletionOpening}
 		if row.ToolName == "command" {
 			source.Command = commands[row.ToolCallID]
 		}

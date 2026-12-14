@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { AttachmentKind } from "../../../api/types.ts";
+import { allAttachmentKinds } from "../../../api/enum-registries.ts";
 import {
   projectUserMessageParts,
   transcriptChipTarget,
@@ -192,6 +194,7 @@ describe("projectUserMessageParts", () => {
         trust_tier: "untrusted",
         source: "CONTRIBUTING.md",
         media_type: "text/markdown",
+        attachment_kind: "text",
         blob_id: "a".repeat(64),
         size_bytes: 4,
       },
@@ -201,6 +204,18 @@ describe("projectUserMessageParts", () => {
     expect(got.copyText).not.toContain("This turn includes");
     expect(got.chips).toHaveLength(1);
     expect(got.chips[0]).toMatchObject({ kind: "text", label: "CONTRIBUTING.md" });
+  });
+
+  it("chips each recorded attachment family as itself and an unrecorded one as an attachment", () => {
+    const payload = (attachment_kind?: AttachmentKind) =>
+      projectUserMessageParts("see", [{
+        content: "body", origin: "attachment", authority: "none", trust_tier: "untrusted",
+        source: "file.bin", media_type: "application/vnd.example", blob_id: "c".repeat(64), size_bytes: 8,
+        ...(attachment_kind ? { attachment_kind } : {}),
+      }]).chips[0]?.kind;
+    for (const kind of allAttachmentKinds()) expect(payload(kind)).toBe(kind);
+    expect(payload()).toBe("attachment");
+    expect(payload("unheard_of" as AttachmentKind)).toBe("attachment");
   });
 
   it("shows an attached video as a video chip", () => {
@@ -213,6 +228,7 @@ describe("projectUserMessageParts", () => {
         trust_tier: "untrusted",
         source: "bug.mp4",
         media_type: "video/mp4",
+        attachment_kind: "video",
         blob_id: "b".repeat(64),
         size_bytes: 2048,
       },

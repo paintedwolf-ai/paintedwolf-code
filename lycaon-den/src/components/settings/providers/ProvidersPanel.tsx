@@ -46,6 +46,7 @@ import { ProviderDetailCard } from "./ProviderDetailCard.tsx";
 import {
   type NewProviderForm,
   emptyForm,
+  editableEndpointStyle,
   endpointStyle,
   endpointLabel,
   parseConfiguredModels,
@@ -53,6 +54,7 @@ import {
   flattenGroupedProviders,
   filterProviderKindGroups,
 } from "./provider-form-model.ts";
+import { PROVIDER_ENDPOINT_STYLE } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -111,7 +113,8 @@ export function ProvidersPanel(props: Props) {
   const canAddProvider = (draft: NewProviderForm) =>
     !draft.busy && !!draft.kind &&
     !providerEndpointError(draft.kind, draft.baseUrl) &&
-    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === "derived" || !!draft.baseUrl.trim()) &&
+    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED ||
+      (editableEndpointStyle(templateFor(draft.kind)?.endpoint_style) !== undefined && !!draft.baseUrl.trim())) &&
     (draft.kind !== "azure" || parseConfiguredModels(draft.models).length > 0);
 
   createEffect(
@@ -222,8 +225,10 @@ export function ProvidersPanel(props: Props) {
         />
       </DenField>
       <Show
-        when={endpointStyle(selectedTemplate()?.endpoint_style) !== "derived"}
+        when={editableEndpointStyle(selectedTemplate()?.endpoint_style)}
+        keyed
       >
+        {(style) => <>
         <Show when={form.kind === "cloudflare-workers-ai"}>
           <CloudflareAccountField
             baseUrl={form.baseUrl}
@@ -232,9 +237,7 @@ export function ProvidersPanel(props: Props) {
           />
         </Show>
         <DenField
-          label={endpointLabel(
-            endpointStyle(selectedTemplate()?.endpoint_style),
-          )}
+          label={endpointLabel(style)}
         >
           <DenInput
             type="text"
@@ -247,7 +250,7 @@ export function ProvidersPanel(props: Props) {
                 : undefined
             }
             placeholder={
-              endpointStyle(selectedTemplate()?.endpoint_style) === "region"
+              endpointStyle(selectedTemplate()?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.REGION
                 ? "us-east-1"
                 : "https://…"
             }
@@ -262,9 +265,10 @@ export function ProvidersPanel(props: Props) {
             </p>
           )}
         </Show>
+        </>}
       </Show>
       <Show
-        when={endpointStyle(selectedTemplate()?.endpoint_style) === "derived"}
+        when={endpointStyle(selectedTemplate()?.endpoint_style) === PROVIDER_ENDPOINT_STYLE.DERIVED}
       >
         <p
           class="den-settings-hint"

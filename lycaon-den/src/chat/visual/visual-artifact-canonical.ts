@@ -1,5 +1,6 @@
 import type { Message, VisualArtifactSource } from "../../api/types.ts";
 import { isDenTranscriptMessage } from "../transcript/projection/message-transcript.ts";
+import { MESSAGE_ROLE } from "../../api/vocab.generated.ts";
 
 /** Transcript projection face. */
 export type ArtifactFace = "producer" | "present";
@@ -21,7 +22,8 @@ export type CanonicalArtifactPlacement = {
   entryKey: string;
   kind: ArtifactFace;
   caption: string;
-  source: VisualArtifactSource;
+  /** Absent when no loaded result names this visual's producer. */
+  source?: VisualArtifactSource;
   mime: string;
 };
 
@@ -74,7 +76,7 @@ function recordVisualMeta(
     id?: string;
     mime?: string;
     caption?: string;
-    source?: VisualArtifactSource;
+    source: VisualArtifactSource;
     width?: number;
     height?: number;
   },
@@ -84,7 +86,7 @@ function recordVisualMeta(
   metas.set(id, {
     mime: visual.mime?.trim() ?? "",
     caption: visual.caption?.trim() ?? "",
-    source: visual.source ?? "render",
+    source: visual.source,
     width: visual.width,
     height: visual.height,
   });
@@ -136,7 +138,7 @@ export function buildCanonicalArtifactPlacement(
         mime: meta?.mime ?? visual.mime?.trim() ?? "",
       });
     }
-    if (msg.role !== "user" && msg.role !== "assistant") continue;
+    if (msg.role !== MESSAGE_ROLE.USER && msg.role !== MESSAGE_ROLE.ASSISTANT) continue;
     for (const raw of msg.artifact_ids ?? []) {
       const id = raw.trim();
       if (!id) continue;
@@ -147,7 +149,7 @@ export function buildCanonicalArtifactPlacement(
         entryKey: visualPresentEntryKey(msg.id, id),
         kind: "present",
         caption: meta?.caption ?? "",
-        source: meta?.source ?? "render",
+        ...(meta ? { source: meta.source } : {}),
         mime: meta?.mime ?? "",
       });
     }

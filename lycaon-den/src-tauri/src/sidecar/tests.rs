@@ -25,47 +25,8 @@ fn engine_stderr_rotates_without_a_process_restart() {
 }
 
 #[test]
-fn store_locked_exit_code_matches_engine() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../lycaon/internal/hostlock/hostlock.go"),
-    )
-    .expect("read engine hostlock.go");
-    let needle = "const ExitCodeStoreInstanceLocked = ";
-    let at = src
-        .find(needle)
-        .expect("engine no longer declares ExitCodeStoreInstanceLocked");
-    let value: i32 = src[at + needle.len()..]
-        .lines()
-        .next()
-        .expect("constant line")
-        .trim()
-        .parse()
-        .expect("constant is an integer literal");
-    assert_eq!(
-        value, STORE_INSTANCE_LOCKED_EXIT,
-        "engine exit code and shell mirror disagree",
-    );
-}
-
-#[test]
 fn engine_graceful_stop_exceeds_the_engine_shutdown_budget() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lycaon/internal/app/serve.go"),
-    )
-    .expect("read engine serve.go");
-    let needle = "const ShutdownBudgetSeconds = ";
-    let at = src
-        .find(needle)
-        .expect("engine no longer declares ShutdownBudgetSeconds");
-    let budget: u64 = src[at + needle.len()..]
-        .lines()
-        .next()
-        .expect("constant line")
-        .trim()
-        .parse()
-        .expect("constant is an integer literal");
-
+    let budget = shell_contract().shutdown_budget_seconds;
     assert!(
         GRACEFUL_STOP_TIMEOUT > Duration::from_secs(budget),
         "shell waits {:?} but the engine's ordered shutdown may take {budget}s; \

@@ -41,7 +41,12 @@ export function levelChipClass(level?: FindingLevel): string {
       return "den-scans-level--medium";
     case "low":
       return "den-scans-level--low";
+    case "info":
+    case "unknown":
+    case undefined:
+      return "den-scans-level--info";
     default:
+      level satisfies never;
       return "den-scans-level--info";
   }
 }

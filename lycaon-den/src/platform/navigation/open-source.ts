@@ -17,6 +17,8 @@ export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
 /** A navigation entry kind, or unknown until the host listing is asked. */
 export type SourceEntryKind = NavigationEntryKind | "unknown";
+export const SOURCE_ENTRY_KIND_UNKNOWN = "unknown" as const;
+export const SOURCE_ENTRY_KIND_MISSING = "missing" as const;
 
 export type OpenSourceLocationArgs = {
   projectId: string;
@@ -295,6 +297,20 @@ const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {
   reason: "This location belongs to a worker workspace, outside the project tree.",
 };
 
+function resolveAddressedEntryKind(path: string, entryKind?: SourceEntryKind): SourceEntryKind {
+  if (path === ".") return "folder";
+  if (entryKind === undefined) return "file";
+  switch (entryKind) {
+    case "file":
+    case "folder":
+    case "unknown":
+      return entryKind;
+    default:
+      entryKind satisfies never;
+      return "unknown";
+  }
+}
+
 /** Opens paths resolved inside attached roots or the project's outside namespace. */
 export async function openSourceLocation(
   args: OpenSourceLocationArgs,
@@ -307,7 +323,7 @@ export async function openSourceLocation(
   }
   const req = resolved.request;
   // Resolution normalizes every root path to "."; an absent kind addresses a file.
-  let entryKind: SourceEntryKind = req.path === "." ? "folder" : args.entryKind ?? "file";
+  let entryKind: SourceEntryKind = resolveAddressedEntryKind(req.path, args.entryKind);
   const worker = Boolean(req.jobId || req.workspaceKey);
   if (worker && args.action === "reveal") return WORKER_OUTSIDE_TREE;
   if (entryKind === "unknown") {

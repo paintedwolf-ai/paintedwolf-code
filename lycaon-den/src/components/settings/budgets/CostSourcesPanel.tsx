@@ -21,6 +21,7 @@ import { DenCheckbox } from "../../primitives/DenCheckbox.tsx";
 import { DenRadio } from "../../primitives/DenRadio.tsx";
 import { CostIcon, SettingsEditorTitle } from "../SettingsEditorTitle.tsx";
 import { chromeProps } from "../../../styling/ui-chrome.ts";
+import { PRICING_SOURCE_STATUS } from "../../../api/vocab.generated.ts";
 
 type Props = {
   client: LycaonClient;
@@ -206,9 +207,9 @@ export function CostSourcesPanel(props: Props) {
                     const fetching = () =>
                       meta().refreshing === true || refreshingId() === id;
                     const hint = () =>
-                      fetching() && meta().status === "offline"
+                      fetching() && meta().status === PRICING_SOURCE_STATUS.OFFLINE
                         ? C.fetching
-                        : (C.statusHint[badge().tone] ?? C.statusHint.offline);
+                        : C.statusHint[badge().tone];
                     return (
                       <div
                         class={["den-settings-pref-row den-cost-source-card", {

@@ -540,7 +540,7 @@ components:
         skipped:
           type: boolean
         reason:
-          type: string
+          $ref: './search-replace-skip-reason.generated.yaml#/components/schemas/SearchReplaceSkipReason'
         matches:
           type: integer
     SearchReplaceApplyResponse:

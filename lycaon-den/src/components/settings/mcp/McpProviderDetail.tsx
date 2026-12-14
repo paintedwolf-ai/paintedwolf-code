@@ -18,11 +18,16 @@ import { SettingsListRow } from "../SettingsListRow.tsx";
 import type { ConnectionDraft } from "./mcp-connection-draft.ts";
 import { McpConnectionFields } from "./McpConnectionFields.tsx";
 import { projectDeviceManaged } from "./mcp-provider-actions.ts";
+import {
+  MCP_PROVIDER_STATUS,
+  MCP_RECIPE_AUTH,
+  MCP_TOOL_LOADING,
+} from "../../../api/vocab.generated.ts";
 
 export function providerIsConfigured(provider: McpProvider): boolean {
   if (isRejectedProvider(provider)) return false;
-  if (provider.status === "ready") return true;
-  if (provider.status === "needs_auth" || provider.status === "error") return false;
+  if (provider.status === MCP_PROVIDER_STATUS.READY) return true;
+  if (provider.status === MCP_PROVIDER_STATUS.NEEDS_AUTH || provider.status === MCP_PROVIDER_STATUS.ERROR) return false;
   return Boolean(provider.enabled) && !provider.last_error;
 }
 
@@ -188,13 +193,13 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
         >
           <DenCheckbox
             class="den-settings-mcp-enable"
-            checked={provider().tool_loading === "always"}
+            checked={provider().tool_loading === MCP_TOOL_LOADING.ALWAYS}
             disabled={busy()}
             data-testid={`mcp-always-load-${provider().id}`}
             onChange={(event) => {
               const current = provider();
               const requested = event.currentTarget.checked;
-              event.currentTarget.checked = current.tool_loading === "always";
+              event.currentTarget.checked = current.tool_loading === MCP_TOOL_LOADING.ALWAYS;
               props.onToggleAlwaysLoad(current, requested);
             }}
           >
@@ -234,7 +239,7 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
             provider().headers_present ||
             provider().env_present ||
             provider().signed_in ||
-            provider().status === "needs_auth"
+            provider().status === MCP_PROVIDER_STATUS.NEEDS_AUTH
           }
         >
           <p
@@ -253,7 +258,7 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
             <Show when={provider().signed_in}>
               <span>{MCP_SETTINGS_COPY.signedIn}</span>
             </Show>
-            <Show when={!provider().signed_in && provider().status === "needs_auth"}>
+            <Show when={!provider().signed_in && provider().status === MCP_PROVIDER_STATUS.NEEDS_AUTH}>
               <span>{MCP_SETTINGS_COPY.needsAuth}</span>
             </Show>
           </p>
@@ -292,7 +297,7 @@ export function McpProviderDetailCard(props: McpProviderDetailCardProps) {
               projectScope={props.projectLocal}
               tokenLabel={provider().credential_label}
               tokenHint={provider().credential_hint}
-              showToken={provider().auth !== "none"}
+              showToken={provider().auth !== MCP_RECIPE_AUTH.NONE}
               lockCredentialWire={providerLocksCredentialWire(provider())}
             />
             <InlineNotice
