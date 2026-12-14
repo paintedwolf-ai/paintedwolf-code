@@ -72,7 +72,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	gc.Grounding.WorkerSummaryPresent = strings.TrimSpace(env.Summary) != ""
 	gc.SetContentSegments([]oar.ContentSegment{{
 		Content: workercompletion.FormatWorkerCompletionEnvelope(env), Role: "assistant", Origin: "peer",
-		Authority: "none", TrustTier: "untrusted", Source: env.ChildSessionID,
+		Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Source: env.ChildSessionID,
 	}})
 	res, err := m.pipeline.EvaluateBlock(ctx, oar.AnchorWorkerFinalize, gc)
 	if err != nil {

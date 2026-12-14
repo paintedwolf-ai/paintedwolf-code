@@ -34,7 +34,7 @@ func TestOwnerValidatesItsDeclaredKind(t *testing.T) {
 			if o.Kind != kind {
 				t.Errorf("kind %q: normalization changed the kind to %q", kind, o.Kind)
 			}
-			if want, ok := destinations[kind]; ok && o.Destination() != want {
+			if want := destinations[kind]; o.Destination() != want {
 				t.Errorf("kind %q: destination %q, want %q", kind, o.Destination(), want)
 			}
 		}

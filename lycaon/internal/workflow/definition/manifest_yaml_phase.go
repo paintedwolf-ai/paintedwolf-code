@@ -365,10 +365,7 @@ func parseOnEnterYAML(phaseID string, raw onEnterYAML) (PhaseOnEnter, error) {
 		if prompt == "" {
 			return PhaseOnEnter{}, fmt.Errorf("phase %q: request_user_feedback.prompt required", phaseID)
 		}
-		responseType := api.FeedbackResponseType(strings.TrimSpace(raw.RequestUserFeedback.ResponseType))
-		if responseType == "" {
-			responseType = api.FeedbackResponseText
-		}
+		responseType := ResolveFeedbackResponseType(api.FeedbackResponseType(strings.TrimSpace(raw.RequestUserFeedback.ResponseType)))
 		switch responseType {
 		case api.FeedbackResponseText, api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice:
 		default:

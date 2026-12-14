@@ -32,10 +32,16 @@ type UserFeedbackPrompt struct {
 
 // ResolvedResponseType defaults an empty ResponseType to text.
 func (p UserFeedbackPrompt) ResolvedResponseType() api.FeedbackResponseType {
-	if p.ResponseType == "" {
+	return ResolveFeedbackResponseType(p.ResponseType)
+}
+
+// ResolveFeedbackResponseType applies the plain feedback contract to an omitted
+// type. Preserve explicit values so each caller can reject unsupported kinds.
+func ResolveFeedbackResponseType(t api.FeedbackResponseType) api.FeedbackResponseType {
+	if t == "" {
 		return api.FeedbackResponseText
 	}
-	return p.ResponseType
+	return t
 }
 
 // PhaseOnEnter hooks run on cross-phase entry.

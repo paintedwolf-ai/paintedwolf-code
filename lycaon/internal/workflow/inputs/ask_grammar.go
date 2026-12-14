@@ -92,10 +92,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 
 	switch n {
 	case 0:
-		rt = rawRT
-		if rt == "" {
-			rt = api.FeedbackResponseText
-		}
+		rt = workflowdef.ResolveFeedbackResponseType(rawRT)
 		if reqPurpose == "compare" {
 			return normalizedAskUser{}, askUserReject(policycode.AskUserCompareArity, map[string]any{"count": 0, "ask_artifact_count": 0, "ask_artifact_limit": askUserCompareMax})
 		}

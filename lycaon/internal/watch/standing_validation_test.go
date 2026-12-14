@@ -130,7 +130,7 @@ func TestStandingWatchCreateRefusesEachInvalidField(t *testing.T) {
 // field Register refuses each malformed request with.
 func TestRegisterRefusesInvalidOwnerDeliveryAndConditions(t *testing.T) {
 	h := newStandingHarness(t, time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC))
-	chat := watch.Owner{ProjectID: h.projectID, SessionID: "chat-1"}
+	chat := watch.ScopeOwner(h.projectID, "chat-1", "")
 	timer := []awaitstore.Condition{{Kind: "timer", DelayMS: 60_000}}
 	for _, tc := range []struct {
 		req   watch.RegisterRequest
@@ -139,7 +139,7 @@ func TestRegisterRefusesInvalidOwnerDeliveryAndConditions(t *testing.T) {
 	}{
 		{watch.RegisterRequest{Owner: watch.Owner{ProjectID: h.projectID}, Conditions: timer}, policycode.WatchConditionInvalid, "owner"},
 		{watch.RegisterRequest{Owner: chat, Delivery: "broadcast", Conditions: timer}, policycode.WatchConditionInvalid, "delivery"},
-		{watch.RegisterRequest{Owner: watch.Owner{ProjectID: h.projectID, SessionID: "chat-1", WorkerJobID: "job-1"}, Delivery: watch.DeliveryWake, Conditions: timer}, policycode.WatchWakeNotAllowed, "delivery"},
+		{watch.RegisterRequest{Owner: watch.ScopeOwner(h.projectID, "chat-1", "job-1"), Delivery: watch.DeliveryWake, Conditions: timer}, policycode.WatchWakeNotAllowed, "delivery"},
 		{watch.RegisterRequest{Owner: chat, Delivery: watch.DeliveryWake, Standing: &watch.StandingDraft{Name: "Draft", Prompt: "Check."}, Conditions: timer}, policycode.WatchDraftInvalid, "delivery"},
 		{watch.RegisterRequest{Owner: chat}, policycode.WatchConditionInvalid, "conditions"},
 	} {

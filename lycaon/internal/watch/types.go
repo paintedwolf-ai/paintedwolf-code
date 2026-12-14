@@ -100,8 +100,10 @@ func (o Owner) Destination() string {
 		return "run"
 	case OwnerJob:
 		return "job"
-	default:
+	case OwnerSession:
 		return "session"
+	default:
+		return ""
 	}
 }
 
