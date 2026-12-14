@@ -989,11 +989,26 @@ func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
 	afterRel, _ := projectroot.OutsideRel(afterTarget)
 	afterSibRel, _ := projectroot.OutsideRel(afterSibling)
 	ordinaryRel, _ := projectroot.OutsideRel(ordinaryFile)
-	if !recorded2[ordinaryRel] {
-		t.Fatalf("call 2 ordinary standing grant file %q not recorded: %v", ordinaryRel, recorded2)
+	if recorded2[ordinaryRel] || recorded2[afterRel] || recorded2[afterSibRel] {
+		t.Fatalf("call 2 without write_root leaked standing-grant files into source history: %v", recorded2)
 	}
-	if recorded2[afterRel] || recorded2[afterSibRel] {
-		t.Fatalf("call 2 without write_root leaked data-root files into source history: %v", recorded2)
+
+	reusedOrdinary := filepath.Join(ordinaryOutside, "reused-declared.txt")
+	script2b := fmt.Sprintf(`external -- /bin/sh -c 'echo reused-ok > %q'`, reusedOrdinary)
+	raw2b, err := f.CallArgs(t, t.Context(), map[string]any{
+		"command":            script2b,
+		"capability_request": map[string]any{"write_root": ordinaryOutside},
+	})
+	testutil.FailErr(t, "call 2b reusing standing ordinary grant with explicit write_root", err)
+	if out2b := decodeOutcome(t, raw2b); out2b.Status != 0 {
+		t.Fatalf("call 2b exit status = %d (stderr=%q), want 0", out2b.Status, out2b.Stderr)
+	}
+	assertDiskFileContains(t, reusedOrdinary, "reused-ok")
+	walk2b, err := f.ledger.Walk.QueryWalk(t.Context(), testdbseed.DefaultProjectID, sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: f.Session}, 100, 0, sourceledger.CommitLens{})
+	testutil.FailErr(t, "walk after call 2b", err)
+	reusedRel, _ := projectroot.OutsideRel(reusedOrdinary)
+	if !walkRecordedPaths(walk2b)[reusedRel] {
+		t.Fatalf("call 2b declared write reusing standing ordinary grant %q not recorded: %v", reusedRel, walkRecordedPaths(walk2b))
 	}
 
 	partialPath := filepath.Join(target, "partial.log")
