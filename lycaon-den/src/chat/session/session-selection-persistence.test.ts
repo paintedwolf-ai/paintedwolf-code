@@ -290,15 +290,43 @@ describe("session selection persistence across switches and lifecycle", () => {
     expect(durableDoc.lastActiveProjectId).toBe("proj-2");
     expect(durableDoc.lastActiveSessionId).toBe("sess-real");
 
-    // Parser also rejects any persisted pending placeholder.
-    const parsed = parseAppState({
+    // Parser also rejects any persisted pending placeholder and accepts ordinary IDs.
+    const parsedPending = parseAppState({
       version: 1,
       recents: [],
       lastActiveProjectId: "proj-2",
       lastActiveSessionId: SESSION_CREATE_PENDING_ID,
     });
-    expect(parsed.lastActiveProjectId).toBe("proj-2");
-    expect(parsed.lastActiveSessionId).toBeUndefined();
+    expect(parsedPending.lastActiveProjectId).toBe("proj-2");
+    expect(parsedPending.lastActiveSessionId).toBeUndefined();
+
+    const parsedValid = parseAppState({
+      version: 1,
+      recents: [],
+      lastActiveProjectId: "proj-2",
+      lastActiveSessionId: "sess-real",
+    });
+    expect(parsedValid.lastActiveProjectId).toBe("proj-2");
+    expect(parsedValid.lastActiveSessionId).toBe("sess-real");
+
+    // Legacy snapshot fallback also rejects SESSION_CREATE_PENDING_ID.
+    expect(
+      parsePersistedSessionSnapshot({
+        scope: { projectId: "proj-2", sessionId: SESSION_CREATE_PENDING_ID },
+        touchedAt: 1,
+        session: makeSession("proj-2", SESSION_CREATE_PENDING_ID, "Pending"),
+        transcript: { tail: [], pages: {}, hasTailGap: false, hasMoreBefore: false, hasMoreAfter: false },
+        transcriptWatermark: 0,
+        turnClocks: [],
+        turnLoads: [],
+        workers: [],
+        workflowRuns: [],
+        workflowCatalog: [],
+        blueprints: [],
+        pendingCheckpoints: [],
+        storeRevisionAtPersist: 1,
+      }),
+    ).toBeNull();
   });
 
   it("rapid switch A -> B -> C on the same store prevents a deferred B completion from overwriting C", async () => {

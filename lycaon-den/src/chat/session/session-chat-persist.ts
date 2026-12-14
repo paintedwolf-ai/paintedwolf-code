@@ -21,6 +21,7 @@ import {
   getSessionChatCache,
   putSessionChatCache,
 } from "./session-chat-cache.ts";
+import { SESSION_CREATE_PENDING_ID } from "./session-scope.ts";
 import type { SessionChatScope, SessionChatSnapshot } from "./session-chat-snapshot.ts";
 import { cachedProjectsFromRegistry } from "../../store/boot-cache-model.ts";
 import {
@@ -97,6 +98,7 @@ export function parsePersistedSessionSnapshot(
   const transcript = parseTranscript(raw.transcript);
   if (!scope || !session || !transcript) return null;
   if (
+    scope.sessionId === SESSION_CREATE_PENDING_ID ||
     session.id.trim() !== scope.sessionId ||
     session.project_id.trim() !== scope.projectId
   ) {

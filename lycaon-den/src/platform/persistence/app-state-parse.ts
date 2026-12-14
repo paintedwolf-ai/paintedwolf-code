@@ -1,5 +1,6 @@
 import { parseFilesTreeIntentState } from "../../files/tree/files-tree-intent-state.ts";
 import { parseComposerAttachmentDrafts } from "../../chat/composer/composer-attachment-persistence.ts";
+import { SESSION_CREATE_PENDING_ID } from "../../chat/session/session-scope.ts";
 import {
   DEFAULT_SESSION_TITLE,
   DEN_FILES_TREE_LEVELS,
@@ -706,7 +707,7 @@ function parseCurrentAppState(doc: AppStateDoc): DenAppStateV1 {
   const rawLastActiveSessionId =
     typeof doc.lastActiveSessionId === "string" ? doc.lastActiveSessionId.trim() : "";
   const lastActiveSessionId =
-    rawLastActiveSessionId && rawLastActiveSessionId !== "__creating__"
+    rawLastActiveSessionId && rawLastActiveSessionId !== SESSION_CREATE_PENDING_ID
       ? rawLastActiveSessionId
       : undefined;
 
