@@ -338,3 +338,122 @@ func TestEnrichWorkerCompletionReportIgnoresCommandWhenVerifyOnly(t *testing.T) 
 		t.Fatalf("verify-only proof must ignore command: %+v", out)
 	}
 }
+
+func TestWorkerCompletionProofRejectsWrongPythonRuntimeForDeclaredRecipe(t *testing.T) {
+	pyDeclared := "python3 -c 'print(1)'"
+	t.Run("ad hoc bundled run cannot satisfy unmarked declared path recipe", func(t *testing.T) {
+		for _, wrongRuntime := range []string{"bundled", "auto", ""} {
+			proof := workercompletion.WorkerCompletionProof{
+				ChangedPaths:          []string{"src/a.py"},
+				SourceRevision:        "boot:2",
+				SourceRootDigest:      "root",
+				DeclaredCommand:       &pyDeclared,
+				DeclaredPythonRuntime: "path",
+				InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
+					ID: "receipt-wrong", Tool: "command", Command: pyDeclared, PythonRuntime: wrongRuntime, Cwd: ".",
+					Status: api.InvocationStatusCompleted, Verdict: "passed",
+					SourceRevision: "boot:2", SourceRootDigest: "root",
+				}},
+			}
+			status, _, _ := workercompletion.SourceEvidenceView(proof)
+			if status != workercompletion.EvidenceStatusUnmet {
+				t.Fatalf("runtime=%q wrongly satisfied declared path recipe: status=%q", wrongRuntime, status)
+			}
+		}
+
+		// Matching path runtime satisfies the declared path recipe.
+		validProof := workercompletion.WorkerCompletionProof{
+			ChangedPaths:          []string{"src/a.py"},
+			SourceRevision:        "boot:2",
+			SourceRootDigest:      "root",
+			DeclaredCommand:       &pyDeclared,
+			DeclaredPythonRuntime: "path",
+			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
+				ID: "receipt-path", Tool: "verify", Command: pyDeclared, PythonRuntime: "path", Cwd: ".",
+				Status: api.InvocationStatusCompleted, Verdict: "passed",
+				SourceRevision: "boot:2", SourceRootDigest: "root",
+			}},
+		}
+		if status, _, _ := workercompletion.SourceEvidenceView(validProof); status != workercompletion.EvidenceStatusSatisfied {
+			t.Fatalf("matching path run should satisfy declared path recipe: status=%q", status)
+		}
+	})
+
+	t.Run("selector-only recipe change invalidates prior verification evidence", func(t *testing.T) {
+		proof := workercompletion.WorkerCompletionProof{
+			ChangedPaths:          []string{"src/a.py"},
+			SourceRevision:        "boot:2",
+			SourceRootDigest:      "root",
+			DeclaredCommand:       &pyDeclared,
+			DeclaredPythonRuntime: "path", // changed from bundled -> path
+			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
+				ID: "receipt-prior-bundled", Tool: "verify", Command: pyDeclared, PythonRuntime: "bundled", Cwd: ".",
+				Status: api.InvocationStatusCompleted, Verdict: "passed",
+				SourceRevision: "boot:2", SourceRootDigest: "root",
+			}},
+		}
+		if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusUnmet {
+			t.Fatalf("prior bundled evidence wrongly satisfied changed path recipe: status=%q", status)
+		}
+	})
+
+	t.Run("nested prefix and dynamic python commands reject wrong runtime", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			cmd      string
+			observed bool
+		}{
+			{name: "timeout prefix", cmd: "timeout 5 python3 -c 'print(1)'", observed: true},
+			{name: "timeout prefix static only", cmd: "timeout 5 python3 -c 'print(1)'", observed: false},
+			{name: "dynamic command word", cmd: `suffix=thon3; py"${suffix}" -c 'print(1)'`, observed: true},
+			{name: "dynamic command word static only", cmd: `suffix=thon3; py"${suffix}" -c 'print(1)'`, observed: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				cmd := tc.cmd
+				wrong := workercompletion.WorkerCompletionProof{
+					ChangedPaths:          []string{"src/a.py"},
+					SourceRevision:        "boot:2",
+					SourceRootDigest:      "root",
+					DeclaredCommand:       &cmd,
+					DeclaredPythonRuntime: "path",
+					InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
+						ID: "receipt-wrong", Tool: "command", Command: cmd, PythonRuntime: "bundled", PythonStageObserved: tc.observed, Cwd: ".",
+						Status: api.InvocationStatusCompleted, Verdict: "passed",
+						SourceRevision: "boot:2", SourceRootDigest: "root",
+					}},
+				}
+				if status, _, _ := workercompletion.SourceEvidenceView(wrong); status != workercompletion.EvidenceStatusUnmet {
+					t.Fatalf("%s: bundled run wrongly satisfied declared path recipe: status=%q", tc.name, status)
+				}
+				right := wrong
+				right.InvocationReceipts = []workercompletion.WorkerInvocationReceipt{{
+					ID: "receipt-right", Tool: "verify", Command: cmd, PythonRuntime: "path", PythonStageObserved: tc.observed, Cwd: ".",
+					Status: api.InvocationStatusCompleted, Verdict: "passed",
+					SourceRevision: "boot:2", SourceRootDigest: "root",
+				}}
+				if status, _, _ := workercompletion.SourceEvidenceView(right); status != workercompletion.EvidenceStatusSatisfied {
+					t.Fatalf("%s: matching path run should satisfy declared path recipe: status=%q", tc.name, status)
+				}
+			})
+		}
+	})
+
+	t.Run("unrelated non-python command still matches across runtime defaults", func(t *testing.T) {
+		goDeclared := "go test ./..."
+		proof := workercompletion.WorkerCompletionProof{
+			ChangedPaths:          []string{"src/a.go"},
+			SourceRevision:        "boot:2",
+			SourceRootDigest:      "root",
+			DeclaredCommand:       &goDeclared,
+			DeclaredPythonRuntime: "path",
+			InvocationReceipts: []workercompletion.WorkerInvocationReceipt{{
+				ID: "receipt-go", Tool: "command", Command: goDeclared, PythonRuntime: "auto", Cwd: ".",
+				Status: api.InvocationStatusCompleted, Verdict: "passed",
+				SourceRevision: "boot:2", SourceRootDigest: "root",
+			}},
+		}
+		if status, _, _ := workercompletion.SourceEvidenceView(proof); status != workercompletion.EvidenceStatusSatisfied {
+			t.Fatalf("unrelated non-python command failed to match: status=%q", status)
+		}
+	})
+}

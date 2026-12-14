@@ -51,7 +51,7 @@ func TestPythonCommandHelpUsesInvocationAuthority(t *testing.T) {
 			if missing != "resolver" {
 				secrets.SetSecretResolver(new(secretcap.Service))
 			}
-			runner := portablePythonRunner{service: svc, boundary: boundary, secrets: secrets}
+			runner := PortablePythonRunner{service: svc, boundary: boundary, secrets: secrets}
 			var tc tools.ToolContext
 			tc.Identity.Agent = profile.ID
 			if missing != "project" {

@@ -164,6 +164,44 @@ func TestMergeStageFailedPreservesPublishedPythonPlaces(t *testing.T) {
 	}
 }
 
+func TestMergeChildPreservesParentPythonReceiptAndStageRuntimes(t *testing.T) {
+	parent := &tools.ToolInvocationOut{PythonReceiptID: "parent-rcpt"}
+	parent.MergeChild(&tools.ToolInvocationOut{}, tools.MergeStageOK)
+	if parent.PythonReceiptID != "parent-rcpt" {
+		t.Fatalf("empty child altered parent PythonReceiptID: %q", parent.PythonReceiptID)
+	}
+
+	failedChild := &tools.ToolInvocationOut{PythonReceiptID: "child-envelope-rcpt"}
+	failedFact := guidance.PythonStageRuntimeFact{
+		Command:          "markdown-it",
+		InitiatingTool:   "command",
+		ProgramID:        "prog-1",
+		StageExecutionID: "stage-failed",
+		RuntimeKind:      "bundled",
+		ExecutionID:      "exec-failed",
+		ReceiptID:        "rcpt-failed",
+		ExitCode:         1,
+		StopCode:         "PYTHON_WORK_LIMIT_EXCEEDED",
+	}
+	failedChild.Facts = failedChild.Facts.WithPythonStageRuntimes(failedFact)
+	parent.MergeChild(failedChild, tools.MergeStageFailed)
+
+	if parent.PythonReceiptID != "parent-rcpt" {
+		t.Fatalf("MergeStageFailed overwrote parent PythonReceiptID: got %q, want %q", parent.PythonReceiptID, "parent-rcpt")
+	}
+	if !reflect.DeepEqual(parent.Facts.PythonStageRuntimes, []guidance.PythonStageRuntimeFact{failedFact}) {
+		t.Fatalf("MergeStageFailed lost PythonStageRuntimes: %+v", parent.Facts.PythonStageRuntimes)
+	}
+
+	taken := parent.TakeCommitted()
+	if taken.PythonReceiptID != "" || len(taken.Facts.PythonStageRuntimes) != 0 {
+		t.Fatalf("TakeCommitted drained outer-envelope PythonReceiptID or advisory PythonStageRuntimes: %+v", taken)
+	}
+	if parent.PythonReceiptID != "parent-rcpt" || len(parent.Facts.PythonStageRuntimes) != 1 {
+		t.Fatalf("TakeCommitted cleared parent PythonReceiptID or PythonStageRuntimes: rcpt=%q facts=%+v", parent.PythonReceiptID, parent.Facts.PythonStageRuntimes)
+	}
+}
+
 func TestMergeChildKeepsSourceContextAndDeliveriesBounded(t *testing.T) {
 	parent := &tools.ToolInvocationOut{}
 	for range 2 {

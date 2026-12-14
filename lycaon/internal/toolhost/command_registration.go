@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +37,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// portablePythonRunner holds an optional live portablepython.Service for the
-// direct `python` tool handler.
-type portablePythonRunner struct {
+// PortablePythonRunner holds an optional live portablepython.Service for the
+// direct `python` tool handler and command-stage Python execution.
+type PortablePythonRunner struct {
 	mu       sync.RWMutex
 	service  *portablepython.Service
 	boundary *sandbox.Boundary
@@ -46,7 +47,23 @@ type portablePythonRunner struct {
 	secrets  *toolexecution.Secrets
 }
 
-func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
+// NewPortablePythonRunner constructs the production toolhost Python runner used
+// by command registration and staged-engine contract qualification.
+func NewPortablePythonRunner(
+	svc *portablepython.Service,
+	boundary *sandbox.Boundary,
+	secrets *toolexecution.Secrets,
+	httpAuth pythonhttp.HTTPAuthority,
+) *PortablePythonRunner {
+	return &PortablePythonRunner{
+		service:  svc,
+		boundary: boundary,
+		http:     httpAuth,
+		secrets:  secrets,
+	}
+}
+
+func (p *PortablePythonRunner) SetService(svc *portablepython.Service) {
 	if p == nil {
 		return
 	}
@@ -55,7 +72,7 @@ func (p *portablePythonRunner) SetService(svc *portablepython.Service) {
 	p.mu.Unlock()
 }
 
-func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
+func (p *PortablePythonRunner) registerHTTP(deps httpaction.Deps) error {
 	catalog, err := toolcontract.LanguageV1()
 	if err != nil {
 		return err
@@ -79,7 +96,7 @@ func (p *portablePythonRunner) registerHTTP(deps httpaction.Deps) error {
 	return nil
 }
 
-func (p *portablePythonRunner) Service() *portablepython.Service {
+func (p *PortablePythonRunner) Service() *portablepython.Service {
 	if p == nil {
 		return nil
 	}
@@ -88,7 +105,7 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 	return p.service
 }
 
-func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+func (p *PortablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
 	if err != nil {
 		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
@@ -189,16 +206,32 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 // session/call identity, profile command_effects, live editor bridge, host
 // mutation door, and egress/approval policy while recording "command" as the
 // initiating tool separately from Surface.
-func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
+func (p *PortablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
 		return command.PythonExecutionResponse{}, errors.New("portable python runtime is not configured")
 	}
 
-	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, "command", cmdReq.ReadOnly)
+	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
+	if initiatingTool == "" {
+		initiatingTool = "command"
+	}
+	req := buildPortablePythonRequest(ctx, boundary, http, secrets, cmdReq.ToolCtx, initiatingTool, cmdReq.ReadOnly)
+	req.Stage = portablepython.StageAttribution{
+		ProgramID:        cmdReq.ProgramID,
+		StageExecutionID: cmdReq.StageExecutionID,
+		InterpreterFlags: append([]string(nil), cmdReq.InterpreterFlags...),
+	}
 	req.Mode = cmdReq.Mode
 	req.Code = cmdReq.Code
 	req.Script = cmdReq.Script
+	if req.Mode == pythonruntime.ModeScript && strings.TrimSpace(req.Script) != "" {
+		guestScript, resolveErr := resolvePythonGuestPath(cmdReq.ToolCtx, req.Script, true)
+		if resolveErr != nil {
+			return command.PythonExecutionResponse{}, resolveErr
+		}
+		req.Script = guestScript
+	}
 	req.Module = cmdReq.Module
 	req.CLI = cmdReq.CLI
 	req.CWD = cmdReq.CWD
@@ -209,6 +242,10 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 	}
 	req.Env = env
 	req.Stdin = cmdReq.Stdin
+	req.StageStreams = portablepython.StageStreams{
+		Stdout: cmdReq.Stdout,
+		Stderr: cmdReq.Stderr,
+	}
 	for i := range req.RootSpecs {
 		if req.RootSpecs[i].ID == cmdReq.RootID {
 			for j := range req.RootSpecs {
@@ -223,7 +260,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 			rootID = "default"
 		}
 		root := pythondocuments.HostRootConfig{ID: rootID, Dir: cmdReq.RootPath, ReadOnly: req.ReadOnly}
-		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, root)}
+		req.Roots = []pythondocuments.HostRootConfig{bindPythonRootPolicy(ctx, boundary, cmdReq.ToolCtx, initiatingTool, root)}
 		req.RootSpecs = []pythondocuments.RootSpec{{
 			ID:       rootID,
 			Label:    rootID,
@@ -238,10 +275,108 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		return command.PythonExecutionResponse{}, err
 	}
 	recordCommandPythonPlaces(cmdReq.ToolCtx.Effects.Out, resp)
+	recordCommandPythonRuntimeFact(cmdReq.ToolCtx.Effects.Out, cmdReq, resp)
+	out := commandPythonResponseFromTool(resp)
+	statePythonCardFactsWithCode(cmdReq.ToolCtx.Effects.Out, resp, out.StopCode)
+	return out, nil
+}
+
+func recordCommandPythonRuntimeFact(out *tools.ToolInvocationOut, cmdReq command.PythonExecutionRequest, resp *portablepython.ToolResponse) {
+	if out == nil || resp == nil {
+		return
+	}
+	stopCode := ""
+	if resp.Stop != nil {
+		stopCode = string(resp.Stop.Code)
+	}
+	cmdName := strings.TrimSpace(cmdReq.CommandName)
+	if cmdName == "" {
+		cmdName = strings.TrimSpace(cmdReq.CLI)
+	}
+	if cmdName == "" {
+		cmdName = "python"
+	}
+	initiatingTool := strings.TrimSpace(cmdReq.InitiatingTool)
+	if initiatingTool == "" {
+		initiatingTool = "command"
+	}
+	runtimeSource := strings.TrimSpace(cmdReq.RuntimeSource)
+	if runtimeSource == "" {
+		runtimeSource = "bundled_guest"
+	}
+	fact := guidance.PythonStageRuntimeFact{
+		Command:            cmdName,
+		InitiatingTool:     initiatingTool,
+		ProgramID:          cmdReq.ProgramID,
+		StageExecutionID:   cmdReq.StageExecutionID,
+		RequestedSelection: strings.TrimSpace(cmdReq.RequestedSelection),
+		RuntimeKind:        "bundled",
+		RuntimeSource:      runtimeSource,
+		Backend:            string(resp.Backend),
+		EngineTag:          resp.EngineTag,
+		RuntimeImageID:     resp.RuntimeImageID,
+		ExecutionID:        resp.ExecutionID,
+		ReceiptID:          resp.ReceiptID,
+		ExitCode:           resp.ExitCode,
+		CleanCompletion:    resp.CleanCompletion,
+		StopCode:           stopCode,
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithPythonStageRuntimes(fact)
+	})
+}
+
+func commandPythonEffectCertainty(resp *portablepython.ToolResponse) toolcontract.EffectCertainty {
+	if resp == nil {
+		return toolcontract.NoEffect
+	}
+	certainty := toolcontract.NoEffect
+	if resp.Settlement != nil {
+		if resp.Settlement.PartialFailure != nil || resp.Settlement.PartialFailureError != "" {
+			return toolcontract.EffectUnknown
+		}
+		if len(resp.Settlement.Published) > 0 {
+			certainty = toolcontract.EffectCompleted
+		}
+	}
+	if resp.AdmissionEvidence != nil {
+		for _, request := range resp.AdmissionEvidence.HTTPRecords() {
+			if request.PartialFailure || request.Error != "" || request.Status == 0 {
+				return toolcontract.EffectUnknown
+			}
+			certainty = toolcontract.EffectCompleted
+		}
+	}
+	return certainty
+}
+
+func commandPythonResponseFromTool(resp *portablepython.ToolResponse) command.PythonExecutionResponse {
+	certainty := commandPythonEffectCertainty(resp)
+	beforeEffect := false
+	if resp.Stop != nil && certainty == toolcontract.NoEffect && resp.Usage.GuestWork == 0 {
+		hasAdmissions := resp.AdmissionEvidence != nil && (len(resp.AdmissionEvidence.Admissions()) > 0 || len(resp.AdmissionEvidence.HTTPRecords()) > 0)
+		hasDocs := resp.DocumentEvidence != nil && (len(resp.DocumentEvidence.Reads()) > 0 || len(resp.DocumentEvidence.Publications()) > 0)
+		beforeEffect = !hasAdmissions && !hasDocs
+	}
 	out := command.PythonExecutionResponse{
-		ExitCode: resp.ExitCode,
-		Stdout:   resp.Stdout,
-		Stderr:   resp.Stderr,
+		ExitCode:             resp.ExitCode,
+		Stdout:               resp.Stdout,
+		Stderr:               resp.Stderr,
+		StdoutTruncated:      resp.StdoutTruncated,
+		StderrTruncated:      resp.StderrTruncated,
+		StageStdoutUsed:      resp.StageStdoutUsed,
+		StageStderrUsed:      resp.StageStderrUsed,
+		StageStdoutDelivered: resp.StageStdoutDelivered,
+		StageStderrDelivered: resp.StageStderrDelivered,
+		StageStdoutErr:       resp.StageStdoutErr,
+		StageStderrErr:       resp.StageStderrErr,
+		ExecutionID:          resp.ExecutionID,
+		ReceiptID:            resp.ReceiptID,
+		Backend:              string(resp.Backend),
+		EngineTag:            resp.EngineTag,
+		RuntimeImageID:       resp.RuntimeImageID,
+		EffectCertainty:      certainty,
+		BeforeEffect:         beforeEffect,
 	}
 	if resp.Stop != nil {
 		out.HTTPRequest = stoppedPythonAdmission(resp).Family == pythonruntime.EffectHTTP
@@ -253,8 +388,59 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
 		out.SecretRequestPosition = resp.Stop.SecretRequestPosition
+	} else if code, msg := commandPythonSettlementStop(resp); code != "" {
+		out.StopCode = code
+		out.StopMsg = msg
+		out.BeforeEffect = false
+		if resp.Settlement != nil {
+			out.SettlementPublishedCount = len(resp.Settlement.Published)
+		}
 	}
-	return out, nil
+	return out
+}
+
+func commandPythonSettlementStop(resp *portablepython.ToolResponse) (string, string) {
+	if resp == nil || resp.Stop != nil {
+		return "", ""
+	}
+	hasSettlementFailure := resp.Settlement != nil && (resp.Settlement.PartialFailure != nil ||
+		strings.TrimSpace(resp.Settlement.PartialFailureError) != "" ||
+		len(resp.Settlement.Conflicts) > 0)
+	if !hasSettlementFailure && !(resp.ExitCode == 0 && !resp.CleanCompletion) {
+		return "", ""
+	}
+	reason := ""
+	if resp.Settlement != nil {
+		reason = strings.TrimSpace(resp.Settlement.PartialFailureError)
+		if len(resp.Settlement.Conflicts) > 0 {
+			if reason == "" {
+				reason = "staged workspace write conflicted with concurrent file modification"
+			}
+			return "COMMAND_REVISION_CONFLICT", reason
+		}
+		if resp.Settlement.PartialFailure != nil {
+			if reject := toolrejection.AsToolReject(resp.Settlement.PartialFailure); reject != nil && reject.Code != "" {
+				if reason == "" {
+					reason = reject.Error()
+				}
+				return reject.Code, reason
+			}
+			if errors.Is(resp.Settlement.PartialFailure, fs.ErrPermission) || errors.Is(resp.Settlement.PartialFailure, pythonruntime.ErrnoEROFS) {
+				if reason == "" {
+					reason = resp.Settlement.PartialFailure.Error()
+				}
+				return "WRITE_PATH_DENIED", reason
+			}
+			if reason == "" {
+				reason = resp.Settlement.PartialFailure.Error()
+			}
+			return "TOOL_OWNER_FAILED", reason
+		}
+	}
+	if reason == "" {
+		reason = "python workspace settlement did not complete cleanly"
+	}
+	return "TOOL_OWNER_FAILED", reason
 }
 
 func recordDirectPythonPlaces(out *tools.ToolInvocationOut, resp *portablepython.ToolResponse) {
@@ -282,7 +468,9 @@ func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepytho
 			obs.StreamReferences[stream[span[0]:span[1]]] = struct{}{}
 		}
 	}
-	out.Facts = out.Facts.WithPythonReferencePlaces(obs)
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		o.Facts = o.Facts.WithPythonReferencePlaces(obs)
+	})
 }
 
 func executePortablePython(ctx context.Context, svc *portablepython.Service, tc tools.ToolContext, req portablepython.ToolRequest) (*portablepython.ToolResponse, error) {
@@ -290,7 +478,7 @@ func executePortablePython(ctx context.Context, svc *portablepython.Service, tc 
 	return svc.ExecuteTool(ctx, req)
 }
 
-func (p *portablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
+func (p *PortablePythonRunner) snapshot() (*portablepython.Service, *sandbox.Boundary, pythonhttp.HTTPAuthority, *toolexecution.Secrets) {
 	if p == nil {
 		return nil, nil, pythonhttp.HTTPAuthority{}, nil
 	}
@@ -326,7 +514,7 @@ func buildPortablePythonRequest(
 		AllowNetworkEgress: allowedEffects.Allows(pyEffectNetwork),
 		AllowExternalExec:  allowedEffects.Allows(pyEffectExternalExec),
 	}
-	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, readOnly)
+	roots, rootSpecs := buildPythonRoots(ctx, boundary, tc, initiatingTool, readOnly)
 
 	var mutationDoor pythondocuments.MutationDoor
 	if len(roots) > 0 {
@@ -460,7 +648,7 @@ func registerCommandToolsWithPython(
 	verifyTool **native.VerifyTool,
 	commandOutputTool **command.CommandOutputTool,
 	commandStopTool **command.CommandStopTool,
-	pythonRunner **portablePythonRunner,
+	pythonRunner **PortablePythonRunner,
 ) error {
 	service, err := hostprocess.New()
 	if err != nil {
@@ -472,7 +660,7 @@ func registerCommandToolsWithPython(
 	if err != nil {
 		return err
 	}
-	pyHandler := &portablePythonRunner{service: pythonSvc, boundary: boundary}
+	pyHandler := NewPortablePythonRunner(pythonSvc, boundary, nil, pythonhttp.HTTPAuthority{})
 	if pythonRunner != nil {
 		*pythonRunner = pyHandler
 	}
@@ -491,11 +679,16 @@ func registerCommandToolsWithPython(
 	*commandTool = &command.CommandTool{Runner: runner, Boundary: boundary, FailureTracker: ft, Programs: programs}
 	*verifyTool = &native.VerifyTool{Programs: programs, Inputs: native.ExecutionRevisions{Boundary: boundary}}
 	*commandOutputTool = &command.CommandOutputTool{}
-	*commandStopTool = &command.CommandStopTool{}
-	if err := reg.Register("command", (*commandTool).Run); err != nil {
-		return err
+	*commandStopTool = &command.CommandStopTool{
+		StopPythonPreview: func(ctx context.Context, sessionID, handle string) error {
+			svc, _, _, _ := pyHandler.snapshot()
+			if svc == nil {
+				return fmt.Errorf("%w: portable python service is not configured", pythonadmission.ErrPreviewJobNotFound)
+			}
+			return svc.StopPreviewJobForSession(ctx, sessionID, handle)
+		},
 	}
-	if err := reg.Register("python", pyHandler.Run); err != nil {
+	if err := reg.Register("command", (*commandTool).Run); err != nil {
 		return err
 	}
 	if err := reg.Register("verify", (*verifyTool).Run); err != nil {

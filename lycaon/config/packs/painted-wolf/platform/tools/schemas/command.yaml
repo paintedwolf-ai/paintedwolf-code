@@ -5,20 +5,23 @@ description_effects:
   mutation: >-
     File creation, edits, and redirects.
   external_exec: >-
-    Bare python and python3 use the installed interpreter on the command PATH. Installed programs and `&` jobs cannot open host output paths
+    Installed programs and `&` jobs cannot open host output paths
     (`tool-output/...`); pipe `cat PATH | program`. `"$(native_path -- PATH)"`
     prints a host path and grants nothing.
   external_exec_selector: >-
     `external -- NAME` runs the installed binary that shares a native name.
   network_egress: >-
     HTTP requests with `curl`.
+  python_resolves_secrets: >-
+    In bundled Python, os.environ secret references resolve in requests calls.
 schema:
   type: object
   properties:
     secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     verification: {type: boolean, default: false, description: Whole-program verdict.}
     until_complete: {type: boolean, default: false, description: "Park on timeout and resume with the terminal result."}
-    command: {type: string, description: Bash source.}
+    command: {type: string, description: "Bash source. Bare python/python3 use an active venv first. Otherwise -c, stdin and session-scratch scripts use bundled Python. Other scripts and -m use PATH. Set python_runtime=bundled for saved helpers or path for installed applications. external -- python3 selects PATH for one stage."}
+    python_runtime: {type: string, enum: [auto, bundled, path], default: auto, description: "Python runtime for bare python/python3 stages in this program (auto, bundled, or path)."}
     progress_update:
       type: object
       minProperties: 1

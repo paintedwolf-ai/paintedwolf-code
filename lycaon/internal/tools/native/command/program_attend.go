@@ -1,10 +1,13 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,12 +167,7 @@ func (r *ProgramRuntime) attend(callCtx context.Context, e *programEvaluation) (
 		}
 	}
 	e.call.detach()
-	if out := e.callTC.Effects.Out; out != nil {
-		program := e.run.tc.Effects.Out
-		out.MergeChild(program, tools.MergeProgram)
-		out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
-		out.ProgramRefusal = program.ProgramRefusal
-	}
+	copyProgramEnvelope(e.callTC.Effects.Out, e.run.tc.Effects.Out)
 	r.reviewProgramPathRefusals(callCtx, e.run)
 	stateObservation(e.callTC, e.run.window.fact())
 	stateGitNoRepository(e)
@@ -421,6 +419,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		return programSettlement{}, err
 	}
 	outcome.Refusal = refusal
+	attachPythonStageRuntimes(run.tc.Effects.Out, &outcome)
 	if refusal != nil && outcome.State == "rejected" {
 		run.tc.Effects.Out.ProgramRefusal = &tools.ProgramRefusalVisibility{
 			Code:            refusal.Code,
@@ -432,7 +431,7 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	outcome.LaunchDrafts = run.drafts.Unsaved()
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
-		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
+		stampProgramRun(run.tc, run.source, run.pythonState.runtime, e.paths.Cwd(), outcome, e.verification)
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}
@@ -448,6 +447,50 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 		releaseFeedback()
 	}
 	return settlement, nil
+}
+
+func copyProgramEnvelope(out, program *tools.ToolInvocationOut) {
+	if out == nil || program == nil {
+		return
+	}
+	out.MergeChild(program, tools.MergeProgram)
+	out.CommandProgram, out.SourceRun = program.CommandProgram, program.SourceRun
+	out.ProgramRefusal = program.ProgramRefusal
+	if out.PythonReceiptID == "" && program.PythonReceiptID != "" {
+		out.PythonReceiptID = program.PythonReceiptID
+	}
+}
+
+func attachPythonStageRuntimes(out *tools.ToolInvocationOut, outcome *ProgramOutcome) {
+	if out == nil || outcome == nil {
+		return
+	}
+	out.WithLock(func(o *tools.ToolInvocationOut) {
+		if len(o.Facts.PythonStageRuntimes) == 0 {
+			return
+		}
+		runtimes := append([]guidance.PythonStageRuntimeFact(nil), o.Facts.PythonStageRuntimes...)
+		slices.SortFunc(runtimes, comparePythonStageRuntimeFact)
+		outcome.PythonRuntimes = runtimes
+		if o.PythonReceiptID == "" {
+			for _, rt := range runtimes {
+				if id := strings.TrimSpace(rt.ReceiptID); id != "" {
+					o.PythonReceiptID = id
+					break
+				}
+			}
+		}
+	})
+}
+
+func comparePythonStageRuntimeFact(a, b guidance.PythonStageRuntimeFact) int {
+	if c := cmp.Compare(a.StageExecutionID, b.StageExecutionID); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.ExecutionID, b.ExecutionID); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.ReceiptID, b.ReceiptID)
 }
 
 // programLifetime releases a program's plan and frame once both the tool call
@@ -478,10 +521,19 @@ func (l *programLifetime) settled() {
 	}
 }
 
+func observedBarePythonStage(facts []guidance.PythonStageRuntimeFact) bool {
+	for _, f := range facts {
+		if isBarePythonCommand(f.Command) {
+			return true
+		}
+	}
+	return false
+}
+
 // stampProgramRun states the settled program's run for verification evidence:
 // passed on status 0, failed otherwise, unverifiable when the host stopped it.
 // A program whose jobs still run states nothing.
-func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resolved, outcome ProgramOutcome, verification *programVerificationSource) {
+func stampProgramRun(tc tools.ToolContext, source, pythonRuntime string, cwd projectpaths.Resolved, outcome ProgramOutcome, verification *programVerificationSource) {
 	if tc.Effects.Out == nil {
 		return
 	}
@@ -493,9 +545,12 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	case outcome.Status != 0:
 		verdict = api.SourceVerdictFailed
 	}
+	if strings.TrimSpace(pythonRuntime) == "" {
+		pythonRuntime = PythonRuntimeAuto
+	}
 	run := &tools.SourceRunCapture{
 		CheckID: tc.Identity.ToolCallID, ProgramID: outcome.ProgramID, IsCheck: tc.Execution.VerificationCheck,
-		Command: source, ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
+		Command: source, PythonRuntime: pythonRuntime, PythonStageObserved: observedBarePythonStage(outcome.PythonRuntimes), ExitCode: outcome.Status, Verdict: verdict, Cwd: cwd.DisplayPath,
 		UserIntentID: tc.Turn.UserIntentID, WorkflowRunID: tc.Turn.WorkflowRunID,
 	}
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root

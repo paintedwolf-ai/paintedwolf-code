@@ -198,3 +198,50 @@ func TestNormalizeCWD(t *testing.T) {
 		}
 	}
 }
+
+func TestTrustedBootstrapInterpreterFlags(t *testing.T) {
+	cases := []struct {
+		name      string
+		flags     []string
+		wantFlags []string
+	}{
+		{
+			name:      "default has no extra flags",
+			flags:     nil,
+			wantFlags: []string{"python3", "-I", "-B", "-c"},
+		},
+		{
+			name:      "single -O",
+			flags:     []string{"-O"},
+			wantFlags: []string{"python3", "-I", "-B", "-O", "-c"},
+		},
+		{
+			name:      "double -OO",
+			flags:     []string{"-O", "-O"},
+			wantFlags: []string{"python3", "-I", "-B", "-O", "-O", "-c"},
+		},
+		{
+			name:      "combined -uO deduplicates -I/-B",
+			flags:     []string{"-I", "-B", "-u", "-O"},
+			wantFlags: []string{"python3", "-I", "-B", "-u", "-O", "-c"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			argv, err := BuildBootstrapArgv(BootstrapConfig{
+				Mode:             ModeCode,
+				Code:             "print(1)",
+				InterpreterFlags: tc.flags,
+			})
+			testutil.FailErr(t, "build bootstrap argv", err)
+			if len(argv) != len(tc.wantFlags)+1 {
+				t.Fatalf("argv len=%d (%v), want %d", len(argv), argv[:len(argv)-1], len(tc.wantFlags)+1)
+			}
+			for i, want := range tc.wantFlags {
+				if argv[i] != want {
+					t.Fatalf("argv[%d] = %q, want %q (full prefix: %v)", i, argv[i], want, argv[:len(argv)-1])
+				}
+			}
+		})
+	}
+}

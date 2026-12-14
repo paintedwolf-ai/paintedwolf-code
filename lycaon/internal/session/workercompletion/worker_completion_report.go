@@ -416,7 +416,7 @@ func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionPr
 	if declared == "" {
 		return receipt.Tool == "verify" || receipt.IsCheck
 	}
-	return commandsurface.SameCommandLine(receipt.Command, declared) && receipt.Cwd == "."
+	return commandsurface.SameVerifyRecipe(receipt.Command, receipt.PythonRuntime, receipt.PythonStageObserved, declared, proof.DeclaredPythonRuntime) && receipt.Cwd == "."
 }
 
 // SourceEvidenceView returns the current source-validation obligation.

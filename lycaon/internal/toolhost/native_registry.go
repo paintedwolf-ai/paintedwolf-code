@@ -77,7 +77,7 @@ func buildNativeRegistry(deps buildDeps) (*tools.DefaultRegistry, *nativeToolSer
 	var verifyTool *native.VerifyTool
 	var commandOutputTool *command.CommandOutputTool
 	var commandStopTool *command.CommandStopTool
-	var pythonRunner *portablePythonRunner
+	var pythonRunner *PortablePythonRunner
 
 	if err := registerCommandOperations(reg, deps.nativeConfig); err != nil {
 		return nil, nil, err

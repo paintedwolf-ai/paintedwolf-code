@@ -25,7 +25,7 @@ import (
 func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	f := newComposedProgramFixture(t)
 	// This service cannot execute a guest. Reaching it would return a runtime error.
-	runner := &portablePythonRunner{service: &portablepython.Service{}, boundary: f.Boundary, secrets: f.Runtime.Executor.Secrets}
+	runner := &PortablePythonRunner{service: &portablepython.Service{}, boundary: f.Boundary, secrets: f.Runtime.Executor.Secrets}
 	f.Runtime.PortablePython = runner
 	code := map[string]any{"code": "print('guest started')"}
 	other := errors.New("unrelated loader failure")
@@ -55,7 +55,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 				}
 				return nil, other
 			})
-			raw, err := f.Invoke(t, ctx, "python", code, runner.Run)
+			raw, err := f.Invoke(t, ctx, "command", code, runner.Run)
 			if raw != "" || !errors.Is(err, row.cause) || toolrejection.AsToolReject(err) != nil || reads != 1 {
 				t.Fatalf("Python lookup lost its %s cause or reached the guest", row.name)
 			}
@@ -72,7 +72,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 				ctx, cancel = context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 				defer cancel()
 			}
-			raw, err := f.Invoke(t, ctx, "python", code, runner.Run)
+			raw, err := f.Invoke(t, ctx, "command", code, runner.Run)
 			if raw != "" || !errors.Is(err, ctx.Err()) || toolrejection.AsToolReject(err) != nil {
 				t.Fatalf("Python classified %s as a storage failure", name)
 			}
@@ -84,7 +84,7 @@ func TestPythonBindingLoaderErrorsAtEntries(t *testing.T) {
 	original := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(original) })
-	raw, err := f.Invoke(t, t.Context(), "python", code, runner.Run)
+	raw, err := f.Invoke(t, t.Context(), "command", code, runner.Run)
 	reject := toolrejection.AsToolReject(err)
 	const outage = "SECRET_STORE_UNAVAILABLE"
 	if raw != "" || reject == nil || reject.Code != outage || !reject.BeforeEffect || len(reject.Data) != 0 {

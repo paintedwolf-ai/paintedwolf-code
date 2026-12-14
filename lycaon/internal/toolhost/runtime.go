@@ -146,15 +146,15 @@ func NewRuntime(cfg RuntimeConfig) (*Runtime, error) {
 	executor := toolexecution.NewExecutor(policy, registry, toolprofiles.DefaultToolProfileID)
 
 	executor.Metadata.SetPythonAvailability(runtime.Commands.PortablePythonAvailable)
+	executor.Metadata.SetPythonInventory(runtime.Commands.PortablePythonInventory)
 	runtime.Executor = executor
 	runtime.Authority.reviews = executor.Approvals
 	runtime.Authority.paths = executor.Boundary
 	runtime.Authority.capabilities = executor.Capabilities
 	runtime.Authority.metadata = executor.Metadata
 	runtime.Authority.rejections = executor.Rejections
-	runtime.Commands.setProgramExecutor(executor)
-	runtime.Commands.reviews = executor.Approvals
 	runtime.Commands.paths = executor.Boundary
+	runtime.Commands.setProgramExecutor(executor)
 	runtime.Web.policy = profilePolicy
 
 	runtime.Authority.approvalGate = approvalGate

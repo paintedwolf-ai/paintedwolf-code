@@ -57,7 +57,7 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
 
 	f := programtest.New(t, programtest.Options{})
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &PortablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Runner: hostcmd.NewRunner(), Boundary: f.Boundary, Programs: f.Runtime}}
 	services.SetPortablePython(svc)
 	services.setProgramExecutor(f.Runtime.Executor)
@@ -71,7 +71,7 @@ func TestPythonBindingReadsPerCall(t *testing.T) {
 
 	for _, code := range []string{"print('ready')", "import os; list(os.environ); list(os.environ); os.getenv('MISSING'); print('ready')"} {
 		before, valueBefore := counter.reads.Load(), values.reads.Load()
-		raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": code}, runner.Run)
+		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": code}, runner.Run)
 		testutil.FailErr(t, "run Python for binding count", err)
 		var out portablepython.ToolResponse
 		testutil.FailErr(t, "decode Python result", json.Unmarshal([]byte(raw), &out))

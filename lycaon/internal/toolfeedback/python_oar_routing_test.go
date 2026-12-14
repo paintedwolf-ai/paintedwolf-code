@@ -201,3 +201,143 @@ func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 		}
 	}
 }
+
+func TestOARRenderedBundledUnavailableUnsupportedOptionAndHeldProtections(t *testing.T) {
+	bp := stockBlockPlane(t)
+	extTable := toolreach.NewProgramTable(
+		map[string]bool{"external": true},
+		map[string]map[string]bool{"external": {"dispatch": true}},
+	)
+	reqExtAllowed := toolreach.Offered([]string{"command", "read"}).WithProgramTable(extTable)
+	reqExtDenied := toolreach.Offered([]string{"command", "read"})
+
+	// 1. Typed fact publication: fail-closed when availability booleans are missing,
+	// and strict intersection with captured request eligibility, prior completed/uncertain effects, and held op.
+	checkFacts := func(t *testing.T, tool string, reach toolreach.Request, posture string, data map[string]any, wantPath, wantExt, wantCompleted, wantUncertain bool, wantHeld string) {
+		t.Helper()
+		gc := oar.NewGuardContext()
+		gc.ObserveToolCall(tool, nil)
+		gc.Reach = reach
+		gc.Session.SessionPosture = posture
+		tr := &toolrejection.ToolReject{Code: "COMMAND_PLATFORM_UNAVAILABLE", BeforeEffect: true, Data: data}
+		ApplyToolRejectObservations(gc, tr)
+		publishPythonOARFacts(gc, tr)
+		if got, _ := gc.ObservationData["python_path_alternative_available"].(bool); got != wantPath {
+			t.Fatalf("python_path_alternative_available = %v, want %v (data=%+v)", got, wantPath, gc.ObservationData)
+		}
+		if got, _ := gc.ObservationData["python_external_alternative_available"].(bool); got != wantExt {
+			t.Fatalf("python_external_alternative_available = %v, want %v (data=%+v)", got, wantExt, gc.ObservationData)
+		}
+		if got, _ := gc.ObservationData["python_prior_effects_completed"].(bool); got != wantCompleted {
+			t.Fatalf("python_prior_effects_completed = %v, want %v (data=%+v)", got, wantCompleted, gc.ObservationData)
+		}
+		if got, _ := gc.ObservationData["python_prior_effects_uncertain"].(bool); got != wantUncertain {
+			t.Fatalf("python_prior_effects_uncertain = %v, want %v (data=%+v)", got, wantUncertain, gc.ObservationData)
+		}
+		if got, _ := gc.ObservationData["pending_held_operation_id"].(string); got != wantHeld {
+			t.Fatalf("pending_held_operation_id = %q, want %q", got, wantHeld)
+		}
+	}
+
+	// Missing availability booleans MUST fail closed (false), even when external is on request.
+	checkFacts(t, "command", reqExtAllowed, "", map[string]any{
+		"command":                    "python3",
+		"python_bundled_unavailable": true,
+		"execution_outcome":          "not_started",
+	}, false, false, false, false, "")
+
+	// Host available + external allowed -> both true; execution_outcome alone never implies prior effects.
+	checkFacts(t, "command", reqExtAllowed, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+		"execution_outcome":                     "observed",
+	}, true, true, false, false, "")
+
+	// External denied on request -> both false despite host booleans.
+	checkFacts(t, "command", reqExtDenied, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+	}, false, false, false, false, "")
+
+	// Read-only / Ask posture -> both false.
+	checkFacts(t, "command", reqExtAllowed, "ask", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+	}, false, false, false, false, "")
+
+	// Prior completed effects WITHOUT a held operation -> completed=true, uncertain=false, held="".
+	checkFacts(t, "command", reqExtAllowed, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": false,
+		"program_completed_effects":             1,
+	}, true, false, true, false, "")
+
+	// Uncertain-only effects (no completed effects) -> completed=false, uncertain=true, alternatives suppressed.
+	checkFacts(t, "command", reqExtAllowed, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+		"program_uncertain_effects":             1,
+	}, false, false, false, true, "")
+
+	// Mixed completed + uncertain effects -> both completed=true and uncertain=true, alternatives suppressed.
+	checkFacts(t, "command", reqExtAllowed, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+		"program_completed_effects":             1,
+		"program_uncertain_effects":             1,
+	}, false, false, true, true, "")
+
+	// Held operation -> suppresses both alternatives and preserves held ID.
+	checkFacts(t, "verify", reqExtAllowed, "", map[string]any{
+		"command":                               "python3",
+		"python_bundled_unavailable":            true,
+		"python_path_alternative_available":     true,
+		"python_external_alternative_available": true,
+		"program_completed_effects":             1,
+		"held_operation_id":                     "hold-py-7",
+	}, false, false, true, false, "hold-py-7")
+
+	// 2. Render through real OAR BlockPlane for both command and verify tools.
+	ctxExtAllowed := toolreach.WithRequest(t.Context(), reqExtAllowed)
+	for _, tool := range []string{"command", "verify"} {
+		ref, calls := requireRefusal(t, bp.RejectObservation(ctxExtAllowed, tool, "implement", map[string]any{"command": "python3 -c 'print(1)'", "python_runtime": "bundled"}, &toolrejection.ToolReject{
+			Code:         "COMMAND_PLATFORM_UNAVAILABLE",
+			BeforeEffect: true,
+			Data: map[string]any{
+				"command":                               "python3",
+				"python_bundled_unavailable":            true,
+				"python_path_alternative_available":     true,
+				"python_external_alternative_available": true,
+			},
+		}), "COMMAND_PLATFORM_UNAVAILABLE")
+		if len(calls) != 0 {
+			t.Fatalf("tool=%s unexpected next_calls: %+v", tool, calls)
+		}
+		for _, field := range []string{"what", "cause", "why", "fix", "instead"} {
+			if strings.TrimSpace(ref.Copy[field]) == "" {
+				t.Fatalf("tool=%s refusal missing %s: %+v", tool, field, ref.Copy)
+			}
+		}
+	}
+
+	// 3. Generic non-Python COMMAND_PLATFORM_UNAVAILABLE preserves empty fix/instead.
+	refGeneric, _ := requireRefusal(t, bp.RejectObservation(ctxExtAllowed, "command", "implement", map[string]any{"command": "df ."}, &toolrejection.ToolReject{
+		Code: "COMMAND_PLATFORM_UNAVAILABLE",
+		Data: map[string]any{"command": "df", "capability": "filesystem statistics"},
+	}), "COMMAND_PLATFORM_UNAVAILABLE")
+	if strings.TrimSpace(refGeneric.Copy["fix"]) != "" || strings.TrimSpace(refGeneric.Copy["instead"]) != "" {
+		t.Fatalf("generic COMMAND_PLATFORM_UNAVAILABLE must keep empty fix/instead: %+v", refGeneric.Copy)
+	}
+}

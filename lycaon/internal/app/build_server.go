@@ -58,6 +58,7 @@ func (b *serveBuilder) wireRuntimeServices() error {
 		return err
 	}
 	b.sessions.Manager.SetBackgroundRegistry(b.interactions.Processes)
+	b.sessions.Manager.Processes.SetPythonPreviews(b.execution.Host.Commands)
 	wireProcessOutputWatchProducer(b, b.watchStore())
 	b.sessions.Manager.SetHeldCalls(b.interactions.Calls)
 	b.sessions.Manager.SetPageRegistry(b.interactions.Pages)

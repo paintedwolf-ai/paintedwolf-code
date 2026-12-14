@@ -14,4 +14,4 @@ fix: Review the recorded results before starting another run.
 x-paintedwolf-scenarios:
   - id: python-runtime-stop
     vars:
-      tool: python
+      tool: command

@@ -1,7 +1,6 @@
 package pythonruntime
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -380,10 +379,10 @@ func (r *NativeEngineRuntime) Execute(ctx context.Context, inv Invocation) (*Exe
 	}
 	defer func() { _ = os.RemoveAll(invScratch) }()
 
-	var stderrCapture bytes.Buffer
-	stderrTarget := io.Writer(&stderrCapture)
+	stderrCapture := newCappedCaptureBuffer(maxGuestStderrCaptureBytes)
+	stderrTarget := io.Writer(stderrCapture)
 	if inv.Stderr != nil {
-		stderrTarget = io.MultiWriter(inv.Stderr, &stderrCapture)
+		stderrTarget = io.MultiWriter(inv.Stderr, stderrCapture)
 	}
 	sealedStdout := NewSealedWriter(inv.Stdout, latch, inv.Limits.MaxOutputBytes)
 	sealedStderr := NewSealedWriter(stderrTarget, latch, inv.Limits.MaxOutputBytes)
@@ -484,17 +483,18 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 		return BuildArgv(inv)
 	}
 	return BuildBootstrapArgv(BootstrapConfig{
-		Mode:           inv.Mode,
-		Code:           inv.Code,
-		Script:         inv.Script,
-		Module:         inv.Module,
-		CLI:            inv.CLI,
-		ConsoleEntry:   inv.ConsoleEntry,
-		CWD:            normalizeGuestCWD(r.workspaceMount, inv.CWD),
-		Args:           inv.Args,
-		PackagesMount:  DefaultGuestPackagesMount,
-		ScratchMount:   DefaultGuestScratchMount,
-		HTTPBridgePath: inv.HTTPBridgePath,
+		Mode:             inv.Mode,
+		Code:             inv.Code,
+		Script:           inv.Script,
+		Module:           inv.Module,
+		CLI:              inv.CLI,
+		ConsoleEntry:     inv.ConsoleEntry,
+		CWD:              normalizeGuestCWD(r.workspaceMount, inv.CWD),
+		Args:             inv.Args,
+		InterpreterFlags: inv.InterpreterFlags,
+		PackagesMount:    DefaultGuestPackagesMount,
+		ScratchMount:     DefaultGuestScratchMount,
+		HTTPBridgePath:   inv.HTTPBridgePath,
 	})
 }
 

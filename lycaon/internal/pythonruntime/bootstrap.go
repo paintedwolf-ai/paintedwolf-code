@@ -36,17 +36,18 @@ func OwnsEnvironmentName(name string) bool {
 // zero unclosed workspace write descriptors) — no guest-visible completion
 // nonce or marker is used.
 type BootstrapConfig struct {
-	Mode           ExecutionMode
-	Code           string
-	Script         string
-	Module         string
-	CLI            string
-	ConsoleEntry   string
-	CWD            string
-	Args           []string
-	PackagesMount  string
-	ScratchMount   string
-	HTTPBridgePath string
+	Mode             ExecutionMode
+	Code             string
+	Script           string
+	Module           string
+	CLI              string
+	ConsoleEntry     string
+	CWD              string
+	Args             []string
+	InterpreterFlags []string
+	PackagesMount    string
+	ScratchMount     string
+	HTTPBridgePath   string
 }
 
 // BuildBootstrapArgv returns the isolated CPython argv (`python3 -I -B -c <bootstrap>`)
@@ -58,21 +59,31 @@ func BuildBootstrapArgv(cfg BootstrapConfig) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []string{"python3", "-I", "-B", "-c", src}, nil
+	argv := []string{"python3", "-I", "-B"}
+	for _, flag := range cfg.InterpreterFlags {
+		switch flag {
+		case "-I", "-B":
+			// Already enforced by the isolated WASI bootstrap.
+		case "-O", "-u", "-E", "-s", "-S", "-q":
+			argv = append(argv, flag)
+		}
+	}
+	return append(argv, "-c", src), nil
 }
 
 // TrustedBootstrapSource renders the trusted Python bootstrap preamble for cfg.
 func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 	inv := Invocation{
-		Mode:           cfg.Mode,
-		Code:           cfg.Code,
-		Script:         cfg.Script,
-		Module:         cfg.Module,
-		CLI:            cfg.CLI,
-		ConsoleEntry:   cfg.ConsoleEntry,
-		CWD:            cfg.CWD,
-		Args:           cfg.Args,
-		HTTPBridgePath: cfg.HTTPBridgePath,
+		Mode:             cfg.Mode,
+		Code:             cfg.Code,
+		Script:           cfg.Script,
+		Module:           cfg.Module,
+		CLI:              cfg.CLI,
+		ConsoleEntry:     cfg.ConsoleEntry,
+		CWD:              cfg.CWD,
+		Args:             cfg.Args,
+		InterpreterFlags: cfg.InterpreterFlags,
+		HTTPBridgePath:   cfg.HTTPBridgePath,
 	}
 	if err := inv.Validate(); err != nil {
 		return "", err
@@ -477,6 +488,12 @@ def _pw_bootstrap():
                 raise ImportError("console script callable is outside bundled packages")
             # Resolve and verify the bundled entry before making project imports available.
             sys.path[:] = [cwd] + base_path
+            if cfg["cli"] == "markdown-it" and mod_name == "markdown_it.cli.parse" and hasattr(module, "interactive"):
+                def _pw_markdown_it_stdin():
+                    raw = sys.stdin.buffer.read() if hasattr(sys.stdin, "buffer") else sys.stdin.read().encode("utf-8")
+                    rendered = module.MarkdownIt().render(raw.decode("utf-8", errors="ignore"))
+                    sys.stdout.write(rendered)
+                module.interactive = _pw_markdown_it_stdin
             raise SystemExit(entry())
     except SystemExit as exc:
         if exc.code is not None and exc.code != 0:

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func parseProgram(t *testing.T, source string) commandsurface.ProgramSnapshot {
@@ -48,7 +49,7 @@ func TestVersionOneGrammarIsLoweredWithoutExecution(t *testing.T) {
 	for _, source := range cases {
 		t.Run(source, func(t *testing.T) {
 			p := parseProgram(t, source)
-			if p.Version != 1 || len(p.Statements) == 0 || p.SourceDigest == "" || p.CatalogDigest == "" {
+			if p.Version != toolcontract.LanguageVersion || len(p.Statements) == 0 || p.SourceDigest == "" || p.CatalogDigest == "" {
 				t.Fatalf("incomplete plan: %#v", p)
 			}
 		})
@@ -127,7 +128,7 @@ func TestEncodingVersionsAndAdmissionCeilings(t *testing.T) {
 			t.Fatalf("accepted invalid bytes: %x", source)
 		}
 	}
-	if _, err := commandsurfacetest.Admit(t, []byte(":"), commandsurface.ParseOptions{Version: 2}); err == nil {
+	if _, err := commandsurfacetest.Admit(t, []byte(":"), commandsurface.ParseOptions{Version: toolcontract.LanguageVersion + 1}); err == nil {
 		t.Fatal("accepted unknown version")
 	}
 	for _, source := range []string{strings.Repeat(" ", 65537), strings.Repeat("( ", 100) + ":" + strings.Repeat(" )", 100), "printf " + strings.Repeat("a ", 8500)} {

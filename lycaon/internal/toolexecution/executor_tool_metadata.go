@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -72,9 +71,27 @@ func (e *Metadata) SetPythonAvailability(available func() bool) {
 	e.pythonAvailable = available
 }
 
-// PythonServices observes both host services used for managed requests.
+// SetPythonInventory binds manifest-backed public import names and active image ID.
+func (e *Metadata) SetPythonInventory(inventory func() ([]string, string)) {
+	e.pythonInventory = inventory
+}
+
+// PythonServices observes host services and the active manifest public import
+// inventory used for managed Python stages. PublicImports is nil when the
+// runtime or its manifest is unavailable, and a non-nil empty slice when a
+// validated manifest declares zero public imports.
 func (e *Metadata) PythonServices() toolcontract.PythonServices {
-	return toolcontract.PythonServices{Runtime: e.pythonAvailable != nil && e.pythonAvailable(), Resolver: e.secrets.ResolverAvailable()}
+	runtimeAvail := e.pythonAvailable != nil && e.pythonAvailable()
+	svc := toolcontract.PythonServices{
+		Runtime:  runtimeAvail,
+		Resolver: e.secrets.ResolverAvailable(),
+	}
+	if runtimeAvail && e.pythonInventory != nil {
+		imports, imageID := e.pythonInventory()
+		svc.PublicImports = imports
+		svc.ImageID = imageID
+	}
+	return svc
 }
 
 // List returns tools from the underlying registry filtered by profile when set.
@@ -126,15 +143,6 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 		meta.ArgsSchema = pruneWatchSchema(meta.ArgsSchema, allowed, profileID, filter)
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
-	case "python":
-		effects := e.commandEffectsForFilter(ctx, filter)
-		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
-		if authority.ResolvesSecrets {
-			if clause := strings.TrimSpace(meta.DescriptionEffects["python_resolves_secrets"]); clause != "" {
-				meta.Description += " " + clause
-				meta.DescriptionParts = []string{"base", "python_resolves_secrets"}
-			}
-		}
 	case "command":
 		if len(meta.DescriptionEffects) == 0 {
 			if cfg := e.schemasFor(ctx, ""); cfg != nil {
@@ -143,7 +151,8 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden)
+		effects := e.commandEffectsForFilter(ctx, filter)
+		meta = ProjectCommandMeta(meta, effects, e.externalHidden)
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,

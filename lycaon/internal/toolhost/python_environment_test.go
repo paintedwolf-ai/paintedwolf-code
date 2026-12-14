@@ -44,7 +44,7 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(t.Context())) })
 
 	f := programtest.New(t, programtest.Options{})
-	runner := &portablePythonRunner{boundary: f.Boundary}
+	runner := &PortablePythonRunner{boundary: f.Boundary}
 	services := CommandServices{pythonRunner: runner, commandTool: &command.CommandTool{Programs: f.Runtime}}
 	services.SetPortablePython(svc)
 	services.setProgramExecutor(f.Runtime.Executor)
@@ -57,7 +57,7 @@ func TestGuestEnvironmentRunnerEntries(t *testing.T) {
 
 	direct := func(expected string) bool {
 		t.Helper()
-		raw, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": "import os, sys; print(os.getenv('SERVICE_TOKEN', 'empty') == sys.argv[1])", "args": []string{expected}}, runner.Run)
+		raw, err := f.Invoke(t, t.Context(), "command", map[string]any{"code": "import os, sys; print(os.getenv('SERVICE_TOKEN', 'empty') == sys.argv[1])", "args": []string{expected}}, runner.Run)
 		testutil.FailErr(t, "invoke direct Python", err)
 		var out portablepython.ToolResponse
 		testutil.FailErr(t, "decode direct Python result", json.Unmarshal([]byte(raw), &out))

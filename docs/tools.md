@@ -10,11 +10,11 @@ How the agent's capabilities are shaped, admitted, settled and presented. The mo
 
 ## Model and altitude
 
-`command` is the one entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. A program reaches operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and the process operations; each binds to the subsystem that owns that effect. They appear in receipts, approvals and policy, but an operation identity is never a callable tool name.
+`command` is the single entry point for filesystem work, search, structural edits, Git, HTTP and process inspection. Programs reach operations such as `read`, `grep`, `find`, `edit`, `write`, `jq_edit`, `http_request` and process operations; each binds to its effect owner. Operation identities appear in receipts, approvals and policy, never as callable tool names.
 
-Structured tools exist only where a program cannot carry the host lifecycle: workers and overlays, workflow, source history, decisions put to the person, managed secrets, browser and terminal sessions, waits, verification, Python, recall, scans, web research, and `summarize`, `survey_repo` and `code_rewrite`. One entry point means one admission path, one receipt shape and one set of guards; a structured tool earns its place with a durable lease, a person in the loop or a live resource.
+Structured tools exist only where a program cannot carry the host lifecycle (durable lease, person in the loop, or live resource): workers and overlays, workflow, source history, human decisions, managed secrets, browser and terminal sessions, waits, verification, recall, scans, web research, `summarize`, `survey_repo` and `code_rewrite`.
 
-The preferred call is the highest-level capability that completely expresses the action: a domain tool, then a confined MCP tool, then a `command` program that composes native utilities and confined external processes.
+Prefer the highest-level capability that expresses the action: a domain tool, then a confined MCP tool, then a `command` program composing native utilities and confined external processes.
 
 ### Native catalog
 
@@ -45,28 +45,36 @@ A `command` call is an ordinary bash program (pipes, loops, functions, substitut
 - **Writes are staged, then published.** Overwrite, append and in-place edits capture the target's revision, stage complete output and publish through the write door. A target that changed meanwhile refuses with `COMMAND_REVISION_CONFLICT`; nothing reruns.
 - **No state carries between calls.** Each call starts from its `cwd` and environment; a `cd` or `export` ends with the program.
 
-### Portable command language version 1
+### Portable command language version 2
 
-[`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines the syntax subset, each utility's grammar, effect modes and limits, and the disposition of every stock operation. `./task codegen:tool-command-equivalence` compiles it into the generated `toolcontract` catalog that help, parsing and admission read. Catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go).
+[`command-language-v1/`](../lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/) defines version 2 of the syntax subset, utility grammars (including bare `python`/`python3` stage routing), effect modes, limits and stock operation dispositions. `./task codegen:tool-command-equivalence` compiles it into the `toolcontract` catalog read by help, parsing and admission; catalog facts carry no authority. The evaluator is [`internal/commandprogram`](../lycaon/internal/commandprogram/doc.go). Stored receipts and in-flight authorizations bind to their admitting language version and catalog digest; v1 records are preserved as recorded.
 
 ### HTTP actions
 
-HTTP runs as `curl` in a program, served by the native HTTP owner that every first-party HTTP operation shares: pinned-hop transport, egress approval, loopback and socket authority, and the outbound-secret boundary. TLS verification has no off switch, HTTP is never replayed, and an unsupported flag refuses rather than reaching an installed curl. `wait` handles readiness checks so an agent does not build polling loops.
+HTTP runs as `curl` via the shared native HTTP owner: pinned-hop transport, egress approval, loopback/socket authority and outbound-secret screening. TLS verification cannot be disabled, HTTP never replays, and unsupported flags refuse rather than reaching installed `curl`. Use `wait` for readiness checks instead of polling loops.
 
 ### Web research sources
 
-`web_search` and `fetch_url` read documents; downloads are `curl`. Providers, endpoints and enablement live in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml). Results are untrusted content, marked as data before they reach the model; outbound destination and secret policy still apply ([Privacy](privacy.md)).
+`web_search` and `fetch_url` read documents (`curl` handles downloads); provider definitions live in [`web-research-providers.yaml`](../lycaon/config/packs/painted-wolf/web-research/host/web-research-providers.yaml). Results are marked as untrusted data; destination and secret policy still apply ([Privacy](privacy.md)).
 
 ## Python
 
-The `python` tool runs a bundled, pinned CPython compiled to WebAssembly (WASI), with a fixed package set from its verified image manifest. No Python install is needed, and the guest has no host subprocesses.
+Bare `python`/`python3` stages in `command` and `verify` select their runtime automatically: an active virtual environment wins first; otherwise inline `-c`, stdin, here-docs and session-scratch scripts use bundled WASI CPython, while workspace scripts and `-m` modules use PATH. Explicit paths, project runners and shebangs keep installed process semantics. Pin a frame with `python_runtime=bundled|path`, or one stage with `external -- python3`.
 
-- **A fresh guest per call.** No interpreter state, open file or secret value survives into the next call, so a receipt accounts for everything its call could touch and a failed call leaves nothing behind.
-- **Files cross one boundary.** Reads come through a per-call workspace view, pinned at the revision the call first saw. Writes stay in that view and are published, in order, through the ordinary file-edit path only when the program exits 0 with no host stop; otherwise nothing is published. A file changed outside the call stops publication there as a conflict. Published edits appear in **Files edited** and source history like any agent edit.
-- **Network goes through the native HTTP owner.** `requests` calls receive the same egress approval and screening as `curl`. A managed secret is a reference in `os.environ`, resolved only at credential positions in those requests ([Secrets](secrets.md#value-metadata-and-reference)).
-- **The surface's effects apply.** In a read-only turn Python can run code and read permitted files; writes and network refuse.
+An active venv requires inherited `VIRTUAL_ENV` plus effective `PATH` lookup resolving inside its `bin` directory before following symlinks. Startup snapshots the login-shell `PATH` ([host contract](host-contract.md)), so a login-shell snapshot excluding a launcher-prepended venv is a mismatch, not an active match; headless launchers may set `LYCAON_COMMAND_PATH`.
 
-Each call leaves a durable, screened receipt: files read and changed, conflicts, refusals, network requests, exit and stop. The activity row is titled from `purpose`, fixed at call time, and shows how the call ended from host facts only.
+- **Fresh bundled guest per stage:** No interpreter state, open file or secret carries across stages; streamed bytes, earlier completed effects and possible HTTP effects can survive a failure.
+- **One file boundary:** Reads pin workspace views at first read; writes publish in order on exit 0 with no host stop, refusing concurrent external edits as conflicts. Published edits enter **Files edited** and source history.
+- **Native HTTP egress:** `requests` shares `curl`'s egress approval and screening. Managed secrets in `os.environ` stay references until substituted at credential positions ([Secrets](secrets.md#value-metadata-and-reference)).
+- **Surface effects apply:** Read-only turns allow reads and code; writes and network refuse.
+
+Bundled execution records a durable, screened guest receipt linked to its parent `command`/`verify` invocation; manifest-only `help`/`pip` fast-paths record stage evidence without a guest receipt, and PATH stages record external execution.
+
+### Saved recipes, overlays and external clients
+
+- **Saved `verify.yaml` recipes:** Unmarked recipes resolve to `path` (including verbatim `verify` calls); newly saved recipes record `python_runtime` explicitly (default `auto`).
+- **Blueprints, overlays and clients:** Bash expecting host Python for `-c`, stdin or scratch scripts should set `python_runtime=path` or `external -- python3`.
+- **Historical receipts and authorizations:** v1 receipts keep recorded language, owner and output identities; pending authorizations stay bound to their admitting catalog version and digest.
 
 ## Tool lifecycle
 
@@ -78,19 +86,19 @@ Result prose is presentation. Outcomes, codes, handles, verdicts and evidence ri
 
 ## Surfaces and turn plan
 
-A profile declares what an agent role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets. Coordinator surfaces and session posture narrow it further. The profile answers what may be requested; the effect boundary still decides each effect.
+Profiles declare what a role may request: tools, filesystem scope, `command_effects` (`read_only`, `mutation`, `external_exec`, `network_egress`) and budgets; coordinator surfaces and session posture narrow them further. Profiles govern what may be requested; effect boundaries still decide each effect.
 
-Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions. The provider's schemas, invocation reachability and `request_tools` all read that plan. A surface's `floor` is offered on every call; `loadable` tools join when the turn decision predicts them, `request_tools` asks for them or the chat used them. A call to a tool not offered receives `TOOL_NOT_OFFERED` without running, so the model can load it. A surface that fails to compile is closed, never unrestricted.
+Each model call compiles one typed tool plan from the surface, profile, attached folders, live resources, activations and MCP definitions, shared by provider schemas, reachability and `request_tools`. `floor` tools are always offered; `loadable` tools join when predicted, requested via `request_tools` or used in the chat. Unoffered calls fail with `TOOL_NOT_OFFERED` without running. A surface that fails to compile closes rather than widening.
 
-Calls in one response run together only as their `batch_policy` allows: `serial` for anything that mutates, spawns or holds a resource; `shared` for different bounded reads; `same_tool` for calls to one name. Each keeps its own receipt.
+Calls in one response run concurrently only as `batch_policy` allows: `serial` for mutating, spawning or resource-holding calls; `shared` for distinct bounded reads; `same_tool` for one tool name. Each keeps its own receipt.
 
 ## Long-running work
 
-No one can predict how long a program or repository walk takes, and neither may hold the coordinator. Each gets a bounded foreground wait, then a handle.
+Programs and repository walks cannot block the coordinator; each gets a bounded foreground wait, then a handle.
 
-- **Command jobs.** A program that has not settled after its foreground wait returns `running` with a handle and keeps running in order; nothing starts early or is replayed. `command_output` reads retained output and `command_stop` stops the program and its jobs. A stop is a request, not proof: `stop_requested` is reported apart from `running`. The host stops only processes it launched.
-- **Held calls.** Read-only tools listed under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait. `held_result` reads the outcome and `held_stop` cancels. Only read-only tools may be held, because an effect must settle in the turn that recorded it; a restart ends a held call.
-- **Waits and watches.** `wait` parks the agent without holding a worker slot until a named handle, worker, watch match, HTTP status or port settles it, or its backstop expires. A program blocked only on `sleep` or `wait` parks on the same durable lease, delivered idempotently; after a restart the program settles as interrupted, never replayed. `watch` registers alternatives while work continues; each delivered match mints a citable `watch_match#N` receipt.
+- **Command jobs:** Programs still running after the foreground wait return `running` with a handle and continue in order without replay. `command_output` reads retained output; `command_stop` requests cancellation (`stop_requested` is reported separately from `running`). The host stops only processes it launched.
+- **Held calls:** Read-only tools under `detach_after_budget` (`summarize`, `survey_repo`) return `{"running": true, "handle": "held-1", "tool": "summarize", "waited_ms": 30000}` when they outlive the wait; `held_result` reads the outcome and `held_stop` cancels. Effects must settle in their recording turn, so only read-only tools may detach; restarts end held calls.
+- **Waits and watches:** `wait` parks without holding a worker slot until a handle, worker, watch match, HTTP status, port or backstop fires. Programs blocked only on `sleep`/`wait` share that durable lease (delivered idempotently; interrupted on restart, never replayed). `watch` registers alternatives and mints citable `watch_match#N` receipts.
 
 ### Interactive exec (PTY)
 
