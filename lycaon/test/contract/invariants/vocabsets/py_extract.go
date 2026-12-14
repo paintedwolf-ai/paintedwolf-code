@@ -1,0 +1,175 @@
+package vocabsets
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/lycaon/lycaon/test/contract/invariants"
+	"github.com/odvcencio/gotreesitter"
+)
+
+func extractPythonSets(r *invariants.Run) []LiteralSet {
+	files := r.Tree("scripts", ".py")
+	var out []LiteralSet
+	scanned := 0
+	for _, f := range files {
+		rel := "scripts/" + f.Rel
+		if isTestScriptPath(rel) {
+			continue
+		}
+		scanned++
+		src := f.Bytes()
+		tree, lang, err := invariants.ParseTreeSitter("python", src)
+		if err != nil {
+			r.Fatalf("parse %s: %v", rel, err)
+		}
+		walkPyNode(tree.RootNode(), lang, src, rel, &out)
+		tree.Release()
+	}
+	r.Expect(scanned, "production Python files under scripts/")
+	return out
+}
+
+func walkPyNode(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte, rel string, out *[]LiteralSet) {
+	if node == nil {
+		return
+	}
+	switch node.Type(lang) {
+	case "list", "tuple", "set":
+		if node.Type(lang) == "list" && isPyCommandArgv(node, lang, src) {
+			break
+		}
+		if members, ok := pySequenceStringMembers(node, lang, src); ok {
+			*out = append(*out, LiteralSet{
+				File:    rel,
+				Line:    int(node.StartPoint().Row) + 1,
+				Lang:    "py",
+				Shape:   node.Type(lang),
+				Members: members,
+			})
+		}
+	case "dictionary":
+		if members, ok := pyDictStringKeyMembers(node, lang, src); ok {
+			*out = append(*out, LiteralSet{
+				File:    rel,
+				Line:    int(node.StartPoint().Row) + 1,
+				Lang:    "py",
+				Shape:   "dict",
+				Members: members,
+			})
+		}
+	}
+	count := node.NamedChildCount()
+	for i := 0; i < count; i++ {
+		walkPyNode(node.NamedChild(i), lang, src, rel, out)
+	}
+}
+
+func isPyCommandArgv(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) bool {
+	parent := node.Parent()
+	if parent == nil || parent.Type(lang) != "argument_list" {
+		return false
+	}
+	call := parent.Parent()
+	if call == nil || call.Type(lang) != "call" {
+		return false
+	}
+	fn := call.ChildByFieldName("function", lang)
+	if fn == nil {
+		return false
+	}
+	name := fn.Text(src)
+	return strings.HasPrefix(name, "subprocess.") ||
+		strings.HasSuffix(name, ".run") ||
+		strings.HasSuffix(name, ".check_output") ||
+		strings.HasSuffix(name, ".check_call") ||
+		strings.HasSuffix(name, ".Popen")
+}
+
+func pySequenceStringMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
+	count := node.NamedChildCount()
+	if count < 2 {
+		return nil, false
+	}
+	raw := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		child := node.NamedChild(i)
+		if child.Type(lang) == "comment" {
+			continue
+		}
+		s, ok := pyStringLiteral(child, lang, src)
+		if !ok {
+			return nil, false
+		}
+		raw = append(raw, s)
+	}
+	members := invariants.SortedMembers(raw)
+	if len(members) < 2 {
+		return nil, false
+	}
+	return members, true
+}
+
+func pyDictStringKeyMembers(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) ([]string, bool) {
+	count := node.NamedChildCount()
+	if count < 2 {
+		return nil, false
+	}
+	raw := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		child := node.NamedChild(i)
+		if child.Type(lang) == "comment" {
+			continue
+		}
+		if child.Type(lang) != "pair" {
+			return nil, false
+		}
+		key := child.ChildByFieldName("key", lang)
+		if key == nil {
+			return nil, false
+		}
+		s, ok := pyStringLiteral(key, lang, src)
+		if !ok {
+			return nil, false
+		}
+		raw = append(raw, s)
+	}
+	members := invariants.SortedMembers(raw)
+	if len(members) < 2 {
+		return nil, false
+	}
+	return members, true
+}
+
+func pyStringLiteral(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (string, bool) {
+	if node.Type(lang) != "string" {
+		return "", false
+	}
+	// Reject f-strings with interpolations.
+	for i := 0; i < node.NamedChildCount(); i++ {
+		if node.NamedChild(i).Type(lang) == "interpolation" {
+			return "", false
+		}
+	}
+	raw := node.Text(src)
+	// Strip optional string prefix (r, b, u, f, etc.) when no interpolation is present.
+	trimmed := strings.TrimLeft(raw, "rRuUbBfF")
+	if len(trimmed) < 2 {
+		return "", false
+	}
+	for _, triple := range []string{`"""`, `'''`} {
+		if strings.HasPrefix(trimmed, triple) && strings.HasSuffix(trimmed, triple) && len(trimmed) >= 6 {
+			return trimmed[3 : len(trimmed)-3], true
+		}
+	}
+	q := trimmed[0]
+	if (q != '"' && q != '\'') || trimmed[len(trimmed)-1] != q {
+		return "", false
+	}
+	if q == '"' && !strings.ContainsAny(raw[:len(raw)-len(trimmed)], "rR") {
+		if s, err := strconv.Unquote(trimmed); err == nil {
+			return s, true
+		}
+	}
+	return trimmed[1 : len(trimmed)-1], true
+}
