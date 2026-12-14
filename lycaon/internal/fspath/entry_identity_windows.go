@@ -69,11 +69,3 @@ func FileIdentity(file *os.File) (string, error) {
 
 // StatDevIno extracts the underlying OS device and inode pair from info when available.
 func StatDevIno(os.FileInfo) (uint64, uint64, bool) { return 0, 0, false }
-
-// LinkCount returns 0 for nil and 1 when Unix hard-link metadata is unavailable.
-func LinkCount(info os.FileInfo) uint64 {
-	if info == nil {
-		return 0
-	}
-	return 1
-}
