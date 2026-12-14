@@ -243,8 +243,13 @@ def _cmd_turn(command: str) -> ScriptedTurn:
     )
 
 
-def _divergence(*, selector: str, family_id: str, kind: str, detail: str) -> dict[str, Any]:
-    return {"selector": selector, "family_id": family_id, "kind": kind, "detail": detail}
+def _divergence(*, selector: str, family_id: str, kind: str, detail: str,
+                finding_ref: str | None = None) -> dict[str, Any]:
+    row = {"selector": selector, "family_id": family_id, "kind": kind}
+    if finding_ref is not None:
+        row["finding_ref"] = finding_ref
+    row["detail"] = detail
+    return row
 
 
 def _make_report(
