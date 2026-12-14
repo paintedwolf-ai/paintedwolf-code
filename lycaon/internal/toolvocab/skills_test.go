@@ -655,11 +655,20 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 		RootCount: 1,
 	}, prompts.TurnProjection{
 		ProfileID: "worker",
-		Plan:      plan,
+		Plan:      plan.Promote("secret_generate"),
 		Offered:   []string{"command", "secret_generate"},
 		Declared:  true,
 	})
 	testutil.FailErr(t, "after-promotion reader", err)
+	if !deferredWithLoader.Held()["request_tools"] || deferredWithLoader.Held()["secret_generate"] || !slices.Contains(deferredWithLoader.Requestable(), "secret_generate") {
+		t.Fatalf("deferredWithLoader precondition failed: held=%v requestable=%v", deferredWithLoader.Held(), deferredWithLoader.Requestable())
+	}
+	if deferredWithoutLoader.Held()["request_tools"] || deferredWithoutLoader.Held()["secret_generate"] || !slices.Contains(deferredWithoutLoader.Requestable(), "secret_generate") {
+		t.Fatalf("deferredWithoutLoader precondition failed: held=%v requestable=%v", deferredWithoutLoader.Held(), deferredWithoutLoader.Requestable())
+	}
+	if !afterPromotion.Held()["secret_generate"] || slices.Contains(afterPromotion.Requestable(), "secret_generate") {
+		t.Fatalf("afterPromotion precondition failed: held=%v requestable=%v", afterPromotion.Held(), afterPromotion.Requestable())
+	}
 
 	makeSkill := func(name, anyOf, body string) skills.Skill {
 		return skills.Skill{
@@ -669,7 +678,7 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 			Body:        body,
 		}
 	}
-	const sequencedSecretBody = "Call `request_tools(need=\"secret_generate\")` first, then run `secret_generate`."
+	const deferredSecretBody = "Use `request_tools` to load `secret_generate` when a secret must be generated."
 
 	type admissionStep struct {
 		anyOf  string
@@ -689,12 +698,12 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_revoke, command", reader: deferredWithLoader, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: false},
-				{anyOf: "command", body: sequencedSecretBody, reader: deferredWithLoader, want: true},
+				{anyOf: "command", body: deferredSecretBody, reader: deferredWithLoader, want: true},
 				{anyOf: "command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
-				{anyOf: "command", body: sequencedSecretBody, reader: deferredWithoutLoader, want: false},
+				{anyOf: "command", body: deferredSecretBody, reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
@@ -706,13 +715,13 @@ func TestSkillAdmissionFollowsCapabilityAndMetadataChanges(t *testing.T) {
 				{anyOf: "secret_revoke", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_generate", reader: deferredWithoutLoader, want: false},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithoutLoader, want: false},
-				{anyOf: "command", body: sequencedSecretBody, reader: deferredWithoutLoader, want: false},
+				{anyOf: "command", body: deferredSecretBody, reader: deferredWithoutLoader, want: false},
 				{anyOf: "command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke, command", reader: deferredWithoutLoader, want: true},
 				{anyOf: "secret_revoke", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_generate", reader: deferredWithLoader, want: false},
 				{anyOf: "secret_revoke, secret_generate", reader: deferredWithLoader, want: false},
-				{anyOf: "command", body: sequencedSecretBody, reader: deferredWithLoader, want: true},
+				{anyOf: "command", body: deferredSecretBody, reader: deferredWithLoader, want: true},
 				{anyOf: "secret_revoke", reader: afterPromotion, want: false},
 				{anyOf: "secret_generate", reader: afterPromotion, want: true},
 				{anyOf: "secret_revoke, secret_generate", reader: afterPromotion, want: true},
