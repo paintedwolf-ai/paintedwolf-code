@@ -291,17 +291,6 @@ func (r *Output) finishLiveBudgetReservation(sessionID, handle string) {
 	}
 }
 
-// sessionLiveBudgetTotal returns the current aggregate charged bytes for sessionID.
-func (r *Output) sessionLiveBudgetTotal(sessionID string) int64 {
-	r.liveBudgetMu.Lock()
-	defer r.liveBudgetMu.Unlock()
-	var total int64
-	for _, entry := range r.liveBudget[sessionID] {
-		total += entry.total()
-	}
-	return total
-}
-
 func peakBytes(oldLeaves map[string]int64, files []LiveEndedFile) int64 {
 	seen := make(map[string]bool, len(files))
 	var peak int64

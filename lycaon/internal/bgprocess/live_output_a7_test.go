@@ -72,17 +72,17 @@ func TestVTStripperChunkBoundariesAndMultibyte(t *testing.T) {
 	}
 
 	// Incomplete trailing escape sequence is held back when eof=false and discarded at eof=true.
-	liveOut, _ := StripVT("hello\x1b[31", false)
+	liveOut, _ := StripVTFrom(VTSnapshot{}, "hello\x1b[31", false)
 	if liveOut != "hello" {
 		t.Fatalf("live partial ESC = %q, want %q", liveOut, "hello")
 	}
-	eofOut, _ := StripVT("hello\x1b[31", true)
+	eofOut, _ := StripVTFrom(VTSnapshot{}, "hello\x1b[31", true)
 	if eofOut != "hello" {
 		t.Fatalf("eof partial ESC = %q, want %q", eofOut, "hello")
 	}
 
 	// Stray UTF-8 continuation bytes at the start (e.g. after ring-buffer eviction) are dropped cleanly.
-	evicted, _ := StripVT("\x80\x81clean", true)
+	evicted, _ := StripVTFrom(VTSnapshot{}, "\x80\x81clean", true)
 	if evicted != "clean" {
 		t.Fatalf("stray continuation strip = %q, want %q", evicted, "clean")
 	}
@@ -782,7 +782,7 @@ func TestLiveOutputMidPublicationDisposalFencesWritesAndBudget(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "jobs", proc.Handle, "status.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected fenced disposal to prevent status.json creation, stat err = %v", err)
 	}
-	if got := reg.Output.sessionLiveBudgetTotal("sess-disp"); got != 0 {
+	if got := sessionLiveBudgetTotalForTest(reg.Output, "sess-disp"); got != 0 {
 		t.Fatalf("expected zero session live budget after mid-publication disposal, got %d", got)
 	}
 }
@@ -845,7 +845,7 @@ func TestLiveOutputDisposeSessionJoinsPublisherAndBudget(t *testing.T) {
 	<-disposeDone
 	testutil.FailErr(t, "DisposeSession", disposeErr)
 
-	if got := reg.Output.sessionLiveBudgetTotal("sess-dispose"); got != 0 {
+	if got := sessionLiveBudgetTotalForTest(reg.Output, "sess-dispose"); got != 0 {
 		t.Fatalf("expected zero session live budget after DisposeSession, got %d", got)
 	}
 }
@@ -962,7 +962,7 @@ func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 		t.Fatalf("actual on-disk bytes across all leaves exceeded sessionCap: %d > %d (p1Out=%d p1Net=%d p2Out=%d p2Net=%d)",
 			totalOnDisk, sessionCap, p1OutInfo.Size(), p1NetInfo.Size(), p2OutInfo.Size(), p2NetInfo.Size())
 	}
-	if charged := reg.Output.sessionLiveBudgetTotal("sess-mix"); charged != totalOnDisk {
+	if charged := sessionLiveBudgetTotalForTest(reg.Output, "sess-mix"); charged != totalOnDisk {
 		t.Fatalf("charged budget = %d, want exact on-disk total %d", charged, totalOnDisk)
 	}
 	// Verify no orphaned temporary staging files remain in either job directory.
@@ -975,4 +975,14 @@ func TestLiveOutputMixedGenerationFailureAndOverlappingBudget(t *testing.T) {
 			}
 		}
 	}
+}
+
+func sessionLiveBudgetTotalForTest(o *Output, sessionID string) int64 {
+	o.liveBudgetMu.Lock()
+	defer o.liveBudgetMu.Unlock()
+	var total int64
+	for _, entry := range o.liveBudget[sessionID] {
+		total += entry.total()
+	}
+	return total
 }

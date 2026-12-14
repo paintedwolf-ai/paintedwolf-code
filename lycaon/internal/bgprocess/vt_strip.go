@@ -82,11 +82,6 @@ func (s *VTStripper) StrippedAny() bool {
 	return s.strippedAny
 }
 
-// StripVT strips VT control sequences from text starting in ground state.
-func StripVT(text string, eof bool) (string, bool) {
-	return StripVTFrom(VTSnapshot{}, text, eof)
-}
-
 // StripVTFrom strips VT control sequences from text starting from snap. When
 // eof is false, an incomplete trailing escape sequence or partial UTF-8 rune
 // is held back rather than emitted partially.
