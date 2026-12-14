@@ -32,7 +32,7 @@ import {
   secretRowSummary,
   secretStateLabel,
   originFilterLabel,
-  stateFilterLabel,
+  SECRET_STATE_FILTERS,
 } from "../../settings/security/managed-secrets-copy.ts";
 import {
   DEFAULT_SECRET_FILTER,
@@ -70,7 +70,6 @@ export const SECRETS_PAGE_SIZE = 10;
 
 const COPIED_MS = 1400;
 
-const STATE_FILTERS: SecretStateFilter[] = ["live", "all", "revoked"];
 const ORIGIN_FILTERS: SecretOriginFilter[] = [
   "all",
   "generated",
@@ -676,10 +675,7 @@ export function ManagedSecretsPanel(props: Props) {
               aria-label={C.filterState}
               data-testid="managed-secrets-filter-state"
               value={filter().state}
-              options={STATE_FILTERS.map((state) => ({
-                value: state,
-                label: stateFilterLabel(state),
-              }))}
+              options={SECRET_STATE_FILTERS}
               onValueChange={(value) =>
                 patchFilter({ state: value as SecretStateFilter })
               }

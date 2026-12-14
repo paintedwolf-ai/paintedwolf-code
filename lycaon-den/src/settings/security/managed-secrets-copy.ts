@@ -219,6 +219,8 @@ const STATE_FILTER_LABEL: Record<SecretStateFilter, string> = {
   revoked: "Revoked",
 };
 
+export const SECRET_STATE_FILTERS = Object.entries(STATE_FILTER_LABEL).map(([value, label]) => ({ value, label }));
+
 const USE_OUTCOME_LABEL: Record<ManagedSecretUse["outcome"], string> = {
   resolved: "Substituted",
   revoked: "Refused — revoked",
@@ -253,10 +255,6 @@ export function secretOriginLabel(secret: ManagedSecret): string {
 
 export function originFilterLabel(origin: SecretOriginFilter): string {
   return origin === "all" ? "All" : ORIGIN_LABEL[origin];
-}
-
-export function stateFilterLabel(state: SecretStateFilter): string {
-  return STATE_FILTER_LABEL[state];
 }
 
 export function secretStateLabel(secret: ManagedSecret): string {
