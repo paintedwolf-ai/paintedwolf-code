@@ -428,13 +428,38 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual(batch.batch_prefix([frontend, request("2", ["frontend"], 20)], [busy]), [])
 
     def test_a_request_is_admissible_when_any_of_its_stages_could_start(self):
-        busy = {"ticket": "active", "locks": ["frontend"], "workers": 1, "state": "running", "name": "typecheck"}
-        gate = {"ticket": "1", "kind": "request", "state": "queued", "name": "gate", "compatibility": "a",
-                "queued_at": 1, "admissions": [{"locks": ["frontend"], "workers": 1}, {"locks": [], "workers": 1}],
-                "admission": {"locks": ["frontend"], "workers": 1}}
-        with patch.object(resources, "capacity", return_value=6):
-            self.assertEqual(batch.batch_prefix([gate], [busy]), [gate])
-            self.assertEqual(batch.batch_prefix([{**gate, "admissions": gate["admissions"][:1]}], [busy]), [])
+        exclusive = {"locks": ["frontend"], "workers": 2}
+        profiles = {
+            "build": exclusive, "lint": exclusive,
+            "reader": {**exclusive, "shared_locks": ["frontend"]},
+            "small": {**exclusive, "workers": 1},
+            "other": {**exclusive, "locks": ["backend"]},
+        }
+        plan = {"stages": [{"name": name, "kind": "task"} for name in profiles]}
+        with tempfile.TemporaryDirectory() as root, patch.object(resources, "capacity", return_value=3), \
+                patch.object(planning, "catalog", return_value={"resources": profiles}):
+            queue = execution.Queue(Path(root) / "queue", Path(root) / "history")
+            write_json(queue.history / "durations.json", {
+                "build": {"samples": [80, 80, 80]}, "lint": {"samples": [20, 20, 20]},
+            })
+            admissions = batch.request_admissions(queue, plan, requested=3)
+            self.assertEqual(len(admissions), 4)
+            self.assertEqual(admissions[0]["estimate"], 20)
+            gate = {"ticket": "1", "kind": "request", "state": "queued", "name": "gate",
+                    "compatibility": "a", "queued_at": 1, "admission": admissions[0]}
+            active = {"ticket": "active", "state": "running", "name": "typecheck", "workers": 1}
+            # Each busy host admits exactly one alternative. Losing it would block the whole request.
+            for index, held in (
+                (1, {"locks": ["frontend", "backend"], "shared_locks": ["frontend"]}),
+                (2, {"locks": [], "workers": 2}),
+                (3, {"locks": ["frontend"]}),
+            ):
+                with self.subTest(held=held):
+                    busy = [{**active, **held}]
+                    full = {**gate, "admissions": admissions}
+                    self.assertEqual(batch.batch_prefix([full], busy), [full])
+                    without = {**gate, "admissions": admissions[:index] + admissions[index + 1:]}
+                    self.assertEqual(batch.batch_prefix([without], busy), [])
 
     def test_backfill_passes_a_waiter_only_within_its_expected_start(self):
         now = 1000.0

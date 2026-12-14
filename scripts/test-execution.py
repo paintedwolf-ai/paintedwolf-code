@@ -20,7 +20,7 @@ from verification_advisories import admission_notice
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, blocked_reason, bounded_environment,
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
                                     foreground_git_environment, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
@@ -422,7 +422,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
         workers = reservation.entry["workers"]
         with queue.locked():
             lease.entry.update(workers=workers, reservation=reservation.entry["ticket"],
-                               admission={key: reservation.entry[key] for key in ("locks", "shared_locks", "workers")})
+                               admission=admission_identity(reservation.entry))
             lease.write()
         print(admission_notice(queue, queue.status(), name, reservation.entry), file=sys.stderr, flush=True)
         lease.acquire(reservation)
