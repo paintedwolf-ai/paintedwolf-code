@@ -50,7 +50,7 @@ func TestCompactionRefusesRemovedSummaryFieldsAndKeepsBaseline(t *testing.T) {
 				t.Fatalf("rejected reply leaked into summary: %+v", record.Summary)
 			}
 			var recorded []messageview.ContinuationSource
-			for _, src := range recoverySources(record.Sources, 16) {
+			for _, src := range record.Sources {
 				if src.HasRecordedDetail() {
 					recorded = append(recorded, src)
 				}
