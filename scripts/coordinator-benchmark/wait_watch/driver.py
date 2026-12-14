@@ -21,6 +21,7 @@ REPO_ROOT = BENCHMARK_DIR.parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from harness_requests import tool_call
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
 from capture_storage import checkpoint_closed_store  # noqa: E402
@@ -344,7 +345,7 @@ class WaitWatchDriver:
                 {
                     "id": req["id"],
                     "tool_calls": [
-                        {"id": load_id, "name": "request_tools", "args": {"need": ", ".join(missing)}}
+                        tool_call(load_id, "request_tools", {"need": ", ".join(missing)})
                     ],
                 },
             )

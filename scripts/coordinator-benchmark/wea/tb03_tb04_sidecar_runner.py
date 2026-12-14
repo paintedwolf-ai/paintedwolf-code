@@ -32,6 +32,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
+from harness_requests import tool_call
 from vocab_catalog import worker_unsuccessful
 from wea.observers import (
     wait_child_session,
@@ -254,15 +255,12 @@ def _call_tool_for_submission(
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": name}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": name})]},
         )
         _wait_for_submission(app, db_path, submission_id, lambda: poll_result(load_id), "wea post-restart request_tools")
         req = _wait_for_submission(app, db_path, submission_id, poll_pending, "wea post-restart pending model turn")
     call_id = str(uuid.uuid4())
-    app.request(
-        "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
-    )
+    app.request("/harness/llm/respond", {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]})
     res = _wait_for_submission(app, db_path, submission_id, lambda: poll_result(call_id), "wea post-restart tool result")
     return call_id, res, _extract_refusal_code(res)
 
@@ -384,7 +382,7 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         load_id = str(uuid.uuid4())
         app.request(
             "/harness/llm/respond",
-            {"id": req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+            {"id": req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
         )
         _wait_tool_result(app, sid, load_id)
         req = _wait_pending(app, sid)
@@ -393,9 +391,9 @@ def _park_wait(app: Any, sid: str, *, kind: str = "next_worker_done", timeout_ms
         "/harness/llm/respond",
         {
             "id": req["id"],
-            "tool_calls": [
-                {"id": call_id, "name": "wait", "args": {"timeout_ms": timeout_ms, "conditions": [{"kind": kind}]}}
-            ],
+            "tool_calls": [tool_call(call_id, "wait", {
+                "timeout_ms": timeout_ms, "conditions": [{"kind": kind}],
+            })],
         },
     )
     return call_id

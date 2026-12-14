@@ -13,7 +13,7 @@ import time
 from typing import Any, Mapping, Sequence
 import uuid
 
-from harness_requests import worker_task
+from harness_requests import tool_call, worker_task
 from grounding.sidecar_codes import extract_codes_from_blob
 
 
@@ -283,12 +283,12 @@ def _answer_tool(
     if tool_name not in (req.get("tools") or []):
         client.respond(
             req["id"],
-            tool_calls=[{"id": str(uuid.uuid4()), "name": "request_tools", "args": {"need": tool_name}}],
+            tool_calls=[tool_call(str(uuid.uuid4()), "request_tools", {"need": tool_name})],
         )
         req = client.wait_pending(session_id, timeout=timeout)
     client.respond(
         req["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": tool_name, "args": tool_args}],
+        tool_calls=[tool_call(str(uuid.uuid4()), tool_name, tool_args)],
     )
     return req
 
@@ -312,11 +312,9 @@ def _wait_for_session_pending(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
         time.sleep(0.15)
@@ -356,11 +354,9 @@ def _dispatch_worker_and_get_child(
                 client.respond(
                     pend["id"],
                     tool_calls=[
-                        {
-                            "id": str(uuid.uuid4()),
-                            "name": "wait",
-                            "args": {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
-                        }
+                        tool_call(
+                            str(uuid.uuid4()), "wait", {"timeout_ms": 15000, "conditions": [{"kind": "next_worker_done"}]},
+                        )
                     ],
                 )
             elif psid and psid not in ignore_sessions:
@@ -640,7 +636,7 @@ def _apply_g01_mutation_after_verify(
     gate_path.write_text("package gate\n\nfunc Verify() bool { return true /* rev2 */ }\n", encoding="utf-8")
     client.respond(
         pending_after_verify["id"],
-        tool_calls=[{"id": str(uuid.uuid4()), "name": "command", "args": {"command": "cat -n gate.go"}}],
+        tool_calls=[tool_call(str(uuid.uuid4()), "command", {"command": "cat -n gate.go"})],
     )
     _answer_tool(client, sid, "command", {"command": "echo VERIFY_OK_REV2 gate.go", "verification": True})
     req_after_reverify = client.wait_pending(sid, timeout=120.0)

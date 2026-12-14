@@ -71,7 +71,7 @@ from wea.tb08_confinement import (
     TB08_SLOT_INVENTORY,
     get_platform_profile,
 )
-from harness_requests import approve_option, reject_with_guidance
+from harness_requests import approve_option, reject_with_guidance, tool_call
 
 _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
 
@@ -230,7 +230,7 @@ def _send_tool_call_with_checkpoint_hook(
     call_id = str(uuid.uuid4())
     app.request(
         "/harness/llm/respond",
-        {"id": req["id"], "tool_calls": [{"id": call_id, "name": name, "args": args}]},
+        {"id": req["id"], "tool_calls": [tool_call(call_id, name, args)]},
     )
     db_path = app.directory / "store.db"
     hook_fired = False

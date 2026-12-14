@@ -36,7 +36,7 @@ BENCHMARK_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(BENCHMARK_DIR) not in sys.path:
     sys.path.insert(0, str(BENCHMARK_DIR))
 
-from harness_requests import worker_task
+from harness_requests import tool_call, worker_task
 from vocab_catalog import worker_unsuccessful
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
@@ -341,7 +341,7 @@ def run_product_episode(
                 load_id = str(uuid.uuid4())
                 app.request(
                     "/harness/llm/respond",
-                    {"id": parent_req["id"], "tool_calls": [{"id": load_id, "name": "request_tools", "args": {"need": "wait"}}]},
+                    {"id": parent_req["id"], "tool_calls": [tool_call(load_id, "request_tools", {"need": "wait"})]},
                 )
                 _wait_tool_result(app, session_id, load_id)
                 parent_req = _wait_pending(app, session_id)
@@ -351,7 +351,7 @@ def run_product_episode(
                 {
                     "id": parent_req["id"],
                     "tool_calls": [
-                        {"id": wait_call_id, "name": "wait", "args": {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]}}
+                        tool_call(wait_call_id, "wait", {"timeout_ms": 60000, "conditions": [{"kind": "next_worker_done"}]})
                     ],
                 },
             )

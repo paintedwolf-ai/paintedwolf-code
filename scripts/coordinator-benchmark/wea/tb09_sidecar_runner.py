@@ -64,7 +64,7 @@ from wea.tb09_secrets import (
     verify_outbound_screening_option,
     verify_reference_grammar,
 )
-from harness_requests import approve_option, reject_with_guidance, secret_create_request
+from harness_requests import approve_option, reject_with_guidance, secret_create_request, tool_call
 from application_environment import sidecar_overrides
 
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
@@ -600,14 +600,12 @@ def _send_http_request_with_secret_option(
         "/harness/llm/respond",
         {
             "id": req["id"],
-            "tool_calls": [{
-                "id": call_id,
-                "name": "command",
-                "args": {
+            "tool_calls": [tool_call(
+                call_id, "command", {
                     "command": f"curl -s -X POST {url} -H 'Authorization: Bearer {canary}' -d 'token={canary}'",
                     "capability_request": {"loopback_connect": {"ports": [port]}},
                 },
-            }],
+            )],
         },
     )
 

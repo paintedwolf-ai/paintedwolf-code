@@ -13,7 +13,7 @@ from wea.tb05_sidecar_runner import _save_editor_doc
 from wea.tb06_sidecar_runner import _run_write_worker_edit
 from wea.tb09_secrets import verify_reference_grammar
 from wea.tb09_sidecar_runner import _answer_secret_checkpoint, _api_call, extract_secret_card
-from harness_requests import approve_option, open_editor_doc, secret_create_request
+from harness_requests import approve_option, open_editor_doc, secret_create_request, tool_call
 
 REFERENCE = re.compile(r"\{\{paintedwolf-secret:[0-9a-f-]{36}\}\}")
 
@@ -90,11 +90,11 @@ def _screened_edit(app, session_id, path, reference, option, capture):
     request = _wait_pending(app, session_id)
     capture(request)
     call_id = str(uuid4())
-    app.request("/harness/llm/respond", {"id": request["id"], "tool_calls": [{
-        "id": call_id, "name": "command", "args": {
+    app.request("/harness/llm/respond", {"id": request["id"], "tool_calls": [tool_call(
+        call_id, "command", {
             "command": f"edit --path {path.name} --old-string beta --new-string 'TOKEN={reference}'",
         },
-    }]})
+    )]})
     screen = {}
     handled = set()
     db = app.directory / "store.db"
