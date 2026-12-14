@@ -187,30 +187,20 @@ func (c *Controller) ObserveTurnClock(ev api.TurnClock) {
 
 // ObserveDelivered consumes committed worker and scan edges.
 func (c *Controller) ObserveDelivered(topic api.EventTopic, data json.RawMessage) error {
-	switch topic {
-	case api.EventTopicWorker:
+	if topic == api.EventTopicWorker {
 		var ev api.WorkerEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("decode worker activity: %w", err)
 		}
 		c.setStructuredActive("worker:", ev.WorkerID, ev.Status.IsExecuting())
-	case api.EventTopicScan:
+		return nil
+	}
+	if topic == api.EventTopicScan {
 		var ev api.CodeScanEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("decode scan activity: %w", err)
 		}
 		c.setStructuredActive("scan:", ev.ScanID, ev.Status.IsActive())
-	case api.EventTopicSession, api.EventTopicMessage, api.EventTopicCheckpoint, api.EventTopicBoard,
-		api.EventTopicCost, api.EventTopicLLM, api.EventTopicContinuationNotice, api.EventTopicContinuation,
-		api.EventTopicActivity, api.EventTopicOAR, api.EventTopicProviders, api.EventTopicModelPolicy,
-		api.EventTopicSettings, api.EventTopicWorkflow, api.EventTopicGrounding, api.EventTopicFindings,
-		api.EventTopicProgress, api.EventTopicQueue, api.EventTopicProject, api.EventTopicProjectBackground,
-		api.EventTopicProcess, api.EventTopicPreview, api.EventTopicAttention, api.EventTopicCLIOpen,
-		api.EventTopicSourceChanged, api.EventTopicSourceOperation, api.EventTopicSourceIndex,
-		api.EventTopicFileBriefing, api.EventTopicBriefing, api.EventTopicArtifact, api.EventTopicAgentPresence,
-		api.EventTopicEditorDocument, api.EventTopicPreflight, api.EventTopicTurnClock, api.EventTopicTurnLoad,
-		api.EventTopicChatVault, api.EventTopicSourceView, api.EventTopicWatchUpdated, api.EventTopicWatchRunUpdated:
-	default:
 	}
 	return nil
 }

@@ -366,3 +366,26 @@ func TestChatTitlesFollowRenamesWithOrWithoutPresence(t *testing.T) {
 		t.Fatalf("title after rename = %q", got)
 	}
 }
+
+func TestObserveDeliveredIgnoresUnrelatedTopicsAndRejectsMalformedPayloads(t *testing.T) {
+	tracker, _, rec := newFixture()
+	ctx := t.Context()
+
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicMessage, []byte(`{not-json`)); err != nil {
+		t.Fatalf("unrelated topic returned error: %v", err)
+	}
+	tracker.Settle()
+	rec.mu.Lock()
+	eventCount := len(rec.events)
+	rec.mu.Unlock()
+	if eventCount != 0 {
+		t.Fatalf("unrelated topic published %d events, want 0", eventCount)
+	}
+
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicWorker, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed worker payload = nil error, want decode error")
+	}
+	if err := tracker.ObserveDelivered(ctx, api.EventTopicSourceChanged, []byte(`{not-json`)); err == nil {
+		t.Fatal("malformed source_changed payload = nil error, want decode error")
+	}
+}

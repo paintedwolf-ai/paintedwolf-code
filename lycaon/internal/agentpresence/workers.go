@@ -69,14 +69,15 @@ func (t *Tracker) ObserveDelivered(ctx context.Context, topic api.EventTopic, da
 		return nil
 	}
 	ctx = context.WithoutCancel(ctx)
-	switch topic {
-	case api.EventTopicWorker:
+	if topic == api.EventTopicWorker {
 		var ev api.WorkerEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return err
 		}
 		t.enqueue(func() { t.workerEvent(ctx, ev) })
-	case api.EventTopicSourceChanged:
+		return nil
+	}
+	if topic == api.EventTopicSourceChanged {
 		var ev api.SourceChangesEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return err
@@ -84,17 +85,6 @@ func (t *Tracker) ObserveDelivered(ctx context.Context, topic api.EventTopic, da
 		if ev.WorkspaceKind == api.SourceWorkspaceKindWorker {
 			t.enqueue(func() { t.workerSourceChanges(ctx, ev) })
 		}
-	case api.EventTopicSession, api.EventTopicMessage, api.EventTopicCheckpoint, api.EventTopicBoard,
-		api.EventTopicCost, api.EventTopicLLM, api.EventTopicContinuationNotice, api.EventTopicContinuation,
-		api.EventTopicActivity, api.EventTopicOAR, api.EventTopicScan, api.EventTopicProviders,
-		api.EventTopicModelPolicy, api.EventTopicSettings, api.EventTopicWorkflow, api.EventTopicGrounding,
-		api.EventTopicFindings, api.EventTopicProgress, api.EventTopicQueue, api.EventTopicProject,
-		api.EventTopicProjectBackground, api.EventTopicProcess, api.EventTopicPreview, api.EventTopicAttention,
-		api.EventTopicCLIOpen, api.EventTopicSourceOperation, api.EventTopicSourceIndex, api.EventTopicFileBriefing,
-		api.EventTopicBriefing, api.EventTopicArtifact, api.EventTopicAgentPresence, api.EventTopicEditorDocument,
-		api.EventTopicPreflight, api.EventTopicTurnClock, api.EventTopicTurnLoad, api.EventTopicChatVault,
-		api.EventTopicSourceView, api.EventTopicWatchUpdated, api.EventTopicWatchRunUpdated:
-	default:
 	}
 	return nil
 }
