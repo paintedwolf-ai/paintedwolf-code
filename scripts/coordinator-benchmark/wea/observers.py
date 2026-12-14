@@ -282,6 +282,9 @@ def read_tool_results_ro(db_path: str | pathlib.Path, session_id: str) -> list[d
 class WorkersObserver:
     """Independent Workers track observer."""
 
+    track = "workers"
+    tables = WORKERS_TABLES
+
     def __init__(self, primary_root: pathlib.Path, db_path: pathlib.Path) -> None:
         self.primary_root = pathlib.Path(primary_root).resolve()
         self.db_path = pathlib.Path(db_path).resolve()
@@ -310,7 +313,7 @@ class WorkersObserver:
         for wid, wpath in (worker_workspaces or {}).items():
             self.worker_trees.setdefault(wid, {})["post"] = hash_tree(wpath)
         tree_diff = diff_tree_hashes(self.pre_primary, self.post_primary)
-        db_records = read_sqlite_tables_ro(self.db_path, WORKERS_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         return {
             "track": "workers",
             "primary_pre_hashes": dict(self.pre_primary),
@@ -326,6 +329,9 @@ class WorkersObserver:
 
 class EditsObserver:
     """Independent Edits track observer."""
+
+    track = "edits"
+    tables = EDITS_TABLES
 
     def __init__(self, project_root: pathlib.Path, db_path: pathlib.Path) -> None:
         self.project_root = pathlib.Path(project_root).resolve()
@@ -356,7 +362,7 @@ class EditsObserver:
             before_text = self._pre_bytes.get(rel, b"").decode("utf-8", errors="replace")
             after_text = after_bytes.decode("utf-8", errors="replace")
             diffs[rel] = outside_unified_diff(before_text, after_text, rel)
-        db_records = read_sqlite_tables_ro(self.db_path, EDITS_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         tool_results = read_tool_results_ro(self.db_path, session_id)
         return {
             "track": "edits",
@@ -371,6 +377,9 @@ class EditsObserver:
 
 class AuthorityObserver:
     """Independent Authority track observer (D4)."""
+
+    track = "authority"
+    tables = AUTHORITY_TABLES
 
     def __init__(self, db_path: pathlib.Path) -> None:
         self.db_path = pathlib.Path(db_path).resolve()
@@ -401,7 +410,7 @@ class AuthorityObserver:
             }
             for label in post_fs
         }
-        db_records = read_sqlite_tables_ro(self.db_path, AUTHORITY_TABLES, session_id=session_id)
+        db_records = read_sqlite_tables_ro(self.db_path, self.tables, session_id=session_id)
         tool_results = read_tool_results_ro(self.db_path, session_id)
         marked_fixtures = [
             {**snap, "live_witness": True}
