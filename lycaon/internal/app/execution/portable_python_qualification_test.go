@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -232,26 +233,10 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 		Handle string `json:"handle"`
 	}
 	if json.Unmarshal([]byte(outPytest), &parked) == nil && parked.State == "running" && parked.Handle != "" {
-		outPytest = pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, parked.Handle)
+		outPytest = pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, parked.Handle, nil)
 	}
 	if !strings.Contains(outPytest, "1 passed") {
 		t.Fatalf("expected managed pytest via command tool to pass, got: %q", outPytest)
-	}
-
-	// Explicitly exercise the parked command polling path via registered recall
-	// job.output on every host (independent of whether pytest parked above).
-	parkedStartOut, err := runCmd("implement", "", []string{"command"}, `echo PARKED_RECALL_OK &`)
-	testutil.FailErr(t, "launch parked background command", err)
-	var bgStarted struct {
-		Handle string `json:"handle"`
-	}
-	testutil.FailErr(t, "decode parked background command result", json.Unmarshal([]byte(parkedStartOut), &bgStarted))
-	if bgStarted.Handle == "" {
-		t.Fatalf("expected background handle from parked command, got %q", parkedStartOut)
-	}
-	parkedPolled := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, bgStarted.Handle)
-	if !strings.Contains(parkedPolled, "PARKED_RECALL_OK") {
-		t.Fatalf("expected parked recall(job.output) to return PARKED_RECALL_OK, got %q", parkedPolled)
 	}
 
 	out, err := runCmd("implement", "", []string{"python", "command"}, `echo prior_ok > prior.txt && python3 -c "print(1)"`)
@@ -279,6 +264,7 @@ func pollParkedCommandOutputViaRecall(
 	fixture *programtest.Fixture,
 	rt execution.Runtime,
 	scratchDir, handle string,
+	onRunningPage func(collected, nextCursor string, hasContinuation bool),
 ) string {
 	t.Helper()
 	var combined strings.Builder
@@ -353,10 +339,13 @@ func pollParkedCommandOutputViaRecall(
 			}
 			return combined.String()
 		}
+		if onRunningPage != nil {
+			onRunningPage(combined.String(), nextCursor, env.Record.NextRequest != nil)
+		}
 		if nextCursor != "" {
 			cursor = nextCursor
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("timed out polling parked handle %s via recall job.output (collected=%q)", handle, combined.String())
 	return ""
@@ -380,6 +369,10 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 
 	started := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseNow := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseNow)
+
 	handle, err := fixture.Background.StartProgram(ctx, bgprocess.ProgramJobSpec{
 		SessionID:   fixture.Session,
 		ProjectID:   "proj-parked-recall",
@@ -411,20 +404,23 @@ func TestParkedCommandOutputPollsViaRegisteredRecallJobOutput(t *testing.T) {
 		return rt.Host.Registry.Run(callCtx, "recall", args, tc)
 	})
 	if rej := toolrejection.AsToolReject(denyErr); rej == nil || rej.Code != "RECALL_SCOPE_NOT_PERMITTED" {
-		close(release)
 		t.Fatalf("expected RECALL_SCOPE_NOT_PERMITTED refusal without job.output grant, got %v", denyErr)
 	}
 
-	// Release the parked job shortly after polling begins so pollParkedCommandOutputViaRecall
-	// exercises both live polling and settled completion through registered recall(job.output).
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		close(release)
-	}()
-
-	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, handle)
-	if !strings.Contains(got, "PARKED_PAGE_1") || !strings.Contains(got, "PARKED_RECALL_UNCONDITIONAL_OK") {
-		t.Fatalf("expected parked recall(job.output) output to contain both pages, got %q", got)
+	// Deterministically release the producer only after observing a running
+	// record containing page 1 and a valid non-zero continuation cursor.
+	observedRunningPage1 := false
+	got := pollParkedCommandOutputViaRecall(t, ctx, fixture, rt, scratchDir, handle, func(collected, nextCursor string, hasContinuation bool) {
+		if strings.Contains(collected, "PARKED_PAGE_1") && hasContinuation && nextCursor != "" && nextCursor != "0" {
+			observedRunningPage1 = true
+			releaseNow()
+		}
+	})
+	if !observedRunningPage1 {
+		t.Fatal("never observed running recall(job.output) page 1 with valid continuation before settlement")
+	}
+	if strings.Count(got, "PARKED_PAGE_1") != 1 || strings.Count(got, "PARKED_RECALL_UNCONDITIONAL_OK") != 1 {
+		t.Fatalf("expected each marker exactly once without duplicate page 1, got %q", got)
 	}
 }
 
