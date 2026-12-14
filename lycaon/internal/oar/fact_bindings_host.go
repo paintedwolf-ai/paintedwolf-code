@@ -442,23 +442,32 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	if gc == nil {
 		return nil
 	}
-	if gc.ReviewObservation == nil {
+	var sourceSymbol string
+	var values map[string]any
+	switch {
+	case gc.ReviewObservation != nil:
+		if !gc.ReviewObservation.Authenticated() {
+			return fmt.Errorf("oar review binding: unauthenticated review observation")
+		}
+		sourceSymbol = gc.ReviewObservation.SourceSymbol()
+		values = gc.ReviewObservation.CloneValues()
+	case gc.FromScenario && len(gc.fixtureReviewValues) > 0:
+		sourceSymbol = ReviewDetailSourceSymbol
+		values = gc.fixtureReviewValues
+	default:
 		return nil
 	}
-	if !gc.ReviewObservation.authenticated {
-		return fmt.Errorf("oar review binding: unauthenticated review observation")
-	}
-	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
+	srcPub, err := pub.ForSource(sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}
-	names := make([]string, 0, len(gc.ReviewObservation.values))
-	for name := range gc.ReviewObservation.values {
+	names := make([]string, 0, len(values))
+	for name := range values {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		raw := gc.ReviewObservation.values[name]
+		raw := values[name]
 		var pubErr error
 		if typed, ok := shippedReviewDetailBindings[name]; ok {
 			pubErr = typed.publish(srcPub, raw)

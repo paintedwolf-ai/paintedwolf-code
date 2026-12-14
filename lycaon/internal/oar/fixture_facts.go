@@ -267,7 +267,7 @@ func attachFixtureReviewObservation(gc *GuardContext, decl *EngineDeclaration, f
 		values[f.Name] = decodeFixtureReviewValue(f.Type, raw)
 	}
 	if len(values) > 0 {
-		gc.ReviewObservation = newFixtureReviewObservation(values)
+		gc.fixtureReviewValues = values
 	}
 }
 
