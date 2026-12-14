@@ -11,6 +11,7 @@ import uuid
 
 from scripts.linux_release.support_matrix import nix_systems
 
+from . import records
 from .adapter import construct, nix
 
 
@@ -56,10 +57,10 @@ def cache_fixture():
         built = json.loads(nix("build", "--store", source, "--option", "build-users-group", "", "--no-link", "--json",
                                "--expr", expression, "--option", "max-jobs", "1", "--option", "cores", "1"))
         output = built[0]["outputs"]["out"]
-        request = {"schema_version": 1, "mode": "rehearsal", "version": "0.0.0-rehearsal", "application_commit": "0" * 40,
-                   "flake_lock_sha256": "0" * 64, "system": system, "outputs": [output],
-                   "cache_prefix": f"release-system-tests/{nonce}/nix-cache"}
-        policy = {"schema_version": 1, "mode": "rehearsal", "public_keys": [keys[0]]}
+        request = records.CacheRequest(schema_version=1, mode="rehearsal", version="0.0.0-rehearsal", application_commit="0" * 40,
+                   flake_lock_sha256="0" * 64, system=system, outputs=[output],
+                   cache_prefix=f"release-system-tests/{nonce}/nix-cache")
+        policy = records.CacheTrust(schema_version=1, mode="rehearsal", public_keys=[keys[0]])
         cache = work / "cache"
         report = construct(request, policy, files[0], cache, source_store=source)
         yield CacheFixture(work, system, source, output, keys, files, cache, report)

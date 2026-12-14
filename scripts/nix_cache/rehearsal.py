@@ -7,6 +7,7 @@ import shutil
 
 from scripts.linux_release.support_matrix import nix_systems
 
+from . import records
 from .adapter import construct, nix, path_info, verify
 from .admission import inventory, validate_request
 from .rehearsal_fixture import cache_fixture, local_store
@@ -27,7 +28,7 @@ def main() -> None:
         output, keys, files = fixture.output, fixture.keys, fixture.key_files
         cache, report = fixture.cache, fixture.report
         request = report["request"]
-        policy = {"schema_version": 1, "mode": "rehearsal", "public_keys": [keys[0]]}
+        policy = records.CacheTrust(schema_version=1, mode="rehearsal", public_keys=[keys[0]])
         wrong_system = next(other for other in nix_systems().values() if other != system)
         must_refuse(lambda: construct({**request, "system": wrong_system}, policy, files[0], work / "wrong-system", source_store=source), "a mislabeled architecture")
         if len(report["closure"]) < 2 or not report["closure"][output]["references"]:

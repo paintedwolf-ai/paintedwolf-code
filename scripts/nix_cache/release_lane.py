@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from . import records
 from . import adapter, publication, release_authority
 from scripts.linux_release.support_matrix import nix_systems
 
@@ -72,9 +73,9 @@ def request(source_commit: str, version: str, system: str, outputs: list[str], l
             rehearsal=False, cache_prefix='nix-cache') -> dict:
     if type(rehearsal) is not bool:
         raise ValueError('Nix cache requires an explicit trust mode')
-    return {"schema_version": 1, "mode": "rehearsal" if rehearsal else "production", "version": version, "application_commit": source_commit,
-            "flake_lock_sha256": hashlib.sha256(lock.read_bytes()).hexdigest(), "system": system,
-            "outputs": outputs, "cache_prefix": cache_prefix}
+    return records.CacheRequest(schema_version=1, mode="rehearsal" if rehearsal else "production", version=version, application_commit=source_commit,
+            flake_lock_sha256=hashlib.sha256(lock.read_bytes()).hexdigest(), system=system,
+            outputs=outputs, cache_prefix=cache_prefix)
 
 
 def publish(outputs: dict[str, list[str]], source_commit: str, version: str, work: Path, key: Path, qualified, *,

@@ -9,6 +9,7 @@ import tempfile
 
 from scripts.linux_release.support_matrix import nix_systems
 
+from . import records
 from .adapter import nix
 from .rehearsal import must_refuse
 from .rehearsal_fixture import local_store
@@ -49,9 +50,9 @@ def main():
         built = json.loads(nix("build", "--extra-experimental-features", "flakes", "--store", store,
             "--option", "build-users-group", "", "--option", "max-jobs", "1", "--option", "cores", "1",
             "--no-link", "--json", "--no-write-lock-file", reference + "#packages." + system + ".default"))
-        request = {"schema_version": 1, "version": "0.0.0-rehearsal", "application_commit": commit,
-            "flake_lock_sha256": hashlib.sha256((source / "flake.lock").read_bytes()).hexdigest(),
-            "system": system, "outputs": [built[0]["outputs"]["out"]]}
+        request = records.SourceRequest(schema_version=1, version="0.0.0-rehearsal", application_commit=commit,
+            flake_lock_sha256=hashlib.sha256((source / "flake.lock").read_bytes()).hexdigest(),
+            system=system, outputs=[built[0]["outputs"]["out"]])
         report = describe_verified_source(request, source, source_store=store, rehearsal=True)
         (source / "VERSION").write_text("9.9.9\n")
         if describe_verified_source(request, source, source_store=store, rehearsal=True) != report:
