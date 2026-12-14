@@ -139,7 +139,7 @@ func TestWorkerAssignmentCarriesInventoryIndependentlyOfTheBrief(t *testing.T) {
 	})
 	testutil.FailErr(t, "NewReader web_research without scan.findings", err)
 	if noFindingsReader.Facts()["profile_has_recall_scan_findings"] != false {
-		t.Fatalf("rootless web_research must not authorize scan.findings, got %v", noFindingsReader.Facts()["profile_has_recall_scan_findings"])
+		t.Fatalf("web_research without scan.findings projected must not authorize scan.findings, got %v", noFindingsReader.Facts()["profile_has_recall_scan_findings"])
 	}
 	outNoFindings, err := RenderWorkerTaskAssignment(t.Context(), testInjectRenderer(t), WorkerTaskAssignmentInput{
 		Reader: noFindingsReader, SessionID: "parent", ProjectDir: t.TempDir(), AgentType: "web-researcher", WorkerJobID: "worker",

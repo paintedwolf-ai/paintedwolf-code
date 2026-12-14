@@ -356,9 +356,9 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 	}
 
 	pass := scanbase.FullPass{
-		PassID: "pass-1",
+		ID: "pass-1",
 		Members: []scanbase.FullPassMember{
-			{ScannerID: "sast", State: wire.FullPassMemberWaiting},
+			{ScannerID: "sast", Phase: wire.FullPassMemberWaitingForPass},
 		},
 	}
 	views := scantoolapi.ResultViews{}
@@ -400,30 +400,37 @@ func TestScanPackReceiptsHonorRecallViewReachAndValidFollowUpArgs(t *testing.T) 
 	}
 
 	// Emitted scan_ids cases (pending, incomplete coverage, complete with findings) via ResultViews.Summary.
-	_, handlers, _, store, projectA, _ := setupRecallScanParity(t)
-	now := time.Now().UTC()
+	_, handlers, _, store, projectA, _ := setupScanRecallParityHarness(t, nil)
+	canonA, err := scanbase.CanonicalPath(projectA)
+	testutil.FailErr(t, "canonA", err)
 	pendingID := "scan-pending-reach"
-	testutil.FailErr(t, "seed pending scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
-		ID: pendingID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusRunning,
-		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, StartedAt: now,
-	}))
+	testutil.FailErr(t, "insert pending scan", store.Runs.Insert(t.Context(), wire.CodeScan{
+		ID:            pendingID,
+		CanonicalPath: canonA,
+		ScannerID:     "lycaon-sast",
+		Categories:    []wire.ScanCategory{wire.ScanCategorySecurity},
+		Status:        wire.CodeScanStatusRunning,
+		CreatedAt:     time.Now().UTC(),
+	}, nil, ""))
 	incompleteID := "scan-incomplete-reach"
-	testutil.FailErr(t, "seed incomplete scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
-		ID: incompleteID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusComplete,
-		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, CoverageStatus: wire.ScanCoverageDegraded,
-		StartedAt: now, CompletedAt: &now,
-	}))
-	completeID := "scan-complete-reach"
-	testutil.FailErr(t, "seed complete scan", store.SaveCodeScan(t.Context(), &wire.CodeScan{
-		ID: completeID, ProjectID: projectA, ScannerID: "sast", Status: wire.CodeScanStatusComplete,
-		Categories: []wire.ScanCategory{wire.ScanCategoryCode}, CoverageStatus: wire.ScanCoverageComplete,
-		FindingsCount: 1, StartedAt: now, CompletedAt: &now,
-	}))
-	testutil.FailErr(t, "seed complete finding", store.SaveSecurityFindings(t.Context(), []wire.SecurityFinding{{
-		ID: "f-complete-1", ScanID: completeID, ProjectID: projectA, ScannerID: "sast",
-		Category: wire.ScanCategoryCode, RuleID: "R1", Level: "high", Path: "a.go", StartLine: 1, EndLine: 1,
-		Fingerprint: "fp-complete-1", Message: "issue",
-	}}))
+	testutil.FailErr(t, "insert incomplete scan", store.Runs.Insert(t.Context(), wire.CodeScan{
+		ID:              incompleteID,
+		CanonicalPath:   canonA,
+		ScannerID:       "lycaon-sast",
+		Categories:      []wire.ScanCategory{wire.ScanCategorySecurity},
+		Status:          wire.CodeScanStatusComplete,
+		FindingsCount:   1,
+		FindingsByLevel: map[string]int{"medium": 1},
+		Findings:        []wire.SecurityFinding{findingstest.Finding("R-inc", wire.FindingLevelMedium, "", "inc.go", 1)},
+		Warnings: []wire.ScanWarning{
+			{Kind: "file_partial_semantics", File: "inc.go", StartLine: 1, Construct: "indirect", Message: "partial semantics"},
+		},
+		CreatedAt: time.Now().UTC(),
+	}, nil, ""))
+	completeID := seedCompareScan(t, store, compareSeedOpts{
+		projectDir: projectA,
+		findings:   []wire.SecurityFinding{findingstest.Finding("R-ok", wire.FindingLevelHigh, "", "ok.go", 1)},
+	})
 
 	for _, tc := range []struct {
 		name     string
