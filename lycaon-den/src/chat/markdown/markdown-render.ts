@@ -5,6 +5,8 @@ import { marked, type Token } from "marked";
 import { wrapInScrollportFrame } from "../../platform/scrolling/scrollport-frame-dom.ts";
 import { measureSync } from "../stream/den-main-thread-perf.ts";
 import { transformSanitizedMarkdown } from "./untrusted-markdown.ts";
+import { chatLocationsVersion } from "../../files/source/chat-locations.ts";
+import { outsideRootId } from "../../files/source/outside-namespace.ts";
 import {
   isProjectPathHref,
   renderMarkdownProjectPathLink,
@@ -175,8 +177,11 @@ export function renderMarkdownHtml(
   const requireValidatedProjectPaths =
     opts?.requireValidatedProjectPaths === true;
   const literalHtml = opts?.literalHtml === true;
+  const locationKey = projectId
+    ? `${outsideRootId(projectId) ?? ""}:${chatLocationsVersion()}`
+    : "";
   const cacheKey = typeof source === "string"
-    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
+    ? `${untrusted ? "u" : "t"}${requireValidatedProjectPaths ? "v" : "-"}${literalHtml ? "l" : "-"}${inline ? "i" : "b"}\0${projectId ?? ""}\0${locationKey}\0${citations?.key ?? ""}\0${navigation?.key ?? ""}\0${source}`
     : undefined;
   const cached = cacheKey === undefined ? undefined : markdownHtmlCache.get(cacheKey);
   if (cached !== undefined) return cached;

@@ -191,6 +191,45 @@ describe("projects-store", () => {
     expect(getAppStateSnapshot().cachedProjects?.map((p) => p.id)).toEqual(["p2"]);
   });
 
+  it("reconciles outside root registration across cached, refreshed, and removed projects", async () => {
+    const { outsideRootId } = await import("../files/source/outside-namespace.ts");
+    const { bus } = createBus();
+    const store = createProjectsStore(() => null, bus);
+    store.seedFromSnapshot([
+      {
+        id: "p-cached-drop",
+        name: "Cached Drop",
+        path: "/drop",
+        outside_root_id: "out-cached-drop",
+        is_draft: false,
+        promotion: null,
+        last_opened_at: "2025-01-01T00:00:00Z",
+        created_at: "2025-01-01T00:00:00Z",
+      },
+      {
+        id: "p-refresh",
+        name: "Refresh",
+        path: "/refresh",
+        outside_root_id: "out-cached-old",
+        is_draft: false,
+        promotion: null,
+        last_opened_at: "2025-01-02T00:00:00Z",
+        created_at: "2025-01-01T00:00:00Z",
+      },
+    ]);
+    expect(outsideRootId("p-cached-drop")).toBe("out-cached-drop");
+    expect(outsideRootId("p-refresh")).toBe("out-cached-old");
+
+    store.load([
+      { ...wireProject("/refresh", "p-refresh"), outside_root_id: "out-host-new" },
+    ]);
+    expect(outsideRootId("p-cached-drop")).toBeUndefined();
+    expect(outsideRootId("p-refresh")).toBe("out-host-new");
+
+    store.drop("p-refresh");
+    expect(outsideRootId("p-refresh")).toBeUndefined();
+  });
+
   it("a failed hydrate records the error instead of settling an empty registry", async () => {
     const { bus } = createBus();
     const client = {

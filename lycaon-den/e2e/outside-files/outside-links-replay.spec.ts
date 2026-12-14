@@ -104,9 +104,15 @@ webE2e("draft project outside links open cleanly, dedupe tabs, reveal folders, a
 
     const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
     const locations = transcript.messages.find((m) => m.tool_result?.tool_call_id === writeCall)?.source_context?.locations ?? [];
+    const composeLoc = locations.find((entry) => entry.path.endsWith("/docker-compose.yml"));
     const promLoc = locations.find((entry) => entry.path.endsWith("/prometheus/prometheus.yml"));
+    const dashLoc = locations.find((entry) => entry.path.endsWith("/dashboard.json"));
+    expect(composeLoc?.file_id).toBeTruthy();
     expect(promLoc?.file_id).toBeTruthy();
+    expect(dashLoc?.file_id).toBeTruthy();
+    const composeAbsPath = `/${composeLoc!.path}`;
     prometheusAbsPath = `/${promLoc!.path}`;
+    const dashAbsPath = `/${dashLoc!.path}`;
 
     const closingReply = [
       "Created the monitoring stack:",
@@ -118,16 +124,27 @@ webE2e("draft project outside links open cleanly, dedupe tabs, reveal folders, a
     await respondManualReply(request, sessionId, closingReply);
 
     const prose = liveChatStage(page).locator(".assistant-prose").last();
-    await expect(prose.getByRole("button", { name: "docker-compose.yml", exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(prose.getByRole("button", { name: prometheusAbsPath, exact: true })).toBeVisible();
-    await expect(prose.getByRole("button", { name: "$scratch/dashboard.json", exact: true })).toBeVisible();
-    await expect(prose.getByRole("button", { name: "$scratch/prometheus", exact: true })).toBeVisible();
+    const composeBtn = prose.getByRole("button", { name: "docker-compose.yml", exact: true });
+    const promBtn = prose.getByRole("button", { name: prometheusAbsPath, exact: true });
+    const dashBtn = prose.getByRole("button", { name: "$scratch/dashboard.json", exact: true });
+    const promDirBtn = prose.getByRole("button", { name: "$scratch/prometheus", exact: true });
+    await expect(composeBtn).toBeVisible({ timeout: 15_000 });
+    await expect(promBtn).toBeVisible();
+    await expect(dashBtn).toBeVisible();
+    await expect(promDirBtn).toBeVisible();
+    // Before Files mounts chat locations, outside links show exact host paths.
+    await expect(composeBtn).toHaveAttribute("data-tip", composeAbsPath);
+    await expect(promBtn).toHaveAttribute("data-tip", prometheusAbsPath);
+    await expect(promBtn).toHaveAttribute("data-tip-when-clipped", "");
+    await expect(dashBtn).toHaveAttribute("data-tip", dashAbsPath);
 
     const followUp = await apiPostPrompt(request, sessionId, { text: "Remind me where the dashboard is." });
     expect(followUp.ok(), await followUp.text()).toBe(true);
     await respondManualReply(request, sessionId, "Dashboard path: `@scratch/dashboard.json`.");
     const atScratchProse = liveChatStage(page).locator(".assistant-prose").last();
-    await expect(atScratchProse.getByRole("button", { name: "@scratch/dashboard.json", exact: true })).toBeVisible({ timeout: 15_000 });
+    const atScratchBtn = atScratchProse.getByRole("button", { name: "@scratch/dashboard.json", exact: true });
+    await expect(atScratchBtn).toBeVisible({ timeout: 15_000 });
+    await expect(atScratchBtn).toHaveAttribute("data-tip", dashAbsPath);
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }
@@ -148,6 +165,10 @@ webE2e("draft project outside links open cleanly, dedupe tabs, reveal folders, a
   await expect(tree.locator('.den-files-tree__label--file[aria-current="true"]').filter({ hasText: "prometheus.yml" })).toBeVisible({ timeout: 15_000 });
 
   await returnToChat(page, sessionId);
+  // After Files loads chat locations, tooltips use location labels.
+  await expect(stream.getByRole("button", { name: "docker-compose.yml", exact: true })).toHaveAttribute("data-tip", "@scratch/docker-compose.yml", { timeout: 15_000 });
+  await expect(stream.getByRole("button", { name: "$scratch/dashboard.json", exact: true })).toHaveAttribute("data-tip", "@scratch/dashboard.json");
+  await expect(stream.getByRole("button", { name: "$scratch/prometheus", exact: true })).toHaveAttribute("data-tip", "@scratch/prometheus");
   await stream.getByRole("button", { name: "$scratch/dashboard.json", exact: true }).click();
   await expect(editorContent).toContainText("Metrics Dashboard", { timeout: 15_000 });
   await expect(tree.locator('.den-files-tree__label--file[aria-current="true"]').filter({ hasText: "dashboard.json" })).toBeVisible({ timeout: 15_000 });

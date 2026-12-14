@@ -12,6 +12,11 @@ export function recordOutsideRoot(projectId: string, rootId: string): void {
   bumpOutsideRootVersion(value => value + 1);
 }
 
+export function clearOutsideRoot(projectId: string): void {
+  if (!outsideRoots.delete(projectId)) return;
+  bumpOutsideRootVersion(value => value + 1);
+}
+
 export function outsideRootId(projectId: string): string | undefined {
   outsideRootVersion();
   return outsideRoots.get(projectId);

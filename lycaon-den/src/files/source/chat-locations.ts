@@ -19,6 +19,10 @@ function chatLocations(projectId: string): readonly SourceChatLocation[] {
   return locationsByProject.get(projectId) ?? [];
 }
 
+export function chatLocationsVersion(): number {
+  return locationsVersion();
+}
+
 export function chatLocation(projectId: string, rootId: string): SourceChatLocation | undefined {
   return chatLocations(projectId).find((location) => location.id === rootId);
 }
