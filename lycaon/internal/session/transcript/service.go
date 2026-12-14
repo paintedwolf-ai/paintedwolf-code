@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/navigationref"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -75,9 +76,13 @@ type Reconciler interface {
 }
 type Redactor func(context.Context, api.Message) (api.Message, bool)
 
+// VisibleLocationProvider supplies a chat's visible outside anchors without filesystem work.
+type VisibleLocationProvider func(ctx context.Context, sessionID string) ([]navigationref.VisibleLocation, error)
+
 // Service owns durable transcript writes and their screened projections.
 type Service struct {
 	sweepEvidence           func(context.Context, string, string) ([]secretmatch.Remembered, error)
+	visibleLocations        VisibleLocationProvider
 	sessionStore            Sessions
 	transcriptStore         Transcript
 	turnStore               Turns
@@ -126,3 +131,10 @@ func (m *Service) GetWorkerJobMessages(ctx context.Context, sessionID, jobID str
 }
 
 func (m *Service) SetPageReconciler(reconcile Reconciler) { m.reconcile = reconcile }
+
+// SetVisibleLocations supplies DB-only visible outside anchors for navigation parsing.
+func (m *Service) SetVisibleLocations(provider VisibleLocationProvider) {
+	if m != nil {
+		m.visibleLocations = provider
+	}
+}

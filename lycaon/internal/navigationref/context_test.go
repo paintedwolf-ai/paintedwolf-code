@@ -83,6 +83,35 @@ func BenchmarkContextNavigation(b *testing.B) {
 	}
 }
 
+func BenchmarkVisibleLocationNavigation(b *testing.B) {
+	for _, locations := range []int{4, 32, 128} {
+		b.Run(fmt.Sprint(locations), func(b *testing.B) {
+			p := &project.Project{ID: "p", Outside: project.Root{ID: "outside"}}
+			visible := make([]VisibleLocation, 0, locations)
+			for i := 0; i < locations; i++ {
+				visible = append(visible, VisibleLocation{
+					Anchor:   fmt.Sprintf("var/state/scratch/chat-%d", i),
+					HideDirs: []string{".tmp"},
+				})
+			}
+			var prose strings.Builder
+			for i := 0; i < api.MaxMessageNavigationRefs; i++ {
+				fmt.Fprintf(&prose, "See `/var/state/scratch/chat-%d/dir/file%d.yml`.\n", i%locations, i)
+			}
+			content := prose.String()
+			opts := BuildOptions{VisibleLocations: visible}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				refs := BuildProjectPathReferences(p, content, nil, "", opts)
+				if len(refs) != api.MaxMessageNavigationRefs {
+					b.Fatalf("refs=%d", len(refs))
+				}
+			}
+		})
+	}
+}
+
 func TestOutsidePathsBindOnlyToTheSuppliedFileIdentity(t *testing.T) {
 	p := &project.Project{ID: "p", Outside: project.Root{ID: "outside"}}
 	location := api.NavigationTarget{
@@ -91,8 +120,9 @@ func TestOutsidePathsBindOnlyToTheSuppliedFileIdentity(t *testing.T) {
 	}
 	context := &api.SourceContext{Locations: []api.NavigationTarget{location}}
 	prose := "Updated `/home/fixture/original.txt` and [the file](source://outside/home/fixture/original.txt)."
-	if got := BuildProjectPathReferences(p, prose, nil, ""); len(got) != 0 {
-		t.Fatalf("unbound outside file produced references: %+v", got)
+	got := BuildProjectPathReferences(p, prose, nil, "")
+	if len(got) != 1 || !got[0].Explicit || got[0].Status != api.NavigationUnavailable || got[0].Path != location.Path {
+		t.Fatalf("unbound outside paths must drop inferred prose and keep authored link unavailable: %+v", got)
 	}
 	refs := BuildProjectPathReferences(p, prose, context, "")
 	if len(refs) != 2 {

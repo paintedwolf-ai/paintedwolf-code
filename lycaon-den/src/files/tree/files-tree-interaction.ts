@@ -176,11 +176,21 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   createEffect(() => {
     const request = requestedTreeReveal();
     if (!request || !workspaceSettled() || mountedTreeWorkspace() !== filesWorkspaceId()) return;
+    if (!request.current()) {
+      return { request, address: undefined };
+    }
     const projectId = props.projectId;
     if (request.workspaceKey) {
       return { request, address: { rootId: request.rootId, path: request.path } };
     }
-    return { request, address: treeAddress(projectId, outsideRootId(projectId), request.rootId, request.path) };
+    const outside = outsideRootId(projectId);
+    const address = treeAddress(projectId, outside, request.rootId, request.path);
+    // Cold-start outside reveals wait for the active chat's outside_locations
+    // to be recorded rather than silently dropping the pending request.
+    if (outside && request.rootId === outside && !address) {
+      return;
+    }
+    return { request, address };
   }, (ready) => {
     if (!ready) return;
     const { request, address } = ready;
