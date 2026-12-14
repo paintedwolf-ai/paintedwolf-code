@@ -63,6 +63,12 @@ func (c *fakePhaseClock) waitForAfterCount(t *testing.T, want int) {
 	}
 }
 
+func (c *fakePhaseClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
 func (c *fakePhaseClock) advanceAndFire(d time.Duration) {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
@@ -168,7 +174,7 @@ func TestPhaseTraceHeartbeatCancellationAndIndependentUtilityIdentity(t *testing
 	clock.advanceAndFire(PhaseWaitRepeatHeartbeat)
 	clock.waitForAfterCount(t, 3)
 
-	clock.advanceAndFire(2 * time.Second)
+	clock.advance(2 * time.Second)
 	span.End(context.Canceled, "credential_candidates", 3)
 
 	clock.mu.Lock()

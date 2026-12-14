@@ -57,6 +57,7 @@ func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
 	totalStart := time.Now()
 
 	// Measure each stage separately on the tiny real root.
+	scope := sourcescope.New(root, sourcescope.Options{})
 	var seeds []repochange.WatchDirectory
 	capture := files.harvest.CaptureFiles("proj-1")
 	enumStart := time.Now()
@@ -81,7 +82,7 @@ func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
 				return filepath.SkipDir
 			}
 			probeStart := time.Now()
-			_ = sourcescope.BoundaryPath(root, abs)
+			_ = scope.BoundaryPath(rel, true)
 			report.BoundaryProbeNS += time.Since(probeStart).Nanoseconds()
 			report.ProbeCalls++
 			report.Directories++
@@ -155,7 +156,7 @@ func TestCI01ProducerMatrixTimingsAndQueueAge(t *testing.T) {
 	}
 
 	// Exercise fitted request budget work under a tight budget forcing multi-step fitting.
-	histSvc := history.NewService(nil, nil, nil)
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 	var msgs []api.Message
 	for idx := 0; idx < 16; idx++ {
 		msgs = append(msgs,

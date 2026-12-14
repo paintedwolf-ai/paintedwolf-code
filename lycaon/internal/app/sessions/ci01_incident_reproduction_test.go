@@ -270,7 +270,7 @@ func buildScreenedAnthropicProvider(t *testing.T, baseURL string, files *credent
 	raw := anthropic.New("anthropic", baseURL+"/v1", "test-key", []modelinfo.Entry{{
 		ID: "claude-opus-4-7", ContextLength: 200000, MaxTokens: 4096,
 	}})
-	matcher, err := secretmatch.BuildMatcher(nil)
+	matcher, err := secretmatch.BuildMatcher(secretmatch.Bundled())
 	testutil.FailErr(t, "build matcher", err)
 	rt := &security.Runtime{CredentialFiles: files}
 	_, err = rt.LoadMatcher(t.Context(), matcher)
@@ -281,9 +281,12 @@ func buildScreenedAnthropicProvider(t *testing.T, baseURL string, files *credent
 			ProjectID: projectID, SessionID: rootSessionID, ObserveRootWait: llm.CredentialRootWaitRecorder(ctx),
 		})
 	})
-	reg := llm.NewRegistry()
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.json"))
+	testutil.FailErr(t, "open provider catalog", err)
+	reg, err := llm.NewRegistry(t.Context(), catalog, nil, nil)
+	testutil.FailErr(t, "build provider registry", err)
 	reg.SetOutboundSecretScreen(screen)
-	reg.Register(raw)
+	testutil.FailErr(t, "register anthropic provider", reg.Register(raw))
 	p, err := reg.Get("anthropic")
 	testutil.FailErr(t, "get screened anthropic provider", err)
 	return p
@@ -315,7 +318,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 	asmEngine := &assembly.AssemblyEngine{}
 	asmEngine.SetDeps(assembly.AssemblyDeps{})
 	polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
-	histSvc := history.NewService(nil, nil, nil)
+	histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 	reg := toolstest.NewRegistry()
 	deps := promptloop.PromptLoopDeps{
@@ -358,7 +361,7 @@ func TestCI01UnforcedControlAndSeparateCallIdentities(t *testing.T) {
 		utilDone <- err
 	}()
 
-	res, err := promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+	res, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 		SessionID: sess.ID, Session: sess, TurnID: "turn-unforced-1", AttemptID: "attempt-unforced-1",
 		History:   []api.Message{{Role: api.MessageRoleUser, Content: "Summarize status"}},
 		ProfileID: "explore_readonly",
@@ -622,7 +625,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		sess := &api.Session{ID: "sess-hold-" + name, ProjectID: "proj-1", WorkspacePath: root, WorkspaceRootID: "r1", Posture: api.SessionPostureBuild}
 		polSvc := policyindex.New(nil, ci01PolicyRoots{roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}})
-		histSvc := history.NewService(nil, nil, nil)
+		histSvc := history.New(nil, nil, nil, nil, nil, nil, nil, nil)
 
 		// Optional background source inventory goroutine (A8 control).
 		bgDone := make(chan struct{})
@@ -687,7 +690,7 @@ func TestCI01CoordinatorDependencyHoldsAndGoroutineEdges(t *testing.T) {
 
 		turnDone := make(chan error, 1)
 		go func() {
-			_, err := promptloop.NewPromptLoopForTest(deps).Run(t.Context(), promptloop.PromptRunInput{
+			_, err := promptloop.NewPromptLoop(deps).Run(t.Context(), promptloop.PromptRunInput{
 				SessionID: sess.ID, Session: sess, TurnID: "turn-" + name, AttemptID: "att-" + name,
 				History:   []api.Message{{Role: api.MessageRoleUser, Content: "Check hold"}},
 				ProfileID: "explore_readonly",
