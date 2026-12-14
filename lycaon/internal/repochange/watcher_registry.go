@@ -240,7 +240,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 	r.incarnationSeq++
 	w.incarnation = r.incarnationSeq
 	if r.credConsumers[key] > 0 {
-		w.credRegistered = true
+		w.cred.registered = true
 		if _, ok := w.watched[key]; ok {
 			if w.watchOwners == nil {
 				w.watchOwners = map[string]watchConsumers{}
@@ -255,7 +255,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.credDebounce = newStreamDebouncer(DefaultDebounce, credentialDebounceStream)
 	}
 	w.debounce = r.debounce
-	w.credDebounce = r.credDebounce
+	w.cred.debounce = r.credDebounce
 	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		w.close()

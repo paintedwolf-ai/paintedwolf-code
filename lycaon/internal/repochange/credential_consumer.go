@@ -22,6 +22,40 @@ const (
 	watchConsumerRef
 )
 
+// credentialWatchState tracks credential-consumer registration, shortfall
+// accounting, and debounced delivery for one worktreeWatcher.
+type credentialWatchState struct {
+	registered        bool
+	exhausted         map[string]struct{}
+	exhaustedOverflow int
+	failed            map[string]struct{}
+	failedOverflow    int
+	seedSeq           uint64
+	seedActive        uint64
+	seedFailed        bool
+	debounce          *debouncer
+}
+
+func (s *credentialWatchState) clearAll() {
+	clear(s.exhausted)
+	s.exhaustedOverflow = 0
+	clear(s.failed)
+	s.failedOverflow = 0
+}
+
+func (s *credentialWatchState) forgetTree(path, prefix string) {
+	for missing := range s.exhausted {
+		if missing == path || strings.HasPrefix(missing, prefix) {
+			delete(s.exhausted, missing)
+		}
+	}
+	for missing := range s.failed {
+		if missing == path || strings.HasPrefix(missing, prefix) {
+			delete(s.failed, missing)
+		}
+	}
+}
+
 // maxTrackedCredMissing bounds per-watcher missing-path bookkeeping while
 // preserving exact shortfall counts via credMissingOverflow.
 const maxTrackedCredMissing = 8192
@@ -32,6 +66,7 @@ type CredentialWatchCoverage struct {
 	Root               string
 	Watching           bool
 	Registered         bool
+	Starting           bool
 	Recursive          bool
 	Watched            int
 	Truncated          int
@@ -171,10 +206,10 @@ func (r *watcherRegistry) BeginCredentialSeed(root string) uint64 {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.credSeedSeq++
-	w.credSeedActive = w.credSeedSeq
-	w.credSeedFailed = false
-	return w.credSeedSeq
+	w.cred.seedSeq++
+	w.cred.seedActive = w.cred.seedSeq
+	w.cred.seedFailed = false
+	return w.cred.seedSeq
 }
 
 // EndCredentialSeed clears stale shortfall bookkeeping only when the matching
@@ -192,11 +227,8 @@ func (r *watcherRegistry) EndCredentialSeed(root string, token uint64) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.credSeedActive == token && !w.credSeedFailed {
-		clear(w.credExhausted)
-		w.credExhaustedOverflow = 0
-		clear(w.credFailed)
-		w.credFailedOverflow = 0
+	if w.cred.seedActive == token && !w.cred.seedFailed {
+		w.cred.clearAll()
 	}
 }
 
@@ -282,7 +314,7 @@ func (w *worktreeWatcher) consumersOfLocked(path string) watchConsumers {
 
 func (w *worktreeWatcher) setCredentialRegistered(registered bool) {
 	w.mu.Lock()
-	w.credRegistered = registered
+	w.cred.registered = registered
 	if registered {
 		if _, ok := w.watched[w.root]; ok {
 			if w.watchOwners == nil {
@@ -293,10 +325,7 @@ func (w *worktreeWatcher) setCredentialRegistered(registered bool) {
 		w.mu.Unlock()
 		return
 	}
-	clear(w.credExhausted)
-	w.credExhaustedOverflow = 0
-	clear(w.credFailed)
-	w.credFailedOverflow = 0
+	w.cred.clearAll()
 	w.mu.Unlock()
 	w.releaseConsumer(watchConsumerCredential)
 }
@@ -304,7 +333,7 @@ func (w *worktreeWatcher) setCredentialRegistered(registered bool) {
 func (w *worktreeWatcher) isCredentialRegistered() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return w.credRegistered
+	return w.cred.registered
 }
 
 func (w *worktreeWatcher) isWatchedBy(path string, consumer watchConsumers) bool {
@@ -321,15 +350,15 @@ func (w *worktreeWatcher) recordCredExhausted(path string, liveLoss bool) {
 }
 
 func (w *worktreeWatcher) recordCredExhaustedLocked(path string, liveLoss bool) {
-	w.credSeedFailed = true
-	if w.credExhausted == nil {
-		w.credExhausted = map[string]struct{}{}
+	w.cred.seedFailed = true
+	if w.cred.exhausted == nil {
+		w.cred.exhausted = map[string]struct{}{}
 	}
-	if _, exists := w.credExhausted[path]; !exists {
-		if len(w.credExhausted) < maxTrackedCredMissing {
-			w.credExhausted[path] = struct{}{}
+	if _, exists := w.cred.exhausted[path]; !exists {
+		if len(w.cred.exhausted) < maxTrackedCredMissing {
+			w.cred.exhausted[path] = struct{}{}
 		} else {
-			w.credExhaustedOverflow++
+			w.cred.exhaustedOverflow++
 		}
 		if liveLoss {
 			w.lossEpoch++
@@ -340,19 +369,19 @@ func (w *worktreeWatcher) recordCredExhaustedLocked(path string, liveLoss bool) 
 func (w *worktreeWatcher) recordCredFailed(path string, liveLoss bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.credSeedFailed = true
+	w.cred.seedFailed = true
 	if w.watchLimit {
 		w.recordCredExhaustedLocked(path, liveLoss)
 		return
 	}
-	if w.credFailed == nil {
-		w.credFailed = map[string]struct{}{}
+	if w.cred.failed == nil {
+		w.cred.failed = map[string]struct{}{}
 	}
-	if _, exists := w.credFailed[path]; !exists {
-		if len(w.credFailed) < maxTrackedCredMissing {
-			w.credFailed[path] = struct{}{}
+	if _, exists := w.cred.failed[path]; !exists {
+		if len(w.cred.failed) < maxTrackedCredMissing {
+			w.cred.failed[path] = struct{}{}
 		} else {
-			w.credFailedOverflow++
+			w.cred.failedOverflow++
 		}
 		if liveLoss {
 			w.lossEpoch++
@@ -363,16 +392,16 @@ func (w *worktreeWatcher) recordCredFailed(path string, liveLoss bool) {
 func (w *worktreeWatcher) clearCredMissing(path string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.credExhausted, path)
-	delete(w.credFailed, path)
+	delete(w.cred.exhausted, path)
+	delete(w.cred.failed, path)
 }
 
 func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 	healthy := w.verifyRootHealth()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	exhausted := len(w.credExhausted) + w.credExhaustedOverflow
-	failed := len(w.credFailed) + w.credFailedOverflow
+	exhausted := len(w.cred.exhausted) + w.cred.exhaustedOverflow
+	failed := len(w.cred.failed) + w.cred.failedOverflow
 	missing := exhausted + failed
 	credWatched := 0
 	for path := range w.watched {
@@ -381,13 +410,14 @@ func (w *worktreeWatcher) credentialCoverage() CredentialWatchCoverage {
 			credWatched++
 		}
 	}
-	live := healthy && !w.closed && !w.faulted && !w.overflowed && !w.starting && w.credRegistered
+	live := healthy && !w.closed && !w.faulted && !w.overflowed && !w.starting && w.cred.registered
 	complete := live && missing == 0 && !w.watchLimit
 	stableIncomplete := live && !complete && failed == 0 && (exhausted > 0 || w.watchLimit)
 	return CredentialWatchCoverage{
 		Root:               w.root,
 		Watching:           !w.closed,
-		Registered:         w.credRegistered,
+		Registered:         w.cred.registered,
+		Starting:           w.starting,
 		Recursive:          w.recursive,
 		Watched:            credWatched,
 		Truncated:          missing,
@@ -461,7 +491,7 @@ func (w *worktreeWatcher) releaseConsumer(consumer watchConsumers) {
 }
 
 func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev fsnotify.Event, relSlash string) {
-	if !w.isCredentialRegistered() || w.credDebounce == nil {
+	if !w.isCredentialRegistered() || w.cred.debounce == nil {
 		return
 	}
 	if isGitMetadataPath(relSlash) || IsPrivatePath(ev.Name) {
@@ -474,10 +504,10 @@ func (w *worktreeWatcher) handleCredentialBoundaryEvent(ctx context.Context, ev 
 	isDir := statErr == nil && info.IsDir()
 	if ev.Op&fsnotify.Create != 0 && isDir && !w.recursive && !w.isWatchedBy(ev.Name, watchConsumerCredential) {
 		changes := w.adoptCredentialTree(ev.Name, relSlash)
-		w.credDebounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
+		w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, changes, SourceWatcher)
 		return
 	}
-	w.credDebounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
+	w.cred.debounce.NotifyWorktreeChanges(ctx, w.root, []WorktreeChange{{Path: relSlash, Kind: classifyWatcherChange(ev.Op, isDir, statErr)}}, SourceWatcher)
 }
 
 // adoptCredentialTree installs credential-consumer watches on a newly created

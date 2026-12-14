@@ -288,6 +288,8 @@ func TestCredentialBoundaryPrePublicationHoldBlocksCurrentAndAwait(t *testing.T)
 		repochange.CloseRoot(root)
 	})
 	testutil.FailErr(t, "initial await", awaitCredentials(t.Context(), files))
+	testutil.WaitFor(t, "credential watcher complete", func() bool { return repochange.CredentialCoverage(root).Complete })
+	testutil.FailErr(t, "post-startup await", awaitCredentials(t.Context(), files))
 
 	// Wire model screen with both waiting and non-waiting evidence readers to verify
 	// FreshBasis(allowWait=false) returns BasisWouldWait during the pre-publication hold.
@@ -491,49 +493,53 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 		return cov
 	}
 
-	// 1. Initial registration failure: Await completes its own fresh full pass
-	// without spinning, Current() stays false (no 15-minute exception), and
-	// a second Await performs another full pass.
-	testutil.FailErr(t, "initial await under registration failure", awaitCredentials(t.Context(), files))
+	// 1. Initial registration failure (with a rotation behind the walker during
+	// enumeration): Await must fail closed after bounded retries (zero silent
+	// admission!), Current() stays false, and repeated ordinary waiters observe
+	// the preserved failure with zero extra scans.
+	var scanCount int
+	rotated := false
+	files.index.onScan = func(_, _ string) {
+		covMu.Lock()
+		scanCount++
+		shouldRotate := !rotated
+		rotated = true
+		covMu.Unlock()
+		if shouldRotate {
+			// Simulate a silent rotation behind the walker under failed registration.
+			_ = os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=cov-fail-rot-2222\n"), 0o600)
+		}
+	}
+	if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageUnavailable) {
+		t.Fatalf("await under registration failure = %v, want errCredentialCoverageUnavailable", err)
+	}
 	cur, err := files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current under registration failure", err)
 	if cur {
 		t.Fatal("non-capacity registration failure wrongly inherited freshness")
 	}
-	passes := func() int {
-		files.index.mu.Lock()
-		defer files.index.mu.Unlock()
-		return files.index.roots[credentialRootKey("proj-1", "r1")].passes
-	}
-	if got := passes(); got != 1 {
-		t.Fatalf("passes after first await = %d, want 1", got)
-	}
-	testutil.FailErr(t, "second await under registration failure", awaitCredentials(t.Context(), files))
-	if got := passes(); got != 2 {
-		t.Fatalf("second await under registration failure did not re-walk: passes=%d", got)
+	covMu.Lock()
+	scansAfterFirst := scanCount
+	covMu.Unlock()
+	if scansAfterFirst != maxInvalidatedRepairs {
+		t.Fatalf("initial registration failure ran %d scans, want %d", scansAfterFirst, maxInvalidatedRepairs)
 	}
 
-	// 2. Sustained loss during scan: bumping LossEpoch on every scan stops
-	// after maxInvalidatedRepairs (2) and returns a retryable error with no spin.
-	var scanCount int
-	files.index.onScan = func(_, _ string) {
-		covMu.Lock()
-		scanCount++
-		cov.LossEpoch++
-		covMu.Unlock()
-	}
-	if err := awaitCredentials(t.Context(), files); err == nil {
-		t.Fatal("sustained loss during scan was admitted as ready")
+	// Repeated ordinary waiters and Start must preserve the failure without spinning.
+	for attempt := range 3 {
+		if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageUnavailable) {
+			t.Fatalf("repeat waiter %d = %v, want preserved errCredentialCoverageUnavailable", attempt, err)
+		}
 	}
 	covMu.Lock()
-	gotScans := scanCount
+	scansAfterRepeats := scanCount
 	covMu.Unlock()
-	if gotScans != maxInvalidatedRepairs {
-		t.Fatalf("loss-during-scan ran %d passes, want %d", gotScans, maxInvalidatedRepairs)
+	if scansAfterRepeats != scansAfterFirst {
+		t.Fatalf("repeated waiters triggered rebuild spin: scans=%d -> %d", scansAfterFirst, scansAfterRepeats)
 	}
 
-	// 3. Recovery: coverage becomes Complete and stable -> next Await succeeds
-	// and Current() becomes true.
+	// 2. Recovery once coverage is restored: next Await succeeds, observes the
+	// rotated value, and Current() becomes true.
 	files.index.onScan = nil
 	covMu.Lock()
 	cov.RegistrationFailed = false
@@ -541,11 +547,58 @@ func TestCredentialCoverageInitialRegistrationFailureLossDuringScanAndRecovery(t
 	cov.Complete = true
 	covMu.Unlock()
 
-	testutil.FailErr(t, "await after recovery", awaitCredentials(t.Context(), files))
+	testutil.FailErr(t, "await after registration recovery", awaitCredentials(t.Context(), files))
 	cur, err = files.Current(t.Context(), "proj-1")
 	testutil.FailErr(t, "current after recovery", err)
 	if !cur {
 		t.Fatal("recovered complete coverage did not report Current=true")
+	}
+	if !activeCredentialSecrets(files, "proj-1")["cov-fail-rot-2222"] {
+		t.Fatal("recovery pass did not capture value rotated while coverage was unavailable")
+	}
+
+	// 3. Sustained loss during scan: bumping LossEpoch on every scan stops
+	// after maxInvalidatedRepairs (2) and preserves errCredentialCoverageLost
+	// across repeated waiters until deliberate retry or fresh incarnation.
+	covMu.Lock()
+	scanCount = 0
+	cov.LossEpoch++ // invalidate current root to trigger repair
+	covMu.Unlock()
+	files.index.onScan = func(_, _ string) {
+		covMu.Lock()
+		scanCount++
+		cov.LossEpoch++
+		covMu.Unlock()
+	}
+	if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageLost) {
+		t.Fatalf("sustained loss during scan = %v, want errCredentialCoverageLost", err)
+	}
+	covMu.Lock()
+	gotScans := scanCount
+	covMu.Unlock()
+	if gotScans != maxInvalidatedRepairs {
+		t.Fatalf("loss-during-scan ran %d passes, want %d", gotScans, maxInvalidatedRepairs)
+	}
+	// Repeated waiter still observes preserved failure without running another scan.
+	if err := awaitCredentials(t.Context(), files); !errors.Is(err, errCredentialCoverageLost) {
+		t.Fatalf("repeat waiter after loss = %v, want preserved errCredentialCoverageLost", err)
+	}
+	covMu.Lock()
+	if scanCount != gotScans {
+		t.Fatalf("repeat waiter after loss triggered extra scan: %d -> %d", gotScans, scanCount)
+	}
+	covMu.Unlock()
+
+	// Fresh incarnation (verified coverage restoration) recovers cleanly.
+	files.index.onScan = nil
+	covMu.Lock()
+	cov.Incarnation++
+	covMu.Unlock()
+	testutil.FailErr(t, "await after incarnation recovery", awaitCredentials(t.Context(), files))
+	cur, err = files.Current(t.Context(), "proj-1")
+	testutil.FailErr(t, "current after incarnation recovery", err)
+	if !cur {
+		t.Fatal("recovered incarnation did not report Current=true")
 	}
 }
 
