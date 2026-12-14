@@ -96,14 +96,14 @@ type controlledChannelWatcher struct {
 	errors chan error
 }
 
-func (w *controlledChannelWatcher) Add(string) error                   { return nil }
-func (w *controlledChannelWatcher) Remove(string) error                { return nil }
-func (w *controlledChannelWatcher) WatchList() []string                { return nil }
-func (w *controlledChannelWatcher) HasWatch(string) bool               { return true }
+func (w *controlledChannelWatcher) Add(string) error                    { return nil }
+func (w *controlledChannelWatcher) Remove(string) error                 { return nil }
+func (w *controlledChannelWatcher) WatchList() []string                 { return nil }
+func (w *controlledChannelWatcher) HasWatch(string) bool                { return true }
 func (w *controlledChannelWatcher) EventChannel() <-chan fsnotify.Event { return w.events }
-func (w *controlledChannelWatcher) ResyncChannel() <-chan struct{}     { return w.resync }
-func (w *controlledChannelWatcher) ErrorChannel() <-chan error         { return w.errors }
-func (w *controlledChannelWatcher) Close() error                       { return nil }
+func (w *controlledChannelWatcher) ResyncChannel() <-chan struct{}      { return w.resync }
+func (w *controlledChannelWatcher) ErrorChannel() <-chan error          { return w.errors }
+func (w *controlledChannelWatcher) Close() error                        { return nil }
 
 func TestFSEventsMissingTargetFailsBoundedEvenAfterResync(t *testing.T) {
 	w := &controlledChannelWatcher{

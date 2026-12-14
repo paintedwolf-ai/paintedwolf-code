@@ -142,9 +142,7 @@ func wantWatcherEvent(t *testing.T, w platformWatcher, target string) {
 
 func wantWatcherEventCtx(t *testing.T, ctx context.Context, w platformWatcher, target string) {
 	t.Helper()
-	if err := awaitWatcherEvent(ctx, w, target); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "await watcher event", awaitWatcherEvent(ctx, w, target))
 }
 
 func awaitWatcherEvent(ctx context.Context, w platformWatcher, target string) error {
