@@ -153,35 +153,7 @@ func verifyGroupedVocabsGo(r *invariants.Run, declared map[string]groupedVocabDe
 		}
 	}
 
-	// Verify that production Go code actually consumes generated group predicates
-	// or group slice accessors (non-empty consumer selection).
-	goConsumers := 0
-	for _, p := range r.TypedPackages("internal", "cmd") {
-		for _, obj := range p.Info.Uses {
-			fn, ok := obj.(*types.Func)
-			if !ok || fn.Pkg() == nil {
-				continue
-			}
-			pkgFuncs := wantGoFuncs[fn.Pkg().Path()]
-			if pkgFuncs == nil {
-				continue
-			}
-			sig, ok := fn.Type().(*types.Signature)
-			if !ok {
-				continue
-			}
-			key := fn.Name()
-			if recv := sig.Recv(); recv != nil {
-				if named, ok := recv.Type().(*types.Named); ok {
-					key = named.Obj().Name() + "." + fn.Name()
-				}
-			}
-			if pkgFuncs[key] {
-				goConsumers++
-			}
-		}
-	}
-	r.Expect(goConsumers, "production Go callers of generated vocabulary group helpers")
+	verifyGroupedVocabGoConsumers(r, wantGoFuncs)
 }
 
 func collectGeneratedGoGroups(pkg *invariants.TypedPackage, constVals map[string]string) (preds, sliceFns map[string]map[string][]string) {
@@ -304,6 +276,8 @@ func verifyGroupedVocabsDen(r *invariants.Run, declared map[string]groupedVocabD
 		}
 		r.Diff(doc.Name+" Den group predicates vs YAML", wantPreds, gotPreds)
 	}
+
+	verifyGroupedVocabDenConsumers(r, declared, denPreds)
 }
 
 func parseDenGroupTable(node *gotreesitter.Node, lang *gotreesitter.Language, src []byte) (map[string][]string, bool) {
