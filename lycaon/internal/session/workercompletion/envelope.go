@@ -151,7 +151,7 @@ func parseParentProofJSON(proofJSON string) (WorkerCompletionProof, bool) {
 	if err := json.Unmarshal([]byte(proofJSON), &parsed); err != nil {
 		return WorkerCompletionProof{}, false
 	}
-	proof := parsed.ParentProof.Proof()
+	proof := parsed.Proof()
 	if parsed.Changed != nil {
 		return proof, true
 	}
