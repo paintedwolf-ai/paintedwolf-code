@@ -390,8 +390,27 @@ func recheckFileBeforePublish(osRoot *os.Root, u fileUpdate, stampOf func(os.Fil
 	if !os.SameFile(u.openedInfo, fInfo) {
 		return "concurrent_modification", fmt.Errorf("opened identity changed before publication: %s", u.path)
 	}
-	if lstatInfo.Size() != u.readBytes || stampOf(lstatInfo) != stampOf(u.openedInfo) {
-		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", u.path)
+	return validateRecheckedMetadata(u.path, u.openedInfo, u.readBytes, lstatInfo, fInfo, stampOf)
+}
+
+// validateRecheckedMetadata compares both the Lstat snapshot and the reopened
+// file-descriptor Stat snapshot against the originally captured read size and
+// stamp so a same-inode edit occurring between Lstat and f.Stat cannot publish
+// stale declarations.
+func validateRecheckedMetadata(
+	path string,
+	openedInfo os.FileInfo,
+	readBytes int64,
+	lstatInfo os.FileInfo,
+	fInfo os.FileInfo,
+	stampOf func(os.FileInfo) FileStamp,
+) (string, error) {
+	openedStamp := stampOf(openedInfo)
+	if lstatInfo.Size() != readBytes || stampOf(lstatInfo) != openedStamp {
+		return "concurrent_modification", fmt.Errorf("file modified before publication: %s", path)
+	}
+	if fInfo.Size() != readBytes || stampOf(fInfo) != openedStamp {
+		return "concurrent_modification", fmt.Errorf("reopened file modified before publication: %s", path)
 	}
 	return "", nil
 }
