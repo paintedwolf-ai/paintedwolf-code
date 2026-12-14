@@ -10,10 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-var scanDrilldownTools = toolcontract.ClassMembers(toolcontract.ClassScanDrilldown)
+var scanInspectionTools = toolcontract.ScanInspectionTools()
 
 func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, projectDir, workflowRunID string, list scan.WorkerScanLister) (inject.WorkerLegContext, error) {
-	if list == nil || strings.TrimSpace(projectDir) == "" || !holdsAny(out.LegTools, scanDrilldownTools) {
+	if list == nil || strings.TrimSpace(projectDir) == "" || !holdsAny(out.LegTools, scanInspectionTools) {
 		return out, nil
 	}
 	if workflowRunID = strings.TrimSpace(workflowRunID); workflowRunID != "" {
