@@ -54,6 +54,61 @@ function makeBootstrap(activeCall?: SessionBootstrap["active_llm_call"]): Sessio
   };
 }
 
+function makeCapacityBackoffCall(
+  overrides: Partial<NonNullable<SessionBootstrap["active_llm_call"]>> = {},
+): NonNullable<SessionBootstrap["active_llm_call"]> {
+  return {
+    call_id: "call-1",
+    session_id: "sess-1",
+    provider: "openai-1",
+    model: "gpt-5",
+    status: "active",
+    epoch: "ep-1",
+    seq: 10,
+    wait_phase: "capacity_backoff",
+    started_at: "2026-12-13T06:01:00Z",
+    next_retry_at: "2026-12-13T06:01:23Z",
+    writes: 1,
+    scheduled_attempt: 2,
+    attempt: 2,
+    retry_reason: "capacity",
+    tokens: {},
+    ...overrides,
+  };
+}
+
+function mountModelWaitActivity(activeCall?: SessionBootstrap["active_llm_call"]) {
+  const appStore = createAppStore();
+  appStore.actions.installSessionBootstrap(makeBootstrap(activeCall));
+
+  let activityRef!: ReturnType<typeof createChatViewActivity>;
+  render(() => {
+    const activity = createChatViewActivity({
+      appStore,
+      recents: createRecentsStore(),
+      projects: mockProjectsStore(),
+      projectId: "proj-1",
+      projectDir: "/workspace",
+      sessionId: "sess-1",
+      hasInitialPrompt: false,
+      onOpenWorker: () => {},
+      onOpenFiles: () => {},
+      onSend: () => {},
+      onStop: () => {},
+    });
+    activityRef = activity;
+    return (
+      <ComposerActivityIndicator
+        present={activity.chatLive()}
+        activityLabel={activity.thinkingLabel()}
+        turnClock={activity.effectiveTurnClock()}
+      />
+    );
+  });
+  flush();
+  return { appStore, activity: activityRef };
+}
+
 describe("chat-view model wait presentation", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -66,67 +121,18 @@ describe("chat-view model wait presentation", () => {
   });
 
   it("uses logical call startedAt for elapsed clock during waits, survives reconnect, and resumes turn clock on headers", () => {
-    const appStore = createAppStore();
-    appStore.actions.installSessionBootstrap(
-      makeBootstrap({
-        call_id: "call-1",
-        session_id: "sess-1",
-        provider: "openai-1",
-        model: "gpt-5",
-        status: "active",
-        epoch: "ep-1",
-        seq: 10,
-        wait_phase: "capacity_backoff",
-        started_at: "2026-12-13T06:01:00Z",
-        next_retry_at: "2026-12-13T06:01:23Z",
-        writes: 1,
-        scheduled_attempt: 2,
-        attempt: 2,
-        retry_reason: "capacity",
-        tokens: {},
-      }),
-    );
-
-    let activityRef!: ReturnType<typeof createChatViewActivity>;
-    render(() => {
-      const activity = createChatViewActivity({
-        appStore,
-        recents: createRecentsStore(),
-        projects: mockProjectsStore(),
-        projectId: "proj-1",
-        projectDir: "/workspace",
-        sessionId: "sess-1",
-        hasInitialPrompt: false,
-        onOpenWorker: () => {},
-        onOpenFiles: () => {},
-        onSend: () => {},
-        onStop: () => {},
-      });
-      activityRef = activity;
-      return (
-        <ComposerActivityIndicator
-          present={activity.chatLive()}
-          activityLabel={activity.thinkingLabel()}
-          turnClock={activity.effectiveTurnClock()}
-        />
-      );
-    });
-    flush();
+    const { appStore, activity } = mountModelWaitActivity(makeCapacityBackoffCall());
 
     // Logical call started 5s ago, while turn_clock had 45s of prior tool time.
-    expect(activityRef.effectiveTurnClock()?.active_ms).toBe(0);
-    expect(activityRef.effectiveTurnClock()?.running_at).toBe("2026-12-13T06:01:00Z");
+    expect(activity.effectiveTurnClock()?.active_ms).toBe(0);
+    expect(activity.effectiveTurnClock()?.running_at).toBe("2026-12-13T06:01:00Z");
     expect(appStore.state.turnClock?.active_ms).toBe(45_000);
     expect(screen.getByText("Provider temporarily unavailable. Retrying in 18 seconds.")).toBeTruthy();
 
-    // Countdown ticks bypass createThinkingLabelHold.
     vi.advanceTimersByTime(1000);
     flush();
     expect(screen.getByText("Provider temporarily unavailable. Retrying in 17 seconds.")).toBeTruthy();
 
-    // Transition to awaiting_response, then clear waitPhase on final headers:
-    // visible wait label clears immediately despite createThinkingLabelHold,
-    // and the normal turn clock resumes intact.
     appStore.actions.setLLMCallStatus({
       call_id: "call-1",
       session_id: "sess-1",
@@ -157,6 +163,117 @@ describe("chat-view model wait presentation", () => {
     });
     flush();
     expect(screen.getByText("Thinking...")).toBeTruthy();
-    expect(activityRef.effectiveTurnClock()?.active_ms).toBe(45_000);
+    expect(activity.effectiveTurnClock()?.active_ms).toBe(45_000);
+  });
+
+  it("resamples immediately on off-boundary wait exit and keeps the original 5s sampling cadence", () => {
+    const { appStore } = mountModelWaitActivity();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
+
+    vi.advanceTimersByTime(1000);
+    appStore.actions.setLLMCallStatus(
+      makeCapacityBackoffCall({
+        seq: 11,
+        started_at: "2026-12-13T06:01:06Z",
+        next_retry_at: "2026-12-13T06:01:24Z",
+      }),
+    );
+    flush();
+    expect(screen.getByText("Provider temporarily unavailable. Retrying in 18 seconds.")).toBeTruthy();
+
+    vi.advanceTimersByTime(1000);
+    flush();
+    expect(screen.getByText("Provider temporarily unavailable. Retrying in 17 seconds.")).toBeTruthy();
+
+    vi.advanceTimersByTime(300);
+    appStore.actions.setLLMCallStatus({
+      call_id: "call-1",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 12,
+      started_at: "2026-12-13T06:01:06Z",
+      writes: 2,
+      tokens: {},
+    });
+    flush();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
+
+    // Progress updates do not touch immediate(); they must stay held until the original 5s tick.
+    appStore.actions.setProgress("sess-1", appStore.state.sessionViewEpoch, {
+      revision: 2,
+      steps: [{ state: "pending", label: "Reviewing changes" }],
+    });
+    flush();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
+
+    vi.advanceTimersByTime(2699);
+    flush();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
+
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(screen.getByText("Reviewing changes...")).toBeTruthy();
+  });
+
+  it("keeps overlapping immediate signals live across wait exit until all immediate signals clear", () => {
+    const { appStore } = mountModelWaitActivity(makeCapacityBackoffCall());
+    expect(screen.getByText("Provider temporarily unavailable. Retrying in 18 seconds.")).toBeTruthy();
+
+    vi.advanceTimersByTime(1200);
+    appStore.actions.setActivity({
+      activity_id: "cred-1",
+      session_id: "sess-1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-13T06:01:06Z",
+      indexing: { root_id: "home", root_label: "Home", directories_visited: 2, credential_files_read: 1 },
+    });
+    appStore.actions.setLLMCallStatus({
+      call_id: "call-1",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 11,
+      started_at: "2026-12-13T06:01:00Z",
+      writes: 2,
+      tokens: {},
+    });
+    flush();
+    expect(screen.getByText("Checking credential files in Home · 2 folders · 1 file...")).toBeTruthy();
+
+    vi.advanceTimersByTime(300);
+    appStore.actions.setActivity({
+      activity_id: "cred-1",
+      session_id: "sess-1",
+      kind: "indexing_credentials",
+      status: "active",
+      started_at: "2026-12-13T06:01:06Z",
+      indexing: { root_id: "home", root_label: "Home", directories_visited: 5, credential_files_read: 3 },
+    });
+    flush();
+    expect(screen.getByText("Checking credential files in Home · 5 folders · 3 files...")).toBeTruthy();
+
+    vi.advanceTimersByTime(600);
+    appStore.actions.setActivity({
+      activity_id: "cred-1",
+      session_id: "sess-1",
+      kind: "indexing_credentials",
+      status: "done",
+      started_at: "2026-12-13T06:01:06Z",
+    });
+    flush();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
+
+    appStore.actions.setProgress("sess-1", appStore.state.sessionViewEpoch, {
+      revision: 2,
+      steps: [{ state: "pending", label: "Reviewing changes" }],
+    });
+    flush();
+    expect(screen.getByText("Thinking...")).toBeTruthy();
   });
 });
