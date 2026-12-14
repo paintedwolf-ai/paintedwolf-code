@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pycommandfixture"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -120,7 +121,7 @@ func TestPortablePythonDenFilesAndRetainedOutputAPIReopen(t *testing.T) {
 	}
 
 	for _, session := range []string{ownerSess.ID, workerA.ID} {
-		seedPythonProgress(t, app1, session)
+		seedPythonProgress(t, app1, proj.ID, session)
 	}
 	writeResp := runPythonCommand(t, app1, `txt = open("input.txt").read().strip(); open("out.txt", "w").write(txt + "-published\n"); print("R" * 80000)`, mkTCFor(app1, &ownerSess, ownerSess.ID, "call-api-write"))
 	if !writeResp.clean || writeResp.artifactID == "" {
@@ -290,8 +291,9 @@ type pythonActivity struct {
 	clean                             bool
 }
 
-func seedPythonProgress(t *testing.T, app *ServeApp, session string) {
+func seedPythonProgress(t *testing.T, app *ServeApp, projectID, session string) {
 	t.Helper()
+	testdbseed.InsertWorkflowRun(t, app.DB, "run-"+session, session, projectID)
 	_, err := app.Boards.Progress.Apply(t.Context(), session, progress.Mutation{Replace: []progress.RowSpec{{Label: "Publish the Python fixture", State: progress.ProgressStatePending}}}, progress.ApplyOptions{})
 	testutil.FailErr(t, "create progress for command publication", err)
 }
