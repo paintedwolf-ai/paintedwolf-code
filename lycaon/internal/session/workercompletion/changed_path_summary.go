@@ -323,7 +323,8 @@ func BuildWorkerCompletionProofWithEntries(
 			}
 		}
 	}
-	proof := BuildWorkerCompletionProof(childMessages, paths, currentRevision)
+	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
+	proof.ChangedPaths = paths
 	if len(entries) > 0 {
 		summary := SummarizeChangedEntries(entries, suggested)
 		if !summary.Empty() {

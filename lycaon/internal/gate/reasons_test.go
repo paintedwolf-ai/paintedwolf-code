@@ -100,24 +100,29 @@ func TestDecisionParsedReasonsAndLeadFactKeys(t *testing.T) {
 		t.Error("unknown unobserved kind should have no elevated effects")
 	}
 	for _, g := range api.AllApprovalGateValues() {
-		subject := "item"
+		var subject string
+		var mode FileMode
 		switch g {
 		case api.GateOutsideRootsWrite:
-			subject = string(ModeWrite) + ":/tmp/dir"
+			mode = ModeWrite
 		case api.GateOutsideRootsRead:
-			subject = string(ModeRead) + ":/tmp/dir"
+			mode = ModeRead
 		case api.GateUserRule:
 			subject = "host:example.com"
 		default:
 			subject = "item"
 		}
+		if mode != "" {
+			subject = string(mode) + ":/tmp/dir"
+		}
 		d := &Decision{Primary: g, ReasonKey: string(g) + ":" + subject}
 		parsed := d.ParsedReasons()
-		if len(parsed) != 1 || parsed[0].Gate != g {
+		if len(parsed) != 1 || parsed[0].Gate != g || parsed[0].Segment() != d.ReasonKey {
 			t.Errorf("gate %s: ParsedReasons() = %+v", g, parsed)
+			continue
 		}
-		if g == api.GateOutsideRootsWrite && (parsed[0].FileMode != ModeWrite || parsed[0].FileDir != "/tmp/dir") {
-			t.Errorf("outside_roots_write parsed = %+v", parsed[0])
+		if mode != "" && (parsed[0].FileMode != mode || parsed[0].FileDir != "/tmp/dir") {
+			t.Errorf("gate %s: file access parsed = %+v", g, parsed[0])
 		}
 		if g == api.GateUserRule && (parsed[0].RuleCategory != "host" || parsed[0].RulePattern != "example.com") {
 			t.Errorf("user_rule parsed = %+v", parsed[0])
