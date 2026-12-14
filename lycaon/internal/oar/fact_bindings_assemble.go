@@ -40,6 +40,7 @@ type BindingSet struct {
 	facts         map[string][]BindingRegistration
 	functions     map[string][]BindingRegistration
 	sources       map[string]bool
+	requiredFacts []string
 }
 
 // AssembleBindings validates and indexes typed host-fact and observation-function bindings
@@ -69,6 +70,15 @@ func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts
 	if err := set.validateCompleteness(opts); err != nil {
 		return nil, err
 	}
+	for name, factRegs := range set.facts {
+		for i := range factRegs {
+			if factRegs[i].Absence == AbsenceRequired {
+				set.requiredFacts = append(set.requiredFacts, name)
+				break
+			}
+		}
+	}
+	sort.Strings(set.requiredFacts)
 	return set, nil
 }
 
@@ -469,20 +479,22 @@ func (s *BindingSet) selectFunctionBinding(name string, evalCtx EvaluationContex
 }
 
 func selectMatchingBinding(name string, regs []BindingRegistration, evalCtx EvaluationContext) (BindingRegistration, error) {
-	var matched []BindingRegistration
-	for _, reg := range regs {
-		if matchesEvaluationContext(reg.Applicability, evalCtx) {
-			matched = append(matched, reg)
+	var found BindingRegistration
+	count := 0
+	for i := range regs {
+		if matchesEvaluationContext(regs[i].Applicability, evalCtx) {
+			count++
+			if count > 1 {
+				return BindingRegistration{}, fmt.Errorf("oar binding %s: ambiguous bindings at anchor %s", name, evalCtx.Anchor)
+			}
+			found = regs[i]
 		}
 	}
-	if len(matched) == 0 {
+	if count == 0 {
 		return BindingRegistration{}, fmt.Errorf("oar binding %s: not applicable at anchor %s (event=%q, role=%q)",
 			name, evalCtx.Anchor, evalCtx.EventKind, evalCtx.SessionRole)
 	}
-	if len(matched) > 1 {
-		return BindingRegistration{}, fmt.Errorf("oar binding %s: ambiguous bindings at anchor %s", name, evalCtx.Anchor)
-	}
-	return matched[0], nil
+	return found, nil
 }
 
 func matchesEvaluationContext(app FactApplicability, evalCtx EvaluationContext) bool {
@@ -505,15 +517,6 @@ func matchesEvaluationContext(app FactApplicability, evalCtx EvaluationContext) 
 		return false
 	}
 	return true
-}
-
-func (s *BindingSet) sortedFactNames() []string {
-	names := make([]string, 0, len(s.facts))
-	for name := range s.facts {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
 
 func (s *BindingSet) sortedDeclaredFactNames() []string {

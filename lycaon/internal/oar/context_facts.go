@@ -331,6 +331,7 @@ type providerState struct {
 	providerRunning   map[string]chan struct{}
 	providerErrors    map[string]error
 	observations      map[string]lazyObservation
+	version           uint64
 	mcpSchemaComputed bool
 	mcpSchemaError    error
 }

@@ -195,6 +195,7 @@ func (gc *GuardContext) publishLazyObservation(sourceSymbol, name string, value 
 		sourceSymbol: strings.TrimSpace(sourceSymbol),
 		value:        value,
 	}
+	gc.lazy.version++
 }
 
 func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
@@ -211,6 +212,15 @@ func (gc *GuardContext) snapshotLazyObservations() map[string]lazyObservation {
 		out[k] = v
 	}
 	return out
+}
+
+func (gc *GuardContext) lazyVersion() uint64 {
+	if gc == nil {
+		return 0
+	}
+	gc.lazy.mu.Lock()
+	defer gc.lazy.mu.Unlock()
+	return gc.lazy.version
 }
 
 // RegisterProvider registers a lazy fact provider by published fact name.
@@ -246,17 +256,18 @@ func (gc *GuardContext) Ensure(name string) error {
 		gc.lazy.mu.Unlock()
 		return err
 	}
+	provider := gc.lazy.providers[name]
+	if provider == nil {
+		gc.lazy.mu.Unlock()
+		return nil
+	}
 	if gc.lazy.providerRunning == nil {
 		gc.lazy.providerRunning = map[string]chan struct{}{}
 	}
 	pending := make(chan struct{})
 	gc.lazy.providerRunning[name] = pending
-	provider := gc.lazy.providers[name]
 	gc.lazy.mu.Unlock()
-	var err error
-	if provider != nil {
-		err = provider(gc)
-	}
+	err := provider(gc)
 	gc.lazy.mu.Lock()
 	defer gc.lazy.mu.Unlock()
 	if gc.lazy.computed == nil {
@@ -267,6 +278,7 @@ func (gc *GuardContext) Ensure(name string) error {
 	}
 	gc.lazy.computed[name] = true
 	gc.lazy.providerErrors[name] = err
+	gc.lazy.version++
 	delete(gc.lazy.providerRunning, name)
 	close(pending)
 	return err
