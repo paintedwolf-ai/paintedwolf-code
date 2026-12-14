@@ -93,3 +93,43 @@ func (w *declRowBatcher) Flush() error {
 	_, err := w.tx.ExecContext(w.ctx, w.sql.String(), w.args...)
 	return err
 }
+
+// batchPathsDisjoint reports whether updates contains no duplicate paths and
+// none of its paths already exist in decl_files within tx. This keeps multi-row
+// fast insertion transactionally sound across every batch of a cold scan while
+// falling back to write_gen-guarded upserts whenever an overlapping scan has
+// already committed any path in the batch.
+func batchPathsDisjoint(ctx context.Context, tx *sql.Tx, updates []fileUpdate) (bool, error) {
+	seen := make(map[string]struct{}, len(updates))
+	for _, u := range updates {
+		if _, dup := seen[u.path]; dup {
+			return false, nil
+		}
+		seen[u.path] = struct{}{}
+	}
+	var sb strings.Builder
+	args := make([]any, 0, declFileInsertBatchSize)
+	for start := 0; start < len(updates); start += declFileInsertBatchSize {
+		end := min(start+declFileInsertBatchSize, len(updates))
+		chunk := updates[start:end]
+		sb.Reset()
+		sb.WriteString("SELECT EXISTS(SELECT 1 FROM decl_files WHERE path IN (")
+		args = args[:0]
+		for i, u := range chunk {
+			if i > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteByte('?')
+			args = append(args, u.path)
+		}
+		sb.WriteString("))")
+		var exists int
+		if err := tx.QueryRowContext(ctx, sb.String(), args...).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists != 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}

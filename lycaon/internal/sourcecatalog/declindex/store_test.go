@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -516,4 +517,135 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	if !foundUncovered {
 		t.Fatalf("IncompleteReasons = %v, want uncovered_file", res.IncompleteReasons)
 	}
+}
+
+func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.T) {
+	ctx := t.Context()
+	mgr := newTestManager(t)
+	rootDir := t.TempDir()
+	store, err := mgr.StoreFor("k-disjoint", "p", "r", rootDir)
+	testutil.FailErr(t, "StoreFor", err)
+	db, err := openDB(ctx, store.file)
+	testutil.FailErr(t, "openDB", err)
+	defer func() { _ = db.Close() }()
+	_, _, err = ensureParserVersion(ctx, db, "v1")
+	testutil.FailErr(t, "ensureParserVersion", err)
+
+	makeUpd := func(path, sym string, gen uint64) fileUpdate {
+		return fileUpdate{
+			path: path, revisionKey: "rev-" + sym, state: DeclarationStateComplete,
+			verifiedSeq: 1, writeGen: gen,
+			rows: []DeclarationRow{{
+				Name: sym, FoldKey: strings.ToLower(sym), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: "rev-" + sym,
+			}},
+		}
+	}
+
+	g1 := store.nextGeneration()
+	g2 := store.nextGeneration()
+
+	// Batch 1 (disjoint): inserts 300 paths (> declFileInsertBatchSize=256) on fast path.
+	batch1 := make([]fileUpdate, 300)
+	for i := range batch1 {
+		batch1[i] = makeUpd(fmt.Sprintf("b1/f%03d.go", i), fmt.Sprintf("B1Sym%03d", i), g1)
+	}
+	_, pub1, err := applyUpdates(ctx, db, "v1", g1, batch1, nil, true)
+	testutil.FailErr(t, "batch1", err)
+	if len(pub1) != 300 {
+		t.Fatalf("batch1 published = %d, want 300", len(pub1))
+	}
+
+	// Concurrent higher-gen scan commits b2/f010.go before g1's Batch 2 arrives.
+	_, _, err = applyUpdates(ctx, db, "v1", g2, []fileUpdate{makeUpd("b2/f010.go", "NewerG2Sym", g2)}, nil, true)
+	testutil.FailErr(t, "g2 overlap", err)
+
+	// Batch 2 (g1, fastInsert=true) spans disjoint paths PLUS overlapping b2/f010.go:
+	// batchPathsDisjoint must detect the overlap inside tx and fall back to write_gen guards,
+	// publishing the 299 disjoint paths without overwriting NewerG2Sym.
+	batch2 := make([]fileUpdate, 300)
+	for i := range batch2 {
+		batch2[i] = makeUpd(fmt.Sprintf("b2/f%03d.go", i), fmt.Sprintf("B2OldSym%03d", i), g1)
+	}
+	_, pub2, err := applyUpdates(ctx, db, "v1", g1, batch2, nil, true)
+	testutil.FailErr(t, "batch2 overlap", err)
+	if len(pub2) != 299 {
+		t.Fatalf("batch2 published = %d, want 299 (b2/f010.go guarded by g2)", len(pub2))
+	}
+
+	rows, _, err := queryPersisted(ctx, db, Query{Name: "NewerG2Sym"}, nil, ".", nil)
+	testutil.FailErr(t, "query NewerG2Sym", err)
+	if len(rows) != 1 || rows[0].Path != "b2/f010.go" {
+		t.Fatalf("NewerG2Sym rows = %+v, want single row for b2/f010.go", rows)
+	}
+	staleRows, _, err := queryPersisted(ctx, db, Query{Name: "B2OldSym010"}, nil, ".", nil)
+	testutil.FailErr(t, "query stale", err)
+	if len(staleRows) != 0 {
+		t.Fatalf("stale B2OldSym010 overwrote g2: %+v", staleRows)
+	}
+}
+
+func TestScanBatchesPipelinedCancellationPreservesCompletedWork(t *testing.T) {
+	rootDir := t.TempDir()
+	const totalFiles = 20
+	for i := range totalFiles {
+		name := fmt.Sprintf("f%02d.go", i)
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function PipeSym%02d\n", i)), 0o644))
+	}
+
+	mgr := newTestManager(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var seen atomic.Int32
+	ext := &testCancelExtractor{
+		version: "v1",
+		onExtract: func(path string) {
+			if seen.Add(1) == 8 {
+				cancel()
+			}
+		},
+	}
+
+	// MaxFilesPerBatch=4 with 20 files exercises the 1-deep pipelined path
+	// (beforePublish == nil, !backgroundWarm, len(stale) > batchSize).
+	_, err := mgr.Enumerate(ctx, "k-pipe-cancel", Query{
+		ProjectID:        "p",
+		RootID:           "r",
+		RootPath:         rootDir,
+		Extractor:        ext,
+		MaxFilesPerBatch: 4,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Enumerate err = %v, want context.Canceled", err)
+	}
+
+	// Follow-up Enumerate on a fresh context must reuse completed persisted files.
+	res, err := mgr.Enumerate(t.Context(), "k-pipe-cancel", Query{
+		ProjectID:        "p",
+		RootID:           "r",
+		RootPath:         rootDir,
+		Extractor:        &testVersionedExtractor{version: "v1"},
+		MaxFilesPerBatch: 4,
+	})
+	testutil.FailErr(t, "follow-up Enumerate", err)
+	if len(res.Rows) != totalFiles {
+		t.Fatalf("follow-up rows = %d, want %d", len(res.Rows), totalFiles)
+	}
+	if res.FilesReused == 0 {
+		t.Fatalf("expected follow-up Enumerate to reuse completed pipelined batches, got FilesReused=0")
+	}
+}
+
+type testCancelExtractor struct {
+	version   string
+	onExtract func(path string)
+}
+
+func (e *testCancelExtractor) ParserVersion() string { return e.version }
+func (e *testCancelExtractor) ConcurrentSafe() bool  { return true }
+func (e *testCancelExtractor) ExtractDeclarations(ctx context.Context, path string, data []byte) DeclarationExtraction {
+	if e.onExtract != nil {
+		e.onExtract(path)
+	}
+	return (&testVersionedExtractor{version: e.version}).ExtractDeclarations(ctx, path, data)
 }

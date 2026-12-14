@@ -71,9 +71,94 @@ func scanBatches(
 		}
 	}
 
+	publishChunk := func(updates []fileUpdate) error {
+		if len(updates) == 0 {
+			return nil
+		}
+		if hook := store.beforePublish; hook != nil {
+			paths := make([]string, len(updates))
+			for i, u := range updates {
+				paths[i] = u.path
+			}
+			hook(paths)
+		}
+
+		// Pre-publish retirement/detach check.
+		if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
+			return pagedview.ErrExpired
+		}
+
+		// Pre-publish identity, revision, and authority recheck for each completed file.
+		verified, chunkPubErrs, chunkPubReasons := recheckChunk(
+			osRoot, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
+		)
+		pubErrors = append(pubErrors, chunkPubErrs...)
+		for _, r := range chunkPubReasons {
+			pubReasons = appendUniqueReason(pubReasons, r)
+		}
+
+		if len(verified) == 0 {
+			return nil
+		}
+		commitCtx := context.WithoutCancel(ctx)
+		store.writeMu.Lock()
+		if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
+			store.writeMu.Unlock()
+			return pagedview.ErrExpired
+		}
+		fastInsert := existingEmpty && store.genSeq.Load() == scanGen
+		rev, published, commitErr := applyUpdates(commitCtx, db, parserVersion, scanGen, verified, nil, fastInsert)
+		store.writeMu.Unlock()
+		if commitErr != nil {
+			return commitErr
+		}
+		lastRev = rev
+		store.markPathsCleaned(published, verifiedSeq)
+		return nil
+	}
+
+	// Overlap one completed batch's pre-publish recheck and SQLite commit with
+	// the next batch's parallel file scan, preserving strict batch order,
+	// writeMu serialization, retirement/fencing checks, and cancellation recovery.
+	usePipeline := !backgroundWarm && store.beforePublish == nil && len(stale) > batchSize
+	var (
+		pubCh     chan []fileUpdate
+		pubDone   chan error
+		pubFailed atomic.Bool
+	)
+	if usePipeline {
+		pubCh = make(chan []fileUpdate, 1)
+		pubDone = make(chan error, 1)
+		go func() {
+			var firstErr error
+			for updates := range pubCh {
+				if firstErr != nil {
+					continue
+				}
+				if err := publishChunk(updates); err != nil {
+					firstErr = err
+					pubFailed.Store(true)
+				}
+			}
+			pubDone <- firstErr
+		}()
+	}
+	finishPipeline := func(scanErr error) (int, uint64, []DeclarationFileError, []string, error) {
+		if usePipeline {
+			close(pubCh)
+			if pubErr := <-pubDone; pubErr != nil {
+				return scanned, lastRev, pubErrors, pubReasons, pubErr
+			}
+		}
+		return scanned, lastRev, pubErrors, pubReasons, scanErr
+	}
+
 	for start := 0; start < len(stale); start += batchSize {
+		if pubFailed.Load() {
+			return finishPipeline(nil)
+		}
 		if err := ctx.Err(); err != nil {
-			return scanned, lastRev, pubErrors, pubReasons, err
+			return finishPipeline(err)
 		}
 		end := min(start+batchSize, len(stale))
 		chunk := stale[start:end]
@@ -87,7 +172,7 @@ func scanBatches(
 			var err error
 			currentFiles, err = loadFilesForPaths(ctx, db, chunkPaths)
 			if err != nil {
-				return scanned, lastRev, pubErrors, pubReasons, err
+				return finishPipeline(err)
 			}
 		}
 
@@ -97,47 +182,14 @@ func scanBatches(
 		scanned += chunkScanned
 
 		if len(updates) > 0 {
-			if hook := store.beforePublish; hook != nil {
-				paths := make([]string, len(updates))
-				for i, u := range updates {
-					paths[i] = u.path
-				}
-				hook(paths)
-			}
-
-			// Pre-publish retirement/detach check.
-			if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
-				return scanned, lastRev, pubErrors, pubReasons, pagedview.ErrExpired
-			}
-
-			// Pre-publish identity, revision, and authority recheck for each completed file.
-			verified, chunkPubErrs, chunkPubReasons := recheckChunk(
-				osRoot, updates, boundary, scope, admits, admitsDir, m.pathAllowed, m.stampOf, recheckWorkers,
-			)
-			pubErrors = append(pubErrors, chunkPubErrs...)
-			for _, r := range chunkPubReasons {
-				pubReasons = appendUniqueReason(pubReasons, r)
-			}
-
-			if len(verified) > 0 {
-				commitCtx := context.WithoutCancel(ctx)
-				store.writeMu.Lock()
-				if store.IsRetired() || m.isRootFenced(store.projectID, store.rootPath) {
-					store.writeMu.Unlock()
-					return scanned, lastRev, pubErrors, pubReasons, pagedview.ErrExpired
-				}
-				fastInsert := existingEmpty && store.genSeq.Load() == scanGen
-				rev, published, commitErr := applyUpdates(commitCtx, db, parserVersion, scanGen, verified, nil, fastInsert)
-				store.writeMu.Unlock()
-				if commitErr != nil {
-					return scanned, lastRev, pubErrors, pubReasons, commitErr
-				}
-				lastRev = rev
-				store.markPathsCleaned(published, verifiedSeq)
+			if usePipeline {
+				pubCh <- updates
+			} else if err := publishChunk(updates); err != nil {
+				return scanned, lastRev, pubErrors, pubReasons, err
 			}
 		}
 		if cancelErr != nil {
-			return scanned, lastRev, pubErrors, pubReasons, cancelErr
+			return finishPipeline(cancelErr)
 		}
 		if backgroundWarm && end < len(stale) {
 			timer := time.NewTimer(2 * time.Millisecond)
@@ -149,7 +201,7 @@ func scanBatches(
 			}
 		}
 	}
-	return scanned, lastRev, pubErrors, pubReasons, nil
+	return finishPipeline(nil)
 }
 
 func scanChunk(
