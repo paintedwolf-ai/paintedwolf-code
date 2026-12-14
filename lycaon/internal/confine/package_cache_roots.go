@@ -214,25 +214,6 @@ func ProtectedPolicyPaths() ([]string, bool) {
 	return canonicalAbsolutePaths((*fn)()), true
 }
 
-// UserDataRoots returns the canonical user data directories from the single
-// platformRoots definition for the current OS and environment.
-func UserDataRoots() []string {
-	home, _ := os.UserHomeDir()
-	return canonicalAbsolutePaths(platformRoots(home).Data)
-}
-
-// DataPackageStoreRoots returns canonical package-store directories under user
-// data roots on all platforms, derived from packageCacheDataRelRoots.
-func DataPackageStoreRoots() []string {
-	var raw []string
-	for _, dataRoot := range UserDataRoots() {
-		for _, rel := range packageCacheDataRelRoots {
-			raw = append(raw, filepath.Join(dataRoot, rel))
-		}
-	}
-	return canonicalAbsolutePaths(raw)
-}
-
 // NewOutsideRecordingPolicy captures all authoritative policy sources and
 // platform definitions once for an outside-recording decision or window pass.
 func NewOutsideRecordingPolicy(in OutsideRecordingInputs) OutsideRecordingPolicy {

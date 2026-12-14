@@ -29,12 +29,10 @@ type outsideWriteCandidate struct {
 //
 // When this invocation declared ExplicitWriteTargets, inherited unrelated
 // GrantedWriteRoots do not widen observation beyond those explicit targets
-// (and session scratch). When ExplicitWriteTargets is empty, StandingWriteRoots
-// (retained from prior calls or reviewed parents) never select a folder for
-// observation — for either ordinary or user-data folders — while session
-// scratch and programmatic action-scoped roots remain observed. A grant of a
-// whole shared temp location is returned in unobserved instead of being
-// compared.
+// (and session scratch). When ExplicitWriteTargets is empty, policy.Decide
+// with explicit=false still excludes user-data folders while keeping ordinary
+// granted write roots and session scratch observed. A grant of a whole shared
+// temp location is returned in unobserved instead of being compared.
 func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved []string) {
 	if tc.Source.OutsideRoot.ID == "" {
 		return nil, nil
@@ -78,16 +76,6 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 			}
 		}
 	} else {
-		standing := make([]string, 0, len(tc.Files.StandingWriteRoots))
-		for _, root := range tc.Files.StandingWriteRoots {
-			if canonical := fspath.CanonicalPath(root); canonical != "" {
-				standing = append(standing, canonical)
-			}
-		}
-		scratchCanonical := ""
-		if tc.Host.SessionScratchDir != "" {
-			scratchCanonical = fspath.CanonicalPath(tc.Host.SessionScratchDir)
-		}
 		for _, root := range profile {
 			decision := policy.Decide(root, false)
 			if decision.Reason == confine.OutsideRecordingExcludedSharedTemp {
@@ -97,13 +85,6 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 				continue
 			}
 			if !decision.Allowed {
-				continue
-			}
-			if scratchCanonical != "" && confine.PathEqual(decision.Canonical, scratchCanonical) {
-				byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}
-				continue
-			}
-			if slices.ContainsFunc(standing, func(s string) bool { return confine.PathEqual(decision.Canonical, s) }) {
 				continue
 			}
 			byPath[decision.Canonical] = outsideWriteCandidate{path: decision.Canonical, exactFile: false}

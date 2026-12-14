@@ -157,7 +157,6 @@ func (e *Executor) applyPreInvokeBoundary(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
-	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	if socketPreflight != nil && socketPreflight.ReviewedApproval != nil {
 		tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, socketPreflight.ReviewedApproval.FileAccess...)
 		tc.RecordCurrentActionReview(args, confReq, socketPreflight.ReviewedAction, socketPreflight.ReviewedApproval)
@@ -261,7 +260,6 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	}
 	confReq := e.Boundary.actionConfineRequest(ctx, tc)
 	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
-	tc.Files.StandingWriteRoots = e.Boundary.standingWriteRoots(ctx, tc)
 	return ctx, args, tc, nil
 }
 

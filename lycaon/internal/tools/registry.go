@@ -305,11 +305,6 @@ type InvocationFiles struct {
 	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
 	GrantedWriteRoots []string
-	// StandingWriteRoots holds write roots inherited from prior-call standing
-	// grants or reviewed parents; they remain in GrantedWriteRoots for sandbox
-	// authority but never select a folder for observation without an explicit
-	// current-action target.
-	StandingWriteRoots []string
 	// ExplicitWriteTargets holds invocation-scoped validated write destinations.
 	ExplicitWriteTargets []ExplicitWriteTarget
 	// PathGrants holds active session and project path grants from the gate.

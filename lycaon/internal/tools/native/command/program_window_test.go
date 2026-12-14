@@ -991,8 +991,11 @@ func TestProgramExplicitDataSubfolderConfinedEndToEnd(t *testing.T) {
 	afterRel, _ := projectroot.OutsideRel(afterTarget)
 	afterSibRel, _ := projectroot.OutsideRel(afterSibling)
 	ordinaryRel, _ := projectroot.OutsideRel(ordinaryFile)
-	if recorded2[ordinaryRel] || recorded2[afterRel] || recorded2[afterSibRel] {
-		t.Fatalf("call 2 without write_root leaked standing-grant files into source history: %v", recorded2)
+	if recorded2[afterRel] || recorded2[afterSibRel] {
+		t.Fatalf("call 2 without write_root leaked standing user-data files into source history: %v", recorded2)
+	}
+	if !recorded2[ordinaryRel] {
+		t.Fatalf("call 2 standing ordinary grant file %q not recorded: %v", ordinaryRel, recorded2)
 	}
 
 	reusedOrdinary := filepath.Join(ordinaryOutside, "reused-declared.txt")
