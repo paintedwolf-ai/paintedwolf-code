@@ -281,6 +281,100 @@ func TestDeltaBeneathCarriedBoundaryMatchesDirectCapture(t *testing.T) {
 		second := publishControlledDelta(t, store, root, scope, first, "a/b/f3.go")
 		assertSnapshotMatchesDirect(t, store, second, root, scope)
 	})
+
+	t.Run("root_directory_cap_crossed_from_unbounded", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		for _, name := range []string{"f0.go", "f1.go", "f2.go"} {
+			writeSource(t, root, name, "package root // "+name+"\n")
+		}
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+		first := publishInitialSnapshot(t, store, root, scope)
+		if first.FileCount != 3 || first.AdmissionMode != AdmissionScope {
+			t.Fatalf("initial = (files=%d admission=%q), want 3 scope", first.FileCount, first.AdmissionMode)
+		}
+
+		writeSource(t, root, "f3.go", "package root // f3.go\n")
+		second := publishControlledDelta(t, store, root, scope, first, "f3.go")
+		if second.FileCount != 0 || second.AdmissionMode != AdmissionScopeBounded {
+			t.Fatalf("after crossing root cap = (files=%d admission=%q boundaries=%+v), want 0 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
+		}
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+	})
+
+	t.Run("nested_directory_cap_crossed_from_unbounded", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "src/keep.go", "package src\n")
+		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go"} {
+			writeSource(t, root, name, "package data // "+name+"\n")
+		}
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+		first := publishInitialSnapshot(t, store, root, scope)
+		if first.FileCount != 4 || first.AdmissionMode != AdmissionScope {
+			t.Fatalf("initial = (files=%d admission=%q), want 4 scope", first.FileCount, first.AdmissionMode)
+		}
+
+		writeSource(t, root, "data/f3.go", "package data // f3.go\n")
+		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
+		if second.FileCount != 1 || second.AdmissionMode != AdmissionScopeBounded {
+			t.Fatalf("after crossing nested cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", second.FileCount, second.AdmissionMode, second.Boundaries)
+		}
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+	})
+
+	t.Run("cap_lifted_then_crossed_again", func(t *testing.T) {
+		store := openSnapshotStore(t)
+		root := t.TempDir()
+		writeSource(t, root, "src/keep.go", "package src\n")
+		for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+			writeSource(t, root, name, "package data // "+name+"\n")
+		}
+		scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 100, WalkEntries: 100})
+		first := publishInitialSnapshot(t, store, root, scope)
+		if first.FileCount != 1 || first.AdmissionMode != AdmissionScopeBounded {
+			t.Fatalf("initial = (files=%d admission=%q), want 1 scope_bounded", first.FileCount, first.AdmissionMode)
+		}
+
+		testutil.FailErr(t, "remove data/f3.go", os.Remove(filepath.Join(root, "data", "f3.go")))
+		second := publishControlledDelta(t, store, root, scope, first, "data/f3.go")
+		if second.FileCount != 4 || second.AdmissionMode != AdmissionScope {
+			t.Fatalf("after lift = (files=%d admission=%q boundaries=%+v), want 4 scope", second.FileCount, second.AdmissionMode, second.Boundaries)
+		}
+		assertSnapshotMatchesDirect(t, store, second, root, scope)
+
+		writeSource(t, root, "data/f4.go", "package data // f4.go\n")
+		third := publishControlledDelta(t, store, root, scope, second, "data/f4.go")
+		if third.FileCount != 1 || third.AdmissionMode != AdmissionScopeBounded {
+			t.Fatalf("after re-crossing cap = (files=%d admission=%q boundaries=%+v), want 1 scope_bounded", third.FileCount, third.AdmissionMode, third.Boundaries)
+		}
+		assertSnapshotMatchesDirect(t, store, third, root, scope)
+	})
+}
+
+func TestBudgetBoundaryResurveyRecordsBudgetReason(t *testing.T) {
+	store := openSnapshotStore(t)
+	root := t.TempDir()
+	for _, name := range []string{"f0.go", "f1.go", "f2.go", "f3.go"} {
+		writeSource(t, root, name, "package root // "+name+"\n")
+	}
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3})
+	first := publishInitialSnapshot(t, store, root, scope)
+
+	var reasons []SurveyReason
+	stop := store.ObserveSurveys(func(ev SurveyEvent) {
+		if ev.Phase == SurveyPhaseResurvey {
+			reasons = append(reasons, ev.Reason)
+		}
+	})
+	defer stop()
+
+	writeSource(t, root, "f0.go", "package root // edited\n")
+	second := publishControlledDelta(t, store, root, scope, first, "f0.go")
+	assertSnapshotMatchesDirect(t, store, second, root, scope)
+	if len(reasons) != 1 || reasons[0] != SurveyBudgetBoundary {
+		t.Fatalf("resurvey reasons = %v, want [%s]", reasons, SurveyBudgetBoundary)
+	}
 }
 
 func TestDeltaOutsideCarriedBoundaryStaysIncremental(t *testing.T) {
@@ -290,13 +384,15 @@ func TestDeltaOutsideCarriedBoundaryStaysIncremental(t *testing.T) {
 	writeSource(t, root, "src/main.go", "package src // v1\n")
 	writeSource(t, root, "data2/sibling.go", "package data2 // v1\n")
 	writeSource(t, root, "ignored/out.o", "ignored")
-	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go"} {
+	// Root has 5 entries (.gitignore, src, data2, ignored, data), staying within
+	// DirectoryEntries=5 while data/ (6 files) is bounded.
+	for _, name := range []string{"data/f0.go", "data/f1.go", "data/f2.go", "data/f3.go", "data/f4.go", "data/f5.go"} {
 		writeSource(t, root, name, "package data // "+name+"\n")
 	}
-	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 3, SubtreeEntries: 100, WalkEntries: 100})
+	scope := boundedTestScope(root, sandbox.SurveyBudgets{DirectoryEntries: 5, SubtreeEntries: 100, WalkEntries: 100})
 	first := publishInitialSnapshot(t, store, root, scope)
-	if first.AdmissionMode != AdmissionScopeBounded {
-		t.Fatalf("initial admission = %q, want scope_bounded", first.AdmissionMode)
+	if first.AdmissionMode != AdmissionScopeBounded || first.FileCount != 3 {
+		t.Fatalf("initial = (files=%d admission=%q boundaries=%+v), want 3 scope_bounded", first.FileCount, first.AdmissionMode, first.Boundaries)
 	}
 
 	surveys := surveyCount(t, store)

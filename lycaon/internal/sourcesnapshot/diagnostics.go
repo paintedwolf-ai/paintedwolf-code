@@ -18,6 +18,7 @@ type SurveyReason string
 const (
 	SurveyNoCoveredHead         SurveyReason = "no_covered_head"
 	SurveyOverflow              SurveyReason = "overflow"
+	SurveyBudgetBoundary        SurveyReason = "budget_boundary"
 	SurveyIncompleteWatcher     SurveyReason = "incomplete_watcher"
 	SurveyScopeMismatch         SurveyReason = "scope_mismatch"
 	SurveyMissingManifest       SurveyReason = "missing_manifest"
