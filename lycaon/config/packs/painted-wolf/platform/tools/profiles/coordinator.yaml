@@ -37,7 +37,6 @@ tools:
   fetch_url: sticky
   command: sticky
   python: sticky
-  command_output: true
   command_stop: true
   held_stop: true
   verify: sticky
@@ -57,7 +56,6 @@ tools:
   page_close: sticky
   terminal_open: sticky
   terminal_send: sticky
-  terminal_read: sticky
   terminal_snapshot: sticky
   terminal_close: sticky
 deny_tools:
@@ -71,3 +69,5 @@ recall_views:
   - worker.history
   - source.history
   - held.call
+  - job.output
+  - terminal.output

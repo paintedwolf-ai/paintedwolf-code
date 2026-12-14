@@ -45,8 +45,9 @@ tools:
   page_snapshot: sticky
   terminal_open: sticky
   terminal_send: sticky
-  terminal_read: sticky
   terminal_close: sticky
 deny_tools:
 read_scope: coordinator_product_read
 write_scope: coordinator_orchestration
+recall_views:
+  - terminal.output

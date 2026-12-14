@@ -358,8 +358,10 @@ func populateRecallReaderFacts(
 ) {
 	f.ProfileHasRecallQuery = recallQueryAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected)
 	f.ProfileHasRecallHeldCall = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "held.call")
+	f.ProfileHasRecallJobOutput = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "job.output")
 	f.ProfileHasRecallSharedFindings = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "shared.findings")
 	f.ProfileHasRecallSourceHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "source.history")
+	f.ProfileHasRecallTerminalOutput = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "terminal.output")
 	f.ProfileHasRecallWorkerHistory = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "worker.history")
 	f.ProfileHasRecallWorkflowReview = recallViewAdmitted(offeredSet, profile, effectiveSchemas, explicitProjected, rootCount, "workflow.review")
 }

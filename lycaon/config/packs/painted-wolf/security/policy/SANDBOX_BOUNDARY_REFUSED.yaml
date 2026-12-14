@@ -6,10 +6,9 @@ selector:
   tools:
     - command
     - verify
-    - command_output
+    - recall
     - terminal_open
     - terminal_send
-    - terminal_read
     - terminal_snapshot
     - terminal_close
 requires_facts: [paintedwolf.confine_applied, paintedwolf.confine_signals, paintedwolf.destination, paintedwolf.failed_stages, paintedwolf.git_transport_cause, paintedwolf.ordinary_write_grants, paintedwolf.own_socket_reference_available, paintedwolf.process_running, paintedwolf.refused_connect_ports, paintedwolf.refused_credential_store_paths, paintedwolf.refused_listen_ports, paintedwolf.refused_read_grants, paintedwolf.refused_signals, paintedwolf.refused_socket_paths, paintedwolf.ssh_failure_cause, paintedwolf.unsandboxed_refusals]
@@ -31,5 +30,5 @@ x-paintedwolf-scenarios:
       destination: service.example:8443
   - id: background_broker_denial
     vars:
-      tool: command_output
+      tool: recall
       destination: service.example

@@ -7,7 +7,6 @@ command_effects: [read_only, mutation]
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   command_stop: sticky
   recall: sticky
   restore_version: sticky
@@ -61,3 +60,4 @@ recall_views:
   - shared.findings
   - workflow.review
   - held.call
+  - job.output

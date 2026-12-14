@@ -9,7 +9,6 @@ var compiledContracts = map[string]Contract{
 	"chmod":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"chown":                          {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
 	"command":                        {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityDirectIP | CapabilityProcessControl | CapabilityCredentialStore | CapabilityHostExecution | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityTerminalCapture | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, AskAllowed: true, SecretReferenceSurface: SecretSurfaceCommand},
-	"command_output":                 {Owner: "processes", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"command_stop":                   {Owner: "processes", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0, AskAllowed: true},
 	"complete_leg":                   {Owner: "workers", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderTerminal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SessionScope: SessionScopeWorkerChild},
 	"copy":                           {Owner: "filesystem", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, BoundedInProcess: true},
@@ -81,7 +80,6 @@ var compiledContracts = map[string]Contract{
 	"task":                           {Owner: "workers", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDurableJob, Capabilities: 0, AskAllowed: true},
 	"terminal_close":                 {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"terminal_open":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityHostResource | CapabilitySocket | CapabilityLocalListen | CapabilityLoopbackConnect | CapabilityWriteRoot | CapabilityReadPath | CapabilityPackageExecution, SecretReferenceSurface: SecretSurfaceTerminal},
-	"terminal_read":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"terminal_send":                  {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: CapabilityHeldTerminalInput, SecretReferenceSurface: SecretSurfaceTerminal},
 	"terminal_snapshot":              {Owner: "terminals", Reversibility: ReversibilityRecoverable, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEphemeralControl, Capabilities: 0},
 	"update_progress":                {Owner: "progress", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleDBTransaction, Capabilities: 0, AskAllowed: true, SurveyNeutral: true},
@@ -105,7 +103,6 @@ var compiledContracts = map[string]Contract{
 
 var compiledFamilies = map[string][]string{
 	"command_job": {
-		"command_output",
 		"command_stop",
 	},
 	"held_call": {
@@ -122,7 +119,6 @@ var compiledFamilies = map[string][]string{
 	},
 	"terminal": {
 		"terminal_send",
-		"terminal_read",
 		"terminal_snapshot",
 		"terminal_close",
 	},
@@ -177,7 +173,6 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 
 var compiledResourceImplied = map[string][]string{
 	"command_jobs": {
-		"command_output",
 		"command_stop",
 		"wait",
 	},
@@ -192,7 +187,6 @@ var compiledResourceImplied = map[string][]string{
 	},
 	"terminals": {
 		"terminal_send",
-		"terminal_read",
 		"terminal_snapshot",
 		"terminal_close",
 	},
@@ -216,7 +210,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"chmod":                          MultiRootPathConsume,
 	"chown":                          MultiRootPathConsume,
 	"command":                        MultiRootCommand,
-	"command_output":                 MultiRootNone,
 	"command_stop":                   MultiRootNone,
 	"complete_leg":                   MultiRootNone,
 	"copy":                           MultiRootPathConsume,
@@ -288,7 +281,6 @@ var compiledMultiRoot = map[string]MultiRootCapability{
 	"task":                           MultiRootNone,
 	"terminal_close":                 MultiRootNone,
 	"terminal_open":                  MultiRootCommand,
-	"terminal_read":                  MultiRootNone,
 	"terminal_send":                  MultiRootNone,
 	"terminal_snapshot":              MultiRootNone,
 	"update_progress":                MultiRootNone,
@@ -326,6 +318,7 @@ var compiledRetirements = map[string]Retirement{
 	"chmod":                       {Successors: []string{"command"}},
 	"chown":                       {Successors: []string{"command"}},
 	"code_rewrite":                {Successors: []string{"command", "python"}},
+	"command_output":              {Successors: []string{"recall"}},
 	"copy":                        {Successors: []string{"command"}},
 	"decline_worker_budget":       {Successors: []string{"worker_cancel"}},
 	"delegate_decompose":          {Successors: []string{"plan_from_blueprint", "fanout_plan"}},
@@ -381,6 +374,7 @@ var compiledRetirements = map[string]Retirement{
 	"summarize":                   {Successors: []string{"command"}},
 	"surface_note":                {ContentContract: "paintedwolf.markdown_note"},
 	"survey_repo":                 {Successors: []string{"command"}},
+	"terminal_read":               {Successors: []string{"recall"}},
 	"wc":                          {Successors: []string{"command"}},
 	"workflow_user_feedback":      {ContentContract: "paintedwolf.workflow_run_context"},
 	"write":                       {Successors: []string{"command"}},

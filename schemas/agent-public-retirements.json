@@ -932,6 +932,9 @@
         "command",
         "python"
       ],
+      "command_output": [
+        "recall"
+      ],
       "copy": [
         "command"
       ],
@@ -1106,6 +1109,9 @@
       },
       "survey_repo": [
         "command"
+      ],
+      "terminal_read": [
+        "recall"
       ],
       "wc": [
         "command"

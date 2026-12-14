@@ -437,11 +437,17 @@ func (l *toolInvocations) recallOutputOutcomeAuthorizer(ctx context.Context, ses
 				return invocation.ErrOutcomeUnauthorized
 			}
 		}
+		if toolCtx.Turn.RecallExplicitlyDenied || toolCtx.Turn.RecallViewDenies[tuple.ViewName] {
+			return invocation.ErrOutcomeUnauthorized
+		}
 		reach := toolreach.FromContext(ctx)
 		if !reach.Known() && (len(toolCtx.Turn.TurnOfferedToolNames) > 0 || toolCtx.Turn.TurnToolPlan.Compiled() || len(toolCtx.Turn.TurnOfferedToolSchemas) > 0) {
 			reach = tools.TurnReach(toolCtx)
 		}
-		if !reach.Known() || reach.Status("recall") != toolreach.Callable || reach.Status(op) != toolreach.Callable {
+		if !reach.Known() || reach.Status("recall") != toolreach.Callable {
+			return invocation.ErrOutcomeUnauthorized
+		}
+		if !toolCtx.Turn.RecallViewGrants[tuple.ViewName] {
 			return invocation.ErrOutcomeUnauthorized
 		}
 		return nil

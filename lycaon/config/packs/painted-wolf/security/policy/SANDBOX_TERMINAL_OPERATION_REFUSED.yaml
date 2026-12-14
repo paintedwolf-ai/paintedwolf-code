@@ -3,7 +3,7 @@ id: SANDBOX_TERMINAL_OPERATION_REFUSED
 kind: policy
 on: tool.post_invoke
 selector:
-  tools: [terminal_open, terminal_send, terminal_read, terminal_snapshot, terminal_close]
+  tools: [terminal_open, terminal_send, recall, terminal_snapshot, terminal_close]
 requires_facts: [paintedwolf.command_external_reachable, paintedwolf.confine_applied, paintedwolf.next_steps, paintedwolf.ordinary_write_grants, paintedwolf.unsandboxed_refusals]
 when: >-
   paintedwolf.confine_applied && (size(paintedwolf.unsandboxed_refusals) > 0 || size(paintedwolf.ordinary_write_grants) > 0)
@@ -19,7 +19,7 @@ instead: ''
 x-paintedwolf-scenarios:
   - id: held_shell_build_failure
     vars:
-      tool: terminal_read
+      tool: recall
       command_external_reachable: true
       unsandboxed_refusals: ["system-fsctl (build)"]
   - id: terminal_only

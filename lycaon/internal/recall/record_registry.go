@@ -506,63 +506,18 @@ func stockViewSpecs() []ViewSpec {
 			Validate:         validateWorkflowReviewParams,
 		},
 		{
-			Name:        "job.output",
-			Operation:   "command_output",
-			Description: "Read command job output since cursor and current host-observed network facts.",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"handle": map[string]any{
-						"type":        "string",
-						"minLength":   1,
-						"description": "Live or recent command handle returned by command/verify.",
-					},
-					"cursor": map[string]any{
-						"description": "Output offset: 0 initially, then exact next_cursor from the prior result.",
-						"anyOf": []any{
-							map[string]any{"type": "integer", "minimum": 0},
-							map[string]any{"type": "string", "pattern": "^(0|[1-9][0-9]*)$", "maxLength": 19},
-						},
-					},
-				},
-				"required":             []any{"handle", "cursor"},
-				"additionalProperties": false,
-			},
+			Name:             "job.output",
+			Operation:        "command_output",
+			Description:      "Read command job output since cursor and current host-observed network facts.",
+			ParamsSchema:     paramsFor("job.output"),
 			CanonicalExample: map[string]any{"handle": "<job-handle>", "cursor": 0},
 			Validate:         validateJobOutputParams,
 		},
 		{
-			Name:        "terminal.output",
-			Operation:   "terminal_read",
-			Description: "Read incremental PTY output since the last read (idle/timeout bounded).",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id": map[string]any{
-						"type":        "string",
-						"minLength":   1,
-						"description": "Handle from terminal_open.",
-					},
-					"idle_ms": map[string]any{
-						"type":        "integer",
-						"minimum":     1,
-						"description": "Quiet window before returning (default host idle).",
-					},
-					"timeout_ms": map[string]any{
-						"type":        "integer",
-						"minimum":     1,
-						"description": "Hard per-call cap (default host timeout).",
-					},
-					"max_bytes": map[string]any{
-						"type":        "integer",
-						"minimum":     1024,
-						"maximum":     65536,
-						"description": "Maximum lossless output page size in bytes.",
-					},
-				},
-				"required":             []any{"id"},
-				"additionalProperties": false,
-			},
+			Name:             "terminal.output",
+			Operation:        "terminal_read",
+			Description:      "Read incremental PTY output since the last read (idle/timeout bounded).",
+			ParamsSchema:     paramsFor("terminal.output"),
 			CanonicalExample: map[string]any{"id": "<terminal-id>"},
 			Validate:         validateTerminalOutputParams,
 		},

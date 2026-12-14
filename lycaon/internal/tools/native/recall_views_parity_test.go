@@ -744,7 +744,14 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 	svc := recall.NewService(sqlDB, "")
 	svc.SetRecordAuthorizer(TurnReachRecordAuthorizer(svc.RecordRegistry()))
 	svc.SetRecordOperationGate(allowAllRecallGate)
-	testutil.FailErr(t, "BindRecallRecordViews", BindRecallRecordViews(svc, reg))
+	testutil.FailErr(t, "BindRecallDomainViews", BindRecallDomainViews(svc, DomainViewBindings{
+		JobOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			return reg.Run(c, "command_output", a, tc)
+		},
+		TerminalOutput: func(c context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			return reg.Run(c, "terminal_read", a, tc)
+		},
+	}))
 	testutil.FailErr(t, "RegisterRecallTool", RegisterRecallTool(reg, svc))
 
 	offered := []string{"recall", "command_output", "terminal_read"}
@@ -754,6 +761,7 @@ func TestJobAndTerminalOutputRecallParityAndPolicyMigrationA7(t *testing.T) {
 		Turn: tools.InvocationTurn{
 			TurnOfferedToolNames: offered,
 			TurnToolPlan:         plan,
+			RecallViewGrants:     map[string]bool{"job.output": true, "terminal.output": true},
 		},
 	}
 	callCtx := toolreach.WithRequest(ctx, tools.TurnReach(tctx))
@@ -960,23 +968,24 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 
 	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.SendToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
-	makeCtx := func(sid, parent string, offer []string, p toolsurface.Plan) (context.Context, tools.ToolContext) {
+	makeCtx := func(sid, parent string, offer []string, p toolsurface.Plan, grants map[string]bool) (context.Context, tools.ToolContext) {
 		tc := tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sid, ParentSessionID: parent, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offer, TurnToolPlan: p},
+			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offer, TurnToolPlan: p, RecallViewGrants: grants},
 		}
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
 	}
 
 	deniedOffered := []string{"recall"}
 	deniedPlan := toolsurface.Compile(deniedOffered, nil)
+	outputGrants := map[string]bool{"job.output": true, "terminal.output": true}
 
-	legacyCtx, legacyTC := makeCtx(legacySess, "", offered, plan)
-	recallCtx, recallTC := makeCtx(recallSess, "", offered, plan)
-	deniedCtx, deniedTC := makeCtx(recallSess, "", deniedOffered, deniedPlan)
-	workerCtx, workerTC := makeCtx(workerSess, recallSess, offered, plan)
+	legacyCtx, legacyTC := makeCtx(legacySess, "", offered, plan, outputGrants)
+	recallCtx, recallTC := makeCtx(recallSess, "", offered, plan, outputGrants)
+	deniedCtx, deniedTC := makeCtx(recallSess, "", deniedOffered, deniedPlan, nil)
+	workerCtx, workerTC := makeCtx(workerSess, recallSess, offered, plan, outputGrants)
 
 	t.Run("job", func(t *testing.T) {
 		runRealJobPreRemovalParity(t, ctx, bg, reg, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, deniedCtx, deniedTC, workerCtx, workerTC)
@@ -1355,7 +1364,11 @@ func TestRealOutputReadersAsyncSettlementReplayAndClaimsA7(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: sid, ProjectID: testdbseed.DefaultProjectID},
 			Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 			Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-			Turn:     tools.InvocationTurn{TurnOfferedToolNames: offered, TurnToolPlan: plan},
+			Turn: tools.InvocationTurn{
+				TurnOfferedToolNames: offered,
+				TurnToolPlan:         plan,
+				RecallViewGrants:     map[string]bool{"held.call": true, "job.output": true, "terminal.output": true},
+			},
 		}
 		return toolreach.WithRequest(ctx, tools.TurnReach(tc)), tc
 	}

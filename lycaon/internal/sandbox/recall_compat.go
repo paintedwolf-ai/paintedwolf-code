@@ -14,6 +14,8 @@ var LegacyRecallReaderViews = map[string]string{
 	"worker_history": "worker.history",
 	"read_findings":  "shared.findings",
 	"read_review":    "workflow.review",
+	"command_output": "job.output",
+	"terminal_read":  "terminal.output",
 	"scan_list":      "scan.list",
 	"scan_summary":   "scan.summary",
 	"scan_query":     "scan.findings",

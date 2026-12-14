@@ -4,7 +4,6 @@ command_effects: [read_only]
 tools:
   command: sticky
   python: sticky
-  command_output: sticky
   command_stop: sticky
   complete_leg: sticky
   recall: sticky
@@ -38,3 +37,4 @@ recall_views:
   - workflow.review
   - source.history
   - held.call
+  - job.output

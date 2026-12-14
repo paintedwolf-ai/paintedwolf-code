@@ -244,13 +244,17 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 		ID: sessionID, ProjectID: testdbseed.DefaultProjectID,
 		Mode: api.SessionModeAgent, Posture: api.SessionPostureBuild,
 	}
-	offered := []string{"recall", "command_output", "terminal_read", terminal.OpenToolName, terminal.CloseToolName}
+	offered := []string{"recall", terminal.OpenToolName, terminal.CloseToolName}
 	plan := toolsurface.Compile(offered, nil)
 	baseTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "main", Path: dir, IsPrimary: true}}},
-		Turn:     tools.InvocationTurn{TurnOfferedToolNames: offered, TurnToolPlan: plan},
+		Turn: tools.InvocationTurn{
+			TurnOfferedToolNames: offered,
+			TurnToolPlan:         plan,
+			RecallViewGrants:     map[string]bool{"job.output": true, "terminal.output": true},
+		},
 	}
 
 	t.Run("job_output", func(t *testing.T) {
