@@ -6,6 +6,8 @@
 postures:
   spec:
     command_effects: [read_only]
+    requires_agent: true
+    surface_template: agents/coordinator-surface-spec.md
     description: Coordinator specifies (plans/docs); no delegation dispatch
     rules:
       - config/packs/painted-wolf/platform/host/posture-rules/spec.yaml
@@ -13,18 +15,22 @@ postures:
 
   build:
     command_effects: [read_only, mutation, external_exec, network_egress]
+    surface_template: agents/coordinator-surface-build.md
     description: Implementation + delegation closeout
     rules:
       - config/packs/painted-wolf/platform/host/posture-rules/build.yaml
 
   orchestrate:
     command_effects: [read_only, mutation, external_exec, network_egress]
+    surface_template: agents/coordinator-surface-orchestrate.md
     description: Multi-worker topology sessions
     rules:
       - config/packs/painted-wolf/platform/host/posture-rules/orchestrate.yaml
 
   vet:
     command_effects: [read_only]
+    requires_agent: true
+    surface_template: agents/coordinator-surface-vet.md
     description: Readonly coordinator; security proof required at closeout
     rules:
       - config/packs/painted-wolf/platform/host/posture-rules/vet.yaml

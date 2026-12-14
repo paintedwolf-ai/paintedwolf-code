@@ -809,10 +809,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- The person who started the session; child sessions share their parent's.
     owner_person_id TEXT NOT NULL REFERENCES people(id),
     workspace_root_id TEXT REFERENCES project_roots(id) ON DELETE SET NULL,
-    posture TEXT NOT NULL CHECK (posture IN (
-        -- values:pkg/api.SessionPosture
-        'spec', 'build', 'orchestrate', 'vet'
-    )),
+    posture TEXT NOT NULL CHECK (
+        -- codegen:SessionPosture:start
+        posture IN ('spec', 'build', 'orchestrate', 'vet')
+        -- codegen:SessionPosture:end
+    ),
     workflow_id TEXT,
     workflow_version TEXT,
     agent_type TEXT,
