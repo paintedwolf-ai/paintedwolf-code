@@ -205,7 +205,14 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 	}
 	if hasDeclarationGap(result.Coverage.Gaps, projectsource.DeclarationCatalogRefreshing) {
 		entry.reset("", nil)
-		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: result.Coverage.Gaps}}
+		gaps := make([]projectsource.DeclarationGap, 0, len(result.Coverage.Gaps))
+		for _, gap := range result.Coverage.Gaps {
+			if gap.Reason == projectsource.DeclarationPending {
+				continue
+			}
+			gaps = append(gaps, gap)
+		}
+		return symbolProjectResult{coverage: projectsource.DeclarationCoverage{Gaps: gaps}}
 	}
 	if e.beforeRetain != nil {
 		e.beforeRetain()

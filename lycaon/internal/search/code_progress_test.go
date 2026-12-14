@@ -20,9 +20,17 @@ import (
 
 func candidateFixture(t *testing.T, count int) (*CodeExecutor, *CodePlanLeg) {
 	t.Helper()
+	return candidateFixtureWithWatch(t, count, false)
+}
+
+func candidateFixtureWithWatch(t *testing.T, count int, watch bool) (*CodeExecutor, *CodePlanLeg) {
+	t.Helper()
 	root := t.TempDir()
 	for i := range count {
 		testutil.FailErr(t, "write candidate", os.WriteFile(filepath.Join(root, fmt.Sprintf("%03d.go", i)), []byte("package p\nfunc Target() {}\n// Target Target\n"), 0600))
+	}
+	if watch {
+		repochangetest.Watch(t, root)
 	}
 	c := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", c.Drain(context.Background())) })
@@ -54,8 +62,7 @@ func TestDeclarationCandidatesAdvanceBoundedFrontier(t *testing.T) {
 }
 
 func TestDeclarationCandidatesAdvanceAcrossFreshDependencyReaders(t *testing.T) {
-	e, leg := candidateFixture(t, 5)
-	repochangetest.Watch(t, leg.PathRoots[0].Path)
+	e, leg := candidateFixtureWithWatch(t, 5, true)
 	leg.IncludeDependencies = true
 	seen := map[string]bool{}
 	for attempt, want := range []int{2, 2, 1} {
@@ -268,11 +275,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 		{name: "incomplete watch coverage", watch: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, leg := candidateFixture(t, 5)
-			root := leg.PathRoots[0].Path
-			if tc.watch {
-				repochangetest.Watch(t, root)
-			}
+			e, leg := candidateFixtureWithWatch(t, 5, tc.watch)
 			if tc.disableSentinel {
 				repochangetest.DisableSentinel(t)
 			}
@@ -302,8 +305,7 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 	}
 
 	t.Run("unchanged multi-page progress with unsaved editor draft under unproven watch", func(t *testing.T) {
-		e, leg := candidateFixture(t, 5)
-		repochangetest.Watch(t, leg.PathRoots[0].Path)
+		e, leg := candidateFixtureWithWatch(t, 5, true)
 		repochangetest.DisableSentinel(t)
 		e.drafts = func(context.Context, string, string, int, int64, int64) (CodeDraftOverlay, error) {
 			return CodeDraftOverlay{
@@ -355,9 +357,8 @@ func TestDeclarationCandidatesAdvanceAcrossWatchedAndUnwatchedCoverage(t *testin
 	})
 
 	t.Run("watch coverage lost mid-scan", func(t *testing.T) {
-		e, leg := candidateFixture(t, 4)
+		e, leg := candidateFixtureWithWatch(t, 4, true)
 		root := leg.PathRoots[0].Path
-		repochangetest.Watch(t, root)
 		first, err := e.Run(t.Context(), PlanLeg{Code: leg})
 		testutil.FailErr(t, "first page under complete watch", err)
 		if len(first.Hits) != 2 || !first.Limited {
