@@ -86,17 +86,6 @@ var publishedFactNames = map[string]string{
 	"profile": "paintedwolf.tool_profile",
 }
 
-var reasonFlags = map[string]string{
-	"unescaped_newline":   "paintedwolf.json_unescaped_newline",
-	"unexpected_end":      "paintedwolf.json_unexpected_end",
-	"invalid_escape":      "paintedwolf.json_invalid_escape",
-	"reference_required":  "paintedwolf.reference_required",
-	"grounding_escalated": "paintedwolf.grounding_escalated",
-	"bare_repo_scope":     "paintedwolf.bare_repo_scope",
-	"unpaginated_survey":  "paintedwolf.unpaginated_survey",
-	"opaque_overflow":     "paintedwolf.opaque_overflow",
-}
-
 var nextActionFlags = map[string]string{
 	"list_delete_targets": "paintedwolf.purpose_list_delete_targets",
 	"preview_stream":      "paintedwolf.purpose_preview_stream",
@@ -152,9 +141,6 @@ func FactsFromData(data map[string]any) map[string]any {
 	}
 	if reason != "" {
 		out["paintedwolf.rejection_reason"] = reason
-		if flag, ok := reasonFlags[reason]; ok {
-			out[flag] = true
-		}
 	}
 	if kind, ok := data["kind"].(string); ok && kind == "redirect" {
 		out["paintedwolf.redirect"] = true
