@@ -322,6 +322,10 @@ export async function resumeChatSession(
   const bootstrap = await client.getSessionBootstrap(sid, { signal: opts?.signal });
   const { session, transcript } = bootstrap;
   if (!shouldApply()) return;
+  const actualSessionId = session.id?.trim();
+  if (actualSessionId && actualSessionId !== sid) {
+    throw new Error(`bootstrap returned session ${actualSessionId}, expected ${sid}`);
+  }
   const expectedProjectId = opts?.projectId?.trim();
   const actualProjectId = session.project_id?.trim();
   if (expectedProjectId && actualProjectId && actualProjectId !== expectedProjectId) {

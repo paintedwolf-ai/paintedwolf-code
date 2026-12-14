@@ -277,29 +277,140 @@ describe("session selection persistence across switches and lifecycle", () => {
     expect(parsed.lastActiveSessionId).toBeUndefined();
   });
 
-  it("rapid switch A -> B -> C prevents stale B snapshot persistence from overwriting C", async () => {
+  it("rapid switch A -> B -> C on the same store prevents a deferred B completion from overwriting C", async () => {
     const projectId = "proj-1";
     const appStore = createAppStore();
     const shell = createShellStore("connected");
+    const recents = createRecentsStore();
+    const generation = createSessionSwitchGeneration();
 
-    seedCache(projectId, "sess-b", "Session B");
-    seedCache(projectId, "sess-c", "Session C");
-
-    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-c" });
-    shell.commitStageScope({ projectId, sessionId: "sess-c" });
-    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-c" });
+    seedCache(projectId, "sess-a", "Session A");
+    restoreCachedSessionChat(appStore, { projectId, sessionId: "sess-a" });
+    shell.commitStageScope({ projectId, sessionId: "sess-a" });
+    rememberSessionChatFromStore(appStore, { projectId, sessionId: "sess-a" });
     await flushAppState();
 
-    // Simulate a stale async completion attempting to persist B while C is selected.
-    const staleStore = createAppStore();
-    restoreCachedSessionChat(staleStore, { projectId, sessionId: "sess-b" });
-    rememberSessionChatFromStore(staleStore, { projectId, sessionId: "sess-b" });
+    let releaseB!: () => void;
+    const bGate = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    const baseClient = withBootstrap({
+      getSession: vi.fn(async (sid: string) => makeSession(projectId, sid, `Session ${sid}`)),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+      listWorkers: vi.fn(async () => []),
+      listWorkflowRuns: vi.fn(async () => []),
+      listWorkflowCatalog: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+      listCheckpoints: vi.fn(async () => []),
+    });
+    const gatedClient = {
+      ...baseClient,
+      getSessionBootstrap: vi.fn(async (sid: string, opts?: { signal?: AbortSignal }) => {
+        if (sid === "sess-b") await bGate;
+        return baseClient.getSessionBootstrap(sid, opts);
+      }),
+    };
+    const deps = makeDeps(appStore, shell);
+
+    // Start switch A -> B (paused in getSessionBootstrap).
+    const switchB = runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-b" },
+      deps,
+      hasClient: true,
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, gatedClient, "sess-b", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    // Immediately switch to C before B completes; C completes and persists its snapshot.
+    await runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-c" },
+      deps,
+      hasClient: true,
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, gatedClient, "sess-c", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    // Now release the deferred B bootstrap; stale completion must not overwrite C.
+    releaseB();
+    await switchB;
     await flushAppState();
 
+    expect(shell.state.foreground).toEqual({ projectId, sessionId: "sess-c" });
+    expect(appStore.state.currentSession?.id).toBe("sess-c");
     expect(durableDoc.lastActiveProjectId).toBe(projectId);
     expect(durableDoc.lastActiveSessionId).toBe("sess-c");
     const persistedSnap = parsePersistedSessionSnapshot(durableDoc.lastSessionSnapshot);
     expect(persistedSnap?.scope.sessionId).toBe("sess-c");
+  });
+
+  it("warm switch rejects mismatched cache entries and foreign bootstrap without transient foreign paint", async () => {
+    const projectId = "proj-1";
+    const appStore = createAppStore();
+    const shell = createShellStore("connected");
+    const recents = createRecentsStore();
+    const generation = createSessionSwitchGeneration();
+
+    // Attempt to admit a mismatched cache entry (foreign project_id under requested scope proj-1:sess-foreign).
+    putSessionChatCache({
+      scope: { projectId, sessionId: "sess-foreign" },
+      touchedAt: 1,
+      session: makeSession("proj-other", "sess-foreign", "Foreign"),
+      messages: [],
+      transcript: { tail: [], pages: {}, hasTailGap: false, hasMoreBefore: false, hasMoreAfter: false },
+      transcriptWatermark: 0,
+      turnClocks: [],
+      turnLoads: [],
+      workers: [],
+      workerTranscripts: {},
+      workflowRuns: [],
+      workflowCatalog: [],
+      blueprints: [],
+      pendingCheckpoints: [],
+    });
+
+    const restoreSpy = vi.spyOn(appStore.actions, "restoreSessionChatSnapshot");
+    const foreignClient = withBootstrap({
+      getSession: vi.fn(async () => makeSession("proj-other", "sess-foreign", "Foreign")),
+      listSessionMessages: vi.fn(async () => ({ messages: [], watermark: 0, turn_clocks: {}, turn_loads: {} })),
+      listWorkers: vi.fn(async () => []),
+      listWorkflowRuns: vi.fn(async () => []),
+      listWorkflowCatalog: vi.fn(async () => []),
+      listBlueprints: vi.fn(async () => []),
+      listCheckpoints: vi.fn(async () => []),
+    });
+
+    await runResumeSession({
+      generation,
+      kind: "same-project",
+      scope: { projectId, sessionId: "sess-foreign" },
+      deps: makeDeps(appStore, shell),
+      hasClient: true,
+      hydrate: async ({ shouldApply, signal }) => {
+        await resumeChatSession(appStore, foreignClient, "sess-foreign", emptyProjects, recents, {
+          projectId,
+          shouldApply,
+          signal,
+        });
+      },
+    });
+
+    // Foreign transcript was never installed even transiently.
+    expect(restoreSpy).not.toHaveBeenCalled();
+    expect(appStore.state.currentSession).toBeNull();
   });
 
   it("explicit Home and session retirement clear persisted selection and snapshot atomically", async () => {
