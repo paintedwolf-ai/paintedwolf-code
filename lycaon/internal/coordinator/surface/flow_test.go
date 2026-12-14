@@ -417,3 +417,146 @@ func TestReadCoordinatorFlowBytes_emptyFileFailsClosed(t *testing.T) {
 		t.Fatal("expected error for whitespace-only coordinator-flow.yaml")
 	}
 }
+
+func TestFlowPresenceRoutesComputedFacts(t *testing.T) {
+	t.Parallel()
+	present := ComputeSurfaceFacts(api.CoordinatorRunContext{HasComposeDraft: true}, &api.Session{Posture: api.SessionPostureBuild}, nil, ImplementSessionState{WorkersInFlight: 2})
+	absent := ComputeSurfaceFacts(api.CoordinatorRunContext{}, &api.Session{Posture: "future"}, nil, ImplementSessionState{})
+	for _, fact := range []string{FactHasComposeDraft, FactWorkersInFlight, FactPosture} {
+		yes := FlowRule{When: []FlowCondition{{Fact: fact, Comparator: FlowCmpPresent}}, Out: FlowOutput{SurfaceID: "implement_routing"}}
+		no := FlowRule{When: []FlowCondition{{Fact: fact, Comparator: FlowCmpAbsent}}, Out: FlowOutput{SurfaceID: toolcontract.SurfaceImplementInvestigate}}
+		for _, rules := range [][]FlowRule{{yes, no}, {no, yes}} {
+			table := FlowTable{HitPolicy: "first", Rules: rules, Default: no.Out}
+			testutil.FailErr(t, "validate presence flow", ValidateFlowTable(table))
+			for _, tc := range []struct {
+				facts SurfaceFacts
+				want  string
+			}{{present, yes.Out.SurfaceID}, {absent, no.Out.SurfaceID}} {
+				ev, err := EvaluateFlow(table, tc.facts)
+				testutil.FailErr(t, "evaluate presence flow", err)
+				if ev.MatchedRuleIdx < 0 || ev.SurfaceID != tc.want {
+					t.Fatalf("fact %s=%v routed to %+v, want explicit %s", fact, tc.facts.AsMap()[fact], ev, tc.want)
+				}
+			}
+		}
+	}
+}
+
+func TestFlowInvalidComparatorCannotSelectSurface(t *testing.T) {
+	t.Parallel()
+	for _, badCmp := range []FlowComparator{-1, 99} {
+		table := FlowTable{
+			HitPolicy: "first",
+			Rules: []FlowRule{{
+				When: []FlowCondition{{Fact: FactHasComposeDraft, Comparator: badCmp, EqBool: false}},
+				Out:  FlowOutput{SurfaceID: "implement_routing"},
+			}},
+			Default: FlowOutput{SurfaceID: toolcontract.SurfaceImplementInvestigate},
+		}
+		if err := ValidateFlowTable(table); err == nil {
+			t.Fatalf("ValidateFlowTable(%d) = nil, want unsupported comparator error", badCmp)
+		}
+		ev, err := EvaluateFlow(table, SurfaceFacts{HasComposeDraft: false})
+		if err == nil {
+			t.Fatalf("EvaluateFlow(%d) = %+v, nil; want unsupported comparator error", badCmp, ev)
+		}
+		if ev.SurfaceID != "" {
+			t.Fatalf("EvaluateFlow(%d) selected surface %q on error", badCmp, ev.SurfaceID)
+		}
+	}
+}
+
+func TestFlowEqRoutesExplicitComparators(t *testing.T) {
+	t.Parallel()
+	table := FlowTable{
+		HitPolicy: "first",
+		Rules: []FlowRule{
+			{
+				When: []FlowCondition{{Fact: FactWorkersInFlight, Comparator: FlowCmpEq, EqString: "2"}},
+				Out:  FlowOutput{SurfaceID: SurfaceImplementPark},
+			},
+			{
+				When: []FlowCondition{{Fact: FactPosture, Comparator: FlowCmpEq, EqString: "build"}},
+				Out:  FlowOutput{SurfaceID: "implement_routing"},
+			},
+			{
+				When: []FlowCondition{{Fact: FactHasComposeDraft, Comparator: FlowCmpEq, EqBool: true}},
+				Out:  FlowOutput{SurfaceID: "workflow_compose"},
+			},
+		},
+		Default: FlowOutput{SurfaceID: toolcontract.SurfaceImplementInvestigate},
+	}
+	testutil.FailErr(t, "validate eq flow", ValidateFlowTable(table))
+	for _, tc := range []struct {
+		name     string
+		facts    SurfaceFacts
+		wantSurf string
+		wantRule int
+	}{
+		{name: "int_eq", facts: SurfaceFacts{WorkersInFlight: 2}, wantSurf: SurfaceImplementPark, wantRule: 0},
+		{name: "string_eq", facts: SurfaceFacts{Posture: "build"}, wantSurf: "implement_routing", wantRule: 1},
+		{name: "bool_eq", facts: SurfaceFacts{HasComposeDraft: true}, wantSurf: "workflow_compose", wantRule: 2},
+		{name: "no_match_default", facts: SurfaceFacts{Posture: "future"}, wantSurf: toolcontract.SurfaceImplementInvestigate, wantRule: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ev, err := EvaluateFlow(table, tc.facts)
+			testutil.FailErr(t, "evaluate eq flow", err)
+			if ev.SurfaceID != tc.wantSurf || ev.MatchedRuleIdx != tc.wantRule {
+				t.Fatalf("EvaluateFlow = %+v, want surface %q rule %d", ev, tc.wantSurf, tc.wantRule)
+			}
+		})
+	}
+}
+
+func TestFlowPresenceConditionInputsAndUnsupportedTypes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		vars        map[string]any
+		wantPresent bool
+	}{
+		{name: "missing_key", vars: map[string]any{}, wantPresent: false},
+		{name: "nil_value", vars: map[string]any{"f": nil}, wantPresent: false},
+		{name: "int64_zero", vars: map[string]any{"f": int64(0)}, wantPresent: false},
+		{name: "int64_nonzero", vars: map[string]any{"f": int64(3)}, wantPresent: true},
+		{name: "float64_zero", vars: map[string]any{"f": float64(0)}, wantPresent: false},
+		{name: "float64_nonzero", vars: map[string]any{"f": float64(1.5)}, wantPresent: true},
+		{name: "slice_empty", vars: map[string]any{"f": []string{}}, wantPresent: false},
+		{name: "slice_nonempty", vars: map[string]any{"f": []string{"x"}}, wantPresent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotPresent, err := ruleWhenHolds([]FlowCondition{{Fact: "f", Comparator: FlowCmpPresent}}, tc.vars)
+			testutil.FailErr(t, "present", err)
+			if gotPresent != tc.wantPresent {
+				t.Fatalf("present = %v want %v", gotPresent, tc.wantPresent)
+			}
+			gotAbsent, err := ruleWhenHolds([]FlowCondition{{Fact: "f", Comparator: FlowCmpAbsent}}, tc.vars)
+			testutil.FailErr(t, "absent", err)
+			if gotAbsent != !tc.wantPresent {
+				t.Fatalf("absent = %v want %v", gotAbsent, !tc.wantPresent)
+			}
+		})
+	}
+
+	unsupported := map[string]any{"f": struct{}{}}
+	for _, cmp := range []FlowComparator{FlowCmpPresent, FlowCmpAbsent} {
+		holds, err := ruleWhenHolds([]FlowCondition{{Fact: "f", Comparator: cmp}}, unsupported)
+		if err == nil || holds {
+			t.Fatalf("cmp %d on unsupported fact = (%v, %v), want (false, error)", cmp, holds, err)
+		}
+	}
+}
+
+func TestResolveTurnProfileForSurface_unknownPostureDoesNotFallbackToBuild(t *testing.T) {
+	t.Parallel()
+	build := ResolveTurnProfileForSurface(SurfaceImplementDispatch, api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPostureBuild})
+	if build.SurfaceTemplate != "agents/coordinator-surface-build.md" {
+		t.Fatalf("build SurfaceTemplate = %q, want build template", build.SurfaceTemplate)
+	}
+	unknown := ResolveTurnProfileForSurface(SurfaceImplementDispatch, api.CoordinatorRunContext{}, &api.Session{Posture: api.SessionPosture("future")})
+	if unknown.SurfaceTemplate != "" {
+		t.Fatalf("unknown posture SurfaceTemplate = %q, want empty", unknown.SurfaceTemplate)
+	}
+}

@@ -10,6 +10,15 @@ const (
 	FlowCmpAbsent
 )
 
+func (c FlowComparator) valid() bool {
+	switch c {
+	case FlowCmpEq, FlowCmpGt0, FlowCmpPresent, FlowCmpAbsent:
+		return true
+	default:
+		return false
+	}
+}
+
 // FlowCondition is one ANDed predicate in a rule when block.
 type FlowCondition struct {
 	Fact       string
