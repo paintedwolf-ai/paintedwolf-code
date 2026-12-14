@@ -58,14 +58,26 @@ func assertRefusalDigest(t *testing.T, digest string) {
 }
 
 func TestHandleCommandRefusalWakesWithDigest(t *testing.T) {
-	for _, offered := range [][]string{nil, {}, {"recall"}, {"command_stop"}, {"recall", "command_stop"}} {
-		t.Run(strings.Join(offered, "+"), func(t *testing.T) {
-			testHandleCommandRefusalWakesWithDigest(t, offered)
+	cases := []struct {
+		name      string
+		offered   []string
+		jobOutput bool
+	}{
+		{"unknown", nil, false},
+		{"none", []string{}, false},
+		{"recall_without_job_output", []string{"recall"}, false},
+		{"recall_job_output", []string{"recall"}, true},
+		{"command_stop", []string{"command_stop"}, false},
+		{"recall_job_output+command_stop", []string{"recall", "command_stop"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			testHandleCommandRefusalWakesWithDigest(t, tc.offered, tc.jobOutput)
 		})
 	}
 }
 
-func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
+func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string, jobOutput bool) {
 	sessionStore := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := NewHost(sessionStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.Processes.ToolPolicy = newPostToolGuidanceManager(t).ToolPolicy
@@ -85,7 +97,11 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		[]loopwake.WaitTrigger{loopwake.WaitTriggerProcessDone}, []string{"command-1"}, loopwake.SleepMoverHost)
 	ctx := t.Context()
 	if offered != nil {
-		ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))
+		reach := toolreach.Offered(offered)
+		if jobOutput {
+			reach = reach.WithRecallViews(map[string]bool{"job.output": true})
+		}
+		ctx = toolreach.WithRequest(ctx, reach)
 	}
 	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
 		SessionID: sess.ID, Handle: "command-1", OriginTool: "command", Mode: bgprocess.JobModeBackground,
@@ -111,10 +127,12 @@ func testHandleCommandRefusalWakesWithDigest(t *testing.T, offered []string) {
 		engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 		text, err := engine.RenderKick(t.Context(), reader, "coordinator-process-refused", map[string]any{"command_refusal": env.CommandRefusalDigest})
 		testutil.FailErr(t, "render process refusal wake", err)
-		for _, control := range []string{"recall", "command_stop"} {
-			if strings.Contains(text, control) != tools.ToolOffered(ctx, control) {
-				t.Errorf("wake recommends unavailable control %s: %s", control, text)
-			}
+		wantJobOutput := jobOutput && tools.ToolOffered(ctx, "recall")
+		if strings.Contains(text, "recall") != wantJobOutput {
+			t.Errorf("wake recall(job.output) mismatch (want=%v): %s", wantJobOutput, text)
+		}
+		if strings.Contains(text, "command_stop") != tools.ToolOffered(ctx, "command_stop") {
+			t.Errorf("wake recommends unavailable control command_stop: %s", text)
 		}
 		for _, required := range []string{"Do not start replacement work while this job is running"} {
 			if !strings.Contains(text, required) {
@@ -192,7 +210,11 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				if !running {
 					obs.FailedStages = []string{"fixture"}
 				}
-				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+				reach := toolreach.Offered(names)
+				if offered&1 != 0 {
+					reach = reach.WithRecallViews(map[string]bool{"job.output": true})
+				}
+				ctx := toolreach.WithRequest(t.Context(), reach)
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 				if !facts.HasCode(access.code) || facts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
@@ -208,6 +230,14 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				for i, control := range []string{"recall", "command_stop"} {
 					if strings.Contains(text, "`"+control+"(") != (running && offered&(1<<i) != 0) {
 						t.Errorf("control %s running=%v offered=%v: %s", control, running, names, text)
+					}
+				}
+				// Unavailable-view control: generic recall without job.output must not suggest recall(job.output).
+				if running && offered&1 != 0 {
+					noViewCtx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+					noViewText, _ := mgr.ToolPolicy.AfterTool(noViewCtx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+					if strings.Contains(noViewText, "`recall(") {
+						t.Errorf("generic recall without job.output suggested recall: %s", noViewText)
 					}
 				}
 			}

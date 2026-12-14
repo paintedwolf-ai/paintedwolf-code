@@ -137,7 +137,11 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			obs := confine.Observation{Applied: true, Running: true, Refusals: confine.SandboxRefusals{
 				Witness: confine.WitnessKernel, Refusals: []confine.SandboxRefusal{{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
 			}}
-			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+			reach := toolreach.Offered(names)
+			if offered&2 != 0 {
+				reach = reach.WithRecallViews(map[string]bool{"job.output": true})
+			}
+			ctx := toolreach.WithRequest(t.Context(), reach)
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
 			if !facts.HasCode("SANDBOX_TRY_READ_PATH") || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("running refusal lost its dependency: %s", out)
@@ -145,6 +149,14 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			for _, control := range []string{"command_stop", "recall"} {
 				if strings.Contains(out, control) != tools.ToolOffered(ctx, control) {
 					t.Errorf("control %s contradicts frozen offered schemas: %s", control, out)
+				}
+			}
+			// Unavailable-view control: generic recall without job.output must not suggest recall.
+			if offered&2 != 0 {
+				noViewCtx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
+				noViewOut, _ := mgr.ToolPolicy.AfterTool(noViewCtx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
+				if strings.Contains(noViewOut, "recall") {
+					t.Errorf("generic recall without job.output suggested recall: %s", noViewOut)
 				}
 			}
 		})
