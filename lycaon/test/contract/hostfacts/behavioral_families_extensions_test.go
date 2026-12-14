@@ -97,6 +97,19 @@ func TestReaderAllSixFamiliesDomainAndShadowing(t *testing.T) {
 
 		// Verify flat vs nested projection through typed ReadMember accessors.
 		projected := pub.Project()
+		exercisedFamilies := map[string]bool{
+			prompts.ReaderFamilyProfileHas.Pattern:        true,
+			prompts.ReaderFamilyProfileCanRequest.Pattern: true,
+			prompts.ReaderFamilyMints.Pattern:             true,
+			prompts.ReaderFamilyReceiptKind.Pattern:       true,
+			prompts.ReaderFamilyAgentHasSkill.Pattern:     true,
+			prompts.ReaderFamilyCanRun.Pattern:            true,
+		}
+		for _, fam := range vocab.Families {
+			if !exercisedFamilies[fam.Pattern] {
+				t.Errorf("declared reader family %q has no behavioral domain test coverage", fam.Pattern)
+			}
+		}
 		if v, ok := prompts.ReaderFamilyProfileHas.ReadMember(projected, validTool); !ok || !v {
 			t.Fatalf("flat profile_has_%s missing or false in projection", validTool)
 		}

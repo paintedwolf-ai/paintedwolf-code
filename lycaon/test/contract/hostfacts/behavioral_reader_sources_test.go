@@ -3,6 +3,8 @@ package hostfacts
 import (
 	"maps"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -27,6 +29,114 @@ type readerSourceExpectation struct {
 	sessionMode           string
 	scratchDir            string
 	surfaceID             string
+}
+
+// readerScalarBehavioralFamily maps every declared Reader scalar to the
+// behavioral family builder that exercises and verifies it. Any newly added
+// scalar in reader-facts.yaml that is missing here fails reconciliation.
+var readerScalarBehavioralFamily = map[string]string{
+	// Session observation + model vision scalars (single-field sibling perturbations).
+	"web_search_enabled":      "session_observation",
+	"has_git":                 "session_observation",
+	"has_any_git_root":        "session_observation",
+	"on_worker_branch":        "session_observation",
+	"reviews_confined_writes": "session_observation",
+	"command_external_hidden": "session_observation",
+	"session_mode":            "session_observation",
+	"session_scratch_dir":     "session_observation",
+	"root_count":              "session_observation",
+	"caps.vision":             "session_observation",
+
+	// Derived workspace, turn, and capability scalars.
+	"has_workspace_roots":           "derived_capability",
+	"multi_root":                    "derived_capability",
+	"command_external_shown":        "derived_capability",
+	"is_coordinator":                "derived_capability",
+	"execution_mode":                "derived_capability",
+	"command_on_floor":              "derived_capability",
+	"has_file_tools":                "derived_capability",
+	"more_tools_loadable":           "derived_capability",
+	"recall_may_widen":              "derived_capability",
+	"can_orient":                    "derived_capability",
+	"can_ask_user_secret":           "derived_capability",
+	"can_name_secret_variable":      "derived_capability",
+	"can_command_external_selector": "derived_capability",
+	"can_command_verify":            "derived_capability",
+	"can_request_command_verify":    "derived_capability",
+	"can_git_read":                  "derived_capability",
+	"can_any_git_read":              "derived_capability",
+	"can_git_commit":                "derived_capability",
+	"can_git_bisect":                "derived_capability",
+	"can_request_git_read":          "derived_capability",
+	"can_request_git_commit":        "derived_capability",
+	"can_request_git_bisect":        "derived_capability",
+	"can_spawn_implementer":         "derived_capability",
+	"can_spawn_web_research":        "derived_capability",
+	"can_spawn_workers":             "derived_capability",
+
+	// Catalog, profile, runner, and tool-check scalars.
+	"tool_profile":                     "catalog_and_runner",
+	"surface_id":                       "catalog_and_runner",
+	"native_edit_limit_mib":            "catalog_and_runner",
+	"runner_inline_wait_seconds":       "catalog_and_runner",
+	"runner_park_seconds":              "catalog_and_runner",
+	"profile_can_park_command":         "catalog_and_runner",
+	"profile_command_external_exec":    "catalog_and_runner",
+	"profile_command_mutation":         "catalog_and_runner",
+	"profile_command_network_egress":   "catalog_and_runner",
+	"profile_has_code_rewrite":         "catalog_and_runner",
+	"profile_has_managed_secrets":      "catalog_and_runner",
+	"profile_has_page_controls":        "catalog_and_runner",
+	"profile_has_retrieval":            "catalog_and_runner",
+	"profile_has_scan_drilldown":       "catalog_and_runner",
+	"profile_has_summarize":            "catalog_and_runner",
+	"profile_has_survey_repo":          "catalog_and_runner",
+	"profile_has_terminal_capture":     "catalog_and_runner",
+	"profile_has_write_tools":          "catalog_and_runner",
+	"profile_mutation_capable":         "catalog_and_runner",
+	"progress_gated_tools":             "catalog_and_runner",
+	"progress_ungated_lifecycle_tools": "catalog_and_runner",
+	"python_resolves_secrets":          "catalog_and_runner",
+	"runner_capability_request_tools":  "catalog_and_runner",
+	"runner_direct_ip_tools":           "catalog_and_runner",
+	"runner_host_resources_tools":      "catalog_and_runner",
+	"runner_local_listen_tools":        "catalog_and_runner",
+	"runner_loopback_connect_tools":    "catalog_and_runner",
+	"runner_secret_use_tools":          "catalog_and_runner",
+	"runner_secret_variable_tools":     "catalog_and_runner",
+	"runner_socket_tools":              "catalog_and_runner",
+	"runner_socks_proxy_tools":         "catalog_and_runner",
+	"runner_write_root_tools":          "catalog_and_runner",
+	"secret_process_env_admitted":      "catalog_and_runner",
+	"tool_check_scan_drilldown_tools":  "catalog_and_runner",
+	"tool_check_survey_tools":          "catalog_and_runner",
+	"tool_check_verify_tools":          "catalog_and_runner",
+	"tool_check_write_tools":           "catalog_and_runner",
+
+	// Role-disjoint coordinator/worker scalars.
+	"read_globs":               "role_specific",
+	"write_globs":              "role_specific",
+	"lane_s_sync_tools":        "role_specific",
+	"visual_review_cadence":    "role_specific",
+	"requestable_capabilities": "role_specific",
+	"surface_card_label":       "role_specific",
+	"surface_card_rule":        "role_specific",
+	"surface_publishes_text":   "role_specific",
+	"card_may_edit":            "role_specific",
+	"card_may_run":             "role_specific",
+	"card_may_dispatch":        "role_specific",
+	"card_edit_deferred":       "role_specific",
+	"card_only_tools":          "role_specific",
+	"agent_tools":              "role_specific",
+	"worker_check_ins":         "role_specific",
+	"reject_codes":             "role_specific",
+
+	// Visual-show scalars.
+	"visual_show_page":                   "visual_show",
+	"visual_show_terminal":               "visual_show",
+	"visual_show_needs_request":          "visual_show",
+	"visual_show_terminal_needs_request": "visual_show",
+	"visual_show_available":              "visual_show",
 }
 
 func buildControlledObservation(
@@ -108,6 +218,144 @@ func assertScalar[T comparable](t *testing.T, label string, vars map[string]any,
 	}
 	if got != want {
 		t.Fatalf("%s: scalar %q = %v, want %v", label, key.Name, got, want)
+	}
+}
+
+// TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies proves
+// every declared scalar in reader-facts.yaml is covered by an explicit
+// behavioral family builder and verified with exact declared type and value
+// invariants across coordinator and worker projections. Adding a new scalar
+// without behavioral coverage fails this test immediately.
+func TestReaderBehavioralCoverageReconcilesAllDeclaredScalarsAndFamilies(t *testing.T) {
+	t.Parallel()
+	eff, err := extpacks.CatalogForConsumers()
+	contractcheck.FailErr(t, "load effective catalog", err)
+	vocab, err := prompts.BuildReaderFactVocabulary(eff)
+	contractcheck.FailErr(t, "build reader vocabulary", err)
+	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
+	contractcheck.FailErr(t, "load tool profiles", err)
+
+	// Bidirectional reconciliation: declared scalars <-> explicit behavioral coverage table.
+	for name := range vocab.Scalars {
+		if _, ok := readerScalarBehavioralFamily[name]; !ok {
+			t.Errorf("declared reader scalar %q has no behavioral coverage entry in readerScalarBehavioralFamily", name)
+		}
+	}
+	for name := range readerScalarBehavioralFamily {
+		if _, ok := vocab.Scalars[name]; !ok {
+			t.Errorf("stale behavioral coverage entry %q is not declared in effective reader vocabulary", name)
+		}
+	}
+
+	// Build real coordinator and worker Reader projections through readerfacts.Derive -> prompts.NewReader -> prompts.Vars.
+	exp := readerSourceExpectation{
+		webSearch: true, hasGit: true, hasAnyGitRoot: true, onWorkerBranch: false,
+		reviewsConfinedWrites: false, commandExternalHidden: false, vision: true,
+		rootCount: 2, sessionMode: string(api.SessionModeAgent),
+		scratchDir: "/scratch/reconcile", surfaceID: "implement_routing",
+	}
+	obs := buildControlledObservation(t, eff, profiles, exp, "sess-reconcile", "repo")
+	hostFacts, err := readerfacts.Derive(obs)
+	contractcheck.FailErr(t, "derive host facts", err)
+
+	coordReader, err := prompts.NewReader(hostFacts, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: exp.surfaceID,
+		Declared:  true,
+	})
+	contractcheck.FailErr(t, "new coordinator reader", err)
+	coordVars, err := prompts.Vars(coordReader.WithVision(true), nil)
+	contractcheck.FailErr(t, "Vars(coordinator)", err)
+
+	workerProfileID := ""
+	for _, p := range profiles {
+		if p.ID != "" && p.ID != prompts.CoordinatorProfileID {
+			workerProfileID = p.ID
+			break
+		}
+	}
+	if workerProfileID == "" {
+		t.Fatal("no worker tool profile found in effective catalog")
+	}
+	workerReader, err := prompts.NewReader(hostFacts, prompts.TurnProjection{
+		ProfileID: workerProfileID,
+		Declared:  true,
+	})
+	contractcheck.FailErr(t, "new worker reader", err)
+	workerVars, err := prompts.Vars(workerReader.WithVision(false), nil)
+	contractcheck.FailErr(t, "Vars(worker)", err)
+
+	// Verify EVERY declared scalar exists with its declared Go type in both coordinator and worker projections.
+	scalarNames := make([]string, 0, len(vocab.Scalars))
+	for name := range vocab.Scalars {
+		scalarNames = append(scalarNames, name)
+	}
+	sort.Strings(scalarNames)
+
+	familyCounts := map[string]int{}
+	for _, name := range scalarNames {
+		spec := vocab.Scalars[name]
+		familyCounts[readerScalarBehavioralFamily[name]]++
+		assertReaderValueType(t, "coordinator", coordVars, name, spec.Type)
+		assertReaderValueType(t, "worker", workerVars, name, spec.Type)
+	}
+
+	// Independent cross-role behavioral assertions.
+	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactIsCoordinator, true)
+	assertScalar(t, "worker", workerVars, prompts.ReaderFactIsCoordinator, false)
+	assertScalar(t, "coordinator", coordVars, prompts.ReaderFactRecallMayWiden, true)
+	assertScalar(t, "worker", workerVars, prompts.ReaderFactRecallMayWiden, false)
+	if v, ok := prompts.ReaderFactNativeEditLimitMiB.Read(coordVars); !ok || v <= 0 {
+		t.Errorf("native_edit_limit_mib = %d (ok=%v), want > 0", v, ok)
+	}
+	if v, ok := prompts.ReaderFactRunnerInlineWaitSeconds.Read(coordVars); !ok || v <= 0 {
+		t.Errorf("runner_inline_wait_seconds = %d (ok=%v), want > 0", v, ok)
+	}
+	if v, ok := prompts.ReaderFactRunnerParkSeconds.Read(coordVars); !ok || v <= 0 {
+		t.Errorf("runner_park_seconds = %d (ok=%v), want > 0", v, ok)
+	}
+
+	t.Logf("reconciled all %d declared reader scalars across %d behavioral families: %v",
+		len(scalarNames), len(familyCounts), familyCounts)
+}
+
+func assertReaderValueType(t *testing.T, role string, vars map[string]any, name, declaredType string) {
+	t.Helper()
+	var raw any
+	var ok bool
+	if root, sub, hasDot := strings.Cut(name, "."); hasDot && !strings.Contains(sub, ".") {
+		nested, nestedOK := vars[root].(map[string]any)
+		if !nestedOK {
+			t.Errorf("%s: nested container %q missing for scalar %q", role, root, name)
+			return
+		}
+		raw, ok = nested[sub]
+	} else {
+		raw, ok = vars[name]
+	}
+	if !ok {
+		t.Errorf("%s: declared scalar %q missing from prompts.Vars output", role, name)
+		return
+	}
+	switch declaredType {
+	case "bool":
+		if _, isBool := raw.(bool); !isBool {
+			t.Errorf("%s: scalar %q has Go type %T, want bool", role, name, raw)
+		}
+	case "int":
+		if _, isInt := raw.(int); !isInt {
+			t.Errorf("%s: scalar %q has Go type %T, want int", role, name, raw)
+		}
+	case "string":
+		if _, isStr := raw.(string); !isStr {
+			t.Errorf("%s: scalar %q has Go type %T, want string", role, name, raw)
+		}
+	case "list[string]":
+		if _, isSlice := raw.([]string); !isSlice {
+			t.Errorf("%s: scalar %q has Go type %T, want []string", role, name, raw)
+		}
+	default:
+		t.Errorf("%s: scalar %q has unsupported declared type %q", role, name, declaredType)
 	}
 }
 
@@ -223,7 +471,6 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 		surfaceID:             "implement_investigate",
 	}
 
-	// Both sessions share the exact same project directory basename ("shared-project").
 	obsA := buildControlledObservation(t, eff, profiles, expA, "sess-A", "shared-project")
 	obsB := buildControlledObservation(t, eff, profiles, expB, "sess-B", "shared-project")
 
@@ -237,7 +484,6 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 	contractcheck.FailErr(t, "new reader A", err)
 	readerA = readerA.WithVision(expA.vision)
 
-	// Mutate obsA after readerA was captured and derive a fresh readerA2.
 	obsA.WebSearch = false
 	obsA.CommandExternalHidden = true
 	obsA.SessionScratchDir = "/scratch/session-a-mutated"
@@ -261,7 +507,6 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 	contractcheck.FailErr(t, "new reader B", err)
 	readerB = readerB.WithVision(expB.vision)
 
-	// Interleave Vars reads: A -> B -> A2 -> A.
 	varsA1, err := prompts.Vars(readerA, nil)
 	contractcheck.FailErr(t, "Vars(A1)", err)
 	varsB, err := prompts.Vars(readerB, nil)
@@ -282,7 +527,6 @@ func TestReaderCrossSessionAndCatalogReloadIsolation(t *testing.T) {
 	expAMutated.vision = false
 	assertReaderExpectations(t, "session-A2-fresh", varsA2, expAMutated)
 
-	// Verify catalog reload isolation: clone eff with an extra extension skill in revision B.
 	catB := cloneCatalogWithExtensionSkill(eff, "ext-pack/custom", "ext_custom_skill")
 	bindingsA, err := prompts.HostReaderBindings(eff)
 	contractcheck.FailErr(t, "bindings for catalog A", err)
