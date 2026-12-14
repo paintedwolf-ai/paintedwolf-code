@@ -34076,6 +34076,10 @@ components:
           type: string
           format: uuid
           description: Host-recorded logical identity for a file outside the project folders.
+        location_id:
+          type: string
+          format: uuid
+          description: Host-recorded visible chat location identifier that admitted an outside target.
         entry_kind:
           $ref: '#/components/schemas/NavigationEntryKind'
         worker_id:
@@ -34212,6 +34216,10 @@ components:
           type: string
           format: uuid
           description: Host-recorded logical identity for a file outside the project folders.
+        location_id:
+          type: string
+          format: uuid
+          description: Host-recorded visible chat location identifier that admitted an outside reference.
         entry_kind:
           $ref: '#/components/schemas/NavigationEntryKind'
         status:

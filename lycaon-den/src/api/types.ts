@@ -13035,6 +13035,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside target.
+             */
+            location_id?: string;
             entry_kind: components["schemas"]["NavigationEntryKind"];
             /** Format: uuid */
             worker_id?: string;
@@ -13104,6 +13109,11 @@ export interface components {
              * @description Host-recorded logical identity for a file outside the project folders.
              */
             file_id?: string;
+            /**
+             * Format: uuid
+             * @description Host-recorded visible chat location identifier that admitted an outside reference.
+             */
+            location_id?: string;
             entry_kind?: components["schemas"]["NavigationEntryKind"];
             status: components["schemas"]["NavigationStatus"];
             unavailable_reason?: components["schemas"]["NavigationUnavailableReason"];

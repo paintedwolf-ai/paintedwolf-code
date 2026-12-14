@@ -146,6 +146,30 @@ func placeChatLocation(ctx context.Context, q *db.Queries, chat, rel string, rel
 	})
 }
 
+// VisibleChatLocationAnchors returns the chat's recorded visible locations
+// from SQLite without touching the filesystem.
+func (s *Store) VisibleChatLocationAnchors(ctx context.Context, sessionID string) ([]ChatLocation, error) {
+	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.queries.ListSourceChatLocations(ctx, chat)
+	if err != nil {
+		return nil, err
+	}
+	locations := make([]ChatLocation, 0, len(rows))
+	for _, row := range rows {
+		location := chatLocationFromRow(row)
+		if !location.Hidden && location.AnchorIdentity != "" {
+			locations = append(locations, location)
+		}
+	}
+	return locations, nil
+}
+
 // ChatLocations omits folders covered by a visible ancestor.
 func (s *Store) ChatLocations(ctx context.Context, sessionID string) ([]ChatLocation, error) {
 	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
@@ -186,7 +210,7 @@ func hasAncestorLocation(anchor string, folders map[string]struct{}) bool {
 	return false
 }
 
-// ChatLocationCovering answers the chat's visible location covering rel.
+// ChatLocationCovering answers the chat's most specific visible location covering rel.
 func (s *Store) ChatLocationCovering(ctx context.Context, sessionID, rel string) (ChatLocation, bool, error) {
 	locations, err := s.ChatLocations(ctx, sessionID)
 	if err != nil {
@@ -197,12 +221,36 @@ func (s *Store) ChatLocationCovering(ctx context.Context, sessionID, rel string)
 			return location, true, nil
 		}
 	}
+	var best ChatLocation
+	found := false
 	for _, location := range locations {
 		if !location.Hidden && location.Covers(rel) && location.Available() {
-			return location, true, nil
+			if !found || len(location.Anchor) > len(best.Anchor) {
+				best = location
+				found = true
+			}
 		}
 	}
-	return ChatLocation{}, false, nil
+	return best, found, nil
+}
+
+// ChatLocationForSession returns location id if it belongs to sessionID's root chat.
+func (s *Store) ChatLocationForSession(ctx context.Context, projectID, sessionID, id string) (ChatLocation, error) {
+	chat, err := s.queries.GetRootSessionID(ctx, sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChatLocation{}, ErrHistoryNotFound
+	}
+	if err != nil {
+		return ChatLocation{}, err
+	}
+	location, err := s.ChatLocation(ctx, projectID, id)
+	if err != nil {
+		return ChatLocation{}, err
+	}
+	if location.SessionID != chat {
+		return ChatLocation{}, ErrHistoryNotFound
+	}
+	return location, nil
 }
 
 // ChatLocation answers one location of the project.
@@ -246,7 +294,7 @@ func (s *Store) TrackChatLocationFile(ctx context.Context, raw TrackInput, locat
 			return err
 		}
 		current := chatLocationFromRow(row)
-		if current.AnchorIdentity != location.AnchorIdentity || !current.Covers(in.Path) || !current.Available() {
+		if current.Hidden || current.AnchorIdentity != location.AnchorIdentity || !current.Covers(in.Path) || !current.Available() {
 			return ErrHistoryNotFound
 		}
 		return s.referenceChatFile(ctx, q, in.ProjectID, in.RootID, "", current.SessionID, tracked.FileID, ChatFileOpened, in.TS)
