@@ -11,8 +11,8 @@ Use this when a change crosses a trust boundary. For an internal refactor with u
 2. Write one rule per distinct boundary, for example “A workspace editor may export that workspace’s published rows, excluding private notes.” If ownership is unclear, resolve it from policy or ask before broadening access.
 3. {% if profile_has_skills_read %}Open the relevant link with `skills_read` using `need` = `secure-a-feature` and `resource` = its path.{% else %}Use the available evidence and flag any decision that needs more context.{% endif %}
 4. {% if profile_command_mutation %}For authorized edits, enforce the rule at the point of use.{% else %}Identify the enforcement point and proposed change.{% endif %} Leave optional hardening to the user.
-5. Report the boundary, allowed and denied outcomes, any residual effects and remaining configuration. Mark untested assumptions explicitly.
-{% if profile_has_skills_read %}
+5. Report the boundary, allowed and denied outcomes, any residual effects and remaining configuration. Mark untested assumptions explicitly.{% if profile_has_skills_read %}
+
 ## Procedures
 
 - [Files, paths, outbound destinations and rendering](references/validate_inputs_and_outputs.md)
