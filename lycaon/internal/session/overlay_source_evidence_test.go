@@ -473,33 +473,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	})
 	testutil.FailErr(t, "Workspaces.Enrich", err)
 
-	tracker := mgr.Workers.Workspaces.TrackerFor(jobID)
-	if tracker == nil {
-		t.Fatal("expected Enrich to provision a scoped observation.Tracker on mgr.Workers.Workspaces")
-	}
-	unboundFacts := tracker.Facts()
-	if unboundFacts.UntouchedVisibility != observation.VisibilityUnknown || unboundFacts.SupportsInvalidation || unboundFacts.AttributionCompleteness != observation.CompletenessUnknown {
-		t.Fatalf("expected unbound tracker to default to conservative unknown visibility/completeness, got %+v", unboundFacts)
-	}
-	_, err = mgr.Workers.Workspaces.BindViewCapabilities(
-		observation.ViewCapabilityDescriptor{ViewID: jobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
-		jobID,
-	)
-	testutil.FailErr(t, "BindViewCapabilities job", err)
-
-	// Shipped source reads record worker observations without workerharness.Service.Read.
-	for _, path := range []string{"game.py", "pkg/dep.py"} {
-		resolved, err := projectpaths.ResolveRead(workerCtx, nil, tctx, path)
-		testutil.FailErr(t, "resolve "+path, err)
-		_, err = sourceview.LoadText(workerCtx, "read", sourceview.AccessRead, tctx, resolved)
-		testutil.FailErr(t, "load "+path, err)
-	}
-
-	depPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/dep.py"}
-	depObs, ok := tracker.LatestObservationForPath(depPath)
-	if !ok || depObs.SHA256 != textfile.SHA256([]byte("dep = 1\n")) || depObs.Completeness != observation.CompletenessComplete || depObs.Layer != layeredfs.LayerTrunk {
-		t.Fatalf("expected the source read to record a complete structured observation for pkg/dep.py, got %+v (ok=%v)", depObs, ok)
-	}
+	depPath := observeWorkerDependencies(t, workerCtx, mgr, jobID, tctx)
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
 	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
@@ -578,8 +552,8 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if passed, _, _ := mgr.Verification.GateState(other.ctx, other.child, other.history); !passed {
 		t.Fatal("expected worker on unrelated root to remain passed after repochange on primary")
 	}
-	if otherAssess, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, other.task); !ok || otherAssess.VerificationInvalidated {
-		t.Fatalf("expected worker on unrelated root to remain fresh, got %+v (ok=%v)", otherAssess, ok)
+	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); freshness.Stale {
+		t.Fatalf("worker on unrelated root became stale: %+v", freshness)
 	}
 
 	// A second passing process still saw a stale lower dependency.
@@ -595,8 +569,8 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 		Changes:    []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
 		Source:     repochange.SourceWatcher,
 	})
-	if otherAssess, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, other.task); !ok || !otherAssess.VerificationInvalidated || otherAssess.Freshness.StaleReason != observation.StaleReasonWatcherOverflowUncertain {
-		t.Fatalf("expected watcher resync event on otherPrimary to mark otherTask stale with watcher_overflow_uncertain, got %+v (ok=%v)", otherAssess, ok)
+	if freshness := checkFreshness(t, mgr, other.task, "check-verify-other"); !freshness.Stale || freshness.StaleReason != observation.StaleReasonWatcherOverflowUncertain {
+		t.Fatalf("expected watcher resync to invalidate unrelated worker receipt: %+v", freshness)
 	}
 
 	// A genuine private overwrite pins the new dependency in the worker view.
@@ -629,6 +603,38 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	if mgr.Workers.Workspaces.TrackerFor(jobID) != nil {
 		t.Fatal("expected ReleaseReservations to clean up scoped tracker for jobID")
 	}
+}
+
+func observeWorkerDependencies(t *testing.T, workerCtx context.Context, mgr *session.Host, jobID string, tctx tools.ToolContext) layeredfs.QualifiedPath {
+	t.Helper()
+	tracker := mgr.Workers.Workspaces.TrackerFor(jobID)
+	if tracker == nil {
+		t.Fatal("expected Enrich to provision a scoped observation.Tracker on mgr.Workers.Workspaces")
+	}
+	unboundFacts := tracker.Facts()
+	if unboundFacts.UntouchedVisibility != observation.VisibilityUnknown || unboundFacts.SupportsInvalidation || unboundFacts.AttributionCompleteness != observation.CompletenessUnknown {
+		t.Fatalf("expected unbound tracker to default to conservative unknown visibility/completeness, got %+v", unboundFacts)
+	}
+	_, err := mgr.Workers.Workspaces.BindViewCapabilities(
+		observation.ViewCapabilityDescriptor{ViewID: jobID, Facts: observation.VisibilityFacts{AdapterName: "fuselinux", UntouchedVisibility: observation.VisibilityLive, SupportsInvalidation: true, SupportsNegativeLookupInvalidation: true, SupportsDirCookieInvalidation: true, AttributionCompleteness: observation.CompletenessComplete}},
+		jobID,
+	)
+	testutil.FailErr(t, "BindViewCapabilities job", err)
+
+	// Shipped source reads record worker observations without workerharness.Service.Read.
+	for _, path := range []string{"game.py", "pkg/dep.py"} {
+		resolved, err := projectpaths.ResolveRead(workerCtx, nil, tctx, path)
+		testutil.FailErr(t, "resolve "+path, err)
+		_, err = sourceview.LoadText(workerCtx, "read", sourceview.AccessRead, tctx, resolved)
+		testutil.FailErr(t, "load "+path, err)
+	}
+
+	depPath := layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/dep.py"}
+	depObs, ok := tracker.LatestObservationForPath(depPath)
+	if !ok || depObs.SHA256 != textfile.SHA256([]byte("dep = 1\n")) || depObs.Completeness != observation.CompletenessComplete || depObs.Layer != layeredfs.LayerTrunk {
+		t.Fatalf("expected the source read to record a complete structured observation for pkg/dep.py, got %+v (ok=%v)", depObs, ok)
+	}
+	return depPath
 }
 
 type unrelatedWorker struct {
@@ -745,13 +751,26 @@ func assertObservedChangeInvalidatesProof(
 	if status, _, _ := workercompletion.SourceEvidenceView(proofStale); status == workercompletion.EvidenceStatusSatisfied {
 		t.Fatalf("expected observed dependency change via repochange.Notify to invalidate the source proof receipt, got %s", status)
 	}
-	assessment, ok := session.OverlayObservationAssessmentWithWorkspaces(mgr.Workers.Workspaces, task)
-	if !ok || !assessment.VerificationInvalidated || !assessment.Freshness.Stale || assessment.Freshness.StaleReason != observation.StaleReasonObservedDependencyChanged {
-		t.Fatalf("unexpected overlay assessment: %+v (ok=%v)", assessment, ok)
+	for _, run := range runs {
+		freshness := checkFreshness(t, mgr, task, run.CheckID)
+		if !freshness.Stale || freshness.StaleReason != observation.StaleReasonObservedDependencyChanged {
+			t.Fatalf("unexpected receipt freshness for %s: %+v", run.CheckID, freshness)
+		}
+		if len(freshness.InvalidatingPaths) != 1 || freshness.InvalidatingPaths[0] != depPath {
+			t.Fatalf("expected %s invalidated by %v, got %+v", run.CheckID, depPath, freshness.InvalidatingPaths)
+		}
 	}
-	if len(assessment.StaleSourcePaths) != 1 || assessment.StaleSourcePaths[0] != depPath {
-		t.Fatalf("expected StaleSourcePaths=[%v], got %+v", depPath, assessment.StaleSourcePaths)
+}
+
+func checkFreshness(t *testing.T, mgr *session.Host, task *api.WorkerTask, checkID string) observation.ReceiptFreshnessResult {
+	t.Helper()
+	workspaces := mgr.Workers.Workspaces
+	tracker, checkpoint := workspaces.TrackerForSession(task.ID, task.ChildSessionID, task.WorkspaceRoot, task.WorkspacePath)
+	binding, ok := workspaces.BindingForCheck(task.ID, task.ChildSessionID, task.WorkspaceRoot, checkID)
+	if tracker == nil || !ok || binding.ReceiptID != checkID {
+		t.Fatalf("missing worker observation binding for check %q", checkID)
 	}
+	return tracker.EvaluateReceiptFreshness(binding, checkpoint)
 }
 
 func assertTrunkNoticeDeliveredOnce(t *testing.T, workerCtx context.Context, mgr *session.Host, child *api.Session) {
