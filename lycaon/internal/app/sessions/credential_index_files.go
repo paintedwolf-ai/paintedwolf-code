@@ -564,14 +564,19 @@ func (i *credentialIndex) processAnchoredEntry(
 }
 
 func (i *credentialIndex) reportWorkUnit(root *credentialRoot, delta uint64) {
-	if i.onWorkUnit == nil || delta == 0 {
+	if delta == 0 || root == nil {
 		return
 	}
 	cumulative := root.trace.jobWorkUnits.Add(delta)
 	i.mu.Lock()
-	jobID := root.joinedJobIDLocked()
+	jobSeq := root.trace.owner.jobSeq
 	i.mu.Unlock()
-	i.onWorkUnit(root.projectID, root.id, jobID, cumulative)
+	if jobSeq != 0 {
+		root.notifyWorkUnit(jobSeq, int64(cumulative))
+	}
+	if i.onWorkUnit != nil {
+		i.onWorkUnit(root.projectID, root.id, root.joinedJobID(jobSeq), cumulative)
+	}
 }
 
 func (i *credentialIndex) descendAnchoredSubdirs(

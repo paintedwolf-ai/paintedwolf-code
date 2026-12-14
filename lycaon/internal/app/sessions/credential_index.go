@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"sync"
@@ -33,10 +32,6 @@ type credentialRootTrace struct {
 	stepSeq      uint64
 	owner        credentialJobOwner
 	jobWorkUnits atomic.Uint64
-}
-
-func (r *credentialRoot) joinedJobIDLocked() string {
-	return fmt.Sprintf("cred:%s:%d:%d", r.id, r.trace.lifetimeID, r.trace.owner.jobSeq)
 }
 
 type credentialRootFailure struct {
@@ -99,6 +94,10 @@ type credentialRoot struct {
 	// Counts of the running step, read by waiters without the root's lock.
 	directories, credentialFiles atomic.Int64
 	activeStats                  atomic.Pointer[credentialStepStats]
+
+	waitersMu  sync.Mutex
+	nextWaiter uint64
+	waiters    map[uint64]credentialProgressWaiter
 }
 
 // credentialStep waits for publication, reconciles files, or records an epoch.
@@ -150,6 +149,7 @@ type credentialIndex struct {
 	onWorkUnit       func(projectID, rootID, joinedJobID string, cumulativeUnits uint64)
 	onStep           func(credentialStepRecord)
 	onWait           func(rootID, waitMode string)
+	onWaitEntered    func(rootID, callID, waitMode, joinedJobID string, owner credentialJobOwner)
 	onPubWait        func(stream string)
 
 	mu        sync.Mutex
@@ -304,7 +304,14 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 	shownAt time.Time, observe func(tools.CredentialRootWait)) (withdrawn bool, err error) {
 	var started time.Time
 	var waitSpan *observability.PhaseSpan
-	defer func() { endWaitSpan(waitSpan, withdrawn, err) }()
+	var joinedJobSeq uint64
+	var unregisterWaiter func()
+	defer func() {
+		if unregisterWaiter != nil {
+			unregisterWaiter()
+		}
+		endWaitSpan(waitSpan, withdrawn, err)
+	}()
 	if observe != nil {
 		defer func() {
 			if !started.IsZero() {
@@ -353,9 +360,27 @@ func (i *credentialIndex) await(ctx context.Context, root *credentialRoot, activ
 			continue
 		}
 		settled := root.settled
+		owner := root.owner
+		stepSeq := root.stepSeq
 		i.mu.Unlock()
-		if waitSpan == nil {
-			waitSpan = i.newWaitSpan(ctx, root, kicked)
+		if waitSpan == nil || joinedJobSeq != owner.jobSeq {
+			if unregisterWaiter != nil {
+				unregisterWaiter()
+				unregisterWaiter = nil
+			}
+			if waitSpan != nil {
+				endWaitSpan(waitSpan, false, nil)
+				waitSpan = nil
+			}
+			joinedJobID := root.joinedJobID(owner.jobSeq)
+			waitSpan = i.newWaitSpan(ctx, root, kicked, owner, stepSeq, joinedJobID)
+			joinedJobSeq = owner.jobSeq
+			if mon := observability.PrepProgressMonitorFromContext(ctx); mon != nil && joinedJobID != "" {
+				unregisterWaiter = root.addProgressWaiter(joinedJobID, mon)
+			}
+			if i.onWaitEntered != nil {
+				i.onWaitEntered(root.id, observability.CallIdentityFromContext(ctx).CallID, waitModeForCall(ctx, kicked, owner), joinedJobID, owner)
+			}
 		}
 		if observe != nil && started.IsZero() {
 			started = i.now()
@@ -451,7 +476,8 @@ func (i *credentialIndex) schedule(ctx context.Context, root *credentialRoot) {
 	if root.running || root.withdrawn {
 		return
 	}
-	ctx, finish, err := i.work.Begin(context.WithoutCancel(ctx))
+	runnerCtx := observability.WithoutPrepProgressMonitor(context.WithoutCancel(ctx))
+	ctx, finish, err := i.work.Begin(runnerCtx)
 	if err != nil {
 		root.err = err
 		root.failure.kind = credentialFailureTransient
@@ -800,6 +826,7 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 		rec := step.toRecord(root, nil, 0, nil, 0)
 		slog.DebugContext(ctx, "credential index phase", append([]any{"phase", "credential_build", "state", string(observability.PhaseStateCompleted), "result", string(rec.Result), "build_ms", int64(0), "failed", false}, rec.slogAttrs()...)...)
 		i.recordStep(rec)
+		i.reportWorkUnit(root, 1)
 		return nil
 	}
 	// Record input epoch, selected scope, and producer reason before resetting counters.
@@ -824,6 +851,9 @@ func (i *credentialIndex) apply(ctx context.Context, root *credentialRoot, step 
 		paths = []string{"."}
 	}
 	err = i.refresh(stepCtx, root, paths, stats)
+	if err == nil {
+		i.reportWorkUnit(root, 1)
+	}
 	durMS := max(int64(0), i.now().Sub(started).Milliseconds())
 	rec := step.toRecord(root, stats, 0, err, durMS)
 	stepSpan.End(err, "enumerations", rec.Counts.Enumerations, "directories", rec.Counts.Directories, "credential_candidates", rec.Counts.Candidates, "credential_bytes", rec.Counts.Bytes, "seed_ms", rec.Timings.SeedMS, "harvest_ms", rec.Timings.HarvestMS, "publication_wait_ms", rec.Timings.PublicationWaitMS)

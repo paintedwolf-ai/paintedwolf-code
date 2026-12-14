@@ -170,6 +170,7 @@ type PrepProgressMonitor struct {
 	rootPhase    string
 	stack        []prepPhaseFrame
 	seenPhases   map[string]bool
+	jobProgress  map[string]int64
 	lastProgress time.Time
 	progressSeq  uint64
 	stateSeq     uint64
@@ -232,6 +233,20 @@ func PrepProgressMonitorFromContext(ctx context.Context) *PrepProgressMonitor {
 	}
 	m, _ := ctx.Value(prepMonitorKey{}).(*PrepProgressMonitor)
 	return m
+}
+
+// WithoutPrepProgressMonitor detaches any foreground preparation monitor and
+// stall observer from ctx while preserving call identity and tracing metadata.
+// Independent background runners use this so they never compete with a
+// foreground waiter's phase stack.
+func WithoutPrepProgressMonitor(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
+	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
+	ctx = context.WithValue(ctx, prepStateObserverKey{}, nil)
+	return ctx
 }
 
 func (m *PrepProgressMonitor) ownsContext(ctx context.Context) bool {
@@ -362,6 +377,20 @@ func (m *PrepProgressMonitor) hasJoinedJobLocked(jobID string) bool {
 	return false
 }
 
+func (m *PrepProgressMonitor) recordProgressLocked() (PrepProgressState, func(PrepProgressState)) {
+	m.lastProgress = m.clock.Now()
+	m.progressSeq++
+	m.stateSeq++
+	m.stalled = false
+	state := PrepProgressState{
+		MonitorID: m.id,
+		StateSeq:  m.stateSeq,
+		Phase:     m.activeFrameLocked().phase,
+		Stalled:   false,
+	}
+	return state, m.onState
+}
+
 // RecordWorkUnit resets the no-progress clock for completed work units on a
 // non-empty required jobID actually joined by this attempt. Empty jobIDs and
 // unrelated jobs are always ignored.
@@ -378,17 +407,7 @@ func (m *PrepProgressMonitor) RecordWorkUnit(jobID string, completedUnits int64)
 		m.mu.Unlock()
 		return false
 	}
-	m.lastProgress = m.clock.Now()
-	m.progressSeq++
-	m.stateSeq++
-	m.stalled = false
-	state := PrepProgressState{
-		MonitorID: m.id,
-		StateSeq:  m.stateSeq,
-		Phase:     m.activeFrameLocked().phase,
-		Stalled:   false,
-	}
-	onState := m.onState
+	state, onState := m.recordProgressLocked()
 	m.mu.Unlock()
 	if onState != nil {
 		onState(state)
@@ -406,6 +425,51 @@ func RecordPrepWorkUnit(ctx context.Context, jobID string, completedUnits int64)
 		return false
 	}
 	return mon.RecordWorkUnit(jobID, completedUnits)
+}
+
+// RecordCumulativeWork resets the no-progress clock only when totalCompleted
+// strictly exceeds the highest cumulative count already recorded for jobID on
+// this attempt. Empty jobIDs, unrelated jobs, and duplicate or non-advancing
+// counts are ignored.
+func (m *PrepProgressMonitor) RecordCumulativeWork(jobID string, totalCompleted int64) bool {
+	if m == nil || totalCompleted <= 0 {
+		return false
+	}
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return false
+	}
+	m.mu.Lock()
+	if m.stopped || !m.hasJoinedJobLocked(jobID) {
+		m.mu.Unlock()
+		return false
+	}
+	if m.jobProgress == nil {
+		m.jobProgress = make(map[string]int64)
+	}
+	if totalCompleted <= m.jobProgress[jobID] {
+		m.mu.Unlock()
+		return false
+	}
+	m.jobProgress[jobID] = totalCompleted
+	state, onState := m.recordProgressLocked()
+	m.mu.Unlock()
+	if onState != nil {
+		onState(state)
+	}
+	m.signalWake()
+	return true
+}
+
+// RecordPrepCumulativeWork records a cumulative completed-unit count on the
+// context's active preparation monitor when the caller owns the monitor and
+// jobID matches an active joined required job.
+func RecordPrepCumulativeWork(ctx context.Context, jobID string, totalCompleted int64) bool {
+	mon := PrepProgressMonitorFromContext(ctx)
+	if mon == nil || !mon.ownsContext(ctx) {
+		return false
+	}
+	return mon.RecordCumulativeWork(jobID, totalCompleted)
 }
 
 // Stop halts the monitor goroutine and invalidates any stale stall callbacks.

@@ -320,3 +320,84 @@ func TestPrepProgressMonitorNestedStackUtilityIsolationAndSlowObserver(t *testin
 		t.Fatalf("unexpected 90s cause: %v", context.Cause(monCtx))
 	}
 }
+
+func TestPrepProgressMonitorCumulativeWorkAndRunnerIsolation(t *testing.T) {
+	clock := newFakePrepClock(time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC))
+	baseCtx := WithCallIdentity(t.Context(), CallIdentity{
+		SessionID: "sess-cum",
+		CallID:    "coord-cum-1",
+		Role:      CallRoleCoordinator,
+	})
+	stalledCh := make(chan PrepStallSnapshot, 2)
+	baseCtx = WithPrepStallObserver(baseCtx, func(snap PrepStallSnapshot) {
+		stalledCh <- snap
+	})
+	monCtx, mon := BeginPrepProgressMonitorWithClock(baseCtx, "outbound_gate", clock.PhaseClock())
+	defer mon.Stop()
+	clock.waitArmed(t)
+
+	_, waitSpan := BeginBlockingPhase(monCtx, "credential_wait", nil,
+		"owner_job_seq", uint64(3),
+		"owner_call_id", "bg-owner-3",
+		"owner_role", "background",
+		"joined_job_id", "credential:p1:r1:9:3",
+	)
+	defer waitSpan.End(nil)
+	clock.waitArmed(t)
+
+	// Independent runner derived with WithoutPrepProgressMonitor keeps CallIdentity
+	// but does not push onto the foreground monitor's phase stack.
+	runnerCtx := WithoutPrepProgressMonitor(context.WithoutCancel(monCtx))
+	if got := CallIdentityFromContext(runnerCtx).CallID; got != "coord-cum-1" {
+		t.Fatalf("runner CallID = %q, want coord-cum-1", got)
+	}
+	if PrepProgressMonitorFromContext(runnerCtx) != nil {
+		t.Fatal("runner context still carries foreground PrepProgressMonitor")
+	}
+	_, stepSpan := BeginBlockingPhase(runnerCtx, "credential_step", nil)
+	defer stepSpan.End(nil)
+
+	// Monotonic cumulative progress advances; duplicate/lower/unrelated/empty reports do not.
+	if !mon.RecordCumulativeWork("credential:p1:r1:9:3", 1) {
+		t.Fatal("first cumulative unit was rejected")
+	}
+	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 1) {
+		t.Fatal("duplicate cumulative unit unexpectedly accepted")
+	}
+	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 0) {
+		t.Fatal("zero cumulative unit unexpectedly accepted")
+	}
+	if mon.RecordCumulativeWork("credential:p1:r1:9:4", 2) {
+		t.Fatal("unrelated job cumulative unit unexpectedly accepted")
+	}
+	if mon.RecordCumulativeWork("", 2) {
+		t.Fatal("empty job cumulative unit unexpectedly accepted")
+	}
+
+	// Advancing 20s + recording cumulative unit 2..6 keeps attempt alive beyond 90s.
+	for u := int64(2); u <= 6; u++ {
+		clock.waitArmed(t)
+		clock.advance(20 * time.Second)
+		if !mon.RecordCumulativeWork("credential:p1:r1:9:3", u) {
+			t.Fatalf("cumulative unit %d rejected", u)
+		}
+	}
+	if monCtx.Err() != nil {
+		t.Fatalf("monitor canceled despite monotonic cumulative progress: %v", context.Cause(monCtx))
+	}
+
+	// Duplicate count 6 does not reset the 30s stall timer; stalled phase must still be credential_wait (not credential_step).
+	if mon.RecordCumulativeWork("credential:p1:r1:9:3", 6) {
+		t.Fatal("duplicate unit 6 unexpectedly accepted")
+	}
+	clock.waitArmed(t)
+	clock.advance(30 * time.Second)
+	select {
+	case snap := <-stalledCh:
+		if snap.Phase != "credential_wait" || snap.JoinedJobID != "credential:p1:r1:9:3" || snap.OwnerJobSeq != 3 || snap.OwnerRole != "background" {
+			t.Fatalf("stalled snapshot = %+v", snap)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected stalled snapshot at 30s after duplicate cumulative count")
+	}
+}
