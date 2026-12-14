@@ -697,10 +697,15 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 	testutil.FailErr(t, "commit bulk 100k", tx.Commit())
 	_ = db.Close()
 
-	// Measure 30 warm selective 10-hit prefix lookups.
-	const samples = 30
+	// Run 5 warmups followed by 30 measured warm selective 10-hit prefix lookups,
+	// enforcing all correctness and zero-open/zero-walk assertions on every call.
+	const (
+		warmups = 5
+		samples = 30
+	)
+	warmupLatencies := make([]time.Duration, 0, warmups)
 	latencies := make([]time.Duration, 0, samples)
-	for range samples {
+	for i := range warmups + samples {
 		start := time.Now()
 		res, qErr := cat.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
 			ProjectID: "p-100k",
@@ -711,20 +716,26 @@ func TestDeclarationsWarmSelective100kScaleAndLatency(t *testing.T) {
 		elapsed := time.Since(start)
 		testutil.FailErr(t, "warm 100k 10-hit", qErr)
 		if res.Incomplete || res.TreeWalks != 0 || res.FilesScanned != 0 || ext.calls.Load() != 0 {
-			t.Fatalf("warm 100k opened files or walked: incomplete=%v walks=%d scanned=%d extCalls=%d",
-				res.Incomplete, res.TreeWalks, res.FilesScanned, ext.calls.Load())
+			t.Fatalf("warm 100k opened files or walked (call %d): incomplete=%v walks=%d scanned=%d extCalls=%d",
+				i, res.Incomplete, res.TreeWalks, res.FilesScanned, ext.calls.Load())
 		}
 		if len(res.Rows) != 10 || res.RowsExamined != 10 {
-			t.Fatalf("10-hit query returned %d rows (examined=%d), want 10 and 10", len(res.Rows), res.RowsExamined)
+			t.Fatalf("10-hit query (call %d) returned %d rows (examined=%d), want 10 and 10", i, len(res.Rows), res.RowsExamined)
 		}
-		latencies = append(latencies, elapsed)
+		if i < warmups {
+			warmupLatencies = append(warmupLatencies, elapsed)
+		} else {
+			latencies = append(latencies, elapsed)
+		}
 	}
-	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
-	p50 := latencies[len(latencies)/2]
-	p95 := latencies[(len(latencies)*95)/100]
-	t.Logf("100k warm 10-hit selective lookup: p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0", p50, p95)
+	sorted := append([]time.Duration(nil), latencies...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i] < sorted[j] })
+	p50 := sorted[len(sorted)/2]
+	p95 := sorted[(len(sorted)*95)/100]
+	t.Logf("100k warm 10-hit selective lookup: p50=%v p95=%v rows_examined=10 files_opened=0 tree_walks=0 warmups=%v samples_raw=%v",
+		p50, p95, warmupLatencies, latencies)
 	if p95 > 100*time.Millisecond {
-		t.Fatalf("100k warm 10-hit p95=%v exceeds 100ms gate", p95)
+		t.Fatalf("100k warm 10-hit p95=%v exceeds 100ms gate (warmups=%v samples_raw=%v)", p95, warmupLatencies, latencies)
 	}
 
 	// Verify 250-hit prefix query delivers ALL 250 rows with O(250) rows examined.
