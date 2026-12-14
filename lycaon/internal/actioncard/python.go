@@ -113,9 +113,17 @@ func boundGraphemes(s string, maxGraphemes, maxBytes int) string {
 	return s
 }
 
+func pythonRanText(args map[string]any) string {
+	return firstNonEmpty(
+		strings.TrimSpace(stringArg(args, "script")),
+		strings.TrimSpace(stringArg(args, "module")),
+		strings.TrimSpace(stringArg(args, "code")),
+	)
+}
+
 func pythonResult(in ResultInput) Parts {
 	result := in.Result
-	var parts Parts
+	parts := Parts{Ran: pythonRanText(result.ToolArgs)}
 	if fact, ok := factOf(result.CardFacts, api.ActionFactResult); ok {
 		switch fact.Outcome {
 		case "failed", "interrupted", "refused":
