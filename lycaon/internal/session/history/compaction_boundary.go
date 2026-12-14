@@ -144,17 +144,27 @@ func firstGroupUnansweredCalls(suffix []api.Message) map[string]struct{} {
 	return missing
 }
 
-func isClosingPromptTurn(msg api.Message) bool {
-	return api.IsPromptHistoryMessage(msg) && (msg.Role == api.MessageRoleUser || msg.Role == api.MessageRoleAssistant)
+func isUnsettledAssistant(msg api.Message) bool {
+	return msg.Role == api.MessageRoleAssistant &&
+		(msg.Visibility == api.MessageVisibilityInternal || msg.DraftStatus == api.DraftStatusLive)
 }
 
-func hasPromptRowAfterFirstGroup(suffix []api.Message) bool {
+func isSettledClosingPromptRow(msg api.Message) bool {
+	if !api.IsPromptHistoryMessage(msg) || isUnsettledAssistant(msg) {
+		return false
+	}
+	return msg.Role == api.MessageRoleUser ||
+		(msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) == 0)
+}
+
+func hasSettledPromptAfterFirstGroup(suffix []api.Message) bool {
 	first := 0
 	for first < len(suffix) && !api.IsPromptHistoryMessage(suffix[first]) {
 		first++
 	}
 	for _, msg := range suffix[first+1:] {
-		if isClosingPromptTurn(msg) {
+		if api.IsPromptHistoryMessage(msg) && !isUnsettledAssistant(msg) &&
+			(msg.Role == api.MessageRoleUser || msg.Role == api.MessageRoleAssistant) {
 			return true
 		}
 	}
@@ -163,18 +173,18 @@ func hasPromptRowAfterFirstGroup(suffix []api.Message) bool {
 
 // completeFirstToolGroup reads forward past a page bound when the first
 // tool-call group in suffix spans the whole page, stopping once all of its
-// calls are answered, a later prompt turn begins (abandoned call), or EOF.
-// Aggregate fetched rows and bytes are strictly bounded so an unanswered call
-// followed by excess internal rows or oversized bodies cannot loop unboundedly
-// or advance coverage over a partial group.
+// calls are answered, a settled tool-call-free prompt row closes an abandoned
+// call, or a subsequent assistant tool-call group completes within the same
+// aggregate row/byte budget. Unsettled drafts, EOF, or budget exhaustion defer
+// safely without advancing coverage over an incomplete group.
 func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, suffix []api.Message, missing map[string]struct{}, hasMore bool, bounds tailWindowBounds) ([]api.Message, bool, bool, error) {
 	if len(missing) == 0 {
 		return suffix, hasMore, false, nil
 	}
+	if hasSettledPromptAfterFirstGroup(suffix) {
+		return suffix, hasMore, false, nil
+	}
 	if !hasMore {
-		if hasPromptRowAfterFirstGroup(suffix) {
-			return suffix, false, false, nil
-		}
 		return nil, false, true, nil
 	}
 	maxExtraRows := max(UncompactedLimit, bounds.maxRows)
@@ -194,9 +204,6 @@ func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, 
 			return nil, false, false, err
 		}
 		if len(page) == 0 {
-			if hasPromptRowAfterFirstGroup(suffix) {
-				return suffix, false, false, nil
-			}
 			return nil, false, true, nil
 		}
 		for idx, msg := range page {
@@ -205,15 +212,23 @@ func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, 
 			if extraRows > maxExtraRows || extraBytes > maxExtraBytes {
 				return nil, false, true, nil
 			}
+			if isUnsettledAssistant(msg) {
+				return nil, false, true, nil
+			}
 			suffix = append(suffix, msg)
 			cursor = msg.Ord
-			if isClosingPromptTurn(msg) {
-				// Include the subsequent prompt row that closes the abandoned call
-				// so CoveredThroughOrd matches a surviving prompt row in the view.
+			if isSettledClosingPromptRow(msg) {
 				more := idx+1 < len(page) || len(page) == UncompactedLimit
 				return suffix, more, false, nil
 			}
-			if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
+			if api.IsPromptHistoryMessage(msg) && msg.Role == api.MessageRoleAssistant && len(msg.ToolCalls) > 0 {
+				missing = make(map[string]struct{}, len(msg.ToolCalls))
+				for _, tc := range msg.ToolCalls {
+					if id := strings.TrimSpace(tc.ID); id != "" {
+						missing[id] = struct{}{}
+					}
+				}
+			} else if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
 				delete(missing, strings.TrimSpace(msg.ToolResult.ToolCallID))
 			}
 			if len(missing) == 0 {
@@ -222,9 +237,6 @@ func (m *Service) completeFirstToolGroup(ctx context.Context, sessionID string, 
 			}
 		}
 		if len(page) < UncompactedLimit {
-			if hasPromptRowAfterFirstGroup(suffix) {
-				return suffix, false, false, nil
-			}
 			return nil, false, true, nil
 		}
 	}
