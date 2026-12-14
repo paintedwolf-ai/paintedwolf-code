@@ -40,7 +40,7 @@ describe("live file references", () => {
     vi.mocked(readPathBytes).mockResolvedValue(new Uint8Array([1, 2, 3]));
     try {
       await ingestDropClassification({ kind: "path-file", projectId: "project", rootId: "root", path: "assets/shot.png", absolutePath: "/project/assets/shot.png" }, destination, ["/project"]);
-      expect(readPathBytes).toHaveBeenCalledWith("/project/assets/shot.png", ["/project"], mockAttachmentCapabilities.max_image_bytes);
+      expect(readPathBytes).toHaveBeenCalledWith("/project/assets/shot.png", "project", mockAttachmentCapabilities.max_image_bytes);
       expect(pendingAttachmentsForSession("chat")).toMatchObject([{ kind: "path-file", path: "assets/shot.png", rootId: "root", previewUrl: "blob:thumbnail", mediaType: "image/png" }]);
       expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat")).attachments).toEqual([]);
     } finally { vi.unstubAllGlobals(); }
@@ -267,8 +267,8 @@ describe("live file references", () => {
       { destination, roots },
     );
 
-    expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
-    expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", ["/repo-b"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenNthCalledWith(1, "/repo-a/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenNthCalledWith(2, "/repo-b/slides/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "1".repeat(64) }, { blob_id: "2".repeat(64) }],
       references: [
@@ -345,7 +345,7 @@ describe("live file references", () => {
       { destination, roots: collidingRoots },
     );
     expect(colliding).toEqual({ ok: true, destination });
-    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@assets/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@assets/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
 
     // Literal @directory without any matching root label.
     const unlabeledAtDir = await addToChat(
@@ -353,7 +353,7 @@ describe("live file references", () => {
       { destination, roots: collidingRoots },
     );
     expect(unlabeledAtDir).toEqual({ ok: true, destination });
-    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@notes/deck.pptx", ["/repo-a"], mockAttachmentCapabilities.max_upload_bytes);
+    expect(readPathBytes).toHaveBeenCalledWith("/repo-a/@notes/deck.pptx", "project", mockAttachmentCapabilities.max_upload_bytes);
 
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat"))).toEqual({
       attachments: [{ blob_id: "a".repeat(64) }, { blob_id: "b".repeat(64) }],
@@ -385,7 +385,7 @@ describe("live file references", () => {
     expect(nestedResult).toEqual({ ok: true, destination: nestedDest });
     expect(readPathBytes).toHaveBeenCalledWith(
       "/repo/packages/sub/slides/deck.pptx",
-      ["/repo"],
+      "project",
       mockAttachmentCapabilities.max_upload_bytes,
     );
     expect(promptPartsFromPendingAttachments(pendingAttachmentsForSession("chat-nested"))).toEqual({

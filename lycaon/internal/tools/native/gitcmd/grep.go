@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/textsearch"
@@ -168,6 +167,12 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 	}
 	var sources []grepSource
 	var paths []string
+	var repoRoot *os.Root
+	defer func() {
+		if repoRoot != nil {
+			_ = repoRoot.Close()
+		}
+	}()
 	for _, word := range before {
 		if len(paths) == 0 {
 			tree, err := resolveTree(g.ctx, g.root, word)
@@ -179,14 +184,23 @@ func (g *gitGrep) operands(dir string) ([]grepSource, []string, int, error) {
 				continue
 			}
 		}
-		target := word
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(dir, target)
+		// Validate confinement BEFORE any filesystem probe so out-of-repo operands
+		// cannot act as an existence oracle.
+		relList, err := repoRelPaths(g.ctx, g.p, dir, g.root, []string{word})
+		if err != nil {
+			return nil, nil, 0, err
 		}
-		if _, err := os.Lstat(target); err != nil {
-			writeLine(g.stderr, fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", word))
-			//nolint:nilerr // Missing revision or working-tree path reports status 128 on stderr.
-			return nil, nil, 128, nil
+		if repoRoot == nil {
+			repoRoot, err = os.OpenRoot(g.root)
+			if err != nil {
+				return nil, nil, 0, err
+			}
+		}
+		if len(relList) == 1 && relList[0] != "." {
+			if _, err := repoRoot.Lstat(filepath.FromSlash(relList[0])); err != nil {
+				writeLine(g.stderr, fmt.Sprintf("fatal: ambiguous argument '%s': unknown revision or path not in the working tree.\nUse '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'", word))
+				return nil, nil, 128, nil
+			}
 		}
 		paths = append(paths, word)
 	}
@@ -286,27 +300,38 @@ func (g *gitGrep) files(source grepSource) ([]grepFile, error) {
 }
 
 func (g *gitGrep) readWorktree(rel string) ([]byte, bool, error) {
-	abs := entryAbs(g.root, rel)
-	info, err := os.Lstat(abs)
-	if os.IsNotExist(err) {
+	root, err := os.OpenRoot(g.root)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	relPath := filepath.FromSlash(rel)
+	linfo, err := root.Lstat(relPath)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		target, err := root.Readlink(relPath)
 		return []byte(target), err == nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if !linfo.Mode().IsRegular() {
 		return nil, false, nil
 	}
-	// The descriptor-relative open refuses a parent replaced by a link.
-	f, err := fseffect.OpenRead(fseffect.Location{Root: g.root, Rel: filepath.FromSlash(rel)})
+	f, err := root.Open(relPath)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+		return nil, false, nil
+	}
 	content, err := io.ReadAll(io.LimitReader(f, g.limit+1))
 	if err == nil && int64(len(content)) > g.limit {
 		return nil, false, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": g.limit, "observed": int64(len(content)), "path": rel}}

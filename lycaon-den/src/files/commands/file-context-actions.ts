@@ -149,18 +149,18 @@ export function createFileContextActions(options: FileContextDependencies) {
       }
       if (target.surface === "tree-background") {
         const root = roots[0];
-        return root ? { absolutePath: root.path, projectRoots: roots.map((r) => r.path), entryKind: "folder" } : null;
+        return root ? { absolutePath: root.path, projectId: pid, projectRoots: roots.map((r) => r.path), entryKind: "folder" } : null;
       }
       if (target.surface !== "tree-row" && target.surface !== "breadcrumb" && target.surface !== "changed-file") return null;
       if (target.surface === "tree-row" && target.workspaceKey) return null;
       if (outside && target.rootId === outside) {
-        return { absolutePath: outsideHostPath(target.path), projectRoots: roots.map((r) => r.path),
+        return { absolutePath: outsideHostPath(target.path), projectId: pid, projectRoots: roots.map((r) => r.path),
           entryKind: "isDir" in target && target.isDir ? "folder" : "file",
           unavailable: "deleted" in target && target.deleted ? "This file is not present on disk." : undefined };
       }
       const root = roots.find((r) => r.id === target.rootId);
       if (!root) return null;
-      return { absolutePath: absolutePathForBuffer(root.path, target.path), projectRoots: roots.map((r) => r.path),
+      return { absolutePath: absolutePathForBuffer(root.path, target.path), projectId: pid, projectRoots: roots.map((r) => r.path),
         entryKind: "isDir" in target && target.isDir ? "folder" : "file",
         unavailable: "deleted" in target && target.deleted ? "This file is not present on disk." : undefined };
     },

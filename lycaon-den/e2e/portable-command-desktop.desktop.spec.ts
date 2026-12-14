@@ -1,6 +1,3 @@
-import { execSync } from "node:child_process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { expect, test, type APIRequestContext, type Locator, type Page, type Response } from "@playwright/test";
 import type { CommandProgramReceiptPage, CommandReceiptDocumentPage, Message } from "../src/api/types.ts";
 import {
@@ -17,6 +14,7 @@ import {
   waitForSessionReady,
 } from "./helpers.ts";
 import { manualHarnessTools } from "./manual-harness-tools.ts";
+import { runRepoScript } from "./run-script.ts";
 
 type Phase = "live" | "settled" | "reload";
 type PendingTurn = { pending: boolean; id: string; session_id: string };
@@ -24,22 +22,15 @@ type ReceiptRecord = { phase: Phase; status: number; programId: string | null; l
 type DocumentRecord = { phase: Phase; status: number; scopes: string | null; revision: string | null; settled: boolean | null; rowsLength: number; totalRows: number; complete: boolean | null; rowText: string };
 type WindowRecord = { phase: Phase; status: number; windowId: string; errorCode: string | null };
 
-const scriptsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../scripts");
-
-function runScript(name: string, envExtra: Record<string, string>, ...args: string[]) {
-  execSync(`bash ${path.join(scriptsDir, name)} ${args.join(" ")}`.trimEnd(), {
-    stdio: "inherit",
-    env: { ...process.env, ...envExtra },
-  });
-}
-
 async function ensureManualLLM(request: APIRequestContext) {
   const { apiUrl, token } = apiConfig();
   const headers = { Authorization: `Bearer ${token}` };
   const probe = await request.post(`${apiUrl}/harness/llm/auto`, { headers, data: { enabled: true, text: "Done." } }).catch(() => undefined);
   if (probe?.ok()) return;
-  runScript("e2e-sidecar-stop.sh", {});
-  runScript("e2e-sidecar-bg.sh", { LYCAON_LLM_MANUAL: "1", LYCAON_LLM_MOCK: "1" }, "--reuse-built");
+  runRepoScript("e2e-sidecar-stop.sh");
+  runRepoScript("e2e-sidecar-bg.sh", ["--reuse-built"], {
+    envExtra: { LYCAON_LLM_MANUAL: "1", LYCAON_LLM_MOCK: "1" },
+  });
   await expect.poll(async () => {
     const health = await request.get(`${apiUrl}/health`).catch(() => undefined);
     return health?.ok() ?? false;

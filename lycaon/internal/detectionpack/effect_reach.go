@@ -1,6 +1,7 @@
 package detectionpack
 
 import (
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -172,7 +173,7 @@ func resolveCargoPublishReach(cmd string, args map[string]any, projectDir string
 	if name == "" {
 		return EffectReachRemote, true
 	}
-	index := lookupCargoRegistryIndex(name, args, projectDir)
+	index := lookupCargoRegistryIndex(name, args, projectDir, roots)
 	if index == "" {
 		return EffectReachUnproven, true
 	}
@@ -187,7 +188,7 @@ func resolveNpmPublishReach(cmd string, args map[string]any, projectDir string, 
 	if reg := flagValue(cmd, "--registry"); reg != "" {
 		return classifyDestination(reg, roots), true
 	}
-	if reg := readNpmrcRegistry(args, projectDir); reg != "" {
+	if reg := readNpmrcRegistry(args, projectDir, roots); reg != "" {
 		return classifyDestination(reg, roots), true
 	}
 	return EffectReachRemote, true
@@ -329,49 +330,126 @@ func flagValue(cmd, flag string) string {
 	return ""
 }
 
-func lookupCargoRegistryIndex(name string, args map[string]any, projectDir string) string {
-	for _, dir := range cargoConfigSearchDirs(args, projectDir) {
+// maxRegistryConfigBytes bounds a single package-manager config file read.
+var maxRegistryConfigBytes int64 = 1 << 20
+
+func authorizedConfigRoots(projectDir string, roots []string) []string {
+	var out []string
+	if clean := strings.TrimSpace(projectDir); clean != "" {
+		out = append(out, filepath.Clean(clean))
+	}
+	for _, r := range roots {
+		if clean := strings.TrimSpace(r); clean != "" && !containsPath(out, clean) {
+			out = append(out, filepath.Clean(clean))
+		}
+	}
+	return out
+}
+
+func readBoundedRegularUnderRoots(absPath string, authRoots []string, maxBytes int64) ([]byte, bool) {
+	if len(authRoots) == 0 {
+		return nil, false
+	}
+	cleanAbs := filepath.Clean(absPath)
+	for _, rootDir := range authRoots {
+		rel, err := filepath.Rel(rootDir, cleanAbs)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			continue
+		}
+		held, err := os.OpenRoot(rootDir)
+		if err != nil {
+			continue
+		}
+		data, ok := readBoundedRegularFromRoot(held, rel, maxBytes)
+		_ = held.Close()
+		if ok {
+			return data, true
+		}
+		return nil, false
+	}
+	return nil, false
+}
+
+func readBoundedRegularFromRoot(root *os.Root, rel string, maxBytes int64) ([]byte, bool) {
+	linfo, err := root.Lstat(rel)
+	if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() || linfo.Size() > maxBytes {
+		return nil, false
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > maxBytes {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
+		return nil, false
+	}
+	return data, true
+}
+
+func lookupCargoRegistryIndex(name string, args map[string]any, projectDir string, roots []string) string {
+	authRoots := authorizedConfigRoots(projectDir, roots)
+	if len(authRoots) == 0 {
+		return ""
+	}
+	for _, dir := range cargoConfigSearchDirs(args, projectDir, authRoots) {
 		path := filepath.Join(dir, ".cargo", "config.toml")
-		if index := readCargoRegistryIndex(path, name); index != "" {
+		if index := readCargoRegistryIndex(path, name, authRoots); index != "" {
 			return index
 		}
 		// Config files may omit the extension.
 		path = filepath.Join(dir, ".cargo", "config")
-		if index := readCargoRegistryIndex(path, name); index != "" {
+		if index := readCargoRegistryIndex(path, name, authRoots); index != "" {
 			return index
 		}
 	}
 	if home := argEnv(args, "CARGO_HOME"); home != "" {
-		if index := readCargoRegistryIndex(filepath.Join(home, "config.toml"), name); index != "" {
-			return index
+		homeClean := filepath.Clean(home)
+		if !filepath.IsAbs(homeClean) && strings.TrimSpace(projectDir) != "" {
+			homeClean = filepath.Join(projectDir, homeClean)
+		}
+		if pathUnderRoots(homeClean, authRoots) {
+			if index := readCargoRegistryIndex(filepath.Join(homeClean, "config.toml"), name, authRoots); index != "" {
+				return index
+			}
 		}
 	}
 	return ""
 }
 
-func cargoConfigSearchDirs(args map[string]any, projectDir string) []string {
+func cargoConfigSearchDirs(args map[string]any, projectDir string, authRoots []string) []string {
 	var dirs []string
 	if cwd, _ := args["cwd"].(string); strings.TrimSpace(cwd) != "" {
 		cwd = strings.TrimSpace(cwd)
 		if !filepath.IsAbs(cwd) && projectDir != "" {
 			cwd = filepath.Join(projectDir, cwd)
 		}
-		if filepath.IsAbs(cwd) {
-			dirs = append(dirs, ancestorDirsThrough(cwd, projectDir)...)
+		if filepath.IsAbs(cwd) && pathUnderRoots(cwd, authRoots) {
+			dirs = append(dirs, ancestorDirsThrough(cwd, projectDir, authRoots)...)
 		}
 	}
 	if projectDir != "" && !containsPath(dirs, projectDir) {
 		dirs = append(dirs, projectDir)
 	}
 	if home := argEnv(args, "CARGO_HOME"); home != "" {
-		dirs = append(dirs, filepath.Dir(home))
+		homeParent := filepath.Dir(filepath.Clean(home))
+		if filepath.IsAbs(homeParent) && pathUnderRoots(homeParent, authRoots) && !containsPath(dirs, homeParent) {
+			dirs = append(dirs, homeParent)
+		}
 	}
 	return dirs
 }
 
-// Config discovery includes ancestor directories within the attached project.
-func ancestorDirsThrough(start, projectDir string) []string {
+// Config discovery includes ancestor directories within the authorized roots.
+func ancestorDirsThrough(start, projectDir string, authRoots []string) []string {
 	start = filepath.Clean(start)
+	if !pathUnderRoots(start, authRoots) {
+		return nil
+	}
 	projectDir = filepath.Clean(strings.TrimSpace(projectDir))
 	if projectDir == "." || !pathUnderRoots(start, []string{projectDir}) {
 		return []string{start}
@@ -399,9 +477,9 @@ func containsPath(paths []string, candidate string) bool {
 	return false
 }
 
-func readCargoRegistryIndex(path, name string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
+func readCargoRegistryIndex(path, name string, authRoots []string) string {
+	data, ok := readBoundedRegularUnderRoots(path, authRoots, maxRegistryConfigBytes)
+	if !ok {
 		return ""
 	}
 	var doc struct {
@@ -418,22 +496,27 @@ func readCargoRegistryIndex(path, name string) string {
 	return ""
 }
 
-func readNpmrcRegistry(args map[string]any, projectDir string) string {
+func readNpmrcRegistry(args map[string]any, projectDir string, roots []string) string {
+	authRoots := authorizedConfigRoots(projectDir, roots)
+	if len(authRoots) == 0 {
+		return ""
+	}
 	var dirs []string
 	if cwd, _ := args["cwd"].(string); strings.TrimSpace(cwd) != "" {
 		cwd = strings.TrimSpace(cwd)
-		if filepath.IsAbs(cwd) {
-			dirs = append(dirs, cwd)
-		} else if projectDir != "" {
-			dirs = append(dirs, filepath.Join(projectDir, cwd))
+		if !filepath.IsAbs(cwd) && projectDir != "" {
+			cwd = filepath.Join(projectDir, cwd)
+		}
+		if filepath.IsAbs(cwd) && pathUnderRoots(cwd, authRoots) {
+			dirs = append(dirs, filepath.Clean(cwd))
 		}
 	}
-	if projectDir != "" {
-		dirs = append(dirs, projectDir)
+	if projectDir != "" && !containsPath(dirs, projectDir) {
+		dirs = append(dirs, filepath.Clean(projectDir))
 	}
 	for _, dir := range dirs {
-		data, err := os.ReadFile(filepath.Join(dir, ".npmrc"))
-		if err != nil {
+		data, ok := readBoundedRegularUnderRoots(filepath.Join(dir, ".npmrc"), authRoots, maxRegistryConfigBytes)
+		if !ok {
 			continue
 		}
 		for _, line := range strings.Split(string(data), "\n") {

@@ -304,7 +304,7 @@ async function stageProjectFile(
     try {
       const bytes = await readPathBytes(
         absolutePath,
-        rootPaths,
+        projectId,
         composerAttachmentCapabilities()?.max_upload_bytes ?? 0,
       );
       const file = new File([new Uint8Array(bytes)], name, { type: projectionMime });
@@ -362,7 +362,7 @@ async function stageProjectFile(
       // Root-relative coordinates stay authoritative; preview failure never loses the reference.
       const bytes = await readPathBytes(
         absolutePath,
-        rootPaths,
+        projectId,
         composerAttachmentCapabilities()?.max_image_bytes ?? 0,
       );
       previewUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mediaType }));
@@ -704,7 +704,7 @@ async function classifyDropItem(
   let kind: "file" | "folder" | "missing" = "missing";
   try {
     kind = inProject
-      ? await pathKind(item.absolutePath, rootPaths)
+      ? await pathKind(item.absolutePath, projectId)
       : await importPathKind(item.absolutePath);
   } catch {
     kind = "missing";
