@@ -1,5 +1,5 @@
 import { Show } from "solid-js";
-import { draftLimits, type WatchDraft } from "../../watches/watch-draft.ts";
+import { draftLimits, targetProblem, type WatchDraft } from "../../watches/watch-draft.ts";
 import { formatNanoUsdShort } from "../../watches/watch-format.ts";
 import { ThemeIcon } from "../primitives/ThemeIcon.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
@@ -22,6 +22,7 @@ const gates = [
 
 type Props = {
   fields: WatchFields;
+  hasPrimaryRoot: boolean | undefined;
   draft: WatchDraft;
   change: (patch: Partial<WatchDraft>) => void;
   workflows: readonly string[];
@@ -52,6 +53,7 @@ export function WatchRunFields(props: Props) {
       props.change({ gate: { kind, root_id: "" } });
     }
   };
+  const targetIssue = () => targetProblem(props.draft.targetKind, props.hasPrimaryRoot);
   const summary = () => [
     targets.find(t => t.value === props.draft.targetKind)?.label,
     gates.find(g => g.value === (props.draft.gate?.kind ?? ""))?.label,
@@ -96,10 +98,15 @@ export function WatchRunFields(props: Props) {
         </span>
         <span class="den-stage-activity-hint">{summary()}</span>
       </DenButton>
+      <Show when={!describedBy("target") && targetIssue()}>
+        {issue => <p id={id("target-hint")} class="den-stage-activity-hint">{issue().reason}</p>}
+      </Show>
       <div id={id("settings")} hidden={!props.expanded}>
         <div class="den-stage-activity-columns">
           <DenField label="Target">
-            <DenSelect aria-label="Target" options={targets} value={props.draft.targetKind}
+            <DenSelect id={id("target")} aria-label="Target"
+              aria-describedby={describedBy("target") ?? (targetIssue() ? id("target-hint") : undefined)}
+              options={targets} value={props.draft.targetKind}
               onValueChange={value => props.change({ targetKind: value === "existing_chat" ? value : "new_chat" })} />
           </DenField>
           <Show when={props.draft.targetKind === "existing_chat"} fallback={

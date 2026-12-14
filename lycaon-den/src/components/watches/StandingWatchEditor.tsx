@@ -147,7 +147,7 @@ export function StandingWatchEditor(props: Props) {
             highlighted={seed.changedFields.has("schedule")} onChange={conditions => change({ conditions })} />
           <WatchPreview fields={fields} draft={draft()} seed={seed} basis={props.existingWatch}
             editing={form.zone()} edit={form.editZone} change={timeZone => change({ timeZone })} />
-          <WatchRunFields fields={fields} draft={draft()} change={change} workflows={form.workflows()}
+          <WatchRunFields hasPrimaryRoot={form.hasPrimaryRoot()} fields={fields} draft={draft()} change={change} workflows={form.workflows()}
             workflowError={form.workflowError()} reloadWorkflows={form.reloadWorkflows}
             expanded={form.settings()} toggle={form.toggleSettings} />
           <Show when={takeover()}>

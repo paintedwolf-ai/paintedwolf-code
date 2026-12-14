@@ -20,7 +20,7 @@ const seed: StandingWatchEditorSeed = {
   runSpendLimitNanoUsd: 2_000_000_000, allowUnpriced: true, changedFields: new Set(),
 };
 const normalize = (changes: Partial<WatchDraft> = {}) =>
-  normalizeDraft({ ...draftFromSeed(seed), ...changes }, folders, ["default"], now);
+  normalizeDraft({ ...draftFromSeed(seed), ...changes }, folders, ["default"], true, now);
 const patch = (changes: Partial<WatchDraft>) => {
   const value = normalize(changes);
   if ("field" in value) throw new Error(value.reason);
@@ -57,7 +57,7 @@ describe("watch writes", () => {
     const reopened = draftFromSeed({ ...seed, conditions: update.conditions!, timeZone: update.time_zone! });
     expect(reopened.conditions[0]?.calendar).toEqual(conditions[0]?.calendar);
     expect(reopened.conditions[1]?.at).toBe(at);
-    const repeated = normalizeDraft(reopened, folders, ["default"], now);
+    const repeated = normalizeDraft(reopened, folders, ["default"], true, now);
     expect(repeated).toMatchObject({ conditions: update.conditions, time_zone: update.time_zone });
   });
 

@@ -64,10 +64,17 @@ export function usesFolders(draft: WatchDraft) {
   return !!draft.gate || draft.conditions.some(c => c.kind === "file_change" || c.kind === "git_ref");
 }
 
+export function targetProblem(kind: WatchDraft["targetKind"], hasPrimaryRoot: boolean | undefined): FieldProblem | undefined {
+  if (kind === "new_chat" && hasPrimaryRoot === false) {
+    return { field: "target", reason: "Choose an existing chat or attach a primary folder to start new chats." };
+  }
+}
+
 export function normalizeDraft(
   draft: WatchDraft,
   folders: readonly Folder[],
   workflows: readonly string[],
+  hasPrimaryRoot: boolean | undefined,
   now: number,
 ): CreateStandingWatchRequest | FieldProblem {
   const name = draft.name.trim();
@@ -80,6 +87,8 @@ export function normalizeDraft(
   if (!isValidTimeZone(time_zone)) return { field: "zone", reason: "Enter an IANA time zone." };
   const limits = draftLimits(draft);
   if ("field" in limits) return limits;
+  const problem = targetProblem(draft.targetKind, hasPrimaryRoot);
+  if (problem) return problem;
   const session_id = draft.targetSessionId.trim();
   const existing = draft.targetKind === "existing_chat";
   if (existing && !session_id) return { field: "session", reason: "Enter the existing chat’s session ID." };
