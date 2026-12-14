@@ -115,7 +115,8 @@ func CallIdentityFromContext(ctx context.Context) CallIdentity {
 	return id
 }
 
-// WithIndependentCall starts a new call identity with its own CallID and no inherited parent span.
+// WithIndependentCall starts a new call identity with its own CallID, no
+// inherited parent span, and no inherited foreground preparation monitor.
 func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID string) (context.Context, CallIdentity) {
 	id := CallIdentity{
 		SessionID: strings.TrimSpace(sessionID),
@@ -124,7 +125,10 @@ func WithIndependentCall(ctx context.Context, role CallRole, purpose, sessionID 
 		Purpose:   strings.TrimSpace(purpose),
 		SpanID:    NextSpanID(),
 	}
-	return WithCallIdentity(ctx, id), id
+	ctx = WithCallIdentity(ctx, id)
+	ctx = context.WithValue(ctx, prepMonitorKey{}, nil)
+	ctx = context.WithValue(ctx, prepStallObserverKey{}, nil)
+	return ctx, id
 }
 
 // WithAttachedParentSpan explicitly links a demonstrated dependency parent span.
@@ -170,6 +174,7 @@ type PhaseSpan struct {
 	stopCh   chan struct{}
 	doneCh   chan struct{}
 	waited   atomic.Bool
+	monitor  *PrepProgressMonitor
 
 	endOnce sync.Once
 }
@@ -203,9 +208,10 @@ func beginPhase(ctx context.Context, phase string, blocking bool, heartbeatAttrs
 	childCtx := WithCallIdentity(ctx, child)
 	span.emit(childCtx, slog.LevelDebug, PhaseStateEntered, "", 0, nil)
 	if blocking {
-		if mon := PrepProgressMonitorFromContext(ctx); mon != nil {
+		if mon := PrepProgressMonitorFromContext(ctx); mon != nil && mon.ownsContext(childCtx) {
 			ownerSeq, ownerCallID, ownerRole, joinedJobID := extractOwnerAttrs(attrs)
-			mon.EnterChild(phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
+			mon.EnterChild(child.SpanID, phase, ownerSeq, ownerCallID, ownerRole, joinedJobID)
+			span.monitor = mon
 		}
 		span.startHeartbeat(childCtx, heartbeatAttrs)
 	}
@@ -285,6 +291,9 @@ func (s *PhaseSpan) EndWithResult(result PhaseResult, err error, extraAttrs ...a
 		return
 	}
 	s.endOnce.Do(func() {
+		if s.monitor != nil {
+			s.monitor.ExitChild(s.identity.SpanID)
+		}
 		s.stopHeartbeat()
 		elapsed := max(int64(0), s.clock.Now().Sub(s.started).Milliseconds())
 		state := PhaseStateCompleted

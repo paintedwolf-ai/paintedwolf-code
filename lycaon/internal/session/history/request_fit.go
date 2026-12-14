@@ -41,7 +41,7 @@ func requestReachFromCompletionRequest(req modelcall.CompletionRequest) toolreac
 // FitRequest reserves the live frame before allocating history and output, and
 // reports where fitted history starts so prefix reuse can be attributed.
 func (m *Service) FitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies) (fittedReq modelcall.CompletionRequest, retErr error) {
-	ctx, span := observability.BeginBlockingPhase(ctx, "history_fit_request", nil)
+	ctx, span := observability.BeginBlockingPhase(ctx, "history_fit_request", nil, "joined_job_id", "history_fit_request")
 	defer func() { span.End(retErr) }()
 	ctx = toolreach.WithRequest(ctx, requestReachFromCompletionRequest(req))
 	history, req, err := prepareRequestHistory(ctx, m, sess, history, req)
@@ -163,6 +163,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		if err != nil {
 			return req, err
 		}
+		observability.RecordPrepWorkUnit(ctx, "history_fit_request", 1)
 		candidate := req
 		candidate.Messages = projection.replace(rows)
 		budget = measure(candidate)
