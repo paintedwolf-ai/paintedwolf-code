@@ -75,12 +75,31 @@ func TestGitIndexIdentityMatchesRetainedBytes(t *testing.T) {
 		testutil.FailErr(t, "write git source", os.WriteFile(filepath.Join(dir, "app.py"), body, 0o600))
 	}
 	gittest.InitCommit(t, root, "source")
-	snapshot, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{Roots: []sourcesnapshot.Root{{Path: root}}})
+	// Capture an unwatched snapshot so git-index identities (e.identity='index')
+	// are exercised on all platforms, including platforms whose watched barrier
+	// forces VerifyContent direct hashing.
+	snapshot, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{
+		Roots:     []sourcesnapshot.Root{{Path: root}},
+		Unwatched: true,
+	})
 	testutil.FailErr(t, "capture git index", err)
+	if snapshot.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("unwatched git-index snapshot quality = %q, want %q", snapshot.Quality, sourcesnapshot.CaptureExact)
+	}
 	var indexed int
 	testutil.FailErr(t, "count index identities", database.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM source_snapshot_roots r JOIN source_manifest_layout l ON l.manifest_id=r.manifest_id JOIN source_manifest_entries e ON e.chunk_id=l.chunk_id WHERE r.snapshot_id=? AND e.identity='index'`, snapshot.ID).Scan(&indexed))
 	if indexed != 1 {
 		t.Fatalf("index identities: got %d", indexed)
+	}
+	// Also capture via the default watched path so platforms that enforce direct
+	// content verification (e.g. Darwin SettleUnproven -> VerifyContent) are
+	// verified against equal and changed deliveries as well.
+	watchedSnap, err := snapshots.Ensure(t.Context(), sourcesnapshot.Request{
+		Roots: []sourcesnapshot.Root{{Path: root}},
+	})
+	testutil.FailErr(t, "capture watched git snapshot", err)
+	if watchedSnap.Quality != sourcesnapshot.CaptureExact {
+		t.Fatalf("watched git snapshot quality = %q, want %q", watchedSnap.Quality, sourcesnapshot.CaptureExact)
 	}
 	_, err = database.ExecContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	testutil.FailErr(t, "checkpoint git snapshot", err)
@@ -89,10 +108,16 @@ func TestGitIndexIdentityMatchesRetainedBytes(t *testing.T) {
 	if !facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("equal git blob rejected")
 	}
+	if !facts.Snapshots[watchedSnap.ID].MatchesDelivered {
+		t.Fatal("watched equal git snapshot rejected")
+	}
 	testutil.FailErr(t, "change delivered git file", os.WriteFile(filepath.Join(delivery, "app.py"), []byte("LIMIT = 8\n"), 0o600))
 	testutil.FailErr(t, "compare changed git files", facts.ReadSources(t.Context(), capture, delivery))
 	if facts.Snapshots[snapshot.ID].MatchesDelivered {
 		t.Fatal("different git blob accepted")
+	}
+	if facts.Snapshots[watchedSnap.ID].MatchesDelivered {
+		t.Fatal("watched different git snapshot accepted")
 	}
 }
 
