@@ -4,12 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/configlayout"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/internal/workflowvalidate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -138,11 +139,11 @@ func runWorkflowValidate(ctx context.Context, args []string) error {
 		}
 	} else {
 		for _, d := range errors {
-			printHumanDiag(d)
+			printHumanDiag(os.Stderr, d)
 		}
 		for _, d := range warnings {
 			fmt.Fprintf(os.Stderr, "warning: ")
-			printHumanDiag(d)
+			printHumanDiag(os.Stderr, d)
 		}
 		fmt.Printf("workflow validate: %d error(s), %d warning(s)\n", len(errors), len(warnings))
 	}
@@ -172,12 +173,12 @@ func diagLocation(d api.ComposeValidationError) string {
 	return strings.Join(slices.DeleteFunc([]string{d.Path, d.Field}, func(s string) bool { return s == "" }), ": ")
 }
 
-func printHumanDiag(d api.ComposeValidationError) {
-	fmt.Fprintf(os.Stderr, "%s: %s\n", diagLocation(d), d.Code)
+func printHumanDiag(w io.Writer, d api.ComposeValidationError) {
+	fmt.Fprintf(w, "%s: %s\n", diagLocation(d), d.Code)
 	if d.Message != "" {
-		fmt.Fprintf(os.Stderr, "  %s\n", d.Message)
+		fmt.Fprintf(w, "  %s\n", d.Message)
 	}
 	if d.Replacement != "" {
-		fmt.Fprintf(os.Stderr, "  Instead: %s\n", d.Replacement)
+		fmt.Fprintf(w, "  Instead: %s\n", d.Replacement)
 	}
 }
