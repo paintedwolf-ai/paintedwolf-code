@@ -28,21 +28,21 @@ func TestBlocksSplitParagraphsListItemsAndSkipFences(t *testing.T) {
 
 func TestUnheldCallsNeedAnEarlierExactLoaderInTheBlock(t *testing.T) {
 	cat, err := toolvocab.NewCatalog(&toolschema.Config{}, []sandbox.ToolProfile{
-		{ID: "loader", Tools: map[string]bool{"request_tools": true, "recall": true, "web_search": true}},
+		{ID: "loader", Tools: map[string]bool{"request_tools": true, "recall": true, "restore_version": true}},
 	}, toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
 	offered := map[string]bool{"request_tools": true, "recall": true}
-	requestable := []string{"web_search"}
+	requestable := []string{"restore_version"}
 	for text, unheld := range map[string]bool{
-		"Call `request_tools(need=\"web_search\")`, then `web_search(query=\"a\")`.":     false,
-		"Call `request_tools(need: \"web_search\")` then `web_search(query=\"a(b)\")`.":  false,
-		"Mention `web_search` and call `recall(query=\"x\")`.":                           false,
-		"Call `web_search(query=\"a\")`.":                                                true,
-		"Call `web_search(query=\"a\")` after `request_tools(need=\"web_search\")`.":     true,
-		"Call `request_tools(need=\"search the web\")`, then `web_search(query=\"a\")`.": true,
-		"Call `request_tools(need=\"recall\")`, then `web_search(query=\"a\")`.":         true,
-		"`request_tools(need=\"web_search\")`\n\n`web_search(query=\"a\")`":              true,
-		"- `request_tools(need=\"web_search\")`\n- `web_search(query=\"a\")`":            true,
+		"Call `request_tools(need=\"restore_version\")`, then `restore_version(path=\"a\")`.":    false,
+		"Call `request_tools(need: \"restore_version\")` then `restore_version(path=\"a(b)\")`.": false,
+		"Mention `restore_version` and call `recall(query=\"x\")`.":                              false,
+		"Call `restore_version(path=\"a\")`.":                                                    true,
+		"Call `restore_version(path=\"a\")` after `request_tools(need=\"restore_version\")`.":    true,
+		"Call `request_tools(need=\"restore a file\")`, then `restore_version(path=\"a\")`.":     true,
+		"Call `request_tools(need=\"recall\")`, then `restore_version(path=\"a\")`.":             true,
+		"`request_tools(need=\"restore_version\")`\n\n`restore_version(path=\"a\")`":             true,
+		"- `request_tools(need=\"restore_version\")`\n- `restore_version(path=\"a\")`":           true,
 	} {
 		if got := len(toolvocab.UnheldCalls(cat, text, offered, requestable)) > 0; got != unheld {
 			t.Errorf("%q: unheld=%t, want %t", text, got, unheld)

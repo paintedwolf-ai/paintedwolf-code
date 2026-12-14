@@ -20,10 +20,10 @@ import (
 func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, argProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "catalog", err)
-	// web_search's schema as it stands once a timeout_ms parameter is
+	// restore_version's schema as it stands once a timeout_ms parameter is
 	// dropped; recall reports none.
 	schemas := map[string]map[string]any{
-		"web_search": {"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
+		"restore_version": {"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}, "mode": map[string]any{"type": "string"}}},
 	}
 	schema := func(tool string) (map[string]any, bool) {
 		s, ok := schemas[tool]
@@ -34,22 +34,22 @@ func TestUnacceptedArgsChecksArgumentsAttributedToATool(t *testing.T) {
 		want []toolvocabtest.ArgClaim
 	}{
 		"call with an unknown argument": {
-			text: "Call `web_search(query=\"a.go\", wait_ms=500)` first.",
-			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "wait_ms"}},
+			text: "Call `restore_version(path=\"a.go\", wait_ms=500)` first.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "wait_ms"}},
 		},
 		"colon form and dotted path": {
-			text: "Pass `web_search(depth: 2)`; `web_search.since` is ignored.",
-			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "depth"}, {Tool: "web_search", Arg: "since"}},
+			text: "Pass `restore_version(depth: 2)`; `restore_version.since` is ignored.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "depth"}, {Tool: "restore_version", Arg: "since"}},
 		},
-		"accepted arguments":             {text: "Use `web_search(query=\"a=b\", mode=diff)` or `web_search.query`."},
+		"accepted arguments":             {text: "Use `restore_version(path=\"a=b\", mode=diff)` or `restore_version.path`."},
 		"unknown tool is not attributed": {text: "Call `frobnicate(wait_ms=1)`."},
 		"dropped argument": {
-			text: "Call `web_search(query=\"a.go\", timeout_ms=500)`; raise `web_search.timeout_ms` when slow.",
-			want: []toolvocabtest.ArgClaim{{Tool: "web_search", Arg: "timeout_ms"}},
+			text: "Call `restore_version(path=\"a.go\", timeout_ms=500)`; raise `restore_version.timeout_ms` when slow.",
+			want: []toolvocabtest.ArgClaim{{Tool: "restore_version", Arg: "timeout_ms"}},
 		},
-		"own argument":                   {text: "Call `web_search(mode=diff)`."},
+		"own argument":                   {text: "Call `restore_version(mode=diff)`."},
 		"tool without a reported schema": {text: "Call `recall(wait_ms=1)`."},
-		"prose parentheses":              {text: "The search (see web_search) has no arguments here."},
+		"prose parentheses":              {text: "The restore (see restore_version) has no arguments here."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := toolvocabtest.UnacceptedArgs(catalog, tc.text, schema); !reflect.DeepEqual(got, tc.want) {
@@ -191,7 +191,7 @@ func TestAttributedClaimsComeFromCallsAndToolPaths(t *testing.T) {
 
 func argProfiles() []sandbox.ToolProfile {
 	return []sandbox.ToolProfile{
-		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "web_search": true}},
+		{ID: "explore_readonly", Tools: map[string]bool{"recall": true, "restore_version": true}},
 		{ID: "acme_narrow", Tools: map[string]bool{"recall": true}},
 	}
 }

@@ -24,9 +24,9 @@ import (
 func TestSkillProcedureToolsMustBeReachable(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	sk := skills.Skill{Name: "search", Body: "Use `web_search` to locate the definition."}
+	sk := skills.Skill{Name: "search", Body: "Use `restore_version` to locate the definition."}
 	// explore_readonly holds the live standalone tool, so the skill is offered and validates.
-	if !skillOffered(t, sk, map[string]bool{"recall": true, "web_search": true}) {
+	if !skillOffered(t, sk, map[string]bool{"recall": true, "restore_version": true}) {
 		t.Fatal("skill naming a held live standalone tool was wrongly hidden by the offered-tools gate")
 	}
 	if err := toolvocab.ValidateSkills(catalog, []toolvocab.AgentSurface{{AgentID: "reader", ProfileID: "explore_readonly", Skills: skills.Selector{All: true}}}, []skills.Skill{sk}); err != nil {
@@ -243,9 +243,9 @@ func TestSkillResourceMentionsMustBeReachable(t *testing.T) {
 func TestSkillDescriptionsNameNoTools(t *testing.T) {
 	catalog, err := toolvocab.NewCatalog(&toolschema.Config{}, readOnlyProfiles(), toolvocab.Provenance{})
 	testutil.FailErr(t, "build tool catalog", err)
-	body := "Use `web_search` to locate the definition."
+	body := "Use `restore_version` to locate the definition."
 	// The reader holds the tool, yet the roster line reaches surfaces that do not.
-	named := skills.Skill{Name: "search", Description: "Locate a definition with `web_search`.", Body: body}
+	named := skills.Skill{Name: "search", Description: "Locate a definition with `restore_version`.", Body: body}
 	if err := validateWith(t, catalog, "explore_readonly", named); err == nil {
 		t.Fatal("a skill description naming a tool was accepted")
 	}
