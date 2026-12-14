@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
@@ -61,15 +62,20 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		})
 	}
 
-	// 1. toolprofiles.PolicyBlockReject (internal/toolprofiles/policy_block_reject.go:26).
-	policyRej := toolprofiles.PolicyBlockReject(
-		&platform.PolicyDecision{Allowed: false, RejectCode: policycode.ToolProfileDenied},
-		"write",
-		"explore_readonly",
-	)
-	add("policy_block_reject", "write",
+	// 1. toolprofiles.PolicyBlockReject (internal/toolprofiles/policy_block_reject.go).
+	profile := toolprofiles.NewProfilePolicyEngine(nil)
+	profile.SetRuntimeToolDeny(func(name string) bool { return name == "web_search" })
+	eval := platform.PolicyContext{ToolName: "web_search", ProfileID: "implement"}
+	decision, policyEvalErr := profile.Evaluate(t.Context(), eval)
+	contractcheck.FailErr(t, "runtime exclusion evaluate", policyEvalErr)
+	if decision == nil || !decision.Blocked {
+		t.Fatalf("runtime exclusion: decision %+v", decision)
+	}
+	policyRej, policyErr := toolprofiles.PolicyBlockReject(decision, eval.ToolName, eval.ProfileID)
+	contractcheck.FailErr(t, "PolicyBlockReject valid decision", policyErr)
+	add("policy_block_reject", eval.ToolName,
 		"param github.com/lycaon/lycaon/internal/toolprofiles.PolicyBlockReject.decision",
-		"TOOL_PROFILE_DENIED", policyRej)
+		policycode.WebSearchDisabled.String(), policyRej)
 
 	// 2. tools.FinalizeDirectIPForSpawn (internal/tools/direct_ip_spawn.go:14, 20, 25).
 	baseDirect := tools.ToolContext{}

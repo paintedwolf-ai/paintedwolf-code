@@ -18,7 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcommand"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -412,9 +411,5 @@ func (e *Executor) admitProgramEntryProfile(ctx context.Context, tool, profileID
 	if err != nil {
 		return err
 	}
-	if decision != nil && decision.Blocked {
-		e.Approvals.recordToolDenied(ctx, policyEval, decision, decision.Approval)
-		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, toolprofiles.PolicyBlockReject(decision, tool, profileID))
-	}
-	return nil
+	return e.Approvals.checkPolicyDecision(ctx, policyEval, decision, tool, profileID, args)
 }

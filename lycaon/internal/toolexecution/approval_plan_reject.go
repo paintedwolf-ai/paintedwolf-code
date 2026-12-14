@@ -50,6 +50,40 @@ func isolationCheckpointReject(deniedCode policycode.Code, final *hitl.Checkpoin
 	}}
 }
 
+// checkPolicyDecision requires an installed policy engine to return a non-nil
+// decision and validates any blocked refusal before denial audit or rendering.
+func (e *Approvals) checkPolicyDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	if decision == nil {
+		return &toolprofiles.InvalidPolicyDecisionError{Tool: tool, ProfileID: profileID}
+	}
+	if decision.Blocked {
+		return e.rejectBlockedDecision(ctx, eval, decision, decision.Approval, tool, profileID, args)
+	}
+	return nil
+}
+
+func (e *Approvals) rejectBlockedDecision(
+	ctx context.Context,
+	eval platform.PolicyContext,
+	decision *platform.PolicyDecision,
+	approval *hitl.ApprovalResult,
+	tool, profileID string,
+	args map[string]any,
+) error {
+	reject, err := toolprofiles.PolicyBlockReject(decision, tool, profileID)
+	if err != nil {
+		return err
+	}
+	e.recordToolDenied(ctx, eval, decision, approval)
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+}
+
 func (e *Approvals) rejectBoundaryPolicyDeny(
 	ctx context.Context,
 	tool string,
@@ -62,11 +96,9 @@ func (e *Approvals) rejectBoundaryPolicyDeny(
 		ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
 		SessionID: tc.Identity.SessionID, ParentSessionID: tc.Identity.ParentSessionID,
 	}
-	decision := &platform.PolicyDecision{
-		Blocked: true, RejectCode: approval.DenyCode,
-		RejectData: denyRejectData(eval, approval), BlockReason: approval.DenyCode.String(),
-		Approval: approval,
+	decision, err := ruleDenyDecision(eval, approval)
+	if err != nil {
+		return err
 	}
-	e.recordToolDenied(ctx, eval, decision, approval)
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolprofiles.PolicyBlockReject(decision, tool, tc.Identity.Agent))
+	return e.rejectBlockedDecision(ctx, eval, decision, approval, tool, tc.Identity.Agent, args)
 }
