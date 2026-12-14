@@ -598,7 +598,7 @@ func (b *argvBinding) clusterOptions() error {
 					val = word.SliceFrom(i + 2)
 				} else {
 					if b.index >= len(b.argv) {
-						return b.fail(argvOperandInvalid, word, "value for "+spelling)
+						return b.fail(policycode.CommandOperandInvalid, word, "value for "+spelling)
 					}
 					val = b.argv[b.index]
 					b.index++
