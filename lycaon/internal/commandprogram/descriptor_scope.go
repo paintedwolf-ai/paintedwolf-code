@@ -228,7 +228,7 @@ func (s *descriptorScope) prepare(ctx context.Context, f *frame, statement comma
 				var err error
 				plan.body, err = f.e.expander.ExpandDocument(ctx, scope, r)
 				if err == nil && f.e.ports.DocumentUnresolvable != nil && f.e.ports.DocumentUnresolvable(plan.body) {
-					if r.Operator == "<<<" && isReadLikeStatement(statement) {
+					if r.Operator == "<<<" && assignsStdinStatement(statement) {
 						return opaqueSecretError(r.Span, "", "read")
 					}
 					err = &ExpansionError{
@@ -424,13 +424,13 @@ func (s *descriptorScope) finish(ctx context.Context, publish bool) error {
 	return first
 }
 
-func isReadLikeStatement(s commandsurface.Statement) bool {
+func assignsStdinStatement(s commandsurface.Statement) bool {
 	simple, ok := s.Command.(commandsurface.SimpleCommand)
 	if !ok || len(simple.Words) == 0 || len(simple.Words[0].Parts) != 1 {
 		return false
 	}
 	lit, ok := simple.Words[0].Parts[0].(commandsurface.LiteralPart)
-	return ok && (lit.Value == "read" || lit.Value == "mapfile" || lit.Value == "readarray")
+	return ok && evaluatorBuiltins[lit.Value].assignsStdin
 }
 
 // descriptorOpenFailure retains an ordinary redirect status without running the

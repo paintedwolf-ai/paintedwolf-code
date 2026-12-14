@@ -60,7 +60,7 @@ const secretScreeningGapDetail = "screening_gap"
 
 // ApprovalTarget is one canonical member of the reviewed subject.
 type ApprovalTarget struct {
-	Kind           string                       `json:"kind"`
+	Kind           api.ApprovalTargetKind       `json:"kind"`
 	Label          string                       `json:"label"`
 	IdentityStatus api.PackageIdentityStatus    `json:"identity_status,omitempty"`
 	Holders        []api.LoopbackListenerHolder `json:"holders,omitempty"`

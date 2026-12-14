@@ -282,30 +282,30 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 	required := map[string]bool{}
 	for _, target := range targets {
 		switch target.Kind {
-		case "socket":
+		case api.ApprovalTargetKindSocket:
 			required["socket"] = true
-		case "direct_ip":
+		case api.ApprovalTargetKindDirectIP:
 			required["direct_ip"] = true
-		case "local_port":
+		case api.ApprovalTargetKindLocalPort:
 			required["local_port"] = true
-		case "local_listen":
+		case api.ApprovalTargetKindLocalListen:
 			required["local_listen"] = true
-		case "loopback_connect":
+		case api.ApprovalTargetKindLoopbackConnect:
 			required["loopback_connect"] = true
-		case "secret":
+		case api.ApprovalTargetKindSecret:
 			required["secret"] = true
-		case "write_root", "credential_file", "key_material":
+		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
 			required["write_path"] = true
-		case "read_path":
+		case api.ApprovalTargetKindReadPath:
 			required["read_path"] = true
-		case "path":
+		case api.ApprovalTargetKindPath:
 			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
 				required["read_path"] = true
 			} else {
 				required["write_path"] = true
 			}
-		case "control_plane_read", "control_plane_write":
-			required[target.Kind] = true
+		case api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
+			required[string(target.Kind)] = true
 		default:
 			required["action"] = true
 		}
