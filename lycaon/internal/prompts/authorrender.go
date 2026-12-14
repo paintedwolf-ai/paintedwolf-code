@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
@@ -211,12 +212,13 @@ func renderSkillPreview(ctx context.Context, req AuthorRenderRequest, skillName,
 		if !reader.CanReachProgram("external") {
 			delete(held, toolcontract.ReachCommandExternalExecSelector)
 		}
-		violations, err := checkSkillRender(sk, resource, source, out.Output, templated, held)
+		check, err := checkSkillRender(sk, resource, source, out.Output, templated, held)
 		if err != nil {
 			return AuthorRenderResult{}, err
 		}
+		violations := check.Violations
 		if templated && !sk.UserProvided {
-			extra, err := checkSkillRenderVarVariants(ctx, source, vars, violations, held)
+			extra, err := checkSkillRenderVarVariants(ctx, source, vars, check.Unreachable, held)
 			if err != nil {
 				return AuthorRenderResult{}, err
 			}
@@ -229,10 +231,14 @@ func renderSkillPreview(ctx context.Context, req AuthorRenderRequest, skillName,
 
 // skillPreviewProfile resolves the reader profile and turn surface a skill
 // preview renders with: the agent's tool profile, with the routing surface as
-// the coordinator default.
+// the coordinator default. No agent previews as the coordinator agent.
 func skillPreviewProfile(agentID, surfaceID string) (string, string, error) {
 	if strings.TrimSpace(agentID) == "" {
-		agentID = "coordinator"
+		coordinator, err := agentdef.CoordinatorAgent()
+		if err != nil {
+			return "", "", err
+		}
+		agentID = coordinator
 	}
 	profileID, err := ToolProfileForAgent(agentID)
 	if err != nil {
@@ -376,7 +382,7 @@ func packConfigurationVars(packID string) (map[string]any, error) {
 // the byte budget, template markers that leaked outside verbatim protection,
 // and tool names the rendered copy tells its reader to call but the target
 // profile and surface cannot reach.
-func checkSkillRender(sk skills.Skill, resource, source, rendered string, templated bool, reachable map[string]bool) ([]string, error) {
+func checkSkillRender(sk skills.Skill, resource, source, rendered string, templated bool, reachable map[string]bool) (skillRenderCheck, error) {
 	var violations []string
 	budget := skills.BundledBodyBudget
 	name := sk.Name
@@ -388,25 +394,33 @@ func checkSkillRender(sk skills.Skill, resource, source, rendered string, templa
 		violations = append(violations, fmt.Sprintf("budget_exceeded:%s:%d/%d", name, len(rendered), budget))
 	}
 	if !templated {
-		return violations, nil
+		return skillRenderCheck{Violations: violations}, nil
 	}
 	if leftoverTemplateMarkers(source, rendered) {
 		violations = append(violations, "leftover_template_markers")
 	}
 	if sk.UserProvided {
-		return violations, nil
+		return skillRenderCheck{Violations: violations}, nil
 	}
 	declared, err := skillDeclaredNames()
 	if err != nil {
-		return nil, err
+		return skillRenderCheck{}, err
 	}
-	for _, tool := range skillUnreachableNames(rendered, declared, reachable) {
+	unreachable := skillUnreachableNames(rendered, declared, reachable)
+	for _, tool := range unreachable {
 		violations = append(violations, "unreachable_tool:"+tool)
 	}
 	for _, drift := range RenderedProseStructureDrift(rendered) {
 		violations = append(violations, "prose_drift:"+drift)
 	}
-	return violations, nil
+	return skillRenderCheck{Violations: violations, Unreachable: unreachable}, nil
+}
+
+// skillRenderCheck is a skill preview's violations, with the unreachable tool
+// names its base render reported kept as names.
+type skillRenderCheck struct {
+	Violations  []string
+	Unreachable []string
 }
 
 // skillRenderVarOverrides are the environment facts the default skill preview
@@ -427,16 +441,14 @@ var skillRenderVarOverrides = []struct {
 // branches expose that the reader cannot reach. Each violation names the
 // variant that exposed it; names the base render already reports are left to
 // the base violation.
-func checkSkillRenderVarVariants(ctx context.Context, source string, vars map[string]any, base []string, reachable map[string]bool) ([]string, error) {
+func checkSkillRenderVarVariants(ctx context.Context, source string, vars map[string]any, baseUnreachable []string, reachable map[string]bool) ([]string, error) {
 	declared, err := skillDeclaredNames()
 	if err != nil {
 		return nil, err
 	}
 	reported := map[string]bool{}
-	for _, violation := range base {
-		if name, ok := strings.CutPrefix(violation, "unreachable_tool:"); ok {
-			reported[name] = true
-		}
+	for _, name := range baseUnreachable {
+		reported[name] = true
 	}
 	var violations []string
 	seen := map[string]bool{}
@@ -754,8 +766,8 @@ func validatePersonaContractRender(agentID, body string) ([]string, error) {
 		}
 	}
 	if def, ok := contract.Agents[agentID]; ok {
-		for _, must := range def.MustSubstringsRendered {
-			must = strings.TrimSpace(must)
+		for _, entry := range def.MustSubstringsRendered {
+			must := strings.TrimSpace(entry.Text)
 			if must != "" && !strings.Contains(body, must) {
 				violations = append(violations, "missing_substring:"+must)
 			}

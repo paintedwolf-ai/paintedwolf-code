@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -167,15 +168,12 @@ func ReviewIssueFingerprint(feedback []api.ToolFeedback) string {
 	return reviewcoverage.Identity(signatures)
 }
 
+// ReviewDiagnosticIdentity keys a diagnostic by its code and the detail fields
+// the code's policy declares as its review identity, so wording, examples and
+// candidate text never make a repeated repair look new.
 func ReviewDiagnosticIdentity(code string, details map[string]any) string {
-	// Stable typed fields exclude wording, examples, and candidate text.
 	sig := map[string]any{"code": code}
-	for _, key := range []string{"field", "field_path", "expected_type", "json_malformed", "json_encoded", "did_you_mean"} {
-		if value, ok := details[key]; ok {
-			sig[key] = value
-		}
-	}
-	for _, key := range []string{"unknown_groups", "unaccounted_group_ids", "ungrounded_sample", "schema_issues", "conflict_keys", "missing_reviewers"} {
+	for _, key := range guidance.ReviewIdentityFields(code) {
 		if value, ok := details[key]; ok {
 			sig[key] = canonicalDiagnosticSet(value)
 		}
@@ -219,6 +217,7 @@ func decodeDiagnosticRows(raw, out any) bool {
 	return json.Unmarshal(encoded, out) == nil
 }
 
+// canonicalDiagnosticSet compares a list value as a set; any other value is kept.
 func canonicalDiagnosticSet(value any) any {
 	encoded, err := json.Marshal(value)
 	if err != nil {

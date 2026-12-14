@@ -290,11 +290,11 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 				target = plan.AbsPath
 			}
 			plan.StageAbs = filepath.Join(filepath.Dir(target), ".paintedwolf-copy-"+operationID)
-			if plan.Kind == "rename" {
+			if plan.Kind == sourcePlanRename {
 				plan.HoldAbs = filepath.Join(filepath.Dir(plan.FromAbs), ".paintedwolf-move-"+operationID)
 			}
 		}
-		row = &sourceMutationRow{ID: operationID, ProjectID: plan.ProjectID, Kind: plan.Kind,
+		row = &sourceMutationRow{ID: operationID, ProjectID: plan.ProjectID, Kind: string(plan.Kind),
 			InputDigest: inputDigest, Plan: *plan, Status: SourceMutationPrepared, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		if err := s.Journal.insert(ctx, row); err != nil {
 			return nil, err

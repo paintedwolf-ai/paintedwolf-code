@@ -19,32 +19,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Progress is how far creation has committed.
-type Progress string
-
-const (
-	ProgressReserved       Progress = "reserved"
-	ProgressProjectCreated Progress = "project_created"
-	ProgressSessionBound   Progress = "session_bound"
-)
-
-// Disposition is whether the start still admits work.
-type Disposition string
-
-const (
-	DispositionActive  Disposition = "active"
-	DispositionStopped Disposition = "stopped"
-	DispositionRetired Disposition = "retired"
-)
-
-// OperationState is whether a home-start operation is the launch's current one.
-type OperationState string
-
-const (
-	OperationCurrent OperationState = "current"
-	OperationRetired OperationState = "retired"
-)
-
 // Failure codes recorded on a step that could not complete.
 const (
 	FailureProjectCreate          = "project_create_failed"
@@ -88,6 +62,14 @@ func (r Record) Unfinished() bool {
 }
 
 // Store persists Home starts in SQLite.
+// OperationState is whether a home-start operation is the launch's current one.
+type OperationState string
+
+const (
+	OperationCurrent OperationState = "current"
+	OperationRetired OperationState = "retired"
+)
+
 type Store struct {
 	db      db.Handle
 	queries *db.Queries

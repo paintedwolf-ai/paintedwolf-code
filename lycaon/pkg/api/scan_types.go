@@ -29,18 +29,6 @@ func ScanCategoryList() string {
 	return strings.Join(parts, ", ")
 }
 
-type CodeScanStatus string
-
-const (
-	CodeScanStatusPending    CodeScanStatus = "pending"
-	CodeScanStatusRunning    CodeScanStatus = "running"
-	CodeScanStatusComplete   CodeScanStatus = "complete"
-	CodeScanStatusFailed     CodeScanStatus = "failed"
-	CodeScanStatusTimedOut   CodeScanStatus = "timed_out"
-	CodeScanStatusCanceled   CodeScanStatus = "canceled"
-	CodeScanStatusSuperseded CodeScanStatus = "superseded"
-)
-
 // Active reports a scan that is queued or running. An undeclared status is
 // not active.
 func (s CodeScanStatus) Active() bool {
@@ -51,17 +39,6 @@ func (s CodeScanStatus) Active() bool {
 		return false
 	}
 }
-
-// ScanCoverageStatus describes observed source coverage independently of process completion.
-// Bounded coverage includes all admitted files but leaves budget-excluded directories unobserved.
-type ScanCoverageStatus string
-
-const (
-	ScanCoverageComplete    ScanCoverageStatus = "complete"
-	ScanCoverageBounded     ScanCoverageStatus = "bounded"
-	ScanCoveragePartial     ScanCoverageStatus = "partial"
-	ScanCoverageUnavailable ScanCoverageStatus = "unavailable"
-)
 
 // ScanTargetKind distinguishes full source runs from incremental updates, including empty ones.
 type ScanTargetKind string
@@ -85,9 +62,6 @@ const (
 // fingerprinted under. Comparison refuses scans fingerprinted under different
 // schemes.
 const ScanFingerprintScheme = "security-finding-v1"
-
-// SourceSnapshotWarming marks scans awaiting immutable input.
-const SourceSnapshotWarming = "warming"
 
 // ScanTaskID returns the namespaced task identity for a scan.
 func ScanTaskID(scanID string) string {
@@ -141,13 +115,6 @@ func DefaultFindingLevelBucketKeys() []string {
 		out = append(out, string(level))
 	}
 	return out
-}
-
-// DefaultSupportedQueryFilters lists native scan_query filters.
-func DefaultSupportedQueryFilters() []string {
-	return []string{
-		"level", "kind", "code", "path", "rule_id", "fingerprint", "advisory_id",
-	}
 }
 
 // ScanWarningKind classifies non-fatal scanner issues surfaced to agents.

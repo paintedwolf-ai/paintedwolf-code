@@ -90,6 +90,11 @@ func parsePhaseYAML(p phaseYAML) (PhaseDef, error) {
 		}
 		def.AdvanceWhenGateMet = wgm
 	}
+	role, err := parsePhaseRole(id, p.Role)
+	if err != nil {
+		return PhaseDef{}, err
+	}
+	def.Role = role
 	if p.Loop != nil {
 		exit, err := parseLoopExit(id, p.Loop.Exit)
 		if err != nil {

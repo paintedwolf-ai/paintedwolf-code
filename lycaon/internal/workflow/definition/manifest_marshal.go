@@ -147,7 +147,7 @@ func phaseToYAML(p PhaseDef) phaseYAML {
 		ChildCompleteWhen: p.ChildCompleteWhen, ChildGates: append([]string(nil), p.ChildGates...),
 		Gates: append([]string(nil), p.Gates...), BindTopologyStage: p.BindTopologyStage,
 		BindParallelGroup: append([]string(nil), p.BindParallelGroup...), Terminal: p.Terminal,
-		CoordinatorSurface: p.CoordinatorSurface, SurfaceTemplate: p.SurfaceTemplate,
+		CoordinatorSurface: p.CoordinatorSurface, SurfaceTemplate: p.SurfaceTemplate, Role: string(p.Role),
 		ModeRefs: append([]string(nil), p.ModeRefs...), Intake: append([]string(nil), p.Intake...), DepthParam: p.DepthParam,
 		BlueprintWrite: p.BlueprintWrite,
 	}

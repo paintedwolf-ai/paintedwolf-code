@@ -33,8 +33,8 @@ func AllWorkflowRunStatusValues() []WorkflowRunStatus {
 	return append([]WorkflowRunStatus(nil), allWorkflowRunStatusValues...)
 }
 
-// IsActive reports whether the value is in the active group: The workflow run
-// is still open and has not settled.
+// IsActive reports whether the value is in the active group: The run holds its
+// session's one active-run slot and keeps its project busy.
 func (v WorkflowRunStatus) IsActive() bool {
 	switch v {
 	case WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild:
@@ -63,8 +63,23 @@ func WorkflowRunStatusControllableValues() []WorkflowRunStatus {
 	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused}
 }
 
-// IsTerminal reports whether the value is in the terminal group: The workflow
-// run has settled and will not transition again.
+// IsPurgeable reports whether the value is in the purgeable group: Retention
+// may purge the run's operation receipts.
+func (v WorkflowRunStatus) IsPurgeable() bool {
+	switch v {
+	case WorkflowRunStatusComplete, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusPurgeableValues returns the purgeable group in vocab order.
+func WorkflowRunStatusPurgeableValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusComplete, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The run has
+// ended and carries completed_at.
 func (v WorkflowRunStatus) IsTerminal() bool {
 	switch v {
 	case WorkflowRunStatusComplete, WorkflowRunStatusFailed, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted:

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const (
@@ -329,7 +331,7 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
+	if watchkind.Is(snapshot.condition.Kind, watchkind.IsSourceBacked) {
 		seenWatch := map[string]bool{}
 		for _, sub := range subs {
 			if seenWatch[sub.watchID] {
@@ -452,7 +454,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
+		updateWatchCursorSQL,
 		"$."+key, val, nowStr, watchID)
 	return err
 }
@@ -624,3 +626,6 @@ func samplerPortCovered(auth Authority, port uint16) bool {
 	}
 	return auth.LoopbackGranted
 }
+
+//go:embed update_watch_cursor.sql
+var updateWatchCursorSQL string

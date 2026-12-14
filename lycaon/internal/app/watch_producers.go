@@ -10,6 +10,7 @@ import (
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,12 +76,12 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 			mgr.Coordinator.Workers.OnWatchTerminal = func(ctx context.Context, parentID, _ string) {
 				idle, overlay := coordinatorLevelFacts(b, ctx, parentID)
 				_, _ = watchStore.RecordWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
-					Kind:                  "state",
+					Kind:                  watchkind.WorkerEventState,
 					AllWorkersIdle:        idle,
 					OverlayPromotePending: overlay,
 				})
 			}
-			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName, kind, outcome, occID, summary string) {
+			mgr.Coordinator.Workers.OnWatchRunning = func(ctx context.Context, parentID, jobID, workerName string, kind watchkind.WorkerEvent, outcome, occID, summary string) {
 				idle, overlay := coordinatorLevelFacts(b, ctx, parentID)
 				_, _ = watchStore.RecordWorkerEvent(ctx, parentID, watch.WorkerWatchEvent{
 					Kind:                  kind,
@@ -161,7 +162,7 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
-			Kind:                  "terminal",
+			Kind:                  watchkind.WorkerEventTerminal,
 			WorkerHandle:          workerName,
 			JobID:                 jobID,
 			Outcome:               string(outcome),
@@ -213,11 +214,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
+				if j.status.IsTerminal() {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       string(status),
+						Status:       j.status,
 					})
 				}
 			}
@@ -247,7 +248,8 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 }
 
 type coordinatorWorkerJobRow struct {
-	id, child, status string
+	id, child string
+	status    api.WorkerStatus
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {

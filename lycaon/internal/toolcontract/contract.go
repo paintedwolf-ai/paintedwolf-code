@@ -103,29 +103,6 @@ func (r Reversibility) String() string {
 	}
 }
 
-// EvidencePolicy names the proof retained by a settled invocation.
-type EvidencePolicy string
-
-const (
-	EvidenceResult  EvidencePolicy = "result"
-	EvidenceCommit  EvidencePolicy = "commit"
-	EvidenceJournal EvidencePolicy = "journal"
-	EvidenceJob     EvidencePolicy = "job"
-	EvidenceAttempt EvidencePolicy = "attempt"
-	EvidenceControl EvidencePolicy = "control"
-)
-
-// RecoveryPolicy names how unfinished work is reconciled after restart.
-type RecoveryPolicy string
-
-const (
-	RecoveryNone    RecoveryPolicy = "none"
-	RecoveryOwner   RecoveryPolicy = "owner"
-	RecoveryJournal RecoveryPolicy = "journal"
-	RecoveryResume  RecoveryPolicy = "resume"
-	RecoveryAbandon RecoveryPolicy = "abandon"
-)
-
 // Capability is a generated execution surface.
 type Capability uint32
 
@@ -170,6 +147,17 @@ func CapabilityRequestFields() []string {
 		fields = append(fields, entry.field)
 	}
 	return fields
+}
+
+// CapabilityForRequestField returns the capability a capability_request key
+// requests.
+func CapabilityForRequestField(name string) (Capability, bool) {
+	for _, entry := range capabilityRequestFieldTable {
+		if entry.field == name {
+			return entry.capability, true
+		}
+	}
+	return 0, false
 }
 
 // IsCapabilityRequestField reports whether name is a capability_request key.
@@ -222,9 +210,9 @@ const (
 	// SessionScopeAny admits either shape.
 	SessionScopeAny SessionScope = ""
 	// SessionScopeWorkerChild requires a spawned worker session.
-	SessionScopeWorkerChild SessionScope = "worker_child"
+	SessionScopeWorkerChild SessionScope = nativemanifest.SessionScopeWorkerChild
 	// SessionScopeAddressed requires a user-addressed session.
-	SessionScopeAddressed SessionScope = "addressed_session"
+	SessionScopeAddressed SessionScope = nativemanifest.SessionScopeAddressed
 )
 
 // AdmitsSession reports whether this contract runs in a session of the given shape.

@@ -36,8 +36,8 @@ func AllMessageOriginValues() []MessageOrigin {
 }
 
 // IsExternallyAuthored reports whether the value is in the externally_authored
-// group: The content originated outside this local session and carries
-// external provenance.
+// group: Written outside this machine, so its content is marked as externally
+// authored regardless of instruction trust.
 func (v MessageOrigin) IsExternallyAuthored() bool {
 	switch v {
 	case MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:

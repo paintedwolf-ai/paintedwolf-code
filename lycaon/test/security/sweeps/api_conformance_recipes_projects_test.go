@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // projectRecipes covers projects, roots, Git repositories, managed secrets,
@@ -459,11 +460,11 @@ func projectRecipeCompleteReveal(ctx context.Context, s *conformanceSweep, _ *co
 	if challengeID == "" || payload == "" {
 		return successInputs{}, errors.New("the reveal challenge carried no id or payload")
 	}
-	signature := ed25519.Sign(key, presence.SigningMessage(payload, presence.AuthenticatorMacOS))
+	signature := ed25519.Sign(key, presence.SigningMessage(payload, string(api.PresenceAuthenticatorMacOS)))
 	return successInputs{
 		params: map[string]string{"secret_id": id, "challenge_id": challengeID},
 		fields: map[string]any{
-			"authenticator": presence.AuthenticatorMacOS,
+			"authenticator": string(api.PresenceAuthenticatorMacOS),
 			"signature":     base64.RawURLEncoding.EncodeToString(signature),
 		},
 	}, nil

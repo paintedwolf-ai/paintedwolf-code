@@ -103,11 +103,6 @@ func (d *Discovery) recordSeen(scope string, hits []WebHit) {
 // memoryWireProviderID labels hits served from the persistent web index.
 const memoryWireProviderID = "memory"
 
-// sourceIndexMemory tags a candidate that came from the persistent index.
-// Verification holds these to a higher relevance bar than live-crawl
-// candidates (see relevanceFloor).
-const sourceIndexMemory = "index_memory"
-
 // fetchDescriptionLen bounds the text excerpt ingested for a fetched page.
 const fetchDescriptionLen = 300
 

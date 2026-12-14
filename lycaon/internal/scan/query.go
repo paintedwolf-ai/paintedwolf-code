@@ -53,6 +53,38 @@ type QueryRequest struct {
 	FixedSince      *time.Time
 }
 
+// queryStringFilters declares every string-valued scan_query filter: its
+// argument name and the request field it sets. Argument parsing and the filter
+// names each scan advertises read this one table.
+var queryStringFilters = []struct {
+	name string
+	set  func(*QueryRequest, string)
+}{
+	{"level", func(r *QueryRequest, v string) { r.Level = v }},
+	{"kind", func(r *QueryRequest, v string) { r.Kind = v }},
+	{"code", func(r *QueryRequest, v string) { r.Code = v }},
+	{"path", func(r *QueryRequest, v string) { r.Path = v }},
+	{"rule_id", func(r *QueryRequest, v string) { r.RuleID = v }},
+	{"fingerprint", func(r *QueryRequest, v string) { r.Fingerprint = v }},
+	{"advisory_id", func(r *QueryRequest, v string) { r.AdvisoryID = v }},
+}
+
+// QueryFilterNames lists the string-valued scan_query filters in declared order.
+func QueryFilterNames() []string {
+	out := make([]string, 0, len(queryStringFilters))
+	for _, filter := range queryStringFilters {
+		out = append(out, filter.name)
+	}
+	return out
+}
+
+// SetStringFilters fills every declared string filter from arg, trimmed.
+func (r *QueryRequest) SetStringFilters(arg func(name string) string) {
+	for _, filter := range queryStringFilters {
+		filter.set(r, strings.TrimSpace(arg(filter.name)))
+	}
+}
+
 // Query filters persisted findings and their attached guidance for a completed scan.
 func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.ScanQueryResponse, error) {
 	if c == nil || c.reads == nil {

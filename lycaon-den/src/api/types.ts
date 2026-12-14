@@ -6422,6 +6422,12 @@ export interface components {
         /** @enum {string} */
         WakeState: "received" | "queued" | "deferred" | "delivered" | "consumed" | "routed_to_wait" | "held" | "skipped" | "denied" | "dropped" | "superseded";
         /** @enum {string} */
+        WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
+        /** @enum {string} */
+        WatchGateKind: "file_change" | "git_ref";
+        /** @enum {string} */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
+        /** @enum {string} */
         WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
@@ -7744,7 +7750,10 @@ export interface components {
             long_running_at?: string;
             long_running: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Lifecycle of one code scan run.
+         * @enum {string}
+         */
         CodeScanStatus: "pending" | "running" | "complete" | "failed" | "timed_out" | "canceled" | "superseded";
         /** @enum {string} */
         ScanCategory: "security" | "sast" | "sca" | "container" | "secret" | "lint" | "types" | "style" | "license" | "custom";
@@ -8845,7 +8854,10 @@ export interface components {
             compaction_generation: number;
             oversized_chunks: number;
         };
-        /** @enum {string} */
+        /**
+         * @description Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
+         * @enum {string}
+         */
         SessionPosture: "spec" | "build" | "orchestrate" | "vet";
         /**
          * @description Capability ceiling for a root chat and its workers.
@@ -9706,8 +9718,7 @@ export interface components {
         QueueMutateRequest: {
             /** @description Upgrade the session to Agent when sending queued prompts. */
             mode?: components["schemas"]["SessionMode"];
-            /** @enum {string} */
-            op?: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
+            op?: components["schemas"]["QueueMutateOp"];
             /**
              * Format: int64
              * @description Queue revision the mutation was authored against; stale mutations are rejected atomically.
@@ -10881,7 +10892,10 @@ export interface components {
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
         };
-        /** @enum {string} */
+        /**
+         * @description Where a worker job runs.
+         * @enum {string}
+         */
         ExecutionTarget: "local" | "runner";
         /** @enum {string} */
         SpawnReason: "initial" | "retry" | "human_request" | "closeout";
@@ -10903,8 +10917,7 @@ export interface components {
          */
         WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
         /**
-         * @description Lifecycle of a write overlay. Every transition is an explicit event
-         *     the coordinator can observe — there is no silent "skipped" state.
+         * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
          */
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
@@ -11264,6 +11277,8 @@ export interface components {
             posture: string;
         };
         ComposeValidationError: {
+            /** @description Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body. */
+            path?: string;
             field: string;
             code: string;
             message: string;
@@ -11304,8 +11319,7 @@ export interface components {
             phase_surface_template?: string;
             phase_mode_refs?: string[];
             workflow_investigate_eligible?: boolean;
-            /** @enum {string} */
-            advance_when_gate_met?: "auto" | "coordinator";
+            advance_when_gate_met?: components["schemas"]["AdvanceWhenGateMet"];
             surface_profile?: string;
             /** @description The host holds the current phase until its obligations or topology legs settle; the coordinator only answers the person meanwhile. */
             phase_host_held?: boolean;
@@ -11549,8 +11563,7 @@ export interface components {
             times: string[];
         };
         WatchCondition: {
-            /** @enum {string} */
-            kind: "process_done" | "process_output" | "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "worker_decision_needed" | "worker_failed" | "scan_done" | "http_ready" | "port_ready" | "timer" | "file_change" | "git_ref";
+            kind: components["schemas"]["WatchConditionKind"];
             process_id?: string;
             /** Format: int64 */
             cursor?: number;
@@ -11570,16 +11583,14 @@ export interface components {
             ref?: string;
         };
         WatchGate: {
-            /** @enum {string} */
-            kind: "git_ref" | "file_change";
+            kind: components["schemas"]["WatchGateKind"];
             root_id?: string;
             path?: string;
             glob?: string;
             ref?: string;
         };
         StandingWatchTarget: {
-            /** @enum {string} */
-            kind: "new_chat" | "existing_chat";
+            kind: components["schemas"]["StandingWatchTargetKind"];
             /** Format: uuid */
             session_id?: string;
         };
@@ -12488,14 +12499,14 @@ export interface components {
         /** @enum {string} */
         BlueprintTranscriptStatus: "proposed" | "awaiting_approval" | "approved" | "revised" | "superseded" | "rejected";
         /** @enum {string} */
-        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected";
+        BlueprintCardPhase: "drafting" | "ready" | "changed" | "approved" | "building" | "rejected" | "unknown";
         BlueprintMeta: {
             /** @description Project-relative path under the overlay blueprints/ directory */
             blueprint_path: string;
             revision: number;
             revision_key: string;
             status: components["schemas"]["BlueprintTranscriptStatus"];
-            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. */
+            /** @description Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared. */
             phase: components["schemas"]["BlueprintCardPhase"];
             phase_label: string;
             blueprint_title: string;
@@ -12620,6 +12631,26 @@ export interface components {
             skip_reason?: string;
         };
         /**
+         * @description The kind of effect a tool call has, which decides how it recovers.
+         * @enum {string}
+         */
+        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+        /**
+         * @description Whether a tool call's effect can be undone.
+         * @enum {string}
+         */
+        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
+        /**
+         * @description The proof a settled tool call keeps.
+         * @enum {string}
+         */
+        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+        /**
+         * @description How a tool call left unfinished is settled after a restart.
+         * @enum {string}
+         */
+        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
+        /**
          * @description Durable state of one registered tool call.
          * @enum {string}
          */
@@ -12646,6 +12677,11 @@ export interface components {
             /** @enum {string} */
             disposition: "retry" | "human_decision" | "control_plane";
         };
+        /**
+         * @description The verdict on a tool call's source evidence.
+         * @enum {string}
+         */
+        SourceVerdict: "passed" | "failed" | "unverifiable";
         InvocationReceipt: {
             /** Format: uuid */
             id: string;
@@ -12654,14 +12690,10 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            /** @enum {string} */
-            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-            /** @enum {string} */
-            reversibility: "reversible" | "recoverable" | "irreversible";
-            /** @enum {string} */
-            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-            /** @enum {string} */
-            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
+            lifecycle: components["schemas"]["InvocationLifecycle"];
+            reversibility: components["schemas"]["InvocationReversibility"];
+            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
+            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -12671,11 +12703,8 @@ export interface components {
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
-            /**
-             * @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is.
-             * @enum {string}
-             */
-            source_verdict?: "passed" | "failed" | "unverifiable";
+            /** @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is. */
+            source_verdict?: components["schemas"]["SourceVerdict"];
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -13225,6 +13254,11 @@ export interface components {
          */
         CoordinatorBatchPhase: "dispatch" | "integrate" | "synthesize" | "closed";
         /**
+         * @description Who advances a workflow phase once its gates are satisfied.
+         * @enum {string}
+         */
+        AdvanceWhenGateMet: "auto" | "coordinator";
+        /**
          * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
          * @enum {string}
          */
@@ -13272,7 +13306,10 @@ export interface components {
             unreadable_entries?: number;
             not_clonable_reason?: components["schemas"]["WorkspaceNotClonableReason"];
         };
-        /** @enum {string} */
+        /**
+         * @description Selects read-only or write-overlay worker behavior.
+         * @enum {string}
+         */
         TaskScopeMode: "read" | "write";
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
@@ -14077,14 +14114,16 @@ export interface components {
             kind: components["schemas"]["ArtifactReferenceKind"];
             count: number;
         };
+        /** @enum {string} */
+        QueueMutateOp: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
         CheckpointListResponse: {
             checkpoints: components["schemas"]["CheckpointEvent"][];
         };
         /**
-         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
          * @enum {string}
          */
-        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence";
+        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence" | "linux_app_password";
         /** @description Challenge-bound native user-presence proof. The signature covers the challenge payload plus the authenticator identifier. */
         PresenceProof: {
             /** Format: uuid */
@@ -17818,7 +17857,10 @@ export interface components {
          * @enum {string}
          */
         ContributionInvocationScope: "den" | "project" | "session";
-        /** @enum {string} */
+        /**
+         * @description What a contributed command does when invoked.
+         * @enum {string}
+         */
         ContributionActionKind: "editor_action" | "workflow_start" | "mcp_tool" | "composer_prefill" | "navigate" | "external_link" | "native_ui" | "operation";
         /** @description Structured predicate tree over the closed fact vocabulary. Exactly one of all, any, not, or fact is set per node. */
         ContributionCondition: {
@@ -17874,6 +17916,11 @@ export interface components {
         ContributionInteraction: {
             steps: components["schemas"]["ContributionInteractionStep"][];
         };
+        /**
+         * @description Where a successful command result goes.
+         * @enum {string}
+         */
+        ContributionResultTreatment: "output" | "discard" | "effect" | "receipt";
         ContributionCommand: {
             id: string;
             provider: string;
@@ -17895,8 +17942,7 @@ export interface components {
             enablement?: components["schemas"]["ContributionCondition"];
             input?: components["schemas"]["ContributionInputField"][];
             interaction?: components["schemas"]["ContributionInteraction"];
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionMenu: {
             id: string;
@@ -18050,8 +18096,7 @@ export interface components {
             output?: components["schemas"]["ContributionInputField"][];
             action_kind: components["schemas"]["ContributionActionKind"];
             action_ref?: string;
-            /** @enum {string} */
-            result_treatment: "output" | "discard" | "effect" | "receipt";
+            result_treatment: components["schemas"]["ContributionResultTreatment"];
         };
         ContributionNote: {
             code: string;
@@ -18164,6 +18209,11 @@ export interface components {
             provider: string;
             results: components["schemas"]["ContributionSearchResult"][];
         };
+        /**
+         * @description How an installed extension pack came to be present.
+         * @enum {string}
+         */
+        ExtensionInstallationScope: "stock" | "device" | "transitive";
         /** @enum {string} */
         ExtensionPackKind: "stock" | "git" | "path";
         /** @enum {string} */
@@ -18183,8 +18233,7 @@ export interface components {
             extension_api: string;
             /** @enum {string} */
             installation_state: "stock" | "release" | "pinned" | "development";
-            /** @enum {string} */
-            installation_scope: "stock" | "device" | "transitive";
+            installation_scope: components["schemas"]["ExtensionInstallationScope"];
             /** @description Direct dependency package ids mapped to requested SemVer constraints */
             dependencies: {
                 [key: string]: string;
@@ -18641,6 +18690,8 @@ export interface components {
             /** @description Null means the file is absent; an empty string is a present empty file. */
             after: string | null;
         };
+        /** @enum {string} */
+        SourceRetainedComparison: "before" | "current";
         RetainedComparisonSource: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18649,8 +18700,7 @@ export interface components {
             kind: "retained";
             /** Format: uuid */
             view_id: string;
-            /** @enum {string} */
-            comparison: "before" | "current";
+            comparison: components["schemas"]["SourceRetainedComparison"];
             /**
              * Format: uuid
              * @description The recorded outside file ID. Use without root_id or path.
@@ -18663,13 +18713,14 @@ export interface components {
             path?: string;
         };
         SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
+        /** @enum {string} */
+        SourceComparisonDisplayMode: "changes" | "split" | "full" | "before" | "after";
         SourceComparisonFold: {
             start: number;
             end: number;
         };
         SourceComparisonIntent: {
-            /** @enum {string} */
-            mode: "changes" | "split" | "full" | "before" | "after";
+            mode: components["schemas"]["SourceComparisonDisplayMode"];
             expanded?: components["schemas"]["SourceComparisonFold"][];
         };
         SourceComparisonViewCreate: {
@@ -19002,11 +19053,12 @@ export interface components {
         SourceComparisonAnchor: {
             row: number;
         };
+        /** @enum {string} */
+        SourceReaderRowKind: "equal" | "insert" | "delete" | "gap";
         SourceReaderRow: {
             index: number;
             end: number;
-            /** @enum {string} */
-            kind: "equal" | "insert" | "delete" | "gap";
+            kind: components["schemas"]["SourceReaderRowKind"];
             text: string;
             peer?: components["schemas"]["SourceReaderRow"];
             /** @description UTF-16 offset within the original line for a bounded fragment. */
@@ -19050,6 +19102,8 @@ export interface components {
             rows: components["schemas"]["SourceReaderRow"][];
         };
         SourceViewFrame: components["schemas"]["SourceTreeFrame"] | components["schemas"]["SourceComparisonFrame"];
+        /** @enum {string} */
+        SourceComparisonLineSide: "before" | "after";
         SourceTreeLocation: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -33479,7 +33533,7 @@ export interface operations {
                 /** @description One-based source line; comparison views only. */
                 line?: number;
                 /** @description Required with line. */
-                side?: "before" | "after";
+                side?: components["schemas"]["SourceComparisonLineSide"];
             };
             header?: never;
             path: {
@@ -34142,6 +34196,9 @@ export type ReadOutlineResponse = components["schemas"]["ReadOutlineResponse"];
 export type Error = components["schemas"]["Error"];
 export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
+export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
+export type WatchGateKind = components["schemas"]["WatchGateKind"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
@@ -34722,10 +34779,15 @@ export type CompletionReportDefectCode = components["schemas"]["CompletionReport
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
+export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
+export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
+export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
+export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
 export type InvocationIsolation = components["schemas"]["InvocationIsolation"];
+export type SourceVerdict = components["schemas"]["SourceVerdict"];
 export type InvocationReceipt = components["schemas"]["InvocationReceipt"];
 export type ToolResultOutcome = components["schemas"]["ToolResultOutcome"];
 export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
@@ -34777,6 +34839,7 @@ export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
 export type WorkflowRequestState = components["schemas"]["WorkflowRequestState"];
 export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase"];
+export type AdvanceWhenGateMet = components["schemas"]["AdvanceWhenGateMet"];
 export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];
@@ -34857,6 +34920,7 @@ export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
+export type QueueMutateOp = components["schemas"]["QueueMutateOp"];
 export type CheckpointListResponse = components["schemas"]["CheckpointListResponse"];
 export type PresenceAuthenticator = components["schemas"]["PresenceAuthenticator"];
 export type PresenceProof = components["schemas"]["PresenceProof"];
@@ -35199,6 +35263,7 @@ export type ContributionChoiceSource = components["schemas"]["ContributionChoice
 export type ContributionInteractionPredicate = components["schemas"]["ContributionInteractionPredicate"];
 export type ContributionInteractionStep = components["schemas"]["ContributionInteractionStep"];
 export type ContributionInteraction = components["schemas"]["ContributionInteraction"];
+export type ContributionResultTreatment = components["schemas"]["ContributionResultTreatment"];
 export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];
@@ -35226,6 +35291,7 @@ export type ContributionChoiceResponse = components["schemas"]["ContributionChoi
 export type ContributionSearchRequest = components["schemas"]["ContributionSearchRequest"];
 export type ContributionSearchResult = components["schemas"]["ContributionSearchResult"];
 export type ContributionSearchResponse = components["schemas"]["ContributionSearchResponse"];
+export type ExtensionInstallationScope = components["schemas"]["ExtensionInstallationScope"];
 export type ExtensionPackKind = components["schemas"]["ExtensionPackKind"];
 export type ExtensionBlockedReason = components["schemas"]["ExtensionBlockedReason"];
 export type ExtensionPackSummary = components["schemas"]["ExtensionPackSummary"];
@@ -35276,8 +35342,10 @@ export type GitChangeComparisonSource = components["schemas"]["GitChangeComparis
 export type GitRangeComparisonSource = components["schemas"]["GitRangeComparisonSource"];
 export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"];
 export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
+export type SourceRetainedComparison = components["schemas"]["SourceRetainedComparison"];
 export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
 export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
+export type SourceComparisonDisplayMode = components["schemas"]["SourceComparisonDisplayMode"];
 export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"];
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];
 export type SourceComparisonViewCreate = components["schemas"]["SourceComparisonViewCreate"];
@@ -35314,11 +35382,13 @@ export type SourceTreeRow = components["schemas"]["SourceTreeRow"];
 export type SourceTreeAncestor = components["schemas"]["SourceTreeAncestor"];
 export type SourceTreeFrame = components["schemas"]["SourceTreeFrame"];
 export type SourceComparisonAnchor = components["schemas"]["SourceComparisonAnchor"];
+export type SourceReaderRowKind = components["schemas"]["SourceReaderRowKind"];
 export type SourceReaderRow = components["schemas"]["SourceReaderRow"];
 export type SourceReaderToken = components["schemas"]["SourceReaderToken"];
 export type SourceReaderSpan = components["schemas"]["SourceReaderSpan"];
 export type SourceComparisonFrame = components["schemas"]["SourceComparisonFrame"];
 export type SourceViewFrame = components["schemas"]["SourceViewFrame"];
+export type SourceComparisonLineSide = components["schemas"]["SourceComparisonLineSide"];
 export type SourceTreeLocation = components["schemas"]["SourceTreeLocation"];
 export type SourceComparisonLocation = components["schemas"]["SourceComparisonLocation"];
 export type SourceViewLocation = components["schemas"]["SourceViewLocation"];

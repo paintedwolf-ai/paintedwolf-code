@@ -1301,7 +1301,7 @@ type BlueprintMeta struct {
 	Revision      int                       `json:"revision"`
 	RevisionKey   string                    `json:"revision_key"`
 	Status        BlueprintTranscriptStatus `json:"status"`
-	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which.
+	// Card chrome state. `rejected` is the terminal record for a run that ended with the blueprint still a draft — the human answered no, or the run was superseded; status carries which. `unknown` is a run on a phase that declares no role, such as a run pinned to a workflow version from before roles were declared.
 	Phase          BlueprintCardPhase `json:"phase"`
 	PhaseLabel     string             `json:"phase_label"`
 	BlueprintTitle string             `json:"blueprint_title"`
@@ -2706,6 +2706,8 @@ func (v ComposeValidationDetails) MarshalJSON() ([]byte, error) {
 
 // ComposeValidationError
 type ComposeValidationError struct {
+	// Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
+	Path        string `json:"path,omitempty"`
 	Field       string `json:"field"`
 	Code        string `json:"code"`
 	Message     string `json:"message"`
@@ -4298,9 +4300,9 @@ type ExtensionPackSummary struct {
 	// SHA-256 package tree integrity from the scope lock
 	Integrity string `json:"integrity,omitempty"`
 	// Host API constraint declared by the package
-	ExtensionAPI      string `json:"extension_api"`
-	InstallationState string `json:"installation_state"`
-	InstallationScope string `json:"installation_scope"`
+	ExtensionAPI      string                     `json:"extension_api"`
+	InstallationState string                     `json:"installation_state"`
+	InstallationScope ExtensionInstallationScope `json:"installation_scope"`
 	// Direct dependency package ids mapped to requested SemVer constraints
 	Dependencies  map[string]string      `json:"dependencies"`
 	DependencyOf  []string               `json:"dependency_of,omitempty"`
@@ -7855,8 +7857,8 @@ type QueueItem struct {
 // QueueMutateRequest
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
-	Mode *SessionMode `json:"mode,omitempty"`
-	Op   string       `json:"op,omitempty"`
+	Mode *SessionMode  `json:"mode,omitempty"`
+	Op   QueueMutateOp `json:"op,omitempty"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
@@ -8104,9 +8106,9 @@ func (v RestoreWorkerWorkspaceResponse) MarshalJSON() ([]byte, error) {
 
 // RetainedComparisonSource
 type RetainedComparisonSource struct {
-	Kind       string `json:"kind"`
-	ViewID     string `json:"view_id"`
-	Comparison string `json:"comparison"`
+	Kind       string                   `json:"kind"`
+	ViewID     string                   `json:"view_id"`
+	Comparison SourceRetainedComparison `json:"comparison"`
 	// The recorded outside file ID. Use without root_id or path.
 	FileID     string `json:"file_id,omitempty"`
 	RootID     string `json:"root_id,omitempty"`
@@ -9960,8 +9962,8 @@ func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
 
 // SourceComparisonIntent
 type SourceComparisonIntent struct {
-	Mode     string                 `json:"mode"`
-	Expanded []SourceComparisonFold `json:"expanded,omitempty"`
+	Mode     SourceComparisonDisplayMode `json:"mode"`
+	Expanded []SourceComparisonFold      `json:"expanded,omitempty"`
 }
 
 // SourceComparisonLocation
@@ -10691,11 +10693,11 @@ type SourceReaderMatch struct {
 
 // SourceReaderRow
 type SourceReaderRow struct {
-	Index int              `json:"index"`
-	End   int              `json:"end"`
-	Kind  string           `json:"kind"`
-	Text  string           `json:"text"`
-	Peer  *SourceReaderRow `json:"peer,omitempty"`
+	Index int                 `json:"index"`
+	End   int                 `json:"end"`
+	Kind  SourceReaderRowKind `json:"kind"`
+	Text  string              `json:"text"`
+	Peer  *SourceReaderRow    `json:"peer,omitempty"`
 	// UTF-16 offset within the original line for a bounded fragment.
 	Column       int                 `json:"column,omitempty"`
 	BeforeLine   int                 `json:"before_line"`
@@ -11599,8 +11601,8 @@ type StandingWatchRevisionRequest struct {
 
 // StandingWatchTarget
 type StandingWatchTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      StandingWatchTargetKind `json:"kind"`
+	SessionID string                  `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -12612,7 +12614,7 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
+	Kind         WatchConditionKind     `json:"kind"`
 	ProcessID    string                 `json:"process_id,omitempty"`
 	Cursor       int64                  `json:"cursor,omitempty"`
 	URL          string                 `json:"url,omitempty"`
@@ -12643,11 +12645,11 @@ type WatchEvent struct {
 
 // WatchGate
 type WatchGate struct {
-	Kind   string `json:"kind"`
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Glob   string `json:"glob,omitempty"`
-	Ref    string `json:"ref,omitempty"`
+	Kind   WatchGateKind `json:"kind"`
+	RootID string        `json:"root_id,omitempty"`
+	Path   string        `json:"path,omitempty"`
+	Glob   string        `json:"glob,omitempty"`
+	Ref    string        `json:"ref,omitempty"`
 }
 
 // WatchRun

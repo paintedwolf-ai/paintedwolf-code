@@ -17,10 +17,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/osprocess"
 )
 
-const supervisorCommand = "__command-supervisor"
+const supervisorCommand = helperprocess.CommandSupervisor
 
 var supervisorStarts sync.Map // *exec.Cmd -> *os.File
 

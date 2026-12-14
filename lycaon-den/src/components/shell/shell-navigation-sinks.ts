@@ -1,6 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, onCleanup } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { registerComposerAttachmentSink } from "../../chat/composer/add-to-chat.ts";
 import { composerComposeBlockReason } from "../../chat/composer/composer-rules.ts";
 import { setStatusChipNavigationSink } from "../../chat/status/status-navigation-sink.ts";
@@ -34,6 +33,7 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellPaneVisibility } from "./shell-pane-visibility.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type NavigationSinkDependencies = Pick<ShellScope, "shell" | "projects" | "appStore" | "activeChat" | "setNav">
   & Pick<ShellSearchState, "openSearch" | "closeSearch" | "closeCrossbar"> & Pick<ShellPaneVisibility, "revealConversation">

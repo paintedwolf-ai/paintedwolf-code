@@ -163,19 +163,13 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	}
 	scanID := scanIDs[0]
 	req := scanbase.QueryRequest{
-		ScanID:      scanID,
-		RuleID:      strings.TrimSpace(drilldownStringArg(args, "rule_id")),
-		Path:        strings.TrimSpace(drilldownStringArg(args, "path")),
-		Code:        strings.TrimSpace(drilldownStringArg(args, "code")),
-		Level:       strings.TrimSpace(drilldownStringArg(args, "level")),
-		Kind:        strings.TrimSpace(drilldownStringArg(args, "kind")),
-		AdvisoryID:  strings.TrimSpace(drilldownStringArg(args, "advisory_id")),
-		Fingerprint: strings.TrimSpace(drilldownStringArg(args, "fingerprint")),
-		Cursor:      drilldownStringArg(args, "cursor"),
-		Offset:      drilldownIntArg(args, "offset", 0),
-		Limit:       drilldownIntArg(args, "limit", 0),
-		Dedupe:      drilldownBoolArg(args, "dedupe"),
+		ScanID: scanID,
+		Cursor: drilldownStringArg(args, "cursor"),
+		Offset: drilldownIntArg(args, "offset", 0),
+		Limit:  drilldownIntArg(args, "limit", 0),
+		Dedupe: drilldownBoolArg(args, "dedupe"),
 	}
+	req.SetStringFilters(func(name string) string { return drilldownStringArg(args, name) })
 	for name, target := range map[string]**time.Time{"introduced_since": &req.IntroducedSince, "fixed_since": &req.FixedSince} {
 		raw := strings.TrimSpace(drilldownStringArg(args, name))
 		if raw == "" {
