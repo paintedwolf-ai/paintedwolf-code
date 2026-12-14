@@ -522,7 +522,8 @@ func (b *Boundary) collectFileAccessReviews(
 	if request != nil && tc.Invocation.Contract.Supports(toolcontract.CapabilityWriteRoot) {
 		reviewed := false
 		for _, root := range request.WriteRoots {
-			review, err := collect(b.preflightWriteRootPath(ctx, tool, inspectArgs, tc, root))
+			_, err := b.preflightWriteRootTarget(ctx, tool, inspectArgs, tc, root)
+			review, err := collect(err)
 			if err != nil {
 				return ctx, err
 			}

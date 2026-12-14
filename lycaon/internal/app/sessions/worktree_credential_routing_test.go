@@ -167,7 +167,7 @@ func TestSiblingCommandAndExternalProcessEditsPreservePrimaryCredentialsAndRefre
 
 	// Part B: External-process mutations inside sibling worktree via command window.
 	// First, an undeclared write under the ordinary standing grant succeeds on disk
-	// without entering outside source history (OFX07 standing-grant exclusion).
+	// without entering outside source history.
 	undeclaredTarget := filepath.Join(siblingWT, "src/ext_undeclared.go")
 	_ = callStdout(fmt.Sprintf("external -- /bin/sh -c 'printf \"package src\\n// UndeclaredStanding\\n\" > \"$1\"' sh %q", undeclaredTarget))
 	testutil.WaitFor(t, "undeclared command window settles", func() bool {

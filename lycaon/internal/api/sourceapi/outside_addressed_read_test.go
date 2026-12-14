@@ -160,7 +160,7 @@ func TestOutsideReadErrorContractsAndUnavailableLocationPreservation(t *testing.
 	}
 
 	// 5. Containing directory replaced: reads return 403, anchor identity is preserved (no silent rebind),
-	// and tree view preserves the unavailable outside location (#3541).
+	// and tree view preserves the unavailable outside location.
 	beforeLoc, err := server.Workspace.SourceLedger.ChatLocation(ctx, p.ID, opened.Location.ID)
 	testutil.FailErr(t, "read location before replacement", err)
 	testutil.FailErr(t, "move observed folder", os.Rename(dir, dir+"-old"))

@@ -8,6 +8,7 @@ import { createNoticeStore } from "../../notices/notice-store.ts";
 import { projectScope } from "../../notices/notice-scope.ts";
 import { SourceContextProvider } from "./annotations/source-context.ts";
 import { LycaonApiError } from "../../api/http.ts";
+import { recordOutsideRoot } from "../../files/source/outside-namespace.ts";
 
 const openSourceLocation = vi.hoisted(() => vi.fn());
 const confirmAndOpenExternalLink = vi.hoisted(() => vi.fn());
@@ -241,6 +242,60 @@ describe("SourcePathLink", () => {
     await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
     fireEvent.contextMenu(screen.getByTestId("source-path-link"));
     await vi.waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+    expect(publish.mock.calls[0]?.[0]).toMatchObject({ code: "source_path_missing" });
+    expect(publish.mock.calls[1]?.[0]).toEqual(publish.mock.calls[0]?.[0]);
+    expect(screen.queryByTestId("path-menu-open")).toBeNull();
+  });
+
+  it("reports identical missing outside-path notices for click and context menu, distinct from project paths", async () => {
+    const projectPublish = vi.fn();
+    const outsidePublish = vi.fn();
+    recordOutsideRoot("p-outside-parity", "outside-root");
+    browseProjectSource.mockResolvedValue({ entries: [] });
+    openSourceLocation.mockResolvedValue({ status: "noop", reason: "missing" });
+
+    render(() => (
+      <>
+        <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: projectPublish }}>
+          <SourcePathLink
+            projectId="p-project-parity"
+            path="gone.log"
+            entryKind="unknown"
+            rootRefs={[{ id: "project-root", path: "/project-root" }]}
+          />
+        </NoticeReporterProvider>
+        <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish: outsidePublish }}>
+          <SourcePathLink
+            projectId="p-outside-parity"
+            path="gone.log"
+            entryKind="unknown"
+            rootRefs={[{ id: "outside-root", path: "/outside-root" }]}
+          />
+        </NoticeReporterProvider>
+      </>
+    ));
+
+    const [projectLink, outsideLink] = screen.getAllByTestId("source-path-link");
+    fireEvent.click(projectLink!);
+    await vi.waitFor(() => expect(projectPublish).toHaveBeenCalledOnce());
+    fireEvent.contextMenu(projectLink!);
+    await vi.waitFor(() => expect(projectPublish).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(outsideLink!);
+    await vi.waitFor(() => expect(outsidePublish).toHaveBeenCalledOnce());
+    fireEvent.contextMenu(outsideLink!);
+    await vi.waitFor(() => expect(outsidePublish).toHaveBeenCalledTimes(2));
+
+    const projectClick = projectPublish.mock.calls[0]?.[0];
+    const projectMenu = projectPublish.mock.calls[1]?.[0];
+    const outsideClick = outsidePublish.mock.calls[0]?.[0];
+    const outsideMenu = outsidePublish.mock.calls[1]?.[0];
+
+    expect(projectClick).toMatchObject({ code: "source_path_missing" });
+    expect(projectMenu).toEqual(projectClick);
+    expect(outsideClick).toMatchObject({ code: "source_path_missing" });
+    expect(outsideMenu).toEqual(outsideClick);
+    expect(outsideClick.message).not.toBe(projectClick.message);
     expect(screen.queryByTestId("path-menu-open")).toBeNull();
   });
 

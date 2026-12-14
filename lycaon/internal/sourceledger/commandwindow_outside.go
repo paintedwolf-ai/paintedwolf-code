@@ -30,8 +30,9 @@ type OutsideRootSpec struct {
 	Omit []string
 	// ExactFile observes only Path itself without snapshotting its parent folder.
 	ExactFile bool
-	// Explicit marks a target declared for this invocation (eligible for strict
-	// user-data descendants); implicit roots remain non-explicit through settlement.
+	// Explicit marks a target declared for this invocation (eligible for outside
+	// recording under confine.OutsideRecordingPolicy); implicit roots remain
+	// non-explicit through settlement.
 	Explicit bool
 	// Gap, when set, records the folder as not observed for that reason
 	// without reading it.

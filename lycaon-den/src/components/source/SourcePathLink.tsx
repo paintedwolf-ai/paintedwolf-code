@@ -74,6 +74,11 @@ const MISSING_OUTSIDE_PATH = "This outside path could not be found at its record
 const UNAVAILABLE_PATH = "This path is unavailable in the attached project folders.";
 const WORKER_OUTSIDE_TREE_MESSAGE = "This location belongs to a worker workspace, outside the project tree.";
 
+function missingPathNoticeMessage(target: OpenSourceLocationArgs): string {
+  const isOutside = Boolean(target.fileId) || Boolean(target.rootId && isOutsideRoot(target.projectId, target.rootId));
+  return isOutside ? MISSING_OUTSIDE_PATH : MISSING_PATH;
+}
+
 function publishPathNotice(
   notices: ReturnType<typeof useNoticesOptional>,
   code: string,
@@ -316,12 +321,11 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
       if (result.status === "noop") {
         if (result.reason === "missing") {
-          const isOutside = Boolean(target.fileId) || Boolean(target.rootId && isOutsideRoot(target.projectId, target.rootId));
           publishPathNotice(
             notices,
             "source_path_missing",
             "Path could not be found",
-            isOutside ? MISSING_OUTSIDE_PATH : MISSING_PATH,
+            missingPathNoticeMessage(target),
           );
         } else {
           publishPathNotice(notices, "source_path_unavailable", "Could not open that path", UNAVAILABLE_PATH);
@@ -389,7 +393,12 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;
       if (kind === "missing") {
-        publishPathNotice(notices, "source_path_missing", "Path could not be found", MISSING_PATH);
+        publishPathNotice(
+          notices,
+          "source_path_missing",
+          "Path could not be found",
+          missingPathNoticeMessage(target),
+        );
         return;
       }
       setMenu({ anchor, items: projectPathMenuItems({
