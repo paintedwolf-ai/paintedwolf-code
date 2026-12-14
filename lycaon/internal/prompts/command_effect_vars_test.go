@@ -255,9 +255,10 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	renderAsk := func(t *testing.T, floor, deferred []string, rootCount int, hasGit bool) (string, string) {
 		t.Helper()
 		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{{
-			ID:             prompts.CoordinatorProfileID,
-			Tools:          toolSetMap(allTools),
-			CommandEffects: effectSet(t, toolcontract.CommandReadOnly),
+			ID:               prompts.CoordinatorProfileID,
+			Tools:            toolSetMap(allTools),
+			RecallViewGrants: map[string]bool{"source.history": true},
+			CommandEffects:   effectSet(t, toolcontract.CommandReadOnly),
 		}},
 			RootCount: rootCount,
 			HasGit:    hasGit,
@@ -295,7 +296,6 @@ func TestAskCoordinatorGuidancePairedSpecificityAndOmission(t *testing.T) {
 	deferredOut, _ := renderAsk(t, []string{"request_tools"}, []string{"command", "recall", "task"}, 1, true)
 	for _, want := range []string{
 		"`request_tools(need=\"command\")`",
-		"`request_tools(need=\"recall\")`",
 		"`request_tools(need=\"task\")`",
 	} {
 		if !strings.Contains(deferredOut, want) {

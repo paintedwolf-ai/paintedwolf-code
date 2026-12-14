@@ -788,9 +788,10 @@ func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts
 	maps.Copy(mergedReachSchemas, proj.postLoadSchemas)
 	maps.Copy(mergedReachSchemas, proj.projectedSchemas)
 	effectivePlan := toolsurface.Compile(proj.offered, reader.Requestable())
-	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas)
+	recallViews := readerRecallViews(reader)
+	reach := toolreach.Freeze(proj.offered, effectivePlan).WithPrograms(proj.progReach).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
 	if proj.progTable != nil {
-		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas)
+		reach = toolreach.Freeze(proj.offered, effectivePlan).WithProgramTable(proj.progTable).WithSchemas(mergedReachSchemas).WithRecallViews(recallViews)
 	}
 	digest := ""
 	if proj.schemasOK {
@@ -807,5 +808,16 @@ func assembleTurnAuthorityFromEntry(proj projectedTurnToolsEntry, reader prompts
 		Reach:           reach,
 		Reader:          reader,
 		Digest:          digest,
+	}
+}
+
+func readerRecallViews(reader prompts.Reader) map[string]bool {
+	facts := reader.Facts()
+	return map[string]bool{
+		"held.call":       facts["profile_has_recall_held_call"] == true,
+		"source.history":  facts["profile_has_recall_source_history"] == true,
+		"worker.history":  facts["profile_has_recall_worker_history"] == true,
+		"shared.findings": facts["profile_has_recall_shared_findings"] == true,
+		"workflow.review": facts["profile_has_recall_workflow_review"] == true,
 	}
 }

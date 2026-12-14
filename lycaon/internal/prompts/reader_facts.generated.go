@@ -51,6 +51,12 @@ var declaredReaderFactScalarNames = []string{
 	"profile_command_network_egress",
 	"profile_has_managed_secrets",
 	"profile_has_page_controls",
+	"profile_has_recall_held_call",
+	"profile_has_recall_query",
+	"profile_has_recall_shared_findings",
+	"profile_has_recall_source_history",
+	"profile_has_recall_worker_history",
+	"profile_has_recall_workflow_review",
 	"profile_has_retrieval",
 	"profile_has_scan_drilldown",
 	"profile_has_terminal_capture",
@@ -144,6 +150,12 @@ var declaredReaderFactScalars = map[string]ReaderFactScalarSpec{
 	"profile_command_network_egress":     {Name: "profile_command_network_egress", Type: "bool", States: "The executor admits command programs that make outbound network requests."},
 	"profile_has_managed_secrets":        {Name: "profile_has_managed_secrets", Type: "bool", States: "Every managed secret tool is offered on this turn."},
 	"profile_has_page_controls":          {Name: "profile_has_page_controls", Type: "bool", States: "At least one browser page tool is offered on this turn."},
+	"profile_has_recall_held_call":       {Name: "profile_has_recall_held_call", Type: "bool", States: "Recall is offered and the effective profile permits record view held.call."},
+	"profile_has_recall_query":           {Name: "profile_has_recall_query", Type: "bool", States: "Recall is offered and its frozen projected schema accepts query and history."},
+	"profile_has_recall_shared_findings": {Name: "profile_has_recall_shared_findings", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view shared.findings."},
+	"profile_has_recall_source_history":  {Name: "profile_has_recall_source_history", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view source.history."},
+	"profile_has_recall_worker_history":  {Name: "profile_has_recall_worker_history", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view worker.history."},
+	"profile_has_recall_workflow_review": {Name: "profile_has_recall_workflow_review", Type: "bool", States: "Recall is offered, workspace roots are attached, and the effective profile permits record view workflow.review."},
 	"profile_has_retrieval":              {Name: "profile_has_retrieval", Type: "bool", States: "At least one external retrieval tool is offered on this turn."},
 	"profile_has_scan_drilldown":         {Name: "profile_has_scan_drilldown", Type: "bool", States: "At least one scan drill-down tool is offered on this turn."},
 	"profile_has_terminal_capture":       {Name: "profile_has_terminal_capture", Type: "bool", States: "Command admits external execution for one-shot terminal capture."},
@@ -261,6 +273,12 @@ type ReaderFacts struct {
 	ProfileCommandNetworkEgress    bool
 	ProfileHasManagedSecrets       bool
 	ProfileHasPageControls         bool
+	ProfileHasRecallHeldCall       bool
+	ProfileHasRecallQuery          bool
+	ProfileHasRecallSharedFindings bool
+	ProfileHasRecallSourceHistory  bool
+	ProfileHasRecallWorkerHistory  bool
+	ProfileHasRecallWorkflowReview bool
 	ProfileHasRetrieval            bool
 	ProfileHasScanDrilldown        bool
 	ProfileHasTerminalCapture      bool
@@ -318,7 +336,7 @@ type ReaderFacts struct {
 
 // Map flattens the typed reader facts and family maps into a template variable map.
 func (f ReaderFacts) Map() map[string]any {
-	out := make(map[string]any, 96+len(f.ProfileHas)+len(f.AgentHasSkill))
+	out := make(map[string]any, 102+len(f.ProfileHas)+len(f.AgentHasSkill))
 	out["agent_tools"] = f.AgentTools
 	out["can_any_git_read"] = f.CanAnyGitRead
 	out["can_ask_user_secret"] = f.CanAskUserSecret
@@ -370,6 +388,12 @@ func (f ReaderFacts) Map() map[string]any {
 	out["profile_command_network_egress"] = f.ProfileCommandNetworkEgress
 	out["profile_has_managed_secrets"] = f.ProfileHasManagedSecrets
 	out["profile_has_page_controls"] = f.ProfileHasPageControls
+	out["profile_has_recall_held_call"] = f.ProfileHasRecallHeldCall
+	out["profile_has_recall_query"] = f.ProfileHasRecallQuery
+	out["profile_has_recall_shared_findings"] = f.ProfileHasRecallSharedFindings
+	out["profile_has_recall_source_history"] = f.ProfileHasRecallSourceHistory
+	out["profile_has_recall_worker_history"] = f.ProfileHasRecallWorkerHistory
+	out["profile_has_recall_workflow_review"] = f.ProfileHasRecallWorkflowReview
 	out["profile_has_retrieval"] = f.ProfileHasRetrieval
 	out["profile_has_scan_drilldown"] = f.ProfileHasScanDrilldown
 	out["profile_has_terminal_capture"] = f.ProfileHasTerminalCapture

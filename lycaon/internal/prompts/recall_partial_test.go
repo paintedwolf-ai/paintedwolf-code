@@ -6,7 +6,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 )
 
 func renderRecallPartial(t *testing.T, vars map[string]any) string {
@@ -52,5 +54,81 @@ func TestRecallMayWidenFollowsRenderRole(t *testing.T) {
 	worker := workerReader.Facts()
 	if v, ok := worker["recall_may_widen"].(bool); !ok || v {
 		t.Fatalf("worker vars must deny widening: %#v", worker["recall_may_widen"])
+	}
+}
+
+func TestProjectedRecallPromptVarsDistinguishQueryAndPerViewAuthority(t *testing.T) {
+	scopes := sandbox.PathScopes{}
+	parseProfile := func(raw string) sandbox.ToolProfile {
+		t.Helper()
+		p, err := sandbox.ParseToolProfile([]byte(raw), scopes)
+		testutil.FailErr(t, "parse profile", err)
+		return p
+	}
+	factsFor := func(p sandbox.ToolProfile, offered, deferred []string, rootCount int) map[string]any {
+		t.Helper()
+		reader, err := prompts.NewReader(prompts.HostFacts{
+			Profiles:  []sandbox.ToolProfile{p},
+			RootCount: rootCount,
+			HasGit:    rootCount > 0,
+		}, prompts.TurnProjection{
+			ProfileID: p.ID,
+			Plan:      toolsurface.Compile(offered, deferred),
+			Offered:   offered,
+		})
+		testutil.FailErr(t, "NewReader", err)
+		return reader.Facts()
+	}
+
+	// 1. Legacy record-only profile (read_review without recall): query is FALSE,
+	// workflow.review is TRUE, and worker-citation-grounding omits recall(query=...).
+	recordOnly := parseProfile("id: rec_only\ntools:\n  read_review: sticky\n")
+	recFacts := factsFor(recordOnly, []string{"recall"}, nil, 1)
+	if recFacts["profile_has_recall"] != true || recFacts["profile_has_recall_query"] != false ||
+		recFacts["profile_has_recall_workflow_review"] != true || recFacts["profile_has_recall_source_history"] != false {
+		t.Fatalf("record-only facts mismatch: recall=%v query=%v review=%v source=%v",
+			recFacts["profile_has_recall"], recFacts["profile_has_recall_query"],
+			recFacts["profile_has_recall_workflow_review"], recFacts["profile_has_recall_source_history"])
+	}
+
+	// 2. Generic recall without source.history: query is TRUE, source.history is FALSE.
+	genericNoSource := parseProfile("id: generic_no_source\ntools:\n  recall: sticky\n  command: sticky\n")
+	genFacts := factsFor(genericNoSource, []string{"recall", "command"}, nil, 1)
+	if genFacts["profile_has_recall_query"] != true || genFacts["profile_has_recall_source_history"] != false {
+		t.Fatalf("generic recall without source.history must keep query=true source_history=false: query=%v source=%v",
+			genFacts["profile_has_recall_query"], genFacts["profile_has_recall_source_history"])
+	}
+
+	// 3. Permitted vs explicitly denied source.history flips profile_has_recall_source_history.
+	withSource := parseProfile("id: with_source\ntools:\n  recall: sticky\nrecall_views:\n  - source.history\n  - held.call\n")
+	if f := factsFor(withSource, []string{"recall"}, nil, 1); f["profile_has_recall_source_history"] != true {
+		t.Fatalf("permitted source.history expected true, got %v", f["profile_has_recall_source_history"])
+	}
+	deniedSource := parseProfile("id: denied_source\ntools:\n  recall: sticky\nrecall_views:\n  - source.history\ndeny_recall_views:\n  - source.history\n")
+	if f := factsFor(deniedSource, []string{"recall"}, nil, 1); f["profile_has_recall_source_history"] != false {
+		t.Fatalf("explicitly denied source.history expected false, got %v", f["profile_has_recall_source_history"])
+	}
+
+	// 4. Rootless denies root-scoped source.history while keeping session-scoped held.call.
+	rootless := factsFor(withSource, []string{"recall"}, nil, 0)
+	if rootless["profile_has_recall_source_history"] != false || rootless["profile_has_recall_held_call"] != true {
+		t.Fatalf("rootless facts mismatch: source=%v held=%v",
+			rootless["profile_has_recall_source_history"], rootless["profile_has_recall_held_call"])
+	}
+
+	// 5. Deferred recall is NOT offered; profile_can_request.recall tracks request_tools presence.
+	defWithLoader := factsFor(withSource, []string{"request_tools"}, []string{"recall"}, 1)
+	if defWithLoader["profile_has_recall"] != false || defWithLoader["profile_has_recall_source_history"] != false {
+		t.Fatalf("deferred recall must not report offered facts: recall=%v source=%v",
+			defWithLoader["profile_has_recall"], defWithLoader["profile_has_recall_source_history"])
+	}
+	canReq, _ := defWithLoader["profile_can_request"].(map[string]bool)
+	if !canReq["recall"] {
+		t.Fatalf("deferred recall with request_tools must set profile_can_request.recall=true")
+	}
+	defNoLoader := factsFor(withSource, nil, []string{"recall"}, 1)
+	if defNoLoader["profile_has_recall"] != false || defNoLoader["profile_has_request_tools"] != false {
+		t.Fatalf("deferred recall without loader mismatch: recall=%v loader=%v",
+			defNoLoader["profile_has_recall"], defNoLoader["profile_has_request_tools"])
 	}
 }

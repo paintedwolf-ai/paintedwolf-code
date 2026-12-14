@@ -439,99 +439,69 @@ func mustMarshalSchema(schema map[string]any) []byte {
 	return b
 }
 
+// BuiltinViewSpecs returns the declared stock recall record view specifications.
+func BuiltinViewSpecs() []ViewSpec {
+	return stockViewSpecs()
+}
+
+// LookupBuiltinViewSpec returns the declared stock specification for view, if any.
+func LookupBuiltinViewSpec(view string) (ViewSpec, bool) {
+	view = strings.TrimSpace(view)
+	for _, spec := range stockViewSpecs() {
+		if spec.Name == view {
+			return spec, true
+		}
+	}
+	return ViewSpec{}, false
+}
+
 func stockViewSpecs() []ViewSpec {
+	paramsFor := func(view string) map[string]any {
+		c, ok := toolcontract.LookupBuiltinRecallViewContract(view)
+		if !ok {
+			panic("missing builtin recall view contract: " + view)
+		}
+		return c.ParamsSchema
+	}
 	return []ViewSpec{
 		{
-			Name:        "held.call",
-			Operation:   "held_result",
-			Description: "Read a held call by its exact handle in this session (running, stopped, or settled).",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"handle": map[string]any{"type": "string", "minLength": 1, "description": "Held call handle issued by this session."},
-					"wait_ms": map[string]any{
-						"type":        "integer",
-						"minimum":     0,
-						"maximum":     30000,
-						"description": "Optional bounded wait in milliseconds.",
-					},
-				},
-				"required":             []any{"handle"},
-				"additionalProperties": false,
-			},
+			Name:             "held.call",
+			Operation:        "held_result",
+			Description:      "Read a held call by its exact handle in this session (running, stopped, or settled).",
+			ParamsSchema:     paramsFor("held.call"),
 			CanonicalExample: map[string]any{"handle": "<held-handle>"},
 		},
 		{
-			Name:        "source.history",
-			Operation:   "source_history",
-			Description: "Query the source ledger for file effects, line attribution, session paths, historical version content, diffs, or session overview.",
-			Modes:       []string{"effects", "lines", "mine", "version", "diff", "overview"},
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"mode":            map[string]any{"type": "string", "enum": []any{"effects", "lines", "mine", "version", "diff", "overview"}},
-					"path":            map[string]any{"type": "string", "minLength": 1},
-					"version_id":      map[string]any{"type": "string", "minLength": 1},
-					"base_version_id": map[string]any{"type": "string", "minLength": 1},
-					"offset":          map[string]any{"type": "integer", "minimum": 1},
-					"limit":           map[string]any{"type": "integer", "minimum": 1, "maximum": 2000},
-					"start_line":      map[string]any{"type": "integer", "minimum": 1},
-					"end_line":        map[string]any{"type": "integer", "minimum": 1},
-					"before_ordinal":  map[string]any{"type": "integer", "minimum": 1},
-				},
-				"additionalProperties": false,
-			},
+			Name:             "source.history",
+			Operation:        "source_history",
+			Description:      "Query the source ledger for file effects, line attribution, session paths, historical version content, diffs, or session overview.",
+			Modes:            []string{"effects", "lines", "mine", "version", "diff", "overview"},
+			ParamsSchema:     paramsFor("source.history"),
 			CanonicalExample: map[string]any{"mode": "overview"},
 			Validate:         validateSourceHistoryParams,
 		},
 		{
-			Name:        "worker.history",
-			Operation:   "worker_history",
-			Description: "Read one worker's rounds, result handles, and messages newest first.",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"worker":       map[string]any{"type": "string", "minLength": 1},
-					"before":       map[string]any{"type": "integer", "minimum": 1},
-					"before_round": map[string]any{"type": "integer", "minimum": 1},
-					"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": 63},
-				},
-				"required":             []any{"worker"},
-				"additionalProperties": false,
-			},
+			Name:             "worker.history",
+			Operation:        "worker_history",
+			Description:      "Read one worker's rounds, result handles, and messages newest first.",
+			ParamsSchema:     paramsFor("worker.history"),
 			CanonicalExample: map[string]any{"worker": "<worker-name>"},
 			Validate:         validateWorkerHistoryParams,
 		},
 		{
-			Name:        "shared.findings",
-			Operation:   "read_findings",
-			Description: "Read one shared finding's retained body by finding_id, or page ordered finding summaries via findings_after.",
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"finding_id":     map[string]any{"type": "integer", "minimum": 1},
-					"findings_after": map[string]any{"type": "integer", "minimum": 0},
-				},
-				"additionalProperties": false,
-			},
+			Name:             "shared.findings",
+			Operation:        "read_findings",
+			Description:      "Read one shared finding's retained body by finding_id, or page ordered finding summaries via findings_after.",
+			ParamsSchema:     paramsFor("shared.findings"),
 			CanonicalExample: map[string]any{"findings_after": 0},
 			Validate:         validateSharedFindingsParams,
 		},
 		{
-			Name:        "workflow.review",
-			Operation:   "read_review",
-			Description: "Read workflow review summary, sealed assignments, or a reviewer's assigned subject page.",
-			Modes:       []string{"summary", "assignments", "subject"},
-			ParamsSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"view":          map[string]any{"type": "string", "enum": []any{"summary", "assignments", "subject"}},
-					"assignment_id": map[string]any{"type": "string", "minLength": 1},
-					"cursor":        map[string]any{"type": "string", "minLength": 1},
-				},
-				"required":             []any{"view"},
-				"additionalProperties": false,
-			},
+			Name:             "workflow.review",
+			Operation:        "read_review",
+			Description:      "Read workflow review summary, sealed assignments, or a reviewer's assigned subject page.",
+			Modes:            []string{"summary", "assignments", "subject"},
+			ParamsSchema:     paramsFor("workflow.review"),
 			CanonicalExample: map[string]any{"view": "summary"},
 			Validate:         validateWorkflowReviewParams,
 		},

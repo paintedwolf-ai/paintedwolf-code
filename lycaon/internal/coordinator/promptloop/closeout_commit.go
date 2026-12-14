@@ -206,7 +206,14 @@ func (l *turnCloseout) rejectCloseoutGrounding(
 	// The repair turn offers the closed turn's tools unless that was the final
 	// turn, so repair copy may name them.
 	renderDecision.Data["resume_work_allowed"] = !st.proseFinish && len(st.offeredToolNames) > 0
-	renderDecision.Data["can_recall"] = st.requestReach().Status("recall") == toolreach.Callable
+	reach := st.requestReach()
+	canRecall := reach.Status("recall") == toolreach.Callable
+	if canRecall {
+		if _, hasSchema := reach.ToolSchema("recall"); hasSchema {
+			canRecall = reach.AcceptsField("recall", "query")
+		}
+	}
+	renderDecision.Data["can_recall"] = canRecall
 	decision = &renderDecision
 	nudge, err := guard.FormatCloseoutGroundingReject(
 		ctx,

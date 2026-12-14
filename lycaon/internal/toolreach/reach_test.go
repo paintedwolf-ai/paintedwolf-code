@@ -212,3 +212,110 @@ func TestProgramInvocationReflectsReadOnlyPythonAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestSequenceValidatesRecallRecordViewAuthorityAndClosedParams(t *testing.T) {
+	ctx := t.Context()
+	fullRecallSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query": map[string]any{"type": "string"},
+			"record": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"view":   map[string]any{"type": "string"},
+					"params": map[string]any{"type": "object"},
+				},
+				"required":             []any{"view"},
+				"additionalProperties": false,
+			},
+		},
+		"additionalProperties": false,
+	}
+	schemas := map[string]map[string]any{
+		"recall": fullRecallSchema,
+		"other": {
+			"type": "object",
+			"properties": map[string]any{
+				"params": map[string]any{"type": "object"},
+			},
+			"additionalProperties": false,
+		},
+	}
+
+	validSourceCall := Call{
+		Tool: "recall",
+		Args: map[string]any{
+			"record": map[string]any{
+				"view":   "source.history",
+				"params": map[string]any{"mode": "effects", "path": "a.go"},
+			},
+		},
+	}
+
+	// 1. Absent view authority fails closed even with generic recall + record schema.
+	noViewAuth := Offered([]string{"recall", "other"}).WithSchemas(schemas)
+	if _, ok := noViewAuth.Sequence(ctx, validSourceCall); ok {
+		t.Fatal("recall record call admitted without explicit recall view authority")
+	}
+
+	// 2. Disallowed view is rejected; allowed view + valid closed params is admitted.
+	onlyFindings := Offered([]string{"recall", "other"}).WithSchemas(schemas).
+		WithRecallViews(map[string]bool{"shared.findings": true})
+	if _, ok := onlyFindings.Sequence(ctx, validSourceCall); ok {
+		t.Fatal("disallowed recall view source.history was admitted")
+	}
+	allowedSource := Offered([]string{"recall", "other"}).WithSchemas(schemas).
+		WithRecallViews(map[string]bool{"source.history": true, "shared.findings": true})
+	if _, ok := allowedSource.Sequence(ctx, validSourceCall); !ok {
+		t.Fatal("authorized source.history call with valid closed params was rejected")
+	}
+
+	// 3. Projected narrowed record.view enum excludes disallowed views even if granted.
+	narrowedRecallSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"record": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"view":   map[string]any{"type": "string", "enum": []any{"shared.findings"}},
+					"params": map[string]any{"type": "object"},
+				},
+				"additionalProperties": false,
+			},
+		},
+		"additionalProperties": false,
+	}
+	narrowedReq := Offered([]string{"recall"}).WithSchemas(map[string]map[string]any{"recall": narrowedRecallSchema}).
+		WithRecallViews(map[string]bool{"source.history": true, "shared.findings": true})
+	if _, ok := narrowedReq.Sequence(ctx, validSourceCall); ok {
+		t.Fatal("projected record.view enum excluding source.history was bypassed")
+	}
+
+	// 4. Wrong parameter name, invalid enum value, and wrong scalar type are rejected.
+	for name, args := range map[string]map[string]any{
+		"unknown_param": {
+			"record": map[string]any{"view": "source.history", "params": map[string]any{"bogus_key": "x"}},
+		},
+		"invalid_mode_enum": {
+			"record": map[string]any{"view": "source.history", "params": map[string]any{"mode": "bogus_mode"}},
+		},
+		"array_for_string_param": {
+			"record": map[string]any{"view": "source.history", "params": map[string]any{"path": []any{"a.go"}}},
+		},
+		"string_for_int_param": {
+			"record": map[string]any{"view": "shared.findings", "params": map[string]any{"finding_id": "not-an-int"}},
+		},
+	} {
+		if _, ok := allowedSource.Sequence(ctx, Call{Tool: "recall", Args: args}); ok {
+			t.Errorf("%s: invalid recall record params were wrongly admitted", name)
+		}
+	}
+
+	// 5. Unrelated tool undeclared open-object child remains rejected strictly.
+	if _, ok := allowedSource.Sequence(ctx, Call{
+		Tool: "other",
+		Args: map[string]any{"params": map[string]any{"undeclared": "x"}},
+	}); ok {
+		t.Fatal("unrelated tool undeclared child under open object must remain rejected")
+	}
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -57,12 +58,14 @@ const (
 
 // Request is one frozen model request; the zero value reaches nothing.
 type Request struct {
-	offered      []string
-	plan         toolsurface.Plan
-	programs     Programs
-	programModes ProgramModes
-	schemas      map[string]map[string]any
-	known        bool
+	offered          []string
+	plan             toolsurface.Plan
+	programs         Programs
+	programModes     ProgramModes
+	schemas          map[string]map[string]any
+	recallViews      map[string]bool
+	recallViewsKnown bool
+	known            bool
 }
 
 // Programs reports whether a request's profile and surface admit a native command.
@@ -101,6 +104,33 @@ func (r Request) WithProgramTable(table *ProgramTable) Request {
 func (r Request) WithSchemas(schemas map[string]map[string]any) Request {
 	r.schemas = schemas
 	return r
+}
+
+// WithRecallViews attaches the frozen per-view recall authority map to the request.
+func (r Request) WithRecallViews(allowed map[string]bool) Request {
+	if allowed == nil {
+		r.recallViews = nil
+		r.recallViewsKnown = true
+		return r
+	}
+	cp := make(map[string]bool, len(allowed))
+	for view, ok := range allowed {
+		if ok {
+			cp[strings.TrimSpace(view)] = true
+		}
+	}
+	r.recallViews = cp
+	r.recallViewsKnown = true
+	return r
+}
+
+// RecallViewAllowed reports whether view is permitted by the frozen recall view map.
+// When no view map was attached, it reports false.
+func (r Request) RecallViewAllowed(view string) bool {
+	if !r.recallViewsKnown {
+		return false
+	}
+	return r.recallViews[strings.TrimSpace(view)]
 }
 
 // ToolSchema returns the projected argument schema recorded for tool.
@@ -549,6 +579,12 @@ func (r Request) Sequence(ctx context.Context, call Call) ([]Call, bool) {
 
 func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool {
 	for key, val := range args {
+		if prefix == "" && tool == "recall" && key == "record" {
+			if !recallRecordArgsAdmitted(r, val) {
+				return false
+			}
+			continue
+		}
 		path := key
 		if prefix != "" {
 			path = prefix + "." + key
@@ -586,4 +622,126 @@ func callArgsAdmitted(r Request, prefix, tool string, args map[string]any) bool 
 		}
 	}
 	return true
+}
+
+func recallRecordArgsAdmitted(r Request, raw any) bool {
+	recMap, ok := raw.(map[string]any)
+	if !ok || !r.AcceptsField("recall", "record") || !r.AcceptsField("recall", "record.view") {
+		return false
+	}
+	for k := range recMap {
+		if k != "view" && k != "params" {
+			return false
+		}
+	}
+	view, _ := recMap["view"].(string)
+	view = strings.TrimSpace(view)
+	spec, ok := toolcontract.LookupBuiltinRecallViewContract(view)
+	if !ok {
+		return false
+	}
+	if !r.AcceptsStringValue("recall", "record.view", spec.Name) {
+		return false
+	}
+	if !r.RecallViewAllowed(spec.Name) {
+		return false
+	}
+	rawParams, hasParams := recMap["params"]
+	if !hasParams || rawParams == nil {
+		return true
+	}
+	if !r.AcceptsField("recall", "record.params") {
+		return false
+	}
+	params, ok := rawParams.(map[string]any)
+	if !ok {
+		return false
+	}
+	return schemaArgsAdmitted(spec.ParamsSchema, "", params)
+}
+
+func schemaArgsAdmitted(schema map[string]any, prefix string, args map[string]any) bool {
+	props, _ := schema["properties"].(map[string]any)
+	for key, val := range args {
+		path := key
+		if prefix != "" {
+			path = prefix + "." + key
+		}
+		if !toolschema.SchemaAcceptsField(schema, path) {
+			return false
+		}
+		propSchema, _ := props[key].(map[string]any)
+		if !schemaValueMatchesType(propSchema, val) {
+			return false
+		}
+		if nested, ok := val.(map[string]any); ok {
+			if !schemaArgsAdmitted(propSchema, "", nested) {
+				return false
+			}
+			continue
+		}
+		if list, ok := val.([]any); ok {
+			itemSchema, _ := propSchema["items"].(map[string]any)
+			for _, elem := range list {
+				if em, isMap := elem.(map[string]any); isMap {
+					if !schemaArgsAdmitted(itemSchema, "", em) {
+						return false
+					}
+				} else if es, isStr := elem.(string); isStr && !toolschema.SchemaAdmitsStringValue(schema, path, es) {
+					return false
+				}
+			}
+			continue
+		}
+		if s, ok := val.(string); ok {
+			if !toolschema.SchemaAdmitsStringValue(schema, path, s) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func schemaValueMatchesType(prop map[string]any, val any) bool {
+	if prop == nil {
+		return true
+	}
+	wantType, _ := prop["type"].(string)
+	switch wantType {
+	case "":
+		return true
+	case "string":
+		_, ok := val.(string)
+		return ok
+	case "boolean":
+		_, ok := val.(bool)
+		return ok
+	case "object":
+		_, ok := val.(map[string]any)
+		return ok
+	case "array":
+		_, ok := val.([]any)
+		return ok
+	case "integer":
+		switch n := val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return true
+		case float64:
+			return n == float64(int64(n))
+		case json.Number:
+			_, err := n.Int64()
+			return err == nil
+		default:
+			return false
+		}
+	case "number":
+		switch val.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, json.Number:
+			return true
+		default:
+			return false
+		}
+	default:
+		return true
+	}
 }
