@@ -106,10 +106,10 @@ func (s *watchStartup) finish() chan struct{} {
 // CredentialWatchCoverage describes watcher completeness for the credential
 // consumer on one root, independent of catalog BoundaryPath exclusions.
 type CredentialWatchCoverage struct {
-	Root               string
-	Watching           bool
-	Registered         bool
-	Starting           bool
+	Root       string
+	Watching   bool
+	Registered bool
+	Starting   bool
 	// Ready is non-nil while Starting is true and closes once the watcher
 	// event loop is operational (or the watcher closes).
 	Ready              <-chan struct{}

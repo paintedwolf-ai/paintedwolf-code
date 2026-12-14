@@ -25,10 +25,10 @@ type spyRetryCredentialFiles struct {
 	retries []string
 }
 
-func (*spyRetryCredentialFiles) Start(string)                                        {}
-func (*spyRetryCredentialFiles) Current(context.Context, string) (bool, error)       { return true, nil }
-func (*spyRetryCredentialFiles) Await(context.Context, tools.CredentialWait) error   { return nil }
-func (*spyRetryCredentialFiles) ForgetProject(context.Context, string) error         { return nil }
+func (*spyRetryCredentialFiles) Start(string)                                      {}
+func (*spyRetryCredentialFiles) Current(context.Context, string) (bool, error)     { return true, nil }
+func (*spyRetryCredentialFiles) Await(context.Context, tools.CredentialWait) error { return nil }
+func (*spyRetryCredentialFiles) ForgetProject(context.Context, string) error       { return nil }
 func (*spyRetryCredentialFiles) Delivered(context.Context, tools.CredentialFileRead) error {
 	return nil
 }

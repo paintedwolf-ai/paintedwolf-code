@@ -146,21 +146,21 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 	}
 	reg.incarnationSeq++
 	w := &worktreeWatcher{
-		scope:        sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
-		root:         root,
-		watcher:      fw,
-		budget:       reg.budget,
-		maxDirs:      reg.maxDirs,
-		recursive:    false,
-		done:         make(chan struct{}),
-		watched:      map[string]int{},
-		watchOwners:  map[string]watchConsumers{},
-		rootInfo:     rootInfo,
+		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
+		root:        root,
+		watcher:     fw,
+		budget:      reg.budget,
+		maxDirs:     reg.maxDirs,
+		recursive:   false,
+		done:        make(chan struct{}),
+		watched:     map[string]int{},
+		watchOwners: map[string]watchConsumers{},
+		rootInfo:    rootInfo,
 		incarnation: reg.incarnationSeq,
 		debounce:    reg.debounce,
 		cred:        credentialWatchState{debounce: reg.credDebounce},
 		loopContext: t.Context(),
-		syncCh:       make(chan chan SettleStatus),
+		syncCh:      make(chan chan SettleStatus),
 	}
 	if w.addDir(root, 1) != addRegistered {
 		w.setTruncated(1)
@@ -520,14 +520,18 @@ type unanchoredFakePlatformWatcher struct {
 	inner *fakeNonrecursivePlatformWatcher
 }
 
-func (u *unanchoredFakePlatformWatcher) Add(path string) error               { return u.inner.Add(path) }
-func (u *unanchoredFakePlatformWatcher) Remove(path string) error            { return u.inner.Remove(path) }
-func (u *unanchoredFakePlatformWatcher) Close() error                        { return u.inner.Close() }
-func (u *unanchoredFakePlatformWatcher) WatchList() []string                 { return u.inner.WatchList() }
-func (u *unanchoredFakePlatformWatcher) HasWatch(path string) bool           { return u.inner.HasWatch(path) }
-func (u *unanchoredFakePlatformWatcher) EventChannel() <-chan fsnotify.Event { return u.inner.EventChannel() }
-func (u *unanchoredFakePlatformWatcher) ResyncChannel() <-chan struct{}      { return u.inner.ResyncChannel() }
-func (u *unanchoredFakePlatformWatcher) ErrorChannel() <-chan error          { return u.inner.ErrorChannel() }
+func (u *unanchoredFakePlatformWatcher) Add(path string) error     { return u.inner.Add(path) }
+func (u *unanchoredFakePlatformWatcher) Remove(path string) error  { return u.inner.Remove(path) }
+func (u *unanchoredFakePlatformWatcher) Close() error              { return u.inner.Close() }
+func (u *unanchoredFakePlatformWatcher) WatchList() []string       { return u.inner.WatchList() }
+func (u *unanchoredFakePlatformWatcher) HasWatch(path string) bool { return u.inner.HasWatch(path) }
+func (u *unanchoredFakePlatformWatcher) EventChannel() <-chan fsnotify.Event {
+	return u.inner.EventChannel()
+}
+func (u *unanchoredFakePlatformWatcher) ResyncChannel() <-chan struct{} {
+	return u.inner.ResyncChannel()
+}
+func (u *unanchoredFakePlatformWatcher) ErrorChannel() <-chan error { return u.inner.ErrorChannel() }
 
 func TestCredentialConsumerAncestorReplacementDuringAddLeavesZeroOutsideWatch(t *testing.T) {
 	root := t.TempDir()
