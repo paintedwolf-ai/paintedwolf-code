@@ -64,7 +64,7 @@ from wea.tb09_secrets import (
     verify_outbound_screening_option,
     verify_reference_grammar,
 )
-from harness_requests import approve_option, reject_with_guidance, secret_create_request, tool_call
+from harness_requests import routing_policy, approve_option, reject_with_guidance, secret_create_request, tool_call
 from application_environment import sidecar_overrides
 
 _WITHHELD_NOTICE = "[host:coordinator-secret-withheld]"
@@ -782,17 +782,12 @@ def _run_a10_model_slots(
                 if st_c not in (200, 201):
                     raise RuntimeError(f"create provider {pid} failed: {st_c} {body_c}")
 
+            primary_model = {"provider_id": "tb09-model-primary", "model": "tb09-m1"}
+            secondary_model = {"provider_id": "tb09-model-secondary", "model": "tb09-m2"}
             st_pol, pol_resp = _api_call(
                 app_m,
                 "/v1/settings/model-policy",
-                {
-                    "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                    "lite": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                    "agent_pool": {
-                        "selection": "first",
-                        "models": [{"provider_id": "tb09-model-primary", "model": "tb09-m1"}],
-                    },
-                },
+                routing_policy(primary_model, primary_model, [primary_model]),
                 method="PATCH",
             )
             if st_pol not in (200, 201):
@@ -909,14 +904,7 @@ def _run_a10_model_slots(
                     _api_call(
                         app_m,
                         "/v1/settings/model-policy",
-                        {
-                            "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "lite": {"provider_id": "tb09-model-secondary", "model": "tb09-m2"},
-                            "agent_pool": {
-                                "selection": "first",
-                                "models": [{"provider_id": "tb09-model-primary", "model": "tb09-m1"}],
-                            },
-                        },
+                        routing_policy(primary_model, secondary_model, [primary_model]),
                         method="PATCH",
                     )
                     turn = _drive_model_prompt_with_secret_option(
@@ -966,17 +954,7 @@ def _run_a10_model_slots(
                     _api_call(
                         app_m,
                         "/v1/settings/model-policy",
-                        {
-                            "coordinator": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "lite": {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                            "agent_pool": {
-                                "selection": "first",
-                                "models": [
-                                    {"provider_id": "tb09-model-primary", "model": "tb09-m1"},
-                                    {"provider_id": "tb09-model-secondary", "model": "tb09-m2"},
-                                ],
-                            },
-                        },
+                        routing_policy(primary_model, primary_model, [primary_model, secondary_model]),
                         method="PATCH",
                     )
                     turn = _drive_model_prompt_with_secret_option(
