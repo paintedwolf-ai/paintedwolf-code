@@ -56,27 +56,27 @@ type credentialRoot struct {
 
 // credentialStep waits for publication, reconciles files, or records an epoch.
 type credentialStep struct {
-	epoch         repochange.Epoch
-	full          bool
-	paths         []string
-	publication   <-chan struct{}
-	inputEpoch    repochange.Epoch
-	earliestEpoch uint64
-	openingEpoch  uint64
-	coverage      repochange.WatchCoverage
-	coverageCause string
-	producerReason string
-	selectedScope string
-	scopeCount    int
-	scopeMaxDepth int
-	rootIncluded  bool
+	epoch           repochange.Epoch
+	full            bool
+	paths           []string
+	publication     <-chan struct{}
+	inputEpoch      repochange.Epoch
+	earliestEpoch   uint64
+	openingEpoch    uint64
+	coverage        repochange.WatchCoverage
+	coverageCause   string
+	producerReason  string
+	selectedScope   string
+	scopeCount      int
+	scopeMaxDepth   int
+	rootIncluded    bool
 	queueSize       int
 	oldestAgeMS     int64
 	discardedPreCut int
 	jobSeq          uint64
-	stepNumber    uint64
-	ownerCallID   string
-	ownerRole     string
+	stepNumber      uint64
+	ownerCallID     string
+	ownerRole       string
 }
 
 type credentialIndex struct {
