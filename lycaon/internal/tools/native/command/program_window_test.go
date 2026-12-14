@@ -1055,6 +1055,9 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	target := filepath.Join(home, ".local", "share", "worker-explicit-target")
 	testutil.FailErr(t, "mkdir worker target", os.MkdirAll(target, 0o700))
 
+	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
+		return []string{target}
+	})
 	f.Runtime.Executor.Boundary.SetWriteRootPreflight(func(_ context.Context, _ string, _ map[string]any, _ tools.ToolContext, root string) (toolexecution.PathPreflightResult, error) {
 		subj, err := pathgrant.CapabilityRequestSubject(root, pathgrant.AccessWrite)
 		if err != nil {
@@ -1080,7 +1083,7 @@ func TestProgramWindowWorkerExplicitOutsideTargetOpensOutsideOnlyWindow(t *testi
 	overlayFile := filepath.Join(f.Dir, "overlay-only.txt")
 	scratchFile := filepath.Join(scratchDir, "scratch-only.txt")
 	script := fmt.Sprintf(
-		`external -- /bin/sh -c 'echo from-worker > %q; echo overlay > %q; echo scratch > %q'`,
+		`external -- /bin/sh -c 'set -e; echo from-worker > %q; echo overlay > %q; echo scratch > %q'`,
 		outFile, overlayFile, scratchFile,
 	)
 	raw, err := f.CallArgs(t, t.Context(), map[string]any{
