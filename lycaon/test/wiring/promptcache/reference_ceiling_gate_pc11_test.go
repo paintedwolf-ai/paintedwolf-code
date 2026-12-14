@@ -1,9 +1,10 @@
 package promptcache
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,10 +19,12 @@ import (
 )
 
 // PC11ReferenceCeilingViolation localizes one independent reference ceiling
-// gate failure to exact cell, step, metric, observed/allowed values, and cause.
+// gate failure to exact cell, step, invariant, metric, observed/allowed values,
+// and primary cause.
 type PC11ReferenceCeilingViolation struct {
 	CellID       string `json:"cell_id"`
 	StepIndex    int    `json:"step_index"`
+	Invariant    string `json:"invariant"`
 	Metric       string `json:"metric"`
 	Observed     string `json:"observed"`
 	Allowed      string `json:"allowed"`
@@ -30,58 +33,62 @@ type PC11ReferenceCeilingViolation struct {
 }
 
 // PC11ReferenceCheckpointCost records observed vs allowed cumulative cost at
-// one deterministic workload checkpoint.
+// one scripted workload checkpoint.
 type PC11ReferenceCheckpointCost struct {
-	Checkpoint string                `json:"checkpoint"`
-	StepIndex  int                   `json:"step_index"`
-	Cost       *PairedReplayRational `json:"cost"`
+	Checkpoint    string                `json:"checkpoint"`
+	StepIndex     int                   `json:"step_index"`
+	CandidateCost *PairedReplayRational `json:"candidate_cost,omitempty"`
+	ReferenceCost *PairedReplayRational `json:"reference_cost,omitempty"`
+	WithinCeiling bool                  `json:"within_ceiling"`
 }
 
-// PC11ReferenceDerivationInputs records the static YAML and workload inputs
-// used to derive the independent reference budget (zero dependence on observed
-// candidate usage or baseline cost).
+// PC11ReferenceDerivationInputs records the static YAML, profile, and workload
+// inputs used to drive the independent reference oracle (zero dependence on
+// observed candidate usage or historical baseline cost).
 type PC11ReferenceDerivationInputs struct {
-	Workload                    string `json:"workload"`
-	WindowMode                  string `json:"window_mode"`
-	Route                       string `json:"route"`
-	Model                       string `json:"model"`
-	TariffName                  string `json:"tariff_name"`
-	PhysicalWindowTokens        int    `json:"physical_window_tokens"`
-	EffectiveLiveBudgetTokens   int    `json:"effective_live_budget_tokens"`
-	MaxForegroundInputTokens    int    `json:"max_foreground_input_tokens"`
-	CoordStandingCapTokens      int    `json:"coord_standing_cap_tokens"`
-	WorkerStandingCapTokens     int    `json:"worker_standing_cap_tokens"`
-	PerTurnNewTokensAllowance   int    `json:"per_turn_new_tokens_allowance"`
-	FramingAllowanceTokens      int    `json:"framing_allowance_tokens"`
-	SummaryInputAllowanceTokens int    `json:"summary_input_allowance_tokens"`
-	ExpectedCoordCalls          int    `json:"expected_coord_calls"`
-	ExpectedWorkerCalls         int    `json:"expected_worker_calls"`
-	ExpectedMinUtilityCalls     int    `json:"expected_min_utility_calls"`
-	AllowedContractionEvents    int    `json:"allowed_contraction_events"`
+	Workload                  string `json:"workload"`
+	WindowMode                string `json:"window_mode"`
+	Route                     string `json:"route"`
+	Model                     string `json:"model"`
+	TariffName                string `json:"tariff_name"`
+	PhysicalWindowTokens      int    `json:"physical_window_tokens"`
+	EffectiveLiveBudgetTokens int    `json:"effective_live_budget_tokens"`
+	MaxForegroundInputTokens  int    `json:"max_foreground_input_tokens"`
+	PhysicalResidualTokens    int    `json:"physical_residual_tokens"`
+	FramingAllowanceTokens    int    `json:"framing_allowance_tokens"`
+	MinEligiblePrefixTokens   int    `json:"min_eligible_prefix_tokens"`
+	ExpectedCoordCalls        int    `json:"expected_coord_calls"`
+	ExpectedWorkerCalls       int    `json:"expected_worker_calls"`
+	ExpectedMinUtilityCalls   int    `json:"expected_min_utility_calls"`
 }
 
 // PC11ReferenceObserved summarizes simulator-replayed metrics for one cell.
 type PC11ReferenceObserved struct {
-	TotalCost                 *PairedReplayRational         `json:"total_cost,omitempty"`
-	ReadRatio                 string                        `json:"read_ratio,omitempty"`
-	CoordinatorWarmReadRatio  string                        `json:"coordinator_warm_read_ratio,omitempty"`
-	WriteAmp                  string                        `json:"write_amp,omitempty"`
-	Bins                      PairedReplayTokenBins         `json:"bins"`
-	CheckpointCosts           []PC11ReferenceCheckpointCost `json:"checkpoint_costs"`
-	StandingTierHits          int                           `json:"standing_tier_hits"`
-	StandingTierOpportunities int                           `json:"standing_tier_opportunities"`
-	HistoryTierHits           int                           `json:"history_tier_hits"`
-	VolatileTailViolations    int                           `json:"volatile_tail_violations"`
-	ExchangesEvaluated        int                           `json:"exchanges_evaluated"`
+	TotalCost                   *PairedReplayRational         `json:"total_cost,omitempty"`
+	ReadRatio                   string                        `json:"read_ratio,omitempty"`
+	ReadNotApplicable           bool                          `json:"read_not_applicable,omitempty"`
+	WriteAmp                    string                        `json:"write_amp,omitempty"`
+	WriteAmpNotApplicable       bool                          `json:"write_amp_not_applicable,omitempty"`
+	Bins                        PairedReplayTokenBins         `json:"bins"`
+	CheckpointCosts             []PC11ReferenceCheckpointCost `json:"checkpoint_costs"`
+	StandingTierHits            int                           `json:"standing_tier_hits"`
+	StandingTierRequired        int                           `json:"standing_tier_required"`
+	HistoryTierHits             int                           `json:"history_tier_hits"`
+	HistoryTierRequired         int                           `json:"history_tier_required"`
+	VolatileTailViolations      int                           `json:"volatile_tail_violations"`
+	ExchangesEvaluated          int                           `json:"exchanges_evaluated"`
+	EligibleStandingDemandTotal int                           `json:"eligible_standing_demand_total"`
+	EligibleHistoryDemandTotal  int                           `json:"eligible_history_demand_total"`
 }
 
 // PC11ReferenceAllowed summarizes the independently derived ceilings and floors
-// for one cell.
+// computed by EvaluateWorkloadCost for one cell.
 type PC11ReferenceAllowed struct {
-	TotalCeiling              *PairedReplayRational         `json:"total_ceiling"`
+	TotalCeiling              *PairedReplayRational         `json:"total_ceiling,omitempty"`
 	CheckpointCeilings        []PC11ReferenceCheckpointCost `json:"checkpoint_ceilings"`
-	ReadFloor                 string                        `json:"read_floor"`
-	MaxWriteAmp               string                        `json:"max_write_amp"`
+	ReadFloorTokens           int                           `json:"read_floor_tokens"`
+	ReadFloorRatio            string                        `json:"read_floor_ratio,omitempty"`
+	MaxWriteAmpRatio          string                        `json:"max_write_amp_ratio"`
 	MaxVolatileTailViolations int                           `json:"max_volatile_tail_violations"`
 	MaxForegroundInputTokens  int                           `json:"max_foreground_input_tokens"`
 	DerivationInputs          PC11ReferenceDerivationInputs `json:"derivation_inputs"`
@@ -117,51 +124,171 @@ type PC11ReferenceCeilingReport struct {
 	Cells             []PC11ReferenceCeilingCellReport `json:"cells"`
 }
 
-type pc11IndependentCellBudget struct {
-	inputs              PC11ReferenceDerivationInputs
-	checkpointSteps     []int
-	checkpointCeilings  map[int]*big.Rat
-	totalCeiling        *big.Rat
-	minCoordReadFloor   *big.Rat
-	maxWriteAmp         *big.Rat
-	maxForegroundInput  int
-	physicalResidualCap int
+type pc11WirePrefix struct {
+	standingEnd        int
+	standingDigest     string
+	historyEnd         int
+	historyPrefixSteps []pc11HistoryPrefixStep
+	volatileTailTokens int
 }
 
-func pc11CheckpointStepsForWorkload(workload string) []int {
-	switch workload {
-	case "implementation_long", "restart_mid_session":
-		return []int{1, 75, 150, 225, 300}
-	case "review_short":
-		return []int{1, 20, 40}
-	case "worker_fanout":
-		return []int{1, 2, 4}
-	default:
-		return []int{1}
+type pc11HistoryPrefixStep struct {
+	tokensFromStanding int
+	totalTokens        int
+	digest             string
+}
+
+type pc11ResidentEntry struct {
+	prefixTokens int
+	expiresAt    time.Time
+}
+
+type pc11ProducerStanding struct {
+	digest string
+	tokens int
+}
+
+// pc11ScriptedResidency simulates independent prefix publication, residency,
+// and TTL expiry by producer, prefix identity, and tier without consulting
+// candidate cache markers or observed candidate billing bins.
+type pc11ScriptedResidency struct {
+	standingByStream map[string]pc11ProducerStanding
+	entries          map[string]pc11ResidentEntry
+}
+
+func newPC11ScriptedResidency() *pc11ScriptedResidency {
+	return &pc11ScriptedResidency{
+		standingByStream: make(map[string]pc11ProducerStanding),
+		entries:          make(map[string]pc11ResidentEntry),
 	}
 }
 
-func pc11MinReadFloorForCell(workload, windowMode string) *big.Rat {
-	switch windowMode {
-	case "32k_auto":
-		return big.NewRat(40, 100)
-	case "32k_explicit":
-		return big.NewRat(50, 100)
-	default:
-		if workload == "worker_fanout" {
-			return big.NewRat(45, 100)
+func (r *pc11ScriptedResidency) isResident(key string, at time.Time) (pc11ResidentEntry, bool) {
+	ent, ok := r.entries[key]
+	if !ok {
+		return pc11ResidentEntry{}, false
+	}
+	if !ent.expiresAt.IsZero() && !at.Before(ent.expiresAt) {
+		return pc11ResidentEntry{}, false
+	}
+	return ent, true
+}
+
+func (r *pc11ScriptedResidency) publish(key string, tokens int, ttl time.Duration, at time.Time) {
+	if tokens <= 0 {
+		return
+	}
+	var exp time.Time
+	if ttl > 0 {
+		exp = at.Add(ttl)
+	}
+	r.entries[key] = pc11ResidentEntry{
+		prefixTokens: tokens,
+		expiresAt:    exp,
+	}
+}
+
+func pc11DigestParts(parts ...string) string {
+	h := sha256.New()
+	for _, p := range parts {
+		_, _ = h.Write([]byte(p))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func decomposePC11WirePrefix(parsed *promptcachesim.ParsedRequest) pc11WirePrefix {
+	standingHash := sha256.New()
+	_, _ = standingHash.Write([]byte(parsed.ControlsDigest))
+	_, _ = standingHash.Write([]byte{0})
+
+	var out pc11WirePrefix
+	standingDone := false
+	cumTokens := 0
+	var historyRunning string
+
+	for _, pos := range parsed.Positions {
+		isStanding := !standingDone && (pos.Section == promptcachesim.LocationTools || pos.Section == promptcachesim.LocationSystem)
+		if isStanding {
+			_, _ = standingHash.Write([]byte(pos.FramingKey))
+			_, _ = standingHash.Write([]byte{0})
+			_, _ = standingHash.Write([]byte(pos.ContentHash))
+			_, _ = standingHash.Write([]byte{0})
+			cumTokens += pos.Tokens
+			out.standingEnd = cumTokens
+			continue
 		}
-		return big.NewRat(65, 100)
+		if !standingDone {
+			standingDone = true
+			out.standingDigest = hex.EncodeToString(standingHash.Sum(nil))
+			historyRunning = out.standingDigest
+			out.historyEnd = out.standingEnd
+		}
+		if pos.Volatile {
+			out.volatileTailTokens += pos.Tokens
+			continue
+		}
+		cumTokens += pos.Tokens
+		historyRunning = pc11DigestParts(historyRunning, pos.FramingKey, pos.ContentHash)
+		out.historyEnd = cumTokens
+		out.historyPrefixSteps = append(out.historyPrefixSteps, pc11HistoryPrefixStep{
+			tokensFromStanding: cumTokens - out.standingEnd,
+			totalTokens:        cumTokens,
+			digest:             historyRunning,
+		})
 	}
+	if !standingDone {
+		out.standingDigest = hex.EncodeToString(standingHash.Sum(nil))
+		out.historyEnd = out.standingEnd
+	}
+	return out
 }
 
-func pc11MaxWriteAmpForWindow(windowMode string) *big.Rat {
-	switch windowMode {
-	case "32k_auto", "32k_explicit":
-		return big.NewRat(8, 1)
-	default:
-		return big.NewRat(4, 1)
+func extractPC11TierHits(
+	intervals []promptcachesim.IntervalRecord,
+	standingEnd int,
+	eligibleHistoryEnd int,
+) map[string]bool {
+	readPrefixEnd := 0
+	for _, iv := range intervals {
+		if iv.Bin == "read" && iv.StartTokens == readPrefixEnd && iv.EndTokens > readPrefixEnd {
+			readPrefixEnd = iv.EndTokens
+		}
 	}
+	hits := make(map[string]bool, 2)
+	if standingEnd > 0 && readPrefixEnd >= standingEnd {
+		hits["standing"] = true
+	}
+	if eligibleHistoryEnd > standingEnd && readPrefixEnd >= eligibleHistoryEnd {
+		hits["history"] = true
+	}
+	return hits
+}
+
+func pc11CheckpointLabel(workload, producer string, coordStep, workerStep int) string {
+	switch workload {
+	case "review_short":
+		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 20 || coordStep == 40) {
+			return fmt.Sprintf("coord_%d", coordStep)
+		}
+	case "implementation_long":
+		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 100 || coordStep == 200 || coordStep == 300) {
+			return fmt.Sprintf("coord_%d", coordStep)
+		}
+	case "restart_mid_session":
+		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 150 || coordStep == 300) {
+			return fmt.Sprintf("coord_%d", coordStep)
+		}
+	case "worker_fanout":
+		if producer == string(modelcall.ProducerCoordinator) && (coordStep == 1 || coordStep == 4) {
+			return fmt.Sprintf("coord_%d", coordStep)
+		}
+		if producer == string(modelcall.ProducerWorker) && workerStep == 6 {
+			return "workers_complete"
+		}
+	default:
+	}
+	return ""
 }
 
 func lookupAllowanceManifest(
@@ -188,214 +315,228 @@ func findProducerAllowance(
 	return ProducerOccurrenceAllowance{}, false
 }
 
-func pc11ComputeBinsCostRat(bins promptcachesim.BillingBins, sched promptcachesim.PriceSchedule) (*big.Rat, error) {
-	rep, err := promptcachesim.ComputeCost(bins, sched)
-	if err != nil {
-		return nil, err
+func pc11AlignAutomaticRead(tokens, minEligible, blockSize int) int {
+	if tokens < minEligible {
+		return 0
 	}
-	if rep.Unpriced || rep.BaseEquivalent == nil {
-		return nil, fmt.Errorf("price schedule %q is unpriced", sched.Name)
+	if blockSize > 1 {
+		return (tokens / blockSize) * blockSize
 	}
-	return new(big.Rat).Set(rep.BaseEquivalent), nil
+	return tokens
 }
 
-// buildPC11IndependentCellBudget derives cumulative cost ceilings, read floor,
-// and write amplification limits strictly from shipped YAML configs, PC03
-// allowance manifests, workload script specs, and synthetic tariff — with ZERO
-// dependence on observed candidate usage or historical baseline cost.
-func buildPC11IndependentCellBudget(
-	cfg ConfigBudgetSnapshot,
-	manifest AllowanceManifest,
-	routeKind, modelID string,
+func buildPC11StepReference(
+	ex PairedCapturedExchange,
+	stepNum int,
+	checkpoint string,
+	parsed *promptcachesim.ParsedRequest,
+	prefix pc11WirePrefix,
+	profile promptcachesim.ResolvedProfile,
 	sched promptcachesim.PriceSchedule,
-) (pc11IndependentCellBudget, error) {
-	wSpec, ok := independentReplayWorkloadSpec(manifest.WorkloadID)
-	if !ok {
-		return pc11IndependentCellBudget{}, fmt.Errorf("unsupported workload %q", manifest.WorkloadID)
-	}
-	coordAllow, ok := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
-	if !ok {
-		return pc11IndependentCellBudget{}, fmt.Errorf("manifest %s/%s missing coordinator allowance", manifest.WorkloadID, manifest.WindowCellID)
+	residency *pc11ScriptedResidency,
+	reqTime time.Time,
+	maxForegroundInput int,
+	physicalResidual int,
+	framingAllowance int,
+) (WorkloadStepSpec, int, int) {
+	prodKind := modelcall.SessionProducerKind(ex.Producer)
+	streamKey := fmt.Sprintf("%s|%s|%s|%s", ex.RouteID, parsed.Model, ex.Producer, ex.SessionID)
+	nsPrefix := fmt.Sprintf("%s|%s|%s", ex.RouteID, ex.Host, parsed.Model)
+	minEligible := profile.Bounds.MinEligible
+
+	// Establish canonical standing identity on first dispatch of each stream.
+	canonicalStanding, hasStream := residency.standingByStream[streamKey]
+	if !hasStream {
+		canonicalStanding = pc11ProducerStanding{digest: prefix.standingDigest, tokens: prefix.standingEnd}
+		residency.standingByStream[streamKey] = canonicalStanding
 	}
 
-	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
-	maxForeground := coordAllow.MaxInputTokensPerSend
-	rootGuidanceTokens := min(manifest.Script.RootGuidanceBytes/4, cfg.AgentsMDInjectMaxBytes/4)
-	coordStanding := min(
-		cfg.CoordinatorTripartiteLimitBytes/4+cfg.CoordinatorToolsLimitBytes/4+cfg.CoordinatorInjectsLimitBytes/4+rootGuidanceTokens,
-		maxForeground,
-	)
-	workerStanding := min(
-		cfg.WorkerPersonaLimitBytes/4+cfg.WorkerToolsLimitBytes/4,
-		maxForeground,
-	)
-	framingTokens := max(64, coordAllow.FramingAllowanceTokens)
-	perTurnNew := cfg.ChunkTokenThreshold + framingTokens
-
-	// Bound expected window-pressure contractions strictly from static window
-	// capacity and workload call count (never from observed candidate turns).
-	historyRoom := max(1, maxForeground-min(coordStanding, maxForeground/2))
-	contractions := manifest.Script.FullReductionCount
-	if totalGrowth := wSpec.coordCalls * perTurnNew; totalGrowth > historyRoom {
-		contractions += totalGrowth / max(1, historyRoom/2)
+	standingTTL := time.Duration(profile.Policy.Lifetime.Standing)
+	historyTTL := time.Duration(profile.Policy.Lifetime.History)
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix && profile.Residency != nil {
+		standingTTL = profile.Residency.ColdAfter
+		historyTTL = profile.Residency.ColdAfter
 	}
-	contractionChunk := min(historyRoom, cfg.SummaryInputTokens)
 
-	cpSteps := pc11CheckpointStepsForWorkload(manifest.WorkloadID)
-	cpSet := make(map[int]bool, len(cpSteps))
-	for _, s := range cpSteps {
-		cpSet[s] = true
-	}
-	cpCeilings := make(map[int]*big.Rat, len(cpSteps))
+	standingKey := nsPrefix + "|standing|" + canonicalStanding.digest
+	_, standingResident := residency.isResident(standingKey, reqTime)
 
-	cum := new(big.Rat)
-	addBins := func(bins promptcachesim.BillingBins) error {
-		c, err := pc11ComputeBinsCostRat(bins, sched)
-		if err != nil {
-			return err
+	// Find longest resident & unexpired history prefix matching this request.
+	residentHistoryTokens := 0
+	if standingResident && prefix.standingDigest == canonicalStanding.digest {
+		for _, hs := range prefix.historyPrefixSteps {
+			hKey := nsPrefix + "|history|" + hs.digest
+			if _, ok := residency.isResident(hKey, reqTime); ok {
+				residentHistoryTokens = hs.tokensFromStanding
+			}
 		}
-		cum.Add(cum, c)
+	}
+
+	// Publish current standing and history prefixes in the independent reference model.
+	if prefix.standingEnd >= minEligible {
+		residency.publish(nsPrefix+"|standing|"+prefix.standingDigest, prefix.standingEnd, standingTTL, reqTime)
+	}
+	if len(prefix.historyPrefixSteps) > 0 {
+		last := prefix.historyPrefixSteps[len(prefix.historyPrefixSteps)-1]
+		if last.totalTokens >= minEligible {
+			residency.publish(nsPrefix+"|history|"+last.digest, last.totalTokens, historyTTL, reqTime)
+		}
+	}
+
+	usableInput := physicalResidual
+	if prodKind == modelcall.ProducerCoordinator || prodKind == modelcall.ProducerWorker {
+		usableInput = maxForegroundInput
+	}
+
+	eligibleStanding := 0
+	eligibleHistory := 0
+	var requiredTiers []string
+	if standingResident && canonicalStanding.tokens >= minEligible {
+		eligibleStanding = canonicalStanding.tokens
+		requiredTiers = append(requiredTiers, "standing")
+	}
+	if residentHistoryTokens > 0 && eligibleStanding+residentHistoryTokens >= minEligible {
+		eligibleHistory = residentHistoryTokens
+		requiredTiers = append(requiredTiers, "history")
+	}
+
+	historyTotal := max(0, prefix.historyEnd-prefix.standingEnd)
+	newHistoryTokens := max(0, historyTotal-residentHistoryTokens)
+
+	spec := WorkloadStepSpec{
+		LogicalID:                             ex.LogicalID,
+		AttemptIndex:                          1,
+		StepIndex:                             stepNum,
+		Checkpoint:                            checkpoint,
+		ProducerKind:                          prodKind,
+		Route:                                 ex.Route,
+		Model:                                 parsed.Model,
+		IsColdBoundary:                        !standingResident,
+		PriceSchedule:                         sched,
+		EligibleStandingDemand:                eligibleStanding,
+		EligibleHistoryDemand:                 eligibleHistory,
+		RequiredTierHits:                      requiredTiers,
+		SessionUsableInput:                    usableInput,
+		ProviderUsableInputAfterOutputReserve: usableInput,
+	}
+
+	if profile.Lookup == promptcachesim.LookupAutomaticPrefix {
+		blockSize := 0
+		if profile.Residency != nil {
+			blockSize = profile.Residency.BlockSizeTokens
+		}
+		refRead := pc11AlignAutomaticRead(eligibleStanding+eligibleHistory, minEligible, blockSize)
+		authorizedTail := min(prefix.volatileTailTokens, framingAllowance)
+		refTotal := canonicalStanding.tokens + historyTotal + authorizedTail
+		refUncached := max(0, refTotal-refRead)
+		spec.ReferenceBins = promptcachesim.BillingBins{
+			TotalInput: refTotal,
+			Read:       refRead,
+			Uncached:   refUncached,
+		}
+		spec.MaxUncachedTokens = refUncached
+		spec.MinReadFloor = refRead
+		spec.EligibleNewContentUnits = 0
+		return spec, canonicalStanding.tokens, eligibleStanding + eligibleHistory
+	}
+
+	// Explicit breakpoints route (direct_claude): charge standing 1h ONCE on
+	// cold boundary, new/reprocessed history 5m ONCE per dispatch, and cap
+	// uncached tail strictly by the independent manifest framing allowance.
+	refWriteByTTL := make(map[time.Duration]int)
+	maxWriteByTTL := make(map[time.Duration]int)
+	refRead := eligibleStanding + eligibleHistory
+	authorizedTail := min(prefix.volatileTailTokens, framingAllowance)
+	refUncached := authorizedTail
+
+	if !standingResident {
+		if canonicalStanding.tokens >= minEligible {
+			refWriteByTTL[standingTTL] = canonicalStanding.tokens
+			maxWriteByTTL[standingTTL] = canonicalStanding.tokens
+		} else {
+			refUncached += canonicalStanding.tokens
+		}
+	}
+	if newHistoryTokens > 0 {
+		if prefix.historyEnd >= minEligible {
+			refWriteByTTL[historyTTL] += newHistoryTokens
+			maxWriteByTTL[historyTTL] += newHistoryTokens
+		} else {
+			refUncached += newHistoryTokens
+		}
+	}
+
+	refTotal := refRead + refUncached
+	for _, n := range refWriteByTTL {
+		refTotal += n
+	}
+	spec.ReferenceBins = promptcachesim.BillingBins{
+		TotalInput: refTotal,
+		Read:       refRead,
+		WriteByTTL: refWriteByTTL,
+		Uncached:   refUncached,
+	}
+	spec.MaxUncachedTokens = refUncached
+	spec.MaxWriteByTTL = maxWriteByTTL
+	spec.MinReadFloor = refRead
+	if standingResident {
+		spec.EligibleNewContentUnits = newHistoryTokens
+	}
+	return spec, canonicalStanding.tokens, eligibleStanding + eligibleHistory
+}
+
+func validatePC11WorkloadOrdering(workload string, exchanges []PairedCapturedExchange) []PC11ReferenceCeilingViolation {
+	if workload != "worker_fanout" {
 		return nil
 	}
-
-	contractionInterval := 0
-	if contractions > 0 && wSpec.coordCalls > 1 {
-		contractionInterval = max(1, wSpec.coordCalls/contractions)
-	}
-
-	for step := 1; step <= wSpec.coordCalls; step++ {
-		if step == 1 {
-			if err := addBins(pc11ColdStepBins(routeKind, coordStanding, perTurnNew, maxForeground)); err != nil {
-				return pc11IndependentCellBudget{}, err
+	var firstCoord, firstWorker, lastWorker, lastCoord int
+	for i, ex := range exchanges {
+		step := i + 1
+		switch ex.Producer {
+		case string(modelcall.ProducerCoordinator):
+			if firstCoord == 0 {
+				firstCoord = step
 			}
-		} else {
-			prefix := min(coordStanding+(step-1)*perTurnNew, maxForeground)
-			if err := addBins(pc11WarmStepBins(routeKind, prefix, perTurnNew, framingTokens)); err != nil {
-				return pc11IndependentCellBudget{}, err
+			lastCoord = step
+		case string(modelcall.ProducerWorker):
+			if firstWorker == 0 {
+				firstWorker = step
 			}
-			if contractionInterval > 0 && step%contractionInterval == 0 {
-				if err := addBins(pc11ContractionBins(routeKind, contractionChunk)); err != nil {
-					return pc11IndependentCellBudget{}, err
-				}
-			}
-		}
-		if cpSet[step] {
-			cpCeilings[step] = new(big.Rat).Set(cum)
+			lastWorker = step
+		default:
 		}
 	}
-
-	// Independent worker stream allowance (each worker has 1 cold + remaining warm calls).
-	if wSpec.workerCalls > 0 {
-		workers := max(1, wSpec.workerJobsCompleted)
-		for idx := 0; idx < wSpec.workerCalls; idx++ {
-			if idx < workers {
-				if err := addBins(pc11ColdStepBins(routeKind, workerStanding, perTurnNew, maxForeground)); err != nil {
-					return pc11IndependentCellBudget{}, err
-				}
-			} else {
-				prefix := min(workerStanding+perTurnNew, maxForeground)
-				if err := addBins(pc11WarmStepBins(routeKind, prefix, perTurnNew, framingTokens)); err != nil {
-					return pc11IndependentCellBudget{}, err
-				}
-			}
-		}
+	var out []PC11ReferenceCeilingViolation
+	if firstCoord == 0 || firstWorker == 0 || firstCoord > firstWorker || lastCoord < lastWorker {
+		out = append(out, PC11ReferenceCeilingViolation{
+			StepIndex:    0,
+			Invariant:    "I18",
+			Metric:       "producer_ordering",
+			Observed:     fmt.Sprintf("coord=[%d..%d],worker=[%d..%d]", firstCoord, lastCoord, firstWorker, lastWorker),
+			Allowed:      "coord_before_and_after_workers",
+			PrimaryCause: "producer_order_violated",
+			Detail:       "worker_fanout requires coordinator dispatch before workers and coordinator synthesis after workers",
+		})
 	}
-
-	// Independent utility/helper call allowance (session_title, compaction, briefings, warm seed).
-	utilityCalls := max(wSpec.minUtilityCalls, 1+manifest.Script.FullReductionCount+manifest.Script.LateEnrichmentCount+manifest.Script.WarmPredictionCount+wSpec.workerJobsCompleted)
-	utilityTokens := min(cfg.SummaryInputTokens, physicalResidual)
-	for i := 0; i < utilityCalls; i++ {
-		if err := addBins(promptcachesim.BillingBins{
-			TotalInput: utilityTokens,
-			Uncached:   utilityTokens,
-		}); err != nil {
-			return pc11IndependentCellBudget{}, err
-		}
-	}
-
-	inputs := PC11ReferenceDerivationInputs{
-		Workload:                    manifest.WorkloadID,
-		WindowMode:                  manifest.WindowCellID,
-		Route:                       routeKind,
-		Model:                       modelID,
-		TariffName:                  sched.Name,
-		PhysicalWindowTokens:        manifest.Window.PhysicalWindowTokens,
-		EffectiveLiveBudgetTokens:   manifest.Window.EffectiveLiveBudgetTokens,
-		MaxForegroundInputTokens:    maxForeground,
-		CoordStandingCapTokens:      coordStanding,
-		WorkerStandingCapTokens:     workerStanding,
-		PerTurnNewTokensAllowance:   perTurnNew,
-		FramingAllowanceTokens:      framingTokens,
-		SummaryInputAllowanceTokens: cfg.SummaryInputTokens,
-		ExpectedCoordCalls:          wSpec.coordCalls,
-		ExpectedWorkerCalls:         wSpec.workerCalls,
-		ExpectedMinUtilityCalls:     wSpec.minUtilityCalls,
-		AllowedContractionEvents:    contractions,
-	}
-
-	return pc11IndependentCellBudget{
-		inputs:              inputs,
-		checkpointSteps:     cpSteps,
-		checkpointCeilings:  cpCeilings,
-		totalCeiling:        new(big.Rat).Set(cum),
-		minCoordReadFloor:   pc11MinReadFloorForCell(manifest.WorkloadID, manifest.WindowCellID),
-		maxWriteAmp:         pc11MaxWriteAmpForWindow(manifest.WindowCellID),
-		maxForegroundInput:  maxForeground,
-		physicalResidualCap: physicalResidual,
-	}, nil
+	return out
 }
 
-func pc11ColdStepBins(routeKind string, standing, newTokens, capTokens int) promptcachesim.BillingBins {
-	total := min(standing+newTokens, capTokens)
-	if routeKind == "direct_claude" {
-		standPart := min(standing, total)
-		tailPart := max(0, total-standPart)
-		return promptcachesim.BillingBins{
-			TotalInput: total,
-			WriteByTTL: map[time.Duration]int{time.Hour: standPart},
-			Uncached:   tailPart,
-		}
-	}
-	return promptcachesim.BillingBins{
-		TotalInput: total,
-		Uncached:   total,
-	}
-}
-
-func pc11WarmStepBins(routeKind string, prefixRead, newTokens, framingTokens int) promptcachesim.BillingBins {
-	if routeKind == "direct_claude" {
-		return promptcachesim.BillingBins{
-			TotalInput: prefixRead + newTokens + framingTokens,
-			Read:       prefixRead,
-			WriteByTTL: map[time.Duration]int{5 * time.Minute: newTokens},
-			Uncached:   framingTokens,
-		}
-	}
-	return promptcachesim.BillingBins{
-		TotalInput: prefixRead + newTokens,
-		Read:       prefixRead,
-		Uncached:   newTokens,
-	}
-}
-
-func pc11ContractionBins(routeKind string, rewriteTokens int) promptcachesim.BillingBins {
-	if routeKind == "direct_claude" {
-		return promptcachesim.BillingBins{
-			TotalInput: rewriteTokens,
-			WriteByTTL: map[time.Duration]int{5 * time.Minute: rewriteTokens},
-		}
-	}
-	return promptcachesim.BillingBins{
-		TotalInput: rewriteTokens,
-		Uncached:   rewriteTokens,
-	}
+type pc11OracleEvalState struct {
+	refSteps               []WorkloadStepSpec
+	candObs                []CandidateStepObservation
+	aggBins                promptcachesim.BillingBins
+	volatileTailViolations int
+	standingHits           int
+	standingRequired       int
+	historyHits            int
+	historyRequired        int
+	exchangesEvaluated     int
 }
 
 func evaluatePC11ReferenceCeilingCell(
 	receipt PairedCaptureReceipt,
 	winSpec host48WindowSpec,
 	routeKind string,
-	cfg ConfigBudgetSnapshot,
 	manifests []AllowanceManifest,
 	sched promptcachesim.PriceSchedule,
 	counter promptcachesim.UnitCounter,
@@ -420,163 +561,105 @@ func evaluatePC11ReferenceCeilingCell(
 	manifest, err := lookupAllowanceManifest(manifests, workload, winSpec.ID)
 	if err != nil {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Metric: "allowance_manifest",
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "allowance_manifest",
 			Observed: "missing", Allowed: "present", PrimaryCause: "missing_manifest", Detail: err.Error(),
 		})
 		return report
 	}
-
-	budget, err := buildPC11IndependentCellBudget(cfg, manifest, routeKind, modelID, sched)
-	if err != nil {
+	coordAllow, ok := findProducerAllowance(manifest.SendInventory, modelcall.ProducerCoordinator)
+	if !ok {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Metric: "reference_budget",
-			Observed: "error", Allowed: "valid", PrimaryCause: "budget_derivation_failed", Detail: err.Error(),
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "allowance_manifest",
+			Observed: "missing_coordinator", Allowed: "present", PrimaryCause: "missing_manifest", Detail: "manifest missing coordinator allowance",
+		})
+		return report
+	}
+	wSpec, ok := independentReplayWorkloadSpec(workload)
+	if !ok {
+		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "workload_spec",
+			Observed: workload, Allowed: "known_pc03_workload", PrimaryCause: "unknown_workload", Detail: fmt.Sprintf("unknown workload %q", workload),
 		})
 		return report
 	}
 
-	report.Allowed = buildPC11ReferenceAllowed(budget)
+	physicalResidual := max(0, manifest.Window.PhysicalWindowTokens-manifest.Window.ExpectedOutputReserve-manifest.Window.ExpectedHeadroom)
+	framingAllowance := max(64, coordAllow.FramingAllowanceTokens)
+	inputs := PC11ReferenceDerivationInputs{
+		Workload:                  workload,
+		WindowMode:                winSpec.ID,
+		Route:                     routeKind,
+		Model:                     modelID,
+		TariffName:                sched.Name,
+		PhysicalWindowTokens:      manifest.Window.PhysicalWindowTokens,
+		EffectiveLiveBudgetTokens: manifest.Window.EffectiveLiveBudgetTokens,
+		MaxForegroundInputTokens:  coordAllow.MaxInputTokensPerSend,
+		PhysicalResidualTokens:    physicalResidual,
+		FramingAllowanceTokens:    framingAllowance,
+		MinEligiblePrefixTokens:   profile.Bounds.MinEligible,
+		ExpectedCoordCalls:        wSpec.coordCalls,
+		ExpectedWorkerCalls:       wSpec.workerCalls,
+		ExpectedMinUtilityCalls:   wSpec.minUtilityCalls,
+	}
 
 	requireExplicitCap := workload == "implementation_long" && winSpec.ID == "1m_explicit"
 	for _, r := range validateReplaySummaryAgainstExpectedCell("candidate", receipt.Summary, cellID, workload, winSpec, routeKind, requireExplicitCap) {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Metric: "cell_summary",
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "cell_summary",
 			Observed: r, Allowed: "valid_cell_metadata", PrimaryCause: "cell_summary_mismatch", Detail: r,
 		})
 	}
 	for _, r := range validateReplayIndependentWorkloadCounts("candidate", workload, receipt) {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Metric: "workload_counts",
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "workload_counts",
 			Observed: r, Allowed: "independent_workload_script", PrimaryCause: "workload_count_mismatch", Detail: r,
 		})
 	}
 	if isSummaryContaminated(receipt.Summary) {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: cellID, StepIndex: 0, Metric: "egress_isolation",
+			CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "egress_isolation",
 			Observed: fmt.Sprintf("blocked=%d", receipt.Summary.PostBootBlocked), Allowed: "0",
 			PrimaryCause: "non_loopback_egress_detected", Detail: "candidate receipt recorded blocked non-loopback egress",
 		})
 	}
+	for _, v := range validatePC11WorkloadOrdering(workload, receipt.Exchanges) {
+		v.CellID = cellID
+		report.Violations = append(report.Violations, v)
+	}
 
-	replayAndCheckPC11ReferenceCell(&report, receipt, profile, counter, budget)
+	state := replayPC11CellToOracle(&report, receipt, profile, sched, counter, inputs)
+	oracleRep := EvaluateWorkloadCost(cellID, state.refSteps, state.candObs)
+	populatePC11ReportFromOracle(&report, oracleRep, state, inputs)
 	report.Passed = len(report.Violations) == 0
 	return report
 }
 
-func buildPC11ReferenceAllowed(budget pc11IndependentCellBudget) PC11ReferenceAllowed {
-	cpAllowed := make([]PC11ReferenceCheckpointCost, 0, len(budget.checkpointSteps)+1)
-	for _, s := range budget.checkpointSteps {
-		cpAllowed = append(cpAllowed, PC11ReferenceCheckpointCost{
-			Checkpoint: fmt.Sprintf("coord_%d", s),
-			StepIndex:  s,
-			Cost:       encodeReplayRational(budget.checkpointCeilings[s], 4),
-		})
-	}
-	cpAllowed = append(cpAllowed, PC11ReferenceCheckpointCost{
-		Checkpoint: "final",
-		StepIndex:  budget.inputs.ExpectedCoordCalls,
-		Cost:       encodeReplayRational(budget.totalCeiling, 4),
-	})
-	return PC11ReferenceAllowed{
-		TotalCeiling:              encodeReplayRational(budget.totalCeiling, 4),
-		CheckpointCeilings:        cpAllowed,
-		ReadFloor:                 formatRatFloat(budget.minCoordReadFloor),
-		MaxWriteAmp:               formatRatFloat(budget.maxWriteAmp),
-		MaxVolatileTailViolations: 0,
-		MaxForegroundInputTokens:  budget.maxForegroundInput,
-		DerivationInputs:          budget.inputs,
-	}
-}
-
-type pc11ReplayAcc struct {
-	aggBins            promptcachesim.BillingBins
-	cumCost            *big.Rat
-	prevTotalInput     int
-	prevCoordInput     int
-	allReadNum         int
-	allReadDen         int
-	coordReadNum       int
-	coordReadDen       int
-	writeAmpNum        int
-	writeAmpDen        int
-	coordStep          int
-	standingHits       int
-	standingOpps       int
-	historyHits        int
-	volatileViolations int
-	cpObserved         []PC11ReferenceCheckpointCost
-}
-
-func recordPC11CoordinatorStep(
-	report *PC11ReferenceCeilingCellReport,
-	acc *pc11ReplayAcc,
-	bins promptcachesim.BillingBins,
-	budget pc11IndependentCellBudget,
-) {
-	acc.coordStep++
-	if acc.coordStep >= 2 && acc.prevCoordInput > 0 {
-		acc.standingOpps++
-		acc.coordReadNum += bins.Read
-		acc.coordReadDen += acc.prevCoordInput
-		if bins.Read > 0 {
-			acc.standingHits++
-			if bins.Read > budget.inputs.CoordStandingCapTokens/2 {
-				acc.historyHits++
-			}
-		} else if report.Route == "direct_claude" {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: acc.coordStep, Metric: "standing_tier_hit",
-				Observed: "0", Allowed: ">0", PrimaryCause: "standing_tier_miss",
-				Detail: fmt.Sprintf("warm coordinator step %d recorded 0 cached read tokens on direct_claude", acc.coordStep),
-			})
-		}
-		if growth := bins.TotalInput - acc.prevCoordInput; growth > 0 {
-			acc.writeAmpNum += bins.TotalWrites()
-			acc.writeAmpDen += growth
-		}
-	}
-	acc.prevCoordInput = bins.TotalInput
-
-	if allowedCP, isCP := budget.checkpointCeilings[acc.coordStep]; isCP {
-		acc.cpObserved = append(acc.cpObserved, PC11ReferenceCheckpointCost{
-			Checkpoint: fmt.Sprintf("coord_%d", acc.coordStep),
-			StepIndex:  acc.coordStep,
-			Cost:       encodeReplayRational(acc.cumCost, 4),
-		})
-		if acc.cumCost.Cmp(allowedCP) > 0 {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: acc.coordStep, Metric: "cumulative_cost_ceiling",
-				Observed: formatRatFloat(acc.cumCost), Allowed: formatRatFloat(allowedCP),
-				PrimaryCause: "cumulative_cost_exceeded",
-				Detail:       fmt.Sprintf("checkpoint coord_%d cumulative cost %s exceeded independent ceiling %s", acc.coordStep, formatRatFloat(acc.cumCost), formatRatFloat(allowedCP)),
-			})
-		}
-	}
-}
-
-func replayAndCheckPC11ReferenceCell(
+func replayPC11CellToOracle(
 	report *PC11ReferenceCeilingCellReport,
 	receipt PairedCaptureReceipt,
 	profile promptcachesim.ResolvedProfile,
+	sched promptcachesim.PriceSchedule,
 	counter promptcachesim.UnitCounter,
-	budget pc11IndependentCellBudget,
-) {
+	inputs PC11ReferenceDerivationInputs,
+) pc11OracleEvalState {
 	clock := promptcachesim.NewFakeClock(time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC))
 	sim := promptcachesim.NewSimulator(clock)
+	residency := newPC11ScriptedResidency()
 
-	acc := &pc11ReplayAcc{
-		aggBins:    promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
-		cumCost:    new(big.Rat),
-		cpObserved: make([]PC11ReferenceCheckpointCost, 0, len(budget.checkpointSteps)+1),
+	state := pc11OracleEvalState{
+		refSteps: make([]WorkloadStepSpec, 0, len(receipt.Exchanges)),
+		candObs:  make([]CandidateStepObservation, 0, len(receipt.Exchanges)),
+		aggBins:  promptcachesim.BillingBins{WriteByTTL: make(map[time.Duration]int)},
 	}
 	var prevTS time.Time
+	var coordStep, workerStep int
 
 	for i, ex := range receipt.Exchanges {
 		stepNum := i + 1
 		reqTime, envReasons := validateExchangeEnvelope(i, ex, receipt.Summary, profile, prevTS, clock.Now())
 		for _, r := range envReasons {
 			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: stepNum, Metric: "exchange_envelope",
+				CellID: report.CellID, StepIndex: stepNum, Invariant: "I18", Metric: "exchange_envelope",
 				Observed: r, Allowed: "valid_envelope", PrimaryCause: "envelope_integrity_violation", Detail: r,
 			})
 		}
@@ -587,16 +670,16 @@ func replayAndCheckPC11ReferenceCell(
 		parsed, err := parsePairedExchangeWire(ex, profile, counter)
 		if err != nil {
 			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: stepNum, Metric: "wire_parse",
+				CellID: report.CellID, StepIndex: stepNum, Invariant: "I18", Metric: "wire_parse",
 				Observed: err.Error(), Allowed: "valid_wire_json", PrimaryCause: "wire_parse_error", Detail: err.Error(),
 			})
 			continue
 		}
 		for _, v := range parsed.Violations {
 			if v.Code == "marker_covers_volatile_tail" {
-				acc.volatileViolations++
+				state.volatileTailViolations++
 				report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-					CellID: report.CellID, StepIndex: stepNum, Metric: "volatile_tail_marker",
+					CellID: report.CellID, StepIndex: stepNum, Invariant: "I10", Metric: "volatile_tail_marker",
 					Observed: "1", Allowed: "0", PrimaryCause: "marker_covers_volatile_tail",
 					Detail: fmt.Sprintf("exchange %d placed cache marker over volatile tail", stepNum),
 				})
@@ -624,133 +707,146 @@ func replayAndCheckPC11ReferenceCell(
 		})
 		if err != nil {
 			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: stepNum, Metric: "simulator_replay",
+				CellID: report.CellID, StepIndex: stepNum, Invariant: "I10", Metric: "simulator_replay",
 				Observed: err.Error(), Allowed: "ok", PrimaryCause: "simulate_error", Detail: err.Error(),
 			})
 			continue
 		}
-		if err := simRes.Bins.VerifyConservation(); err != nil {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: stepNum, Metric: "billing_conservation",
-				Observed: err.Error(), Allowed: "exact_conservation", PrimaryCause: "billing_conservation_violated", Detail: err.Error(),
-			})
+
+		switch ex.Producer {
+		case string(modelcall.ProducerCoordinator):
+			coordStep++
+		case string(modelcall.ProducerWorker):
+			workerStep++
+		default:
+		}
+		cp := pc11CheckpointLabel(receipt.Summary.Workload, ex.Producer, coordStep, workerStep)
+		prefix := decomposePC11WirePrefix(parsed)
+		refSpec, standingEnd, eligibleHistoryEnd := buildPC11StepReference(
+			ex, stepNum, cp, parsed, prefix, profile, sched, residency, reqTime,
+			inputs.MaxForegroundInputTokens, inputs.PhysicalResidualTokens, inputs.FramingAllowanceTokens,
+		)
+		tierHits := extractPC11TierHits(simRes.Intervals, standingEnd, eligibleHistoryEnd)
+
+		for _, reqTier := range refSpec.RequiredTierHits {
+			switch reqTier {
+			case "standing":
+				state.standingRequired++
+				if tierHits["standing"] {
+					state.standingHits++
+				}
+			case "history":
+				state.historyRequired++
+				if tierHits["history"] {
+					state.historyHits++
+				}
+			default:
+			}
 		}
 
-		report.Observed.ExchangesEvaluated++
-		acc.aggBins.TotalInput += simRes.Bins.TotalInput
-		acc.aggBins.Read += simRes.Bins.Read
-		acc.aggBins.Uncached += simRes.Bins.Uncached
+		state.refSteps = append(state.refSteps, refSpec)
+		state.candObs = append(state.candObs, CandidateStepObservation{
+			LogicalID:                   ex.LogicalID,
+			AttemptIndex:                1,
+			StepIndex:                   stepNum,
+			CallID:                      ex.LogicalID,
+			ProducerKind:                modelcall.SessionProducerKind(ex.Producer),
+			Route:                       ex.Route,
+			Model:                       parsed.Model,
+			Bins:                        simRes.Bins,
+			TierHits:                    tierHits,
+			WrittenEligibleContentUnits: simRes.Bins.TotalWrites(),
+			SerializedInputTokens:       simRes.Bins.TotalInput,
+		})
+
+		state.exchangesEvaluated++
+		state.aggBins.TotalInput += simRes.Bins.TotalInput
+		state.aggBins.Read += simRes.Bins.Read
+		state.aggBins.Uncached += simRes.Bins.Uncached
 		for ttl, n := range simRes.Bins.WriteByTTL {
-			acc.aggBins.WriteByTTL[ttl] += n
-		}
-		if !simRes.Cost.Unpriced && simRes.Cost.BaseEquivalent != nil {
-			acc.cumCost.Add(acc.cumCost, simRes.Cost.BaseEquivalent)
-		}
-
-		inputLimit := budget.physicalResidualCap
-		if ex.Producer == string(modelcall.ProducerCoordinator) || ex.Producer == string(modelcall.ProducerWorker) {
-			inputLimit = budget.maxForegroundInput
-		}
-		if simRes.Bins.TotalInput > inputLimit {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: stepNum, Metric: "request_input_tokens",
-				Observed: fmt.Sprintf("%d", simRes.Bins.TotalInput), Allowed: fmt.Sprintf("%d", inputLimit),
-				PrimaryCause: "request_input_exceeded",
-				Detail:       fmt.Sprintf("producer %s input %d exceeded independent allowance %d", ex.Producer, simRes.Bins.TotalInput, inputLimit),
-			})
-		}
-
-		if i > 0 && acc.prevTotalInput > 0 {
-			acc.allReadNum += simRes.Bins.Read
-			acc.allReadDen += acc.prevTotalInput
-		}
-		acc.prevTotalInput = simRes.Bins.TotalInput
-
-		if ex.Producer == string(modelcall.ProducerCoordinator) {
-			recordPC11CoordinatorStep(report, acc, simRes.Bins, budget)
+			state.aggBins.WriteByTTL[ttl] += n
 		}
 		clock.Advance(2 * time.Second)
 	}
-
-	finalizePC11ReferenceObserved(report, budget, acc)
+	return state
 }
 
-func finalizePC11ReferenceObserved(
+func populatePC11ReportFromOracle(
 	report *PC11ReferenceCeilingCellReport,
-	budget pc11IndependentCellBudget,
-	acc *pc11ReplayAcc,
+	oracle WorkloadCostReport,
+	state pc11OracleEvalState,
+	inputs PC11ReferenceDerivationInputs,
 ) {
-	acc.cpObserved = append(acc.cpObserved, PC11ReferenceCheckpointCost{
-		Checkpoint: "final",
-		StepIndex:  acc.coordStep,
-		Cost:       encodeReplayRational(acc.cumCost, 4),
-	})
-	if acc.cumCost.Cmp(budget.totalCeiling) > 0 {
+	for _, v := range oracle.Violations {
 		report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-			CellID: report.CellID, StepIndex: acc.coordStep, Metric: "cumulative_cost_ceiling",
-			Observed: formatRatFloat(acc.cumCost), Allowed: formatRatFloat(budget.totalCeiling),
-			PrimaryCause: "cumulative_cost_exceeded",
-			Detail:       fmt.Sprintf("final cumulative cost %s exceeded independent ceiling %s", formatRatFloat(acc.cumCost), formatRatFloat(budget.totalCeiling)),
+			CellID:       report.CellID,
+			StepIndex:    v.StepIndex,
+			Invariant:    v.Invariant,
+			Metric:       v.Cause,
+			Observed:     v.Units,
+			Allowed:      v.Allowance,
+			PrimaryCause: v.Cause,
+			Detail:       v.Detail,
 		})
 	}
 
-	var allReadRat, coordReadRat, writeAmpRat *big.Rat
-	if acc.allReadDen > 0 {
-		allReadRat = big.NewRat(int64(acc.allReadNum), int64(acc.allReadDen))
-	}
-	if acc.coordReadDen > 0 {
-		coordReadRat = big.NewRat(int64(acc.coordReadNum), int64(acc.coordReadDen))
-		if coordReadRat.Cmp(budget.minCoordReadFloor) < 0 {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: acc.coordStep, Metric: "read_floor",
-				Observed: formatRatFloat(coordReadRat), Allowed: formatRatFloat(budget.minCoordReadFloor),
-				PrimaryCause: "read_floor_missed",
-				Detail:       fmt.Sprintf("coordinator warm read ratio %s (%d/%d) below independent floor %s", formatRatFloat(coordReadRat), acc.coordReadNum, acc.coordReadDen, formatRatFloat(budget.minCoordReadFloor)),
-			})
-		}
-	}
-	if acc.writeAmpDen > 0 {
-		writeAmpRat = big.NewRat(int64(acc.writeAmpNum), int64(acc.writeAmpDen))
-		if writeAmpRat.Cmp(budget.maxWriteAmp) > 0 {
-			report.Violations = append(report.Violations, PC11ReferenceCeilingViolation{
-				CellID: report.CellID, StepIndex: acc.coordStep, Metric: "write_amplification",
-				Observed: formatRatFloat(writeAmpRat), Allowed: formatRatFloat(budget.maxWriteAmp),
-				PrimaryCause: "physical_amplification_exceeded",
-				Detail:       fmt.Sprintf("warm coordinator write amplification %s (%d/%d) exceeded independent ceiling %s", formatRatFloat(writeAmpRat), acc.writeAmpNum, acc.writeAmpDen, formatRatFloat(budget.maxWriteAmp)),
-			})
-		}
+	cpList := make([]PC11ReferenceCheckpointCost, 0, len(oracle.Checkpoints))
+	for _, cp := range oracle.Checkpoints {
+		cpList = append(cpList, PC11ReferenceCheckpointCost{
+			Checkpoint:    cp.Checkpoint,
+			StepIndex:     cp.StepIndex,
+			CandidateCost: encodeReplayRational(cp.CandidateCost.BaseEquivalent, 4),
+			ReferenceCost: encodeReplayRational(cp.ReferenceCost.BaseEquivalent, 4),
+			WithinCeiling: cp.WithinCeiling,
+		})
 	}
 
-	writeByTTL := make(map[string]int, len(acc.aggBins.WriteByTTL))
-	for ttl, n := range acc.aggBins.WriteByTTL {
+	writeByTTL := make(map[string]int, len(state.aggBins.WriteByTTL))
+	for ttl, n := range state.aggBins.WriteByTTL {
 		if n > 0 {
 			writeByTTL[ttl.String()] = n
 		}
 	}
+
 	report.Observed = PC11ReferenceObserved{
-		TotalCost:                encodeReplayRational(acc.cumCost, 4),
-		ReadRatio:                formatRatFloat(allReadRat),
-		CoordinatorWarmReadRatio: formatRatFloat(coordReadRat),
-		WriteAmp:                 formatRatFloat(writeAmpRat),
+		TotalCost:             encodeReplayRational(oracle.CandidateTotal.BaseEquivalent, 4),
+		ReadRatio:             formatRatFloat(oracle.ReadExpectation.ObservedRatio),
+		ReadNotApplicable:     oracle.ReadExpectation.NotApplicable,
+		WriteAmp:              formatRatFloat(oracle.Amplification.Ratio),
+		WriteAmpNotApplicable: oracle.Amplification.NotApplicable,
 		Bins: PairedReplayTokenBins{
-			TotalInput: acc.aggBins.TotalInput,
-			Read:       acc.aggBins.Read,
-			WriteTotal: acc.aggBins.TotalWrites(),
+			TotalInput: state.aggBins.TotalInput,
+			Read:       state.aggBins.Read,
+			WriteTotal: state.aggBins.TotalWrites(),
 			WriteByTTL: writeByTTL,
-			Uncached:   acc.aggBins.Uncached,
+			Uncached:   state.aggBins.Uncached,
 		},
-		CheckpointCosts:           acc.cpObserved,
-		StandingTierHits:          acc.standingHits,
-		StandingTierOpportunities: acc.standingOpps,
-		HistoryTierHits:           acc.historyHits,
-		VolatileTailViolations:    acc.volatileViolations,
-		ExchangesEvaluated:        report.Observed.ExchangesEvaluated,
+		CheckpointCosts:             cpList,
+		StandingTierHits:            state.standingHits,
+		StandingTierRequired:        state.standingRequired,
+		HistoryTierHits:             state.historyHits,
+		HistoryTierRequired:         state.historyRequired,
+		VolatileTailViolations:      state.volatileTailViolations,
+		ExchangesEvaluated:          state.exchangesEvaluated,
+		EligibleStandingDemandTotal: oracle.ReadExpectation.EligibleStandingDemand,
+		EligibleHistoryDemandTotal:  oracle.ReadExpectation.EligibleHistoryDemand,
+	}
+
+	report.Allowed = PC11ReferenceAllowed{
+		TotalCeiling:              encodeReplayRational(oracle.ReferenceTotal.BaseEquivalent, 4),
+		CheckpointCeilings:        cpList,
+		ReadFloorTokens:           oracle.ReadExpectation.ReferenceReadFloor,
+		ReadFloorRatio:            formatRatFloat(oracle.ReadExpectation.ExpectedRatio),
+		MaxWriteAmpRatio:          "1.0000",
+		MaxVolatileTailViolations: 0,
+		MaxForegroundInputTokens:  inputs.MaxForegroundInputTokens,
+		DerivationInputs:          inputs,
 	}
 }
 
 // TestPC11IndependentReferenceCeilingsFromEnv replays all 48 candidate JSONL
-// captures from PW_PAIRED_CANDIDATE_DIR against independent PC03 YAML-derived
-// ceilings, read floors, and write amplification bounds. When the env var is
+// captures from PW_PAIRED_CANDIDATE_DIR against the independent PC03/PC10
+// scripted residency and EvaluateWorkloadCost oracle. When the env var is
 // unset, it returns cleanly so normal unit test runs skip env-gated replay.
 func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 	candDir := strings.TrimSpace(os.Getenv("PW_PAIRED_CANDIDATE_DIR"))
@@ -767,7 +863,6 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 		return max(1, len(s)/4)
 	})
 
-	// Scan directory for duplicate or unexpected JSONL captures by CellID.
 	entries, err := filepath.Glob(filepath.Join(candDir, "*.jsonl"))
 	testutil.FailErr(t, "glob candidate captures", err)
 	sort.Strings(entries)
@@ -806,7 +901,7 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 					cellRep := PC11ReferenceCeilingCellReport{
 						CellID: cellID, Workload: workload, WindowMode: winSpec.ID, Route: routeKind, Passed: false,
 						Violations: []PC11ReferenceCeilingViolation{{
-							CellID: cellID, StepIndex: 0, Metric: "candidate_capture",
+							CellID: cellID, StepIndex: 0, Invariant: "I18", Metric: "candidate_capture",
 							Observed: "missing_or_unreadable", Allowed: "present",
 							PrimaryCause: "missing_candidate_cell", Detail: loadErr.Error(),
 						}},
@@ -816,15 +911,15 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 					failedSummaries = append(failedSummaries, fmt.Sprintf("%s: %s", cellID, loadErr.Error()))
 					continue
 				}
-				cellRep := evaluatePC11ReferenceCeilingCell(receipt, winSpec, routeKind, cfg, manifests, sched, counter)
+				cellRep := evaluatePC11ReferenceCeilingCell(receipt, winSpec, routeKind, manifests, sched, counter)
 				report.Cells = append(report.Cells, cellRep)
 				if cellRep.Passed {
 					report.PassedCells++
 				} else {
 					report.FailedCells++
 					for _, v := range cellRep.Violations {
-						failedSummaries = append(failedSummaries, fmt.Sprintf("%s step=%d metric=%s cause=%s observed=%s allowed=%s (%s)",
-							v.CellID, v.StepIndex, v.Metric, v.PrimaryCause, v.Observed, v.Allowed, v.Detail))
+						failedSummaries = append(failedSummaries, fmt.Sprintf("%s step=%d [%s/%s] observed=%s allowed=%s (%s)",
+							v.CellID, v.StepIndex, v.Invariant, v.PrimaryCause, v.Observed, v.Allowed, v.Detail))
 					}
 				}
 			}
@@ -848,12 +943,43 @@ func TestPC11IndependentReferenceCeilingsFromEnv(t *testing.T) {
 	}
 }
 
+type pc11SyntheticMutator struct {
+	mutateStanding    func(coordStep int, standing string) string
+	extraTail         func(coordStep int) string
+	omitHistoryMarker func(coordStep int) bool
+}
+
+func stripAnthropicHistoryCacheControl(t *testing.T, raw json.RawMessage) json.RawMessage {
+	t.Helper()
+	var payload map[string]any
+	testutil.FailErr(t, "unmarshal anthropic wire payload", json.Unmarshal(raw, &payload))
+	if msgs, ok := payload["messages"].([]any); ok {
+		for _, m := range msgs {
+			msgMap, ok := m.(map[string]any)
+			if !ok {
+				continue
+			}
+			blocks, ok := msgMap["content"].([]any)
+			if !ok {
+				continue
+			}
+			for _, b := range blocks {
+				if bMap, ok := b.(map[string]any); ok {
+					delete(bMap, "cache_control")
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(payload)
+	testutil.FailErr(t, "marshal stripped anthropic wire payload", err)
+	return out
+}
+
 func makeSyntheticPassingReviewShortReceipt(
 	t *testing.T,
 	winSpec host48WindowSpec,
 	routeKind string,
-	mutateStanding func(coordStep int, standing string) string,
-	extraTail func(coordStep int) string,
+	mut pc11SyntheticMutator,
 ) PairedCaptureReceipt {
 	t.Helper()
 	const (
@@ -870,14 +996,19 @@ func makeSyntheticPassingReviewShortReceipt(
 	for step := 1; step <= 40; step++ {
 		history = append(history, fmt.Sprintf("turn-%03d %s", step, strings.Repeat("evidence ", 18)))
 		standing := baseStanding
-		if mutateStanding != nil {
-			standing = mutateStanding(step, standing)
+		if mut.mutateStanding != nil {
+			standing = mut.mutateStanding(step, standing)
 		}
 		tail := fmt.Sprintf("tail-%03d", step)
-		if extraTail != nil {
-			tail += " " + extraTail(step)
+		if mut.extraTail != nil {
+			if extra := mut.extraTail(step); extra != "" {
+				tail += " " + extra
+			}
 		}
 		body := buildAnthropicWireJSONForModel(t, modelID, standing, history, tail, false)
+		if mut.omitHistoryMarker != nil && mut.omitHistoryMarker(step) {
+			body = stripAnthropicHistoryCacheControl(t, body)
+		}
 		exchanges = append(exchanges, PairedCapturedExchange{
 			Sequence:        step,
 			Timestamp:       baseTime.Add(time.Duration(step) * 2 * time.Second).Format(time.RFC3339Nano),
@@ -950,10 +1081,29 @@ func makeSyntheticPassingReviewShortReceipt(
 	}
 }
 
+func hasPC11Violation(
+	violations []PC11ReferenceCeilingViolation,
+	invariant, cause string,
+	step int,
+) bool {
+	for _, v := range violations {
+		if (invariant == "" || v.Invariant == invariant) &&
+			(cause == "" || v.PrimaryCause == cause) &&
+			(step == 0 || v.StepIndex == step) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestPC11IndependentReferenceCeilingMutationRejected verifies that a clean
-// synthetic receipt passes the independent reference ceiling gate, and that
-// both cumulative cost overages and dropped read hits are rejected with exact
-// step and metric localization.
+// synthetic receipt passes the independent reference ceiling gate, and that all
+// three negative controls are rejected with exact step and invariant
+// localization:
+//
+//	(a) a single missing eligible tier (history miss) amid high standing reads,
+//	(b) excess warm writes beyond authorized new/reprocessed content, and
+//	(c) one extra uncached chunk well within the total input cap.
 func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
@@ -969,55 +1119,68 @@ func TestPC11IndependentReferenceCeilingMutationRejected(t *testing.T) {
 		WindowSource: compaction.WindowSourceAuto,
 	}
 
-	control := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", nil, nil)
-	controlRep := evaluatePC11ReferenceCeilingCell(control, winSpec, "direct_claude", cfg, manifests, sched, counter)
+	control := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{})
+	controlRep := evaluatePC11ReferenceCeilingCell(control, winSpec, "direct_claude", manifests, sched, counter)
 	if !controlRep.Passed || len(controlRep.Violations) != 0 {
 		t.Fatalf("clean synthetic control receipt failed reference ceiling gate: %+v", controlRep.Violations)
 	}
 
-	t.Run("cumulative_cost_ceiling_overage", func(t *testing.T) {
-		bloat := strings.Repeat("uncached_tail_overage ", 3200) // ~17,600 uncached tokens per step
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", nil, func(step int) string {
-			if step <= 20 {
-				return bloat
-			}
-			return ""
+	t.Run("missing_eligible_history_tier_amid_high_reads", func(t *testing.T) {
+		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
+			omitHistoryMarker: func(step int) bool { return step == 20 },
 		})
-		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", cfg, manifests, sched, counter)
+		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
 		if rep.Passed {
-			t.Fatalf("expected cumulative cost overage to fail gate (observed=%+v allowed=%+v)",
-				rep.Observed.TotalCost, rep.Allowed.TotalCeiling)
+			t.Fatalf("expected missing history tier at step 20 to fail gate (standing_hits=%d/%d history_hits=%d/%d read_ratio=%s)",
+				rep.Observed.StandingTierHits, rep.Observed.StandingTierRequired,
+				rep.Observed.HistoryTierHits, rep.Observed.HistoryTierRequired, rep.Observed.ReadRatio)
 		}
-		found := false
-		for _, v := range rep.Violations {
-			if v.Metric == "cumulative_cost_ceiling" && v.StepIndex == 20 && v.PrimaryCause == "cumulative_cost_exceeded" {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("expected localized cumulative_cost_ceiling violation at step 20, got %+v", rep.Violations)
+		if !hasPC11Violation(rep.Violations, "I12", "missing_tier_hit", 20) {
+			t.Fatalf("expected I12/missing_tier_hit at step 20, got %+v", rep.Violations)
 		}
 	})
 
-	t.Run("read_floor_violation", func(t *testing.T) {
-		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", func(step int, standing string) string {
-			return fmt.Sprintf("busted-standing-%03d %s", step, standing)
-		}, nil)
-		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", cfg, manifests, sched, counter)
+	t.Run("excess_warm_writes_beyond_authorized_content", func(t *testing.T) {
+		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
+			mutateStanding: func(step int, standing string) string {
+				if step == 15 {
+					return "mutated-warm-standing " + standing
+				}
+				return standing
+			},
+		})
+		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
 		if rep.Passed {
-			t.Fatalf("expected dropped read hits to fail gate (observed_read_ratio=%s floor=%s)",
-				rep.Observed.CoordinatorWarmReadRatio, rep.Allowed.ReadFloor)
+			t.Fatalf("expected excess warm writes at step 15 to fail gate (write_amp=%s)", rep.Observed.WriteAmp)
 		}
-		foundReadFloor := false
-		for _, v := range rep.Violations {
-			if v.Metric == "read_floor" && v.PrimaryCause == "read_floor_missed" && v.CellID == rep.CellID {
-				foundReadFloor = true
-				break
-			}
+		if !hasPC11Violation(rep.Violations, "I11", "physical_amplification_exceeded", 15) {
+			t.Fatalf("expected I11/physical_amplification_exceeded at step 15, got %+v", rep.Violations)
 		}
-		if !foundReadFloor {
-			t.Fatalf("expected localized read_floor violation, got %+v", rep.Violations)
+		if !hasPC11Violation(rep.Violations, "I10", "write_ttl_mismatch", 15) {
+			t.Fatalf("expected I10/write_ttl_mismatch at step 15, got %+v", rep.Violations)
+		}
+	})
+
+	t.Run("extra_uncached_chunk_within_input_cap", func(t *testing.T) {
+		chunk := strings.Repeat("extra_uncached_chunk ", 400) // ~2,100 tokens, total input << 98,304 live cap
+		mutated := makeSyntheticPassingReviewShortReceipt(t, winSpec, "direct_claude", pc11SyntheticMutator{
+			extraTail: func(step int) string {
+				if step == 10 {
+					return chunk
+				}
+				return ""
+			},
+		})
+		rep := evaluatePC11ReferenceCeilingCell(mutated, winSpec, "direct_claude", manifests, sched, counter)
+		if rep.Passed {
+			t.Fatalf("expected extra uncached chunk at step 10 to fail gate (observed=%+v allowed=%+v)",
+				rep.Observed.TotalCost, rep.Allowed.TotalCeiling)
+		}
+		if !hasPC11Violation(rep.Violations, "I10", "uncached_surplus", 10) {
+			t.Fatalf("expected I10/uncached_surplus at step 10, got %+v", rep.Violations)
+		}
+		if !hasPC11Violation(rep.Violations, "I18", "cumulative_cost_exceeded", 20) {
+			t.Fatalf("expected I18/cumulative_cost_exceeded at checkpoint step 20, got %+v", rep.Violations)
 		}
 	})
 }
