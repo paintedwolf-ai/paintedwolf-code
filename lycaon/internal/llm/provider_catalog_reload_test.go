@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -140,7 +141,7 @@ provider_capacity:
 	if _, ok := modelinfo.MatchThinkingRuleFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); !ok {
 		t.Fatal("v3 thinking rule not active")
 	}
-	if got := ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "" {
+	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v1"); got != "" {
 		t.Fatalf("valid replacement inherited stale v1 cutoff = %q", got)
 	}
 	if got := modelinfo.ResolveModelCutoffFor(providerkind.ModelIDNamespaceNone, "reload-probe-v3"); got != "2026-03" {
@@ -284,8 +285,37 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 	})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"chatcmpl-race","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+		resp := struct {
+			ID      string `json:"id"`
+			Choices []struct {
+				Index   int `json:"index"`
+				Message struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			} `json:"choices"`
+		}{
+			ID: "chatcmpl-race",
+			Choices: []struct {
+				Index   int `json:"index"`
+				Message struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"message"`
+				FinishReason string `json:"finish_reason"`
+			}{{
+				Index: 0,
+				Message: struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				}{Role: "assistant", Content: string(body)},
+				FinishReason: "stop",
+			}},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
@@ -294,7 +324,7 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		t.Fatal("missing openai-1 entry after initial load")
 	}
 	prof := providerprofile.OpenAI()
-	prof.ReasoningWire = providerprofile.ReasoningWireReasoningContent
+	prof.ReasoningWire = providerprofile.ReasoningWireContent
 	provider := openaicompat.New("openai-1", srv.URL, "test-key", nil).
 		WithProfile(prof).
 		WithPromptCache(entry.PromptCache)
@@ -324,7 +354,6 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 		{reasoningEffort: "medium", thinkingType: "", promptCacheKey: "sess-race", promptCacheRetention: "", replayedReasoning: true}:     "revC",
 	}
 	readTuple := func() observedTuple {
-		capture := &modelcall.RequestControlCapture{}
 		req := modelcall.CompletionRequest{
 			Model: "race-probe",
 			Think: modelcall.ThinkMedium,
@@ -342,14 +371,14 @@ func TestProviderCatalogReloadConcurrentReads(t *testing.T) {
 				},
 				{Role: api.MessageRoleUser, Content: "continue"},
 			},
-			ControlCapture: capture,
 		}
-		if _, err := provider.Complete(t.Context(), req); err != nil {
+		comp, err := provider.Complete(t.Context(), req)
+		if err != nil {
 			t.Errorf("provider.Complete failed: %v", err)
 			return observedTuple{}
 		}
 		var wire wireRequest
-		if err := json.Unmarshal(capture.Body(), &wire); err != nil {
+		if err := json.Unmarshal([]byte(comp.Content), &wire); err != nil {
 			t.Errorf("unmarshal wire body: %v", err)
 			return observedTuple{}
 		}
