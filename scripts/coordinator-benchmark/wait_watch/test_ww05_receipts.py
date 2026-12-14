@@ -194,7 +194,7 @@ class WW05ReceiptTests(unittest.TestCase):
     def test_cli_reports_a_retained_defect_through_nonzero_exit(self):
         slot = suite_ww05.WW05_SLOTS[0]
         with tempfile.TemporaryDirectory() as temporary, redirect_stdout(io.StringIO()):
-            out = Path(temporary)
+            out = Path(temporary).resolve(strict=True)
             failure = {"checker_verdict": {"verdict": "fail", "defects": [{"code": "wrong-watch"}]}}
             with patch.dict(suite_ww05.SLOT_RUNNERS, {slot: Mock(return_value=failure)}):
                 self.assertEqual(suite_ww05.main(["--engine", "/fixture/engine", "--out", str(out), "--slot", slot]), 1)

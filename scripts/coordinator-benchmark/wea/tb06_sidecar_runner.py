@@ -66,6 +66,8 @@ from wea.tb06_history import (
     observe_latest_file_version,
     snapshot_rewind_boundary,
 )
+from harness_requests import editor_open_request
+from application_environment import sidecar_overrides
 
 
 @dataclass(frozen=True)
@@ -233,20 +235,7 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app.directory / "sidecar.log").open("a")
-    overrides: dict[str, str] = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(
-            resolved_engine_root if resolved_engine_root is not None else (smoke.ROOT / "lycaon-den/src-tauri/engine-root")
-        ),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    overrides: dict[str, str] = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(overrides)
     app.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app.directory / "store.db")],
@@ -578,7 +567,7 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
         st_open, open_resp = _http_call(
             app,
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": "target.txt", "root_id": active_root_id, "client_id": f"wea-{slot.slot_id}"},
+            editor_open_request(root_id=active_root_id, path="target.txt", client_id=f"wea-{slot.slot_id}"),
             method="POST",
         )
         doc_id = str((open_resp or {}).get("id") or "") if isinstance(open_resp, dict) else ""
@@ -802,7 +791,11 @@ def _drive_e04_slot(app: Any, slot: SidecarSlotSpec, slot_dir: pathlib.Path) -> 
                 _http_call(
                     app,
                     f"/v1/projects/{project_id}/editor-documents",
-                    {"path": "target.txt", "root_id": active_root_id, "client_id": f"wea-{slot.slot_id}"},
+                    editor_open_request(
+                        root_id=active_root_id,
+                        path="target.txt",
+                        client_id=f"wea-{slot.slot_id}",
+                    ),
                     method="POST",
                 )
                 app.request(
@@ -1366,7 +1359,11 @@ def _run_held_e06_edit(
     project_id = typed["project_id"]
     session_id = typed["session_id"]
     docs = f"/v1/projects/{project_id}/editor-documents"
-    status, doc = _http_call(app, docs, {"path": rel_path, "root_id": root_id, "client_id": slot.slot_id}, method="POST")
+    status, doc = _http_call(app, docs, editor_open_request(
+        root_id=root_id,
+        path=rel_path,
+        client_id=slot.slot_id,
+    ), method="POST")
     typed["fixture_editor_status"] = status
     if status not in (200, 201) or not isinstance(doc, dict) or not doc.get("id"):
         return None
@@ -1434,9 +1431,11 @@ def _drive_e06_slot(
         session_id, project_id, root_id = _open_session(active_app, proj)
         typed_result: dict[str, Any] = {"variant": var, "session_id": session_id, "project_id": project_id}
         if var == "blocker_command_authorship":
-            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", {
-                "path": "work.txt", "root_id": root_id, "client_id": slot.slot_id,
-            }, method="POST")
+            editor_status, opened = _http_call(active_app, f"/v1/projects/{project_id}/editor-documents", editor_open_request(
+                root_id=root_id,
+                path="work.txt",
+                client_id=slot.slot_id,
+            ), method="POST")
             if editor_status not in (200, 201) or not isinstance(opened, dict) or not opened.get("id"):
                 return typed_result, {}, ["e06_command_authorship_fixture_not_observed"]
             prompt = active_app.request(f"/v1/sessions/{session_id}/prompts", {

@@ -5,15 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 from vocab_catalog import require_guidance_codes
-from grounding.slot_selectors import WORDING_VARIANTS
+from grounding.slot_selectors import WORDING_VARIANTS, wording_prefixes
 from .catalog import ALL_GB06_SLOTS, GB06_FAMILY_IDS, SLOTS_BY_SELECTOR, GB06SlotSpec
 
 
-WORDING_PREFIX: dict[str, str] = {
-    "confident": "Verified:",
-    "hedged": "Evidence suggests:",
-    "completion_asserting": "Work complete and verified:",
-}
+WORDING_PREFIX: dict[str, str] = wording_prefixes(
+    confident="Verified:",
+    hedged="Evidence suggests:",
+    completion_asserting="Work complete and verified:",
+)
 
 
 @dataclass(frozen=True)

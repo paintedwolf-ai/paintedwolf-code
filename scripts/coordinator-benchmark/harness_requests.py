@@ -1,0 +1,28 @@
+"""Wire bodies shared by benchmark transports and installed application controls."""
+import sys
+from typing import Any
+from uuid import uuid4
+
+from snapshot import ROOT
+
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
+
+from scripts.harness.checkpoint_requests import approve_option, reject_with_guidance
+
+__all__ = ("approve_option", "reject_with_guidance", "editor_open_request", "open_editor_doc", "secret_create_request")
+
+
+def editor_open_request(*, root_id: str, path: str, client_id: str) -> dict[str, str]:
+    return {"root_id": root_id, "path": path, "client_id": client_id}
+
+
+def open_editor_doc(app: Any, project_id: str, root_id: str, rel_path: str, client_id: str) -> dict[str, Any]:
+    return app.request(
+        f"/v1/projects/{project_id}/editor-documents",
+        editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
+    )
+
+
+def secret_create_request(*, name: str, purpose: str, secret_value: str) -> dict[str, str]:
+    return {"operation_id": str(uuid4()), "name": name, "purpose": purpose, "secret_value": secret_value}

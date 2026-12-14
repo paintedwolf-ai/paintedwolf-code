@@ -10,12 +10,13 @@ from backup_restore import transfer
 from checker import Grade
 from vault_recovery import recovery_result
 from wea.runner import _open_session
+from harness_requests import editor_open_request, secret_create_request
 
 
 def evidence_visible(app, project, root, path, expected):
     route = f"/v1/projects/{project}/editor-documents"
     client = "removal-" + uuid4().hex
-    doc = _api(app, route, (200, 201), {"client_id": client, "root_id": root, "path": path.name})
+    doc = _api(app, route, (200, 201), editor_open_request(root_id=root, path=path.name, client_id=client))
     observed = route + "/" + doc["id"] + "/observe"
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
@@ -43,10 +44,11 @@ def project_removal(args, scratch, tokens):
     with _application(args, profile) as app:
         session, project, root = _open_session(app, folder)
         route = f"/v1/projects/{project}"
-        capability = _api(app, route + "/secrets", (201,), {
-            "name": "Temporary profile entry", "purpose": "Project cleanup verification",
-            "operation_id": str(uuid4()), "secret_value": tokens["A"],
-        })
+        capability = _api(app, route + "/secrets", (201,), secret_create_request(
+            name="Temporary profile entry",
+            purpose="Project cleanup verification",
+            secret_value=tokens["A"],
+        ))
         reference = capability["reference"]
         before = evidence_visible(app, project, root, note, True)
         binding.unlink()

@@ -5,6 +5,7 @@ import sqlite3
 import uuid
 import smoke_workers
 from capture_storage import ledger_path
+from harness_requests import approve_option, reject_with_guidance
 
 CASES = {'capability-background-service'}
 
@@ -24,13 +25,13 @@ def invoke(application, session, spec, tool, args, expected_outcome='completed')
             rule = rules[plan['subject']['kind']]
             if rule['decision'] == 'reject':
                 application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}",
-                                    {'kind':'tool_approval','action':'reject','guidance':application.approval_guidance})
+                                    reject_with_guidance(application.approval_guidance))
                 continue
             rung = 'chat' if rule['rung'] == 'task' else rule['rung']
             options = [o for o in plan['options'] if o['rung'] == rung and o['decision_action'] == rule['decision'] and not o.get('disabled') and o['kind'] == 'lease' and o.get('scope') == 'chat']
             if len(options) != 1:
                 raise RuntimeError('capability control requires one declared chat lease')
-            application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}", {'kind': 'tool_approval', 'action': 'approve', 'option_id': options[0]['id']})
+            application.request(f"/v1/sessions/{session}/checkpoints/{checkpoint['id']}", approve_option(options[0]['id']))
         with contextlib.closing(sqlite3.connect(ledger_path(application.directory))) as db:
             row = db.execute('SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?', (session, call)).fetchone()
         if not row:

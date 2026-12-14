@@ -59,6 +59,7 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     correlate_observers,
 )
+from application_environment import sidecar_overrides
 
 WW03_SIDECAR_SLOTS = (
     "C02-eligibility-alternatives",
@@ -124,18 +125,7 @@ def cold_restart_sidecar(app: WaitWatchApplication, engine_bin: pathlib.Path | N
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app.directory / "sidecar.log").open("a", encoding="utf-8")
-    env = smoke.application_environment({
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1" if app.manual else "0",
-        "LYCAON_LLM_MANUAL": "1" if app.manual else "0",
-    })
+    env = smoke.application_environment(sidecar_overrides(app, REPO_ROOT, manual_mode='1' if app.manual else '0'))
     app.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app.directory / "store.db")],
         cwd=REPO_ROOT,

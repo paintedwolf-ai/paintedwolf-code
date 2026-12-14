@@ -12,6 +12,7 @@ import smoke
 import yaml
 from built_runtime import engine_path
 from portable_command.contracts import DIRECTORY, ROOT, bytes_value
+from harness_requests import editor_open_request
 
 
 def file_sha256(path):
@@ -125,9 +126,11 @@ def inject_drafts(application, project_id, root_id, drafts):
     for rel_path, spec in (drafts or {}).items():
         text = bytes_value(spec['bytes']).decode('utf-8')
         try:
-            opened = application.request(f'/v1/projects/{project_id}/editor-documents', {
-                'path': rel_path, 'root_id': root_id, 'client_id': 'portable-command-harness',
-            })
+            opened = application.request(f'/v1/projects/{project_id}/editor-documents', editor_open_request(
+                root_id=root_id,
+                path=rel_path,
+                client_id='portable-command-harness',
+            ))
             updated = application.request(f"/v1/projects/{project_id}/editor-documents/{opened['id']}", {
                 'operation_id': str(uuid.uuid4()), 'client_id': 'portable-command-harness',
                 'expected_revision': opened['revision'], 'content': text, 'eol': 'lf',

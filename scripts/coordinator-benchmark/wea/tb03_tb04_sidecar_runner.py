@@ -55,6 +55,7 @@ from wea.runner import (
     _wait_pending,
     _wait_tool_result,
 )
+from application_environment import sidecar_overrides
 
 # Canonical ledger sidecar slot counts for TB03 and TB04 (ledger.md / D18).
 LEDGER_SIDECAR_COUNTS: dict[str, dict[str, int]] = {
@@ -169,18 +170,7 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a", encoding="utf-8")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (smoke.ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = smoke.application_environment(env_overrides)
     app.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app_dir / "store.db")],

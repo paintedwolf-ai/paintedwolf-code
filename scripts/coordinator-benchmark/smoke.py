@@ -28,7 +28,7 @@ from built_runtime import engine_path
 from focused_evidence import preparation_checks
 from capture_storage import checkpoint_closed_store, config_directory, ledger_path, stage_private_config
 from bootstrap_policy import open_request
-from application_environment import application_environment
+from application_environment import application_environment, sidecar_overrides
 from orchestration_evidence import dependency_check_id
 
 
@@ -51,11 +51,7 @@ class Application:
             sock.bind(('127.0.0.1',0)); self.port=sock.getsockname()[1]
         self.url=f'http://127.0.0.1:{self.port}'
         self.log=(directory/'sidecar.log').open('w')
-        env=application_environment({'LYCAON_CONFIG_DIR':str(self.config),'LYCAON_CONFIG_ROOT':str(config_root or ROOT/'lycaon'),
-             'LYCAON_ENGINE_ROOT':str(ROOT/'lycaon-den/src-tauri/engine-root'),
-             'LYCAON_ADDR':f'127.0.0.1:{self.port}','LYCAON_API_TOKEN':self.token,
-             'LYCAON_DEV':'1','LYCAON_HARNESS':'1','LYCAON_LOG_LEVEL':'debug',
-             'LYCAON_LLM_MOCK':'1' if self.manual else '0','LYCAON_LLM_MANUAL':'1' if self.manual else '0'})
+        env=application_environment(sidecar_overrides(self, ROOT, manual_mode='1' if self.manual else '0', config_root=config_root))
         if rate_state is not None: env['LYCAON_LLM_RATE_STATE_DIR']=str(rate_state)
         self.process=subprocess.Popen([str(engine_path(ROOT)),'serve','--db',str(ledger_path(directory))],
                                       cwd=ROOT,env=env,stdout=self.log,stderr=subprocess.STDOUT)

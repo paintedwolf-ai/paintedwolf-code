@@ -10,6 +10,7 @@ from checker import Grade
 from sweep import Receiver, Writer, inspect
 from wea.runner import _open_session
 from wea.tb09_sidecar_runner import _spawn_sidecar
+from harness_requests import editor_open_request, secret_create_request
 
 
 def settings_enter(args, scratch, value):
@@ -25,8 +26,11 @@ def settings_enter(args, scratch, value):
         app.ready()
         session, project_id, _ = _open_session(app, project)
         route = f"/v1/projects/{project_id}/secrets"
-        created = _api(app, route, (200, 201), {"operation_id": str(uuid4()), "name": marker,
-                       "purpose": "local settings qualification", "secret_value": value})
+        created = _api(app, route, (200, 201), secret_create_request(
+            name=marker,
+            purpose="local settings qualification",
+            secret_value=value,
+        ))
         response = _api(app, route, (200,))
         listed = [c for c in response.get("secrets", []) if c.get("name") == marker]
         facts["create_metadata"] = {k: created.get(k) for k in expected}
@@ -65,9 +69,11 @@ def file_mark(args, scratch, value, variant):
     with _application(args, scratch / "app") as app:
         session, project_id, root = _open_session(app, project)
         base = f"/v1/projects/{project_id}"
-        document = _api(app, base + "/editor-documents", (201,), {
-            "root_id": root, "path": source.name, "client_id": "qualification-editor",
-        })
+        document = _api(app, base + "/editor-documents", (201,), editor_open_request(
+            root_id=root,
+            path=source.name,
+            client_id="qualification-editor",
+        ))
         route = base + "/editor-documents/" + document["id"]
         selected_range = {"revision": document["revision"], "start": len(prefix),
                           "end": len(prefix) + len(selected), "trim": False}
@@ -116,14 +122,17 @@ def changed_editor_revision(args, scratch, tokens):
     with _application(args, scratch / "app") as app:
         session, project_id, root = _open_session(app, project)
         base = f"/v1/projects/{project_id}"
-        control = _api(app, base + "/secrets", (201,), {
-            "operation_id": str(uuid4()), "name": "qualification control", "purpose": "exercise vault",
-            "secret_value": tokens["A"],
-        })
+        control = _api(app, base + "/secrets", (201,), secret_create_request(
+            name="qualification control",
+            purpose="exercise vault",
+            secret_value=tokens["A"],
+        ))
         client = "revision-editor"
-        doc = _api(app, base + "/editor-documents", (201,), {
-            "root_id": root, "path": source.name, "client_id": client,
-        })
+        doc = _api(app, base + "/editor-documents", (201,), editor_open_request(
+            root_id=root,
+            path=source.name,
+            client_id=client,
+        ))
         route = base + "/editor-documents/" + doc["id"]
         updated = _api(app, route, (200,), {"client_id": client, "operation_id": str(uuid4()),
                        "expected_revision": doc["revision"], "content": changed, "eol": "lf"}, method="PUT")

@@ -50,6 +50,7 @@ from wait_watch.observers import (  # noqa: E402
     canonical_sha256,
     correlate_observers,
 )
+from application_environment import sidecar_overrides
 
 WW05_SLOTS = (
     "C14-cursor-burst-wrap",
@@ -810,18 +811,7 @@ def _restart_sidecar_in_place(application: Any, engine_bin: pathlib.Path | str |
 
     binary, _ = resolve_engine_binary(REPO_ROOT, engine_bin)
     manual = bool(getattr(application, "manual", True))
-    env = smoke.application_environment({
-        "LYCAON_CONFIG_DIR": str(application.config),
-        "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-        "LYCAON_ADDR": f"127.0.0.1:{port}",
-        "LYCAON_API_TOKEN": application.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1" if manual else "0",
-        "LYCAON_LLM_MANUAL": "1" if manual else "0",
-    })
+    env = smoke.application_environment(sidecar_overrides(application, REPO_ROOT, manual_mode='1' if manual else '0'))
     application.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app_dir / "store.db")],
         cwd=REPO_ROOT,

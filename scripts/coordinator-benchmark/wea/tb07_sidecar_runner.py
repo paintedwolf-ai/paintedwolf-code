@@ -55,6 +55,8 @@ from wea.tb07_approvals import (
     build_tool_approval_payload,
     warm_batch_failure,
 )
+from harness_requests import reject_with_guidance
+from application_environment import sidecar_overrides
 
 # Exact 39-slot TB07 sidecar ledger schedule (matches ledger.md).
 TB07_SIDECAR_SLOT_SPECS: list[dict[str, str]] = [
@@ -308,7 +310,7 @@ def _call_with_checkpoint_inspect(
                     guidance = "Denied by TB07 sidecar runner." if action == "reject" else "Unexpected ask in no-ask probe."
                     app.request(
                         f"/v1/sessions/{session_id}/checkpoints/{cp_id}",
-                        {"kind": "tool_approval", "action": "reject", "guidance": guidance},
+                        reject_with_guidance(guidance),
                     )
                 resolved_cp = True
                 break
@@ -392,18 +394,7 @@ def _restart_application(
         app.port = sock.getsockname()[1]
     app.url = f"http://127.0.0.1:{app.port}"
     app.log = (app_dir / "sidecar.log").open("a")
-    env_overrides = {
-        "LYCAON_CONFIG_DIR": str(app.config),
-        "LYCAON_CONFIG_ROOT": str(smoke.ROOT / "lycaon"),
-        "LYCAON_ENGINE_ROOT": str(resolved_engine_root or (smoke.ROOT / "lycaon-den/src-tauri/engine-root")),
-        "LYCAON_ADDR": f"127.0.0.1:{app.port}",
-        "LYCAON_API_TOKEN": app.token,
-        "LYCAON_DEV": "1",
-        "LYCAON_HARNESS": "1",
-        "LYCAON_LOG_LEVEL": "debug",
-        "LYCAON_LLM_MOCK": "1",
-        "LYCAON_LLM_MANUAL": "1",
-    }
+    env_overrides = sidecar_overrides(app, smoke.ROOT, manual_mode='1', engine_root=resolved_engine_root)
     env = application_environment(env_overrides)
     app.process = subprocess.Popen(
         [str(binary), "serve", "--db", str(app_dir / "store.db")],

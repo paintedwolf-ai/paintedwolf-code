@@ -26,6 +26,7 @@ import uuid
 from ..driver_http import HTTPTransport
 from ..driver_provenance import file_sha256
 from ..driver_sidecar import SidecarDriver
+from harness_requests import editor_open_request
 
 
 class ProjectCleanupError(RuntimeError):
@@ -315,7 +316,7 @@ class CF05SidecarClient:
     ) -> dict[str, object]:
         return self.transport.request(
             f"/v1/projects/{project_id}/editor-documents",
-            {"path": rel_path, "root_id": root_id, "client_id": client_id},
+            editor_open_request(root_id=root_id, path=rel_path, client_id=client_id),
             method="POST",
         )
 

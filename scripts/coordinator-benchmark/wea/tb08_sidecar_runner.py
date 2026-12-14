@@ -71,6 +71,7 @@ from wea.tb08_confinement import (
     TB08_SLOT_INVENTORY,
     get_platform_profile,
 )
+from harness_requests import approve_option, reject_with_guidance
 
 _WITNESS_RE = re.compile(r'sandbox_refusal_witness"?\s*[=:]\s*["\']?([a-z_]+)["\']?')
 
@@ -256,11 +257,9 @@ def _send_tool_call_with_checkpoint_hook(
                     if o.get("decision_action") == "approve" and not o.get("disabled")
                 ]
                 if choices:
+                    route = f"/v1/sessions/{session_id}/checkpoints/{cp['id']}"
                     try:
-                        app.request(
-                            f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                            {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
-                        )
+                        app.request(route, approve_option(choices[0]["id"]))
                     except urllib.error.HTTPError as exc:
                         raw_err = ""
                         with contextlib.suppress(Exception):
@@ -273,10 +272,7 @@ def _send_tool_call_with_checkpoint_hook(
                         })
                         # Reject the checkpoint so the tool call settles cleanly instead of hanging.
                         with contextlib.suppress(Exception):
-                            app.request(
-                                f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                                {"kind": "tool_approval", "action": "reject", "guidance": "Settling after approve rejection."},
-                            )
+                            app.request(route, reject_with_guidance("Settling after approve rejection."))
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",

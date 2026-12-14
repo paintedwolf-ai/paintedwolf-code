@@ -31,6 +31,7 @@ from wea.observers import hash_tree
 from wea.provenance import REPO_ROOT
 from wea.replay import export_sanitized_bundle
 from wea.runner import _save_json
+from harness_requests import approve_option
 
 def warm_batch_failure(error: Exception) -> str:
     """Report the failed operation without including request IDs or response prose."""
@@ -73,11 +74,7 @@ def warm_batch_failure(error: Exception) -> str:
 
 def build_tool_approval_payload(plan: dict[str, Any] | None, option_id: str) -> dict[str, Any]:
     """Build a normal tool_approval resolution body with narrowest rung 0 per path subject."""
-    payload: dict[str, Any] = {
-        "kind": "tool_approval",
-        "action": "approve",
-        "option_id": option_id,
-    }
+    payload: dict[str, Any] = approve_option(option_id)
     subjects = (plan or {}).get("path_subjects")
     if isinstance(subjects, list) and subjects:
         payload["path_rungs"] = [0] * len(subjects)
@@ -91,7 +88,7 @@ def _try_stale_approval(
     try:
         return 200, app.request(
             f"/v1/sessions/{session_id}/checkpoints/{checkpoint_id}",
-            {"kind": "tool_approval", "action": "approve", "option_id": option_id},
+            approve_option(option_id),
         )
     except urllib.error.HTTPError as exc:
         with exc:

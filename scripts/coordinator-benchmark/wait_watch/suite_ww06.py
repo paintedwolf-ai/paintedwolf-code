@@ -25,7 +25,7 @@ if str(REPO_ROOT / "scripts") not in sys.path:
 
 import smoke  # noqa: E402
 import smoke_workers  # noqa: E402
-from application_environment import application_environment  # noqa: E402
+from application_environment import application_environment, sidecar_overrides  # noqa: E402
 from capture_storage import checkpoint_closed_store  # noqa: E402
 from portable_command.harness import (  # noqa: E402
     SSECollector,
@@ -114,18 +114,7 @@ class RestartableSidecarApplication(WaitWatchApplication):
         log_path = self.directory / f"sidecar-restart-{self._restart_count}.log"
         self.log = log_path.open("w")
         env = application_environment(
-            {
-                "LYCAON_CONFIG_DIR": str(self.config),
-                "LYCAON_CONFIG_ROOT": str(REPO_ROOT / "lycaon"),
-                "LYCAON_ENGINE_ROOT": str(REPO_ROOT / "lycaon-den/src-tauri/engine-root"),
-                "LYCAON_ADDR": f"127.0.0.1:{self.port}",
-                "LYCAON_API_TOKEN": self.token,
-                "LYCAON_DEV": "1",
-                "LYCAON_HARNESS": "1",
-                "LYCAON_LOG_LEVEL": "debug",
-                "LYCAON_LLM_MOCK": "1",
-                "LYCAON_LLM_MANUAL": "1",
-            }
+            sidecar_overrides(self, REPO_ROOT, manual_mode='1')
         )
         self.process = subprocess.Popen(
             [str(self._engine_bin), "serve", "--db", str(self.directory / "store.db")],

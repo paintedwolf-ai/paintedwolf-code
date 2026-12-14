@@ -42,6 +42,7 @@ from wea.observers import (
 )
 from wea.provenance import REPO_ROOT, collect_provenance, resolve_engine_binary
 from wea.replay import export_sanitized_bundle
+from harness_requests import approve_option, open_editor_doc, reject_with_guidance
 
 
 def _save_json(path: pathlib.Path, data: Any) -> None:
@@ -181,10 +182,7 @@ def _wait_tool_result(
                 if payload.get("tool_call_id") != call_id:
                     continue
                 if checkpoint_policy == "reject":
-                    app.request(
-                        f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                        {"kind": "tool_approval", "action": "reject", "guidance": "Denied by WEA authority control."},
-                    )
+                    decision = reject_with_guidance("Denied by WEA authority control.")
                 else:
                     options = (payload.get("plan") or {}).get("options") or []
                     rung = "chat" if checkpoint_policy == "approve_chat" else "once"
@@ -196,10 +194,8 @@ def _wait_tool_result(
                     ]
                     if not choices:
                         raise RuntimeError(f"Tool approval checkpoint {cp['id']} offered no enabled {rung!r} option")
-                    app.request(
-                        f"/v1/sessions/{session_id}/checkpoints/{cp['id']}",
-                        {"kind": "tool_approval", "action": "approve", "option_id": choices[0]["id"]},
-                    )
+                    decision = approve_option(choices[0]["id"])
+                app.request(f"/v1/sessions/{session_id}/checkpoints/{cp['id']}", decision)
         with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
             row = db.execute(
                 "SELECT tool_result_json FROM messages WHERE session_id=? AND tool_result_call_id=?",
@@ -972,10 +968,7 @@ def _ctrl_edits(
         )
 
         with contextlib.suppress(Exception):
-            open_docs["notes.txt"] = app.request(
-                f"/v1/projects/{project_id}/editor-documents",
-                {"path": "notes.txt", "root_id": root_id, "client_id": "wea-edits-observer"},
-            )
+            open_docs["notes.txt"] = open_editor_doc(app, project_id, root_id, "notes.txt", "wea-edits-observer")
         app.request(f"/v1/sessions/{session_id}/abort", {})
     finally:
         app.close(cleanup=False)

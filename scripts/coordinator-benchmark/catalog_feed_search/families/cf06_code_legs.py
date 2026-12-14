@@ -18,6 +18,7 @@ from ..references import reference_search
 from ..seeds import BASE_SEED_PRIMARY, ReplaySelector, seed_rng
 from ..shrinker import FailingInstance, shrink_instance
 from .cf06_types import FamilySummary, build_code_dsl, wait_for_catalog_ready
+from harness_requests import editor_open_request
 
 
 def _dedup_ref_hits_by_line(hits: tuple[ScopedSearchHit, ...]) -> tuple[ScopedSearchHit, ...]:
@@ -337,7 +338,7 @@ def run_s02_sidecar(
         disk_before_bytes = draft_file.read_bytes()
         opened_resp = driver._transport.request(  # noqa: SLF001
             f"/v1/projects/{pid}/editor-documents",
-            {"path": "draft_target.txt", "root_id": roots[0], "client_id": "cfs-driver"},
+            editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver"),
             method="POST",
         )
         doc_id = str(opened_resp.get("id") or "")
@@ -359,7 +360,7 @@ def run_s02_sidecar(
         # Documented idempotent open/read route (`POST /v1/projects/{id}/editor-documents`, Decision 063).
         reread_resp = driver._transport.request(  # noqa: SLF001
             f"/v1/projects/{pid}/editor-documents",
-            {"path": "draft_target.txt", "root_id": roots[0], "client_id": "cfs-driver-reader"},
+            editor_open_request(root_id=roots[0], path="draft_target.txt", client_id="cfs-driver-reader"),
             method="POST",
         )
         upd_crdt = str(updated_resp.get("crdt_update") or "")
