@@ -466,25 +466,8 @@ func publishTypedReviewFactsOnPublisher(gc *GuardContext, pub *FactPublisher, re
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}
-<<<<<<< HEAD
-	pub, err := bindings.NewPublisher(EvaluationContext{
-		Anchor:      gc.Anchor,
-		SessionRole: gc.SessionRole(),
-		Guard:       gc,
-	})
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
-	}
-	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
-	if err != nil {
-		return fmt.Errorf("oar review binding: %w", err)
-	}
-	names := make([]string, 0, len(gc.ReviewObservation.values))
-	for name := range gc.ReviewObservation.values {
-=======
 	names := make([]string, 0, len(values))
 	for name := range values {
->>>>>>> 698bfbf8db296f23522ec6aaea020088279f6d0f
 		names = append(names, name)
 	}
 	sort.Strings(names)
