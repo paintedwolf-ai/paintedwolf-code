@@ -54,11 +54,22 @@ class CandidateInventory(TypedDict):
     published: bool
 
 
-class PackageIdentity(TypedDict):
+class PackageInput(TypedDict):
     file: str
     sha256: str
-    architecture: str
     native_version: str
+
+
+class PacmanSelection(TypedDict):
+    format_version: int
+    source_commit: str
+    version: str
+    architecture: str
+    packages: list[PackageInput]
+
+
+class PackageIdentity(PackageInput):
+    architecture: str
 
 
 class SignedPackage(PackageIdentity):
@@ -66,7 +77,7 @@ class SignedPackage(PackageIdentity):
     input_sha256: str
 
 
-class PacmanObject(TypedDict):
+class RepositoryObject(TypedDict):
     path: str
     sha256: str
     size: int
@@ -85,7 +96,7 @@ class PacmanManifest(TypedDict):
     channel: str
     repository: str
     rehearsal: bool
-    objects: list[PacmanObject]
+    objects: list[RepositoryObject]
     reader_consistency: str
 
 
@@ -118,3 +129,15 @@ class SetupReceipt(TypedDict):
     published: bool
     package: SetupPackage
     installed_files: list[SetupFile]
+
+
+class RepositoryRehearsal(TypedDict):
+    format_version: int
+    rehearsal: bool
+    application_qualified: bool
+    architecture: str
+    published: bool
+    isolated_r2_published: bool
+    storage_prefix: str | None
+    generations: list[dict]
+    cases: list[str]

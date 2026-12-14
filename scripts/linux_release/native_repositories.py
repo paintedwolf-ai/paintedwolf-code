@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 
-from .native_package_records import SignedPackage
+from .native_package_records import RepositoryObject, SignedPackage
 from .support_matrix import setup_packages
 from .support_matrix import architectures as supported_architectures
 from .signing import CATALOG, digest, sign, verify
@@ -108,7 +108,7 @@ def authority(channel: str) -> set[str]:
 
 
 def inventory(destination: Path) -> tuple[list[dict], str]:
-    objects = [{"path": path.relative_to(destination).as_posix(), "sha256": digest(path), "size": path.stat().st_size}
+    objects = [RepositoryObject(path=path.relative_to(destination).as_posix(), sha256=digest(path), size=path.stat().st_size)
                for path in sorted(destination.rglob("*")) if path.is_file() and path.name != "generation.json"]
     return objects, hashlib.sha256(json.dumps(objects, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 

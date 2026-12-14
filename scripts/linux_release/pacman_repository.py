@@ -13,7 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from .native_package_records import PackageIdentity, PacmanManifest, PacmanObject
+from .native_package_records import PackageIdentity, PacmanManifest, RepositoryObject
 from .support_matrix import machines
 from .openpgp import keyring, run, selection
 from .signing import CATALOG, digest, sign, verify
@@ -105,7 +105,7 @@ def assemble(manifest: dict, inputs: Path, destination: Path, channel: str,
         if path.is_symlink() and path.resolve().parent != destination.resolve():
             raise ValueError("repository alias escapes its immutable generation")
         if path.is_file():
-            objects.append(PacmanObject(path=path.name, sha256=digest(path), size=path.stat().st_size))
+            objects.append(RepositoryObject(path=path.name, sha256=digest(path), size=path.stat().st_size))
     return PacmanManifest(
         format_version=1, family="pacman", source_commit=source,
         signing_generation=signer["generation"], key_fingerprint=signer["fingerprint"],

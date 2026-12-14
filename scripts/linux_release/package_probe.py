@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 
 from .payload import load as load_payload
+from .payload_inventory import Executable
 from .support_matrix import machines, support
 
 POLICY = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
@@ -77,8 +78,8 @@ def selected(tree, host=None):
         path = tree / INSTALL / 'bin' / name
         measured = physical(path, owner=(0, uid), executable=True)
         matches = [row for row in manifest['executables'] if row.get('path') == '/' + INSTALL + '/bin/' + name]
-        if len(matches) != 1 or matches[0] != {'path': '/' + INSTALL + '/bin/' + name,
-                                             'sha256': measured['sha256'], 'size': measured['bytes']}:
+        expected = Executable(path='/' + INSTALL + '/bin/' + name, sha256=measured['sha256'], size=measured['bytes'])
+        if len(matches) != 1 or matches[0] != expected or type(matches[0]['size']) is not int:
             raise ValueError('probe executable differs from its selected package manifest')
         with path.open('rb') as stream:
             header = stream.read(20)
