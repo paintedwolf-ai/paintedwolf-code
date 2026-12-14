@@ -6,7 +6,8 @@ import { listenHostEvent } from "./window-channel.ts";
 export type WindowChromeControl = "appmenu" | "minimize" | "maximize" | "close";
 
 /** Which side of the window a control cluster sits on. */
-export type WindowChromeSide = "left" | "right";
+export const WINDOW_CHROME_SIDES = ["left", "right"] as const;
+export type WindowChromeSide = (typeof WINDOW_CHROME_SIDES)[number];
 
 /** What a click on the title bar does, as the desktop configures it. */
 export type TitlebarAction = "toggle-maximize" | "minimize" | "lower" | "menu" | "none";
