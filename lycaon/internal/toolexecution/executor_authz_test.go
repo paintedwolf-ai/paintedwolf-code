@@ -184,7 +184,9 @@ func newProductionRecallExecutor(t *testing.T, profiles []sandbox.ToolProfile, r
 	testutil.FailErr(t, "register recall", native.RegisterRecallTool(reg, recallSvc))
 	schemas, err := toolschema.LoadBundled()
 	testutil.FailErr(t, "LoadBundled schemas", err)
-	if def, ok := schemas.GetDefinition(recall.ToolName); ok {
+	if recallMeta, ok := schemas.ToolMeta(recall.ToolName); ok {
+		def, _ := reg.Definition(recall.ToolName)
+		def.Meta.ArgsSchema = recallMeta.ArgsSchema
 		testutil.FailErr(t, "publish recall schema", reg.RegisterDefinition(def))
 	}
 
