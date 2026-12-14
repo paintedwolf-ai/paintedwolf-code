@@ -444,7 +444,7 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 		}
 		facts := cell.Auth.Reader.Facts()
 		surfPart, profPart := "", ""
-		if refs["paintedwolf.surface"] {
+		if refs["paintedwolf.surface"] || refs["paintedwolf.surface_execution_mode"] {
 			surfPart = cell.SurfaceID
 		}
 		if refs["paintedwolf.tool_profile"] {
@@ -566,9 +566,11 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				h.resetExercisedEdges()
 				// The harness compiles the stock catalog, so the code a rule keys on is a stock code.
 				code, _ := policycode.Resolve(codes[0])
+				groundingEscalated, _ := data["grounding_escalated"].(bool)
 				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
-					Code: code,
-					Data: data,
+					Code:               code,
+					GroundingEscalated: groundingEscalated,
+					Data:               data,
 				})
 				h.EvalCount++
 				evLabel := fmt.Sprintf("tool.rejected/%s[%d]", codes[0], vIdx)

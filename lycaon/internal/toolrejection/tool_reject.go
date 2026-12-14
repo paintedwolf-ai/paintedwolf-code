@@ -25,6 +25,7 @@ type ToolReject struct {
 	ReviewDetails         *reviewdetails.Details               `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
+	GroundingEscalated    bool                                 `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling

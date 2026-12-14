@@ -42,7 +42,11 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		return nil
 	}
 	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.EscalateMode == "block" {
-		return s.formatReject(policycode.FindingUngrounded, map[string]any{"reason": "grounding_escalated"})
+		return &toolrejection.ToolReject{
+			Code:               policycode.FindingUngrounded,
+			GroundingEscalated: true,
+			Data:               map[string]any{"reason": "grounding_escalated"},
+		}
 	}
 	if s.Ledger == nil {
 		return nil
